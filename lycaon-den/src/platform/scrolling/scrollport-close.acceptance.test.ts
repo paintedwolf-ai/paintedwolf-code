@@ -78,7 +78,7 @@ function setupCloseScene(opts: {
   };
 }
 
-describe("CB02 close acceptance", () => {
+describe("disclosure close and open scrollport motion", () => {
   it("close at the tail follows the painted tail in one motion with zero writes after the last frame", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const frames = stubAnimationFrames();
@@ -92,7 +92,7 @@ describe("CB02 close acceptance", () => {
     const { fixture, shell } = scene;
 
     scene.clickHeader();
-    const change = fixture.motion.declareHeightChange(shell);
+    const change = fixture.motion.declareHeightChange(shell, "close");
 
     const heights = [1940, 1860, 1780, 1720, 1700];
     const offsets: number[] = [];
@@ -140,7 +140,7 @@ describe("CB02 close acceptance", () => {
     expect(initialHeaderTop).toBe(250);
 
     scene.clickHeader();
-    const change = fixture.motion.declareHeightChange(shell);
+    const change = fixture.motion.declareHeightChange(shell, "close");
 
     // Tails: 1350, 1250 (within range -> header stays still), then 1180, 1120, 1100 (past tail -> view follows tail).
     const heights = [1950, 1850, 1780, 1720, 1700];
@@ -191,7 +191,7 @@ describe("CB02 close acceptance", () => {
     expect(initialHeaderTop).toBe(150);
 
     scene.clickHeader();
-    const change = fixture.motion.declareHeightChange(shell);
+    const change = fixture.motion.declareHeightChange(shell, "close");
 
     const heights = [1940, 1860, 1780, 1720, 1700];
     for (let i = 0; i < heights.length; i += 1) {
@@ -307,7 +307,7 @@ describe("CB02 close acceptance", () => {
     const { fixture, shell } = scene;
 
     scene.clickHeader();
-    const change = fixture.motion.declareHeightChange(shell);
+    const change = fixture.motion.declareHeightChange(shell, "close");
 
     // Frame 3 injects a +69 px one-frame growth transient on top of 1860 -> 1929.
     const heights = [1940, 1860, 1929, 1760, 1700];
@@ -336,6 +336,78 @@ describe("CB02 close acceptance", () => {
     expect(scene.commits).toEqual([{ frame: 3, source: "repin_tail", top: 1329 }]);
     expect(fixture.viewport.scrollTop).toBe(1100);
     expect(extentHoldPx(fixture.viewport)).toBe(0);
+    expect(scene.writesAfterFrame(lastAnimationFrame)).toEqual([]);
+    unbindScrollportMotion(fixture.host);
+  });
+
+  it("open at the tail with tail pin active keeps the clicked header at the same viewport position on every frame", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const frames = stubAnimationFrames();
+    const scene = setupCloseScene({
+      clientHeight: 600,
+      initialScrollHeight: 2000,
+      initialScrollTop: 1400,
+      tailPinned: true,
+      headerDocumentTop: () => 1500,
+    });
+    const { fixture, shell } = scene;
+    const initialHeaderTop = scene.headerViewportTop();
+    expect(initialHeaderTop).toBe(100);
+
+    scene.clickHeader();
+    const change = fixture.motion.declareHeightChange(shell, "open");
+
+    const heights = [2060, 2140, 2220, 2280, 2300];
+    for (let i = 0; i < heights.length; i += 1) {
+      const frame = i + 1;
+      scene.setFrame(frame);
+      fixture.setNaturalScrollHeight(heights[i]!);
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(4, frame * 16);
+      expect(fixture.viewport.scrollTop).toBe(1400);
+      expect(scene.headerViewportTop()).toBe(initialHeaderTop);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
+    }
+
+    change.end();
+    unbindScrollportMotion(fixture.host);
+  });
+
+  it("open mid-history keeps the clicked header at the same viewport position on every frame", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const frames = stubAnimationFrames();
+    const scene = setupCloseScene({
+      clientHeight: 600,
+      initialScrollHeight: 2000,
+      initialScrollTop: 400,
+      tailPinned: false,
+      headerDocumentTop: () => 550,
+    });
+    const { fixture, shell } = scene;
+    const initialHeaderTop = scene.headerViewportTop();
+    expect(initialHeaderTop).toBe(150);
+
+    scene.clickHeader();
+    const change = fixture.motion.declareHeightChange(shell, "open");
+
+    const heights = [2060, 2140, 2220, 2280, 2300];
+    for (let i = 0; i < heights.length; i += 1) {
+      const frame = i + 1;
+      scene.setFrame(frame);
+      fixture.setNaturalScrollHeight(heights[i]!);
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(4, frame * 16);
+      expect(fixture.viewport.scrollTop).toBe(400);
+      expect(scene.headerViewportTop()).toBe(initialHeaderTop);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
+    }
+
+    change.end();
+    const lastAnimationFrame = heights.length;
+    scene.setFrame(lastAnimationFrame + 1);
+    frames.flush(4, (lastAnimationFrame + 1) * 16);
+    expect(fixture.viewport.scrollTop).toBe(400);
+    expect(scene.headerViewportTop()).toBe(initialHeaderTop);
     expect(scene.writesAfterFrame(lastAnimationFrame)).toEqual([]);
     unbindScrollportMotion(fixture.host);
   });

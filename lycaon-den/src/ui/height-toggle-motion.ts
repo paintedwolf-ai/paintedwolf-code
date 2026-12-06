@@ -114,7 +114,7 @@ export function animateHeightToggle(
 
   const scrollport = shell.parentElement ? scrollportMotionContaining(shell.parentElement) : undefined;
   if (previous?.waitingForBody || typeof shell.animate !== "function" || prefersReducedMotion(shell.ownerDocument.defaultView)) {
-    const change = scrollport?.declareHeightChange(shell);
+    const change = scrollport?.declareHeightChange(shell, ctrl.direction);
     if (previous) {
       previous.supersede();
       unlockShell(shell);
@@ -183,7 +183,7 @@ export function animateHeightToggle(
     }
     state.waitingForBody = false;
     const endHeight = opening ? shell.scrollHeight : collapsedHeight;
-    const change = scrollport?.declareHeightChange(shell);
+    const change = scrollport?.declareHeightChange(shell, ctrl.direction);
     endHeightChange = change ? () => change.end() : undefined;
     const opacity = ctrl.opacity;
     const keyframes: Keyframe[] | PropertyIndexedKeyframes = opacity

@@ -167,6 +167,9 @@ export class ScrollportTail {
       this.ports.resizeRetainedExtent("finishTailGlide");
       this.reconcilePinnedTail();
     });
+    if (this.ports.extentHeld() > 0) {
+      this.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
+    }
   }
 
   private deferTailBoundReconcile(attempts: number): void {
