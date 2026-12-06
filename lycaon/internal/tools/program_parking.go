@@ -56,6 +56,7 @@ type PromotedProgram struct {
 type ProgramEffects struct {
 	FileEdits     []api.FileEditSnapshot
 	Omitted       int
+	OmittedEdits  api.OmittedFileEdits
 	Observation   *api.ActionFact
 	SourceContext *api.SourceContext
 }
