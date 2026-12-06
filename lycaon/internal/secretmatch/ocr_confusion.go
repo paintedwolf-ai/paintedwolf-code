@@ -23,7 +23,7 @@ func newOCRState(cfg gconfig.Config, confusions ocrConfusionCatalog) *ocrState {
 	return &ocrState{
 		baseConfig: cfg,
 		confusions: confusions,
-		cache:      newScreenCache(),
+		cache:      newScreenCache(ocrScreenCacheBudgetBytes),
 	}
 }
 

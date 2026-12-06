@@ -1,46 +1,68 @@
 package secretmatch
 
 import (
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"sync"
+	"unsafe"
 )
 
 const (
-	// maxScreenCacheEntries bounds cached bodies. Only catalog matches are
-	// stable enough to cache.
-	maxScreenCacheEntries = 2048
-	// maxScreenCacheMatches bounds retained spans.
+	// screenCacheBudgetBytes bounds what the request-screening cache retains.
+	screenCacheBudgetBytes = 12 << 20
+	// ocrScreenCacheBudgetBytes bounds the OCR-tolerant cache.
+	ocrScreenCacheBudgetBytes = 4 << 20
+	// screenCacheEntryBytes is the retained size of an entry with no spans.
+	screenCacheEntryBytes = 256
+	// maxScreenCacheMatches bounds the spans one entry may retain.
 	maxScreenCacheMatches = 1 << 16
 )
 
 // screenCacheKey is the content digest of a screened body.
 type screenCacheKey [sha256.Size]byte
 
-// screenCache stores catalog spans by content digest.
+type screenCacheEntry struct {
+	key    screenCacheKey
+	hits   []Match
+	charge int
+}
+
+// screenCache stores catalog spans by content digest, least recently used
+// first out, within a byte budget.
 type screenCache struct {
 	mu      sync.Mutex
-	entries map[screenCacheKey][]Match
-	order   []screenCacheKey
-	matches int
+	budget  int
+	charged int
+	entries map[screenCacheKey]*list.Element
+	recency *list.List
 }
 
-func newScreenCache() *screenCache {
-	return &screenCache{entries: make(map[screenCacheKey][]Match, maxScreenCacheEntries)}
+func newScreenCache(budget int) *screenCache {
+	return &screenCache{budget: budget, entries: map[screenCacheKey]*list.Element{}, recency: list.New()}
 }
 
-// get returns a detached span slice.
+func screenCacheCharge(hits []Match) int {
+	charge := screenCacheEntryBytes + len(hits)*int(unsafe.Sizeof(Match{}))
+	for i := range hits {
+		charge += len(hits[i].GenericShape) + len(hits[i].Fingerprint)
+	}
+	return charge
+}
+
+// get returns a detached span slice and marks the entry used.
 func (c *screenCache) get(key screenCacheKey) ([]Match, bool) {
 	if c == nil {
 		return nil, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	hits, ok := c.entries[key]
+	el, ok := c.entries[key]
 	if !ok {
 		return nil, false
 	}
-	return append([]Match(nil), hits...), true
+	c.recency.MoveToFront(el)
+	return append([]Match(nil), el.Value.(*screenCacheEntry).hits...), true
 }
 
 // put remembers the catalog-pass spans for one body.
@@ -48,20 +70,25 @@ func (c *screenCache) put(key screenCacheKey, hits []Match) {
 	if c == nil || len(hits) > maxScreenCacheMatches {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, ok := c.entries[key]; ok {
+	entry := &screenCacheEntry{key: key, hits: append([]Match(nil), hits...)}
+	entry.charge = screenCacheCharge(entry.hits)
+	if entry.charge > c.budget {
 		return
 	}
-	for (len(c.order) >= maxScreenCacheEntries || c.matches+len(hits) > maxScreenCacheMatches) && len(c.order) > 0 {
-		oldest := c.order[0]
-		c.order = c.order[1:]
-		c.matches -= len(c.entries[oldest])
-		delete(c.entries, oldest)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[key]; ok {
+		c.recency.MoveToFront(el)
+		return
 	}
-	c.entries[key] = append([]Match(nil), hits...)
-	c.order = append(c.order, key)
-	c.matches += len(hits)
+	for c.charged+entry.charge > c.budget {
+		oldest := c.recency.Back()
+		evicted := c.recency.Remove(oldest).(*screenCacheEntry)
+		delete(c.entries, evicted.key)
+		c.charged -= evicted.charge
+	}
+	c.entries[key] = c.recency.PushFront(entry)
+	c.charged += entry.charge
 }
 
 // screenCacheKeyFor retains only a body digest.
