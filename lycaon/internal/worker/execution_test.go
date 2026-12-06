@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/db"
@@ -178,9 +177,16 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 
 	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
 	testutil.FailErr(t, "mgr.Create failed", err)
-	pollCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	go poller.Run(pollCtx)
+	pollCtx, stopPolling := context.WithCancel(t.Context())
+	polled := make(chan struct{})
+	go func() {
+		defer close(polled)
+		_ = poller.Run(pollCtx)
+	}()
+	t.Cleanup(func() {
+		stopPolling()
+		<-polled
+	})
 
 	for i := 0; i < 5; i++ {
 		_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
