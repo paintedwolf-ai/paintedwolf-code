@@ -761,27 +761,39 @@ class InstalledUiAdapterTests(unittest.TestCase):
             ui.fill(79, 'Endpoint URL', 'http://127.0.0.1:8080/v1', require_showing=False, dialog_name='Add an AI provider')
         self.assertEqual(ops, [('delete', 0, 5), ('insert', 0, 'http://127.0.0.1:8080/v1', 24)])
 
-        # 2. WebKitGTK ROLE_ENTRY where queryEditableText raises NotImplementedError -> grabFocus confirms STATE_FOCUSED + xdotool succeeds.
+        # 2. WebKitGTK ROLE_ENTRY where queryEditableText raises NotImplementedError ->
+        #    activates X11 window FIRST, then grabFocus confirms STATE_FOCUSED + xdotool succeeds.
         cmds = []
         entry_kb = _ScrolledEntry(79, 'Name (optional)', {3, 4, 5}, editable=NotImplementedError('no editable'))
         comp_ok = SimpleNamespace(
-            grabFocus=MagicMock(side_effect=lambda: entry_kb._states._states.add(6) or True),
+            grabFocus=MagicMock(side_effect=lambda: cmds.append('grabFocus') or entry_kb._states._states.add(6) or True),
         )
         entry_kb._component = comp_ok
         dlg_kb = _ScrolledEntry(16, 'Add an AI provider', {2, 3, 4, 5}, children=[entry_kb])
         win_kb = _ScrolledEntry(0, 'Main', {2, 3, 4, 5}, children=[dlg_kb])
+
+        def _kb_run(cmd, **kw):
+            cmds.append(cmd)
+            if len(cmd) > 1 and cmd[1] == 'search':
+                return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+
         with patch.object(ui, 'windows', return_value=[(identity, win_kb)]), \
                 patch.object(desktop_ui, 'process_identity', return_value=identity), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
+                patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[1234]), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
-                patch.object(desktop_ui.subprocess, 'run', side_effect=lambda cmd, **kw: cmds.append(cmd) or SimpleNamespace(returncode=0)):
+                patch.object(desktop_ui.subprocess, 'run', side_effect=_kb_run):
             ui.fill(
                 79, 'Name (optional)', 'My Provider',
                 require_showing=False, dialog_name='Add an AI provider', allow_keyboard_fallback=True,
             )
         comp_ok.grabFocus.assert_called_once()
         self.assertEqual(cmds, [
+            ['/usr/bin/xdotool', 'search', '--onlyvisible', '--pid', '1234'],
+            ['/usr/bin/xdotool', 'windowactivate', '--sync', '23068687'],
+            'grabFocus',
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'ctrl+a'],
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'BackSpace'],
             ['/usr/bin/xdotool', 'type', '--clearmodifiers', '--delay', '5', '--', 'My Provider'],
@@ -802,11 +814,12 @@ class InstalledUiAdapterTests(unittest.TestCase):
             click_cmds.append(cmd)
             if len(cmd) > 1 and cmd[1] == 'mousemove':
                 entry_click._states._states.add(6)
-            return SimpleNamespace(returncode=0)
+            return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
 
         from itertools import count
-        with patch.object(ui, 'windows', return_value=[(identity, win_click)]), \
-                patch.object(desktop_ui, 'process_identity', return_value=identity), \
+        identity_wid = {'pid': 1234, 'start_time_ticks': 99, 'window_id': '23068687'}
+        with patch.object(ui, 'windows', return_value=[(identity_wid, win_click)]), \
+                patch.object(desktop_ui, 'process_identity', return_value=identity_wid), \
                 patch.object(desktop_ui, 'owned_process', return_value=True), \
                 patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
                 patch.object(desktop_ui, 'session_environment', return_value={'DISPLAY': ':99'}), \
@@ -817,8 +830,9 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 79, 'Name (optional)', 'Clicked',
                 require_showing=False, dialog_name='Add an AI provider', allow_keyboard_fallback=True,
             )
-        self.assertEqual(click_cmds[0], ['/usr/bin/xdotool', 'mousemove', '--sync', '140', '210', 'click', '1'])
-        self.assertEqual(click_cmds[1:], [
+        self.assertEqual(click_cmds[0], ['/usr/bin/xdotool', 'windowactivate', '--sync', '23068687'])
+        self.assertEqual(click_cmds[1], ['/usr/bin/xdotool', 'mousemove', '140', '210', 'click', '1'])
+        self.assertEqual(click_cmds[2:], [
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'ctrl+a'],
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'BackSpace'],
             ['/usr/bin/xdotool', 'type', '--clearmodifiers', '--delay', '5', '--', 'Clicked'],
@@ -861,7 +875,10 @@ class InstalledUiAdapterTests(unittest.TestCase):
                     79, 'Name (optional)', secret_value,
                     require_showing=False, dialog_name='Add an AI provider', allow_keyboard_fallback=True,
                 )
-        self.assertEqual(misplaced_cmds, [['/usr/bin/xdotool', 'mousemove', '--sync', '140', '210', 'click', '1']])
+        self.assertEqual(misplaced_cmds, [
+            ['/usr/bin/xdotool', 'search', '--onlyvisible', '--pid', '1234'],
+            ['/usr/bin/xdotool', 'mousemove', '140', '210', 'click', '1'],
+        ])
         self.assertEqual(misplaced_ctx.exception.observations['desktop_mutation']['fallback_error'], 'focus-not-confirmed')
         self.assertNotIn(secret_value, str(misplaced_ctx.exception))
         self.assertNotIn(secret_value, repr(misplaced_ctx.exception.observations))
@@ -1053,6 +1070,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
         ed_unreadable.deleteText.assert_not_called()
         ed_unreadable.insertText.assert_not_called()
         self.assertEqual(kb_cmds, [
+            ['/usr/bin/xdotool', 'search', '--onlyvisible', '--pid', '1234'],
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'ctrl+a'],
             ['/usr/bin/xdotool', 'key', '--clearmodifiers', 'BackSpace'],
             ['/usr/bin/xdotool', 'type', '--clearmodifiers', '--delay', '5', '--', 'http://127.0.0.1:8080/v1'],

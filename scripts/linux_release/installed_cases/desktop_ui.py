@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import time
@@ -287,6 +288,88 @@ class DesktopUI:
                 return False
             time.sleep(0.05)
 
+    @staticmethod
+    def _descendant_pids(root_pids: list[int], proc_root: Path = Path('/proc')) -> list[int]:
+        children: dict[int, list[int]] = {}
+        try:
+            entries = list(proc_root.iterdir())
+        except OSError:
+            entries = []
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat = (entry / 'stat').read_text(encoding='utf-8', errors='replace')
+                rparen = stat.rfind(')')
+                if rparen < 0:
+                    continue
+                fields = stat[rparen + 2:].split()
+                if len(fields) < 2:
+                    continue
+                children.setdefault(int(fields[1]), []).append(int(entry.name))
+            except (OSError, ValueError):
+                continue
+        ordered: list[int] = []
+        seen: set[int] = set()
+        queue = [pid for pid in root_pids if isinstance(pid, int) and pid > 0]
+        while queue:
+            pid = queue.pop(0)
+            if pid in seen:
+                continue
+            seen.add(pid)
+            ordered.append(pid)
+            for child in sorted(children.get(pid, ())):
+                if child not in seen:
+                    queue.append(child)
+        return ordered
+
+    @classmethod
+    def _activate_x11_window(
+        cls,
+        env: dict[str, str],
+        xdotool_bin: str,
+        *,
+        window_id: str | None = None,
+        pids: list[int] | None = None,
+    ) -> str | None:
+        target_wid = window_id
+        if not target_wid and pids:
+            for pid in cls._descendant_pids(pids):
+                try:
+                    res = subprocess.run(
+                        [xdotool_bin, 'search', '--onlyvisible', '--pid', str(pid)],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        env=env, timeout=5, check=False,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    continue
+                if res.returncode == 0:
+                    raw_out = getattr(res, 'stdout', b'') or b''
+                    text_out = raw_out.decode('utf-8', errors='replace') if isinstance(raw_out, bytes) else str(raw_out)
+                    for line in text_out.splitlines():
+                        wid = line.strip()
+                        if wid:
+                            target_wid = wid
+                            break
+                if target_wid:
+                    break
+        if target_wid:
+            try:
+                act = subprocess.run(
+                    [xdotool_bin, 'windowactivate', '--sync', target_wid],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    env=env, timeout=5, check=False,
+                )
+                if act.returncode != 0:
+                    subprocess.run(
+                        [xdotool_bin, 'windowfocus', '--sync', target_wid],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                        env=env, timeout=5, check=False,
+                    )
+            except (OSError, subprocess.SubprocessError):
+                pass
+        return target_wid
+
     def _fill_via_keyboard_fallback(
         self,
         node,
@@ -303,6 +386,25 @@ class DesktopUI:
         xdotool_bin = shutil.which('xdotool')
         if not xdotool_bin:
             return 'xdotool-unavailable'
+        env = dict(os.environ)
+        session = getattr(self.app, 'observations', {}).get('session', {})
+        if isinstance(session, dict) and 'id' in session and 'Type' in session:
+            env.update(session_environment(session))
+        env['LC_ALL'] = 'C'
+        # Activate the Painted Wolf Code X11 window FIRST before grabFocus() and typing,
+        # matching desktop_clipboard.py / desktop_clipboard_lifetime.py.
+        candidate_pids = [
+            pid for pid in (
+                identity.get('pid'),
+                getattr(getattr(self.app, 'process', None), 'pid', None),
+            )
+            if isinstance(pid, int) and pid > 0
+        ]
+        self._activate_x11_window(
+            env, xdotool_bin,
+            window_id=identity.get('window_id'),
+            pids=candidate_pids,
+        )
         try:
             comp = node.queryComponent()
         except Exception:
@@ -315,19 +417,15 @@ class DesktopUI:
         focused = self._wait_for_entry_focus(
             role, name, identity, require_showing=require_showing, dialog_name=dialog_name,
         )
-        env = dict(os.environ)
-        session = getattr(self.app, 'observations', {}).get('session', {})
-        if isinstance(session, dict) and 'id' in session and 'Type' in session:
-            env.update(session_environment(session))
-        env['LC_ALL'] = 'C'
         if not focused and comp is not None:
             try:
                 coord_type = getattr(self.api, 'DESKTOP_COORDS', 0)
                 ext = comp.getExtents(coord_type)
                 if ext.width > 0 and ext.height > 0:
                     cx, cy = int(ext.x + ext.width // 2), int(ext.y + ext.height // 2)
+                    # Never pass --sync to mousemove: X11/Xvfb hangs if pointer is already at (cx, cy).
                     click_res = subprocess.run(
-                        [xdotool_bin, 'mousemove', '--sync', str(cx), str(cy), 'click', '1'],
+                        [xdotool_bin, 'mousemove', str(cx), str(cy), 'click', '1'],
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                         env=env, timeout=5, check=False,
                     )
