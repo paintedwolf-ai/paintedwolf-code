@@ -268,7 +268,7 @@ def _middle_click_point(
     # Focus the composer at (x, y) via left-click before asserting PRIMARY and
     # middle-clicking so GTK/WebKitGTK has active caret focus inside the entry.
     click_res = subprocess.run(
-        [xdotool_bin, "mousemove", "--sync", str(x), str(y), "click", "1"],
+        [xdotool_bin, "mousemove", str(x), str(y), "click", "1"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -286,7 +286,7 @@ def _middle_click_point(
     if focus_state_callback is not None and focus_state_callback() is False:
         raise CaseFailed("installed app composer is not focused before primary middle-click")
     result = subprocess.run(
-        [xdotool_bin, "mousemove", "--sync", str(x), str(y), "click", "2"],
+        [xdotool_bin, "mousemove", str(x), str(y), "click", "2"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -346,7 +346,7 @@ def _readback_primary_via_app_copy(
         _verify_point_in_x11_window(env, xdotool_bin, target_wid, fresh_point)
         cx, cy = fresh_point
         click_res = subprocess.run(
-            [xdotool_bin, "mousemove", "--sync", str(cx), str(cy), "click", "1"],
+            [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,

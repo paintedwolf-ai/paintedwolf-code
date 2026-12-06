@@ -317,7 +317,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
         ):
             wid = dps._middle_click_point(300, 520, {"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[100])
         self.assertEqual(wid, "0x888")
-        self.assertEqual(calls[-1], ["/usr/bin/xdotool", "mousemove", "--sync", "300", "520", "click", "2"])
+        self.assertEqual(calls[-1], ["/usr/bin/xdotool", "mousemove", "300", "520", "click", "2"])
 
     def test_primary_selection_passes_via_app_copy_readback_when_atspi_empty(self):
         app = _FakeApp()
@@ -356,10 +356,10 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                 "getactivewindow",
                 "grabFocus",
                 "getwindowgeometry --shell 0x555",
-                "mousemove --sync 300 520 click 1",
+                "mousemove 300 520 click 1",
                 "setPrimary",
                 "getactivewindow",
-                "mousemove --sync 300 520 click 2",
+                "mousemove 300 520 click 2",
             ],
         )
 
@@ -530,7 +530,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
         self.assertEqual(obs["observation_channel"], "app_copy_readback")
         self.assertTrue(obs["clipboard_preserved"])
         self.assertIn(
-            ["/usr/bin/xdotool", "mousemove", "--sync", "300", "230", "click", "1"],
+            ["/usr/bin/xdotool", "mousemove", "300", "230", "click", "1"],
             xdotool_cmds,
         )
 
@@ -742,9 +742,9 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                     before_middle_click=on_before_middle_click,
                 )
         self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
-        self.assertIn("mousemove --sync 300 230 click 1", mc_events)
+        self.assertIn("mousemove 300 230 click 1", mc_events)
         self.assertIn("setPrimary", mc_events)
-        self.assertNotIn("mousemove --sync 300 230 click 2", mc_events)
+        self.assertNotIn("mousemove 300 230 click 2", mc_events)
 
         # 2) Initial activation + click + ctrl+a succeed in readback, then active window changes before ctrl+c.
         class _GeomOnlyNode:
@@ -784,7 +784,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
                     window_id="0x42",
                 )
         self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
-        self.assertIn("mousemove --sync 300 230 click 1", readback_events)
+        self.assertIn("mousemove 300 230 click 1", readback_events)
         self.assertIn("key --clearmodifiers ctrl+a", readback_events)
         self.assertNotIn("key --clearmodifiers ctrl+c", readback_events)
 
