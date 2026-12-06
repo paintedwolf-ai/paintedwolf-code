@@ -181,22 +181,12 @@ func (s *Watch) clearAllWatchCoverage() {
 	s.watchCoverage = nil
 }
 
-// publishWatchCoverageChanges emits a project-scoped resync signal whenever
-// any attached root's observable watch coverage transitions (including root
-// enrollment failure, background seeding ENOSPC, or recovery to live), while
-// suppressing duplicate notifications, serializing concurrent observations per
-// project, and committing state only after durable publication succeeds.
-func (s *Watch) publishWatchCoverageChanges(ctx context.Context, p *project.Project) bool {
-	if p == nil || len(p.Roots) == 0 || ctx.Err() != nil {
-		return false
-	}
-	if !s.watchBindingCurrent(ctx, p) {
-		return false
-	}
-	state, boundGen := s.bindWatchCoverageState(p.ID, p.Roots)
-	return s.publishWatchCoverageChangesForState(ctx, p, state, boundGen)
-}
-
+// publishWatchCoverageChangesForState emits a project-scoped resync signal
+// whenever any attached root's observable watch coverage transitions
+// (including root enrollment failure, background seeding ENOSPC, or recovery
+// to live), while suppressing duplicate notifications, serializing concurrent
+// observations per project, and committing state only after durable
+// publication succeeds for the bound coverage generation.
 func (s *Watch) publishWatchCoverageChangesForState(ctx context.Context, p *project.Project, state *projectWatchCoverage, boundGen uint64) bool {
 	if p == nil || len(p.Roots) == 0 || state == nil || ctx.Err() != nil {
 		return false
