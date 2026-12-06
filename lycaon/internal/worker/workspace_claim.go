@@ -70,7 +70,9 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
 		if task.EffectiveScope().IsWrite() {
-			session.ClearWorkspaceCheckpointMark(task)
+			if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+			}
 		}
 		return task, nil
 	}
@@ -80,7 +82,9 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 		return nil, err
 	}
 	if task.EffectiveScope().IsWrite() {
-		session.ClearWorkspaceCheckpointMark(task)
+		if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+		}
 	}
 	stopPreparation()
 	b.changes.board(ctx, *task, task.ProjectID)
@@ -287,7 +291,9 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	if ws == nil || lanes.Holds(ctx, task) {
 		return
 	}
-	session.ClearWorkspaceCheckpointMark(task)
+	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
+		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
+	}
 	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}); err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
 	}

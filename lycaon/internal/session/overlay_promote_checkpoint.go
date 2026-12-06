@@ -134,7 +134,9 @@ func SyncTaskCheckpointToWorkspace(task *api.WorkerTask, roots []projectroot.Roo
 	if workspaceAtCheckpointLocked(workspaceRoot, storeDir, manifest.CheckpointID, len(roots) > 1) {
 		return nil
 	}
-	clearWorkspaceCheckpointMarkLocked(storeDir, workspaceRoot)
+	if err := clearWorkspaceCheckpointMarkLocked(storeDir, workspaceRoot); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(workspaceRoot, 0o755); err != nil { //nolint:gosec // A worker tree's directories take the ordinary mode its source has.
 		return err
 	}
