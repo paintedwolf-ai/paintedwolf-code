@@ -279,6 +279,8 @@ func TestWorkerCloseoutKickOmittedWithoutSecurityOverlay(t *testing.T) {
 		AgentID:           bundle.overlay.WorkerAgents[0].ID,
 		ParentSessionMode: api.SessionModeAgent,
 		Posture:           api.SessionPostureBuild,
+		ApprovalPosture:   gate.PostureStrict,
+		TempState:         hoststate.TempNone,
 		RootCount:         1,
 	})
 	if err != nil || st.Excluded {
