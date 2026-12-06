@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 func mergeComplete(assessment PromoteAssessment) bool {
@@ -189,26 +190,51 @@ func truncateOverlayIntent(s string) string {
 }
 
 type promoteSyntaxIssue struct {
-	path   string
-	change syntaxhealth.Change
+	path                  string
+	change                syntaxhealth.Change
+	unhealthyCount        int
+	unhealthyInScopeCount int
 }
 
-func validatePromoteSyntax(ctx context.Context, plans []promoteMutation) *promoteSyntaxIssue {
+func validatePromoteSyntax(ctx context.Context, plans []promoteMutation, scopePaths []string) *promoteSyntaxIssue {
+	var issue *promoteSyntaxIssue
 	for _, plan := range plans {
 		if !plan.targetExists {
 			continue
 		}
 		change := syntaxhealth.EvaluateFinal(ctx, plan.path, plan.target)
-		if change.Transition != syntaxhealth.TransitionAllowed {
-			return &promoteSyntaxIssue{path: plan.path, change: change}
+		if change.Transition == syntaxhealth.TransitionAllowed {
+			continue
+		}
+		if issue == nil {
+			issue = &promoteSyntaxIssue{path: plan.path, change: change}
+		}
+		issue.unhealthyCount++
+		if pathInSuggestedScope(plan.path, scopePaths) {
+			issue.unhealthyInScopeCount++
+		}
+		if ctx.Err() != nil {
+			break
 		}
 	}
-	return nil
+	return issue
+}
+
+func pathInSuggestedScope(relPath string, scopePaths []string) bool {
+	for _, pattern := range scopePaths {
+		if pathglob.Covers(pattern, relPath) {
+			return true
+		}
+	}
+	return false
 }
 
 func (issue *promoteSyntaxIssue) rejectData(jobID string) map[string]any {
 	data := issue.change.FeedbackFacts("merged")
-	data["job_id"], data["path"] = jobID, issue.path
+	data["job_id"] = jobID
+	data["path"] = issue.path
+	data["unhealthy_count"] = issue.unhealthyCount
+	data["unhealthy_in_scope_count"] = issue.unhealthyInScopeCount
 	return data
 }
 
