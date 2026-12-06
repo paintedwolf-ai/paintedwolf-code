@@ -191,20 +191,24 @@ def _activate_x11_window(
         timeout=5,
         check=False,
     )
-    if act.returncode != 0:
-        foc = subprocess.run(
-            [xdotool_bin, "windowfocus", "--sync", target_wid],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            env=env,
-            timeout=5,
-            check=False,
+    active_wid = _active_x11_window_id(env, xdotool_bin)
+    needs_focus_fallback = (
+        act.returncode != 0
+        or _normalize_x11_window_id(active_wid) != _normalize_x11_window_id(target_wid)
+    )
+    foc = subprocess.run(
+        [xdotool_bin, "windowfocus", "--sync", target_wid],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=5,
+        check=False,
+    )
+    if needs_focus_fallback and act.returncode != 0 and foc.returncode != 0:
+        raise CaseUnavailable(
+            f"installed-app-x11-window-activation-failed: activate_rc={act.returncode} focus_rc={foc.returncode}"
         )
-        if foc.returncode != 0:
-            raise CaseUnavailable(
-                f"installed-app-x11-window-activation-failed: activate_rc={act.returncode} focus_rc={foc.returncode}"
-            )
     _require_active_x11_window(env, xdotool_bin, target_wid)
     return target_wid
 
@@ -226,6 +230,15 @@ def _send_window_key(
     if not target_wid or _normalize_x11_window_id(target_wid) is None:
         raise CaseUnavailable("installed-app-x11-window-unavailable")
     _require_active_x11_window(env, xdotool_bin, target_wid)
+    subprocess.run(
+        [xdotool_bin, "windowfocus", "--sync", target_wid],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+        timeout=5,
+        check=False,
+    )
     result = subprocess.run(
         [xdotool_bin, "key", "--clearmodifiers", keyspec],
         stdin=subprocess.DEVNULL,
