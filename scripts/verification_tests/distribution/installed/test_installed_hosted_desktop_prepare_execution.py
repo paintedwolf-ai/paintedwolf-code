@@ -264,6 +264,22 @@ class PrepareTests(unittest.TestCase):
             host.prepare()
         self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
 
+    def test_prepare_retries_gnome_overview_dismissal_until_transition_completes(self):
+        reads = iter([b'(<true>,)\n', b'(<false>,)\n'])
+        with Host() as host:
+            orig_run = host.run
+            def flaky_overview_run(arguments, *, input=None, timeout=1200, cwd=None):
+                if arguments[0] == 'runuser' and 'gdbus' in arguments and 'org.freedesktop.DBus.Properties.Get' in arguments and 'OverviewActive' in arguments:
+                    host.calls.append((arguments, input, cwd))
+                    return next(reads)
+                return orig_run(arguments, input=input, timeout=timeout, cwd=cwd)
+            with patch.object(desktop, 'run', side_effect=flaky_overview_run), \
+                    patch.object(desktop.time, 'monotonic', side_effect=[0.0, 1.0, 2.0, 3.0, 4.0]):
+                result = host.prepare()
+            self.assertEqual(result['session_lock_state']['overview_active'], '(<false>,)')
+            set_calls = [args for args, _, _ in host.calls if 'org.freedesktop.DBus.Properties.Set' in args and 'OverviewActive' in args]
+            self.assertEqual(len(set_calls), 2)
+
     def test_a_shared_display_authority_is_refused(self):
         with Host(authority_mode=0o644) as host, self.assertRaises(ValueError):
             host.prepare()
