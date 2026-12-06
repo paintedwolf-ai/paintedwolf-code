@@ -63,9 +63,18 @@ export function createShellAttention(props: Dependencies) {
   onCleanup(
     createSeenMarker({
       readable: readableSession,
-      // Status and live transcript watermark changes refresh the visible chat's seen stamp.
-      revision: () =>
-        `${props.appStore.state.currentSession?.status ?? ""}:${props.appStore.state.transcriptWatermark}`,
+      // Status changes and advancing transcript watermarks refresh the visible chat's seen stamp.
+      revision: () => {
+        const sessionId = readableSession();
+        if (!sessionId) return "";
+        const current = props.appStore.state.currentSession;
+        return current?.id === sessionId ? (current.status ?? "") : "";
+      },
+      position: () => {
+        const sessionId = readableSession();
+        if (!sessionId || props.appStore.state.transcriptSessionId !== sessionId) return 0;
+        return props.appStore.state.transcriptWatermark;
+      },
       mark: clearNotificationsOnRead(async (sessionId) => {
         const session = await getLycaonClient()?.markSessionSeen(sessionId);
         if (session) props.appStore.actions.noteSessionSeen(session);

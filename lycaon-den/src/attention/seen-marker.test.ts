@@ -186,4 +186,55 @@ describe("createSeenMarker", () => {
     expect(mark).toHaveBeenCalledTimes(2);
     dispose();
   });
+
+  it("gates re-marking on advancing seen position across toggles and session switches", async () => {
+    const [readable, setReadable] = createSignal<string | null>("s1");
+    const [revision, setRevision] = createSignal("");
+    const [position, setPosition] = createSignal(0);
+    const mark = vi.fn(() => Promise.resolve());
+    const dispose = createSeenMarker({ readable, revision, position, mark });
+    flush();
+    await settle();
+    expect(mark).toHaveBeenCalledTimes(1);
+
+    // Initial status hydration at the same position does not re-send.
+    setRevision("idle");
+    flush();
+    await settle();
+    expect(mark).toHaveBeenCalledTimes(1);
+
+    // Advancing the seen position sends once.
+    setPosition(4);
+    flush();
+    await settle();
+    expect(mark).toHaveBeenCalledTimes(2);
+
+    // Regressing or repeating the same position never re-sends.
+    setPosition(0);
+    flush();
+    setPosition(4);
+    flush();
+    await settle();
+    expect(mark).toHaveBeenCalledTimes(2);
+
+    // Switching away to another session and back without advancing does not re-send s1.
+    setReadable("s2");
+    setPosition(1);
+    flush();
+    await settle();
+    expect(mark).toHaveBeenCalledTimes(3);
+    setReadable("s1");
+    setPosition(4);
+    flush();
+    await settle();
+    expect(mark).toHaveBeenCalledTimes(3);
+
+    // Advancing s1 sends again.
+    setPosition(5);
+    flush();
+    await settle();
+    expect(mark).toHaveBeenCalledTimes(4);
+    expect(mark).toHaveBeenLastCalledWith("s1");
+    dispose();
+  });
 });

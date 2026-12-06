@@ -13,6 +13,10 @@ import type { WorkerTranscriptCache } from "../../../chat/worker/worker-transcri
 import type { OpenWorkerOptions } from "../../../chat/worker/workers-model.ts";
 import { observeSharedContentBox } from "../../../layout/shared-resize-observer.ts";
 import { useNoticesOptional } from "../../../notices/notice-reporter.tsx";
+import {
+  cancelScrollportFrame,
+  scheduleScrollportFrame,
+} from "../../../platform/scrolling/scrollport-frame.ts";
 import { scrollportMotionForViewport } from "../../../platform/scrolling/scrollport-motion.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import { CommandActivitySpan } from "../../tool/CommandActivitySpan.tsx";
@@ -55,6 +59,10 @@ export function ActivityGroupCard(props: Props) {
     const root = cardEl();
     if (!root) return;
     const order = props.item.sectionOrder;
+    if (order.length <= 1) {
+      prevOffsets = new Map();
+      return;
+    }
     const nextOffsets = new Map<ActivityGroupSection, number>();
     for (const section of order) {
       const el = sectionEls.get(section);
@@ -62,7 +70,7 @@ export function ActivityGroupCard(props: Props) {
     }
 
     const scroller = viewport?.stream();
-    if (scroller && viewport && !viewport.following() && prevOffsets.size > 0 && order.length > 1) {
+    if (scroller && viewport && !viewport.following() && prevOffsets.size > 0) {
       const scrollerRect = scroller.getBoundingClientRect();
       const cardRect = root.getBoundingClientRect();
       const lineY = scrollerRect.top + scroller.clientTop;
@@ -94,9 +102,8 @@ export function ActivityGroupCard(props: Props) {
       root: cardEl(),
       order: props.item.sectionOrder,
       stream: viewport?.stream(),
-      following: viewport?.following(),
     }),
-    ({ root, order }) => {
+    ({ root, order, stream }) => {
       if (!root) return;
       sectionEls.clear();
       for (const element of root.children) {
@@ -104,13 +111,23 @@ export function ActivityGroupCard(props: Props) {
         const section = order.find((name) => element.dataset.activityGroupSection === name);
         if (section) sectionEls.set(section, element);
       }
-      root.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, reconcileSectionOffsets);
+      const frameHost = stream ?? root;
+      const runReconcile = () => untrack(reconcileSectionOffsets, false);
+      const scheduleReconcile = () => {
+        scheduleScrollportFrame(frameHost, "measure", runReconcile);
+      };
+      const onDisclosureLayout = (event: Event) => {
+        event.stopPropagation();
+        scheduleReconcile();
+      };
+      root.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, onDisclosureLayout);
       const cleanups = [...sectionEls.values()].map((element) =>
-        observeSharedContentBox(element, reconcileSectionOffsets),
+        observeSharedContentBox(element, scheduleReconcile),
       );
       untrack(reconcileSectionOffsets, false);
       return () => {
-        root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, reconcileSectionOffsets);
+        cancelScrollportFrame(frameHost, runReconcile);
+        root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, onDisclosureLayout);
         for (const stop of cleanups) stop();
       };
     },

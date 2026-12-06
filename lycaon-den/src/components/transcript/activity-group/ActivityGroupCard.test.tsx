@@ -7,6 +7,7 @@ import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
 import { TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT } from "../../../chat/transcript/presentation/transcript-disclosure.tsx";
 import { revealChicklet } from "../../../chat/transcript/presentation/transcript-reveal.ts";
 import { transcriptViewportForSession } from "../../../chat/stream/transcript-viewport.tsx";
+import { flushScrollportFrameForTests } from "../../../platform/scrolling/scrollport-frame.ts";
 import { SessionTranscript } from "../transcript-viewport-test-harness.tsx";
 import { resetSessionTranscriptChatTest } from "../session-transcript-chat-test-harness.ts";
 
@@ -272,13 +273,16 @@ describe("ActivityGroupCard", () => {
     });
 
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+    flushScrollportFrameForTests(stream);
     shiftSpy.mockClear();
 
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+    flushScrollportFrameForTests(stream);
     expect(shiftSpy).not.toHaveBeenCalled();
 
     filesOffsetTop = 186;
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+    flushScrollportFrameForTests(stream);
     expect(shiftSpy).toHaveBeenCalledWith(126, expect.any(Number));
 
     // When the entire group is above the reading line, outer virtualizer owns the shift.
@@ -286,6 +290,7 @@ describe("ActivityGroupCard", () => {
     group.getBoundingClientRect = () => ({ top: -400, bottom: 90, left: 0, right: 600, width: 600, height: 490 } as DOMRect);
     filesOffsetTop = 240;
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+    flushScrollportFrameForTests(stream);
     expect(shiftSpy).not.toHaveBeenCalled();
   });
 
@@ -345,10 +350,12 @@ describe("ActivityGroupCard", () => {
     Object.defineProperty(last, "offsetTop", { configurable: true, get: () => lastOffsetTop });
 
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+    flushScrollportFrameForTests(stream);
     shiftSpy.mockClear();
 
     lastOffsetTop = 140;
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+    flushScrollportFrameForTests(stream);
     expect(shiftSpy).toHaveBeenCalledTimes(1);
     expect(shiftSpy).toHaveBeenCalledWith(68, expect.any(Number));
   });
@@ -481,5 +488,93 @@ describe("ActivityGroupCard", () => {
       expect(activitiesShell.getAttribute("data-expanded")).toBe("true");
       expect(filesShell.getAttribute("data-expanded")).toBe("true");
     });
+  });
+
+  it("coalesces section offsetTop reads to one measure per frame and stops disclosure events at the card for a six-row group", () => {
+    const calls = Array.from({ length: 6 }, (_, i) => ({
+      id: `call-${i}`,
+      name: i === 0 ? "write" : "read",
+      args: { path: `file_${i}.go` },
+    }));
+    const results: Message[] = calls.map((call, i) => ({
+      id: `res-${i}`,
+      ord: i + 2,
+      role: "tool",
+      origin: "tool",
+      authority: "none",
+      trust_tier: "untrusted",
+      content: `content ${i}`,
+      tool_result: {
+        assistant_message_id: "a1",
+        tool_call_id: call.id,
+        tool: call.name,
+        content: `content ${i}`,
+        outcome: "completed",
+        ...(i === 0
+          ? { file_edit_previews: [fileEditPreviewFixture({ path: "file_0.go", before: "a\n", after: "b\n" })] }
+          : {}),
+      },
+      created_at: "2026-11-23T00:00:01Z",
+    }));
+    const messages: Message[] = [
+      {
+        id: "a1",
+        ord: 1,
+        role: "assistant",
+        origin: "model",
+        authority: "none",
+        trust_tier: "trusted",
+        content: "",
+        tool_calls: calls,
+        created_at: "2026-11-23T00:00:00Z",
+      },
+      ...results,
+    ];
+
+    const { container } = render(() => (
+      <SessionTranscript layout="chat" sessionId="s-six-row-counts" projectId="p1" messages={messages} />
+    ));
+    const controller = transcriptViewportForSession("s-six-row-counts")!;
+    const stream = controller.stream()!;
+    const group = container.querySelector<HTMLElement>('[data-testid="activity-group-card"]')!;
+    const sections = [...group.querySelectorAll<HTMLElement>("[data-activity-group-section]")];
+    expect(sections).toHaveLength(2);
+
+    let offsetReads = 0;
+    sections.forEach((section, index) => {
+      Object.defineProperty(section, "offsetTop", {
+        configurable: true,
+        get: () => {
+          offsetReads += 1;
+          return index * 48;
+        },
+      });
+    });
+
+    let cardDispatches = 0;
+    let ancestorBubbleDispatches = 0;
+    group.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, () => { cardDispatches += 1; });
+    stream.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, () => { ancestorBubbleDispatches += 1; });
+
+    const activitiesShell = group.querySelector<HTMLElement>('[data-testid="activity-span-card"]')!;
+    const toggle = activitiesShell.querySelector<HTMLButtonElement>("button.den-transcript-disclosure-toggle")!;
+
+    fireEvent.click(toggle);
+    flush();
+
+    // One click dispatches once on toggle, stops at the first card, and reads no layout synchronously.
+    expect(cardDispatches).toBe(1);
+    expect(ancestorBubbleDispatches).toBe(0);
+    expect(offsetReads).toBe(0);
+
+    // Additional same-frame layout notifications (e.g. inner rows or settle) coalesce into one measure pass.
+    for (let i = 0; i < 6; i++) {
+      activitiesShell.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+    }
+    expect(ancestorBubbleDispatches).toBe(0);
+    expect(offsetReads).toBe(0);
+
+    flushScrollportFrameForTests(stream);
+    expect(offsetReads).toBe(sections.length);
   });
 });
