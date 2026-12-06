@@ -97,3 +97,69 @@ func TestAgentNotePairSSEAndHydration(t *testing.T) {
 		t.Fatalf("hydrate grounding = %+v", noteRow.Grounding)
 	}
 }
+
+// Stored mid-turn notes stay verbatim across pagination and reopen, whether
+// earlier sessions stored bare pathless handles or plain prose, while keeping
+// their cited_evidence contract intact.
+func TestHistoricalNotesPreserveStoredContentAcrossPaginationAndReopen(t *testing.T) {
+	const excerpt = "original command receipt"
+	cases := []struct {
+		name          string
+		storedContent string
+	}{
+		{name: "without pathless handle (plain prose)", storedContent: "As reported by."},
+		{name: "with pathless handle (earlier session)", storedContent: "As reported by command#23."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testdbfixture.Open(t, "pathless-note.db")
+			repos := store.NewSQL(db)
+			mgr := NewHost(repos, Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+			ctx := t.Context()
+			testdbseed.InsertProjectRoot(t, db, testdbseed.DefaultProjectID, t.TempDir())
+			sess, err := repos.Sessions.Create(ctx, wire.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+
+			carrier := wire.Message{
+				ID:        uuid.NewString(),
+				Role:      wire.MessageRoleAssistant,
+				Content:   "As reported by [command#23].",
+				ToolCalls: []wire.ToolCall{{ID: "call", Name: "read"}},
+			}
+			note := wire.Message{
+				ID:      wire.MidTurnNoteID(carrier.ID),
+				Role:    wire.MessageRoleAssistant,
+				Kind:    wire.MessageKindAgentNote,
+				Content: tc.storedContent,
+				Grounding: &wire.CitationGrounding{
+					Traced: true,
+					CitedEvidence: []wire.CitationGroundingCitedEvidence{{
+						Handle:  "command#23",
+						Verdict: wire.CitationVerdictTraced,
+						Excerpt: excerpt,
+					}},
+				},
+			}
+			testutil.FailErr(t, "store note and carrier", mgr.Runner.Transcript.Append(ctx, sess.ID, note, carrier))
+
+			after := int64(0)
+			for _, limit := range []int{1, 10} {
+				page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, sess.ID, wire.TranscriptPageQuery{After: &after, Limit: limit})
+				testutil.FailErr(t, "reopen transcript page", err)
+				if len(page.Messages) == 0 || page.Messages[0].ID != note.ID {
+					t.Fatalf("limit=%d reopened messages = %+v", limit, page.Messages)
+				}
+				got := page.Messages[0]
+				if got.Content != tc.storedContent {
+					t.Fatalf("limit=%d content = %q, want %q", limit, got.Content, tc.storedContent)
+				}
+				if got.Grounding == nil || !got.Grounding.Traced || len(got.Grounding.CitedEvidence) != 1 ||
+					got.Grounding.CitedEvidence[0].Handle != "command#23" ||
+					got.Grounding.CitedEvidence[0].Verdict != wire.CitationVerdictTraced ||
+					got.Grounding.CitedEvidence[0].Excerpt != excerpt {
+					t.Fatalf("limit=%d grounding = %+v", limit, got.Grounding)
+				}
+			}
+		})
+	}
+}
