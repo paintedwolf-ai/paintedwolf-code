@@ -144,10 +144,15 @@ webE2e("@scratch work is one editable location without program temp", async ({ p
 
   await file.dblclick();
   const content = page.getByTestId("files-editor-host").filter({ visible: true }).locator(".cm-content");
+  await expect(content).toBeEditable({ timeout: 15_000 });
   await expect(content).toContainText("draft");
   await content.click();
+  await expect(content).toBeFocused();
   await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("Backspace");
+  await expect(content).not.toContainText("draft");
   await page.keyboard.insertText("edited draft");
+  await expect(content).toHaveText("edited draft");
   await page.getByTestId("files-editor-save").click();
   await expect.poll(() => readFileSync(draft, "utf8")).toBe("edited draft");
 });

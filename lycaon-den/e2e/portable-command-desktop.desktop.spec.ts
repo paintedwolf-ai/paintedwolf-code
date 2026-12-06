@@ -212,7 +212,9 @@ test.describe.serial("portable command desktop smoke", () => {
 
       await expect.poll(async () => {
         await recorder.drain();
-        return recorder.documents.some((entry) => entry.status === 200 && entry.settled === true && entry.rowsLength > 0);
+        return recorder.documents.some(
+          (entry) => entry.phase === "settled" && entry.status === 200 && entry.settled === true && entry.rowsLength > 0,
+        );
       }, { timeout: 20_000 }).toBe(true);
 
       await expect(page.getByTestId("chat-content-page")).toBeVisible({ timeout: 15_000 });
@@ -249,11 +251,15 @@ test.describe.serial("portable command desktop smoke", () => {
         expect(receiptRevisions[index]).toBeGreaterThanOrEqual(receiptRevisions[index - 1] ?? 0);
       }
 
-      const settledDocs = recorder.documents.filter((entry) => entry.status === 200 && entry.settled === true);
-      const reloadDocs = settledDocs.filter((entry) => entry.phase === "reload");
+      const settledDocs = recorder.documents.filter(
+        (entry) => entry.phase === "settled" && entry.status === 200 && entry.settled === true,
+      );
+      const reloadDocs = recorder.documents.filter(
+        (entry) => entry.phase === "reload" && entry.status === 200 && entry.settled === true,
+      );
       expect(settledDocs.length).toBeGreaterThanOrEqual(1);
       expect(reloadDocs.length).toBeGreaterThanOrEqual(1);
-      expect(reloadDocs[0]?.revision).toBe(settledDocs[0]?.revision);
+      expect(reloadDocs[0]?.revision).toBe(settledDocs.at(-1)?.revision);
 
       const reloadReceipts = recorder.receipts.filter((entry) => entry.phase === "reload" && entry.status === 200);
       expect(reloadReceipts.length).toBeGreaterThanOrEqual(1);
