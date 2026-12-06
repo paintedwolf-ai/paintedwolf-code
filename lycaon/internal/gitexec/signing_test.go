@@ -51,6 +51,17 @@ func TestSigningRequestedReadsArgvNotOutput(t *testing.T) {
 			wantSubject: signingSubjectCommit,
 		},
 		{
+			name:        "flag-shaped commit message -S is data not a signing request",
+			args:        []string{"commit", "-m", "-S"},
+			wantSubject: signingSubjectCommit,
+		},
+		{
+			name:        "flag-shaped commit message --no-gpg-sign does not suppress -S",
+			args:        []string{"commit", "-S", "-m", "--no-gpg-sign"},
+			wantSubject: signingSubjectCommit,
+			want:        true,
+		},
+		{
 			name:        "tag -s",
 			args:        []string{"tag", "-s", "v1"},
 			wantSubject: signingSubjectTag,
@@ -214,6 +225,22 @@ func TestHostSigningConfigEntriesPinsSafeDefaultsAndUserKey(t *testing.T) {
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("hostSigningConfigEntries missing %q in:\n%s", want, joined)
+		}
+	}
+
+	emptyEntries := hostSigningConfigEntries(HostSigningConfig{})
+	emptyJoined := strings.Join(emptyEntries, "\n")
+	for _, want := range []string{
+		"gpg.format=openpgp",
+		"gpg.program=gpg",
+		"gpg.openpgp.program=gpg",
+		"gpg.ssh.program=ssh-keygen",
+		"gpg.x509.program=gpgsm",
+		"gpg.ssh.defaultKeyCommand=",
+		"user.signingkey=",
+	} {
+		if !strings.Contains(emptyJoined, want) {
+			t.Fatalf("empty hostSigningConfigEntries missing %q in:\n%s", want, emptyJoined)
 		}
 	}
 }

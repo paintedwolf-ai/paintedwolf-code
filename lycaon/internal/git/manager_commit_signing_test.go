@@ -103,6 +103,92 @@ func TestCommitExplicitSigningProducesVerifiedSSHSignature(t *testing.T) {
 	}
 }
 
+func TestCommitExplicitSigningRefusesRepoLocalFallbackWhenGlobalKeyAbsent(t *testing.T) {
+	signer := setupEphemeralSSHSigner(t)
+	// Trusted global config has NO user.signingkey and NO gpg.ssh.defaultKeyCommand.
+	emptyGlobalCfg := filepath.Join(t.TempDir(), "empty-gitconfig")
+	testutil.FailErr(t, "write empty global gitconfig", os.WriteFile(
+		emptyGlobalCfg,
+		[]byte("[user]\n\tname = No Signing Key\n\temail = nokey@paintedwolf.test\n"),
+		0o600,
+	))
+	t.Setenv("GIT_CONFIG_GLOBAL", emptyGlobalCfg)
+
+	dir := t.TempDir()
+	gittest.Init(t, dir)
+	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644))
+	gittest.CommitAll(t, dir, "base")
+	beforeHead := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
+
+	// Conflicting repo-local signing config MUST NOT act as a fallback when global config omits signing identity.
+	gittest.Run(t, dir, "config", "--local", "gpg.format", "ssh")
+	gittest.Run(t, dir, "config", "--local", "user.signingkey", signer.keyPath)
+	gittest.Run(t, dir, "config", "--local", "gpg.ssh.program", "/nonexistent/repo-hijack-signer")
+
+	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(dir, "fallback.txt"), []byte("fallback\n"), 0o644))
+	mgr := NewManager()
+	_, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
+		Message: "feat: must refuse repo-local fallback",
+		Sign:    true,
+	})
+	if err == nil {
+		t.Fatal("expected explicit error when trusted global config has no signing key")
+	}
+
+	afterHead := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
+	if afterHead != beforeHead {
+		t.Fatalf("HEAD moved when repo-local fallback should have been refused: before=%s after=%s", beforeHead, afterHead)
+	}
+}
+
+func TestCommitFlagShapedMessagesNeverSwitchSigningAuthority(t *testing.T) {
+	signer := setupEphemeralSSHSigner(t)
+	t.Setenv("GIT_CONFIG_GLOBAL", signer.globalConfig)
+
+	dir := t.TempDir()
+	gittest.Init(t, dir)
+	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644))
+	gittest.CommitAll(t, dir, "base")
+	mgr := NewManager()
+
+	// 1. Flag-shaped commit message "-S" with Sign: false MUST stay unsigned.
+	testutil.FailErr(t, "write file1", os.WriteFile(filepath.Join(dir, "m1.txt"), []byte("m1\n"), 0o644))
+	_, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
+		Message: "-S",
+		Sign:    false,
+	})
+	testutil.FailErr(t, "unsigned commit with -S message", err)
+	if out, verifyErr := verifyHeadSignature(t, dir, signer.allowedSignersFile); verifyErr == nil {
+		t.Fatalf("message '-S' with Sign:false produced a signed commit:\n%s", out)
+	}
+
+	// 2. Flag-shaped commit message "--no-gpg-sign" with Sign: true MUST stay signed.
+	testutil.FailErr(t, "write file2", os.WriteFile(filepath.Join(dir, "m2.txt"), []byte("m2\n"), 0o644))
+	_, err = mgr.Commit(t.Context(), dir, GitCommitOpts{
+		Message: "--no-gpg-sign",
+		Sign:    true,
+	})
+	testutil.FailErr(t, "signed commit with --no-gpg-sign message", err)
+	out, verifyErr := verifyHeadSignature(t, dir, signer.allowedSignersFile)
+	if verifyErr != nil || !strings.Contains(out, `Good "git" signature`) {
+		t.Fatalf("message '--no-gpg-sign' with Sign:true failed verification: err=%v out=%q", verifyErr, out)
+	}
+
+	// 3. Explicit signed amend MUST produce a verified signed commit.
+	testutil.FailErr(t, "write file3", os.WriteFile(filepath.Join(dir, "m2.txt"), []byte("m2-amended\n"), 0o644))
+	_, err = mgr.Commit(t.Context(), dir, GitCommitOpts{
+		Message: "feat: amended signed commit",
+		Paths:   []string{"m2.txt"},
+		Amend:   true,
+		Sign:    true,
+	})
+	testutil.FailErr(t, "signed amend", err)
+	out, verifyErr = verifyHeadSignature(t, dir, signer.allowedSignersFile)
+	if verifyErr != nil || !strings.Contains(out, `Good "git" signature`) {
+		t.Fatalf("signed amend failed verification: err=%v out=%q", verifyErr, out)
+	}
+}
+
 func TestCommitUnsignedDefaultIgnoresRepoLocalGpgSign(t *testing.T) {
 	signer := setupEphemeralSSHSigner(t)
 	t.Setenv("GIT_CONFIG_GLOBAL", signer.globalConfig)

@@ -66,6 +66,9 @@ var gitGlobalOptionsWithValue = map[string]bool{
 
 func signingUnsupported(args []string, opts Opts) *SigningUnsupportedError {
 	subject, ok := signingRequested(args, opts.ExtraConfig)
+	if !ok && opts.HostSign {
+		subject, ok = signingSubjectCommit, true
+	}
 	if !ok {
 		return nil
 	}
@@ -111,12 +114,39 @@ func signingSubcommand(args []string) (signingSubject, []string, bool) {
 	return "", nil, false
 }
 
+// subcommandOptionsWithValue consume the following token as data (e.g. commit
+// messages), never as a signing flag.
+var subcommandOptionsWithValue = map[string]bool{
+	"-m":              true,
+	"--message":       true,
+	"-F":              true,
+	"--file":          true,
+	"-C":              true,
+	"--reuse-message": true,
+	"-c":              true,
+	"--reedit-message": true,
+	"-t":              true,
+	"--template":      true,
+	"--author":        true,
+	"--date":          true,
+	"--cleanup":       true,
+	"--fixup":         true,
+	"--squash":        true,
+	"--trailer":       true,
+	"--pathspec-from-file": true,
+}
+
 // The last explicit signing flag wins.
 func signFlagRequest(subject signingSubject, args []string) (requested, explicit bool) {
 	flags := signingFlags[subject]
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--" {
 			break
+		}
+		if subcommandOptionsWithValue[arg] {
+			i++
+			continue
 		}
 		switch {
 		case matchesAny(arg, flags.off, nil):
@@ -216,11 +246,19 @@ func hostSigningConfigEntries(cfg HostSigningConfig) []string {
 		"gpg.ssh.program=" + sshProg,
 		"gpg.x509.program=" + x509Prog,
 		"gpg.ssh.defaultKeyCommand=" + strings.TrimSpace(cfg.SSHDefaultKeyCommand),
-	}
-	if key := strings.TrimSpace(cfg.SigningKey); key != "" {
-		entries = append(entries, "user.signingkey="+key)
+		// Always pin user.signingkey (even when empty) so repository-local
+		// .git/config cannot supply a fallback signing key.
+		"user.signingkey=" + strings.TrimSpace(cfg.SigningKey),
 	}
 	return entries
+}
+
+func hasTrustedSigningIdentity(cfg HostSigningConfig, extraConfig []string) bool {
+	if strings.TrimSpace(cfg.SigningKey) != "" || strings.TrimSpace(cfg.SSHDefaultKeyCommand) != "" {
+		return true
+	}
+	return strings.TrimSpace(configValue(extraConfig, "user.signingkey")) != "" ||
+		strings.TrimSpace(configValue(extraConfig, "gpg.ssh.defaultKeyCommand")) != ""
 }
 
 // unresolvedSigningProgram resolves the configured or format-default program.
