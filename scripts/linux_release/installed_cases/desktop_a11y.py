@@ -1,7 +1,9 @@
 """Installed Linux desktop accessibility verification drivers (AT-SPI, scaling, Orca, reduced motion)."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import subprocess
@@ -120,11 +122,32 @@ def _collect_surface_metrics(ui: DesktopUI, *, max_text: int = 16, max_controls:
     }
 
 
+def _account_home(session: dict) -> Path:
+    """Resolve the session user's passwd home, ignoring any inherited runner HOME."""
+    uid_raw = session.get("User")
+    try:
+        uid = int(uid_raw) if uid_raw is not None and str(uid_raw).isdigit() else os.getuid()
+    except (TypeError, ValueError):
+        uid = os.getuid()
+    try:
+        return Path(pwd.getpwuid(uid).pw_dir)
+    except KeyError:
+        return Path.home()
+
+
+def _session_command_env(session: dict) -> dict[str, str]:
+    env = dict(session_environment(session))
+    home = _account_home(session)
+    env["HOME"] = str(home)
+    env["XDG_CONFIG_HOME"] = str(home / ".config")
+    return env
+
+
 def _run_session_command(session: dict, argv: list[str], *, timeout: float = 10.0) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
             argv,
-            env=session_environment(session),
+            env=_session_command_env(session),
             capture_output=True,
             text=True,
             timeout=timeout,
