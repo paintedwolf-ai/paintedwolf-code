@@ -234,14 +234,14 @@ func TestPythonCatalogRenderersCartesianWitness(t *testing.T) {
 	}
 
 	// Targeted help: empty == compact, matching dist, and miss fallback.
-	if got := pythoncatalog.RenderTargetedHelp(manifest, "  "); got != compact {
+	if got := pythoncatalog.RenderTargetedHelp(manifest, "  ", false); got != compact {
 		t.Errorf("RenderTargetedHelp(empty) diverged from RenderCompactDiscoverySummary")
 	}
 	first := publicDists[0]
-	if got := pythoncatalog.RenderTargetedHelp(manifest, first.Name); !strings.Contains(got, first.Name) {
+	if got := pythoncatalog.RenderTargetedHelp(manifest, first.Name, false); !strings.Contains(got, first.Name) {
 		t.Errorf("RenderTargetedHelp(%q) missing package name:\n%s", first.Name, got)
 	}
-	if got := pythoncatalog.RenderTargetedHelp(manifest, "zz_nonexistent_capability_xyz"); !strings.Contains(got, "python -m pip list") {
+	if got := pythoncatalog.RenderTargetedHelp(manifest, "zz_nonexistent_capability_xyz", false); !strings.Contains(got, "python -m pip list") {
 		t.Errorf("RenderTargetedHelp(miss) missing pip list fallback:\n%s", got)
 	}
 	if _, hasRequests := manifest.FindDistribution("requests"); hasRequests {
@@ -278,13 +278,13 @@ func TestPythonCatalogRenderersCartesianWitness(t *testing.T) {
 	}
 
 	// ExecuteReadOnlyPip across read-only forms, missing package, mutation diagnostics, and invalid args.
-	listCols, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{"list"})
+	listCols, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{"list"}, false)
 	contractcheck.FailErr(t, "pip list", err)
 	if listCols.ExitStatus != 0 || !strings.Contains(listCols.Stdout, first.Name) {
 		t.Errorf("pip list failed: exit=%d stdout=%q stderr=%q", listCols.ExitStatus, listCols.Stdout, listCols.Stderr)
 	}
 
-	listJSON, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{"list", "--format=json"})
+	listJSON, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{"list", "--format=json"}, false)
 	contractcheck.FailErr(t, "pip list --format=json", err)
 	var rows []struct {
 		Name    string `json:"name"`
@@ -295,26 +295,26 @@ func TestPythonCatalogRenderersCartesianWitness(t *testing.T) {
 		t.Errorf("pip list --format=json: exit=%d len=%d want %d", listJSON.ExitStatus, len(rows), len(manifest.Distributions))
 	}
 
-	freezeRes, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{"freeze"})
+	freezeRes, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{"freeze"}, false)
 	contractcheck.FailErr(t, "pip freeze", err)
 	if freezeRes.ExitStatus != 0 || !strings.Contains(freezeRes.Stdout, first.Name+"=="+first.Version) {
 		t.Errorf("pip freeze missing %s==%s", first.Name, first.Version)
 	}
 
-	showHit, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{"show", first.Name})
+	showHit, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{"show", first.Name}, false)
 	contractcheck.FailErr(t, "pip show hit", err)
 	if showHit.ExitStatus != 0 || !strings.Contains(showHit.Stdout, "Name: "+first.Name) {
 		t.Errorf("pip show %q failed: exit=%d stdout=%q", first.Name, showHit.ExitStatus, showHit.Stdout)
 	}
 
-	showMiss, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{"show", "definitely_not_installed_pkg"})
+	showMiss, err := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{"show", "definitely_not_installed_pkg"}, false)
 	contractcheck.FailErr(t, "pip show miss", err)
 	if showMiss.ExitStatus != 1 || showMiss.Diagnostic == nil {
 		t.Errorf("pip show miss: exit=%d diag=%v, want exit=1 and diagnostic", showMiss.ExitStatus, showMiss.Diagnostic)
 	}
 
 	for _, mut := range []string{"install", "uninstall", "download", "wheel", "upgrade"} {
-		res, mErr := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{mut, "requests"})
+		res, mErr := pythoncatalog.ExecuteReadOnlyPip(manifest, []string{mut, "requests"}, false)
 		contractcheck.FailErr(t, "pip "+mut, mErr)
 		if res.ExitStatus != 1 || res.Diagnostic == nil || res.Diagnostic.Kind != pythoncatalog.DiagnosticImageMutation {
 			t.Errorf("pip %s: exit=%d diag=%+v, want exit=1 and %s", mut, res.ExitStatus, res.Diagnostic, pythoncatalog.DiagnosticImageMutation)
@@ -322,7 +322,7 @@ func TestPythonCatalogRenderersCartesianWitness(t *testing.T) {
 	}
 
 	for _, badArgs := range [][]string{{}, {"unsupported-subcmd"}} {
-		res, bErr := pythoncatalog.ExecuteReadOnlyPip(manifest, badArgs)
+		res, bErr := pythoncatalog.ExecuteReadOnlyPip(manifest, badArgs, false)
 		contractcheck.FailErr(t, "pip bad args", bErr)
 		if res.ExitStatus != 2 || strings.TrimSpace(res.Stderr) == "" {
 			t.Errorf("pip %v: exit=%d stderr=%q, want exit=2 and usage/error", badArgs, res.ExitStatus, res.Stderr)
