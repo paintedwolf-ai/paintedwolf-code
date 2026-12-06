@@ -250,7 +250,7 @@ func TestCitedEvidenceWireVerdicts(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := guidance.ResolveCitedEvidenceForWire(evidence.CitationRoots{}, tc.ev, []guidance.CoordinatorCitedEvidence{tc.cite})
+			got := guidance.ResolveCitedEvidenceForWire(evidence.CitationRoots{}, guidance.CloseoutEvidence{Ledger: tc.ev}, []guidance.CoordinatorCitedEvidence{tc.cite})
 			if tc.handle == "" {
 				if len(got) != 0 {
 					t.Fatalf("wire = %+v, want nothing", got)

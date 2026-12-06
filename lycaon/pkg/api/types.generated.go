@@ -1611,6 +1611,8 @@ type CitationGroundingCitedEvidence struct {
 	Verdict CitationVerdict `json:"verdict,omitempty"`
 	// True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false.
 	Openable *bool `json:"openable,omitempty"`
+	// The tool call in this session whose result minted the cited handle. Absent for a worker leg's handle and when that tool result is no longer in the session's history.
+	ToolCallID string `json:"tool_call_id,omitempty"`
 }
 
 // CitationGroundingEvidenceRecord

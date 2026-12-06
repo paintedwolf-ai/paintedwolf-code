@@ -12620,6 +12620,8 @@ export interface components {
             verdict?: components["schemas"]["CitationVerdict"];
             /** @description True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false. */
             openable?: boolean;
+            /** @description The tool call in this session whose result minted the cited handle. Absent for a worker leg's handle and when that tool result is no longer in the session's history. */
+            tool_call_id?: string;
         };
         CoverageAssessment: {
             id: string;
