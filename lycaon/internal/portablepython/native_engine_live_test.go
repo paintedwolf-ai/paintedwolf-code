@@ -62,11 +62,15 @@ func TestNativeEngineLiveExecutionPolicyFuelAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load bundled engine manifest: %v", err)
 	}
+	expectedCommit := manifest.Engine.BaseRevision
+	if art, err := manifest.ArtifactForCurrentPlatform(); err == nil && strings.TrimSpace(art.SourceCommit) != "" {
+		expectedCommit = strings.TrimSpace(art.SourceCommit)
+	}
 	engine := info.NativeEngine
-	if engine == nil || engine.SourceCommit != manifest.Engine.BaseRevision ||
+	if engine == nil || engine.SourceCommit != expectedCommit ||
 		engine.ABIVersion != manifest.Engine.ABIVersion || engine.CPythonWasmSHA256 != manifest.Engine.CPythonWasmSHA256 {
 		t.Fatalf("native engine identity %+v differs from bundled engine commit %s, ABI %d, wasm %s",
-			engine, manifest.Engine.BaseRevision, manifest.Engine.ABIVersion, manifest.Engine.CPythonWasmSHA256)
+			engine, expectedCommit, manifest.Engine.ABIVersion, manifest.Engine.CPythonWasmSHA256)
 	}
 	t.Logf("verified native engine: tag=%s platform=%s commit=%s abi=%d",
 		info.NativeEngine.EngineTag, info.NativeEngine.Platform, info.NativeEngine.SourceCommit, info.NativeEngine.ABIVersion)

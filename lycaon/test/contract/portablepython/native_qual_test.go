@@ -28,8 +28,24 @@ import (
 const (
 	expectedNativeEngineTag    = "pw-cpython-wasi-engine-v0.6.1"
 	expectedNativeEngineCommit = "6a55cbd00d0b5137e64046b1fe7b40093819f818"
+	expectedLinuxEngineTag     = "pw-cpython-wasi-engine-v0.6.0"
+	expectedLinuxEngineCommit  = "9a3e544bc6ecd69bae8acebb0b42dbc8de774cc8"
 	expectedNativeEngineABI    = uint32(1)
 )
+
+func expectedHostEngineTag() string {
+	if runtime.GOOS == "linux" {
+		return expectedLinuxEngineTag
+	}
+	return expectedNativeEngineTag
+}
+
+func expectedHostEngineCommit() string {
+	if runtime.GOOS == "linux" {
+		return expectedLinuxEngineCommit
+	}
+	return expectedNativeEngineCommit
+}
 
 func platformWazeroControlBackend() pythonruntime.BackendKind {
 	if runtime.GOOS == "darwin" {
@@ -50,14 +66,14 @@ func assertDefaultNativeAOT(t *testing.T, svc *portablepython.Service) {
 	if info.NativeEngine == nil {
 		t.Fatalf("default Service RuntimeInfo.NativeEngine is nil on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
-	if info.NativeEngine.EngineTag != expectedNativeEngineTag {
-		t.Fatalf("NativeEngine.EngineTag=%q want %q", info.NativeEngine.EngineTag, expectedNativeEngineTag)
+	if info.NativeEngine.EngineTag != expectedHostEngineTag() {
+		t.Fatalf("NativeEngine.EngineTag=%q want %q", info.NativeEngine.EngineTag, expectedHostEngineTag())
 	}
 	if info.NativeEngine.ABIVersion != expectedNativeEngineABI {
 		t.Fatalf("NativeEngine.ABIVersion=%d want %d", info.NativeEngine.ABIVersion, expectedNativeEngineABI)
 	}
-	if info.NativeEngine.SourceCommit != expectedNativeEngineCommit {
-		t.Fatalf("NativeEngine.SourceCommit=%q want %q", info.NativeEngine.SourceCommit, expectedNativeEngineCommit)
+	if info.NativeEngine.SourceCommit != expectedHostEngineCommit() {
+		t.Fatalf("NativeEngine.SourceCommit=%q want %q", info.NativeEngine.SourceCommit, expectedHostEngineCommit())
 	}
 	wantPlatform := runtime.GOOS + "-" + runtime.GOARCH
 	if info.NativeEngine.Platform != wantPlatform {
