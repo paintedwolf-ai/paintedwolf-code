@@ -13,10 +13,6 @@ import type { WorkerTranscriptCache } from "../../../chat/worker/worker-transcri
 import type { OpenWorkerOptions } from "../../../chat/worker/workers-model.ts";
 import { observeSharedContentBox } from "../../../layout/shared-resize-observer.ts";
 import { useNoticesOptional } from "../../../notices/notice-reporter.tsx";
-import {
-  cancelScrollportFrame,
-  scheduleScrollportFrame,
-} from "../../../platform/scrolling/scrollport-frame.ts";
 import { scrollportMotionForViewport } from "../../../platform/scrolling/scrollport-motion.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import { CommandActivitySpan } from "../../tool/CommandActivitySpan.tsx";
@@ -103,7 +99,7 @@ export function ActivityGroupCard(props: Props) {
       order: props.item.sectionOrder,
       stream: viewport?.stream(),
     }),
-    ({ root, order, stream }) => {
+    ({ root, order }) => {
       if (!root) return;
       sectionEls.clear();
       for (const element of root.children) {
@@ -111,23 +107,26 @@ export function ActivityGroupCard(props: Props) {
         const section = order.find((name) => element.dataset.activityGroupSection === name);
         if (section) sectionEls.set(section, element);
       }
-      const frameHost = stream ?? root;
-      const runReconcile = () => untrack(reconcileSectionOffsets, false);
+      let disposed = false;
+      let reconcileQueued = false;
+      // Microtask coalescing batches bursts from disclosure events and ResizeObserver
+      // into one reconcile before paint in the same frame.
       const scheduleReconcile = () => {
-        scheduleScrollportFrame(frameHost, "measure", runReconcile);
+        if (disposed || reconcileQueued) return;
+        reconcileQueued = true;
+        queueMicrotask(() => {
+          reconcileQueued = false;
+          if (!disposed) untrack(reconcileSectionOffsets, false);
+        });
       };
-      const onDisclosureLayout = (event: Event) => {
-        event.stopPropagation();
-        scheduleReconcile();
-      };
-      root.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, onDisclosureLayout);
+      root.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, scheduleReconcile);
       const cleanups = [...sectionEls.values()].map((element) =>
         observeSharedContentBox(element, scheduleReconcile),
       );
       untrack(reconcileSectionOffsets, false);
       return () => {
-        cancelScrollportFrame(frameHost, runReconcile);
-        root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, onDisclosureLayout);
+        disposed = true;
+        root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, scheduleReconcile);
         for (const stop of cleanups) stop();
       };
     },

@@ -97,7 +97,7 @@ export function createTranscriptGeometry(opts: {
       const row = target.closest<HTMLElement>(".transcript-viewport-row[data-index]");
       if (row && root.contains(row)) virtualizer?.queueMeasurement(row);
     };
-    root.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, disclosure, true);
+    root.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, disclosure);
     return () => {
       disposed = true;
       scheduleActiveSample = undefined;
@@ -105,7 +105,7 @@ export function createTranscriptGeometry(opts: {
       stopSettled();
       stopMutations();
       document.fonts?.removeEventListener("loadingdone", fontsReady);
-      root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, disclosure, true);
+      root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, disclosure);
     };
   });
   createEffect(

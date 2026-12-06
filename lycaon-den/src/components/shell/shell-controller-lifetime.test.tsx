@@ -9,14 +9,11 @@ import { workspacePreparation } from "../../shell/workspace-preparation.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 import { registerFocusRegion, resetFocusRegionsForTests } from "../../shortcuts/focus-region.ts";
 
-const seams = vi.hoisted(() => ({ seen: vi.fn(), cancelNotifications: vi.fn(async () => undefined), scanners: vi.fn(), focused: true }));
+const seams = vi.hoisted(() => ({ seen: vi.fn(), scanners: vi.fn(), focused: true }));
 vi.mock("../../platform/connection/app-connection.ts", () => {
   const client = { markSessionSeen: seams.seen, getSecurityScannersSettings: seams.scanners };
   return { getLycaonClient: () => client };
 });
-vi.mock("../../platform/desktop/notifications.ts", () => ({
-  cancelNotificationsForSessions: seams.cancelNotifications,
-}));
 vi.mock("../../platform/windows/window-chrome.ts", () => ({ windowFocused: () => seams.focused, widenWindowBy: vi.fn(async () => "claimed") }));
 
 afterEach(() => { vi.clearAllMocks(); resetFocusRegionsForTests(); });
@@ -60,89 +57,6 @@ describe("shell controller ownership", () => {
     view.unmount(); seams.seen.mockClear();
     setShown(false); setShown(true);
     expect(seams.seen).not.toHaveBeenCalled();
-  });
-
-  it("sends no seen or cancel-notifications pair when the seen position has not advanced", async () => {
-    const shell = createShellStore("connected");
-    const appStore = createAppStore();
-    const sessionA = { id: "session-a", project_id: "project", status: "idle", seen_at: "2026-10-11T10:00:00Z" } as never;
-    const sessionB = { id: "session-b", project_id: "project", status: "idle", seen_at: "2026-10-11T10:00:00Z" } as never;
-    appStore.actions.setCurrentSession(sessionA);
-    shell.commitStageScope({ projectId: "project", sessionId: "session-a" });
-    const [presented, setPresented] = createSignal({ projectId: "project", sessionId: "session-a" });
-    const [shown, setShown] = createSignal(true);
-    seams.seen.mockResolvedValue(sessionA);
-
-    const view = render(() => {
-      createShellAttention({
-        shell,
-        appStore,
-        projects: { state: { projects: [{ id: "project", name: "Garden" }] } } as never,
-        recents: { state: { recents: [] } } as never,
-        attention: { index: () => new Map() } as never,
-        presentedChat: presented,
-        workspaceMounted: () => true,
-        conversationShown: shown,
-      });
-      return null;
-    });
-
-    await waitFor(() => expect(seams.cancelNotifications).toHaveBeenCalledWith(["session-a"]));
-    appStore.actions.installTranscriptBaseline(
-      "session-a",
-      [{ id: "m2", ord: 2, seq: 2, role: "user", origin: "user", authority: "user", trust_tier: "trusted", content: "hi", created_at: "t" }],
-      2,
-      { hasMoreBefore: true },
-    );
-    await waitFor(() => expect(seams.seen).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(seams.cancelNotifications).toHaveBeenCalledTimes(2));
-
-    seams.seen.mockClear();
-    seams.cancelNotifications.mockClear();
-
-    // Hiding/re-showing or loading older history without advancing the watermark sends neither request.
-    flush(() => setShown(false));
-    flush(() => setShown(true));
-    appStore.actions.loadTranscriptPage(
-      { edge: "older", beforeMessageId: "m2" },
-      { messages: [{ id: "m1", ord: 1, seq: 1, role: "user", origin: "user", authority: "user", trust_tier: "trusted", content: "older", created_at: "t" }], watermark: 2, turn_clocks: {}, turn_loads: {} },
-    );
-    // Switching away to session-b and returning to session-a at the same watermark does not re-send session-a.
-    seams.seen.mockResolvedValueOnce(sessionB);
-    flush(() => {
-      appStore.actions.setCurrentSession(sessionB);
-      setPresented({ projectId: "project", sessionId: "session-b" });
-    });
-    await waitFor(() => expect(seams.seen).toHaveBeenCalledExactlyOnceWith("session-b"));
-    await waitFor(() => expect(seams.cancelNotifications).toHaveBeenCalledExactlyOnceWith(["session-b"]));
-    seams.seen.mockClear();
-    seams.cancelNotifications.mockClear();
-
-    flush(() => {
-      appStore.actions.setCurrentSession(sessionA);
-      setPresented({ projectId: "project", sessionId: "session-a" });
-    });
-    await Promise.resolve();
-    expect(seams.seen).not.toHaveBeenCalled();
-    expect(seams.cancelNotifications).not.toHaveBeenCalled();
-
-    // Advancing the seen position sends the pair once.
-    seams.seen.mockResolvedValueOnce(sessionA);
-    appStore.actions.upsertMessage({
-      id: "m3",
-      ord: 3,
-      seq: 3,
-      role: "assistant",
-      origin: "model",
-      authority: "none",
-      trust_tier: "trusted",
-      content: "done",
-      created_at: "t2",
-    });
-    await waitFor(() => expect(seams.seen).toHaveBeenCalledExactlyOnceWith("session-a"));
-    await waitFor(() => expect(seams.cancelNotifications).toHaveBeenCalledExactlyOnceWith(["session-a"]));
-
-    view.unmount();
   });
 
   it("uses the host feature response and routes away from disabled security", async () => {

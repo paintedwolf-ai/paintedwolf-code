@@ -7,7 +7,6 @@ import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
 import { TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT } from "../../../chat/transcript/presentation/transcript-disclosure.tsx";
 import { revealChicklet } from "../../../chat/transcript/presentation/transcript-reveal.ts";
 import { transcriptViewportForSession } from "../../../chat/stream/transcript-viewport.tsx";
-import { flushScrollportFrameForTests } from "../../../platform/scrolling/scrollport-frame.ts";
 import { SessionTranscript } from "../transcript-viewport-test-harness.tsx";
 import { resetSessionTranscriptChatTest } from "../session-transcript-chat-test-harness.ts";
 
@@ -217,7 +216,7 @@ describe("ActivityGroupCard", () => {
     expect(span.querySelector('[data-testid="activity-span-count"]')?.textContent).toBe("3 commands · 1 wait");
   });
 
-  it("compensates intra-group scroll offset when an upper section resizes above the reading line", () => {
+  it("compensates intra-group scroll offset when an upper section resizes above the reading line", async () => {
     const messages: Message[] = [
       {
         id: "a1",
@@ -273,16 +272,16 @@ describe("ActivityGroupCard", () => {
     });
 
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
-    flushScrollportFrameForTests(stream);
+    await Promise.resolve();
     shiftSpy.mockClear();
 
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
-    flushScrollportFrameForTests(stream);
+    await Promise.resolve();
     expect(shiftSpy).not.toHaveBeenCalled();
 
     filesOffsetTop = 186;
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
-    flushScrollportFrameForTests(stream);
+    await Promise.resolve();
     expect(shiftSpy).toHaveBeenCalledWith(126, expect.any(Number));
 
     // When the entire group is above the reading line, outer virtualizer owns the shift.
@@ -290,11 +289,11 @@ describe("ActivityGroupCard", () => {
     group.getBoundingClientRect = () => ({ top: -400, bottom: 90, left: 0, right: 600, width: 600, height: 490 } as DOMRect);
     filesOffsetTop = 240;
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
-    flushScrollportFrameForTests(stream);
+    await Promise.resolve();
     expect(shiftSpy).not.toHaveBeenCalled();
   });
 
-  it("holds a reader in the last section when the middle section resizes", () => {
+  it("holds a reader in the last section when the middle section resizes", async () => {
     const messages: Message[] = [
       {
         id: "a1",
@@ -350,12 +349,12 @@ describe("ActivityGroupCard", () => {
     Object.defineProperty(last, "offsetTop", { configurable: true, get: () => lastOffsetTop });
 
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
-    flushScrollportFrameForTests(stream);
+    await Promise.resolve();
     shiftSpy.mockClear();
 
     lastOffsetTop = 140;
     group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
-    flushScrollportFrameForTests(stream);
+    await Promise.resolve();
     expect(shiftSpy).toHaveBeenCalledTimes(1);
     expect(shiftSpy).toHaveBeenCalledWith(68, expect.any(Number));
   });
@@ -490,7 +489,7 @@ describe("ActivityGroupCard", () => {
     });
   });
 
-  it("coalesces section offsetTop reads to one measure per frame and stops disclosure events at the card for a six-row group", () => {
+  it("coalesces section offsetTop reads and applies intra-group shift before the next animation frame", async () => {
     const calls = Array.from({ length: 6 }, (_, i) => ({
       id: `call-${i}`,
       name: i === 0 ? "write" : "read",
@@ -535,21 +534,33 @@ describe("ActivityGroupCard", () => {
       <SessionTranscript layout="chat" sessionId="s-six-row-counts" projectId="p1" messages={messages} />
     ));
     const controller = transcriptViewportForSession("s-six-row-counts")!;
+    controller.stopFollowing();
+    const shiftSpy = vi.spyOn(controller, "shiftVirtualContent").mockImplementation((d) => d);
     const stream = controller.stream()!;
     const group = container.querySelector<HTMLElement>('[data-testid="activity-group-card"]')!;
     const sections = [...group.querySelectorAll<HTMLElement>("[data-activity-group-section]")];
     expect(sections).toHaveLength(2);
 
+    stream.getBoundingClientRect = () => ({ top: 100, bottom: 500, left: 0, right: 600, width: 600, height: 400 } as DOMRect);
+    group.getBoundingClientRect = () => ({ top: 20, bottom: 380, left: 0, right: 600, width: 600, height: 360 } as DOMRect);
+
+    let filesOffsetTop = 60;
     let offsetReads = 0;
     sections.forEach((section, index) => {
       Object.defineProperty(section, "offsetTop", {
         configurable: true,
         get: () => {
           offsetReads += 1;
-          return index * 48;
+          return index === 0 ? 0 : filesOffsetTop;
         },
       });
     });
+
+    // Seed baseline offsets.
+    group.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+    await Promise.resolve();
+    offsetReads = 0;
+    shiftSpy.mockClear();
 
     let cardDispatches = 0;
     let ancestorBubbleDispatches = 0;
@@ -559,22 +570,35 @@ describe("ActivityGroupCard", () => {
     const activitiesShell = group.querySelector<HTMLElement>('[data-testid="activity-span-card"]')!;
     const toggle = activitiesShell.querySelector<HTMLButtonElement>("button.den-transcript-disclosure-toggle")!;
 
-    fireEvent.click(toggle);
-    flush();
+    // Capture any rAF callbacks so we prove the compensation write lands before the next animation frame.
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    try {
+      filesOffsetTop = 180;
+      fireEvent.click(toggle);
+      flush();
 
-    // One click dispatches once on toggle, stops at the first card, and reads no layout synchronously.
-    expect(cardDispatches).toBe(1);
-    expect(ancestorBubbleDispatches).toBe(0);
-    expect(offsetReads).toBe(0);
+      // One click dispatches once, preserves ancestor bubble delivery, and reads no layout synchronously.
+      expect(cardDispatches).toBe(1);
+      expect(ancestorBubbleDispatches).toBe(1);
+      expect(offsetReads).toBe(0);
+      expect(shiftSpy).not.toHaveBeenCalled();
 
-    // Additional same-frame layout notifications (e.g. inner rows or settle) coalesce into one measure pass.
-    for (let i = 0; i < 6; i++) {
-      activitiesShell.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+      // Six additional same-turn layout notifications coalesce into the same microtask pass.
+      for (let i = 0; i < 6; i++) {
+        activitiesShell.dispatchEvent(new Event(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, { bubbles: true }));
+      }
+      expect(offsetReads).toBe(0);
+
+      // Microtask checkpoint runs before any rAF callback (i.e. before paint in the same frame).
+      await Promise.resolve();
+      expect(offsetReads).toBe(sections.length);
+      expect(shiftSpy).toHaveBeenCalledExactlyOnceWith(120, expect.any(Number));
+    } finally {
+      rafSpy.mockRestore();
     }
-    expect(ancestorBubbleDispatches).toBe(0);
-    expect(offsetReads).toBe(0);
-
-    flushScrollportFrameForTests(stream);
-    expect(offsetReads).toBe(sections.length);
   });
 });
