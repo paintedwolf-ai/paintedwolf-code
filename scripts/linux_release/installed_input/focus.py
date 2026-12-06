@@ -1,11 +1,14 @@
 """Bind native input to the selected focused entry and its actual owned active frame."""
 from __future__ import annotations
+import os
+import shutil
 import time
 
-from ..installed_cases.app import process_identity
+from ..installed_cases.app import process_identity, session_environment
 from ..installed_cases.desktop_ui import owned_process
 from ..installed_cases.records import CaseFailed, CaseUnavailable
-from .protocol import focus
+from ..installed_cases.x11.ownership import activate_x11_window_with_reason
+from .protocol import focus, process_identity as validate_process_identity
 
 
 class _FocusUnavailable(CaseUnavailable):
@@ -21,23 +24,60 @@ class EntryFocus:
         self.deadline = time.monotonic() + 90
         self.node = ui.find(self.role, label)
         self.entry = process_identity(self.node.get_process_id())
-        self.root_launch = dict(app.observations['launch_identity'])
+        self.root_launch = dict(validate_process_identity(app.observations['launch_identity']))
         shell = app.observations.get('shell_identity')
-        self.launch = dict(shell) if isinstance(shell, dict) and 'pid' in shell else self.root_launch
+        self.launch = dict(validate_process_identity(shell)) if shell is not None else self.root_launch
+        guardian = app.observations.get('guardian_identity')
+        self.guardian = dict(validate_process_identity(guardian)) if guardian is not None else None
         self._ensure_window_active()
         if self.node.queryComponent().grabFocus() is not True:
             raise CaseUnavailable('normal-owned-editor-focus-refused')
         self.observe()
 
-    def _ensure_window_active(self) -> None:
+    def _x11_session_env(self) -> dict[str, str] | None:
         session = self.app.observations.get('session')
-        if not isinstance(session, dict) or session.get('Type') != 'x11':
+        if not isinstance(session, dict):
+            return None
+        if str(session.get('Type', '')).strip().lower() != 'x11':
+            return None
+        if session.get('WAYLAND_DISPLAY'):
+            return None
+        if 'id' in session:
+            try:
+                env = dict(session_environment(session))
+            except (CaseUnavailable, KeyError, OSError, ValueError):
+                return None
+            if (
+                str(env.get('XDG_SESSION_TYPE', '')).strip().lower() == 'wayland'
+                or env.get('WAYLAND_DISPLAY')
+                or not env.get('DISPLAY')
+            ):
+                return None
+            env['LC_ALL'] = 'C'
+            return env
+        disp = session.get('Display') or session.get('display')
+        if not isinstance(disp, str) or not disp.strip():
+            return None
+        env = dict(os.environ)
+        if (
+            str(env.get('XDG_SESSION_TYPE', '')).strip().lower() == 'wayland'
+            or env.get('WAYLAND_DISPLAY')
+        ):
+            return None
+        env['DISPLAY'] = disp.strip()
+        env['LC_ALL'] = 'C'
+        return env
+
+    def _ensure_window_active(self) -> None:
+        env = self._x11_session_env()
+        if env is None:
             return
-        try:
-            from ..installed_cases.x11.ownership import activate_app_window
-            activate_app_window(self.app)
-        except Exception:
-            pass
+        xdotool_bin = shutil.which('xdotool')
+        if not xdotool_bin:
+            return
+        if not owned_process(self.launch['pid'], self.app):
+            return
+        activate_x11_window_with_reason(env, xdotool_bin, pids=[self.launch['pid']])
 
     def _stable(self, expected: dict):
         try:
@@ -48,6 +88,18 @@ class EntryFocus:
             raise error from None
         if actual != expected:
             raise CaseFailed('selected native input process identity changed before its required interaction')
+
+    def _stable_identities(self) -> None:
+        checked: list[dict] = []
+        for expected in (
+            getattr(self, 'root_launch', self.launch),
+            getattr(self, 'guardian', None),
+            self.launch,
+            self.entry,
+        ):
+            if expected is not None and expected not in checked:
+                self._stable(expected)
+                checked.append(expected)
 
     def observe(self) -> dict:
         now = time.monotonic()
@@ -64,8 +116,7 @@ class EntryFocus:
 
     def _observe_once(self) -> dict:
         self.app.require_running()
-        self._stable(self.launch)
-        self._stable(self.entry)
+        self._stable_identities()
         node, ui = self.node, self.ui
         visible = bool(ui.visible(node))
         focused = bool(node.getState().contains(ui.api.STATE_FOCUSED))
@@ -106,10 +157,6 @@ class EntryFocus:
             refusal.observations = {'editor_focus': {'entry_identity': self.entry,
                 'entry_focused': True, 'container_identity': frame_identity, 'container_active': bool(active)}}
             raise refusal
-        root_launch = getattr(self, 'root_launch', self.launch)
-        if root_launch != self.launch:
-            self._stable(root_launch)
-        self._stable(self.launch)
-        self._stable(self.entry)
+        self._stable_identities()
         return focus({'launch': self.launch, 'entry': self.entry, 'frame': frame_identity,
                       'entry_focused': True, 'frame_active': True, 'frame_visible': True})
