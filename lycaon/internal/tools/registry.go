@@ -88,6 +88,7 @@ type ToolInvocationOut struct {
 	FileEdits []api.FileEditSnapshot
 	// FileEditsOmitted counts text changes past the bounds of FileEdits.
 	FileEditsOmitted int
+	omittedFileEdits api.OmittedFileEdits
 	Visual           *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess

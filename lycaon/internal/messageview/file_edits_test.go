@@ -48,3 +48,41 @@ func TestTranscriptFileEditsCarryReferencesWithoutMutatingHistory(t *testing.T) 
 		t.Fatal("projecting a live replay changed its reference")
 	}
 }
+
+func TestTranscriptPromotionFilesOmittedJoinsFileEditsOmittedOnce(t *testing.T) {
+	msg := api.Message{ID: "promote-msg", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
+		Tool:             "promote_overlay",
+		ToolCallID:       "promote-1",
+		FileEditsOmitted: 2,
+		OverlayPromotion: &api.OverlayPromotion{
+			Files:        []api.FileEditSnapshot{},
+			FilesOmitted: 7,
+		},
+	}}
+	view := TranscriptMessage(msg)
+	projected := view.ToolResult
+	if projected.OverlayPromotion != nil || len(projected.PromotionPreviews) != 0 || projected.FileEditsOmitted != 9 {
+		t.Fatalf("projected = %+v, want nil OverlayPromotion, 0 previews, FileEditsOmitted=9", projected)
+	}
+	var changed *api.ActionFact
+	if projected.Action != nil {
+		for i := range projected.Action.Facts {
+			if projected.Action.Facts[i].Kind == api.ActionFactChanged {
+				changed = &projected.Action.Facts[i]
+				break
+			}
+		}
+	}
+	if changed == nil || changed.Files != 9 {
+		t.Fatalf("action changed fact = %+v, want Files=9", changed)
+	}
+	// Re-projecting the projected message is idempotent and does not double-count.
+	again := TranscriptMessage(view)
+	if again.ToolResult.FileEditsOmitted != 9 {
+		t.Fatalf("re-projected FileEditsOmitted = %d, want 9", again.ToolResult.FileEditsOmitted)
+	}
+	// Original stored message is untouched.
+	if msg.ToolResult.FileEditsOmitted != 2 || msg.ToolResult.OverlayPromotion == nil || msg.ToolResult.OverlayPromotion.FilesOmitted != 7 {
+		t.Fatalf("stored message mutated: %+v", msg.ToolResult)
+	}
+}

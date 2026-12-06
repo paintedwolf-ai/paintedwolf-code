@@ -33457,6 +33457,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FileEditSnapshot'
+        files_omitted:
+          type: integer
+          minimum: 0
+          description: Further promoted text changes that files does not hold because the result reached its bound. Source history holds them.
     VisualArtifactSource:
       type: string
       description: |

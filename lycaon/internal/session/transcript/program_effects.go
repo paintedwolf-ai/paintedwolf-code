@@ -95,11 +95,9 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 	result := *message.ToolResult
 	result.FileEdits = append([]api.FileEditSnapshot(nil), result.FileEdits...)
 	result.FileEditsOmitted += late.Omitted
+	var omitted api.OmittedFileEdits
 	for _, edit := range late.FileEdits {
-		var held bool
-		if result.FileEdits, held = api.RecordFileEdit(result.FileEdits, edit); !held {
-			result.FileEditsOmitted++
-		}
+		result.FileEdits, result.FileEditsOmitted = omitted.Record(result.FileEdits, result.FileEditsOmitted, edit)
 	}
 	if late.Observation != nil {
 		result.CardFacts = slices.DeleteFunc(slices.Clone(result.CardFacts), func(fact api.ActionFact) bool {
