@@ -851,3 +851,103 @@ class InstalledDesktopA11yTests(unittest.TestCase):
                 _read_execution(root, "atspi-text-attributes")["observations"]["reason"],
                 "atspi-text-attributes-missing-required-keys",
             )
+
+    def test_dconf_service_runner_home_error_updates_activation_env_restarts_and_retries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real_home = Path(tmp) / "paintedwolf-test"
+            real_home.mkdir(parents=True, exist_ok=True)
+            session = {"id": "3", "Type": "x11", "Desktop": "GNOME", "User": "1002", "DISPLAY": ":0"}
+            calls: list[list[str]] = []
+            gsettings_attempts = 0
+
+            def fake_run(argv, **_kwargs):
+                nonlocal gsettings_attempts
+                calls.append(list(argv))
+                if argv[0] == "gsettings" and argv[1] == "set":
+                    gsettings_attempts += 1
+                    if gsettings_attempts == 1:
+                        return subprocess.CompletedProcess(
+                            argv,
+                            0,
+                            "",
+                            '(process:30600): dconf-WARNING **: failed to commit changes to dconf: '
+                            'Cannot open dconf database: Failed to open file "/home/runner/.config/dconf/user": Permission denied',
+                        )
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=fake_run):
+                stderr = a11y._gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.5")
+
+            self.assertEqual(stderr, "")
+            self.assertEqual(gsettings_attempts, 2)
+            self.assertTrue((real_home / ".config" / "dconf").is_dir())
+            self.assertIn(
+                [
+                    "/usr/bin/dbus-update-activation-environment",
+                    "--systemd",
+                    f"HOME={real_home}",
+                    f"XDG_CONFIG_HOME={real_home / '.config'}",
+                ],
+                calls,
+            )
+            self.assertIn(
+                [
+                    "/usr/bin/systemctl",
+                    "--user",
+                    "set-environment",
+                    f"HOME={real_home}",
+                    f"XDG_CONFIG_HOME={real_home / '.config'}",
+                ],
+                calls,
+            )
+            self.assertIn(["/usr/bin/systemctl", "--user", "restart", "dconf.service"], calls)
+
+    def test_dconf_write_falls_back_to_pkill_when_systemctl_restart_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real_home = Path(tmp) / "paintedwolf-test"
+            real_home.mkdir(parents=True, exist_ok=True)
+            session = {"id": "3", "Type": "x11", "Desktop": "GNOME", "User": "1002", "DISPLAY": ":0"}
+            calls: list[list[str]] = []
+            dconf_attempts = 0
+
+            def fake_run(argv, **_kwargs):
+                nonlocal dconf_attempts
+                calls.append(list(argv))
+                if argv[0] == "dconf" and argv[1] == "write":
+                    dconf_attempts += 1
+                    if dconf_attempts == 1:
+                        return subprocess.CompletedProcess(
+                            argv,
+                            1,
+                            "",
+                            'error: Cannot open dconf database: Failed to open file "/home/runner/.config/dconf/user": Permission denied',
+                        )
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                if argv[0].endswith("dbus-update-activation-environment") and "--systemd" in argv:
+                    return subprocess.CompletedProcess(argv, 1, "", "no systemd")
+                if argv[0].endswith("systemctl") and "restart" in argv:
+                    return subprocess.CompletedProcess(argv, 1, "", "Failed to connect to bus")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=fake_run):
+                result = a11y._dconf_write(session, "/org/gnome/desktop/interface/text-scaling-factor", "1.5")
+
+            self.assertEqual(result["returncode"], 0)
+            self.assertTrue(result["dconf_env_recovered"])
+            self.assertEqual(dconf_attempts, 2)
+            self.assertIn(
+                [
+                    "/usr/bin/dbus-update-activation-environment",
+                    f"HOME={real_home}",
+                    f"XDG_CONFIG_HOME={real_home / '.config'}",
+                ],
+                calls,
+            )
+            self.assertIn(["/usr/bin/pkill", "-u", "1002", "-x", "dconf-service"], calls)
