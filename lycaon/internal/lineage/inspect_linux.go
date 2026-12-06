@@ -134,6 +134,87 @@ func peerPID(local, remote netip.AddrPort) (int, bool) {
 	return holders[inode][0], true
 }
 
+// InspectLoopbackPeer finds a process (other than the caller) that holds both
+// the client end of loopback TCP (local, remote) and a writable descriptor to
+// one of handles. Earlier handles take precedence (matching live-over-retired
+// attribution). Any inaccessible descriptor table, missing match, or process
+// incarnation change fails closed.
+func InspectLoopbackPeer(local, remote netip.AddrPort, handles []uint64) (int, uint64, bool) {
+	return inspectLoopbackPeer(hostProc, os.Getpid(), local, remote, handles, fdWritable)
+}
+
+func inspectLoopbackPeer(p procFS, selfPID int, local, remote netip.AddrPort, handles []uint64, writable func(int, string) bool) (int, uint64, bool) {
+	if !local.IsValid() || !remote.IsValid() || !local.Addr().IsLoopback() || !remote.Addr().IsLoopback() || local.Port() == 0 || remote.Port() == 0 || len(handles) == 0 {
+		return 0, 0, false
+	}
+	wanted := make(map[uint64]int, len(handles))
+	for i, h := range handles {
+		if h == 0 {
+			continue
+		}
+		if _, exists := wanted[h]; !exists {
+			wanted[h] = i
+		}
+	}
+	if len(wanted) == 0 {
+		return 0, 0, false
+	}
+	sockets, err := p.sockets([]Protocol{ProtocolTCP})
+	if err != nil {
+		return 0, 0, false
+	}
+	var sockInode uint64
+	for _, s := range sockets {
+		if sameEndpoint(s.Local, remote) && sameEndpoint(s.Remote, local) {
+			sockInode = s.Inode
+			break
+		}
+	}
+	if sockInode == 0 {
+		return 0, 0, false
+	}
+	holders, err := p.socketHolders(map[uint64]bool{sockInode: true})
+	if err != nil || len(holders[sockInode]) == 0 {
+		return 0, 0, false
+	}
+	for _, pid := range holders[sockInode] {
+		if pid <= 0 || pid == selfPID {
+			continue
+		}
+		before, ok := p.processIdentity(pid)
+		if !ok {
+			continue
+		}
+		hasSocket := false
+		bestIndex := len(handles)
+		var bestHandle uint64
+		p.forEachFD(pid, func(fd, target string) {
+			if inode, ok := linkInode(target, "socket:["); ok && inode == sockInode {
+				hasSocket = true
+				return
+			}
+			inode, ok := linkInode(target, "pipe:[")
+			if !ok {
+				return
+			}
+			idx, match := wanted[inode]
+			if !match || idx >= bestIndex || !writable(pid, fd) {
+				return
+			}
+			bestIndex = idx
+			bestHandle = inode
+		})
+		if !hasSocket || bestHandle == 0 {
+			continue
+		}
+		if after, ok := p.processIdentity(pid); !ok || after != before {
+			continue
+		}
+		return pid, bestHandle, true
+	}
+	return 0, 0, false
+}
+
 // /proc/net reports every socket in the namespace to any reader.
 func listeners(query ListenerQuery) (ListenerTable, error) {
 	rows, err := hostProc.listeners(query)
