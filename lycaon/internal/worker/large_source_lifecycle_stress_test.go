@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -93,6 +95,82 @@ func TestStressMountedSparseWorkerLifecycleOverALargeSource(t *testing.T) {
 	if got := gittest.Run(t, source, "rev-parse", "HEAD"); strings.TrimSpace(got) != head {
 		t.Fatal("promotion changed source HEAD")
 	}
+}
+
+// TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries verifies I6 at the 3,500-file
+// probe shape: preview, preview, and promote apply zero manifest entries to the workspace.
+func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing.T) {
+	const fileCount = 3500
+	source := largeSource(t, 100)
+	fixture := newLargeSourceWorkerFixture(t, source)
+	task := claimLargeSourceWorker(t, fixture, "probe")
+	t.Cleanup(func() {
+		testutil.FailErr(t, "destroy 3500-file worker", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+	})
+	view, facts, _, ok := workspace.LookupBranchPreparedView(task.WorkspaceRoot)
+	if !ok || view == nil || view.Core == nil || facts.PreparationKind != adapter.PreparationMounted {
+		t.Fatal("3500-file probe fixture did not prepare an actual mounted worker")
+	}
+
+	writeStart := time.Now()
+	for i := range fileCount {
+		dir := filepath.Join(task.WorkspaceRoot, "probe", fmt.Sprintf("d%02d", i%35))
+		testutil.FailErr(t, "mkdir probe dir", os.MkdirAll(dir, 0o755))
+		name := filepath.Join(dir, fmt.Sprintf("f%04d.txt", i))
+		testutil.FailErr(t, "write probe file", os.WriteFile(name, []byte(fmt.Sprintf("probe-file-%04d\n", i)), 0o644))
+	}
+	t.Logf("write_3500_files elapsed=%s", time.Since(writeStart))
+
+	completeStart := time.Now()
+	completed := fixture.completeWithChange(t, task, func() {})
+	t.Logf("complete_3500_files elapsed=%s", time.Since(completeStart))
+
+	_, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
+	testutil.FailErr(t, "open 3500-file checkpoint", err)
+	if !published || len(manifest.Entries) < fileCount {
+		t.Fatalf("checkpoint entries = %d, published = %v, want >= %d", len(manifest.Entries), published, fileCount)
+	}
+
+	var applied atomic.Int64
+	restore := session.SetApplyManifestEntryHookForTest(func(_ *checkpoint.Store, _ string, _ checkpoint.ManifestEntry, apply func() error) error {
+		applied.Add(1)
+		return apply()
+	})
+	defer restore()
+
+	service := &MergeService{Queue: fixture.queue, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: testbaseline.DataDir(t, fixture.db), Workspace: fixture.manager}
+
+	p1Start := time.Now()
+	prev1, err := service.PreviewForSession(t.Context(), "", completed.ID, "", nil)
+	p1Elapsed := time.Since(p1Start)
+	testutil.FailErr(t, "preview 1 (3500 files)", err)
+	t.Logf("preview_1_3500_files elapsed=%s applied_entries=%d status=%s", p1Elapsed, applied.Load(), prev1.Status)
+	if applied.Load() != 0 {
+		t.Fatalf("preview 1 applied %d manifest entries, want 0", applied.Load())
+	}
+
+	p2Start := time.Now()
+	prev2, err := service.PreviewForSession(t.Context(), "", completed.ID, "", nil)
+	p2Elapsed := time.Since(p2Start)
+	testutil.FailErr(t, "preview 2 (3500 files)", err)
+	t.Logf("preview_2_3500_files elapsed=%s applied_entries=%d status=%s", p2Elapsed, applied.Load(), prev2.Status)
+	if applied.Load() != 0 {
+		t.Fatalf("preview 2 applied %d manifest entries, want 0", applied.Load())
+	}
+
+	promStart := time.Now()
+	promoted, err := service.PromoteOverlay(t.Context(), "", completed.ID, api.PromoteOverlayInput{})
+	promElapsed := time.Since(promStart)
+	testutil.FailErr(t, "promote (3500 files)", err)
+	t.Logf("promote_3500_files elapsed=%s applied_entries=%d status=%s", promElapsed, applied.Load(), promoted.Status)
+	if promoted.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("promote status = %s, want merged", promoted.Status)
+	}
+	if applied.Load() != 0 {
+		t.Fatalf("preview+preview+promote applied %d manifest entries, want 0", applied.Load())
+	}
+	assertFileHolds(t, filepath.Join(source, "probe", "d00", "f0000.txt"), "probe-file-0000\n")
+	assertFileHolds(t, filepath.Join(source, "probe", "d34", "f3499.txt"), "probe-file-3499\n")
 }
 
 func newLargeSourceWorkerFixture(t *testing.T, source string) *layeredWorkerFixture {

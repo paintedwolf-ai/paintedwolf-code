@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,7 +22,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const workspaceCheckpointMarkVersion = 1
+const workspaceCheckpointMarkVersion = 2
 
 type workspacePathIdentity struct {
 	Dev         uint64 `json:"dev,omitempty"`
@@ -35,6 +36,8 @@ type workspacePathIdentity struct {
 
 type workspaceCheckpointMark struct {
 	Version       int                   `json:"version"`
+	ProcessID     string                `json:"process_id"`
+	Generation    uint64                `json:"generation"`
 	CheckpointID  string                `json:"checkpoint_id"`
 	WorkspaceRoot string                `json:"workspace_root"`
 	MultiRoot     bool                  `json:"multi_root"`
@@ -44,14 +47,51 @@ type workspaceCheckpointMark struct {
 	Anchor        workspacePathIdentity `json:"anchor,omitempty"`
 }
 
-var workspaceMarkLocks sync.Map // clean workspace root -> *sync.Mutex
+type refCountedLock struct {
+	mu   sync.Mutex
+	refs int
+}
 
+var (
+	workspaceMarkStateMu sync.Mutex
+	workspaceMarkProcID  = rand.Text()
+	workspaceMarkNextGen uint64
+	workspaceActiveMarks = make(map[string]uint64) // cleanRoot -> active mark generation
+	workspaceLockTable   = make(map[string]*refCountedLock)
+)
+
+// lockWorkspaceMark serializes mark/sync operations for one workspace root and
+// releases the lock table entry once no caller holds or waits on it.
 func lockWorkspaceMark(workspaceRoot string) func() {
 	clean := filepath.Clean(strings.TrimSpace(workspaceRoot))
-	mu, _ := workspaceMarkLocks.LoadOrStore(clean, &sync.Mutex{})
-	m := mu.(*sync.Mutex)
-	m.Lock()
-	return m.Unlock
+	workspaceMarkStateMu.Lock()
+	entry := workspaceLockTable[clean]
+	if entry == nil {
+		entry = &refCountedLock{}
+		workspaceLockTable[clean] = entry
+	}
+	entry.refs++
+	workspaceMarkStateMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		workspaceMarkStateMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(workspaceLockTable, clean)
+		}
+		workspaceMarkStateMu.Unlock()
+	}
+}
+
+// SimulateEngineRestartForTest rotates the process-local mark ownership and drops
+// in-memory mark generations without touching on-disk workspace or mark files.
+func SimulateEngineRestartForTest() {
+	workspaceMarkStateMu.Lock()
+	workspaceMarkProcID = rand.Text()
+	clear(workspaceActiveMarks)
+	workspaceMarkStateMu.Unlock()
 }
 
 var (
@@ -101,8 +141,16 @@ func workspaceCheckpointMarkPath(storeDir, workspaceRoot string) string {
 	return filepath.Join(filepath.Dir(filepath.Clean(storeDir)), "workspace-marks", hex.EncodeToString(sum[:])+".json")
 }
 
+// WorkspaceCheckpointMarkPathForTest returns the on-disk mark path for a task.
+func WorkspaceCheckpointMarkPathForTest(task *api.WorkerTask) string {
+	if task == nil {
+		return ""
+	}
+	return workspaceCheckpointMarkPath(CheckpointStoreDirForTask(task), task.WorkspaceRoot)
+}
+
 // MarkWorkspaceAtCheckpoint atomically records that task.WorkspaceRoot currently holds
-// checkpointID, along with its workspace directory identity so recreation or mutation is detected.
+// checkpointID for this engine process, along with its workspace directory identity.
 func MarkWorkspaceAtCheckpoint(task *api.WorkerTask, checkpointID string) error {
 	if task == nil {
 		return nil
@@ -123,7 +171,7 @@ func MarkWorkspaceAtCheckpoint(task *api.WorkerTask, checkpointID string) error 
 }
 
 // WorkspaceAtCheckpoint reports whether task.WorkspaceRoot currently holds checkpointID
-// with an intact workspace directory identity.
+// for this engine process with an intact workspace directory identity.
 func WorkspaceAtCheckpoint(task *api.WorkerTask, checkpointID string) bool {
 	if task == nil {
 		return false
@@ -140,51 +188,78 @@ func WorkspaceAtCheckpoint(task *api.WorkerTask, checkpointID string) bool {
 	return workspaceAtCheckpointLocked(workspaceRoot, storeDir, checkpointID, len(roots) > 1)
 }
 
-// ClearWorkspaceCheckpointMark removes any checkpoint mark recorded for task.WorkspaceRoot.
-func ClearWorkspaceCheckpointMark(task *api.WorkerTask) {
+// ClearWorkspaceCheckpointMark invalidates any checkpoint mark for task.WorkspaceRoot.
+// The in-memory generation is dropped unconditionally before removing the on-disk file,
+// and any non-ENOENT removal error is returned so callers do not mutate on a failed clear.
+func ClearWorkspaceCheckpointMark(task *api.WorkerTask) error {
 	if task == nil {
-		return
+		return nil
 	}
 	workspaceRoot := strings.TrimSpace(task.WorkspaceRoot)
 	if workspaceRoot == "" {
-		return
+		return nil
 	}
 	storeDir := CheckpointStoreDirForTask(task)
 	unlock := lockWorkspaceMark(workspaceRoot)
 	defer unlock()
-	clearWorkspaceCheckpointMarkAllLocked(storeDir, workspaceRoot)
+	return clearWorkspaceCheckpointMarkAllLocked(storeDir, workspaceRoot)
 }
 
-// ClearWorkspaceCheckpointMarkForRoot removes any checkpoint mark recorded for workspaceRoot.
-func ClearWorkspaceCheckpointMarkForRoot(workspaceRoot string) {
+// ClearWorkspaceCheckpointMarkForRoot invalidates any checkpoint mark for workspaceRoot.
+func ClearWorkspaceCheckpointMarkForRoot(workspaceRoot string) error {
 	workspaceRoot = strings.TrimSpace(workspaceRoot)
 	if workspaceRoot == "" {
-		return
+		return nil
 	}
 	storeDir, _, _ := workspace.BranchCheckpoint(workspaceRoot)
 	unlock := lockWorkspaceMark(workspaceRoot)
 	defer unlock()
-	clearWorkspaceCheckpointMarkAllLocked(storeDir, workspaceRoot)
+	return clearWorkspaceCheckpointMarkAllLocked(storeDir, workspaceRoot)
 }
 
-func clearWorkspaceCheckpointMarkAllLocked(storeDir, workspaceRoot string) {
-	clearWorkspaceCheckpointMarkLocked(storeDir, workspaceRoot)
-	if branchStore, _, ok := workspace.BranchCheckpoint(workspaceRoot); ok && branchStore != "" && branchStore != storeDir {
-		clearWorkspaceCheckpointMarkLocked(branchStore, workspaceRoot)
+func clearWorkspaceCheckpointMarkAllLocked(storeDir, workspaceRoot string) error {
+	cleanRoot := filepath.Clean(workspaceRoot)
+	dropActiveMarkGeneration(cleanRoot)
+	var errs []error
+	if err := removeWorkspaceMarkFile(storeDir, cleanRoot); err != nil {
+		errs = append(errs, err)
 	}
-	stateRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Clean(workspaceRoot))))
+	if branchStore, _, ok := workspace.BranchCheckpoint(cleanRoot); ok && branchStore != "" && branchStore != storeDir {
+		if err := removeWorkspaceMarkFile(branchStore, cleanRoot); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	stateRoot := filepath.Dir(filepath.Dir(filepath.Dir(cleanRoot)))
 	beside := filepath.Join(enginepaths.WorkerRecoveryRootUnder(stateRoot), "checkpoints")
 	if beside != storeDir {
-		clearWorkspaceCheckpointMarkLocked(beside, workspaceRoot)
+		if err := removeWorkspaceMarkFile(beside, cleanRoot); err != nil {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
 }
 
-func clearWorkspaceCheckpointMarkLocked(storeDir, workspaceRoot string) {
-	markPath := workspaceCheckpointMarkPath(storeDir, workspaceRoot)
+func clearWorkspaceCheckpointMarkLocked(storeDir, workspaceRoot string) error {
+	cleanRoot := filepath.Clean(workspaceRoot)
+	dropActiveMarkGeneration(cleanRoot)
+	return removeWorkspaceMarkFile(storeDir, cleanRoot)
+}
+
+func dropActiveMarkGeneration(cleanRoot string) {
+	workspaceMarkStateMu.Lock()
+	delete(workspaceActiveMarks, cleanRoot)
+	workspaceMarkStateMu.Unlock()
+}
+
+func removeWorkspaceMarkFile(storeDir, cleanRoot string) error {
+	markPath := workspaceCheckpointMarkPath(storeDir, cleanRoot)
 	if markPath == "" {
-		return
+		return nil
 	}
-	_ = os.Remove(markPath)
+	if err := os.Remove(markPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("clear workspace checkpoint mark %q: %w", markPath, err)
+	}
+	return nil
 }
 
 func markWorkspaceAtCheckpointLocked(workspaceRoot, storeDir string, manifest checkpoint.Manifest, roots []projectroot.RootRef) error {
@@ -197,8 +272,16 @@ func markWorkspaceAtCheckpointLocked(workspaceRoot, storeDir string, manifest ch
 	if !ok {
 		return fmt.Errorf("workspace root %q is not a directory", cleanRoot)
 	}
+	workspaceMarkStateMu.Lock()
+	workspaceMarkNextGen++
+	gen := workspaceMarkNextGen
+	procID := workspaceMarkProcID
+	workspaceMarkStateMu.Unlock()
+
 	mark := workspaceCheckpointMark{
 		Version:       workspaceCheckpointMarkVersion,
+		ProcessID:     procID,
+		Generation:    gen,
 		CheckpointID:  manifest.CheckpointID,
 		WorkspaceRoot: cleanRoot,
 		MultiRoot:     len(roots) > 1,
@@ -211,13 +294,20 @@ func markWorkspaceAtCheckpointLocked(workspaceRoot, storeDir string, manifest ch
 	if err != nil {
 		return err
 	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.PathLocation(markPath),
 		Source:   bytes.NewReader(raw),
 		Mode:     0o600,
 		DirMode:  0o700,
-	})
-	return err
+	}); err != nil {
+		return err
+	}
+	workspaceMarkStateMu.Lock()
+	if workspaceMarkProcID == procID {
+		workspaceActiveMarks[cleanRoot] = gen
+	}
+	workspaceMarkStateMu.Unlock()
+	return nil
 }
 
 func populateAnchorIdentity(mark *workspaceCheckpointMark, cleanRoot string, manifest checkpoint.Manifest, roots []projectroot.RootRef) error {
@@ -282,6 +372,13 @@ func manifestEntryWorkspaceRel(entry checkpoint.ManifestEntry, roots []projectro
 
 func workspaceAtCheckpointLocked(workspaceRoot, storeDir, checkpointID string, multiRoot bool) bool {
 	cleanRoot := filepath.Clean(workspaceRoot)
+	workspaceMarkStateMu.Lock()
+	activeGen, hasActive := workspaceActiveMarks[cleanRoot]
+	procID := workspaceMarkProcID
+	workspaceMarkStateMu.Unlock()
+	if !hasActive || activeGen == 0 {
+		return false
+	}
 	markPath := workspaceCheckpointMarkPath(storeDir, cleanRoot)
 	if markPath == "" || strings.TrimSpace(checkpointID) == "" {
 		return false
@@ -295,6 +392,8 @@ func workspaceAtCheckpointLocked(workspaceRoot, storeDir, checkpointID string, m
 		return false
 	}
 	if mark.Version != workspaceCheckpointMarkVersion ||
+		mark.ProcessID != procID ||
+		mark.Generation != activeGen ||
 		mark.CheckpointID != checkpointID ||
 		mark.WorkspaceRoot != cleanRoot ||
 		mark.MultiRoot != multiRoot {
