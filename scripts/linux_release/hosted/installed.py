@@ -17,7 +17,7 @@ from ..campaign.artifact_bundle import Limits, retain_tree
 from ..campaign.guests import verify_execution_receipt
 from ..campaign.capacity import limits
 from ..campaign.environment import release
-from ..installed_evidence import artifacts
+from ..installed_evidence import artifacts, retained_file
 from ..campaign.execution import read
 from ..installed_results import admit
 from ..campaign.runtime import file_identity, stable
@@ -167,7 +167,28 @@ def freeze(selected: dict, checkout: Path, facts: dict) -> dict:
     return contract
 
 
-def _preserved_case_status(evidence_dir: Path, source_commit: str, capability: str, case: str) -> str:
+def _interrupted_binding_matches(leaf: Path, contract: dict, source_commit: str, artifact: dict) -> bool:
+    binding_path = leaf / 'binding.json'
+    if not binding_path.is_file():
+        return False
+    try:
+        binding = read(binding_path)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(binding, dict):
+        return False
+    bound_artifact = binding.get('artifact')
+    expected_nonce = contract.get('execution_nonce')
+    return (binding.get('source_commit') == source_commit
+            and isinstance(expected_nonce, str) and bool(expected_nonce)
+            and binding.get('execution_nonce') == expected_nonce
+            and isinstance(bound_artifact, dict)
+            and bound_artifact.get('id') == artifact['id']
+            and bound_artifact.get('identity') == artifact['identity'])
+
+
+def _preserved_case_status(evidence_dir: Path, source_commit: str, artifact: dict,
+                           capability: str, case: str, *, binding_valid: bool) -> str:
     if ((evidence_dir / capability / f'{case}-product-failure' / 'execution.json').is_file()
             or (evidence_dir / capability / case / 'driver-failure.json').is_file()):
         return 'failed'
@@ -178,24 +199,31 @@ def _preserved_case_status(evidence_dir: Path, source_commit: str, capability: s
         document = read(receipt)
     except (OSError, ValueError):
         return 'unverified'
-    if (isinstance(document, dict) and document.get('source_commit') == source_commit
+    case_artifact = document.get('artifact') if isinstance(document, dict) else None
+    if (isinstance(document, dict) and document.get('format_version') == 1
+            and document.get('source_commit') == source_commit
+            and isinstance(case_artifact, dict)
+            and case_artifact.get('id') == artifact['id']
+            and case_artifact.get('identity') == artifact['identity']
             and document.get('capability') == capability and document.get('case') == case
             and document.get('status') in {'passed', 'failed', 'unverified'}):
+        if document['status'] == 'passed' and not binding_valid:
+            return 'unverified'
         return document['status']
     return 'unverified'
 
 
 def _campaign_interrupted(campaign: dict, evidence_dir: Path) -> bool:
     for row in campaign.get('results', []):
+        if not isinstance(row, dict):
+            continue
         for case in row.get('cases', []):
+            if not isinstance(case, dict):
+                continue
             for record in case.get('evidence', []):
-                path = record.get('path') if isinstance(record, dict) else None
-                if not isinstance(path, str):
-                    continue
-                candidate = evidence_dir / path
-                if not candidate.is_file():
-                    continue
                 try:
+                    retained_file(record, evidence_dir)
+                    candidate = (evidence_dir / record['path']).resolve(strict=True)
                     document = read(candidate)
                 except (OSError, ValueError):
                     continue
@@ -209,8 +237,10 @@ def _campaign_interrupted(campaign: dict, evidence_dir: Path) -> bool:
 
 
 def _interrupted_admission(catalog: dict, final: dict, contract: dict, source_commit: str,
-                           evidence_dir: Path) -> tuple[dict, dict[str, int]]:
+                           leaf: Path) -> tuple[dict, dict[str, int]]:
+    evidence_dir = leaf / 'evidence'
     artifact = artifacts(final, source_commit)[contract['artifact_id']]
+    binding_valid = _interrupted_binding_matches(leaf, contract, source_commit, artifact)
     environment_id = contract['environment_id']
     variant_id = contract['variant_id']
     rows = [row for row in expand(catalog) if row['environment'] == environment_id
@@ -221,16 +251,22 @@ def _interrupted_admission(catalog: dict, final: dict, contract: dict, source_co
     for row in rows:
         case_outcomes = {}
         errors = ['campaign interrupted before final campaign assembly']
+        if not binding_valid:
+            errors.append('interrupted leaf binding could not be verified against the fresh execution request')
         for case in row['cases']:
-            status = _preserved_case_status(evidence_dir, source_commit, row['capability'], case)
+            status = _preserved_case_status(evidence_dir, source_commit, artifact, row['capability'], case,
+                                            binding_valid=binding_valid)
             counts[status] += 1
             case_outcomes[case] = status
             if status != 'passed':
                 errors.append(f'case {case}: {status}')
         row_status = 'failed' if 'failed' in case_outcomes.values() else 'unverified'
         admitted_rows.append({**row, 'status': row_status, 'cases': case_outcomes, 'errors': errors})
+    admission_errors = ['campaign interrupted before final campaign assembly']
+    if not binding_valid:
+        admission_errors.append('interrupted leaf binding could not be verified against the fresh execution request')
     admission = {'format_version': 1, 'source_commit': source_commit, 'accepted': False, 'interrupted': True,
-                 'errors': ['campaign interrupted before final campaign assembly'], 'rows': admitted_rows}
+                 'errors': admission_errors, 'rows': admitted_rows}
     return admission, counts
 
 
@@ -252,21 +288,25 @@ def retain(selected: dict, checkout: Path, facts: dict, output: Path) -> dict:
     # Keep unrelated/private bootstrap material restricted under ROOT; retain only scrubbed case evidence in output.
     target = output / 'target'
     target.mkdir(mode=0o755)
-    retain_tree(Path(contract['output']), target / 'leaf', root_files=set(),
+    leaf = target / 'leaf'
+    retain_tree(Path(contract['output']), leaf, root_files=set(),
                 optional_root_files=LEAF_COMPLETE_FILES, root_dirs={'evidence'}, limits=capacity)
     shutil.copyfile(ROOT / 'execution-request.json', target / 'execution-request.json')
-    campaign_path = target / 'leaf' / 'campaign.json'
-    execution_path = target / 'leaf' / 'execution.json'
+    campaign_path = leaf / 'campaign.json'
+    execution_path = leaf / 'execution.json'
     if campaign_path.is_file() and execution_path.is_file():
+        missing = sorted(name for name in LEAF_COMPLETE_FILES if not (leaf / name).is_file())
+        if missing:
+            raise ValueError('complete hosted leaf is missing required metadata: ' + ', '.join(missing))
         verify_execution_receipt(target, contract, selected['source_commit'], selected['controller_tree'])
         campaign = read(campaign_path)
-        admission = admit(catalog, campaign, final, selected['source_commit'], target / 'leaf/evidence')
+        admission = admit(catalog, campaign, final, selected['source_commit'], leaf / 'evidence')
         counts = {status: sum(case['status'] == status for row in campaign['results'] for case in row['cases'])
                   for status in ('passed', 'failed', 'unverified')}
-        interrupted = _campaign_interrupted(campaign, target / 'leaf/evidence')
+        interrupted = _campaign_interrupted(campaign, leaf / 'evidence')
         complete = not interrupted
     else:
-        admission, counts = _interrupted_admission(catalog, final, contract, selected['source_commit'], target / 'leaf/evidence')
+        admission, counts = _interrupted_admission(catalog, final, contract, selected['source_commit'], leaf)
         interrupted = True
         complete = False
     report = {'format_version': 1, 'selection': selected, 'desktop': facts, 'case_counts': counts,
