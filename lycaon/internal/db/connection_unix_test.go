@@ -261,3 +261,31 @@ func TestOpenRejectsUnwritableStoreDirectory(t *testing.T) {
 		t.Fatalf("reason = %q, want %q", incompatible.Reason, RecoveryReasonStorageUnavailable)
 	}
 }
+
+func TestVerifyPrivateStoreFilesRejectsPermissiveAndLinkedSidecars(t *testing.T) {
+	oldMask := syscall.Umask(0o022)
+	defer syscall.Umask(oldMask)
+
+	base := t.TempDir()
+	dbPath := filepath.Join(base, "store.db")
+	testutil.FailErr(t, "write db", os.WriteFile(dbPath, []byte("x"), 0o600))
+	testutil.FailErr(t, "chmod db 0600", os.Chmod(dbPath, 0o600))
+	testutil.FailErr(t, "verify private db", verifyPrivateStoreFiles(dbPath))
+
+	shmPath := dbPath + "-shm"
+	testutil.FailErr(t, "write permissive -shm", os.WriteFile(shmPath, []byte("x"), 0o644))
+	testutil.FailErr(t, "chmod permissive -shm", os.Chmod(shmPath, 0o644))
+	if err := verifyPrivateStoreFiles(dbPath); err == nil {
+		t.Fatal("verifyPrivateStoreFiles accepted 0644 -shm sidecar")
+	}
+
+	// Hard-linked 0600 sidecar must also be rejected without modifying the target.
+	testutil.FailErr(t, "remove permissive -shm", os.Remove(shmPath))
+	outside := filepath.Join(base, "outside.txt")
+	testutil.FailErr(t, "write outside", os.WriteFile(outside, []byte("x"), 0o600))
+	testutil.FailErr(t, "chmod outside 0600", os.Chmod(outside, 0o600))
+	testutil.FailErr(t, "hardlink -shm", os.Link(outside, shmPath))
+	if err := verifyPrivateStoreFiles(dbPath); err == nil {
+		t.Fatal("verifyPrivateStoreFiles accepted hard-linked -shm sidecar")
+	}
+}
