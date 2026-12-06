@@ -87,6 +87,7 @@ jobs:
   credentials:
     needs: [source, static]
     uses: ./.github/workflows/release-secrets-check.yml
+    secrets: inherit
     with:
       source_sha: ${{ needs.source.outputs.source-sha }}
 
