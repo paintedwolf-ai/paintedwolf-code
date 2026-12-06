@@ -264,7 +264,8 @@ class TerminalProcessTests(TerminalFixture):
                  "options": [], "flags": [], "packages": []}
         plan = {
             "batch": {"ticket": batch.entry["ticket"], "workers": 1, "members": [req_ticket], "source": str(self.root)},
-            "requests": [{"ticket": req_ticket, "order": 1,
+            "requests": [{"ticket": req_ticket, "order": 1, "source": str(self.root),
+                          "queued_at": 0.0, "compatibility": {},
                           "plan": {"names": ["fixture:sigterm"], "stages": [stage]}}],
         }
         (directory / "plan.json").write_text(json.dumps(plan))
