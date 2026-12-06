@@ -64,7 +64,7 @@
     {
      "events": [
       {
-       "introduced": "4.0.0"
+       "introduced": "0"
       },
       {
        "fixed": "4.0.5"
@@ -85,7 +85,7 @@
  },
  "details": "Argo has incomplete fix for CVE-2026-31892: hostNetwork, securityContext, serviceAccountName bypass templateReferencing Strict/Secure in github.com/argoproj/argo-workflows",
  "id": "GO-2026-5072",
- "modified": "2026-06-25T18:26:48Z",
+ "modified": "2026-12-04T21:11:31Z",
  "published": "2026-06-25T18:26:48Z",
  "references": [
   {
