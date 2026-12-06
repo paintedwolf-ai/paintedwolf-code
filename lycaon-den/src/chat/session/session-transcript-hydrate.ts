@@ -4,7 +4,7 @@ import type { AppStore } from "../../store/app-state-model.ts";
 import { reconcilePendingOnBaseline } from "../send/pending-sends.ts";
 import { syncWorkersFromSessionTranscript } from "../worker/workers-model.ts";
 import {
-  fetchWorkflowState,
+  fetchWorkflowStateResult,
   mergeWorkflowRunsFromMessages,
 } from "../workflow/workflow-actions.ts";
 import { spanFromWireBounds } from "../transcript/layout/transcript-window.ts";
@@ -21,7 +21,7 @@ export async function applySessionTranscriptSnapshot(
 ): Promise<void> {
   const epoch = appStore.state.sessionViewEpoch;
   const workflowEpoch = appStore.state.workflowEventEpoch;
-  const workflow = await fetchWorkflowState(
+  const { snapshot: workflow, catalogLoaded, catalogRead } = await fetchWorkflowStateResult(
     appStore,
     client,
     sessionId,
@@ -47,10 +47,15 @@ export async function applySessionTranscriptSnapshot(
     return;
   }
   if (appStore.state.workflowEventEpoch === workflowEpoch) {
+    const applyCatalog = catalogLoaded && !!catalogRead?.isFresh(epoch);
+    const workflowCatalog = applyCatalog
+      ? workflow.workflowCatalog
+      : appStore.state.workflowCatalog;
+    if (applyCatalog && catalogRead) catalogRead.commit(epoch);
     appStore.actions.setWorkflowState(sessionId, epoch, {
       activeWorkflowRun: workflow.activeWorkflowRun,
       workflowRuns: mergedRuns,
-      workflowCatalog: workflow.workflowCatalog,
+      workflowCatalog,
       blueprints: workflow.blueprints,
     });
   }

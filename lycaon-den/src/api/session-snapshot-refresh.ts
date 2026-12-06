@@ -17,6 +17,13 @@ export function resetSessionSnapshotReads(context: object): void {
   readsByContext.delete(context);
 }
 
+/** Tracks the active backend generation without claiming a session snapshot read slot. */
+export function captureBackendReadGuard(appStore: AppStore): () => boolean {
+  const context = appStore.actions;
+  const reads = pendingReads(context);
+  return () => readsByContext.get(context) === reads;
+}
+
 export function sessionSnapshotReadFence(context: object) {
   const reads = pendingReads(context);
   return {

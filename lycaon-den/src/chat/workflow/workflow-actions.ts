@@ -1,6 +1,9 @@
 import { beginSessionModeAdmission, sessionModeView } from "../session/session-mode-state.ts";
 import { upgradeSessionMode } from "../session/session-mode-upgrade.ts";
-import { beginSessionSnapshotRead } from "../../api/session-snapshot-refresh.ts";
+import {
+  beginSessionSnapshotRead,
+  captureBackendReadGuard,
+} from "../../api/session-snapshot-refresh.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
   Message,
@@ -72,14 +75,61 @@ export type WorkflowStateSnapshot = {
   blueprints: BlueprintSummary[];
 };
 
-export async function fetchWorkflowState(
+export type RefreshWorkflowCatalogOptions = {
+  /** Optional caller-scoped freshness check (active session/project/client). */
+  isCurrent?: () => boolean;
+};
+
+type WorkflowCatalogTracker = {
+  nextSeq: number;
+  appliedEpoch: number;
+  appliedSeq: number;
+};
+
+type WorkflowCatalogRead = {
+  seq: number;
+  isFresh: (epoch: number) => boolean;
+  commit: (epoch: number) => void;
+};
+
+export type WorkflowStateFetchResult = {
+  snapshot: WorkflowStateSnapshot;
+  catalogLoaded: boolean;
+  catalogRead?: WorkflowCatalogRead;
+};
+
+const workflowCatalogTrackers = new WeakMap<AppStore, WorkflowCatalogTracker>();
+
+function catalogTrackerFor(appStore: AppStore): WorkflowCatalogTracker {
+  let tracker = workflowCatalogTrackers.get(appStore);
+  if (!tracker) {
+    tracker = { nextSeq: 0, appliedEpoch: -1, appliedSeq: 0 };
+    workflowCatalogTrackers.set(appStore, tracker);
+  }
+  return tracker;
+}
+
+function beginWorkflowCatalogRead(appStore: AppStore): WorkflowCatalogRead {
+  const tracker = catalogTrackerFor(appStore);
+  const seq = ++tracker.nextSeq;
+  return {
+    seq,
+    isFresh: (epoch: number) => tracker.appliedEpoch !== epoch || seq >= tracker.appliedSeq,
+    commit: (epoch: number) => {
+      tracker.appliedEpoch = epoch;
+      tracker.appliedSeq = seq;
+    },
+  };
+}
+
+export async function fetchWorkflowStateResult(
   appStore: AppStore,
   client: LycaonClient,
   sessionId: string,
   projectDir: string,
   projects: readonly Project[],
   opts?: RefreshWorkflowOptions,
-): Promise<WorkflowStateSnapshot> {
+): Promise<WorkflowStateFetchResult> {
   const loadCatalog = opts?.catalog !== false;
   const loadHistory = opts?.history !== false;
   const loadBlueprints = opts?.blueprints ?? (loadCatalog || loadHistory);
@@ -90,8 +140,16 @@ export async function fetchWorkflowState(
     ? client.listSessionWorkflowRuns(sessionId, { limit: 50 }).then((page) => page.runs)
     : Promise.resolve(appStore.state.workflowRuns);
   // Catalog failures do not block transcript hydration or wipe an already-loaded catalog.
+  const catalogRead = loadCatalog ? beginWorkflowCatalogRead(appStore) : undefined;
+  let catalogLoaded = false;
   const catalogP = loadCatalog
-    ? client.listWorkflows({ projectId, sessionId }).catch(() => appStore.state.workflowCatalog)
+    ? client
+        .listWorkflows({ projectId, sessionId })
+        .then((items) => {
+          catalogLoaded = true;
+          return items;
+        })
+        .catch(() => appStore.state.workflowCatalog)
     : Promise.resolve(appStore.state.workflowCatalog);
   const blueprintsP =
     loadBlueprints && projectId
@@ -106,11 +164,34 @@ export async function fetchWorkflowState(
   ]);
 
   return {
-    activeWorkflowRun: active ?? undefined,
-    workflowRuns: runs,
-    workflowCatalog: catalog,
-    blueprints: blueprintSummaries,
+    snapshot: {
+      activeWorkflowRun: active ?? undefined,
+      workflowRuns: runs,
+      workflowCatalog: catalog,
+      blueprints: blueprintSummaries,
+    },
+    catalogLoaded,
+    catalogRead,
   };
+}
+
+export async function fetchWorkflowState(
+  appStore: AppStore,
+  client: LycaonClient,
+  sessionId: string,
+  projectDir: string,
+  projects: readonly Project[],
+  opts?: RefreshWorkflowOptions,
+): Promise<WorkflowStateSnapshot> {
+  const { snapshot } = await fetchWorkflowStateResult(
+    appStore,
+    client,
+    sessionId,
+    projectDir,
+    projects,
+    opts,
+  );
+  return snapshot;
 }
 
 const workflowRefreshes = new WeakMap<AppStore, object>();
@@ -127,7 +208,7 @@ export async function refreshWorkflowState(
   const eventEpoch = appStore.state.workflowEventEpoch;
   const request = {};
   if (appStore.state.currentSession?.id?.trim() === sessionId.trim()) workflowRefreshes.set(appStore, request);
-  const snapshot = await fetchWorkflowState(
+  const { snapshot, catalogLoaded, catalogRead } = await fetchWorkflowStateResult(
     appStore,
     client,
     sessionId,
@@ -136,7 +217,73 @@ export async function refreshWorkflowState(
     opts,
   );
   if (workflowRefreshes.get(appStore) !== request || appStore.state.workflowEventEpoch !== eventEpoch) return;
-  appStore.actions.setWorkflowState(sessionId, epoch, snapshot);
+  const applyCatalog = catalogLoaded && !!catalogRead?.isFresh(epoch);
+  const workflowCatalog = applyCatalog
+    ? snapshot.workflowCatalog
+    : appStore.state.workflowCatalog;
+  if (
+    applyCatalog &&
+    catalogRead &&
+    appStore.state.currentSession?.id?.trim() === sessionId.trim() &&
+    appStore.state.sessionViewEpoch === epoch
+  ) {
+    catalogRead.commit(epoch);
+  }
+  appStore.actions.setWorkflowState(sessionId, epoch, {
+    ...snapshot,
+    workflowCatalog,
+  });
+}
+
+/** Catalog-only refresh for the workflow picker; never touches run/history/blueprints or supersedes full hydration. */
+export async function refreshWorkflowCatalog(
+  appStore: AppStore,
+  client: LycaonClient,
+  sessionId: string,
+  projectDir: string,
+  projects: readonly Project[],
+  opts?: RefreshWorkflowCatalogOptions,
+): Promise<void> {
+  const normalizedSessionId = sessionId.trim();
+  const currentSession = appStore.state.currentSession;
+  if (!normalizedSessionId || currentSession?.id?.trim() !== normalizedSessionId) return;
+
+  const projectId = projectIdForPath(projects, projectDir);
+  const currentProjectId = currentSession.project_id?.trim() || undefined;
+  if (projectId && currentProjectId && projectId.trim() !== currentProjectId) return;
+  const expectedProjectId = projectId?.trim() || currentProjectId;
+
+  const epoch = appStore.state.sessionViewEpoch;
+  const isSameBackend = captureBackendReadGuard(appStore);
+  const catalogRead = beginWorkflowCatalogRead(appStore);
+
+  let catalog: WorkflowSummary[];
+  try {
+    catalog = await client.listWorkflows({ projectId, sessionId });
+  } catch {
+    // Transient catalog errors preserve any already-loaded catalog.
+    return;
+  }
+
+  if (
+    !isSameBackend() ||
+    !catalogRead.isFresh(epoch) ||
+    (opts?.isCurrent && !opts.isCurrent())
+  ) {
+    return;
+  }
+
+  const activeSession = appStore.state.currentSession;
+  if (
+    activeSession?.id?.trim() !== normalizedSessionId ||
+    appStore.state.sessionViewEpoch !== epoch ||
+    (expectedProjectId !== undefined && activeSession.project_id?.trim() !== expectedProjectId)
+  ) {
+    return;
+  }
+
+  catalogRead.commit(epoch);
+  appStore.actions.setWorkflowCatalog(sessionId, epoch, catalog, expectedProjectId);
 }
 
 async function mutateWorkflowAndRefresh<T>(

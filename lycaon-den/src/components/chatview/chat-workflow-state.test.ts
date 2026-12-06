@@ -1,9 +1,12 @@
-import { createRoot, flush } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createChatWorkflowState } from "./chat-workflow-state.ts";
 import type { WorkflowSummary } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import { emptyProjects } from "../../test/projects-fixture.ts";
+import { wireProject } from "../../api/mocks/project-fixture.ts";
 
 vi.mock("../../platform/connection/app-connection.ts", () => ({
   getLycaonClient: () => null,
@@ -210,5 +213,58 @@ describe("createChatWorkflowState", () => {
     await vi.waitFor(() => expect(workflow.busy()).toBe(false));
     expect(workflow.error()).toBe("This workflow needs Agent.");
     expect(clientOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("loads catalog via catalog-only fetch on openPicker and ignores stale project/client replies", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession({
+      mode: "agent",
+      started: true,
+      root_session_id: "sess-1",
+      id: "sess-1",
+      owner_person_id: "00000000-0000-4000-8000-000000000002",
+      project_id: "proj-1",
+      posture: "build",
+      status: "idle",
+      created_at: "t",
+      activity_at: "t",
+      updated_at: "t",
+    });
+    const [projectDir, setProjectDir] = createSignal("/repo-a");
+    let resolveCatalog!: (items: WorkflowSummary[]) => void;
+    const pendingCatalog = new Promise<WorkflowSummary[]>((resolve) => {
+      resolveCatalog = resolve;
+    });
+    const clientA = stubClient({
+      getActiveWorkflowRun: vi.fn(),
+      listWorkflows: vi.fn(() => pendingCatalog),
+    });
+    const clientB = stubClient({
+      getActiveWorkflowRun: vi.fn(),
+      listWorkflows: vi.fn().mockResolvedValue([]),
+    });
+    let currentClient = clientA;
+    const workflow = mountWorkflow({
+      appStore,
+      projects: [wireProject("/repo-a", "proj-1")],
+      sessionId: () => "sess-1",
+      projectDir,
+      catalogRun: () => null,
+      workflowsOpen: () => false,
+      setWorkflowsOpen: vi.fn(),
+      scrollToRun: vi.fn(),
+      clientOrThrow: () => currentClient,
+    });
+
+    flush(() => workflow.openPicker());
+    expect(clientA.listWorkflows).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-1" });
+    expect(clientA.getActiveWorkflowRun).not.toHaveBeenCalled();
+
+    setProjectDir("/repo-b");
+    currentClient = clientB;
+    resolveCatalog([{ id: "plan", version: "1.0.0", name: "Plan", trigger: "/plan" }]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(appStore.state.workflowCatalog).toEqual([]);
   });
 });
