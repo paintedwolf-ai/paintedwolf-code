@@ -164,6 +164,57 @@ describe("refreshWorkflowState", () => {
     expect(store.state.workflowCatalog).toEqual([plan]);
   });
 
+  it("drops stale catalog when workflowEventEpoch and backend generation both advance", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({
+      mode: "agent" as const,
+      started: true,
+      root_session_id: "s1",
+      id: "s1", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t",
+    });
+    const oldRun: WorkflowRun = { ...terminalRun, status: "running" };
+    const stalePlan = { id: "stale", version: "1.0.0", name: "Stale", trigger: "/stale" } as WorkflowSummary;
+    let finish!: (run: WorkflowRun) => void;
+    const active = new Promise<WorkflowRun>((resolve) => { finish = resolve; });
+    const refreshing = refreshWorkflowState(store, stubClient({
+      getActiveWorkflowRun: () => active,
+      listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
+      listWorkflows: async () => [stalePlan],
+    }), "s1", "/project", []);
+    store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
+    resetSessionSnapshotReads(store.actions);
+    finish(oldRun);
+    await refreshing;
+    expect(store.state.workflowCatalog).toEqual([]);
+  });
+
+  it("does not overwrite a newer committed catalog when an older refreshWorkflowState finishes after an epoch bump", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({
+      mode: "agent" as const,
+      started: true,
+      root_session_id: "s1",
+      id: "s1", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t",
+    });
+    const oldRun: WorkflowRun = { ...terminalRun, status: "running" };
+    const olderPlan = { id: "older", version: "1.0.0", name: "Older", trigger: "/older" } as WorkflowSummary;
+    const newerPlan = { id: "newer", version: "1.0.0", name: "Newer", trigger: "/newer" } as WorkflowSummary;
+    let finish!: (run: WorkflowRun) => void;
+    const active = new Promise<WorkflowRun>((resolve) => { finish = resolve; });
+    const olderRefresh = refreshWorkflowState(store, stubClient({
+      getActiveWorkflowRun: () => active,
+      listSessionWorkflowRuns: async () => ({ runs: [oldRun] }),
+      listWorkflows: async () => [olderPlan],
+    }), "s1", "/project", []);
+    await refreshWorkflowCatalog(store, stubClient({
+      listWorkflows: async () => [newerPlan],
+    }), "s1", "/project", []);
+    store.actions.applyWorkflowRunEvent({ run: { ...oldRun, revision: 2, status: "paused" } });
+    finish(oldRun);
+    await olderRefresh;
+    expect(store.state.workflowCatalog).toEqual([newerPlan]);
+  });
+
   it("keeps a newer streamed run when an earlier refresh completes", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession({

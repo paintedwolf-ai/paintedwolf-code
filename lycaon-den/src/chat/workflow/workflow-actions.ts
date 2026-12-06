@@ -187,6 +187,7 @@ export async function refreshWorkflowState(
 ): Promise<void> {
   const epoch = appStore.state.sessionViewEpoch;
   const eventEpoch = appStore.state.workflowEventEpoch;
+  const isSameBackend = captureBackendReadGuard(appStore);
   const request = {};
   if (appStore.state.currentSession?.id?.trim() === sessionId.trim()) workflowRefreshes.set(appStore, request);
   const { snapshot, catalogLoaded, catalogRead } = await fetchWorkflowStateResult(
@@ -198,6 +199,7 @@ export async function refreshWorkflowState(
     opts,
   );
   const isSameSession =
+    isSameBackend() &&
     appStore.state.currentSession?.id?.trim() === sessionId.trim() &&
     appStore.state.sessionViewEpoch === epoch;
   const applyCatalog = catalogLoaded && !!catalogRead?.isFresh(epoch);
@@ -208,6 +210,7 @@ export async function refreshWorkflowState(
     }
     return;
   }
+  if (!isSameSession) return;
   const workflowCatalog = applyCatalog
     ? snapshot.workflowCatalog
     : appStore.state.workflowCatalog;
