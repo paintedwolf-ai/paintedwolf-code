@@ -121,7 +121,12 @@ func (b *serveBuilder) wireServer() error {
 				return nil
 			},
 			park: func(ctx context.Context, projectID string) error {
-				err := sourcefeed.StopProjectWatch(ctx, projectID)
+				var err error
+				if b.server.Server != nil {
+					err = b.server.Server.Sources.Watch.StopProjectWatch(ctx, projectID)
+				} else {
+					err = sourcefeed.StopProjectWatch(ctx, projectID)
+				}
 				sourcecatalog.Process().Trees.SuspendProjectStores(projectID)
 				return err
 			},

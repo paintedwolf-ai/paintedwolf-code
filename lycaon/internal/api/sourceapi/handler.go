@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -218,6 +219,7 @@ type Watch struct {
 	ScanCadence          *scancadence.Service
 	SourceInventory      InventoryService
 	WatchNeedsSeed       func(rootPath string) bool
+	CoverageForRoot      func(rootPath string) repochange.WatchCoverage
 	StartCredentialIndex func(projectID string)
 	background           *taskgroup.Group
 	responses            *httpio.Responder
@@ -226,6 +228,7 @@ type Watch struct {
 	watchBindingMu       sync.Mutex
 	suspendedWatches     map[string]int
 	sourceWatchJobs      map[string]*sourceWatchJob
+	watchCoverage        map[string]*projectWatchCoverage
 	sourceWatchMu        sync.Mutex
 }
 
@@ -312,6 +315,9 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	h.Views.Trees = h.Trees
 	h.Views.Workspace = h.Workspace
 	h.Workspace.Watch = h.Watch
+	h.Editor.OnDocumentOpened = func(ctx context.Context, p *project.Project) {
+		h.Watch.ScheduleDegradedWatchRecovery(ctx, p)
+	}
 	h.Briefings = briefingadmin.New(responses, briefingadmin.Dependencies{EditorDocuments: deps.EditorDocuments, Briefings: deps.Briefings, ProjectRegistry: deps.ProjectRegistry, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, WorkerBranchRoot: h.Workspace.WorkerBranchRoot})
 	return h
 }
