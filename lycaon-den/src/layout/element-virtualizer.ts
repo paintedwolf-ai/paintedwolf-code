@@ -72,7 +72,8 @@ export function createElementVirtualizer<ScrollElement extends Element, ItemElem
   };
 
   let syncing = false;
-  let syncOptions: () => unknown = () => {};
+  let mounted = false;
+  let syncOptions: () => ReturnType<typeof readOptions> = readOptions;
 
   // Scroll correction reads the measured extent immediately.
   const reactiveItems = () => {
@@ -93,8 +94,7 @@ export function createElementVirtualizer<ScrollElement extends Element, ItemElem
     },
   });
 
-  syncOptions = createMemo(() => {
-    const current = readOptions();
+  const applyOptions = (current: ReturnType<typeof readOptions>) => {
     syncing = true;
     try {
       untrack(() => {
@@ -113,13 +113,24 @@ export function createElementVirtualizer<ScrollElement extends Element, ItemElem
     } finally {
       syncing = false;
     }
+  };
+
+  syncOptions = createMemo(() => {
+    const current = readOptions();
+    if (mounted) applyOptions(current);
     return current;
   });
 
   onCleanup(core._didMount());
 
-  // Keeps observers bound when no memo currently reads the virtual range.
-  createRenderEffect(syncOptions, () => {});
+  // Apply initial options after callers finish wrapping `virtualizer.setOptions`,
+  // and keep observers bound when no memo currently reads the virtual range.
+  createRenderEffect(syncOptions, (current) => {
+    if (!mounted) {
+      mounted = true;
+      applyOptions(current);
+    }
+  });
 
   return virtualizer;
 }

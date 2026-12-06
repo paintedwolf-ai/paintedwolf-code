@@ -36,7 +36,9 @@ export function mutateSessionActivity(
     Object.keys(entry.activities ?? {}).length === 0
   ) {
     delete draft.sessionActivity[sessionId];
+    return;
   }
+  entry.revision = (entry.revision ?? 0) + 1;
 }
 
 export function createSessionActivityActions(state: AppState, setState: StoreSetter<AppState>): Pick<AppStoreActions,
