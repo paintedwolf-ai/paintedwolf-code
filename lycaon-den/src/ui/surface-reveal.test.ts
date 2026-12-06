@@ -110,7 +110,7 @@ describe("useSurfaceReveal", () => {
     expect(dropped).not.toHaveBeenCalled();
   });
 
-  it("afterPaint and useSurfaceReveal fall back after 120ms when visible rAF stalls", () => {
+  it("afterPaint and useSurfaceReveal fall back after 250ms when visible rAF stalls", () => {
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
       get: () => "visible",
@@ -127,12 +127,12 @@ describe("useSurfaceReveal", () => {
     expect(surfaceRevealDom(boot)["aria-hidden"]).toBe(true);
     expect(surfaceRevealDom(boot).inert).toBe(true);
 
-    // rAF never fires (headless/dummy display VSync stall), timer advances to 119ms -> still pending.
-    vi.advanceTimersByTime(119);
+    // rAF never fires (headless/dummy display VSync stall), timer advances to 249ms -> still pending.
+    vi.advanceTimersByTime(249);
     flush();
     expect(boot.ready()).toBe(false);
 
-    // At 120ms, fallback settles, cancels pending rAF handles, and clears aria-hidden/inert.
+    // At 250ms, fallback settles, cancels pending rAF handles, and clears aria-hidden/inert.
     vi.advanceTimersByTime(1);
     flush();
     expect(boot.ready()).toBe(true);
