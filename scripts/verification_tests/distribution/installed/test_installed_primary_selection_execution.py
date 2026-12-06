@@ -498,9 +498,12 @@ class PrimarySelectionDriverTests(unittest.TestCase):
             mock.patch.object(dps.time, "sleep", return_value=None),
         ):
             res = dps.execute_primary_selection(BINDING, Path(tmp))
+            obs = json.loads(
+                (Path(tmp) / "clipboard" / "primary-selection" / "execution.json").read_text()
+            )["observations"]
 
         self.assertEqual(res["status"], "passed")
-        self.assertEqual(res["observations"]["observation_channel"], "app_copy_readback")
+        self.assertEqual(obs["observation_channel"], "app_copy_readback")
 
         no_comp = _NoComponentNode()
         self.assertIsNone(dps._focus_composer(no_comp))
@@ -515,6 +518,9 @@ class PrimarySelectionDriverTests(unittest.TestCase):
             mock.patch.object(dps, "_find_installed_composer", return_value=({"pid": 4242, "window_id": "0x42"}, no_comp)),
         ):
             res2 = dps.execute_primary_selection(BINDING, Path(tmp))
+            obs2 = json.loads(
+                (Path(tmp) / "clipboard" / "primary-selection" / "execution.json").read_text()
+            )["observations"]
 
         self.assertEqual(res2["status"], "unverified")
-        self.assertEqual(res2["observations"]["reason"], "installed-app-composer-component-unavailable")
+        self.assertEqual(obs2["reason"], "installed-app-composer-component-unavailable")
