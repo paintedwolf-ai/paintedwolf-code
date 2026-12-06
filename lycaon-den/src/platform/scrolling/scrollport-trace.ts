@@ -9,7 +9,7 @@ import {
 } from "./scrollport-motion-types.ts";
 
 /** Maximum frames a natural-height excursion may last to count as a transient. */
-export const NATURAL_HEIGHT_TRANSIENT_MAX_FRAMES = 3;
+const NATURAL_HEIGHT_TRANSIENT_MAX_FRAMES = 3;
 
 const NON_APPLICATION_SOURCES: ReadonlySet<ScrollportCommitSource> = new Set([
   "thumb_drag",
@@ -48,7 +48,7 @@ export function scrollportHostLabel(host: HTMLElement): string {
 }
 
 /** Deepest element currently matching `:hover`, or `"none"`. */
-export function hoveredElementLabel(doc: Document | null | undefined): string {
+function hoveredElementLabel(doc: Document | null | undefined): string {
   if (!doc) return "none";
   const matches = doc.querySelectorAll(":hover");
   const deepest = matches.length > 0 ? matches[matches.length - 1] : null;
