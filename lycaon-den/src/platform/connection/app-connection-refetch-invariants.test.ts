@@ -50,18 +50,23 @@ function makeProgress(revision: number): ProgressDigest {
 
 function makeBootstrap(session: Session, progressRevision: number): SessionBootstrap {
   return {
-    session,
-    progress: makeProgress(progressRevision),
-    queue: { revision: 0, hold: false, sending: false, queue_items: [] },
-    workers: [],
-    checkpoints: [],
     event_cursor: `cursor-${progressRevision}`,
+    session,
     transcript: {
       messages: [],
       turn_clocks: {},
       turn_loads: {},
       watermark: 0,
     },
+    progress: makeProgress(progressRevision),
+    turn_clock: { session_id: session.id, active_ms: 0, work_ms: 0, running: false },
+    findings: { findings: [], revision: 0 },
+    queue: { revision: 0, hold: false, sending: false, queue_items: [] },
+    coordinator: {},
+    background_outputs: [],
+    previews: [],
+    workers: [],
+    checkpoints: [],
   };
 }
 
