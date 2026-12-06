@@ -596,6 +596,27 @@ class ClipboardDriverTests(unittest.TestCase):
                 )
         self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
 
+    def test_activate_x11_window_dismisses_gnome_overview_before_windowactivate(self):
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **_kwargs):
+            calls.append(list(cmd))
+            if cmd[0] == "/usr/bin/xdotool" and cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x555\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        env = {"DISPLAY": ":99", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}
+        with (
+            mock.patch.object(desktop_clipboard._x11_ownership.shutil, "which", return_value="/usr/bin/gdbus"),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run),
+        ):
+            wid = desktop_clipboard._activate_x11_window(env, "/usr/bin/xdotool", window_id="0x555")
+        self.assertEqual(wid, "0x555")
+        self.assertEqual(calls[0][0], "/usr/bin/gdbus")
+        self.assertIn("OverviewActive", calls[0])
+        self.assertIn("<false>", calls[0])
+        self.assertEqual(calls[1], ["/usr/bin/xdotool", "windowactivate", "--sync", "0x555"])
+
     def test_clipboard_missing_component_without_valid_geometry_returns_unverified_without_passing_paste(self):
         class _NoComponentNode:
             name = "Describe your idea"

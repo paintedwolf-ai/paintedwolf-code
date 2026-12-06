@@ -2320,3 +2320,17 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertIn('OverviewActive', overview_calls[0])
         self.assertIn('<false>', overview_calls[0])
         self.assertEqual(overview_calls[1], ['/usr/bin/xdotool', 'windowactivate', '--sync', '555'])
+
+        # 9. dismiss_gnome_shell_overview is a no-op without gdbus and swallows OSError best-effort.
+        with patch.object(ownership.shutil, 'which', return_value=None):
+            called_no_gdbus = MagicMock()
+            ownership.dismiss_gnome_shell_overview(
+                {'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1002/bus'},
+                run=called_no_gdbus,
+            )
+            called_no_gdbus.assert_not_called()
+        with patch.object(ownership.shutil, 'which', return_value='/usr/bin/gdbus'):
+            ownership.dismiss_gnome_shell_overview(
+                {'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1002/bus'},
+                run=MagicMock(side_effect=OSError('bus unavailable')),
+            )

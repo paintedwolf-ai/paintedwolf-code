@@ -228,6 +228,7 @@ def _activate_x11_window(
     if not candidate_wids:
         raise CaseUnavailable("installed-app-x11-window-unavailable")
 
+    _x11_ownership.dismiss_gnome_shell_overview(env, run=subprocess.run)
     pinned_strs = {str(w) for w in pinned_wids}
     saw_xres_unavailable = False
     saw_owned_candidate = False
