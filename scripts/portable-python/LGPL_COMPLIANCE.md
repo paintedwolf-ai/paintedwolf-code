@@ -45,7 +45,7 @@ Under LGPL-3.0 Sections 4(d) and 4(e), a recipient may modify `fpdf2` or `pygal`
 
 ### Step 2: Rebuild the Deterministic Checked-Hash `.pyc` Image
 Run `build-image.py` with the cumulative WASI archive `python-3.12.0-wasi-v0.6.0.tar.gz` from the
-[pinned v0.6.0 engine release](https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/tag/pw-cpython-wasi-engine-v0.6.0).
+[pinned v0.6.1 engine release](https://github.com/paintedwolf-ai/paintedwolf-python-engine/releases/tag/pw-cpython-wasi-engine-v0.6.1).
 The builder downloads and verifies the archive using `lock.json`.
 
 ```bash
