@@ -67,8 +67,12 @@ export function createShellAttention(props: Dependencies) {
   onCleanup(
     createSeenMarker({
       readable: readableSession,
-      // Status changes refresh the visible chat's seen stamp while it is being read.
-      revision: () => props.appStore.state.currentSession?.status ?? "",
+      // Status changes on the readable chat refresh its seen stamp while it is being read.
+      revision: () => {
+        const sessionId = readableSession();
+        const current = props.appStore.state.currentSession;
+        return sessionId && current?.id === sessionId ? (current.status ?? "") : "";
+      },
       mark: clearNotificationsOnRead(async (sessionId) => {
         const session = await getLycaonClient()?.markSessionSeen(sessionId);
         if (session) props.appStore.actions.noteSessionSeen(session);
