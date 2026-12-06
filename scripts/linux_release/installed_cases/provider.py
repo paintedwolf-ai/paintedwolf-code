@@ -31,6 +31,7 @@ class ProviderFixture:
         self.calls = copy.deepcopy(calls)
         self.observations = []
         self.discovery_observations = []
+        self.errors = []
         self.lock = threading.Lock()
         self.server = None
         self.thread = None
@@ -188,7 +189,10 @@ class ProviderFixture:
                     self.send_header('Content-Length', str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
-                except (ValueError, TypeError, OSError):
+                except (ValueError, TypeError, OSError) as exc:
+                    with fixture.lock:
+                        if len(fixture.errors) < 16:
+                            fixture.errors.append(type(exc).__name__)
                     self.respond(400, {'error': 'fixture-request-refused'})
 
         # The kernel picks a free loopback port; the GUI case types the bound

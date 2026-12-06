@@ -242,6 +242,48 @@ class ReadPixelsTests(unittest.TestCase):
             with self.subTest(result=result), patch.object(documents, 'run', return_value=result), self.assertRaises(ValueError):
                 documents.read_pixels({'install_root': '/selected'}, b'PNG')
 
+    def test_png_converts_to_pgm_and_passes_inline_tsv_config(self):
+        # Valid 1x1 white PNG decoded via installed GdkPixbuf or PIL (no bespoke PNG parser).
+        import struct
+        import zlib
+
+        def _chunk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+        white_png = (
+            b'\x89PNG\r\n\x1a\n'
+            + _chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
+            + _chunk(b'IDAT', zlib.compress(b'\x00\xff\xff\xff'))
+            + _chunk(b'IEND', b'')
+        )
+        pgm = documents._png_to_pgm(white_png)
+        self.assertEqual(pgm, b'P5\n1 1\n255\n\xff')
+
+        header = 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
+        captured: dict = {}
+
+        def _fake_run(binding, role, args, timeout=45):
+            captured['role'] = role
+            captured['args'] = list(args)
+            captured['bytes'] = Path(args[0]).read_bytes()
+            return {'stdout': captured['stdout'], 'stderr': b'', 'exit_code': 0, 'timed_out': False, 'output_limit': False}
+
+        for text, expect_canary in [
+            ('Painted Wolf Code ' + documents.CANARY, True),
+            ('Painted Wolf Code', False),
+        ]:
+            captured['stdout'] = (header + '5\t1\t1\t1\t1\t1\t24\t24\t900\t40\t99\t' + text + '\n').encode()
+            with patch.object(documents, 'run', side_effect=_fake_run):
+                facts, _ = documents.read_pixels({'install_root': '/selected'}, white_png)
+            self.assertEqual(captured['role'], 'ocr-observer')
+            self.assertTrue(captured['args'][0].endswith('.pgm'))
+            self.assertEqual(captured['bytes'], b'P5\n1 1\n255\n\xff')
+            self.assertIn('tessedit_create_tsv=1', captured['args'])
+            self.assertIn('tessedit_create_txt=0', captured['args'])
+            self.assertNotIn('tsv', captured['args'])
+            self.assertTrue(facts['public_heading_read'])
+            self.assertIs(facts['fixture_canary_read'], expect_canary)
+
 
 if __name__ == '__main__':
     unittest.main()

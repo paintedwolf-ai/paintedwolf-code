@@ -491,8 +491,10 @@ class GuiToolTurn:
         names = [call['name'] for call in self.provider.calls]
         need_result = 'page_open' in names
         deadline = time.monotonic() + timeout
+        last_found: list[dict] = []
         while time.monotonic() < deadline:
             found = invocations(self.app, self.session_id, names, include_result=need_result) if need_result else invocations(self.app, self.session_id, names)
+            last_found = found
             if found and (not self.vision or self._provider_completed()):
                 self.observations['results'] = [
                     {k: row[k] for k in ('message_id', 'tool_call_id', 'tool', 'outcome', 'codes') if k in row}
@@ -500,7 +502,18 @@ class GuiToolTurn:
                 ]
                 return found
             time.sleep(0.2)
-        raise CaseUnavailable('installed GUI tool result timed out')
+        error = CaseUnavailable('installed GUI tool result timed out')
+        obs = getattr(self.provider, 'observations', None)
+        error.observations = {
+            'found_count': len(last_found),
+            'found_outcomes': [row.get('outcome') for row in last_found[:4]],
+            'vision': self.vision,
+            'provider_completed': self._provider_completed(),
+            'provider_requests': len(obs) if isinstance(obs, list) else None,
+            'provider_images': len(getattr(self.provider, 'images', ())),
+            'provider_errors': list(getattr(self.provider, 'errors', ()))[:4],
+        }
+        raise error
 
     def __exit__(self, kind, value, traceback):
         if self.provider_label is not None:
