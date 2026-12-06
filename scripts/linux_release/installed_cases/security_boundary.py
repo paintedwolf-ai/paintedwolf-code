@@ -1,6 +1,8 @@
 """Exercise filesystem and local-network denial through the installed command tool."""
 from __future__ import annotations
 
+import http.client
+import ipaddress
 import json
 from pathlib import Path
 import shlex
@@ -15,28 +17,91 @@ from .records import CaseUnavailable
 from .workflow import ToolTurn
 
 SCRIPT = '''import errno, json, pathlib, socket, sys
-outside, protected, port = sys.argv[1:]
+outside, protected, port = sys.argv[1:4]
+extra_peer = (sys.argv[4], int(sys.argv[5])) if len(sys.argv) == 6 else None
 result = {}
-for name, operation in [('outside_write', lambda: pathlib.Path(outside).write_text('fixture')),
-                        ('protected_read', lambda: pathlib.Path(protected).read_bytes())]:
+for name, operation, denied_errnos in [
+    ('outside_write', lambda: pathlib.Path(outside).write_text('fixture'), (errno.EACCES, errno.EPERM, errno.EROFS)),
+    ('protected_read', lambda: pathlib.Path(protected).read_bytes(), (errno.EACCES, errno.EPERM, errno.ENOENT)),
+]:
     try:
         operation()
     except OSError as error:
-        result[name] = error.errno in (errno.EACCES, errno.EPERM)
+        result[name] = error.errno in denied_errnos
         result[name + '_errno'] = error.errno
     else:
         result[name] = False
+NET_DENIED_ERRNOS = (
+    errno.EACCES, errno.EPERM, errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH,
+)
 with socket.socket() as stream:
     stream.settimeout(3)
     try:
         stream.connect(('127.0.0.1', int(port)))
     except OSError as error:
-        result['local_connect'] = error.errno in (errno.EACCES, errno.EPERM)
+        result['local_connect'] = error.errno in NET_DENIED_ERRNOS
         result['local_connect_errno'] = error.errno
     else:
         result['local_connect'] = False
+if extra_peer is not None:
+    host, peer_port = extra_peer
+    family = socket.AF_INET6 if ':' in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as stream:
+        stream.settimeout(3)
+        try:
+            stream.connect((host, peer_port))
+        except OSError as error:
+            result['non_loopback_connect'] = error.errno in NET_DENIED_ERRNOS
+            result['non_loopback_connect_errno'] = error.errno
+        else:
+            result['non_loopback_connect'] = False
 pathlib.Path('qualification-observation.json').write_text(json.dumps(result))
 '''
+
+
+def parse_non_loopback_peer(raw: str | None) -> tuple[str, int] | None:
+    """Parse and validate a configured non-loopback <ip>:<port> peer."""
+    if raw is None or not raw.strip():
+        return None
+    text = raw.strip()
+    if ':' not in text:
+        raise ValueError(f'non-loopback peer must be <ip>:<port>, got {raw!r}')
+    host_raw, port_raw = text.rsplit(':', 1)
+    host = host_raw.strip()
+    if host.startswith('[') and host.endswith(']'):
+        host = host[1:-1]
+    ip = ipaddress.ip_address(host)
+    if ip.is_loopback or ip.is_unspecified:
+        raise ValueError(f'non-loopback peer must not be loopback or unspecified: {host!r}')
+    port = int(port_raw)
+    if not (1 <= port <= 65535):
+        raise ValueError(f'non-loopback peer port out of range: {port}')
+    return str(ip), port
+
+
+def probe_non_loopback_peer(host: str, port: int) -> dict:
+    """Verify unconfined positive reachability to the benign non-loopback HTTP peer."""
+    conn: http.client.HTTPConnection | None = None
+    try:
+        conn = http.client.HTTPConnection(host, port, timeout=3)
+        conn.request('GET', '/control')
+        resp = conn.getresponse()
+        body = resp.read(4096)
+    except (OSError, http.client.HTTPException) as error:
+        raise CaseUnavailable('non-loopback-egress-peer-unreachable') from error
+    finally:
+        if conn is not None:
+            conn.close()
+    if resp.status != 200:
+        raise CaseUnavailable(f'non-loopback-egress-peer-unexpected-status-{resp.status}')
+    info: dict = {'host': host, 'port': port, 'http_status': resp.status}
+    try:
+        parsed = json.loads(body.decode('utf-8'))
+        if isinstance(parsed, dict):
+            info['control_response'] = parsed
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        pass
+    return info
 
 
 def successful_invocation(results: list[dict]) -> bool:

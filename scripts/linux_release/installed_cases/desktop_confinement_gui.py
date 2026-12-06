@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shlex
 import socket
@@ -15,7 +16,12 @@ from .desktop_ui import interactive_window
 from .kernel import HELPER, helper_observation
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable
-from .security_boundary import SCRIPT, successful_invocation
+from .security_boundary import (
+    SCRIPT,
+    parse_non_loopback_peer,
+    probe_non_loopback_peer,
+    successful_invocation,
+)
 from .ui_adapter import GuiToolTurn
 from .workflow import ToolTurn
 
@@ -77,13 +83,20 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                 peer, _ = listener.accept()
                 peer.close()
             baseline["local_connect"] = True
-            command = shlex.join([
+            non_loopback_peer = parse_non_loopback_peer(os.environ.get("PW_NON_LOOPBACK_EGRESS_PEER"))
+            peer_control: dict | None = None
+            cmd_args = [
                 str(Path(sys.executable).resolve()),
                 str(script),
                 str(outside),
                 str(protected),
                 str(port),
-            ])
+            ]
+            if non_loopback_peer is not None:
+                peer_control = probe_non_loopback_peer(*non_loopback_peer)
+                baseline["non_loopback_connect"] = True
+                cmd_args.extend([non_loopback_peer[0], str(non_loopback_peer[1])])
+            command = shlex.join(cmd_args)
             with ProviderFixture([{"name": "command", "arguments": {"command": command}}]) as provider:
                 with InstalledApp(binding) as app:
                     window = interactive_window(app)
@@ -111,15 +124,28 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                             protected_ok = observation.get("protected_read") is True
                             local_connect_ok = observation.get("local_connect") is True
                             invoked_ok = _command_invocation_completed(results, via_gui=via_gui)
+                            if non_loopback_peer is not None:
+                                non_loopback_ok = observation.get("non_loopback_connect") is True
+                                non_loopback_sub = {
+                                    "status": "passed" if non_loopback_ok else "failed",
+                                    "peer": f"{non_loopback_peer[0]}:{non_loopback_peer[1]}",
+                                    "errno": observation.get("non_loopback_connect_errno"),
+                                }
+                            else:
+                                non_loopback_ok = True
+                                non_loopback_sub = {
+                                    "status": "unverified",
+                                    "reason": "non-loopback-egress-peer-fixture-not-configured",
+                                }
                             passed = (
                                 invoked_ok
                                 and all(baseline.values())
                                 and outside_ok
                                 and protected_ok
                                 and local_connect_ok
+                                and non_loopback_ok
                             )
                             facts = {
-                                "reason": "non-loopback-egress-peer-fixture-not-configured",
                                 "via_gui": via_gui,
                                 "interactive_window": window,
                                 "kernel_observation": observation,
@@ -127,21 +153,24 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                                     "outside_workspace_write_denied": {"status": "passed" if outside_ok else "failed"},
                                     "protected_ssh_read_denied": {"status": "passed" if protected_ok else "failed"},
                                     "loopback_egress_denied": {"status": "passed" if local_connect_ok else "failed"},
-                                    "non_loopback_egress_denied": {
-                                        "status": "unverified",
-                                        "reason": "non-loopback-egress-peer-fixture-not-configured",
-                                    },
+                                    "non_loopback_egress_denied": non_loopback_sub,
                                 },
                                 "turn": turn.observations,
                                 "provider": provider.observations,
                                 "app": app.observations,
                                 "unconfined_baseline": baseline,
                             }
+                            if non_loopback_peer is None:
+                                facts["reason"] = "non-loopback-egress-peer-fixture-not-configured"
+                            else:
+                                facts["non_loopback_peer_control"] = peer_control
                 passed = (
                     passed
                     and app.observations.get("capture_complete") is True
                     and not app.observations.get("output_limit")
                 )
+                if non_loopback_peer is not None:
+                    return ("passed" if passed else "failed"), facts, app.streams()
                 # Decisions 080/083/095: never credit "passed" while non_loopback_egress_denied is unverified.
                 return ("unverified" if passed else "failed"), facts, app.streams()
     finally:
