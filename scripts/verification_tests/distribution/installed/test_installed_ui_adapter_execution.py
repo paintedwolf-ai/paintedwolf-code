@@ -1547,3 +1547,70 @@ class InstalledUiAdapterTests(unittest.TestCase):
                     deadline=desktop_ui.time.monotonic() + 2.0, node=entry,
                 )
             )
+
+    def test_desktop_ui_activate_x11_window_handles_pid_namespace_and_rejects_foreign_class(self):
+        from linux_release.installed_cases import desktop_ui
+
+        # 1. PID-namespaced pw-launch window: host-PID search returns empty, --class finds WID,
+        #    getwindowpid returns inner-namespace PID 2 (not host PID 45000), WM_CLASS confirms ownership.
+        def fake_which(name: str):
+            return {'xdotool': '/usr/bin/xdotool', 'xprop': '/usr/bin/xprop'}.get(name)
+
+        def fake_pidns_run(cmd, **kw):
+            if cmd[0] == '/usr/bin/xdotool':
+                if cmd[1] == 'search' and '--pid' in cmd:
+                    return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+                if cmd[1] == 'search' and '--class' in cmd:
+                    return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+                if cmd[1] == 'windowactivate':
+                    return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+                if cmd[1] == 'getactivewindow':
+                    # Sibling/Mutter frame WID whose _NET_WM_PID is inner PID 2
+                    return SimpleNamespace(returncode=0, stdout=b'23068688\n', stderr=b'')
+                if cmd[1] == 'getwindowpid':
+                    return SimpleNamespace(returncode=0, stdout=b'2\n', stderr=b'')
+            if cmd[0] == '/usr/bin/xprop':
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=b'WM_CLASS(STRING) = "painted-wolf-code", "Painted Wolf Code"\n',
+                    stderr=b'',
+                )
+            return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+
+        with patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[45000]), \
+                patch.object(desktop_ui.shutil, 'which', side_effect=fake_which), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=fake_pidns_run):
+            wid = desktop_ui.DesktopUI._activate_x11_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', pids=[45000],
+            )
+        self.assertEqual(wid, '23068688')
+
+        # 2. Foreign active window negative control: getactivewindow returns a foreign terminal WID
+        #    with foreign WM_CLASS -> MUST be rejected (returns None).
+        def fake_foreign_run(cmd, **kw):
+            if cmd[0] == '/usr/bin/xdotool':
+                if cmd[1] == 'search' and '--pid' in cmd:
+                    return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+                if cmd[1] == 'search' and '--class' in cmd:
+                    return SimpleNamespace(returncode=0, stdout=b'23068687\n', stderr=b'')
+                if cmd[1] == 'windowactivate':
+                    return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+                if cmd[1] == 'getactivewindow':
+                    return SimpleNamespace(returncode=0, stdout=b'99999999\n', stderr=b'')
+                if cmd[1] == 'getwindowpid':
+                    return SimpleNamespace(returncode=0, stdout=b'77777\n', stderr=b'')
+            if cmd[0] == '/usr/bin/xprop':
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=b'WM_CLASS(STRING) = "gnome-terminal-server", "Gnome-terminal"\n',
+                    stderr=b'',
+                )
+            return SimpleNamespace(returncode=1, stdout=b'', stderr=b'')
+
+        with patch.object(desktop_ui.DesktopUI, '_descendant_pids', return_value=[45000]), \
+                patch.object(desktop_ui.shutil, 'which', side_effect=fake_which), \
+                patch.object(desktop_ui.subprocess, 'run', side_effect=fake_foreign_run):
+            foreign_wid = desktop_ui.DesktopUI._activate_x11_window(
+                {'DISPLAY': ':0'}, '/usr/bin/xdotool', pids=[45000],
+            )
+        self.assertIsNone(foreign_wid)
