@@ -90,15 +90,22 @@ function tailPlacements(
   return placements;
 }
 
+export type TranscriptTimeRowsResult = {
+  items: DisplayTranscriptItem[];
+  /** Newest displayed non-pending row anchor instant; null when no row is dated. */
+  newestRowAnchorAt: number | null;
+};
+
 /** Timestamps can decrease in ordinal order; day labels only advance. */
-export function withTranscriptTimeRows(
+export function buildTranscriptTimeRows(
   items: readonly DisplayTranscriptItem[],
   ctx: TranscriptTimeRowContext,
-): DisplayTranscriptItem[] {
+): TranscriptTimeRowsResult {
   const unreadSince = ctx.unreadSince ?? null;
   const out: DisplayTranscriptItem[] = [];
   let day: number | null = null;
   let latest: number | null = null;
+  let newestRowAnchorAt: number | null = null;
   let unreadPlaced = unreadSince === null;
   let seenBoundary = !ctx.hasMoreBefore;
   const seenDayBoundary = !ctx.hasMoreBefore;
@@ -135,6 +142,9 @@ export function withTranscriptTimeRows(
         unreadPlaced = true;
         out.push({ kind: "unread_marker", key: "unread", seenAt: unreadSince!, anchorMessageId });
       }
+      if (item.kind !== "pending_user") {
+        newestRowAnchorAt = newestRowAnchorAt === null ? at : Math.max(newestRowAnchorAt, at);
+      }
       latest = latest === null ? at : Math.max(latest, at);
     }
     out.push(item);
@@ -146,7 +156,15 @@ export function withTranscriptTimeRows(
       }
     }
   }
-  return out;
+  return { items: out, newestRowAnchorAt };
+}
+
+/** Timestamps can decrease in ordinal order; day labels only advance. */
+export function withTranscriptTimeRows(
+  items: readonly DisplayTranscriptItem[],
+  ctx: TranscriptTimeRowContext,
+): DisplayTranscriptItem[] {
+  return buildTranscriptTimeRows(items, ctx).items;
 }
 
 export function isTranscriptTimeItem(

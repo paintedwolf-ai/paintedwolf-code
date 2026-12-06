@@ -7,7 +7,9 @@ import {
   UNREAD_ABSENCE_MS,
   captureUnreadBoundary,
   clearUnreadBoundary,
+  notePresentedRowInstant,
   noteReadThrough,
+  presentedRowInstant,
   resetUnreadBoundariesForTests,
   unreadSince,
 } from "./unread-boundary.ts";
@@ -59,6 +61,21 @@ describe("unread boundary", () => {
     noteReadThrough("s1", t1);
     captureUnreadBoundary("s1", undefined, t2 + UNREAD_ABSENCE_MS);
     expect(unreadSince("s1")).toBe(t2);
+  });
+
+  it("publishes and clears presented row anchor instants per session", () => {
+    const t1 = at("2026-09-12T19:00:00Z");
+    const t2 = at("2026-09-12T19:02:00Z");
+    expect(presentedRowInstant("s1")).toBeNull();
+    notePresentedRowInstant("   ", t1);
+    notePresentedRowInstant("s1", t1);
+    expect(presentedRowInstant("s1")).toBe(t1);
+    notePresentedRowInstant("s1", t1);
+    expect(presentedRowInstant("s1")).toBe(t1);
+    notePresentedRowInstant("s1", t2);
+    expect(presentedRowInstant("s1")).toBe(t2);
+    notePresentedRowInstant("s1", null);
+    expect(presentedRowInstant("s1")).toBeNull();
   });
 
   it("uses the later of seen_at and read-through for both absence test and boundary", () => {
