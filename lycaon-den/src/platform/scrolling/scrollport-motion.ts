@@ -64,6 +64,7 @@ class ScrollportMotion {
       invalidateGeometry: () => this.extent.invalidateGeometry(),
       measureGeometry: (run) => this.extent.measureGeometry(run),
       tailOffsetY: () => this.extent.tailOffsetY(),
+      intendedOffsetY: () => this.intendedOffsetY,
       resizeRetainedExtent: (caller) => this.extent.resizeRetainedExtent(caller),
       extentHeld: () => this.extent.extentHoldAppliedPx,
       isDirectInputActive: () => this.input.isDirectInputActive(),
@@ -458,7 +459,7 @@ class ScrollportMotion {
     this.cancelReveal();
     if (this.disposed) return Promise.resolve(false);
     const coordinates = options.coordinates ?? {
-      read: () => this.viewport.scrollTop,
+      read: () => this.intendedOffsetY,
       publish: (offset: number) => this.commit(offset, "reveal"),
     };
     const reveal = animateScrollportReveal({

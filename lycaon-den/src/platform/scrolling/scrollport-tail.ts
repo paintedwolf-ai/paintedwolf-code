@@ -7,6 +7,7 @@ type TailPorts = {
   invalidateGeometry(): void;
   measureGeometry<T>(run: () => T): T;
   tailOffsetY(): number;
+  intendedOffsetY(): number;
   resizeRetainedExtent(caller?: string): void;
   extentHeld(): number;
   isDirectInputActive(): boolean;
@@ -229,11 +230,12 @@ export class ScrollportTail {
     void this.ports.revealOffset(overrun, {
       motion: "settle",
       coordinates: {
-        read: () => this.viewport.scrollTop,
+        read: () => this.ports.intendedOffsetY(),
         publish: (offset: number) => {
           const liveTail = this.ports.tailOffsetY();
-          this.ports.commit(Math.max(liveTail, offset), "reveal");
-          this.contractionLease?.lower(this.viewport.scrollTop, "undeclared_contraction:glide");
+          const next = Math.max(liveTail, offset);
+          this.ports.commit(next, "reveal");
+          this.contractionLease?.lower(next, "undeclared_contraction:glide");
         },
       },
     }).then(
