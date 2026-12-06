@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -22,10 +23,11 @@ import (
 type WorkflowState string
 
 const (
-	WorkflowAmbientIdle     WorkflowState = "ambient_idle"
-	WorkflowWorkersInFlight WorkflowState = "workers_in_flight"
-	WorkflowPendingOverlays WorkflowState = "pending_overlays"
-	WorkflowActivePhase     WorkflowState = "active_phase"
+	WorkflowAmbientIdle          WorkflowState = "ambient_idle"
+	WorkflowWorkersInFlight      WorkflowState = "workers_in_flight"
+	WorkflowPendingOverlays      WorkflowState = "pending_overlays"
+	WorkflowInFlightAndDelivered WorkflowState = "in_flight_and_delivered"
+	WorkflowActivePhase          WorkflowState = "active_phase"
 )
 
 // RootTopology classifies workspace folder attachment and Git root ordering.
@@ -167,16 +169,34 @@ type CoordinatorState struct {
 	SessionScratchDir string
 	SpawnAllowlist    []string
 
-	RunContext     api.CoordinatorRunContext
-	PhaseBinding   *PhaseBinding
-	ImplementState surface.ImplementSessionState
-	History        []api.Message
-	TurnProfile    surface.TurnProfile
-	Plan           toolsurface.Plan
-	Loaded         map[string]bool
-	Overlay        PackOverlay
-	Excluded       bool
-	ExcludedReason string
+	RunContext        api.CoordinatorRunContext
+	PhaseBinding      *PhaseBinding
+	ImplementState    surface.ImplementSessionState
+	History           []api.Message
+	TurnProfile       surface.TurnProfile
+	Plan              toolsurface.Plan
+	CommandEffects    toolcontract.CommandEffects
+	DirectWorkReturns bool
+	Loaded            map[string]bool
+	Overlay           PackOverlay
+	Excluded          bool
+	ExcludedReason    string
+}
+
+// CoordinatingReadOnly reports whether the coordinator is on an orchestrate-family
+// surface that offers command in its plan with command effects that exclude mutation.
+func (s CoordinatorState) CoordinatingReadOnly() bool {
+	if surface.ExecutionModeFamily(s.TurnProfile.SurfaceID) != surface.ExecutionModeFamilyOrchestrate {
+		return false
+	}
+	if !s.Plan.Addressable("command") {
+		return false
+	}
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	if err != nil {
+		return false
+	}
+	return !s.CommandEffects.Allows(mutation)
 }
 
 type coordinatorSeed struct {
@@ -297,7 +317,7 @@ func buildCoordinatorSeeds(
 	var seeds []coordinatorSeed
 	for _, mode := range modes {
 		for _, p := range postures {
-			for _, wf := range []WorkflowState{WorkflowAmbientIdle, WorkflowWorkersInFlight, WorkflowPendingOverlays} {
+			for _, wf := range []WorkflowState{WorkflowAmbientIdle, WorkflowWorkersInFlight, WorkflowPendingOverlays, WorkflowInFlightAndDelivered} {
 				for _, rt := range rootsAll {
 					for _, ld := range loadings {
 						seeds = append(seeds, coordinatorSeed{
@@ -392,7 +412,7 @@ func buildCustomizationSeeds(ovIdx int, surfaces []SurfaceInfo, phaseBindings []
 	var seeds []coordinatorSeed
 	for _, mode := range api.AllSessionModeValues() {
 		for _, p := range []api.SessionPosture{api.SessionPostureBuild, api.SessionPostureOrchestrate} {
-			for _, wf := range []WorkflowState{WorkflowAmbientIdle, WorkflowWorkersInFlight, WorkflowPendingOverlays} {
+			for _, wf := range []WorkflowState{WorkflowAmbientIdle, WorkflowWorkersInFlight, WorkflowPendingOverlays, WorkflowInFlightAndDelivered} {
 				for _, rt := range []RootTopology{RootsNone, RootsSingleGit} {
 					seeds = append(seeds, coordinatorSeed{
 						overlayIdx: ovIdx, mode: mode, posture: p, wf: wf, roots: rt, loading: LoadingAllLoaded,
@@ -462,7 +482,7 @@ func buildOverlayAndEnvSeeds(
 					}
 				}
 				// A removed pack also narrows the worker-lifecycle surfaces.
-				for _, wf := range []WorkflowState{WorkflowWorkersInFlight, WorkflowPendingOverlays} {
+				for _, wf := range []WorkflowState{WorkflowWorkersInFlight, WorkflowPendingOverlays, WorkflowInFlightAndDelivered} {
 					for _, ld := range []LoadingMode{LoadingFloorOnly, LoadingAllLoaded} {
 						seeds = append(seeds, coordinatorSeed{
 							overlayIdx: ovIdx, mode: mode, posture: p.ID, wf: wf,
@@ -588,6 +608,19 @@ func resolveCoordinatorSeed(
 	if seed.pythonHost != "" {
 		id += "/py=" + string(pyClass)
 	}
+	narrowed, err := NarrowProfilesForPosture(overlay.Profiles, seed.posture, false)
+	if err != nil {
+		return CoordinatorState{}, err
+	}
+	cmdEffects, err := surfacecatalog.AdmittedCommandEffects(narrowed, prompts.CoordinatorProfileID, tp.SurfaceID)
+	if err != nil {
+		return CoordinatorState{}, err
+	}
+	directWorkReturns, err := computeDirectWorkReturns(runCtx, sess, history, implState)
+	if err != nil {
+		return CoordinatorState{}, err
+	}
+
 	return CoordinatorState{
 		ID: id, PackOverlayID: overlay.ID, SessionMode: seed.mode, Posture: seed.posture,
 		PythonHost:      pyHost,
@@ -599,9 +632,50 @@ func resolveCoordinatorSeed(
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
 		SpawnAllowlist: allowlist,
 		RunContext:     runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,
-		TurnProfile: tp, Plan: plan, Loaded: loaded, Overlay: overlay,
+		TurnProfile: tp, Plan: plan, CommandEffects: cmdEffects, DirectWorkReturns: directWorkReturns,
+		Loaded: loaded, Overlay: overlay,
 		Excluded: excludedReason != "", ExcludedReason: excludedReason,
 	}, nil
+}
+
+// computeDirectWorkReturns evaluates the counterfactual: if every worker finished
+// and every result were settled now, would the flow table select a surface whose
+// write scope admits product paths? Until BR09 lands surface.DirectWorkReturns,
+// hoststate computes it with the identical counterfactual over ComputeSurfaceFacts
+// and EvaluateFlow.
+func computeDirectWorkReturns(
+	runCtx api.CoordinatorRunContext,
+	sess *api.Session,
+	history []api.Message,
+	state surface.ImplementSessionState,
+) (bool, error) {
+	cleared := state
+	cleared.WorkersInFlight = 0
+	cleared.WorkersDelivered = 0
+	cleared.PendingOverlayIDs = nil
+
+	var clearedHistory []api.Message
+	if len(history) > 0 {
+		clearedHistory = make([]api.Message, 0, len(history))
+		for _, msg := range history {
+			if msg.Role == api.MessageRoleUser && msg.Kind == api.MessageKindHostKick && msg.HostSignalID == anchor.WorkerTaskFinished.String() {
+				continue
+			}
+			clearedHistory = append(clearedHistory, msg)
+		}
+	}
+
+	facts := surface.ComputeSurfaceFacts(runCtx, sess, clearedHistory, cleared)
+	facts.WorkerTaskFinishedTurn = false
+	table, err := surface.ShippedCoordinatorFlowTable()
+	if err != nil {
+		return false, err
+	}
+	ev, err := surface.EvaluateFlow(table, facts)
+	if err != nil {
+		return false, err
+	}
+	return ev.SurfaceID == toolcontract.SurfaceImplementInvestigate, nil
 }
 
 func coordinatorRunInputs(seed coordinatorSeed, allowlist []string) (api.CoordinatorRunContext, surface.ImplementSessionState) {
@@ -614,6 +688,10 @@ func coordinatorRunInputs(seed coordinatorSeed, allowlist []string) (api.Coordin
 	case WorkflowPendingOverlays:
 		st.PendingOverlayIDs = []string{"overlay-1"}
 		st.WorkersDelivered = 1
+	case WorkflowInFlightAndDelivered:
+		st.WorkersInFlight = 1
+		st.WorkersDelivered = 1
+		st.PendingOverlayIDs = []string{"overlay-1"}
 	case WorkflowActivePhase:
 		runCtx.RunID = "run-phase-1"
 		runCtx.WorkflowID = "fixture-workflow"
@@ -698,10 +776,11 @@ func coordinatorExclusionReason(
 			return "workflow_phase_surface_requires_project_root"
 		}
 	}
-	if seed.wf == WorkflowPendingOverlays && seed.roots == RootsNone {
+	hasPendingOverlay := seed.wf == WorkflowPendingOverlays || seed.wf == WorkflowInFlightAndDelivered
+	if hasPendingOverlay && seed.roots == RootsNone {
 		return "pending_overlays_require_project_root"
 	}
-	if seed.wf == WorkflowPendingOverlays && seed.mode == api.SessionModeAsk {
+	if hasPendingOverlay && seed.mode == api.SessionModeAsk {
 		return "pending_overlays_require_agent_mode"
 	}
 	if seed.roots == RootsNone && tp.SurfaceID != "implement_park" && !slices.Contains(folderless, tp.SurfaceID) {

@@ -29,6 +29,7 @@ type kickSweep struct {
 	engine    *prompts.FileTemplateEngine
 	cache     *hoststate.RenderCache
 	report    func(string)
+	reportI14 func(string)
 	rendered  int
 	// inputs keys stock renders by the variables each kick reads.
 	inputs *renderInputs
@@ -211,11 +212,16 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, reader); err != nil {
 		return err
 	}
+	label := fmt.Sprintf("kick %s on %s (%s)", kick, cr.state.TurnProfile.SurfaceID, cr.state.ID)
+	if k.reportI14 != nil {
+		if msg := checkDirectWorkReturnsInput(cr.state.DirectWorkReturns, label, data); msg != "" {
+			k.reportI14(msg)
+		}
+	}
 	text, rKey, err := k.render(ctx, "kick:", kick, reader, data)
 	if err != nil {
 		return err
 	}
-	label := fmt.Sprintf("kick %s on %s (%s)", kick, cr.state.TurnProfile.SurfaceID, cr.state.ID)
 	checkClaimsCached(k.cache, rKey, cr.auth.Digest+"|"+string(subj.Kind), k.report, func() []string {
 		target := cr.auth
 		target.Reader = reader
@@ -224,7 +230,13 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 			target.Schemas = map[string]map[string]any{}
 			target.Offered = nil
 		}
-		return checkClaimsOnce(k.s, label, text, target, cr.state.SessionMode, cr.state.Posture, subj, nil, nextTurn, nil, true)
+		viols := checkClaimsOnce(k.s, label, text, target, cr.state.SessionMode, cr.state.Posture, subj, nil, nextTurn, nil, true)
+		if k.reportI14 != nil && subj.Kind == toolvocabtest.SubjectKindSelfNow {
+			for _, rv := range checkCoordinatingReadOnlyRender(label, text, cr.state, target, viols) {
+				k.reportI14(rv)
+			}
+		}
+		return viols
 	})
 	return nil
 }

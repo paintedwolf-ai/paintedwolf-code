@@ -82,6 +82,9 @@ func runOARNextStepsMatrix(
 		return err
 	}
 	runPythonRoutingMatrix(cells, sum)
+	if err := runBoundedWorkerRejectionMatrix(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	hookOutcomes, err := harness.RunLifecycleHookProducers(ctx, cells)
 	if err != nil {
 		return err
@@ -96,6 +99,7 @@ func runOARNextStepsMatrix(
 		label := fmt.Sprintf("oar/%s:%s (%s)", out.RuleID, out.EventLabel, out.Cell.Label)
 		viols := checkClaimsOnce(s, label, out.ActionCopy, out.Cell.Auth, out.Cell.Mode, out.Cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
 		sum.Violations = append(sum.Violations, viols...)
+		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyCellRender(label, out.ActionCopy, out.Cell, viols)...)
 	}
 	return nil
 }
@@ -159,16 +163,18 @@ func buildOARAuthorityCells(
 						return nil, fErr
 					}
 					addCell(oarproducers.AuthCell{
-						Label:     fmt.Sprintf("coord:%s:%s:%s", surfID, wantLoad, st.Posture),
-						Role:      "coordinator",
-						SurfaceID: surfID,
-						ProfileID: prompts.CoordinatorProfileID,
-						AgentType: "coordinator",
-						Mode:      st.SessionMode,
-						Posture:   st.Posture,
-						OverlayID: st.PackOverlayID,
-						Auth:      auth,
-						Reach:     auth.Reach,
+						Label:                fmt.Sprintf("coord:%s:%s:%s", surfID, wantLoad, st.Posture),
+						Role:                 "coordinator",
+						SurfaceID:            surfID,
+						ProfileID:            prompts.CoordinatorProfileID,
+						AgentType:            "coordinator",
+						Mode:                 st.SessionMode,
+						Posture:              st.Posture,
+						OverlayID:            st.PackOverlayID,
+						Auth:                 auth,
+						Reach:                auth.Reach,
+						CoordinatingReadOnly: st.CoordinatingReadOnly(),
+						DirectWorkReturns:    st.DirectWorkReturns,
 					}, coordCellClassKey(st))
 					break
 				}
@@ -195,16 +201,18 @@ func buildOARAuthorityCells(
 			return nil, fErr
 		}
 		addCell(oarproducers.AuthCell{
-			Label:     "coord-live:" + st.ID,
-			Role:      "coordinator",
-			SurfaceID: st.TurnProfile.SurfaceID,
-			ProfileID: prompts.CoordinatorProfileID,
-			AgentType: "coordinator",
-			Mode:      st.SessionMode,
-			Posture:   st.Posture,
-			OverlayID: st.PackOverlayID,
-			Auth:      auth,
-			Reach:     auth.Reach,
+			Label:                "coord-live:" + st.ID,
+			Role:                 "coordinator",
+			SurfaceID:            st.TurnProfile.SurfaceID,
+			ProfileID:            prompts.CoordinatorProfileID,
+			AgentType:            "coordinator",
+			Mode:                 st.SessionMode,
+			Posture:              st.Posture,
+			OverlayID:            st.PackOverlayID,
+			Auth:                 auth,
+			Reach:                auth.Reach,
+			CoordinatingReadOnly: st.CoordinatingReadOnly(),
+			DirectWorkReturns:    st.DirectWorkReturns,
 		}, coordCellClassKey(st))
 	}
 
@@ -243,8 +251,9 @@ func buildOARAuthorityCells(
 }
 
 func coordCellClassKey(st hoststate.CoordinatorState) string {
-	return fmt.Sprintf("roots=%d|app=%s|mcp=%s|temp=%s|web=%t|extH=%t",
-		st.RootCount, st.ApprovalPosture, st.MCPState, st.TempState, st.WebSearch, st.CommandExternalHidden)
+	return fmt.Sprintf("roots=%d|app=%s|mcp=%s|temp=%s|web=%t|extH=%t|cro=%t|dwr=%t",
+		st.RootCount, st.ApprovalPosture, st.MCPState, st.TempState, st.WebSearch, st.CommandExternalHidden,
+		st.CoordinatingReadOnly(), st.DirectWorkReturns)
 }
 
 func coordOARSelectionKey(st hoststate.CoordinatorState) string {
@@ -253,12 +262,14 @@ func coordOARSelectionKey(st hoststate.CoordinatorState) string {
 		st.ApprovalPosture == gate.PostureBalanced &&
 		st.MCPState == hoststate.MCPNone
 	if st.RootCount != 1 || !isDefaultEnv {
-		return fmt.Sprintf("axis:%s:%d:%s:%s:%s:%t:%t:%s",
+		return fmt.Sprintf("axis:%s:%d:%s:%s:%s:%t:%t:%s:%t:%t",
 			st.SessionMode, st.RootCount, st.ApprovalPosture, st.MCPState, st.TempState,
-			st.WebSearch, st.CommandExternalHidden, st.Loading)
+			st.WebSearch, st.CommandExternalHidden, st.Loading,
+			st.CoordinatingReadOnly(), st.DirectWorkReturns)
 	}
-	return fmt.Sprintf("base:%s:%s:%s:%s:%s",
-		st.PackOverlayID, st.TurnProfile.SurfaceID, st.SessionMode, st.Posture, st.Loading)
+	return fmt.Sprintf("base:%s:%s:%s:%s:%s:%t:%t",
+		st.PackOverlayID, st.TurnProfile.SurfaceID, st.SessionMode, st.Posture, st.Loading,
+		st.CoordinatingReadOnly(), st.DirectWorkReturns)
 }
 
 func workerCellClassKey(ws hoststate.WorkerState) string {
@@ -520,4 +531,217 @@ func EvaluateOARRuleWithReachForTest(
 	}
 	cp := ref.Copy
 	return strings.TrimSpace(cp["cause"] + " " + cp["fix"]), nil
+}
+
+// Rejection fact domains swept by runBoundedWorkerRejectionMatrix.
+var (
+	// boundedWorkerCountDomain sweeps 0, 1, and many for workers_in_flight and results_pending.
+	boundedWorkerCountDomain = []int64{0, 1, 2}
+	// directWorkReturnsDomain sweeps both values of direct_work_returns.
+	directWorkReturnsDomain = []bool{false, true}
+	// syntaxUnhealthyCountDomain sweeps (unhealthy_count, unhealthy_in_scope_count)
+	// across singular/plural and 0/some/all in-scope combinations.
+	syntaxUnhealthyCountDomain = [][2]int64{
+		{1, 0},
+		{1, 1},
+		{3, 0},
+		{3, 1},
+		{3, 3},
+	}
+	// pathsOmittedDomain sweeps 0, 1, and many omitted paths for conflict and spill rejections.
+	pathsOmittedDomain = []int64{0, 1, 5}
+)
+
+func selectBoundedWorkerRejectionCells(cells []oarproducers.AuthCell) []oarproducers.AuthCell {
+	var out []oarproducers.AuthCell
+	seen := map[string]bool{}
+	add := func(c oarproducers.AuthCell) {
+		key := fmt.Sprintf("%s|%t|%t|%t|%t",
+			c.SurfaceID,
+			c.CoordinatingReadOnly,
+			c.DirectWorkReturns,
+			slices.Contains(c.Auth.Offered, "task"),
+			slices.Contains(c.Auth.Offered, "preview_overlay"),
+		)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, c)
+	}
+	// Always keep every non-boundary CoordinatingReadOnly coordinator cell, plus
+	// representative coordinator cells covering DirectWorkReturns false/true and
+	// can_task / can_preview_overlay combinations.
+	for _, c := range cells {
+		if c.Role != "coordinator" || c.IsBoundary {
+			continue
+		}
+		if c.CoordinatingReadOnly {
+			add(c)
+		}
+	}
+	for _, c := range cells {
+		if c.Role != "coordinator" || c.IsBoundary {
+			continue
+		}
+		add(c)
+	}
+	return out
+}
+
+func runBoundedWorkerRejectionMatrix(
+	ctx context.Context,
+	s *Stock,
+	harness *oarproducers.Harness,
+	cells []oarproducers.AuthCell,
+	sum *CartesianSummary,
+) error {
+	repCells := selectBoundedWorkerRejectionCells(cells)
+	if len(repCells) == 0 {
+		return nil
+	}
+
+	checkRefusal := func(label string, cell oarproducers.AuthCell, obs oarproducers.DeliveredRefusalObservation, data map[string]any) {
+		if msg := checkDirectWorkReturnsInput(cell.DirectWorkReturns, label, data); msg != "" {
+			sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, msg)
+		}
+		if strings.TrimSpace(obs.HostActions) == "" {
+			return
+		}
+		viols := checkClaimsOnce(s, label, obs.HostActions, cell.Auth, cell.Mode, cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+		sum.Violations = append(sum.Violations, viols...)
+		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyCellRender(label, obs.HostActions, cell, viols)...)
+	}
+
+	// 1. COORDINATOR_ORCHESTRATE_WRITE_DENIED across workers_in_flight (0, 1, many),
+	//    results_pending (0, 1, many), and direct_work_returns (false, true).
+	for _, dwr := range directWorkReturnsDomain {
+		var matched []oarproducers.AuthCell
+		for _, c := range repCells {
+			if c.DirectWorkReturns == dwr {
+				matched = append(matched, c)
+			}
+		}
+		if len(matched) == 0 {
+			continue
+		}
+		// Keep up to two representative cells per DirectWorkReturns polarity
+		// (plus any CoordinatingReadOnly cells) so both can_task branches render.
+		var sweepCells []oarproducers.AuthCell
+		seenTask := map[bool]bool{}
+		for _, c := range matched {
+			hasTask := slices.Contains(c.Auth.Offered, "task")
+			if c.CoordinatingReadOnly || !seenTask[hasTask] {
+				seenTask[hasTask] = true
+				sweepCells = append(sweepCells, c)
+			}
+		}
+		for _, cell := range sweepCells {
+			canTask := slices.Contains(cell.Auth.Offered, "task")
+			for _, inFlight := range boundedWorkerCountDomain {
+				for _, pending := range boundedWorkerCountDomain {
+					data := map[string]any{
+						"path":                "src/main.go",
+						"detail":              "write outside surface",
+						"turn_surface":        cell.SurfaceID,
+						"can_task":            canTask,
+						"workers_in_flight":   inFlight,
+						"results_pending":     pending,
+						"direct_work_returns": dwr,
+					}
+					obs := harness.ObserveRejectedTool(ctx, cell, "edit", map[string]any{"path": "src/main.go"}, &toolrejection.ToolReject{
+						Code: "COORDINATOR_ORCHESTRATE_WRITE_DENIED",
+						Data: data,
+					})
+					lbl := fmt.Sprintf("oar/COORDINATOR_ORCHESTRATE_WRITE_DENIED:in_flight=%d:pending=%d:dwr=%t (%s)", inFlight, pending, dwr, cell.Label)
+					checkRefusal(lbl, cell, obs, data)
+				}
+			}
+		}
+	}
+
+	// Pick coordinator cells for overlay promote rejections (promote/review surfaces + any CoordinatingReadOnly cells).
+	var overlayCells []oarproducers.AuthCell
+	seenPreview := map[bool]bool{}
+	for _, c := range repCells {
+		hasPreview := slices.Contains(c.Auth.Offered, "preview_overlay")
+		if c.CoordinatingReadOnly || c.SurfaceID == "implement_overlay_promote" || !seenPreview[hasPreview] {
+			seenPreview[hasPreview] = true
+			overlayCells = append(overlayCells, c)
+		}
+	}
+
+	// 2. OVERLAY_PROMOTE_SYNTAX_UNHEALTHY with unhealthy_count and unhealthy_in_scope_count.
+	for _, cell := range overlayCells {
+		for _, pair := range syntaxUnhealthyCountDomain {
+			data := map[string]any{
+				"path":                     "pipeline.py",
+				"parse_syntax_error":       true,
+				"parse_reason":             "syntax_error",
+				"parse_error":              "line 783",
+				"parse_errors":             "line 783: unexpected EOF",
+				"unhealthy_count":          pair[0],
+				"unhealthy_in_scope_count": pair[1],
+			}
+			obs := harness.ObserveRejectedTool(ctx, cell, "promote_overlay", map[string]any{"overlay_id": "ov-1"}, &toolrejection.ToolReject{
+				Code: "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY",
+				Data: data,
+			})
+			lbl := fmt.Sprintf("oar/OVERLAY_PROMOTE_SYNTAX_UNHEALTHY:unhealthy=%d:in_scope=%d (%s)", pair[0], pair[1], cell.Label)
+			checkRefusal(lbl, cell, obs, data)
+		}
+	}
+
+	// 3. OVERLAY_PROMOTE_CONFLICT with paths_omitted at 0, 1, and many.
+	for _, cell := range overlayCells {
+		for _, omitted := range pathsOmittedDomain {
+			data := map[string]any{
+				"overlay_id":     "result-conflict",
+				"worker":         "parser-fix",
+				"conflict_count": int64(1) + omitted,
+				"paths":          []string{"internal/auth/login.go"},
+				"paths_omitted":  omitted,
+			}
+			obs := harness.ObserveRejectedTool(ctx, cell, "promote_overlay", map[string]any{"overlay_id": "result-conflict"}, &toolrejection.ToolReject{
+				Code: "OVERLAY_PROMOTE_CONFLICT",
+				Data: data,
+			})
+			lbl := fmt.Sprintf("oar/OVERLAY_PROMOTE_CONFLICT:paths_omitted=%d (%s)", omitted, cell.Label)
+			checkRefusal(lbl, cell, obs, data)
+		}
+	}
+
+	// 4. OVERLAY_PROMOTE_SPILL (static banner template) with paths_omitted at 0, 1, and many.
+	cfg, err := guidance.LoadHintConfigStock()
+	if err != nil {
+		return fmt.Errorf("load stock hint config for OVERLAY_PROMOTE_SPILL: %w", err)
+	}
+	formatter := guidance.NewStaticRejectFormatter(cfg)
+	for _, cell := range overlayCells {
+		canCmd := slices.Contains(cell.Auth.Offered, "command")
+		canPreview := slices.Contains(cell.Auth.Offered, "preview_overlay")
+		for _, omitted := range pathsOmittedDomain {
+			for _, readable := range []bool{false, true} {
+				vars := map[string]any{
+					"overlay_id":          "result-spill",
+					"spill_path":          "promote-spills/result-spill.json",
+					"spill_bytes":         int64(32768),
+					"spill_readable":      readable,
+					"can_command":         canCmd,
+					"can_preview_overlay": canPreview,
+					"paths_omitted":       omitted,
+				}
+				rendered, fErr := formatter.Format("OVERLAY_PROMOTE_SPILL", vars)
+				if fErr != nil {
+					return fmt.Errorf("format OVERLAY_PROMOTE_SPILL: %w", fErr)
+				}
+				sum.OARRuleEvalCount++
+				lbl := fmt.Sprintf("oar/OVERLAY_PROMOTE_SPILL:paths_omitted=%d:readable=%t (%s)", omitted, readable, cell.Label)
+				viols := checkClaimsOnce(s, lbl, rendered, cell.Auth, cell.Mode, cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+				sum.Violations = append(sum.Violations, viols...)
+				sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyCellRender(lbl, rendered, cell, viols)...)
+			}
+		}
+	}
+	return nil
 }

@@ -102,6 +102,9 @@ func runAllKicksAndNudges(
 		sum.Violations = append(sum.Violations, v)
 		current.Violations = append(current.Violations, v)
 	})
+	sweep.reportI14 = func(v string) {
+		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, v)
+	}
 	family := func(name string, run func() error) error {
 		current = &KickFamily{}
 		sum.Kicks[name] = current
@@ -177,8 +180,10 @@ func runCoordinatorInjectRenders(
 			cmdBlock := inject.RenderCommandJobsBlock(ctx, injRenderer, jobAuth.Reader, jobAuth.Schemas["wait"], "sess-inj", jobs, held, now, "coordinator")
 			if cmdBlock != "" {
 				sum.InjectAndGuidanceCount++
-				viols := checkClaimsOnce(s, "inject/command-jobs ("+cr.state.ID+")", cmdBlock, jobAuth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+				lbl := "inject/command-jobs (" + cr.state.ID + ")"
+				viols := checkClaimsOnce(s, lbl, cmdBlock, jobAuth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 				sum.Violations = append(sum.Violations, viols...)
+				sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyRender(lbl, cmdBlock, cr.state, jobAuth, viols)...)
 			}
 		}
 
@@ -222,8 +227,10 @@ func runCoordinatorInjectRenders(
 			}
 			sum.InjectAndGuidanceCount++
 			if tsBlock != "" {
-				viols := checkClaimsOnce(s, "inject/turn-state ("+cr.state.ID+")", tsBlock, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+				lbl := "inject/turn-state (" + cr.state.ID + ")"
+				viols := checkClaimsOnce(s, lbl, tsBlock, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 				sum.Violations = append(sum.Violations, viols...)
+				sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyRender(lbl, tsBlock, cr.state, cr.auth, viols)...)
 			}
 		}
 
@@ -246,8 +253,10 @@ func runCoordinatorInjectRenders(
 				}
 				if bpBlock != "" {
 					sum.InjectAndGuidanceCount++
-					viols := checkClaimsOnce(s, "inject/blueprint ("+cr.state.ID+")", bpBlock, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+					lbl := "inject/blueprint (" + cr.state.ID + ")"
+					viols := checkClaimsOnce(s, lbl, bpBlock, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 					sum.Violations = append(sum.Violations, viols...)
+					sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyRender(lbl, bpBlock, cr.state, cr.auth, viols)...)
 				}
 			}
 		}
@@ -311,8 +320,10 @@ func renderRemainingCoordInjectsForRep(
 		}
 		sum.InjectAndGuidanceCount++
 		if bText != "" {
-			viols := checkClaimsOnce(s, "inject/board-orientation ("+cr.state.ID+")", bText, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
+			lbl := "inject/board-orientation (" + cr.state.ID + ")"
+			viols := checkClaimsOnce(s, lbl, bText, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 			sum.Violations = append(sum.Violations, viols...)
+			sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyRender(lbl, bText, cr.state, cr.auth, viols)...)
 		}
 	}
 	// The inventory_at branch has no producer input in the snapshot renderer.
