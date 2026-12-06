@@ -57,7 +57,18 @@ class ProviderFixture:
                      if isinstance(row, dict) and row.get('type') == 'function'
                      and isinstance(row.get('function'), dict)
                      and isinstance(row['function'].get('name'), str)}
-        last_user = max((i for i, row in enumerate(messages) if row['role'] == 'user'), default=-1)
+        def _is_visual_projection(row: dict) -> bool:
+            content = row.get('content')
+            return (
+                row.get('role') == 'user'
+                and isinstance(content, list)
+                and any(isinstance(part, dict) and part.get('type') == 'image_url' for part in content)
+            )
+
+        last_user = max(
+            (i for i, row in enumerate(messages) if row['role'] == 'user' and not _is_visual_projection(row)),
+            default=-1,
+        )
         turn_messages = messages[last_user + 1:]
         expected_names = [call['name'] for call in self.calls]
         candidate_matches: list[list[str]] = []
