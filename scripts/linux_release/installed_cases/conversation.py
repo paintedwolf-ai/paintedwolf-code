@@ -45,7 +45,7 @@ def add_keyless_provider(app, fixture) -> dict:
         # These are the public provider picker and labeled native form controls.
         # A different screen is unavailable, never a reason to invoke a hidden route.
         ui.click('Add AI provider')
-        if isinstance(ui, DesktopUI):
+        if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
             ui.click('OpenAI-compatible', require_showing=False)
         else:
             ui.click('OpenAI-compatible')

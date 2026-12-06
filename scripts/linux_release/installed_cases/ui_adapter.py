@@ -203,7 +203,7 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
                     'visible_buttons': sorted(buttons)[:40],
                 }
             raise
-        if isinstance(ui, DesktopUI):
+        if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
             ui.click('OpenAI-compatible', require_showing=False)
         else:
             ui.click('OpenAI-compatible')
