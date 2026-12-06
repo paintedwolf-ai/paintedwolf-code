@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-// TestTaskScopeWriteRequiredNextStepsSpecificity verifies Decision 128
+// TestTaskScopeWriteRequiredNextStepsSpecificity verifies Decisions 128 and 135
 // render-time specificity on TASK_SCOPE_WRITE_REQUIRED across adjacent
 // recipient tool-availability states through the real OAR next-steps renderer.
 func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
@@ -40,6 +40,7 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 		wantCalls []string
 		wantSub   []string
 		forbidSub []string
+		wantEmpty bool
 	}{
 		{
 			name:      "task_and_instruct_worker_active",
@@ -48,6 +49,7 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 			wantSub: []string{
 				`task(scope.mode="read"`,
 				`task(agent_type="implementer", scope.mode="write"`,
+				"eligible worker to a mutation-capable profile between rounds",
 				`instruct_worker(agent_type="implementer"`,
 				"scope follows the agent",
 			},
@@ -61,7 +63,9 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 			),
 			wantCalls: []string{"task", "task", toolreach.LoaderTool},
 			wantSub: []string{
+				`task(scope.mode="read"`,
 				`task(agent_type="implementer", scope.mode="write"`,
+				"eligible worker to a mutation-capable profile between rounds",
 				`request_tools(need="instruct_worker")`,
 				"scope follows the agent",
 			},
@@ -75,28 +79,46 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 				`task(scope.mode="read"`,
 				`task(agent_type="implementer", scope.mode="write"`,
 			},
-			forbidSub: []string{"instruct_worker"},
+			forbidSub: []string{
+				"instruct_worker",
+				"switching",
+				"between rounds",
+				"eligible worker",
+				"existing worker",
+				"scope follows the agent",
+			},
 		},
 		{
 			name:      "instruct_worker_only_no_task",
 			request:   toolreach.Offered([]string{"instruct_worker"}),
 			wantCalls: []string{"instruct_worker"},
 			wantSub: []string{
-				"Use a read-only profile for survey",
+				"eligible worker to a mutation-capable profile between rounds",
 				`instruct_worker(agent_type="implementer"`,
 				"scope follows the agent",
 			},
-			forbidSub: []string{"`task("},
+			forbidSub: []string{
+				"`task(",
+				"scope.mode: write",
+				"read-only survey",
+				"starting",
+				"Optional paths",
+			},
 		},
 		{
 			name:      "neither_tool_available",
 			request:   toolreach.Request{},
 			wantCalls: nil,
-			wantSub: []string{
-				"Use a read-only profile for survey",
-				"switch an existing worker's agent_type, where scope follows the agent",
+			wantEmpty: true,
+			forbidSub: []string{
+				"task",
+				"instruct_worker",
+				"scope.mode: write",
+				"switching",
+				"starting",
+				"between rounds",
+				"agent_type",
 			},
-			forbidSub: []string{"`task(", "`instruct_worker("},
 		},
 	}
 
@@ -114,7 +136,7 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 				"agent_type": "implementer",
 			})
 			got := oar.ResolveNextSteps(t.Context(), rule, gc)
-			t.Logf("PAIRED_OUTPUT[%s]: %s", tc.name, got.Text)
+			t.Logf("PAIRED_OUTPUT[%s]: %q", tc.name, got.Text)
 
 			var calls []string
 			for _, c := range got.Calls {
@@ -122,6 +144,9 @@ func TestTaskScopeWriteRequiredNextStepsSpecificity(t *testing.T) {
 			}
 			if !slices.Equal(calls, tc.wantCalls) {
 				t.Fatalf("calls = %v, want %v (text=%q)", calls, tc.wantCalls, got.Text)
+			}
+			if tc.wantEmpty && got.Text != "" {
+				t.Fatalf("expected empty next_steps when neither tool is available, got %q", got.Text)
 			}
 			for _, sub := range tc.wantSub {
 				if !strings.Contains(got.Text, sub) {
