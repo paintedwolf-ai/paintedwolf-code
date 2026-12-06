@@ -33,8 +33,11 @@ type provider interface {
 type busConnector func(context.Context) (*dbus.Conn, error)
 
 var linuxLayers = sleepLayers{
-	system:  login1Provider{connect: linuxbus.ConnectSystem, semantics: &lockSemantics{}},
-	session: portalProvider{connect: linuxbus.ConnectSession, appID: version.BundleID, unitAppID: ownUnitAppID},
+	system: login1Provider{connect: linuxbus.ConnectSystem, semantics: &lockSemantics{}},
+	session: sessionProviderChain{
+		primary:  portalProvider{connect: linuxbus.ConnectSession, appID: version.BundleID, unitAppID: ownUnitAppID},
+		fallback: gnomeSessionProvider{connect: linuxbus.ConnectSession, appID: version.BundleID},
+	},
 }
 
 type platformInhibitor struct{}
