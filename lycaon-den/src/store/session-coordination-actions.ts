@@ -140,7 +140,7 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
         if (draft.currentSession?.id?.trim() !== run.session_id?.trim()) return;
         const index = draft.workflowRuns.findIndex((r) => r.id === runId);
         if (index < 0) {
-          draft.workflowRuns.push(run);
+          draft.workflowRuns = [...draft.workflowRuns, run];
         } else {
           // Revision orders streamed state against an in-flight refetch.
           if ((draft.workflowRuns[index]?.revision ?? 0) > run.revision) return;

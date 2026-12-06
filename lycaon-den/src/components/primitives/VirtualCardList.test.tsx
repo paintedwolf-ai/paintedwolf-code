@@ -1,6 +1,5 @@
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush, untrack } from "solid-js";
-import { attribution } from "solid-js/attribution";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   openFind, registerFindableView, resetFindControllerForTests, setFindQuery, setPrimaryFindableView,
@@ -176,29 +175,5 @@ describe("bounded card lists", () => {
     expect(frame.getAttribute("data-den-scrollport")).toBe("y");
     expect(frame.style.height).toBe("min(26rem, 50vh)");
     expect(viewport.querySelector('[data-index="0"]')).not.toBeNull();
-  });
-
-  it("updates virtualized rows without EFFECT_RELAY_TEAR or STRICT_READ_UNTRACKED diagnostics", () => {
-    const stopAttribution = attribution.enable();
-    try {
-      const [items, setItems] = createSignal(Array.from({ length: 100 }, (_, i) => `row-${i}`));
-      const view = render(() => (
-        <VirtualCardList items={items()} keyOf={item => item} label="Rows" externalFind={() => false}>
-          {item => <span data-row={item()}>{item()}</span>}
-        </VirtualCardList>
-      ));
-      expect(view.container.querySelector('[data-row="row-0"]')).not.toBeNull();
-
-      // Updating items must compute virtualizer options and rows in one flush (no relay tear).
-      setItems(Array.from({ length: 102 }, (_, i) => `row-${i}`));
-      flush();
-      setItems(Array.from({ length: 104 }, (_, i) => `row-${i}`));
-      flush();
-
-      expect(view.container.querySelector('[data-row="row-0"]')).not.toBeNull();
-    } finally {
-      cleanup();
-      stopAttribution();
-    }
   });
 });

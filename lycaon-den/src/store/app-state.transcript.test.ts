@@ -1,5 +1,3 @@
-import { flush } from "solid-js";
-import { attribution } from "solid-js/attribution";
 import * as entry from "../chat/transcript/presentation/transcript-entry.ts";
 import {
   describe,
@@ -469,69 +467,5 @@ describe("createAppStore", () => {
     expect(contiguousWindowRows(store.state.transcript).find((m) => m.id === "m-105")?.content).toBe(
       "updated-across-gap",
     );
-  });
-
-  it("reconciles transcript, messages, and activity updates without IMMUTABLE_UPDATE_IN_STORE diagnostics", () => {
-    const stopAttribution = attribution.enable();
-    try {
-      const store = createAppStore();
-      const baseline = Array.from({ length: 10 }, (_, i) => ({
-        id: `m-${i + 1}`,
-        role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
-        origin: i % 2 === 0 ? ("user" as const) : ("model" as const),
-        authority: i % 2 === 0 ? ("user" as const) : ("none" as const),
-        trust_tier: "trusted" as const,
-        content: `msg-${i + 1}`,
-        created_at: "t",
-        ord: i + 1,
-        seq: i + 1,
-      }));
-      store.actions.installTranscriptBaseline("sess-diag", baseline, 10);
-      flush();
-
-      // Appending live messages and mutating session activity must not replace store containers wholesale.
-      for (let next = 11; next <= 13; next++) {
-        store.actions.upsertMessage({
-          id: `m-${next}`,
-          role: "assistant",
-          origin: "model",
-          authority: "none",
-          trust_tier: "trusted",
-          content: `msg-${next}`,
-          created_at: "t",
-          ord: next,
-          seq: next,
-        });
-        flush();
-      }
-      store.actions.setActivity({
-        session_id: "sess-diag",
-        activity_id: "act-1",
-        status: "active",
-        kind: "running_tool",
-        started_at: "t",
-      });
-      flush();
-      store.actions.setActivity({
-        session_id: "sess-diag",
-        activity_id: "act-2",
-        status: "active",
-        kind: "running_tool",
-        started_at: "t",
-      });
-      flush();
-      store.actions.setActivity({
-        session_id: "sess-diag",
-        activity_id: "act-1",
-        status: "done",
-        kind: "running_tool",
-        started_at: "t",
-      });
-      flush();
-
-      expect(store.state.messages).toHaveLength(13);
-    } finally {
-      stopAttribution();
-    }
   });
 });

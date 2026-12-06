@@ -150,14 +150,14 @@ export function VirtualCardList<T>(props: {
       else scroller?.scrollTo({ top: offset + (adjustments ?? 0) });
     },
   });
-  const values = createMemo(() => props.items.map(value => ({ value })));
-  const rows = createMemo(() => {
-    const current = values();
-    return virtualizer.getVirtualItems().flatMap(item => {
-      const entry = current[item.index];
-      return entry ? [{ key: String(item.key), item, value: entry.value }] : [];
-    });
+  const valueByKey = createMemo(() => {
+    const map = new Map<string, { value: T }>();
+    for (const item of props.items) map.set(props.keyOf(item), { value: item });
+    return map;
   });
+  const rows = createMemo(() =>
+    virtualizer.getVirtualItems().map(item => ({ key: String(item.key), item })),
+  );
   bindVirtualListFind({ items: () => props.items, host, enabled: () => large() && Boolean(props.corpus || props.search),
     ownsCorpus: () => !props.externalFind,
     corpus: props.corpus, search: props.search,
@@ -303,8 +303,15 @@ export function VirtualCardList<T>(props: {
   const flowRows = () => <KeyedIndex each={props.items} keyOf={props.keyOf}>{props.children}</KeyedIndex>;
   const VirtualRow = (rowProps: { row: () => ReturnType<typeof rows>[number] }) => {
     const row = rowProps.row;
+    const key = untrack(() => row().key);
+    const initial = untrack(() => valueByKey().get(key));
+    if (!initial) return null;
     // Position updates leave the row's content memo unchanged.
-    const value = createMemo(() => row().value);
+    const value = createMemo<T>(previous => {
+      const entry = valueByKey().get(key);
+      if (entry) return entry.value;
+      return previous === undefined ? initial.value : previous;
+    });
     let element: HTMLDivElement | undefined;
     onSettled(() => {
       const mounted = element;

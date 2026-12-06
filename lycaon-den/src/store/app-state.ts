@@ -1,5 +1,4 @@
 import { indexTranscriptToolCallRows, updateTranscriptToolCallRows } from "../chat/session/transcript-tool-call-rows.ts";
-import { replaceTranscriptMessages, syncArray, syncRecord, syncTranscriptWindow } from "./store-draft-sync.ts";
 import { applyActionContinuation, applyContinuationNotice } from "../notices/continuation-notices.ts";
 import { mergeSessionMode, replaceSessionWithMode, sessionReceivesMode } from "../chat/session/session-mode-projection.ts";
 import { settleSessionModeIntent } from "../chat/session/session-mode-state.ts";
@@ -74,6 +73,14 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   modelPolicyRevision: 0,
   projectTrustRevision: 0,
 };
+
+function replaceTranscriptMessages(
+  draft: Pick<AppState, "messages" | "transcriptToolCallRows">,
+  messages: Message[],
+): void {
+  draft.messages = messages;
+  draft.transcriptToolCallRows = indexTranscriptToolCallRows(messages);
+}
 
 function noteLiveTranscriptMessage(
   draft: Pick<AppState, "transcriptSessionId" | "messages" | "turnLoads">,
@@ -215,7 +222,7 @@ export function createAppStore(
         const otherWorkers = draft.workers.filter(
           (worker) => worker.parent_session_id?.trim() !== sid,
         );
-        syncArray(draft.workers, [...otherWorkers, ...bootstrap.workers]);
+        draft.workers = [...otherWorkers, ...bootstrap.workers];
         const keptWorkerIds = new Set(
           bootstrap.workers.map((worker) => worker.id),
         );
@@ -251,7 +258,7 @@ export function createAppStore(
         const rest = draft.workers.filter(
           (w) => w.parent_session_id?.trim() !== sid,
         );
-        syncArray(draft.workers, [...rest, ...merged]);
+        draft.workers = [...rest, ...merged];
         const kept = new Set(workers.map((w) => w.id));
         for (const id of dropped) {
           if (!kept.has(id)) {
@@ -391,23 +398,22 @@ export function createAppStore(
       }
       const evicted: TranscriptEvictedPage[] = [];
       setState((draft) => {
-        const nextTranscript = merged.sessionChanged
-          ? installTailWindow(emptyTranscriptWindow(), page, { resetPages: true })
-          : mergeIntoTail(draft.transcript, page, watermark, {
-              ...residencyPolicy(sessionId),
-              evicted,
-            });
-        if (merged.sessionChanged) draft.transcriptWatermark = 0;
-        syncTranscriptWindow(draft.transcript, nextTranscript);
-        replaceTranscriptMessages(draft, materializeTranscriptWindow(nextTranscript));
+        if (merged.sessionChanged) {
+          draft.transcriptWatermark = 0;
+          draft.transcript = installTailWindow(emptyTranscriptWindow(), page, {
+            resetPages: true,
+          });
+        } else {
+          draft.transcript = mergeIntoTail(draft.transcript, page, watermark, {
+            ...residencyPolicy(sessionId),
+            evicted,
+          });
+        }
+        replaceTranscriptMessages(draft, materializeTranscriptWindow(draft.transcript));
         draft.transcriptSessionId = sessionId;
         draft.transcriptWatermark = nextWatermark;
-        if (merged.sessionChanged || nextTurnClocks !== state.turnClocks) {
-          syncRecord(draft.turnClocks, nextTurnClocks);
-        }
-        if (merged.sessionChanged || nextTurnLoads !== state.turnLoads) {
-          syncRecord(draft.turnLoads, nextTurnLoads);
-        }
+        draft.turnClocks = nextTurnClocks;
+        draft.turnLoads = nextTurnLoads;
       });
       traceTranscriptPageEvictions(evicted);
       // Reconciliation preserves the live reveal baseline.
@@ -431,12 +437,10 @@ export function createAppStore(
           { ...residencyPolicy(sessionId), evicted },
         );
         if (!next) return;
-        syncTranscriptWindow(draft.transcript, next);
+        draft.transcript = next;
         replaceTranscriptMessages(draft, materializeTranscriptWindow(next));
-        const nextClocks = mergeTurnClocks(draft.turnClocks, Object.values(page.turn_clocks));
-        if (nextClocks !== draft.turnClocks) syncRecord(draft.turnClocks, nextClocks);
-        const nextLoads = mergeTurnLoads(draft.turnLoads, Object.values(page.turn_loads).flat());
-        if (nextLoads !== draft.turnLoads) syncRecord(draft.turnLoads, nextLoads);
+        draft.turnClocks = mergeTurnClocks(draft.turnClocks, Object.values(page.turn_clocks));
+        draft.turnLoads = mergeTurnLoads(draft.turnLoads, Object.values(page.turn_loads).flat());
         applied = true;
       });
       traceTranscriptPageEvictions(evicted);
@@ -457,7 +461,7 @@ export function createAppStore(
           evicted,
         });
         if (next === draft.transcript) return;
-        syncTranscriptWindow(draft.transcript, next);
+        draft.transcript = next;
         replaceTranscriptMessages(draft, materializeTranscriptWindow(next));
       });
       traceTranscriptPageEvictions(evicted);
@@ -466,9 +470,8 @@ export function createAppStore(
       const sessionId = state.transcriptSessionId?.trim();
       if (sessionId) releaseAdmittedTranscriptReach(sessionId);
       setState((draft) => {
-        const nextTranscript = resetOlderPages(draft.transcript);
-        syncTranscriptWindow(draft.transcript, nextTranscript);
-        replaceTranscriptMessages(draft, materializeTranscriptWindow(nextTranscript));
+        draft.transcript = resetOlderPages(draft.transcript);
+        replaceTranscriptMessages(draft, materializeTranscriptWindow(draft.transcript));
       });
     },
     upsertMessage(message) {
@@ -517,14 +520,13 @@ export function createAppStore(
         const sessionId = draft.transcriptSessionId?.trim();
         noteLiveTranscriptMessage(draft, message);
         const evicted: TranscriptEvictedPage[] = [];
-        const nextTranscript = appendToTail(draft.transcript, message, { ...residencyPolicy(sessionId), evicted });
-        syncTranscriptWindow(draft.transcript, nextTranscript);
+        draft.transcript = appendToTail(draft.transcript, message, { ...residencyPolicy(sessionId), evicted });
         traceTranscriptPageEvictions(evicted);
-        const messages = materializeTranscriptWindow(nextTranscript);
+        const messages = materializeTranscriptWindow(draft.transcript);
         if (evicted.length > 0) {
           replaceTranscriptMessages(draft, messages);
         } else {
-          syncArray(draft.messages, messages);
+          draft.messages = messages;
           updateTranscriptToolCallRows(draft.transcriptToolCallRows, message);
         }
         applied = true;
@@ -532,7 +534,7 @@ export function createAppStore(
       return applied;
     },
     bufferHydrationMessageEvent(event) {
-      setState((draft) => { draft.chatHydrationBuffer.push(event); });
+      setState((draft) => { draft.chatHydrationBuffer = [...draft.chatHydrationBuffer, event]; });
     },
     takeHydrationBuffer() {
       const buffered = state.chatHydrationBuffer;
@@ -644,16 +646,14 @@ export function createAppStore(
     setTurnLoad(event) {
       setState((draft) => {
         if (draft.transcriptSessionId !== event.session_id.trim()) return;
-        const nextLoads = mergeTurnLoads(draft.turnLoads, [event]);
-        if (nextLoads !== draft.turnLoads) syncRecord(draft.turnLoads, nextLoads);
+        draft.turnLoads = mergeTurnLoads(draft.turnLoads, [event]);
       });
     },
     setTurnClock(event) {
       setState((draft) => {
         const sessionId = event.session_id.trim();
         if (draft.transcriptSessionId === sessionId) {
-          const nextClocks = mergeTurnClocks(draft.turnClocks, [event]);
-          if (nextClocks !== draft.turnClocks) syncRecord(draft.turnClocks, nextClocks);
+          draft.turnClocks = mergeTurnClocks(draft.turnClocks, [event]);
         }
         // Background clocks do not repaint the foreground.
         if (draft.currentSession?.id !== sessionId) return;
@@ -892,12 +892,12 @@ export function createAppStore(
         } else {
           draft.queueDraft = queueDrafts.get(sessionId);
         }
-        syncTranscriptWindow(draft.transcript, transcript, true);
+        draft.transcript = transcript;
         replaceTranscriptMessages(draft, messages);
         draft.transcriptSessionId = sessionId;
         draft.transcriptWatermark = snapshot.transcriptWatermark;
-        syncRecord(draft.turnClocks, mergeTurnClocks({}, snapshot.turnClocks));
-        syncRecord(draft.turnLoads, mergeTurnLoads({}, snapshot.turnLoads));
+        draft.turnClocks = mergeTurnClocks({}, snapshot.turnClocks);
+        draft.turnLoads = mergeTurnLoads({}, snapshot.turnLoads);
         draft.activeWorkflowRun = snapshot.activeWorkflowRun;
         draft.workflowRuns = snapshot.workflowRuns.slice();
         draft.workflowCatalog = snapshot.workflowCatalog.slice();
@@ -908,7 +908,7 @@ export function createAppStore(
         const rest = draft.workers.filter(
           (w) => w.parent_session_id?.trim() !== sessionId,
         );
-        syncArray(draft.workers, [...rest, ...snapshot.workers]);
+        draft.workers = [...rest, ...snapshot.workers];
         for (const id of Object.keys(draft.workerTranscripts)) {
           const worker = draft.workers.find((w) => w.id === id);
           if (worker?.parent_session_id?.trim() === sessionId) {
