@@ -387,6 +387,108 @@ class DesktopUI:
                     return wid
         return None
 
+    _APP_WM_CLASS_MARKERS = ('painted-wolf-code', 'paintedwolf-code', 'painted wolf code')
+    _APP_X11_SEARCH_ARGS = (
+        ('--class', 'painted-wolf-code'),
+        ('--name', 'Painted Wolf Code'),
+    )
+
+    @classmethod
+    def _x11_window_matches_app_class(cls, env: dict[str, str], wid: str) -> bool:
+        xprop_bin = shutil.which('xprop')
+        if not xprop_bin or not wid or wid == '0':
+            return False
+        try:
+            res = subprocess.run(
+                [xprop_bin, '-id', wid, 'WM_CLASS'],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                env=env, timeout=5, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if res.returncode != 0:
+            return False
+        out = cls._decode_stdout(res).lower()
+        return any(marker in out for marker in cls._APP_WM_CLASS_MARKERS)
+
+    @classmethod
+    def _x11_window_is_owned_wid(
+        cls,
+        env: dict[str, str],
+        xdotool_bin: str,
+        wid: str,
+        allowed_wids: set[str],
+        owned_pids: set[int],
+    ) -> bool:
+        if not wid or wid == '0':
+            return False
+        if wid in allowed_wids:
+            return True
+        if owned_pids:
+            try:
+                res = subprocess.run(
+                    [xdotool_bin, 'getwindowpid', wid],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    env=env, timeout=5, check=False,
+                )
+                if res.returncode == 0:
+                    raw = cls._decode_stdout(res).strip()
+                    if raw.isdigit() and int(raw) in owned_pids:
+                        return True
+            except (OSError, subprocess.SubprocessError):
+                pass
+        return cls._x11_window_matches_app_class(env, wid)
+
+    @classmethod
+    def _find_x11_window_ids(
+        cls,
+        env: dict[str, str],
+        xdotool_bin: str,
+        *,
+        window_id: str | None = None,
+        pids: list[int] | None = None,
+    ) -> tuple[list[str], set[int]]:
+        candidate_wids: list[str] = []
+        owned_pids: set[int] = set(cls._descendant_pids(pids)) if pids else set()
+        if isinstance(window_id, str) and window_id.strip() and window_id.strip() != '0':
+            candidate_wids.append(window_id.strip())
+            return candidate_wids, owned_pids
+        for pid in sorted(owned_pids):
+            try:
+                res = subprocess.run(
+                    [xdotool_bin, 'search', '--onlyvisible', '--pid', str(pid)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    env=env, timeout=5, check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if res.returncode == 0:
+                for line in cls._decode_stdout(res).splitlines():
+                    wid = line.strip()
+                    if wid and wid != '0' and wid not in candidate_wids:
+                        candidate_wids.append(wid)
+        # pw-launch runs Painted Wolf Code inside a separate PID namespace, so GTK3 writes
+        # the inner-namespace PID (e.g. 2/3) into _NET_WM_PID rather than the host PID.
+        # Fall back to WM_CLASS / title search when host-PID search finds no window.
+        if not candidate_wids:
+            for flag, pattern in cls._APP_X11_SEARCH_ARGS:
+                try:
+                    res = subprocess.run(
+                        [xdotool_bin, 'search', '--onlyvisible', flag, pattern],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        env=env, timeout=5, check=False,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    continue
+                if res.returncode == 0:
+                    for line in cls._decode_stdout(res).splitlines():
+                        wid = line.strip()
+                        if wid and wid != '0' and wid not in candidate_wids:
+                            candidate_wids.append(wid)
+                if candidate_wids:
+                    break
+        return candidate_wids, owned_pids
+
     def _x11_window_is_owned_active(
         self,
         env: dict[str, str],
@@ -400,8 +502,19 @@ class DesktopUI:
             if process_identity(identity['pid']) != identity or not owned_process(identity['pid'], self.app):
                 return False
             active_wid = self._active_x11_window(env, xdotool_bin)
-            if active_wid != expected_wid:
+            if not active_wid:
                 return False
+            if active_wid != expected_wid:
+                candidate_pids = [
+                    pid for pid in (
+                        identity.get('pid'),
+                        getattr(getattr(self.app, 'process', None), 'pid', None),
+                    )
+                    if isinstance(pid, int) and pid > 0
+                ]
+                owned_pids = set(self._descendant_pids(candidate_pids)) if candidate_pids else set()
+                if not self._x11_window_is_owned_wid(env, xdotool_bin, active_wid, {expected_wid}, owned_pids):
+                    return False
             return process_identity(identity['pid']) == identity and owned_process(identity['pid'], self.app)
         except Exception:
             return False
@@ -450,24 +563,9 @@ class DesktopUI:
         window_id: str | None = None,
         pids: list[int] | None = None,
     ) -> str | None:
-        candidate_wids: list[str] = []
-        if isinstance(window_id, str) and window_id.strip() and window_id.strip() != '0':
-            candidate_wids.append(window_id.strip())
-        elif pids:
-            for pid in cls._descendant_pids(pids):
-                try:
-                    res = subprocess.run(
-                        [xdotool_bin, 'search', '--onlyvisible', '--pid', str(pid)],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                        env=env, timeout=5, check=False,
-                    )
-                except (OSError, subprocess.SubprocessError):
-                    continue
-                if res.returncode == 0:
-                    for line in cls._decode_stdout(res).splitlines():
-                        wid = line.strip()
-                        if wid and wid != '0' and wid not in candidate_wids:
-                            candidate_wids.append(wid)
+        candidate_wids, owned_pids = cls._find_x11_window_ids(
+            env, xdotool_bin, window_id=window_id, pids=pids,
+        )
         if not candidate_wids:
             return None
         for target_wid in candidate_wids:
