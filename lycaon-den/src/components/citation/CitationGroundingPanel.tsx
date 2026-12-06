@@ -32,8 +32,6 @@ import { SourceUrlLink } from "../source/SourceUrlLink.tsx";
 export type CitationExploreContext = {
   sessionId?: string;
   legId?: string;
-  /** False in the worker panel, where cited calls belong to another session's transcript. */
-  allowChatReveal?: boolean;
 };
 
 type CitationRowItem = CitationGroundingCitedEvidenceView | CitationGroundingFindingView;
@@ -139,16 +137,14 @@ function CitationRow(props: {
           {(target) => (
             <button
               type="button"
-              class="den-citation-grounding-reveal"
+              class="den-citation-grounding-explore ms-auto"
               data-testid="citation-grounding-row-reveal"
               aria-label={revealAriaLabel()}
               onClick={(e) => {
                 e.stopPropagation();
                 const stream = e.currentTarget.closest<HTMLElement>(".den-chat-stream");
-                void revealChicklet(
-                  () => stream ?? document.querySelector<HTMLElement>(".den-chat-stream"),
-                  target(),
-                );
+                if (!stream) return;
+                void revealChicklet(stream, target());
               }}
             >
               Show in chat
@@ -351,6 +347,8 @@ type Props = {
   projectId?: string;
   rootRefs?: readonly import("../../api/project-path.ts").ResolveProjectRoot[];
   exploreContext?: CitationExploreContext;
+  /** Chat session id for "Show in chat" reveals; omitted outside the chat transcript. */
+  revealSessionId?: string;
   onExplore?: (query: string) => void;
 };
 
@@ -365,11 +363,6 @@ export function CitationGroundingPanel(props: Props) {
   const legExploreQuery = () => {
     const legId = exploreContext()?.legId?.trim();
     return legId ? exploreDslField("leg", legId) : undefined;
-  };
-  const revealSessionId = () => {
-    const ctx = exploreContext();
-    if (ctx?.allowChatReveal === false) return undefined;
-    return ctx?.sessionId?.trim() || undefined;
   };
   return (
     <div
@@ -506,7 +499,7 @@ export function CitationGroundingPanel(props: Props) {
                   item={item}
                   projectId={props.projectId}
                   rootRefs={props.rootRefs}
-                  revealSessionId={revealSessionId()}
+                  revealSessionId={props.revealSessionId}
                   onExplore={props.onExplore}
                 />
               )}
