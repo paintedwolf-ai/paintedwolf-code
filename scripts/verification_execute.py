@@ -340,23 +340,27 @@ class Executor:
             cancelled = False
             try:
                 with self.queue.locked():
-                    child = subprocess.Popen(command, stdout=output, stderr=error_output,
-                                             cwd=cwd, env=env, **options)
-                    reservation.entry["child_pid"] = child.pid
-                    reservation.entry["child_identity"] = identity(child.pid)
-                    reservation.entry["activity_paths"] = [str(path) for path in
-                        (log, errors, env.get("PW_TEST_STAGE_RAW"), env.get("PW_TEST_STAGE_RESULT"),
-                         env.get("PW_TEST_STAGE_EVENTS"), env.get("PW_TEST_STAGE_PROGRESS")) if path]
-                    reservation.write()
-                    self.operation_pid(log.stem, child.pid)
-                while child.poll() is None:
-                    if not interested():
-                        stop_child(child)
+                    if self.stopping.is_set():
                         cancelled = True
-                        break
-                    time.sleep(0.1)
-                code = child.wait()
-                terminal = True
+                    else:
+                        child = subprocess.Popen(command, stdout=output, stderr=error_output,
+                                                 cwd=cwd, env=env, **options)
+                        reservation.entry["child_pid"] = child.pid
+                        reservation.entry["child_identity"] = identity(child.pid)
+                        reservation.entry["activity_paths"] = [str(path) for path in
+                            (log, errors, env.get("PW_TEST_STAGE_RAW"), env.get("PW_TEST_STAGE_RESULT"),
+                             env.get("PW_TEST_STAGE_EVENTS"), env.get("PW_TEST_STAGE_PROGRESS")) if path]
+                        reservation.write()
+                        self.operation_pid(log.stem, child.pid)
+                if not cancelled:
+                    while child.poll() is None:
+                        if not interested():
+                            stop_child(child)
+                            cancelled = True
+                            break
+                        time.sleep(0.1)
+                    code = child.wait()
+                    terminal = True
             finally:
                 if child is not None:
                     stop_child(child)
@@ -519,7 +523,7 @@ class Executor:
         durations = {**self.measured, **package_durations(self.queue, stage_key(stage))}
         return sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p))
 
-    def start_stage(self, peers, stage_id, pool):
+    def start_stage(self, peers, stage_id, pool, active_reservations=None):
         _, first, _, _ = peers[0]
         key = stage_key(first)
         packages = sorted({p for _, _, ps, _ in peers for p in ps})
@@ -550,12 +554,16 @@ class Executor:
                                   ", ".join(names), spec, self.plan["batch"]["workers"],
                                   self.arrival(consumers))
         reservation.__enter__()
+        if active_reservations is not None:
+            active_reservations.add(reservation)
         try:
             if first["kind"] == "go":
                 race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
                 env = go_stage_environment(env, reservation.entry["workers"], packages, race)
             future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation)
         except BaseException:
+            if active_reservations is not None:
+                active_reservations.discard(reservation)
             reservation.__exit__(None, None, None)
             raise
         for request, _, _, index in peers:
@@ -601,13 +609,15 @@ class Executor:
             self.receipt(request, "failed", 1,
                          f"{', '.join(failed)} failed in {stage_id} before the stage finished")
 
-    def finish_stage(self, job):
+    def finish_stage(self, job, active_reservations=None):
         """Results publish and the requests they settle are answered before the stage's reservation releases,
         so work waiting on its resources sees which requests no longer need it."""
         try:
             self.publish_stage(job)
             self.ready()
         finally:
+            if active_reservations is not None:
+                active_reservations.discard(job["reservation"])
             job["reservation"].__exit__(None, None, None)
 
     def publish_stage(self, job):
@@ -664,29 +674,30 @@ class Executor:
         write_json(self.directory / "stages.json", self.stages)
 
     def run(self):
-        terminated = False
+        terminated = None
         previous_sigterm = None
         if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
             def handle_sigterm(signum, _frame):
                 nonlocal terminated
-                if not terminated:
-                    terminated = True
-                    self.stopping.set()
-                    raise SystemExit(128 + signum)
+                if terminated is None:
+                    terminated = signum
+                self.stopping.set()
             previous_sigterm = signal.signal(signal.SIGTERM, handle_sigterm)
         try:
-            subprocess.run(["git", "update-ref", "refs/verification/batches/" + self.directory.name, self.source], check=True)
-            # The stamp is taken in the checkout, not the snapshot, so later edits there are observable.
-            from verification_advisories import source_stamp
-            write_json(self.directory / "source.json", {"source_commit": self.source, "source_tree": self.tree,
-                       "source_stamp": source_stamp(self.plan["batch"]["source"])})
-            with self.queue.locked():
-                path = self.queue.root / (self.plan["batch"]["ticket"] + ".lease")
-                with path.open("r+") as lease:
-                    entry = json.load(lease)
-                    entry["phase"] = "execution"
-                    write_lease(lease, entry)
             try:
+                subprocess.run(["git", "update-ref", "refs/verification/batches/" + self.directory.name, self.source], check=True)
+                # The stamp is taken in the checkout, not the snapshot, so later edits there are observable.
+                from verification_advisories import source_stamp
+                write_json(self.directory / "source.json", {"source_commit": self.source, "source_tree": self.tree,
+                           "source_stamp": source_stamp(self.plan["batch"]["source"])})
+                with self.queue.locked():
+                    path = self.queue.root / (self.plan["batch"]["ticket"] + ".lease")
+                    with path.open("r+") as lease:
+                        entry = json.load(lease)
+                        entry["phase"] = "execution"
+                        write_lease(lease, entry)
+                if self.stopping.is_set():
+                    return 128 + terminated
                 for request in self.requests:
                     try:
                         request["plan"]["stages"] = resolve_request(request)
@@ -698,6 +709,8 @@ class Executor:
                 for request in self.requests:
                     if request["ticket"] not in self.finished:
                         self.receipt(request, "unverified", 2, "Batch execution interrupted")
+            if terminated is not None:
+                return 128 + terminated
             write_json(self.directory / "summary.json", {"requests": len(self.requests), "executions": len(self.stages),
                        "requested_stages": sum(len(r["plan"]["stages"]) for r in self.requests),
                        "source_commit": self.source, "source_tree": self.tree,
@@ -744,6 +757,7 @@ class Executor:
 
     def run_stages(self):
         pending = {}
+        active_reservations = set()
         pool = ThreadPoolExecutor(max_workers=capacity())
         # Off the scheduler thread, which alone reaps stages, so a trim never delays reaping.
         trimmer = ThreadPoolExecutor(max_workers=1)
@@ -761,11 +775,11 @@ class Executor:
                             self.packages(stage, request["ticket"])
                         except ValueError as error:
                             self.receipt(request, "unverified", 2, str(error))
-            while len(self.finished) < len(self.requests) or pending:
+            while not self.stopping.is_set() and (len(self.finished) < len(self.requests) or pending):
                 completed = False
                 for key, job in list(pending.items()):
                     if job["future"].done():
-                        self.finish_stage(job)
+                        self.finish_stage(job, active_reservations)
                         del pending[key]
                         self.progress.pop(job["result"]["stage_id"])
                         completed = True
@@ -773,20 +787,21 @@ class Executor:
                         self.early_failures(job)
                 if completed:
                     maintain()
-                for peers in self.next_stages(self.ready(), pending):
+                for peers in ([] if self.stopping.is_set() else self.next_stages(self.ready(), pending)):
                     self.sequence += 1
                     stage_id = f"stage-{self.sequence:03d}"
                     self.progress[stage_id] = {"names": sorted({s["name"] for _, s, _, _ in peers}),
                                                "consumers": [r["ticket"] for r, _, _, _ in peers]}
-                    job = self.start_stage(peers, stage_id, pool)
+                    job = self.start_stage(peers, stage_id, pool, active_reservations)
                     pending[job["key"]] = job
                 write_json(self.directory / "progress.json", {"stages": self.progress,
                     "source_commit": self.source, "source_tree": self.tree, "executor_pid": os.getpid()})
                 if pending:
-                    time.sleep(0.1)
+                    self.stopping.wait(0.1)
         finally:
             self.stopping.set()
             pool.shutdown(wait=True)
-            for job in list(pending.values()):
-                job["reservation"].__exit__(None, None, None)
+            for reservation in list(active_reservations):
+                active_reservations.discard(reservation)
+                reservation.__exit__(None, None, None)
             trimmer.shutdown(wait=True)
