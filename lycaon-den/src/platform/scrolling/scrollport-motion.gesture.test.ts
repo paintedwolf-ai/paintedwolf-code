@@ -253,23 +253,37 @@ describe("ScrollportMotion direct input past the tail", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("keeps held range through the gesture, then releases it so the tail is a hard end again", async () => {
+  it("lowers the direct-input lease as the reader scrolls up and releases it when input settles", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
       const { fixture, stop, settleFrames } = heldPastTail();
       const held = extentHoldPx(fixture.viewport);
+      expect(held).toBe(300);
+      // Scrolling up partway past the tail lowers the lease floor to the new offset.
+      fixture.viewport.scrollTop = 1200;
+      fixture.motion.input.noteNativeInput("wheel");
+      fixture.viewport.dispatchEvent(new Event("scroll"));
+      await settleFrames();
+      expect(extentHoldPx(fixture.viewport)).toBe(175);
+
+      // Scrolling back onto real content lowers the floor below the tail, clearing the spacer.
       fixture.viewport.scrollTop = 900;
       fixture.motion.input.noteNativeInput("wheel");
       fixture.viewport.dispatchEvent(new Event("scroll"));
       await settleFrames();
-      // Back on content, but the scrolling thread may still be applying deltas against this range.
-      expect(extentHoldPx(fixture.viewport)).toBe(held);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
 
+      // While direct input is still active, a further contraction holds the lowered floor (900).
+      fixture.setNaturalScrollHeight(1400);
+      fixture.motion.notifyLayoutMutated();
+      expect(extentHoldPx(fixture.viewport)).toBe(175);
+      expect(fixture.viewport.scrollTop).toBe(900);
+
+      // Once direct input settles, the lease is released and the tail is a hard end again.
       vi.advanceTimersByTime(700);
       await settleFrames();
       expect(extentHoldPx(fixture.viewport)).toBe(0);
-      // With no held range, the native scroller itself ends at the newest content.
-      expect(fixture.viewport.scrollHeight - 675).toBe(1025);
+      expect(fixture.viewport.scrollHeight - 675).toBe(725);
       const down = wheel({ deltaY: 40 });
       fixture.viewport.dispatchEvent(down);
       expect(down.defaultPrevented).toBe(false);
@@ -278,28 +292,31 @@ describe("ScrollportMotion direct input past the tail", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("never contracts its own range under a live gesture, whatever content and offset do", async () => {
-    // Range that grows and contracts at its end under WebKit's scrolling thread strands painting
-    // and hit testing apart, so this scrollport's spacer only grows until input settles.
+  it("never drops the reachable range below the live gesture's lease floor as content flaps", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     let seed = 0x5eed;
     const random = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
     try {
       for (let run = 0; run < 20; run += 1) {
         const { fixture, stop, settleFrames } = heldPastTail();
-        let held = extentHoldPx(fixture.viewport);
+        let expectedFloor = fixture.viewport.scrollTop;
         for (let step = 0; step < 40; step += 1) {
           // Virtual rows near the end mount at estimates and then measure, so natural height flaps.
           fixture.setNaturalScrollHeight(1600 + Math.round(random() * 200));
           const max = fixture.viewport.scrollHeight - 675;
-          fixture.viewport.scrollTop = Math.max(0, Math.min(max, fixture.viewport.scrollTop + Math.round((random() - 0.5) * 160)));
+          const nextTop = Math.max(0, Math.min(max, fixture.viewport.scrollTop + Math.round((random() - 0.5) * 160)));
+          fixture.viewport.scrollTop = nextTop;
+          if (extentHoldPx(fixture.viewport) === 0) {
+            expectedFloor = nextTop;
+          } else {
+            expectedFloor = Math.min(expectedFloor, nextTop);
+          }
           fixture.motion.input.noteNativeInput("wheel");
           fixture.viewport.dispatchEvent(new Event("scroll"));
           fixture.motion.notifyLayoutMutated();
           await settleFrames();
-          const now = extentHoldPx(fixture.viewport);
-          expect(now, `run ${run} step ${step}`).toBeGreaterThanOrEqual(held);
-          held = now;
+          const reachableMax = fixture.viewport.scrollHeight - 675;
+          expect(reachableMax, `run ${run} step ${step}`).toBeGreaterThanOrEqual(expectedFloor);
         }
         stop();
         unbindScrollportMotion(fixture.host);
