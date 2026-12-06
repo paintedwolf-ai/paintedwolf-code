@@ -274,6 +274,61 @@ def x11_point_in_window(
     return ww > 0 and wh > 0 and wx <= x < wx + ww and wy <= y < wy + wh
 
 
+def dismiss_gnome_shell_overview(env: dict[str, str], *, run=subprocess.run) -> dict:
+    """Best-effort read + dismiss of GNOME Shell Activities Overview via session D-Bus."""
+    info: dict[str, object] = {'overview_before': None, 'overview_set_rc': None}
+    try:
+        get_res = run(
+            ['gdbus', 'call', '--session', '--dest', 'org.gnome.Shell',
+             '--object-path', '/org/gnome/Shell',
+             '--method', 'org.freedesktop.DBus.Properties.Get',
+             'org.gnome.Shell', 'OverviewActive'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, timeout=5, check=False,
+        )
+        info['overview_before'] = decode_stdout(get_res).strip()[:80] if get_res.returncode == 0 else f'rc={get_res.returncode}'
+    except (OSError, subprocess.SubprocessError):
+        info['overview_before'] = 'unavailable'
+    try:
+        set_res = run(
+            ['gdbus', 'call', '--session', '--dest', 'org.gnome.Shell',
+             '--object-path', '/org/gnome/Shell',
+             '--method', 'org.freedesktop.DBus.Properties.Set',
+             'org.gnome.Shell', 'OverviewActive', '<false>'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            env=env, timeout=5, check=False,
+        )
+        info['overview_set_rc'] = set_res.returncode
+    except (OSError, subprocess.SubprocessError):
+        info['overview_set_rc'] = -1
+    return info
+
+
+def x11_focus_loss_diag(env: dict[str, str], xdotool_bin: str, owned_wid: str, *, run=subprocess.run) -> dict:
+    """Capture nonsecret active window, XRes PID, and GNOME OverviewActive state on focus loss."""
+    active_wid = active_x11_window(env, xdotool_bin, run=run)
+    active_xres_pid = x11_window_local_client_pid(env, active_wid, run=run) if active_wid else None
+    overview = None
+    try:
+        res = run(
+            ['gdbus', 'call', '--session', '--dest', 'org.gnome.Shell',
+             '--object-path', '/org/gnome/Shell',
+             '--method', 'org.freedesktop.DBus.Properties.Get',
+             'org.gnome.Shell', 'OverviewActive'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, timeout=5, check=False,
+        )
+        overview = decode_stdout(res).strip()[:80] if res.returncode == 0 else f'rc={res.returncode}'
+    except (OSError, subprocess.SubprocessError):
+        overview = 'unavailable'
+    return {
+        'owned_wid': owned_wid,
+        'active_wid': active_wid,
+        'active_wid_xres_pid': active_xres_pid,
+        'overview_active': overview,
+    }
+
+
 def activate_x11_window_with_reason(
     env: dict[str, str],
     xdotool_bin: str,
@@ -290,12 +345,14 @@ def activate_x11_window_with_reason(
     candidate_wids, pinned_wids, owned_pids = find_fn(
         env, xdotool_bin, window_id=window_id, pids=pids,
     )
+    overview_info = dismiss_gnome_shell_overview(env, run=run)
     if diag is not None:
         diag.update({
             'candidate_wids': list(candidate_wids[:8]),
             'active_wid': None,
             'windowactivate_rc': None,
             'display_set': bool(env.get('DISPLAY')),
+            'gnome_overview': overview_info,
         })
     if not candidate_wids:
         if diag is not None:

@@ -304,6 +304,8 @@ def _activate_x11_window(
     if not allowed_wids:
         raise CaseUnavailable("installed-app-x11-window-unavailable")
 
+    from .x11.ownership import dismiss_gnome_shell_overview, x11_focus_loss_diag
+    overview_info = dismiss_gnome_shell_overview(env)
     last_activation_error: CaseUnavailable | None = None
     for target_wid in candidate_wids:
         target_wid_int = _normalize_x11_window_id(target_wid)
@@ -318,21 +320,26 @@ def _activate_x11_window(
             timeout=5,
             check=False,
         )
-        if act.returncode != 0:
-            foc = subprocess.run(
-                [xdotool_bin, "windowfocus", "--sync", target_wid],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                env=env,
-                timeout=5,
-                check=False,
+        if act.returncode == 0:
+            matched = _match_owned_active_x11_window(
+                env, xdotool_bin, target_wid_int, allowed_wids=allowed_wids, owned_pids=owned_pids
             )
-            if foc.returncode != 0:
-                last_activation_error = CaseUnavailable(
-                    f"installed-app-x11-window-activation-failed: activate_rc={act.returncode} focus_rc={foc.returncode}"
-                )
-                continue
+            if matched is not None:
+                return target_wid if matched == target_wid_int else str(matched)
+        foc = subprocess.run(
+            [xdotool_bin, "windowfocus", "--sync", target_wid],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if foc.returncode != 0:
+            last_activation_error = CaseUnavailable(
+                f"installed-app-x11-window-activation-failed: activate_rc={act.returncode} focus_rc={foc.returncode}"
+            )
+            continue
         matched = _match_owned_active_x11_window(
             env, xdotool_bin, target_wid_int, allowed_wids=allowed_wids, owned_pids=owned_pids
         )
@@ -340,7 +347,14 @@ def _activate_x11_window(
             return target_wid if matched == target_wid_int else str(matched)
     if last_activation_error is not None:
         raise last_activation_error
-    raise CaseUnavailable("installed-app-x11-window-not-active")
+    err = CaseUnavailable("installed-app-x11-window-not-active")
+    err.observations = {
+        "x11_activation": {
+            "gnome_overview": overview_info,
+            "focus_loss": x11_focus_loss_diag(env, xdotool_bin, candidate_wids[0]),
+        }
+    }
+    raise err
 
 
 def _middle_click_point(

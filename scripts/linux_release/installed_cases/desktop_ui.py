@@ -551,6 +551,9 @@ class DesktopUI:
             commands.append(('type', [xdotool_bin, 'type', '--clearmodifiers', '--delay', '5', '--', value]))
         for op, cmd in commands:
             if not self._x11_window_is_owned_active(env, xdotool_bin, owned_wid, identity):
+                from .x11.ownership import x11_focus_loss_diag
+                act_diag['focus_loss'] = x11_focus_loss_diag(env, xdotool_bin, owned_wid)
+                self._last_x11_activation_diag = act_diag
                 return f'x11-window-lost-before-{op}'
             if not self._entry_has_focus(
                 role,
@@ -647,7 +650,7 @@ class DesktopUI:
             if dialog_name is not None:
                 mutation_obs['dialog_name'] = dialog_name
             act_diag = getattr(self, '_last_x11_activation_diag', None)
-            if kb_error in ('x11-window-activation-failed', 'x11-xres-unavailable') and isinstance(act_diag, dict):
+            if (kb_error in ('x11-window-activation-failed', 'x11-xres-unavailable') or kb_error.startswith('x11-window-lost-')) and isinstance(act_diag, dict):
                 mutation_obs['x11_activation'] = act_diag
             refusal.observations = {'desktop_mutation': mutation_obs}
             raise refusal from None
