@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -187,5 +188,98 @@ func TestPackBoardToolPagesFiftyWorkersAndFiltersBeforePaging(t *testing.T) {
 		if _, err := reg.Run(t.Context(), "pack_board", map[string]any{"cursor": bad}, tctx); err == nil {
 			t.Fatalf("cursor %v expected rejection", bad)
 		}
+	}
+}
+
+func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
+	entries := make([]workercompletion.ChangedEntry, 0, 3574)
+	entries = append(entries, workercompletion.ChangedEntry{Path: ".build", Kind: workercompletion.ChangedEntryKindDirectory})
+	allPaths := make([]string, 0, 3573)
+	for i := range 3565 {
+		p := fmt.Sprintf(".build/arm64-apple-macosx/debug/Obj%04d.o", i)
+		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+		allPaths = append(allPaths, p)
+	}
+	inScope := []string{
+		"Sources/App/Main.swift", "Sources/App/Router.swift",
+		"Sources/Core/Model.swift", "Sources/Core/Store.swift",
+		"Sources/Core/Sync.swift", "Sources/Core/View.swift",
+		"Tests/AppTests/RouterTests.swift", "Package.swift",
+	}
+	for _, p := range inScope {
+		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+		allPaths = append(allPaths, p)
+	}
+	storedSummary := workercompletion.SummarizeChangedEntries(entries, []string{"Sources", "Tests", "Package.swift"})
+
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
+		Builder: &SnapshotBuilder{
+			Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
+			Repo:    repotest.NewProvider(t),
+			NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
+				return []api.BoardWorker{{
+					Name: "builder", AgentType: "implementer", State: api.WorkerStateDelivered,
+					LatestJobID: "job-3574", ResultHandle: "r-builder", ResultDisposition: api.WorkerResultOpen,
+					ChangedPaths: allPaths[:6], ChangedOmitted: len(allPaths) - 6,
+				}}, nil
+			},
+		},
+		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
+			return &api.OverlayMergePlan{
+				PendingCount:    1,
+				PromoteSequence: []string{"r-builder"},
+				Entries: []api.OverlayMergePlanEntry{{
+					OverlayID:    "r-builder",
+					Worker:       "builder",
+					AgentType:    "implementer",
+					ChangedPaths: allPaths,
+				}},
+			}
+		},
+		ChangedSummary: func(jobID string) (*workercompletion.ChangedPathSummary, bool) {
+			if jobID == "job-3574" {
+				return storedSummary.Clone(), true
+			}
+			return nil, false
+		},
+	}))
+
+	dir := t.TempDir()
+	raw, err := reg.Run(t.Context(), "pack_board", map[string]any{"detail_level": "full"}, tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-board"},
+	})
+	testutil.FailErr(t, "pack_board run", err)
+
+	var decoded struct {
+		Workers []map[string]any `json:"workers"`
+		Plan    struct {
+			Entries []map[string]any `json:"entries"`
+		} `json:"overlay_merge_plan"`
+		Board string `json:"board"`
+	}
+	testutil.FailErr(t, "decode pack_board output", json.Unmarshal([]byte(raw), &decoded))
+	if len(decoded.Workers) != 1 {
+		t.Fatalf("workers = %d, want 1", len(decoded.Workers))
+	}
+	if _, leaked := decoded.Workers[0]["changed_paths"]; leaked {
+		t.Fatalf("pack_board worker leaked changed_paths: %v", decoded.Workers[0])
+	}
+	if decoded.Workers[0]["changed"] == nil {
+		t.Fatalf("pack_board worker missing changed summary: %v", decoded.Workers[0])
+	}
+	if len(decoded.Plan.Entries) != 1 {
+		t.Fatalf("plan entries = %d, want 1", len(decoded.Plan.Entries))
+	}
+	if _, leaked := decoded.Plan.Entries[0]["changed_paths"]; leaked {
+		t.Fatalf("pack_board merge plan entry leaked changed_paths: %v", decoded.Plan.Entries[0])
+	}
+	if decoded.Plan.Entries[0]["changed"] == nil {
+		t.Fatalf("pack_board merge plan entry missing changed summary: %v", decoded.Plan.Entries[0])
+	}
+	// Verify overall pack_board JSON stays tiny compared to 3,574 raw paths (~180 KB).
+	if len(raw) > 16384 {
+		t.Fatalf("pack_board output = %d bytes, expected bounded output <= 16384", len(raw))
 	}
 }

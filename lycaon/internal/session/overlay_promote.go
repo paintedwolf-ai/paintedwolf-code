@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -336,6 +337,26 @@ func QualifyCheckpointPath(qpath layeredfs.QualifiedPath, roots []projectroot.Ro
 	return rel
 }
 
+// InspectOverlayChangedEntries returns overlay changed entries with their manifest kinds.
+func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) ([]workercompletion.ChangedEntry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if task == nil || !OverlayWorkspaceAvailable(task) {
+		return nil, nil
+	}
+	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
+		return nil, err
+	} else if hasCheckpoint {
+		return checkpointManifestChangedEntries(manifest, roots), nil
+	}
+	paths, err := InspectOverlayChanges(ctx, task, roots, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	return workercompletion.ChangedEntriesFromPaths(paths), nil
+}
+
 func checkpointManifestChangedPaths(manifest checkpoint.Manifest, roots []projectroot.RootRef) []string {
 	changed := make([]string, 0, len(manifest.Entries))
 	for _, e := range manifest.Entries {
@@ -347,4 +368,42 @@ func checkpointManifestChangedPaths(manifest checkpoint.Manifest, roots []projec
 		return FilterOverlayPromoteCandidatePathsForRoots(roots, changed)
 	}
 	return promotionstate.FilterOverlayPromoteCandidatePaths(changed)
+}
+
+func checkpointManifestChangedEntries(manifest checkpoint.Manifest, roots []projectroot.RootRef) []workercompletion.ChangedEntry {
+	entries := make([]workercompletion.ChangedEntry, 0, len(manifest.Entries))
+	for _, e := range manifest.Entries {
+		rel := QualifyCheckpointPath(e.Path, roots)
+		if rel == "" {
+			continue
+		}
+		if len(roots) > 0 {
+			if len(FilterOverlayPromoteCandidatePathsForRoots(roots, []string{rel})) == 0 {
+				continue
+			}
+		} else if promotionstate.OmitOverlayPromotePath(rel) {
+			continue
+		}
+		entries = append(entries, workercompletion.ChangedEntry{
+			Path:    rel,
+			Kind:    changedEntryKindFromLayeredFS(e.Kind, e.Base.Kind, e.Deleted),
+			Deleted: e.Deleted,
+		})
+	}
+	return entries
+}
+
+func changedEntryKindFromLayeredFS(kind, baseKind layeredfs.EntryKind, deleted bool) workercompletion.ChangedEntryKind {
+	k := kind
+	if deleted && (k == "" || k == layeredfs.EntryAbsent) {
+		k = baseKind
+	}
+	switch k {
+	case layeredfs.EntryDirectory:
+		return workercompletion.ChangedEntryKindDirectory
+	case layeredfs.EntrySymlink:
+		return workercompletion.ChangedEntryKindSymlink
+	default:
+		return workercompletion.ChangedEntryKindFile
+	}
 }
