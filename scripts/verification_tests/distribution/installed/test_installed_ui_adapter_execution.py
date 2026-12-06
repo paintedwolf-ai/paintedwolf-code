@@ -324,6 +324,22 @@ class InstalledUiAdapterTests(unittest.TestCase):
         ui_chat.__enter__.return_value = ui_chat
         ui_chat.api.ROLE_ENTRY = 'entry'
         ui_chat.fill.side_effect = [CaseUnavailable('not Message'), None]
+        provider.gui_purpose = False
+        provider.supports_vision = False
+        provider.observations = [{'completed': False}]
+        provider.lock = None
+        poll_count = 0
+
+        def _invocations_step(*_args, **_kwargs):
+            nonlocal poll_count
+            poll_count += 1
+            if poll_count == 1:
+                return []
+            if poll_count == 2:
+                return [{'tool': 'view_image', 'outcome': 'completed'}]
+            provider.observations.append({'completed': True})
+            return [{'tool': 'view_image', 'outcome': 'completed'}]
+
         with patch.object(ui_adapter, 'add_litellm_provider_via_ui',
                           return_value=('Installed UI 1', {'provider_id': 'p1'}, ['Skip'])), \
                 patch.object(ui_adapter, 'select_discovered_model_via_ui',
@@ -332,12 +348,15 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(ui_adapter, 'project_for_owned_root', side_effect=[None, {'project_id': 'proj-1'}]), \
                 patch.object(ui_adapter, 'sessions_for_project', return_value=[{'id': 'sess-1'}]), \
                 patch.object(ui_adapter, 'DesktopUI', return_value=ui_chat), \
-                patch.object(ui_adapter, 'invocations', side_effect=[[], [{'tool': 'view_image', 'outcome': 'completed'}]]), \
+                patch.object(ui_adapter, 'invocations', side_effect=_invocations_step), \
                 patch.object(ui_adapter, 'remove_provider_via_ui', return_value=True) as rm_mock, \
                 patch.object(ui_adapter.time, 'sleep'):
             with ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj'), vision=True) as turn:
+                self.assertIs(provider.gui_purpose, True)
+                self.assertIs(provider.supports_vision, True)
                 turn.submit()
                 found = turn.wait()
+            self.assertEqual(poll_count, 3)
             self.assertEqual(found[0]['outcome'], 'completed')
             self.assertEqual(turn.observations['session_id'], 'sess-1')
             rm_mock.assert_called_once_with(app, 'Installed UI 1')

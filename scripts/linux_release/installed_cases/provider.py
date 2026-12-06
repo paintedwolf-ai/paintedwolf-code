@@ -35,11 +35,13 @@ class ProviderFixture:
         self.server = None
         self.thread = None
         self.gui_purpose = False
+        self.supports_vision = False
 
     @classmethod
-    def gui(cls, calls: list[dict]):
+    def gui(cls, calls: list[dict], *, vision: bool = False):
         fixture = cls(calls)
         fixture.gui_purpose = True
+        fixture.supports_vision = bool(vision)
         return fixture
 
     def completion(self, request: dict) -> dict:
@@ -152,7 +154,7 @@ class ProviderFixture:
                             'path': '/v1/model/info', 'structured_tools': True, 'fixture_credential_observed': True})
                     return self.respond(200, {'data': [{'model_name': MODEL, 'model_info': {
                         'mode': 'chat', 'max_input_tokens': 131072, 'supports_function_calling': True,
-                        'supports_vision': False, 'supports_reasoning': False,
+                        'supports_vision': bool(fixture.supports_vision), 'supports_reasoning': False,
                         'supports_response_schema': False, 'supports_prompt_caching': False}}]})
                 if self.path != '/v1/models':
                     return self.respond(404, {'error': 'fixture-path-refused'})
