@@ -89,9 +89,9 @@ export async function fetchWorkflowState(
   const runsP = loadHistory
     ? client.listSessionWorkflowRuns(sessionId, { limit: 50 }).then((page) => page.runs)
     : Promise.resolve(appStore.state.workflowRuns);
-  // Catalog failures do not block transcript hydration.
+  // Catalog failures do not block transcript hydration or wipe an already-loaded catalog.
   const catalogP = loadCatalog
-    ? client.listWorkflows({ projectId, sessionId }).catch(() => [] as WorkflowSummary[])
+    ? client.listWorkflows({ projectId, sessionId }).catch(() => appStore.state.workflowCatalog)
     : Promise.resolve(appStore.state.workflowCatalog);
   const blueprintsP =
     loadBlueprints && projectId

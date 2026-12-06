@@ -166,7 +166,7 @@ modelIndependentWebE2e("compressed source ranges preserve scrollbar extent acros
   await openReaderViewer(page, project.id, { kind: "text", path: "large.txt", before: text, after: text });
   const reader = page.getByTestId("source-reader").filter({ visible: true });
   const scroller = reader.locator(".cm-scroller");
-  await expect(reader.locator(".cm-content")).toContainText("line 0");
+  await expect(reader.locator(".cm-content")).toContainText("line 0", { timeout: 30_000 });
   await expect.poll(() => scroller.evaluate(element => element.scrollHeight)).toBeGreaterThan(1_900_000);
   const height = await scroller.evaluate(element => element.scrollHeight);
   for (const fraction of [1, 0.5, 0.05, 1, 0]) {

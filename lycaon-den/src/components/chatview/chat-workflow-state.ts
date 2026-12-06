@@ -4,6 +4,7 @@ import {
   advanceActiveWorkflow,
   exitActiveWorkflow,
   pauseActiveWorkflow,
+  refreshWorkflowState,
   resumeActiveWorkflow,
   startWorkflowForSession,
 } from "../../chat/workflow/workflow-actions.ts";
@@ -194,6 +195,26 @@ export function createChatWorkflowState(
       setProposalDismissed(true);
     });
 
+  const ensureCatalogLoaded = () => {
+    if (deps.appStore.state.workflowCatalog.length > 0) return;
+    const sessionId = deps.sessionId();
+    if (!sessionId) return;
+    let client: ReturnType<ChatWorkflowStateDeps["clientOrThrow"]>;
+    try {
+      client = deps.clientOrThrow();
+    } catch {
+      return;
+    }
+    void refreshWorkflowState(
+      deps.appStore,
+      client,
+      sessionId,
+      deps.projectDir(),
+      deps.projects,
+      { catalog: true, history: false, blueprints: false },
+    ).catch(() => undefined);
+  };
+
   return {
     pickerOpen,
     busy,
@@ -201,12 +222,16 @@ export function createChatWorkflowState(
     armed,
     startProposal,
     withWorkflow: (fn) => void withWorkflow(fn),
-    openPicker: () => setPickerOpen(true),
+    openPicker: () => {
+      setPickerOpen(true);
+      ensureCatalogLoaded();
+    },
     closePicker: () => setPickerOpen(false),
     dismissProposal: () => setProposalDismissed(true),
     openDrawerWithPicker: () => {
       deps.setWorkflowsOpen(true);
       setPickerOpen(true);
+      ensureCatalogLoaded();
     },
     toggleDrawerWithPicker: () => {
       if (deps.workflowsOpen()) {
@@ -216,6 +241,7 @@ export function createChatWorkflowState(
       }
       deps.setWorkflowsOpen(true);
       setPickerOpen(true);
+      ensureCatalogLoaded();
     },
     armWorkflow,
     setArmed: (next) => {
