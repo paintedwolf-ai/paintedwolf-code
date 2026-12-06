@@ -382,3 +382,67 @@ class InstalledL4bDriversTests(unittest.TestCase):
             with self.assertRaises(CaseUnavailable) as caught:
                 security_session._resolve_graphical_session()
         self.assertIs(caught.exception, original)
+
+    def test_security_session_bus_session_object_parses_and_fails_closed(self):
+        ok = subprocess.CompletedProcess(
+            ['busctl'], 0, b'{"type":"o","data":["/org/freedesktop/login1/session/_33"]}', b'',
+        )
+        with patch.object(security_session.subprocess, 'run', return_value=ok):
+            self.assertEqual(
+                security_session._bus_session_object('3'),
+                '/org/freedesktop/login1/session/_33',
+            )
+
+        for bad in (
+            subprocess.CompletedProcess(['busctl'], 1, b'', b'Unknown session'),
+            subprocess.CompletedProcess(['busctl'], 0, b'x' * 65537, b''),
+            subprocess.CompletedProcess(['busctl'], 0, b'{"type":"o","data":[]}', b''),
+            subprocess.CompletedProcess(['busctl'], 0, b'{"type":"o","data":[123]}', b''),
+        ):
+            with patch.object(security_session.subprocess, 'run', return_value=bad):
+                self.assertIsNone(security_session._bus_session_object('3'))
+
+    def test_security_session_sessionless_fallback_rejects_invalid_session_metadata(self):
+        original = CaseUnavailable('typed-native-session-observation-unavailable')
+
+        # Missing/empty session id from graphical_session() preserves original error.
+        with patch.object(security_session, 'execution_session', side_effect=original), \
+                patch.object(security_session, 'graphical_session', return_value={'id': ''}):
+            with self.assertRaises(CaseUnavailable) as caught:
+                security_session._resolve_graphical_session()
+        self.assertIs(caught.exception, original)
+
+        # Unexpected logind object path (non-session or None) preserves original error.
+        for bad_obj in (None, '/org/freedesktop/login1/user/_1002'):
+            with patch.object(security_session, 'execution_session', side_effect=original), \
+                    patch.object(security_session, 'graphical_session', return_value={'id': '3'}), \
+                    patch.object(security_session, '_bus_session_object', return_value=bad_obj):
+                with self.assertRaises(CaseUnavailable) as caught:
+                    security_session._resolve_graphical_session()
+            self.assertIs(caught.exception, original)
+
+        # Session owned by another UID preserves original error.
+        with patch.object(security_session, 'execution_session', side_effect=original), \
+                patch.object(security_session, 'graphical_session', return_value={'id': '3'}), \
+                patch.object(security_session, '_bus_session_object', return_value='/org/freedesktop/login1/session/_33'), \
+                patch.object(security_session, '_bus_property', return_value=[2000, '/org/freedesktop/login1/user/_2000']), \
+                patch.object(security_session.os, 'getuid', return_value=1002):
+            with self.assertRaises(CaseUnavailable) as caught:
+                security_session._resolve_graphical_session()
+        self.assertIs(caught.exception, original)
+
+        # Mistyped logind session properties preserve original error.
+        bad_props = {
+            'User': [1002, '/org/freedesktop/login1/user/_1002'],
+            'Remote': 'no',
+            'Active': True,
+            'Type': 'x11',
+        }
+        with patch.object(security_session, 'execution_session', side_effect=original), \
+                patch.object(security_session, 'graphical_session', return_value={'id': '3'}), \
+                patch.object(security_session, '_bus_session_object', return_value='/org/freedesktop/login1/session/_33'), \
+                patch.object(security_session, '_bus_property', side_effect=lambda svc, path, iface, prop: bad_props[prop]), \
+                patch.object(security_session.os, 'getuid', return_value=1002):
+            with self.assertRaises(CaseUnavailable) as caught:
+                security_session._resolve_graphical_session()
+        self.assertIs(caught.exception, original)
