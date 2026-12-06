@@ -68,7 +68,6 @@ export type StoreInvalidation =
   | "workers"
   | "board"
   | "cost"
-  | "scan"
   | "mcp"
   | "providers"
   | "model_policy"
@@ -96,7 +95,8 @@ export const TOPIC_STORE_INVALIDATION: Readonly<
   continuation: [],
   continuation_notice: [],
   oar: [],
-  scan: ["scan"],
+  // The topic handler owns the scan store.
+  scan: [],
   providers: ["providers"],
   model_policy: ["model_policy"],
   // Settings dispatch by facet.
