@@ -337,3 +337,60 @@ func TestFolderVariablesRegistryRefusesSessionDeleteReclamationsStore(t *testing
 			err, RecoveryReasonSchemaMismatch)
 	}
 }
+
+func TestDeleteSessionWithoutChatFilesReclaimsOrphanedOutsideFileOnRestart(t *testing.T) {
+	store := openTestDB(t)
+	ctx := t.Context()
+	const (
+		projectID     = "proj-empty-sess-reclaim"
+		ownerSess     = "sess-owner-live"
+		unrelatedSess = "sess-zero-chat-files"
+	)
+	testdbseed.InsertProject(t, store, projectID)
+	outsideRootID, err := New(store).GetProjectOutsideRootID(ctx, projectID)
+	testutil.FailErr(t, "get outside root", err)
+	testdbseed.InsertSession(t, store, ownerSess, projectID)
+	testdbseed.InsertSession(t, store, unrelatedSess, projectID)
+
+	files := seedOutsideSessionFiles(t, store, projectID, outsideRootID, ownerSess, 2, "zero")
+	orphanFile, keptFile := files[0], files[1]
+	// Leave orphanFile unreferenced while keptFile remains referenced by ownerSess.
+	_, err = store.ExecContext(ctx, `DELETE FROM source_chat_files WHERE file_id = ?`, orphanFile)
+	testutil.FailErr(t, "orphan outside file", err)
+
+	// Commit logical delete for unrelatedSess (which has ZERO source_chat_files rows)
+	// and simulate restart before foreground reclamation runs.
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin delete tx", err)
+	removed, gotProject, err := DeleteSessionTreeOnly(ctx, tx, unrelatedSess)
+	testutil.FailErr(t, "delete session tree only", err)
+	testutil.FailErr(t, "commit delete tx", tx.Commit())
+	if len(removed) != 1 || gotProject != projectID {
+		t.Fatalf("removed=%v project=%q, want [%s] %q", removed, gotProject, unrelatedSess, projectID)
+	}
+
+	var pendingBefore int
+	testutil.FailErr(t, "count pending before maintenance", store.QueryRowContext(ctx,
+		`SELECT count(*) FROM session_delete_reclamations WHERE session_id = ?`, unrelatedSess).Scan(&pendingBefore))
+	if pendingBefore != 1 {
+		t.Fatalf("pending reclamation for zero-chat-file session = %d, want 1", pendingBefore)
+	}
+
+	cfg := DefaultRetention()
+	cfg.Enabled = true
+	for range 10 {
+		rep, err := RunMaintenancePass(ctx, store, cfg, true)
+		testutil.FailErr(t, "maintenance pass", err)
+		if rep.DeletedSessionReclamations == 0 {
+			break
+		}
+	}
+
+	var orphanCount, keptCount, pendingAfter int
+	testutil.FailErr(t, "count orphan", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, orphanFile).Scan(&orphanCount))
+	testutil.FailErr(t, "count kept", store.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, keptFile).Scan(&keptCount))
+	testutil.FailErr(t, "count pending after", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations WHERE project_id = ?`, projectID).Scan(&pendingAfter))
+	if orphanCount != 0 || keptCount != 1 || pendingAfter != 0 {
+		t.Fatalf("after restart recovery: orphan=%d kept=%d pending=%d, want 0/1/0", orphanCount, keptCount, pendingAfter)
+	}
+}

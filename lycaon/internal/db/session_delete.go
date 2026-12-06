@@ -83,6 +83,15 @@ func DeleteSessionTreeOnly(ctx context.Context, tx *sql.Tx, rootID string) ([]st
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, "", nil
 	}
+	// Always record a reclamation obligation for the deleted root session even
+	// when it has zero source_chat_files rows so foreground delete and restart
+	// maintenance both preserve the unconditional outside-file release contract.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO session_delete_reclamations (session_id, project_id)
+		VALUES (?, ?)`,
+		rootID, projectID); err != nil {
+		return nil, "", fmt.Errorf("record root session delete reclamation: %w", err)
+	}
 	return ids, projectID, nil
 }
 

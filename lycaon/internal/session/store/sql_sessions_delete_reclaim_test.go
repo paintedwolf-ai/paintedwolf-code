@@ -165,3 +165,35 @@ func TestSessionDeleteAtomicWithDescendantsSharedFilesAndPostCommitRecovery(t *t
 		t.Fatalf("after recovery: exclusive=%d shared=%d pending=%d, want 0/1/0", exclusiveCount, sharedCount, pending)
 	}
 }
+
+func TestSessionDeleteWithoutChatFilesReclaimsOrphanedOutsideFileAndKeepsReferenced(t *testing.T) {
+	repository := newSQLTestStore(t)
+	ctx := t.Context()
+	repository.SetEventOutbox(eventoutbox.New(repository.core.db, events.NewMemoryHub()))
+
+	ownerSess, err := repository.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create owner session", err)
+	unrelatedSess, err := repository.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create unrelated session", err)
+
+	outsideRootID, err := db.New(repository.core.db).GetProjectOutsideRootID(ctx, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "get outside root", err)
+	orphanFile := seedStoreOutsideFile(t, repository.core.db, testdbseed.DefaultProjectID, outsideRootID, ownerSess.ID, "orphan")
+	keptFile := seedStoreOutsideFile(t, repository.core.db, testdbseed.DefaultProjectID, outsideRootID, ownerSess.ID, "kept")
+
+	// Leave orphanFile unreferenced while keptFile remains referenced by ownerSess.
+	_, err = repository.core.db.ExecContext(ctx, `DELETE FROM source_chat_files WHERE file_id = ?`, orphanFile)
+	testutil.FailErr(t, "orphan outside file", err)
+
+	// Deleting unrelatedSess (zero source_chat_files rows) must still reclaim orphanFile
+	// and preserve keptFile.
+	testutil.FailErr(t, "delete unrelated session without chat files", repository.Sessions.Delete(ctx, unrelatedSess.ID))
+
+	var orphanCount, keptCount, pending int
+	testutil.FailErr(t, "count orphan", repository.core.db.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, orphanFile).Scan(&orphanCount))
+	testutil.FailErr(t, "count kept", repository.core.db.QueryRowContext(ctx, `SELECT count(*) FROM source_files WHERE id = ?`, keptFile).Scan(&keptCount))
+	testutil.FailErr(t, "count pending", repository.core.db.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations WHERE project_id = ?`, testdbseed.DefaultProjectID).Scan(&pending))
+	if orphanCount != 0 || keptCount != 1 || pending != 0 {
+		t.Fatalf("after foreground delete: orphan=%d kept=%d pending=%d, want 0/1/0", orphanCount, keptCount, pending)
+	}
+}
