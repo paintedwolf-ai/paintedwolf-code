@@ -194,22 +194,8 @@ func (s *Service) compileContext(scope Scope) search.CompileContext {
 // scopePopulated runs only when a query matched nothing.
 func (s *Service) scopePopulated(ctx context.Context, scope Scope) (bool, error) {
 	where := []string{"tombstoned = 0"}
-	args := []any{}
-	if project := strings.TrimSpace(scope.ProjectID); project != "" {
-		where = append(where, "project_id = ?")
-		args = append(args, project)
-	}
-	if len(scope.Sessions) > 0 {
-		placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(scope.Sessions)), ", ")
-		where = append(where, "session_id IN ("+placeholders+")")
-		for _, id := range scope.Sessions {
-			args = append(args, id)
-		}
-	}
-	if root := strings.TrimSpace(scope.RootSession); root != "" {
-		where = append(where, "root_session_id = ?")
-		args = append(args, root)
-	}
+	scopeWhere, args := scope.ScopeSQL("project_id", "session_id", "root_session_id")
+	where = append(where, scopeWhere...)
 	query := "SELECT EXISTS(SELECT 1 FROM evidence_index WHERE " + strings.Join(where, " AND ") + ")"
 	var exists int
 	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&exists); err != nil {
