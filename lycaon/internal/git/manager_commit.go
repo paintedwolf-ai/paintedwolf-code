@@ -83,6 +83,7 @@ func createCommit(ctx context.Context, dir string, args []string, run gitexec.Op
 	}
 	run.Profile = gitexec.ProfileHermetic
 	run.Identity = &identity
+	run.HostSign = opts.Sign
 	out, code, err := gitexec.Run(ctx, dir, args, run)
 
 	if err != nil {
