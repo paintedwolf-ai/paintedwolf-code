@@ -18,6 +18,28 @@ func TestChangedCountsEditedAndNewFilesAndTheirLines(t *testing.T) {
 	}
 }
 
+func TestChangedIncludesOverlayPromotionFilesOmitted(t *testing.T) {
+	omittedOnly := api.ToolResult{
+		Tool:             "promote_overlay",
+		OverlayPromotion: &api.OverlayPromotion{Files: []api.FileEditSnapshot{}, FilesOmitted: 7},
+	}
+	changed, ok := fact(ForResult(omittedOnly, nil).Facts, api.ActionFactChanged)
+	if !ok || changed.Files != 7 || changed.Created != 0 {
+		t.Fatalf("omitted-only promotion changed = %+v (ok=%v), want Files=7", changed, ok)
+	}
+
+	combined := api.ToolResult{
+		Tool:              "promote_overlay",
+		FileEditsOmitted:  2,
+		PromotionPreviews: []api.FileEditPreview{{Path: "a.go", Added: 1}},
+		OverlayPromotion:  &api.OverlayPromotion{Files: []api.FileEditSnapshot{}, FilesOmitted: 5},
+	}
+	changed, ok = fact(ForResult(combined, nil).Facts, api.ActionFactChanged)
+	if !ok || changed.Files != 8 {
+		t.Fatalf("combined changed = %+v (ok=%v), want Files=8", changed, ok)
+	}
+}
+
 func TestOneChangedFileOpensIt(t *testing.T) {
 	one := api.ToolResult{Tool: "restore_version", FileEditPreviews: []api.FileEditPreview{{Path: "src/a.go", Added: 1}}}
 	if d := ForResult(one, nil); d.Opener == nil || d.Opener.Kind != "file" || d.Opener.Path != "src/a.go" {
