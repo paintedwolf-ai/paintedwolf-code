@@ -365,12 +365,12 @@ window.__scrollThread = {
     if (held?.ok !== true) throw new Error(`checkpoint-held failed: ${JSON.stringify(held)}`);
     await __harness.llm.respond({
       toolCalls: [
-        { name: "write", args: { path: "probe-1.txt", content: "probe line 1\n".repeat(8) } },
-        { name: "write", args: { path: "probe-2.txt", content: "probe line 2\n".repeat(8) } },
-        { name: "write", args: { path: "probe-3.txt", content: "probe line 3\n".repeat(8) } },
-        { name: "read", args: { path: "probe-1.txt" } },
-        { name: "read", args: { path: "probe-2.txt" } },
-        { name: "read", args: { path: "probe-3.txt" } },
+        { name: "command", args: { command: "printf 'probe line 1\\nprobe line 2\\nprobe line 3\\n' > probe-1.txt" } },
+        { name: "command", args: { command: "printf 'probe line 1\\nprobe line 2\\nprobe line 3\\n' > probe-2.txt" } },
+        { name: "command", args: { command: "printf 'probe line 1\\nprobe line 2\\nprobe line 3\\n' > probe-3.txt" } },
+        { name: "command", args: { command: "cat probe-1.txt" } },
+        { name: "command", args: { command: "cat probe-2.txt" } },
+        { name: "command", args: { command: "cat probe-3.txt" } },
       ],
     });
     // Park the turn on its follow-up LLM step so the transcript ends in a running turn.
