@@ -1,24 +1,18 @@
 import { type ShellScope } from "./shell-scope.ts";
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { withoutReadFinish } from "../../attention/attention-model.ts";
 import { createSeenMarker } from "../../attention/seen-marker.ts";
-import { captureUnreadBoundary, noteReadThrough } from "../../attention/unread-boundary.ts";
+import {
+  captureUnreadBoundary,
+  noteReadThrough,
+  presentedRowInstant,
+} from "../../attention/unread-boundary.ts";
 import { buildMruEntries, createMruTracker } from "../../chat/session/mru-switcher-model.ts";
 import { clearNotificationsOnRead } from "../../notifications/clear-on-read.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { windowFocused } from "../../platform/windows/window-chrome.ts";
 import { type ActiveChat } from "../../shell/stage-scope.ts";
 import { type AttentionStore } from "../../store/attention-store.ts";
-import { parseInstant } from "../../time/time-copy.ts";
-
-function newestRowInstant(messages: readonly { created_at?: string }[]): number | null {
-  let newest: number | null = null;
-  for (const message of messages) {
-    const at = parseInstant(message.created_at);
-    if (at !== null && (newest === null || at > newest)) newest = at;
-  }
-  return newest;
-}
 
 type Dependencies = Pick<ShellScope, "shell" | "appStore" | "projects" | "recents"> & {
   attention: AttentionStore;
@@ -91,18 +85,11 @@ export function createShellAttention(props: Dependencies) {
     }),
   );
 
-  // Track the newest row instant shown while readable so the unread line follows reading locally.
+  // Record the newest displayed row anchor while readable so the unread line follows reading locally.
   createEffect(
-    () =>
-      [
-        readableSession(),
-        props.appStore.state.transcriptSessionId,
-        props.appStore.state.transcriptWatermark,
-      ] as const,
-    ([sessionId, transcriptSessionId]) => {
-      if (!sessionId || transcriptSessionId !== sessionId) return;
-      const at = untrack(() => newestRowInstant(props.appStore.state.messages));
-      if (at !== null) noteReadThrough(sessionId, at);
+    () => [readableSession(), presentedRowInstant(readableSession())] as const,
+    ([sessionId, at]) => {
+      if (sessionId && at !== null) noteReadThrough(sessionId, at);
     },
     { schedule: true },
   );

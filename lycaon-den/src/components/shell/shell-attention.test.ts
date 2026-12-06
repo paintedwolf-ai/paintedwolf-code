@@ -3,11 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Message, Session } from "../../api/types.ts";
 import {
   UNREAD_ABSENCE_MS,
+  notePresentedRowInstant,
   resetUnreadBoundariesForTests,
   unreadSince,
 } from "../../attention/unread-boundary.ts";
+import { buildTranscriptTimeRows } from "../../chat/transcript/presentation/transcript-time-rows.ts";
+import type { DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
+import { createCalendarTimeFormat } from "../../time/calendar-time.ts";
+import { useTranscriptProjectionModel } from "../transcript/useTranscriptProjectionModel.ts";
 import { createShellAttention } from "./shell-attention.ts";
 
 const seams = vi.hoisted(() => ({
@@ -133,7 +138,7 @@ describe("createShellAttention", () => {
     dispose();
   });
 
-  it("advances the local unread boundary with streamed rows on screen without stamping", async () => {
+  it("advances local read-through from transcript presentation without stamping and preserves the visit boundary", async () => {
     const t0 = Date.parse("2026-10-11T10:00:00Z");
     let now = t0;
     vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -159,6 +164,28 @@ describe("createShellAttention", () => {
         workspaceMounted: () => true,
         conversationShown: () => true,
       });
+      useTranscriptProjectionModel({
+        layout: () => "chat",
+        messages: () => appStore.state.messages,
+        pendingSends: () => undefined,
+        sessionId: () => "session-2",
+        projectId: () => "project",
+        workers: () => [],
+        workerTranscripts: () => undefined,
+        transcriptItems: () => undefined,
+        transcriptSpans: () => undefined,
+        visibleTurnActive: () => false,
+        turnClocks: () => ({}),
+        turnLoads: () => ({}),
+        hasMoreBefore: () => false,
+        checkpointAppStore: () => undefined,
+        exploreContext: () => undefined,
+        hasMessageActions: () => false,
+        hasWalkClient: () => false,
+        disclosureOpen: () => false,
+        rowMetrics: () => null,
+        rowGeometry: () => undefined,
+      });
       return d;
     });
     flush();
@@ -180,8 +207,8 @@ describe("createShellAttention", () => {
     await settle();
     expect(seams.seen).not.toHaveBeenCalled();
 
-    // User leaves. Returning within UNREAD_ABSENCE_MS of tRead2 (even though > UNREAD_ABSENCE_MS
-    // after seen_at t0) draws no line because the absence test uses the read-through instant.
+    // Returning within UNREAD_ABSENCE_MS of tRead2 (even though > UNREAD_ABSENCE_MS
+    // after seen_at t0) draws no line because the absence test uses read-through.
     setFocused(false);
     flush();
     now = tRead2 + UNREAD_ABSENCE_MS - 1;
@@ -202,6 +229,124 @@ describe("createShellAttention", () => {
     flush();
     expect(unreadSince("session-2")).toBe(tRead2);
     expect(tUnread).toBeGreaterThan(unreadSince("session-2")!);
+
+    // New rows arriving during this visit must preserve the currently captured visit boundary.
+    const tDuringVisit = tRead2 + UNREAD_ABSENCE_MS + 10_000;
+    appStore.actions.upsertMessage(makeMessage("r4", 4, new Date(tDuringVisit).toISOString()));
+    flush();
+    expect(unreadSince("session-2")).toBe(tRead2);
+
+    // On a subsequent visit after another absence, read-through reflects r4.
+    setFocused(false);
+    flush();
+    now = tDuringVisit + UNREAD_ABSENCE_MS;
+    setFocused(true);
+    flush();
+    expect(unreadSince("session-2")).toBe(tDuringVisit);
+
+    dispose();
+  });
+
+  it("uses the grouped row's lowest-ordinal anchor so a later unread row between nonmonotonic timestamps stays unread", async () => {
+    const calendar = createCalendarTimeFormat({ locale: "en-US", timeZone: "America/Los_Angeles" });
+    const tSeen = Date.parse("2026-10-11T09:59:00Z");
+    const tAnchor = Date.parse("2026-10-11T10:00:00Z");
+    const tBetween = Date.parse("2026-10-11T10:01:00Z");
+    const tLaterMember = Date.parse("2026-10-11T10:02:00Z");
+    const tAfterReturn = Date.parse("2026-10-11T10:06:00Z");
+    let now = tAnchor;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+
+    const [focused, setFocused] = createSignal(true);
+    seams.focused = focused;
+
+    const shell = createShellStore("connected");
+    const appStore = createAppStore();
+    const session = makeSession("session-3", "busy", new Date(tSeen).toISOString());
+    appStore.actions.setCurrentSession(session);
+    shell.commitStageScope({ projectId: "project", sessionId: "session-3" });
+    seams.seen.mockResolvedValue(session);
+
+    const dispose = createRoot((d) => {
+      createShellAttention({
+        shell,
+        appStore,
+        projects: { state: { projects: [] } } as never,
+        recents: { state: { recents: [] } } as never,
+        attention: { index: () => new Map() } as never,
+        presentedChat: () => ({ projectId: "project", sessionId: "session-3" }),
+        workspaceMounted: () => true,
+        conversationShown: () => true,
+      });
+      return d;
+    });
+    flush();
+    await settle();
+
+    // Grouped row whose lowest-ordinal message is at 10:00 and later member is at 10:02.
+    const m1 = makeMessage("g-m1", 1, new Date(tAnchor).toISOString());
+    const m2 = makeMessage("g-m2", 2, new Date(tLaterMember).toISOString());
+    const groupedRow: DisplayTranscriptItem = {
+      kind: "activity_group",
+      key: "group:g-m1",
+      anchorMessageId: m1.id,
+      entries: [
+        { kind: "tool", part: { messageId: m1.id, assistantMessageId: m1.id } as never },
+        { kind: "tool", part: { messageId: m2.id, assistantMessageId: m2.id } as never },
+      ],
+      approvals: [],
+      folds: [],
+    } as unknown as DisplayTranscriptItem;
+
+    const visit1 = buildTranscriptTimeRows([groupedRow], {
+      messageById: new Map([[m1.id, m1], [m2.id, m2]]),
+      turnClocks: {},
+      dayKey: calendar.dayKey,
+    });
+    expect(visit1.newestRowAnchorAt).toBe(tAnchor);
+
+    // Publish the presented row anchor while readable.
+    notePresentedRowInstant("session-3", visit1.newestRowAnchorAt);
+    flush();
+
+    // User leaves; a later row arrives with a nonmonotonic timestamp (10:01) between 10:00 and 10:02.
+    setFocused(false);
+    flush();
+    const m3 = makeMessage("u-m3", 3, new Date(tBetween).toISOString());
+    const unreadRow: DisplayTranscriptItem = { kind: "assistant", key: m3.id, text: m3.content };
+    const whileAway = buildTranscriptTimeRows([groupedRow, unreadRow], {
+      messageById: new Map([[m1.id, m1], [m2.id, m2], [m3.id, m3]]),
+      turnClocks: {},
+      dayKey: calendar.dayKey,
+    });
+    expect(whileAway.newestRowAnchorAt).toBe(tBetween);
+    notePresentedRowInstant("session-3", whileAway.newestRowAnchorAt);
+    flush();
+
+    // User returns after absence: boundary must be tAnchor (10:00), NOT tLaterMember (10:02),
+    // so m3 (10:01) is placed on the unread side.
+    now = tAnchor + UNREAD_ABSENCE_MS;
+    setFocused(true);
+    flush();
+    const captured = unreadSince("session-3");
+    expect(captured).toBe(tAnchor);
+
+    const visit2 = buildTranscriptTimeRows([groupedRow, unreadRow], {
+      messageById: new Map([[m1.id, m1], [m2.id, m2], [m3.id, m3]]),
+      turnClocks: {},
+      unreadSince: captured,
+      dayKey: calendar.dayKey,
+    });
+    const markerIdx = visit2.items.findIndex((item) => item.kind === "unread_marker");
+    const groupIdx = visit2.items.findIndex((item) => item.key === groupedRow.key);
+    const unreadIdx = visit2.items.findIndex((item) => item.key === m3.id);
+    expect(markerIdx).toBeGreaterThan(groupIdx);
+    expect(markerIdx).toBeLessThan(unreadIdx);
+
+    // Another row arrives while reading in Visit 2: currently captured visit boundary stays at tAnchor.
+    notePresentedRowInstant("session-3", tAfterReturn);
+    flush();
+    expect(unreadSince("session-3")).toBe(tAnchor);
 
     dispose();
   });
