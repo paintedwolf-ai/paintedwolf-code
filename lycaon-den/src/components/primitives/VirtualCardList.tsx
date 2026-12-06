@@ -229,17 +229,28 @@ export function VirtualCardList<T>(props: {
     shown: keys(),
     // The compute phase still sees the rows from the previous render.
     anchor: previous && untrack(() => keepsReadingPosition() ? captureReadingAnchor(previous.shown) : undefined),
-  }), ({ anchor }) => untrack(() => {
-    const scroller = scrollHost();
-    const motion = scroller ? scrollportMotionForViewport(scroller) : undefined;
-    if (!anchor || !scroller || !motion) return;
-    const top = anchoredTop(anchor, scroller, readingLine(scroller));
-    const before = "end" in anchor ? anchor.end : anchor.top;
-    if (top === undefined || Math.abs(top - before) < 0.5) return;
-    motion.shiftContent(top - before, motion.offsetY());
-    // Mount the range at the carried offset before the frame paints.
-    deliverScrollOffset?.();
-  }));
+  }), ({ anchor }) => {
+    if (!anchor) return;
+    let active = true;
+    const apply = () => {
+      if (!active) return false;
+      const scroller = scrollHost();
+      if (!scroller) return false;
+      const top = anchoredTop(anchor, scroller, readingLine(scroller));
+      const before = "end" in anchor ? anchor.end : anchor.top;
+      if (top === undefined || Math.abs(top - before) < 0.5) return false;
+      const motion = scrollportMotionForViewport(scroller);
+      if (motion) motion.shiftContent(top - before, motion.offsetY());
+      else scroller.scrollTop += top - before;
+      // Mount the range at the carried offset before the frame paints.
+      deliverScrollOffset?.();
+      return true;
+    };
+    if (!untrack(apply)) {
+      queueMicrotask(() => untrack(apply));
+    }
+    return () => { active = false; };
+  });
   createEffect(() => ({ element: host(), ancestor: scrollsAncestor() }), ({ element, ancestor }) => {
     if (!element) { setScrollHost(undefined); return; }
     if (!ancestor) {

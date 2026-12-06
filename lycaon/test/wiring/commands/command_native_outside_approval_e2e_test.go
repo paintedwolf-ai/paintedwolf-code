@@ -205,7 +205,7 @@ func TestNativeCommandApprovalCardCounts(t *testing.T) {
 				t.Fatalf("contained read = %+v", got)
 			}
 
-			scratch := p.program(t, "cp notes.txt @scratch/copied.txt", "")
+			scratch := p.program(t, "cp notes.txt \"$scratch\"/copied.txt", "")
 			if posture == gate.PostureStrict {
 				runCommandWithApprovals(t, scratch, "recommended")
 			} else {

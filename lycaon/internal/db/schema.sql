@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS project_roots (
     git_remote_hash TEXT,
     added_at TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'attached' CHECK (kind IN ('attached', 'draft', 'outside')),
+    variable TEXT NOT NULL DEFAULT '',
     CHECK ((kind = 'outside') = (path = '')),
     CHECK (kind != 'outside' OR is_primary = 0),
     UNIQUE(project_id, path)
@@ -95,6 +96,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_project_roots_one_primary
     ON project_roots(project_id) WHERE is_primary = 1;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_project_roots_label
     ON project_roots(project_id, label COLLATE NOCASE) WHERE kind != 'outside';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_roots_variable
+    ON project_roots(project_id, variable) WHERE kind != 'outside' AND variable != '';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_project_roots_one_draft
     ON project_roots(project_id) WHERE kind = 'draft';
 
@@ -816,6 +819,7 @@ CREATE TABLE IF NOT EXISTS managed_secrets (
     revoked_at TEXT CHECK (revoked_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]Z'),
     revoked_by TEXT CHECK (revoked_by IN ('person', 'agent')),
     revoked_by_person_id TEXT REFERENCES people(id),
+    variable TEXT NOT NULL DEFAULT '' CHECK (length(variable) <= 64),
     CHECK (
         (scope = 'chat' AND chat_session_id IS NOT NULL) OR
         (scope = 'project' AND chat_session_id IS NULL)
@@ -856,6 +860,14 @@ CREATE INDEX IF NOT EXISTS idx_managed_secrets_revoked_by_person
 CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_secrets_marked_operation
     ON managed_secrets(project_id, operation_id)
     WHERE created_by_session_id IS NULL;
+-- Variable names are reserved within their scope for the lifetime of the record
+-- (including revoked and expired records); cookie and token jars hold ''.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_secrets_variable_project
+    ON managed_secrets(project_id, variable)
+    WHERE scope = 'project' AND variable <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_secrets_variable_chat
+    ON managed_secrets(project_id, chat_session_id, variable)
+    WHERE scope = 'chat' AND variable <> '';
 
 -- A live jar has one identity per chat or project; revocation releases its name.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_cookie_jars_chat
@@ -5379,3 +5391,17 @@ CREATE TABLE IF NOT EXISTS coordinator_completion_cues (
     outcome_delivered INTEGER NOT NULL DEFAULT 0 CHECK (outcome_delivered IN (0, 1)),
     final_item_delivered INTEGER NOT NULL DEFAULT 0 CHECK (final_item_delivered IN (0, 1))
 ) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS python_receipts (
+    execution_id TEXT PRIMARY KEY CHECK (execution_id != ''),
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    actor TEXT NOT NULL DEFAULT '',
+    view TEXT NOT NULL DEFAULT '',
+    checkout_id TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    revision TEXT NOT NULL CHECK (length(revision) = 64),
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_python_receipts_session_id ON python_receipts(session_id);

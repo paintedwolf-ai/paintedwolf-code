@@ -136,6 +136,9 @@ export function providerEndpointIsLoopback(url: string | undefined): boolean {
 /** Describe setup and assignment from the host's status axes. */
 export function providerStatusLabel(provider: ProviderMeta): string {
   if (isIncludedProvider(provider)) return localGenerationView(provider).label;
+  if (provider.last_connection_test?.status === "credential_rejected") {
+    return MODELS_SETTINGS_COPY.statusKeyRejected;
+  }
   if (providerIsReady(provider)) return MODELS_SETTINGS_COPY.statusReady;
   if (providerNeedsApiKey(provider)) {
     return MODELS_SETTINGS_COPY.statusNeedsApiKey;
@@ -157,11 +160,52 @@ export function providerStatusLabel(provider: ProviderMeta): string {
   }
 }
 
+function providerUsesCredentials(provider: ProviderMeta): boolean {
+  return (
+    provider.requires_api_key ||
+    Boolean(provider.ambient_auth) ||
+    provider.credential_present
+  );
+}
+
 /** Subdued hints for what the host observed; the key status and readiness label cover the rest. */
 export function providerObservedStatusHints(provider: ProviderMeta): string[] {
   const hints: string[] = [];
-  if (provider.credential_verified_at) {
-    hints.push(MODELS_SETTINGS_COPY.observedCredentialsAccepted(provider.credential_verified_at));
+  const lastTest = provider.last_connection_test;
+  const usesCreds = providerUsesCredentials(provider);
+  if (lastTest) {
+    switch (lastTest.status) {
+      case "passed":
+        hints.push(
+          usesCreds
+            ? MODELS_SETTINGS_COPY.observedCredentialsAccepted(lastTest.checked_at)
+            : MODELS_SETTINGS_COPY.observedConnectionVerified(lastTest.checked_at),
+        );
+        break;
+      case "credential_rejected":
+        hints.push(MODELS_SETTINGS_COPY.observedCredentialRejected(lastTest.checked_at));
+        break;
+      case "rate_limited":
+        hints.push(MODELS_SETTINGS_COPY.observedTestRateLimited(lastTest.checked_at));
+        break;
+      case "server_error":
+        hints.push(MODELS_SETTINGS_COPY.observedTestServerError(lastTest.checked_at));
+        break;
+      case "unreachable":
+        hints.push(MODELS_SETTINGS_COPY.observedTestUnreachable(lastTest.checked_at));
+        break;
+      default:
+        hints.push(MODELS_SETTINGS_COPY.observedTestFailed(lastTest.checked_at));
+        break;
+    }
+  } else if (provider.credential_verified_at) {
+    hints.push(
+      usesCreds
+        ? MODELS_SETTINGS_COPY.observedCredentialsAccepted(provider.credential_verified_at)
+        : MODELS_SETTINGS_COPY.observedConnectionVerified(provider.credential_verified_at),
+    );
+  } else if (provider.configured && !isIncludedProvider(provider)) {
+    hints.push(MODELS_SETTINGS_COPY.observedConnectionNotTested);
   }
   return hints;
 }

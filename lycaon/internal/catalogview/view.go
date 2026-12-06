@@ -328,7 +328,31 @@ func checkToolVocabulary(
 		return nil, err
 	}
 	notes = append(notes, templateNotes...)
+	if isBundledStockOnly(eff) {
+		return notes, nil
+	}
 	return notes, toolvocab.ValidateSkills(catalog, agents, loaded)
+}
+
+// isBundledStockOnly reports whether every contributing pack in eff is an
+// unmodified bundled stock pack (no non-stock packs, no disabled units, and no
+// ownership overrides). Bundled stock skill vocabulary is verified by contract
+// tests, so production boot skips redundant template-variant re-rendering.
+func isBundledStockOnly(eff *extpacks.EffectiveCatalog) bool {
+	if eff == nil || len(eff.Desired.Disabled) > 0 || len(eff.Desired.Own) > 0 {
+		return false
+	}
+	contributing := 0
+	for _, p := range eff.Packs {
+		if !p.Contributing {
+			continue
+		}
+		if !eff.StockAuthority(p.ID) {
+			return false
+		}
+		contributing++
+	}
+	return contributing > 0
 }
 
 // unitProvenance answers which pack authored a unit. Bundled content reports ""

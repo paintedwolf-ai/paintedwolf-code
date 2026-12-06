@@ -159,6 +159,29 @@ func FactsFromData(data map[string]any) map[string]any {
 	if kind, ok := data["kind"].(string); ok && kind == "redirect" {
 		out["paintedwolf.redirect"] = true
 	}
+	if position, ok := out["paintedwolf.secret_request_position"].(string); ok {
+		switch position {
+		case "url", "header_name", "header", "json_key", "form_name", "body":
+			out["paintedwolf.secret_request_"+position] = true
+		}
+	}
+	if place, ok := data["secret_place"].(string); ok && place != "" {
+		switch place {
+		case "builtin_argument":
+			out["paintedwolf.secret_place_builtin_argument"] = true
+		case "path":
+			out["paintedwolf.secret_place_path"] = true
+		case "here_document":
+			out["paintedwolf.secret_place_here_document"] = true
+		case "redirect":
+			out["paintedwolf.secret_place_redirect"] = true
+		case "non_sink_option":
+			out["paintedwolf.secret_place_non_sink_option"] = true
+		}
+	}
+	if cmd, ok := data["native_command"].(string); ok && cmd == "printf" {
+		out["paintedwolf.secret_place_printf"] = true
+	}
 	if mode, ok := data["session_mode"].(string); ok && mode == "agent" {
 		out["paintedwolf.mode_denied"] = true
 	}

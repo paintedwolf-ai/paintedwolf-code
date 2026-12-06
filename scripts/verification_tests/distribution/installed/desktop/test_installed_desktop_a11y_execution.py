@@ -1,0 +1,527 @@
+"""Installed Linux desktop accessibility drivers verify AT-SPI, scaling, Orca, and reduced motion."""
+from __future__ import annotations
+
+from contextlib import nullcontext
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from linux_release.installed_cases import desktop, desktop_a11y as a11y, desktop_ui as ui
+from linux_release.installed_cases.records import CaseUnavailable
+
+API = SimpleNamespace(
+    ROLE_FRAME=1,
+    ROLE_DIALOG=2,
+    ROLE_PUSH_BUTTON=3,
+    ROLE_ENTRY=4,
+    ROLE_PASSWORD_TEXT=5,
+    ROLE_HEADING=6,
+    STATE_DEFUNCT=10,
+    STATE_SHOWING=11,
+    STATE_SENSITIVE=12,
+    STATE_ENABLED=13,
+    STATE_FOCUSABLE=14,
+    STATE_FOCUSED=15,
+    XY_SCREEN=0,
+)
+IDENTITY = {"pid": 321, "parent_pid": 100, "start_time_ticks": 99}
+BINDING = {
+    "source_commit": "0" * 40,
+    "artifact": {"id": "painted-wolf-code.deb", "installation": "deb", "sha256": "a" * 64},
+}
+
+
+class FakeNode:
+    def __init__(
+        self,
+        role: int,
+        name: str = "",
+        *,
+        children=(),
+        extents=(0, 0, 100, 30),
+        text: str | None = None,
+        attrs=None,
+        role_name: str = "heading",
+        pid: int = 321,
+    ):
+        self.role = role
+        self.name = name
+        self.children = list(children)
+        self._extents = extents
+        self._text = text
+        self._attrs = attrs
+        self._role_name = role_name
+        self.pid = pid
+        self.states = {API.STATE_SHOWING, API.STATE_SENSITIVE, API.STATE_ENABLED, API.STATE_FOCUSABLE}
+        self._on_focus = None
+        self._allow_focus = True
+
+    @property
+    def childCount(self) -> int:
+        return len(self.children)
+
+    def __getitem__(self, index: int):
+        return self.children[index]
+
+    def getRole(self) -> int:
+        return self.role
+
+    def getRoleName(self) -> str:
+        return self._role_name
+
+    def getState(self):
+        return SimpleNamespace(contains=lambda state: state in self.states)
+
+    def get_process_id(self) -> int:
+        return self.pid
+
+    def queryComponent(self):
+        x, y, w, h = self._extents
+
+        def grab_focus() -> bool:
+            if not self._allow_focus:
+                return False
+            self.states.add(API.STATE_FOCUSED)
+            if self._on_focus is not None:
+                self._on_focus(self)
+            return True
+
+        return SimpleNamespace(
+            getExtents=lambda _coord: SimpleNamespace(x=x, y=y, width=w, height=h),
+            grabFocus=grab_focus,
+        )
+
+    def queryText(self):
+        if self._text is None:
+            raise NotImplementedError("no text interface")
+        text = self._text
+        attrs = self._attrs
+        return SimpleNamespace(
+            characterCount=len(text),
+            getText=lambda start, end: text[start:end],
+            getDefaultAttributes=lambda: attrs,
+        )
+
+
+class FakeApp:
+    def __init__(self, _binding):
+        self.observations = {"launch_identity": IDENTITY, "capture_complete": True}
+        self.process = SimpleNamespace(poll=lambda: None)
+        self.stopped = False
+
+    def __enter__(self):
+        self.observations["session"] = {"id": "1", "Type": "x11", "Desktop": "ubuntu:GNOME", "DISPLAY": ":99"}
+        return self
+
+    def __exit__(self, _kind, _val, _tb):
+        return False
+
+    def stop(self):
+        self.stopped = True
+
+    def streams(self) -> dict[str, bytes]:
+        return {}
+
+
+def _make_api(children, frame_extents=(0, 0, 1440, 900)):
+    window = FakeNode(API.ROLE_FRAME, "Painted Wolf Code", children=children, extents=frame_extents)
+    desktop_root = FakeNode(0, children=[FakeNode(0, children=[window])])
+    return SimpleNamespace(**vars(API), Registry=SimpleNamespace(getDesktop=lambda _idx: desktop_root))
+
+
+def _read_execution(root: Path, case: str) -> dict:
+    return json.loads((root / "accessibility" / case / "execution.json").read_text())
+
+
+class InstalledDesktopA11yTests(unittest.TestCase):
+    def setUp(self):
+        def strict_session_env(session: dict) -> dict:
+            if "id" not in session or "Type" not in session:
+                raise KeyError("id")
+            return dict(session)
+
+        self._patches = [
+            patch.object(ui, "process_identity", return_value=IDENTITY),
+            patch.object(ui, "accessibility_bus", return_value=nullcontext()),
+            patch.object(a11y, "InstalledApp", side_effect=FakeApp),
+            patch.object(a11y, "interactive_window", return_value={"visible": True, "normal_actionable_control": True}),
+            patch.object(
+                a11y,
+                "graphical_session",
+                return_value={"id": "1", "Type": "x11", "Desktop": "ubuntu:GNOME", "DISPLAY": ":99"},
+            ),
+            patch.object(a11y, "session_environment", side_effect=strict_session_env),
+        ]
+        for p in self._patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_parse_helpers(self):
+        self.assertEqual(
+            a11y.parse_atspi_attributes(["family-name:Inter", "size: 8pt", "malformed", ":empty"]),
+            {"family-name": "Inter", "size": "8pt"},
+        )
+        self.assertEqual(a11y.parse_atspi_attributes({"weight": "500"}), {"weight": "500"})
+        self.assertEqual(a11y.parse_atspi_attributes(None), {})
+        self.assertEqual(a11y.parse_pt_size("9.5pt"), 9.5)
+        self.assertIsNone(a11y.parse_pt_size("auto"))
+        self.assertIsNone(a11y.parse_pt_size(None))
+
+    def test_atspi_text_attributes_passes_and_fails_closed(self):
+        rich_attrs = ["family-name:Inter", "size:8pt", "fg-color:28,27,26", "weight:500"]
+        api = _make_api([
+            FakeNode(API.ROLE_HEADING, "Chats", text="Chats", attrs=rich_attrs, extents=(99, 325, 33, 17)),
+            FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(91, 272, 250, 34)),
+        ])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ui, "load_api", return_value=api):
+            root = Path(tmp)
+            result = desktop.execute(BINDING, "accessibility", "atspi-text-attributes", root)
+            self.assertEqual(result["status"], "passed")
+            obs = _read_execution(root, "atspi-text-attributes")["observations"]
+            self.assertEqual(obs["rich_sample_count"], 1)
+            self.assertEqual(obs["representative_samples"][0]["default_attributes"]["family-name"], "Inter")
+
+        # Missing required attribute keys -> failed.
+        sparse_api = _make_api([FakeNode(API.ROLE_HEADING, "Chats", text="Chats", attrs=["style:normal"])])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ui, "load_api", return_value=sparse_api):
+            result = a11y.execute(BINDING, "accessibility", "atspi-text-attributes", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+
+        # No visible text nodes -> failed.
+        empty_api = _make_api([FakeNode(API.ROLE_PUSH_BUTTON, "New chat")])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ui, "load_api", return_value=empty_api):
+            result = a11y.execute(BINDING, "accessibility", "atspi-text-attributes", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+
+        # Missing AT-SPI client -> unverified.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            ui, "load_api", side_effect=CaseUnavailable("normal-native-accessibility-client-unavailable")
+        ):
+            result = a11y.execute(BINDING, "accessibility", "atspi-text-attributes", Path(tmp))
+            self.assertEqual(result["status"], "unverified")
+
+    def test_overflow_and_large_text_passes_overflows_and_unavailable(self):
+        default_api = _make_api([
+            FakeNode(API.ROLE_HEADING, "Chats", text="Chats", attrs={"size": "8pt"}, extents=(99, 325, 33, 17)),
+            FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(91, 272, 250, 34)),
+        ])
+        large_api = _make_api([
+            FakeNode(API.ROLE_HEADING, "Chats", text="Chats", attrs={"size": "9pt"}, extents=(99, 347, 35, 19)),
+            FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(91, 291, 250, 37)),
+        ])
+        overflow_api = _make_api([
+            FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(1300, 291, 250, 37)),
+        ])
+
+        def fake_run(argv, **_kwargs):
+            if argv[:2] == ["gsettings", "get"]:
+                return subprocess.CompletedProcess(argv, 0, "1.0\n", "")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/gsettings"), \
+             patch.object(a11y.subprocess, "run", side_effect=fake_run) as run_mock, \
+             patch.object(ui, "load_api", side_effect=[default_api, large_api]):
+            root = Path(tmp)
+            result = desktop.execute(BINDING, "accessibility", "overflow-and-large-text", root)
+            self.assertEqual(result["status"], "passed")
+            obs = _read_execution(root, "overflow-and-large-text")["observations"]
+            self.assertTrue(obs["text_scaled"])
+            self.assertTrue(obs["controls_scaled"])
+            self.assertTrue(obs["all_controls_in_bounds"])
+            # Restored original text-scaling-factor in finally.
+            self.assertEqual(run_mock.call_args_list[-1].args[0][-1], "1.0")
+
+        # Control outside window bounds -> failed.
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/gsettings"), \
+             patch.object(a11y.subprocess, "run", side_effect=fake_run), \
+             patch.object(ui, "load_api", side_effect=[default_api, overflow_api]):
+            result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+
+        # No measurable scaling growth -> failed.
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/gsettings"), \
+             patch.object(a11y.subprocess, "run", side_effect=fake_run), \
+             patch.object(ui, "load_api", side_effect=[default_api, default_api]):
+            result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+
+        # Missing gsettings -> unverified.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a11y.shutil, "which", return_value=None):
+            result = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", Path(tmp))
+            self.assertEqual(result["status"], "unverified")
+
+    def test_orca_navigation_correlates_focus_and_speech_and_rejects_unrelated_speech(self):
+        debug_path_box: list[Path] = []
+        btn1 = FakeNode(API.ROLE_PUSH_BUTTON, "New chat", role_name="push button", extents=(91, 272, 250, 34))
+        btn2 = FakeNode(API.ROLE_PUSH_BUTTON, "Settings", role_name="push button", extents=(91, 807, 123, 28))
+
+        def append_speech(node: FakeNode) -> None:
+            with debug_path_box[0].open("a", encoding="utf-8") as fh:
+                fh.write(f"SPEECH OUTPUT: '{node.name} push button.'\n")
+
+        btn1._on_focus = append_speech
+        btn2._on_focus = append_speech
+        api = _make_api([btn1, btn2])
+
+        def fake_popen(argv, **_kwargs):
+            for arg in argv:
+                if arg.startswith("--debug-file="):
+                    p = Path(arg.split("=", 1)[1])
+                    debug_path_box[:] = [p]
+                    p.write_text("SPEECH OUTPUT: 'Screen reader on.'\napp=dev.paintedwolf.code\n", encoding="utf-8")
+            proc = Mock()
+            proc.poll.return_value = None
+            proc.returncode = 0
+            return proc
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/orca"), \
+             patch.object(a11y.subprocess, "run", return_value=subprocess.CompletedProcess(["orca"], 0, "50.3\n", "")), \
+             patch.object(a11y.subprocess, "Popen", side_effect=fake_popen), \
+             patch.object(a11y.time, "sleep"), \
+             patch.object(ui, "load_api", return_value=api):
+            root = Path(tmp)
+            result = desktop.execute(BINDING, "accessibility", "orca-navigation", root)
+            self.assertEqual(result["status"], "passed")
+            obs = _read_execution(root, "orca-navigation")["observations"]
+            self.assertEqual(obs["orca_version"], "50.3")
+            self.assertEqual({s["control"] for s in obs["navigation_steps"]}, {"New chat", "Settings"})
+            self.assertEqual(len(obs["navigation_steps"]), 2)
+            self.assertTrue(all(s["focused"] for s in obs["navigation_steps"]))
+
+        # Negative control (Decision 082): app registration + startup speech alone
+        # WITHOUT control-correlated speech after focus move MUST FAIL.
+        no_speech_btn1 = FakeNode(API.ROLE_PUSH_BUTTON, "New chat", role_name="push button")
+        no_speech_btn2 = FakeNode(API.ROLE_PUSH_BUTTON, "Settings", role_name="push button")
+        no_speech_api = _make_api([no_speech_btn1, no_speech_btn2])
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/orca"), \
+             patch.object(a11y.subprocess, "run", return_value=subprocess.CompletedProcess(["orca"], 0, "50.3\n", "")), \
+             patch.object(a11y.subprocess, "Popen", side_effect=fake_popen), \
+             patch.object(a11y.time, "sleep"), \
+             patch.object(a11y.time, "monotonic", side_effect=iter(range(100))), \
+             patch.object(ui, "load_api", return_value=no_speech_api):
+            result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(
+                _read_execution(Path(tmp), "orca-navigation")["observations"]["reason"],
+                "orca-navigation-missing-correlated-speech",
+            )
+
+        # Negative control: focus refused -> failed.
+        unfocusable = FakeNode(API.ROLE_PUSH_BUTTON, "New chat", role_name="push button")
+        unfocusable._allow_focus = False
+        unfocusable_api = _make_api([unfocusable, FakeNode(API.ROLE_PUSH_BUTTON, "Settings", role_name="push button")])
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/orca"), \
+             patch.object(a11y.subprocess, "run", return_value=subprocess.CompletedProcess(["orca"], 0, "50.3\n", "")), \
+             patch.object(a11y.subprocess, "Popen", side_effect=fake_popen), \
+             patch.object(ui, "load_api", return_value=unfocusable_api):
+            result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+
+        # Missing orca binary -> unverified.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a11y.shutil, "which", return_value=None):
+            result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
+            self.assertEqual(result["status"], "unverified")
+
+        # Orca exits prematurely -> failed.
+        exited = Mock()
+        exited.poll.return_value = 1
+        exited.returncode = 1
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/orca"), \
+             patch.object(a11y.subprocess, "run", return_value=subprocess.CompletedProcess(["orca"], 0, "50.3\n", "")), \
+             patch.object(a11y.subprocess, "Popen", return_value=exited), \
+             patch.object(ui, "load_api", return_value=api):
+            result = a11y.execute(BINDING, "accessibility", "orca-navigation", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+
+    def test_reduced_motion_stays_unverified_without_app_animation_witness_and_fails_stale_portal(self):
+        portal_values = iter(["(<<true>>,)", "(<<false>>,)"])
+
+        def fake_run(argv, **_kwargs):
+            if argv[0] == "gsettings" and argv[1] == "get":
+                return subprocess.CompletedProcess(argv, 0, "true\n", "")
+            if argv[0] == "gsettings":
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 0, next(portal_values) + "\n", "")
+
+        # Portal toggle + interactive launch alone (without animated-surface hook) must NOT claim passed.
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
+             patch.object(a11y.subprocess, "run", side_effect=fake_run):
+            root = Path(tmp)
+            result = desktop.execute(BINDING, "accessibility", "reduced-motion", root)
+            self.assertEqual(result["status"], "unverified")
+            obs = _read_execution(root, "reduced-motion")["observations"]
+            self.assertEqual(obs["reason"], "installed-app-reduced-motion-animation-observation-not-yet-wired")
+            self.assertIn("false", obs["failure_observations"]["portal_reduced_motion"])
+
+        # With active animated-surface hook: anim_on changes pixels (>0), anim_off suppresses animation (0) -> passed.
+        binding_with_anim = {**BINDING, "reduced_motion_animator": lambda _app: nullcontext()}
+        portal_pass = iter(["(<<true>>,)", "(<<false>>,)"])
+
+        def pass_run(argv, **_kwargs):
+            if argv[0] == "gsettings" and argv[1] == "get":
+                return subprocess.CompletedProcess(argv, 0, "true\n", "")
+            if argv[0] == "gsettings":
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 0, next(portal_pass) + "\n", "")
+
+        on_diffs = [
+            {"identical_bytes": False, "changed_pixels": 128},
+            {"identical_bytes": False, "changed_pixels": 128},
+            {"identical_bytes": False, "changed_pixels": 128},
+        ]
+        off_diffs = [
+            {"identical_bytes": False, "changed_pixels": 266},
+            {"identical_bytes": True, "changed_pixels": 0},
+            {"identical_bytes": True, "changed_pixels": 0},
+            {"identical_bytes": False, "changed_pixels": 9509},
+        ]
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
+             patch.object(a11y.subprocess, "run", side_effect=pass_run), \
+             patch.object(a11y, "_capture_frame_diffs", side_effect=[on_diffs, off_diffs]):
+            root = Path(tmp)
+            result = desktop.execute(binding_with_anim, "accessibility", "reduced-motion", root)
+            self.assertEqual(result["status"], "passed")
+            obs = _read_execution(root, "reduced-motion")["observations"]
+            self.assertEqual(obs["anim_off_diffs"][1]["changed_pixels"], 0)
+
+        # Broken-app negative control: frames STILL animate when enable-animations=false -> MUST FAIL.
+        portal_broken = iter(["(<<true>>,)", "(<<false>>,)"])
+
+        def broken_run(argv, **_kwargs):
+            if argv[0] == "gsettings" and argv[1] == "get":
+                return subprocess.CompletedProcess(argv, 0, "true\n", "")
+            if argv[0] == "gsettings":
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 0, next(portal_broken) + "\n", "")
+
+        still_animating = [
+            {"identical_bytes": False, "changed_pixels": 128},
+            {"identical_bytes": False, "changed_pixels": 128},
+            {"identical_bytes": False, "changed_pixels": 128},
+        ]
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
+             patch.object(a11y.subprocess, "run", side_effect=broken_run), \
+             patch.object(a11y, "_capture_frame_diffs", side_effect=[on_diffs, still_animating]):
+            root = Path(tmp)
+            result = a11y.execute(binding_with_anim, "accessibility", "reduced-motion", root)
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(
+                _read_execution(root, "reduced-motion")["observations"]["reason"],
+                "installed-app-continued-animating-under-reduced-motion",
+            )
+
+        # Pixel diff helper sanity.
+        self.assertEqual(a11y.count_changed_pixels(b"same", b"same"), 0)
+        self.assertGreater(a11y.count_changed_pixels(b"aaaa", b"aaab"), 0)
+
+        # Portal ignores toggle -> failed (negative control).
+        stale_portal = iter(["(<<true>>,)", "(<<true>>,)"])
+        def stale_run(argv, **_kwargs):
+            if argv[0] == "gsettings" and argv[1] == "get":
+                return subprocess.CompletedProcess(argv, 0, "true\n", "")
+            if argv[0] == "gsettings":
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 0, next(stale_portal) + "\n", "")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
+             patch.object(a11y.subprocess, "run", side_effect=stale_run):
+            result = a11y.execute(BINDING, "accessibility", "reduced-motion", Path(tmp))
+            self.assertEqual(result["status"], "failed")
+
+        # Unknown accessibility case remains unverified.
+        with tempfile.TemporaryDirectory() as tmp:
+            result = desktop.execute(BINDING, "accessibility", "unknown-case", Path(tmp))
+            self.assertEqual(result["status"], "unverified")
+
+    def test_overflow_and_reduced_motion_require_graphical_session_and_never_pass_empty_session(self):
+        seen_sessions: list[dict] = []
+
+        def recording_session_env(session: dict) -> dict:
+            seen_sessions.append(dict(session))
+            if "id" not in session:
+                raise KeyError("id")
+            return dict(session)
+
+        def fake_run(argv, **_kwargs):
+            if argv[0] == "gsettings" and argv[1] == "get":
+                return subprocess.CompletedProcess(argv, 0, "true\n", "")
+            return subprocess.CompletedProcess(argv, 0, "(<<false>>,)\n", "")
+
+        # When graphical_session() returns a populated session, neither driver passes {} to session_environment.
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(a11y, "session_environment", side_effect=recording_session_env), \
+             patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
+             patch.object(a11y.subprocess, "run", side_effect=fake_run):
+            result = a11y.execute(BINDING, "accessibility", "reduced-motion", Path(tmp))
+            self.assertEqual(result["status"], "unverified")
+            self.assertTrue(seen_sessions)
+            self.assertTrue(all(s.get("id") == "1" for s in seen_sessions))
+
+        # When graphical_session() raises CaseUnavailable, both drivers fail closed to unverified (never KeyError).
+        for case in ("overflow-and-large-text", "reduced-motion"):
+            with tempfile.TemporaryDirectory() as tmp, \
+                 patch.object(a11y, "graphical_session", side_effect=CaseUnavailable("no-graphical-session")):
+                result = a11y.execute(BINDING, "accessibility", case, Path(tmp))
+                self.assertEqual(result["status"], "unverified")
+
+    def test_atspi_text_attributes_parses_webkitgtk_semicolon_string_and_rejects_missing_keys(self):
+        webkit_str = (
+            "style:normal;direction:ltr;size:11pt;invisible:false;weight:400;"
+            "fg-color:28,27,26;editable:false;language:en;family-name:Inter;indent:0"
+        )
+        parsed = a11y.parse_atspi_attributes(webkit_str)
+        self.assertEqual(parsed["family-name"], "Inter")
+        self.assertEqual(parsed["size"], "11pt")
+        self.assertEqual(parsed["fg-color"], "28,27,26")
+        self.assertEqual(parsed["weight"], "400")
+
+        rich_api = _make_api([
+            FakeNode(
+                API.ROLE_HEADING,
+                "Starting Painted Wolf Code",
+                text="Starting Painted Wolf Code",
+                attrs=webkit_str,
+                role_name="paragraph",
+            ),
+        ])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ui, "load_api", return_value=rich_api):
+            root = Path(tmp)
+            result = a11y.execute(BINDING, "accessibility", "atspi-text-attributes", root)
+            self.assertEqual(result["status"], "passed")
+            obs = _read_execution(root, "atspi-text-attributes")["observations"]
+            self.assertEqual(obs["rich_sample_count"], 1)
+
+        # Missing required key in semicolon string must still fail closed.
+        missing_weight = "style:normal;size:11pt;fg-color:28,27,26;family-name:Inter"
+        poor_api = _make_api([
+            FakeNode(
+                API.ROLE_HEADING,
+                "Starting Painted Wolf Code",
+                text="Starting Painted Wolf Code",
+                attrs=missing_weight,
+                role_name="paragraph",
+            ),
+        ])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ui, "load_api", return_value=poor_api):
+            root = Path(tmp)
+            result = a11y.execute(BINDING, "accessibility", "atspi-text-attributes", root)
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(
+                _read_execution(root, "atspi-text-attributes")["observations"]["reason"],
+                "atspi-text-attributes-missing-required-keys",
+            )

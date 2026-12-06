@@ -122,6 +122,9 @@ facts:
   - name: profile_has_code_rewrite
     type: bool
     states: Structural code rewrite is offered directly or through command.
+  - name: python_resolves_secrets
+    type: bool
+    states: Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch.
   - name: profile_has_managed_secrets
     type: bool
     states: Every managed secret tool is offered on this turn.
@@ -197,6 +200,15 @@ facts:
   - name: runner_secret_use_tools
     type: "[]string"
     states: Offered tools whose projected schema accepts secret_use.
+  - name: runner_secret_variable_tools
+    type: "[]string"
+    states: Offered tools whose programs start with secret variables bound.
+  - name: can_name_secret_variable
+    type: bool
+    states: An offered tool that creates a secret accepts variable in its projected schema.
+  - name: secret_process_env_admitted
+    type: bool
+    states: A tool in runner_secret_variable_tools admits external execution so NAME="$VAR" ./program is usable.
   - name: runner_socket_tools
     type: "[]string"
     states: Offered host-runner tools that can connect to Unix sockets.

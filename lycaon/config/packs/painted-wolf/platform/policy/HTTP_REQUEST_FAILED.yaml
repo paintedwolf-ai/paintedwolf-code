@@ -3,16 +3,18 @@ id: HTTP_REQUEST_FAILED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.http_last_status, paintedwolf.http_method, paintedwolf.http_requests_started, paintedwolf.http_responses_received, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.retryable]
-when: paintedwolf.operation == "http_request" && paintedwolf.rejection_code == "HTTP_REQUEST_FAILED"
+requires_facts: [paintedwolf.http_last_status, paintedwolf.http_method, paintedwolf.http_requests_started, paintedwolf.http_responses_received, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.python_guest, paintedwolf.redirect_secret_references, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.retryable]
+when: paintedwolf.rejection_code == "HTTP_REQUEST_FAILED" && (paintedwolf.operation == "http_request" || paintedwolf.python_guest || size(paintedwolf.redirect_secret_references) > 0)
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:http_request
 message: The HTTP request did not complete
-what: The HTTP request did not complete.{% if paintedwolf.http_requests_started %} The host started {{ paintedwolf.http_requests_started }} exchange attempts for {{ paintedwolf.http_method }}.{% endif %}{% if paintedwolf.http_responses_received %} It received {{ paintedwolf.http_responses_received }} responses; the last status was {{ paintedwolf.http_last_status }}.{% endif %}
+what: >-
+  {% if paintedwolf.python_guest %}The host stopped the requests call.{% else %}The HTTP request did not complete.{% if paintedwolf.http_requests_started %} The host started {{ paintedwolf.http_requests_started }} exchange attempts for {{ paintedwolf.http_method }}.{% endif %}{% if paintedwolf.http_responses_received %} It received {{ paintedwolf.http_responses_received }} responses; the last status was {{ paintedwolf.http_last_status }}.{% endif %}{% endif %}{% if paintedwolf.redirect_secret_references %} The redirect destination contained credentials for {{ paintedwolf.redirect_secret_references }}. The host refused that hop.{% endif %}
 cause: '{{ paintedwolf.rejection_reason }}'
 why: A later redirect, response transfer, or persistence failure can follow an exchange that already changed remote state. Failure does not prove that the server received nothing.
-fix: '{% if paintedwolf.retryable %}The transport fault may recover, but retryable does not establish that replay is safe. Inspect the recorded response, redirects, and server state first. Retry only if the operation is known to be repeatable or its idempotency contract prevents duplicate effects.{% else %}The host reports a non-retryable failure. Correct the request or return the blocked dependency; do not repeat the identical call.{% endif %}'
+fix: >-
+  {% if paintedwolf.python_guest %}{% if paintedwolf.redirect_secret_references %}Check the destination and earlier deliveries before following the redirect with a credential-free URL.{% else %}Inspect the recorded response and server state before deciding whether the request can be repeated safely.{% endif %}{% else %}{% if paintedwolf.retryable %}The transport fault may recover, but retryable does not establish that replay is safe. Inspect the recorded response, redirects, and server state first. Retry only if the operation is known to be repeatable or its idempotency contract prevents duplicate effects.{% else %}The host reports a non-retryable failure. Correct the request or return the blocked dependency; do not repeat the identical call.{% endif %}{% endif %}
 instead: '{{ paintedwolf.next_steps }}'
 x-paintedwolf-scenarios:
   - id: default
@@ -21,3 +23,42 @@ x-paintedwolf-scenarios:
       reason: connection refused
       retryable: true
       tool: http_request
+  - id: python_request
+    vars:
+      tool: python
+      python_guest: true
+      rejection_reason: Redirect refused because its URL contains a resolved credential.
+      redirect_secret_references: ["{{paintedwolf-secret:10000000-0000-4000-8000-000000000001}}"]
+    expect_contains: ["Check the destination and earlier deliveries before following the redirect with a credential-free URL.", "{{paintedwolf-secret:10000000-0000-4000-8000-000000000001}}"]
+  - id: pytest_request
+    vars:
+      tool: command
+      python_guest: true
+      rejection_reason: Redirect refused because its URL contains a resolved credential.
+      redirect_secret_references: ["{{paintedwolf-secret:10000000-0000-4000-8000-000000000001}}"]
+    expect_contains: ["Check the destination and earlier deliveries before following the redirect with a credential-free URL.", "{{paintedwolf-secret:10000000-0000-4000-8000-000000000001}}"]
+  - id: curl_refused_redirect
+    vars:
+      tool: command
+      redirect_secret_references: ["{{paintedwolf-secret:10000000-0000-4000-8000-000000000002}}"]
+    expect_contains: ["{{paintedwolf-secret:10000000-0000-4000-8000-000000000002}}", "refused that hop"]
+  - id: python_request_transport
+    vars:
+      tool: python
+      python_guest: true
+      rejection_reason: Connection failed.
+    expect_contains: ["Inspect the recorded response and server state before deciding whether the request can be repeated safely."]
+  - id: pytest_request_transport
+    vars:
+      tool: command
+      python_guest: true
+      rejection_reason: Connection failed.
+    expect_contains: ["Inspect the recorded response and server state before deciding whether the request can be repeated safely."]
+  - id: native_with_variables
+    vars:
+      profile: implement
+      tool: http_request
+      python_guest: false
+      python_http_request: false
+      secret_variable: API_KEY
+      secret_variables: [DB_PASS]

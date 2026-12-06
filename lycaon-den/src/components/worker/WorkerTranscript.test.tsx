@@ -10,6 +10,7 @@ import { startElapsableClock, stopElapsableClock } from "../../test/elapse.ts";
 
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { CHAT_ATTACHMENT_DRAG_TYPE } from "../../chat/composer/chat-attachment-drag.ts";
+import { DEN_SCROLLPORT_VIEWPORT_CLASS } from "../../platform/scrolling/scrollport-frame-dom.ts";
 
 vi.mock("../../platform/navigation/open-files-surface.ts", () => ({ openFilesSurface: vi.fn() }));
 
@@ -511,5 +512,22 @@ describe("WorkerTranscript", () => {
     await Promise.resolve();
     expect(pane()?.scrollTop).toBe(480);
     expect(pane()?.isConnected).toBe(true);
+  });
+
+  it("attaches worker paging to the scrollport viewport even before scrollport motion binds", () => {
+    const appStore = createAppStore();
+    const { container } = render(() => (
+      <div class={DEN_SCROLLPORT_VIEWPORT_CLASS} style={{ height: "400px" }}>
+        <WorkerTranscript
+          workerId="job-1"
+          workers={[completeWorker()]}
+          appStore={appStore}
+          projectDir="/tmp/p"
+        />
+      </div>
+    ));
+    const pane = container.querySelector<HTMLDivElement>(".den-worker-transcript-pane");
+    expect(pane).toBeTruthy();
+    expect(pane?.style.getPropertyValue("--worker-reading-h")).toBeDefined();
   });
 });

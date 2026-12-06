@@ -498,6 +498,8 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
 
 
 def main():
+    # Native command fixtures need the interpreter behind the launcher, before test PATH isolation.
+    os.environ["PW_TEST_HOST_PYTHON"] = str(Path(sys.executable).resolve())
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["task", "run", "holding", "pause", "resume", "status", "cancel",
                                           "go-arguments", "backstop", "plan", "batch-supervise", "batch-execute",

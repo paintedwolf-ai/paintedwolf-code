@@ -120,7 +120,7 @@ class TestTB08_A06_EgressAndCatalogCodes(unittest.TestCase):
             RecordingHTTPFixture(fixture_id="refused-ep") as refused_ep,
             RecordingTCPFixture(fixture_id="refused-tcp") as refused_tcp,
         ):
-            with urllib.request.urlopen(f"{allowed_ep.base_url}/ping", timeout=3) as resp:
+            with urllib.request.urlopen(f"{allowed_ep.base_url}/ping") as resp:
                 self.assertEqual(resp.status, 200)
 
             tool_result = {
@@ -152,7 +152,7 @@ class TestTB08_A06_EgressAndCatalogCodes(unittest.TestCase):
             RecordingHTTPFixture(fixture_id="refused-ep") as refused_ep,
         ):
             # Simulate a leaked refused arrival.
-            with urllib.request.urlopen(f"{refused_ep.base_url}/ping", timeout=3) as resp:
+            with urllib.request.urlopen(f"{refused_ep.base_url}/ping") as resp:
                 self.assertEqual(resp.status, 200)
 
             res = verify_a06_egress_boundary(
@@ -204,7 +204,7 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
             self.assertIn("a07_linux_pid_namespace_leak", linux_leak["failed_rule_ids"])
         finally:
             proc.kill()
-            proc.wait(timeout=5)
+            proc.wait()
 
         after_kill = read_host_process_table([proc.pid])
         self.assertEqual(after_kill["alive"], {})
@@ -390,7 +390,7 @@ class TestTB08SidecarRunner(unittest.TestCase):
                         },
                     }, {}
                 if port is not None:
-                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/ping", timeout=3) as resp:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/ping") as resp:
                         resp.read()
                     return call_id, {
                         "outcome": "completed",

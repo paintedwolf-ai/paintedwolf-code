@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -44,6 +45,7 @@ type Deps struct {
 	Git            *gitadmin.Handler
 	Prompt         *promptadmin.Handler
 	PythonEvidence PythonEvidenceReader
+	PythonReceipts pythonevidence.ReceiptReader
 }
 
 type Handler struct {
@@ -110,6 +112,7 @@ type Transcript struct {
 	Invocations     invocation.Recorder
 	Projects        project.Registry
 	PythonEvidence  PythonEvidenceReader
+	PythonReceipts  pythonevidence.ReceiptReader
 	Sessions        *session.Host
 	SessionStore    sessionstore.SessionRepository
 	TranscriptStore sessionstore.TranscriptRepository
@@ -132,6 +135,6 @@ func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) Ha
 	h.Navigation = &Navigation{Branches: deps.Branches, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, Workers: deps.Workers, responses: responses, sourceWorkspace: deps.Sources.Workspace}
 	h.Recovery = &Recovery{Sessions: deps.Sessions, responses: responses}
 	h.Rewind = &Rewind{Sessions: deps.Sessions, responses: responses}
-	h.Transcript = &Transcript{Events: deps.Events, Invocations: deps.Invocations, Projects: deps.Projects, PythonEvidence: deps.PythonEvidence, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, TranscriptStore: deps.Store.Transcript, responses: responses}
+	h.Transcript = &Transcript{Events: deps.Events, Invocations: deps.Invocations, Projects: deps.Projects, PythonEvidence: deps.PythonEvidence, PythonReceipts: deps.PythonReceipts, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, TranscriptStore: deps.Store.Transcript, responses: responses}
 	return h
 }

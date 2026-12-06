@@ -24,7 +24,7 @@ def profile(package):
         raise ValueError("selected engine must be an executable regular file")
     if not stat.S_ISREG(manifest.stat().st_mode):
         raise ValueError("manifest must be a regular file")
-    if manifest.stat().st_size > 4 * 1024 * 1024:
+    if manifest.stat().st_size > 16 * 1024 * 1024:
         raise ValueError("manifest exceeds bound")
     facts = json.loads(manifest.read_text())
     version = facts.get("format_version")

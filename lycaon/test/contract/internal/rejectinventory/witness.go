@@ -29,6 +29,17 @@ func DecisionIdentity(fn any) string {
 	return runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name()
 }
 
+// MethodIdentity returns the producer identity the inventory gives a method
+// on recv's Go type, matching go/types.Func.FullName().
+func MethodIdentity(recv any, method string) string {
+	t := reflect.TypeOf(recv)
+	if t.Kind() == reflect.Pointer {
+		elem := t.Elem()
+		return fmt.Sprintf("(*%s.%s).%s", elem.PkgPath(), elem.Name(), method)
+	}
+	return fmt.Sprintf("(%s.%s).%s", t.PkgPath(), t.Name(), method)
+}
+
 // Finding is one authority site no witness covers.
 type Finding struct {
 	Site   Site

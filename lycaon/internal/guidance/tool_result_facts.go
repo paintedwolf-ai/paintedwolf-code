@@ -2,11 +2,13 @@ package guidance
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,9 +29,30 @@ type ToolResultFacts struct {
 	// Confine is the post-invoke boundary observation.
 	Confine           confine.Observation
 	CommandExitedZero bool
+	// PythonUnresolvedPlaces records the finished run’s output and published paths for post-invoke guidance.
+	PythonUnresolvedPlaces []PythonReferencePlaces
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+}
+
+// PythonReferencePlaces identifies one portable execution so repeated facts
+// from the invocation and its settlement contribute its counts just once.
+type PythonReferencePlaces struct {
+	// StreamReferences holds value-free references emitted into a command stage until its output settles.
+	StreamReferences map[string]struct{} `json:"-"`
+	ExecutionID      string
+	Places           []pythonruntime.ReferencePlace
+}
+
+// WithPythonReferencePlaces combines observations from individual command stages.
+func (f ToolResultFacts) WithPythonReferencePlaces(observations ...PythonReferencePlaces) ToolResultFacts {
+	for _, observation := range observations {
+		if !slices.ContainsFunc(f.PythonUnresolvedPlaces, func(old PythonReferencePlaces) bool { return old.ExecutionID == observation.ExecutionID }) {
+			f.PythonUnresolvedPlaces = append(slices.Clone(f.PythonUnresolvedPlaces), observation)
+		}
+	}
+	return f
 }
 
 // Resolution returns completed for an unstated outcome.
@@ -133,6 +156,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	for _, feedback := range feedbackForFacts(other) {
 		next = next.WithFeedback(feedback.Code, feedback.Details, feedback.Subject)
 	}
+	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {

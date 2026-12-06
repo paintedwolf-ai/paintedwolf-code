@@ -15,7 +15,7 @@ func TestWorkerMultiRootDiscoveryUnionFind(t *testing.T) {
 	fix := newMultiRootFixture(t)
 	tc := fix.tctx("worker-2")
 	tc.Identity.Agent = "explore_readonly"
-	out := assertRootProgramSuccess(t, rootProgram(t, "find . @lycaon-den -name '*-sentinel.txt'", tc))
+	out := assertRootProgramSuccess(t, rootProgram(t, `find . "$(native_path -- @lycaon-den)" -name '*-sentinel.txt'`, tc))
 	if !strings.Contains(out, "primary-sentinel.txt") || !strings.Contains(out, filepath.Join(fix.secondaryDir, "secondary-sentinel.txt")) {
 		t.Fatalf("worker root discovery=%q", out)
 	}

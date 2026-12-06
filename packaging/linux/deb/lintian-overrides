@@ -2,3 +2,17 @@
 # root-owned user namespace that keeps same-user processes out of the app, then
 # drops every privilege (docs/security.md, Protected Linux launch).
 painted-wolf-code: elevated-privileges 4755 root/root [usr/libexec/painted-wolf-code/pw-launch]
+
+# The sealed, hash-verified CPython 3.12 WASI guest image runs exclusively
+# inside the embedded AOT WASI runtime, never on the host Python interpreter
+# or host linker. Its PEP 552 checked-hash __pycache__ directories, stdlib
+# shebangs, and wasm32-wasi archive are verified parts of the guest image.
+painted-wolf-code: interpreter-in-usr-local * [opt/painted-wolf-code/engine-root/portable-python/image/*]
+painted-wolf-code: no-code-sections [opt/painted-wolf-code/engine-root/portable-python/image/lib/python3.12/config-3.12-wasm32-wasi/libpython3.12.a]
+painted-wolf-code: package-installs-python-pycache-dir [opt/painted-wolf-code/engine-root/portable-python/image/*]
+painted-wolf-code: python3-script-but-no-python3-dep * [opt/painted-wolf-code/engine-root/portable-python/image/*]
+
+# Debian ReportLab 5.1.0-1 overrides this tag for the same font bytes.
+# The package ships their attribution, and the release audit checks the font hashes.
+painted-wolf-code: license-problem-font-adobe-copyrighted-fragment [opt/painted-wolf-code/engine-root/portable-python/image/packages/reportlab/fonts/DarkGardenMK.pfb]
+painted-wolf-code: license-problem-font-adobe-copyrighted-fragment [opt/painted-wolf-code/engine-root/portable-python/image/packages/reportlab/fonts/callig15.pfb]

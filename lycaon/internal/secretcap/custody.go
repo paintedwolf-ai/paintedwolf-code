@@ -66,10 +66,18 @@ type protectedValue struct {
 	Value string `json:"value"`
 }
 
+// ValueStore provides protected version storage for managed capabilities.
+type ValueStore interface {
+	Get(string) (credentialstore.SecretValue, bool)
+	Set(string, string) error
+	Delete(string) error
+	IDs() []string
+}
+
 // vaultValues stores protected values in the managed-secret vault namespace,
 // keyed by version id.
 type vaultValues struct {
-	store *credentialstore.Store
+	store ValueStore
 }
 
 func (v vaultValues) put(versionID string, entry protectedValue) error {

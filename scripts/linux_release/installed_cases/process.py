@@ -31,7 +31,14 @@ def identity(pid: int) -> dict:
 def probe_path(binding: dict, role: str) -> Path:
     if role not in RESOURCE_ROLES:
         return unchanged(binding, role)
-    path = Path(binding['install_root']) / RESOURCE_ROLES[role]
+    install_root = Path(binding['install_root'])
+    path = install_root / RESOURCE_ROLES[role]
+    if path.is_symlink():
+        resolved_root = install_root.resolve(strict=True)
+        resolved = path.resolve(strict=True)
+        if not resolved.is_relative_to(resolved_root):
+            raise ValueError('selected resource observer symlink escapes the installation root')
+        path = resolved
     expected = binding['images'].get(str(path))
     if expected is None:
         raise CaseUnavailable('selected installed manifest has no sealed resource observer image')
@@ -58,6 +65,10 @@ def run(binding: dict, role: str, arguments: list[str], *, timeout=120) -> dict:
                 expected["sha256"], expected["bytes"], expected["mode"], expected["device"], expected["inode"]):
             raise ValueError("native probe image changed before descriptor execution")
         environment = {"HOME": str(Path.home()), "PATH": "/run/current-system/sw/bin:/usr/bin:/bin", "LC_ALL": "C"}
+        if role == "ocr-observer":
+            # Mirror lycaon/internal/ocrengine/ocrengine.go:160 & internal/visualscreen/ocr_tesseract.go:111.
+            environment["TESSDATA_PREFIX"] = str(Path(binding["install_root"]) / "engine-root/ocr/tessdata")
+            environment["OMP_THREAD_LIMIT"] = "1"
         process = subprocess.Popen([str(path), *arguments], executable=f"/proc/self/fd/{descriptor}",
             pass_fds=(descriptor,), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=environment, start_new_session=True)

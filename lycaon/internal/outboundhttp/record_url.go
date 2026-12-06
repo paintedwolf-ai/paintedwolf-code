@@ -51,3 +51,15 @@ func protectedHop(hops []Hop, refused Hop) *RedirectError {
 	}
 	return &RedirectError{ProtectedLocation: true, Reason: "redirect location contains protected request data", Hops: chain}
 }
+
+// RecordMethod returns the supported verb for request evidence.
+func RecordMethod(raw string) string {
+	method := strings.ToUpper(strings.TrimSpace(raw))
+	if method == "" {
+		return "GET"
+	}
+	if methodAllowed(method) {
+		return method
+	}
+	return "unknown"
+}

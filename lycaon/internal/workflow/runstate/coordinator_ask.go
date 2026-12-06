@@ -36,6 +36,7 @@ type CoordinatorAsk struct {
 	ToolCallID     string                           `json:"tool_call_id"`
 	InputDigest    string                           `json:"input_digest"`
 	Secret         *workflowdef.SecretInputSpec     `json:"secret,omitempty"`
+	SecretVariable string                           `json:"secret_variable,omitempty"`
 	State          CoordinatorAskState              `json:"state"`
 	Response       string                           `json:"response,omitempty"`
 	Choices        []string                         `json:"choices,omitempty"`
@@ -59,14 +60,15 @@ func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
 		ArtifactID: strings.TrimSpace(StringValue(raw["artifact_id"])), ArtifactIDs: CleanAskOptions(StringSlice(raw["artifact_ids"])),
 		Purpose: strings.TrimSpace(StringValue(raw["purpose"])), ToolCallID: strings.TrimSpace(StringValue(raw["tool_call_id"])),
 		InputDigest: strings.TrimSpace(StringValue(raw["input_digest"])), State: CoordinatorAskState(strings.TrimSpace(StringValue(raw["state"]))),
-		Response: strings.TrimSpace(StringValue(raw["response"])), Choices: CleanAskOptions(StringSlice(raw["choices"])),
+		Response: strings.TrimSpace(StringValue(raw["response"])), SecretVariable: strings.TrimSpace(StringValue(raw["secret_variable"])), Choices: CleanAskOptions(StringSlice(raw["choices"])),
 		ResolvedBy: strings.TrimSpace(StringValue(raw["resolved_by"])), ResolvedByPersonID: strings.TrimSpace(StringValue(raw["resolved_by_person_id"])),
 		ClosedReason: strings.TrimSpace(StringValue(raw["closed_reason"])),
 	}
 	if secret, ok := raw["secret"].(map[string]any); ok {
 		ask.Secret = &workflowdef.SecretInputSpec{
-			Name: strings.TrimSpace(StringValue(secret["name"])), Purpose: strings.TrimSpace(StringValue(secret["purpose"])),
-			Scope: strings.TrimSpace(StringValue(secret["scope"])),
+			Name: strings.TrimSpace(StringValue(secret["name"])), Variable: strings.TrimSpace(StringValue(secret["variable"])),
+			Purpose: strings.TrimSpace(StringValue(secret["purpose"])),
+			Scope:   strings.TrimSpace(StringValue(secret["scope"])),
 		}
 		switch n := secret["agent_use_ttl_seconds"].(type) {
 		case float64:
@@ -101,13 +103,13 @@ func SetCoordinatorAsk(vars map[string]any, ask CoordinatorAsk) map[string]any {
 		"prompt": ask.Prompt, "response_type": string(ask.ResponseType), "options": append([]string(nil), ask.Options...),
 		"allow_other": ask.AllowOther, "artifact_id": ask.ArtifactID, "artifact_ids": append([]string(nil), ask.ArtifactIDs...),
 		"purpose": ask.Purpose, "tool_call_id": ask.ToolCallID, "input_digest": ask.InputDigest,
-		"state": string(ask.State), "response": ask.Response, "choices": append([]string(nil), ask.Choices...),
+		"state": string(ask.State), "response": ask.Response, "secret_variable": ask.SecretVariable, "choices": append([]string(nil), ask.Choices...),
 		"resolved_by": ask.ResolvedBy, "resolved_by_person_id": ask.ResolvedByPersonID, "closed_reason": ask.ClosedReason,
 		"created_at": ask.CreatedAt.UTC().Format(time.RFC3339Nano),
 	}
 	if ask.Secret != nil {
 		record["secret"] = map[string]any{
-			"name": ask.Secret.Name, "purpose": ask.Secret.Purpose, "scope": ask.Secret.Scope,
+			"name": ask.Secret.Name, "variable": ask.Secret.Variable, "purpose": ask.Secret.Purpose, "scope": ask.Secret.Scope,
 			"agent_use_ttl_seconds": ask.Secret.AgentUseTTLSeconds,
 		}
 	}

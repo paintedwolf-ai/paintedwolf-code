@@ -222,8 +222,20 @@ webE2e(
     await page.getByTestId("git-branch").click();
     await page.getByTestId("git-new-branch-open").click();
     await expect(page.getByLabel("New branch name")).toBeFocused();
+    const checkoutResponse = (branch: string, create: boolean) => page.waitForResponse((response) => {
+      const checkout = response.request();
+      const pathname = new URL(response.url()).pathname;
+      if (checkout.method() !== "POST" ||
+          !pathname.startsWith(`/v1/projects/${project.id}/git/repos/`) ||
+          !pathname.endsWith("/checkout")) return false;
+      const data = checkout.postDataJSON();
+      return data.branch === branch && data.create === create;
+    });
     await page.getByLabel("New branch name").fill("feature/project-folder");
+    const created = checkoutResponse("feature/project-folder", true);
     await page.getByLabel("New branch name").press("Enter");
+    const createdResponse = await created;
+    expect(createdResponse.ok(), await createdResponse.text()).toBe(true);
     await expect(page.getByTestId("git-branch")).toContainText(
       "feature/project-folder",
       { timeout: 30_000 },
@@ -235,10 +247,13 @@ webE2e(
       "unfinished project work\n",
     );
     await page.getByTestId("git-branch").click();
+    const switched = checkoutResponse("main", false);
     await page
       .getByTestId("git-branch-item")
       .filter({ hasText: "main" })
       .click();
+    const switchedResponse = await switched;
+    expect(switchedResponse.ok(), await switchedResponse.text()).toBe(true);
     await expect(page.getByTestId("git-branch")).toContainText("main");
 
     await page.getByTestId("git-branch").click();
@@ -342,14 +357,20 @@ webE2e(
     await expect(page.getByTestId("git-worktree-unbind")).toBeVisible();
     await expect(page.getByTestId("git-worktree-land")).toHaveCount(0);
     await page.getByTestId("git-worktree-unbind").click();
+    const unbound = page.waitForResponse(
+      (response) => response.request().method() === "DELETE" &&
+        new URL(response.url()).pathname === `/v1/sessions/${encodeURIComponent(sessionId)}/git-worktree`,
+    );
     await page.getByTestId("git-worktree-unbind-confirm").click();
+    expect((await unbound).status()).toBe(204);
+    await expect(page.getByTestId("git-worktree-unbind-modal")).toHaveCount(0);
     await expect(page.getByTestId("git-checkout-location")).toContainText(
       "Project folder",
     );
     await expect(page.getByTestId("git-branch")).toContainText("main");
-    expect((await fetchWorktree(request, sessionId)).bound).toBe(
-      false,
-    );
+    await expect
+      .poll(async () => (await fetchWorktree(request, sessionId)).bound, { timeout: 15_000 })
+      .toBe(false);
     runGit(root, "show-ref", "--verify", `refs/heads/${wt.branch!}`);
   },
 );

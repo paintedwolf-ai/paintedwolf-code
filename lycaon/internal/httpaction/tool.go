@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -591,7 +592,7 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 			reject.Data["http_responses_received"] = exchange.ResponsesReceived
 			reject.Data["http_last_status"] = exchange.LastStatus
 			if len(exchange.Redirects) > 0 && reject.Data["redirects"] == nil {
-				reject.Data["redirects"] = redirectFacts(exchange.Redirects)
+				reject.Data["redirects"] = redirectFacts(exchange.Redirects).Facts()
 			}
 		}
 		var tlsFault *outboundhttp.TLSFault
@@ -628,7 +629,7 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	var protected *toolrejection.ProtectedRedirect
 	if errors.As(err, &redirect) && len(redirect.Hops) > 0 {
 		hops := redirectFacts(redirect.Hops)
-		data["redirects"] = hops
+		data["redirects"] = hops.Facts()
 		if refs := redirect.Hops[len(redirect.Hops)-1].RedirectSecretReferences; len(refs) > 0 {
 			data["redirect_secret_references"] = refs
 			protected = &toolrejection.ProtectedRedirect{Hops: hops, References: refs}
@@ -647,24 +648,13 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	})
 }
 
-func redirectFacts(hops []outboundhttp.Hop) []any {
+func redirectFacts(hops []outboundhttp.Hop) httpevidence.RedirectHops {
 	if len(hops) == 0 {
 		return nil
 	}
-	out := make([]any, 0, len(hops))
+	out := make(httpevidence.RedirectHops, 0, len(hops))
 	for _, h := range hops {
-		item := map[string]any{
-			"status":   h.Status,
-			"url":      h.URL,
-			"location": h.Location,
-		}
-		if len(h.RedirectSecretReferences) > 0 {
-			item["redirect_secret_references"] = h.RedirectSecretReferences
-		}
-		if h.Method != "" {
-			item["method"] = h.Method
-		}
-		out = append(out, item)
+		out = append(out, httpevidence.RedirectHop{Status: h.Status, URL: h.URL, Location: h.Location, Method: h.Method, RedirectSecretReferences: h.RedirectSecretReferences})
 	}
 	return out
 }

@@ -1,12 +1,15 @@
 """Installed performance samples cannot manufacture a qualified baseline."""
 import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from linux_release.installed_cases import performance, workflow
-from linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
 class InstalledPerformanceTests(unittest.TestCase):
@@ -93,3 +96,430 @@ class InstalledPerformanceTests(unittest.TestCase):
                     patch.object(performance, 'retain', side_effect=lambda *args: args):
                 result = performance.execute(binding, 'performance', 'memory-and-sustained-load', Path('/unused'))
                 self.assertEqual(result[4], status)
+
+    def test_gpu_probe_measures_facts_and_fails_closed_when_hardware_gpu_required(self):
+        hw_session = {'graphical_session_active': True, 'session_type': 'wayland'}
+        hw_renderer = {
+            'probes_present': ['glxinfo', 'vulkaninfo'],
+            'renderer_lines': ['OpenGL renderer string: AMD Radeon RX 7900 XT (radeonsi, navi31)'],
+            'software_renderer_matches': [],
+            'hardware_renderer_detected': True,
+        }
+        sw_renderer = {
+            'probes_present': ['glxinfo'],
+            'renderer_lines': ['OpenGL renderer string: llvmpipe (LLVM 19.1.0, 256 bits)'],
+            'software_renderer_matches': ['llvmpipe'],
+            'hardware_renderer_detected': False,
+        }
+        hw_fds = {
+            'tree_pids': [100, 101],
+            'gpu_device_fds': [{'pid': 101, 'comm': 'painted-wolf-code', 'device': '/dev/dri/renderD128'}],
+            'hardware_gpu_fd_open': True,
+        }
+        no_fds = {'tree_pids': [100, 101], 'gpu_device_fds': [], 'hardware_gpu_fd_open': False}
+
+        # Hardware GPU confirmed (both required and optional modes).
+        with patch.object(performance, '_probe_graphical_session', return_value=hw_session), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=hw_renderer), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=hw_fds):
+            report = performance.probe_gpu_and_session(100, require_hardware_gpu=True)
+            self.assertTrue(report['gpu_available'])
+            self.assertTrue(report['hardware_gpu_confirmed'])
+            self.assertEqual(report['graphics_mode'], 'hardware-accelerated')
+
+        # Representative CPU-only host (require_hardware_gpu=False): records software/CPU-only facts without failing.
+        with patch.object(performance, '_probe_graphical_session', return_value=hw_session), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=sw_renderer), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=no_fds):
+            report = performance.probe_gpu_and_session(100, require_hardware_gpu=False)
+            self.assertFalse(report['gpu_available'])
+            self.assertEqual(report['graphics_mode'], 'software-rendered')
+
+        # Negative control 1 (accelerated profile): llvmpipe software renderer -> CaseFailed -> status='failed'.
+        binding = {'artifact': {'architecture': 'amd64'}, 'hardware_profile': {'require_hardware_gpu': True}}
+        with patch.object(performance.platform, 'system', return_value='Linux'), \
+                patch.object(performance.platform, 'machine', return_value='x86_64'), \
+                patch.object(performance, '_probe_graphical_session', return_value=hw_session), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=sw_renderer), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=hw_fds), \
+                patch.object(performance, 'resource_samples', side_effect=lambda b: performance.probe_gpu_and_session(100, require_hardware_gpu=True)), \
+                patch.object(performance, 'retain', side_effect=lambda *args: args):
+            result = performance.execute(binding, 'performance', 'memory-and-sustained-load', Path('/unused'))
+            self.assertEqual(result[4], 'failed')
+            self.assertEqual(result[5]['reason'], 'software-renderer-detected')
+
+        # Negative control 2 (accelerated profile): missing GPU FD on desktop tree -> failed.
+        with patch.object(performance.platform, 'system', return_value='Linux'), \
+                patch.object(performance.platform, 'machine', return_value='x86_64'), \
+                patch.object(performance, '_probe_graphical_session', return_value=hw_session), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=hw_renderer), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=no_fds), \
+                patch.object(performance, 'resource_samples', side_effect=lambda b: performance.probe_gpu_and_session(100, require_hardware_gpu=True)), \
+                patch.object(performance, 'retain', side_effect=lambda *args: args):
+            result = performance.execute(binding, 'performance', 'memory-and-sustained-load', Path('/unused'))
+            self.assertEqual(result[4], 'failed')
+            self.assertEqual(result[5]['reason'], 'desktop-process-tree-no-hardware-gpu-fd')
+
+    def test_evaluate_status_passes_only_when_no_remaining_requirements_and_contract_holds(self):
+        binding = {'artifact': {'architecture': 'amd64'}}
+        complete_hw = {
+            'failures': [],
+            'remaining_requirements': [],
+            'gpu_probe': {
+                'graphical_session_active': True,
+                'hardware_gpu_required': True,
+                'host_hardware_gpu_available': 'observed',
+                'app_hardware_gpu_usage': 'observed',
+                'hardware_gpu_confirmed': True,
+            },
+        }
+        complete_cpu_only = {
+            'failures': [],
+            'remaining_requirements': [],
+            'gpu_probe': {'graphical_session_active': True, 'hardware_gpu_required': False, 'hardware_gpu_confirmed': False},
+        }
+        incomplete_hw = {
+            'failures': [],
+            'remaining_requirements': ['qualified-macos-reference'],
+            'gpu_probe': {
+                'graphical_session_active': True,
+                'hardware_gpu_required': True,
+                'host_hardware_gpu_available': 'observed',
+                'app_hardware_gpu_usage': 'observed',
+                'hardware_gpu_confirmed': True,
+            },
+        }
+        with patch.object(performance.platform, 'system', return_value='Linux'), \
+                patch.object(performance.platform, 'machine', return_value='x86_64'), \
+                patch.object(performance, 'retain', side_effect=lambda *args: args):
+            with patch.object(performance, 'resource_samples', return_value=(complete_hw, {})):
+                self.assertEqual(performance.execute(binding, 'performance', 'memory-and-sustained-load', Path('/unused'))[4], 'passed')
+            with patch.object(performance, 'resource_samples', return_value=(complete_cpu_only, {})):
+                self.assertEqual(performance.execute(binding, 'performance', 'memory-and-sustained-load', Path('/unused'))[4], 'passed')
+            with patch.object(performance, 'resource_samples', return_value=(incomplete_hw, {})):
+                self.assertEqual(performance.execute(binding, 'performance', 'memory-and-sustained-load', Path('/unused'))[4], 'unverified')
+
+        # Negative controls on _evaluate_status: inactive session, unconfirmed required GPU, and non-empty failures
+        self.assertEqual(
+            performance._evaluate_status({
+                'failures': [],
+                'remaining_requirements': [],
+                'gpu_probe': {'graphical_session_active': False, 'hardware_gpu_required': False, 'hardware_gpu_confirmed': False},
+            }),
+            'unverified',
+        )
+        self.assertEqual(
+            performance._evaluate_status({
+                'failures': [],
+                'remaining_requirements': [],
+                'gpu_probe': {'graphical_session_active': True, 'hardware_gpu_required': True, 'hardware_gpu_confirmed': False},
+            }),
+            'unverified',
+        )
+        self.assertEqual(
+            performance._evaluate_status({
+                'failures': [{'metric': 'peak_rss_bytes', 'measured': 600 << 20, 'absolute_limit': 512 << 20}],
+                'remaining_requirements': [],
+                'gpu_probe': {'graphical_session_active': True, 'hardware_gpu_required': True, 'hardware_gpu_confirmed': True},
+            }),
+            'failed',
+        )
+
+    def test_tree_resources_aggregates_desktop_process_tree(self):
+        identity = {'pid': 200, 'parent_pid': 100, 'start_time_ticks': 55}
+        engine_sample = {'at_monotonic': 10.0, 'rss_bytes': 100 << 20, 'cpu_ticks': 10, 'context_switches': 50, 'identity': identity}
+        tree_rows = {
+            100: {'pid': 100, 'rss_bytes': 20 << 20, 'cpu_ticks': 2, 'context_switches': 10},
+            101: {'pid': 101, 'rss_bytes': 80 << 20, 'cpu_ticks': 8, 'context_switches': 30},
+            200: {'pid': 200, 'rss_bytes': 100 << 20, 'cpu_ticks': 10, 'context_switches': 50},
+        }
+        with patch.object(performance, 'resources', return_value=engine_sample), \
+                patch.object(performance, '_descendant_pids', return_value=[100, 101, 200]), \
+                patch.object(performance, '_read_pid_metrics', side_effect=lambda pid: tree_rows.get(pid)):
+            combined = performance.tree_resources(100, identity)
+            self.assertEqual(combined['rss_bytes'], 100 << 20)
+            self.assertEqual(combined['desktop_tree_rss_bytes'], 200 << 20)
+            self.assertEqual(combined['desktop_tree_cpu_ticks'], 20)
+            self.assertEqual(combined['desktop_tree_context_switches'], 90)
+            self.assertEqual(combined['desktop_tree_process_count'], 3)
+
+    def test_descendant_pids_read_pid_metrics_and_gpu_fds_direct(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            fields = ['S', '1'] + ['0'] * 20
+            fields[11], fields[12] = '4', '6'
+            for pid, ppid, rss_kb in ((100, 1, 200), (101, 100, 300), (200, 101, 400)):
+                pdir = proc / str(pid)
+                (pdir / 'fd').mkdir(parents=True)
+                row = list(fields)
+                row[1] = str(ppid)
+                (pdir / 'stat').write_text(f'{pid} (proc{pid}) ' + ' '.join(row))
+                (pdir / 'status').write_text(
+                    f'VmRSS:\t{rss_kb} kB\nvoluntary_ctxt_switches:\t5\nnonvoluntary_ctxt_switches:\t2\n'
+                )
+                (pdir / 'comm').write_text(f'proc{pid}\n')
+
+            orig_path = performance.Path
+
+            def fake_path(arg):
+                s = str(arg)
+                if s == '/proc':
+                    return proc
+                if s.startswith('/proc/'):
+                    return proc / s[len('/proc/'):]
+                return orig_path(arg)
+
+            with patch.object(performance, 'Path', side_effect=fake_path):
+                self.assertEqual(performance._descendant_pids(100), [100, 101, 200])
+                m = performance._read_pid_metrics(101)
+                self.assertEqual(m['rss_bytes'], 300 * 1024)
+                self.assertEqual(m['cpu_ticks'], 10)
+                self.assertEqual(m['context_switches'], 7)
+                self.assertIsNone(performance._read_pid_metrics(999))
+
+                (proc / '101' / 'fd' / '3').write_text('')
+                (proc / '101' / 'fd' / '4').write_text('')
+
+                def fake_readlink(p):
+                    return '/dev/dri/renderD128' if str(p).endswith('/3') else '/dev/null'
+
+                with patch.object(performance.os, 'readlink', side_effect=fake_readlink):
+                    fds = performance._inspect_process_tree_gpu_fds(100)
+                self.assertTrue(fds['hardware_gpu_fd_open'])
+                self.assertEqual(fds['gpu_device_fds'], [{'pid': 101, 'comm': 'proc101', 'device': '/dev/dri/renderD128'}])
+
+    def test_run_probe_command_graphical_session_renderer_and_require_gpu_direct(self):
+        with patch.object(performance.shutil, 'which', return_value=None):
+            self.assertIsNone(performance._run_probe_command(['glxinfo', '-B']))
+        with patch.object(performance.shutil, 'which', return_value='/usr/bin/glxinfo'), \
+                patch.object(performance.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='ok\n')):
+            self.assertEqual(performance._run_probe_command(['glxinfo', '-B']), 'ok')
+        with patch.object(performance.shutil, 'which', return_value='/usr/bin/glxinfo'), \
+                patch.object(performance.subprocess, 'run', side_effect=subprocess.TimeoutExpired('glxinfo', 5)):
+            self.assertIsNone(performance._run_probe_command(['glxinfo', '-B']))
+
+        # _probe_graphical_session
+        with patch.dict(os.environ, {'DISPLAY': ':0', 'WAYLAND_DISPLAY': '', 'XDG_SESSION_ID': '3', 'XDG_SESSION_TYPE': 'x11'}, clear=False), \
+                patch.object(performance.shutil, 'which', return_value='/usr/bin/loginctl'), \
+                patch.object(performance, '_run_probe_command', return_value='Type=x11\nState=active\nRemote=no\n'):
+            sess = performance._probe_graphical_session()
+            self.assertTrue(sess['graphical_session_active'])
+            self.assertEqual(sess['session_type'], 'x11')
+
+        # _probe_graphics_renderer: glxinfo llvmpipe overrides nvidia-smi
+        def fake_probe_sw(cmd, timeout=10):
+            if cmd[0] == 'glxinfo':
+                return 'OpenGL renderer string: llvmpipe (LLVM 19.1.0, 256 bits)'
+            if cmd[0] == 'nvidia-smi':
+                return 'NVIDIA GeForce RTX 4090, 570.00'
+            return None
+
+        with patch.object(performance, '_run_probe_command', side_effect=fake_probe_sw):
+            r_sw = performance._probe_graphics_renderer()
+            self.assertFalse(r_sw['hardware_renderer_detected'])
+            self.assertIn('llvmpipe', r_sw['software_renderer_matches'])
+
+        # _probe_graphics_renderer: vulkaninfo hardware + llvmpipe coexistence without glxinfo
+        def fake_probe_vk(cmd, timeout=10):
+            if cmd[0] == 'vulkaninfo':
+                return 'deviceName = NVIDIA RTX 4090\ndeviceName = llvmpipe (LLVM 19.1.0)'
+            return None
+
+        with patch.object(performance, '_run_probe_command', side_effect=fake_probe_vk):
+            r_vk = performance._probe_graphics_renderer()
+            self.assertTrue(r_vk['hardware_renderer_detected'])
+            self.assertEqual(r_vk['software_renderer_matches'], [])
+
+        # _require_hardware_gpu from binding vs env
+        self.assertTrue(performance._require_hardware_gpu({'hardware_profile': {'require_hardware_gpu': True}}))
+        self.assertFalse(performance._require_hardware_gpu({'hardware_profile': {'require_hardware_gpu': False}}))
+        with patch.dict(os.environ, {'PW_REQUIRE_HARDWARE_GPU': '1'}, clear=False):
+            self.assertTrue(performance._require_hardware_gpu({}))
+
+    def test_resource_samples_attaches_streams_on_gpu_probe_case_failed(self):
+        class _FakeApp:
+            def __init__(self, binding):
+                self.observations = {'engine_identity': {'pid': 200}, 'launch_identity': {'pid': 100}}
+                self.stopped = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def stop(self):
+                self.stopped = True
+
+            def streams(self):
+                return {'app-stdout': b'out', 'app-stderr': b'err'}
+
+        with patch.object(performance, 'InstalledApp', _FakeApp), \
+                patch.object(performance, 'probe_gpu_and_session', side_effect=CaseFailed('software-renderer-detected')):
+            with self.assertRaises(CaseFailed) as ctx:
+                performance.resource_samples({'artifact': {'architecture': 'amd64'}})
+            self.assertEqual(ctx.exception.streams, {'app-stdout': b'out', 'app-stderr': b'err'})
+
+    def test_non_dumpable_eaccess_with_hardware_renderer_avoids_false_fail_and_still_fails_closed_without_hw(self):
+        # 1. Direct _inspect_process_tree_gpu_fds tracks PermissionError PIDs
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            (proc / '100' / 'fd').mkdir(parents=True)
+            (proc / '100' / 'comm').write_text('pw-launch\n')
+            (proc / '100' / 'fd' / '3').write_text('')
+
+            orig_path = performance.Path
+
+            def fake_path(arg):
+                s = str(arg)
+                if s.startswith('/proc/'):
+                    return proc / s[len('/proc/'):]
+                return orig_path(arg)
+
+            with patch.object(performance, 'Path', side_effect=fake_path), \
+                    patch.object(performance, '_descendant_pids', return_value=[100]), \
+                    patch.object(performance.os, 'readlink', side_effect=PermissionError('EACCES')):
+                fds = performance._inspect_process_tree_gpu_fds(100)
+            self.assertFalse(fds['hardware_gpu_fd_open'])
+            self.assertTrue(fds['gpu_fd_inspection_blocked_by_non_dumpable'])
+            self.assertEqual(fds['fd_permission_denied_pids'], [100])
+
+        session_ok = {'graphical_session_active': True, 'session_type': 'x11'}
+        fds_blocked = {
+            'tree_pids': [100, 101],
+            'gpu_device_fds': [],
+            'hardware_gpu_fd_open': False,
+            'fd_permission_denied_pids': [101],
+            'gpu_fd_inspection_blocked_by_non_dumpable': True,
+        }
+        fds_readable_empty = {
+            'tree_pids': [100, 101],
+            'gpu_device_fds': [],
+            'hardware_gpu_fd_open': False,
+            'fd_permission_denied_pids': [],
+            'gpu_fd_inspection_blocked_by_non_dumpable': False,
+        }
+        renderer_rx7900 = {
+            'probes_present': ['glxinfo'],
+            'hardware_devices': ['OpenGL renderer string: AMD Radeon RX 7900 XT (radeonsi, navi31)'],
+            'software_devices': [],
+            'software_renderer_matches': [],
+            'hardware_renderer_detected': True,
+        }
+        renderer_sw = {
+            'probes_present': ['glxinfo'],
+            'hardware_devices': [],
+            'software_devices': ['OpenGL renderer string: llvmpipe'],
+            'software_renderer_matches': ['llvmpipe'],
+            'hardware_renderer_detected': False,
+        }
+        renderer_none = {
+            'probes_present': [],
+            'hardware_devices': [],
+            'software_devices': [],
+            'software_renderer_matches': [],
+            'hardware_renderer_detected': False,
+        }
+
+        # 2. Decision 098: Non-dumpable EACCES + real RX 7900 XT host renderer (no positive app GPU evidence)
+        # -> host_hardware_gpu_available='observed', app_hardware_gpu_usage='unverified', NEVER passes accelerated gate!
+        with patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked):
+            res = performance.probe_gpu_and_session(100, require_hardware_gpu=True)
+        self.assertEqual(res['host_hardware_gpu_available'], 'observed')
+        self.assertEqual(res['app_hardware_gpu_usage'], 'unverified')
+        self.assertEqual(res['app_gpu_usage_reason'], 'unobservable_non_dumpable_eaccess')
+        self.assertFalse(res['hardware_gpu_confirmed'])
+        self.assertEqual(res['graphics_mode'], 'host-hardware-app-unverified')
+        self.assertEqual(
+            performance._evaluate_status({'failures': [], 'remaining_requirements': [], 'gpu_probe': res}),
+            'unverified',
+        )
+
+        # 2b. Decision 098 negative control: accelerated host + software-rendered app + unreadable child FDs
+        with patch.dict(os.environ, {'LIBGL_ALWAYS_SOFTWARE': '1'}, clear=False), \
+                patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked):
+            res_fact = performance.probe_gpu_and_session(100, require_hardware_gpu=False)
+            self.assertEqual(res_fact['host_hardware_gpu_available'], 'observed')
+            self.assertEqual(res_fact['app_hardware_gpu_usage'], 'software')
+            self.assertFalse(res_fact['hardware_gpu_confirmed'])
+            with self.assertRaisesRegex(CaseFailed, 'software-renderer-detected'):
+                performance.probe_gpu_and_session(100, require_hardware_gpu=True)
+
+        # 2c. Decision 098 measurement preservation: resource_samples preserves timing/RSS/CPU when app GPU usage is unverified
+        class _MeasuringFakeApp:
+            def __init__(self, binding):
+                self.observations = {
+                    'engine_identity': {'pid': 200},
+                    'launch_identity': {'pid': 100},
+                    'capture_complete': True,
+                    'output_limit': False,
+                }
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def stop(self):
+                pass
+
+            def streams(self):
+                return {'app-stdout': b'ok', 'app-stderr': b''}
+
+        tick = {'n': 0}
+
+        def fake_tree_resources(root_pid, identity):
+            n = tick['n']
+            tick['n'] += 1
+            return {
+                'at_monotonic': float(100 + n),
+                'rss_bytes': 120 * 1024 * 1024,
+                'desktop_tree_rss_bytes': 220 * 1024 * 1024,
+                'cpu_ticks': 10 + n,
+                'context_switches': 50 + n,
+            }
+
+        with patch.object(performance, 'InstalledApp', _MeasuringFakeApp), \
+                patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked), \
+                patch.object(performance, 'tree_resources', side_effect=fake_tree_resources), \
+                patch.object(performance.time, 'sleep', return_value=None):
+            obs, _streams = performance.resource_samples({
+                'artifact': {'architecture': 'amd64'},
+                'hardware_profile': {'require_hardware_gpu': True},
+            })
+        self.assertEqual(obs['peak_rss_bytes'], 120 * 1024 * 1024)
+        self.assertEqual(obs['desktop_tree_peak_rss_bytes'], 220 * 1024 * 1024)
+        self.assertGreater(obs['elapsed_seconds'], 0)
+        self.assertIn('idle_cpu_percent', obs)
+        self.assertIn('app-hardware-gpu-usage-unverified', obs['remaining_requirements'])
+        self.assertEqual(obs['gpu_probe']['host_hardware_gpu_available'], 'observed')
+        self.assertEqual(obs['gpu_probe']['app_hardware_gpu_usage'], 'unverified')
+        self.assertEqual(performance._evaluate_status(obs), 'unverified')
+
+        # 3. Non-dumpable EACCES + software renderer -> STILL fails closed
+        with patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_sw), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked):
+            with self.assertRaisesRegex(CaseFailed, 'software-renderer-detected'):
+                performance.probe_gpu_and_session(100, require_hardware_gpu=True)
+
+        # 4. Non-dumpable EACCES + no hardware renderer -> STILL fails closed
+        with patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_none), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked):
+            with self.assertRaisesRegex(CaseFailed, 'hardware-renderer-not-detected'):
+                performance.probe_gpu_and_session(100, require_hardware_gpu=True)
+
+        # 5. Readable FDs (not blocked) + zero GPU FDs + hardware renderer -> STILL fails closed
+        with patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
+                patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_readable_empty):
+            with self.assertRaisesRegex(CaseFailed, 'desktop-process-tree-no-hardware-gpu-fd'):
+                performance.probe_gpu_and_session(100, require_hardware_gpu=True)

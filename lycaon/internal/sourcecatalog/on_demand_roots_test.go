@@ -79,4 +79,17 @@ func TestHiddenEntryIsNeitherListedNorOpened(t *testing.T) {
 	if rootKey("p", root) == rootKey("p", Root{ID: "scratch", Path: dir, OnDemand: true}) {
 		t.Fatal("a root hiding an entry shares its listing with the whole folder")
 	}
+	store, err := c.Trees.indexStore(t.Context(), "p", root)
+	testutil.FailErr(t, "open index store", err)
+	var scanned []string
+	err = scanStructure(t.Context(), openRootForScan(t, root), ".", structuralScanOptions{store: store}, func(d directoryDiscovery) error {
+		for _, node := range d.nodes {
+			scanned = append(scanned, node.path)
+		}
+		return nil
+	})
+	testutil.FailErr(t, "scan structure", err)
+	if len(scanned) != 1 || scanned[0] != "notes.md" {
+		t.Fatalf("structural scan emitted hidden entries: %+v", scanned)
+	}
 }

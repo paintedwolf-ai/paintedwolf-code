@@ -397,11 +397,57 @@ func TestStoppedRunEndsCancelled(t *testing.T) {
 }
 
 func TestJobProfileReadsOnlyEngineJobs(t *testing.T) {
-	if got := JobProfile(Job{Key: jobKey(request("t", false))}); got != "tool_activity" {
+	if got := JobProfile(Job{Key: jobKey(request("t", false), "attempt-1")}); got != "tool_activity" {
 		t.Fatalf("engine job profile %q", got)
 	}
 	if got := JobProfile(Job{Key: "file\x00p\x00tool_activity\x00x"}); got != "" {
 		t.Fatalf("another kind's job read as %q", got)
+	}
+}
+
+type callbackPublisher struct {
+	seen chan Snapshot
+	on   func(context.Context, Snapshot)
+}
+
+func (p *callbackPublisher) PublishSnapshot(ctx context.Context, _ string, snapshot Snapshot) {
+	p.seen <- snapshot
+	if p.on != nil {
+		p.on(ctx, snapshot)
+	}
+}
+
+// A follow-up request admitted immediately after PublishSnapshot — while the
+// finishing run is still unwinding before Scheduler.finish — must start its own
+// run rather than falsely joining the exiting run and hanging forever.
+func TestRetryDuringPreviousPublishIsNotDropped(t *testing.T) {
+	scheduler := NewScheduler(context.Background())
+	t.Cleanup(func() { scheduler.Stop(); scheduler.Wait(context.Background()) })
+	generator := &countingGenerator{text: "**  **"}
+	store := newMemStore()
+	section := purposeSection("change a binary", Generated)
+	section.Fallback = "Modified a binary asset."
+	var engine *Engine
+	retryErr := make(chan error, 1)
+	pub := &callbackPublisher{seen: make(chan Snapshot, 4)}
+	pub.on = func(ctx context.Context, snap Snapshot) {
+		if snap.Sections[0].Result != nil && snap.Sections[0].Result.Source == SourceFallback {
+			generator.text = "Replaced the app icon."
+			_, err := engine.Request(ctx, request("bin", true, section))
+			retryErr <- err
+		}
+	}
+	engine = NewEngine(scheduler, store, generator, pub, nil)
+	_, err := engine.Request(t.Context(), request("bin", false, section))
+	testutil.FailErr(t, "first request", err)
+	fallback := receive(t, pub.seen)
+	if fallback.Sections[0].Result == nil || fallback.Sections[0].Result.Source != SourceFallback {
+		t.Fatalf("unusable output did not fall back: %+v", fallback.Sections[0].Result)
+	}
+	testutil.FailErr(t, "retry during publish", receive(t, retryErr))
+	upgraded := receive(t, pub.seen)
+	if upgraded.Sections[0].Result == nil || upgraded.Sections[0].Result.Source != SourceSummarizer {
+		t.Fatalf("fallback not upgraded during publish race: %+v", upgraded.Sections[0])
 	}
 }
 

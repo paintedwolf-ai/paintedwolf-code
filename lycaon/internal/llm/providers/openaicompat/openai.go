@@ -159,6 +159,17 @@ func (p *Provider) completeWithGuards(ctx context.Context, req modelcall.Complet
 		return nil, err
 	}
 	model := p.ResolveModel(req)
+	if envErr, finishReason := resp.envelopeError(); envErr != nil {
+		var out *modelcall.Completion
+		usage := NormalizeUsage(resp.Usage)
+		if usage.Reported() || finishReason != "" {
+			out = &modelcall.Completion{
+				Usage:        usage,
+				FinishReason: finishReason,
+			}
+		}
+		return out, failure.InterruptedResponse(ctx, p.id, model, envErr)
+	}
 	out := mapChatCompletionWire(resp)
 	if out == nil {
 		return nil, &failure.ProviderEmptyCompletionError{
@@ -224,18 +235,34 @@ func (p *Provider) streamFromJSONResponse(ctx context.Context, req modelcall.Com
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("openai-compatible: decode non-SSE stream response: %w", err), Done: true})
 			return
 		}
+		routeProvider := boundedRouteField(wire.Provider)
+		generationID := boundedRouteField(wire.ID)
+		if envErr, finishReason := wire.envelopeError(); envErr != nil {
+			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
+				Err:           failure.InterruptedResponse(ctx, p.id, p.ResolveModel(req), envErr),
+				Usage:         NormalizeUsage(wire.Usage),
+				FinishReason:  finishReason,
+				RouteProvider: routeProvider,
+				GenerationID:  generationID,
+				Done:          true,
+			})
+			return
+		}
 		completion := mapChatCompletionWire(&wire)
 		if completion == nil {
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: &failure.ProviderEmptyCompletionError{
-				ProviderID: p.id,
-				Model:      p.ResolveModel(req),
-				Retryable:  true,
-				Reason:     "empty choices",
-			}, Usage: NormalizeUsage(wire.Usage), Done: true})
+			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
+				RouteProvider: routeProvider,
+				GenerationID:  generationID,
+				Err: &failure.ProviderEmptyCompletionError{
+					ProviderID: p.id,
+					Model:      p.ResolveModel(req),
+					Retryable:  true,
+					Reason:     "empty choices",
+				}, Usage: NormalizeUsage(wire.Usage), Done: true})
 			return
 		}
 		if completion.Reasoning != "" {
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Reasoning: completion.Reasoning})
+			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Reasoning: completion.Reasoning, RouteProvider: routeProvider, GenerationID: generationID})
 		}
 		model := p.ResolveModel(req)
 		entry, _ := p.ModelEntry(model)
@@ -243,26 +270,39 @@ func (p *Provider) streamFromJSONResponse(ctx context.Context, req modelcall.Com
 		reason := string(wire.Choices[0].FinishReason)
 		if !modelcall.CompletionHasPayload(completion) {
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-				Err:          modelcall.EmptyOrTruncatedOutputError(p.id, model, reason, EmptyCompletionRetryable(reason), reason != "", completion.Usage, maxTokens, entry, completion.ToolCalls),
-				Usage:        completion.Usage,
-				FinishReason: reason,
-				Done:         true,
+				Err:           modelcall.EmptyOrTruncatedOutputError(p.id, model, reason, EmptyCompletionRetryable(reason), reason != "", completion.Usage, maxTokens, entry, completion.ToolCalls),
+				Usage:         completion.Usage,
+				FinishReason:  reason,
+				RouteProvider: routeProvider,
+				GenerationID:  generationID,
+				Done:          true,
 			})
 			return
+		}
+		terminal := modelcall.StreamChunk{
+			ComposingTokens:     completion.ComposingTokens,
+			Scripted:            completion.Scripted,
+			Content:             completion.Content,
+			ProviderID:          completion.ProviderID,
+			Model:               completion.Model,
+			RouteProvider:       routeProvider,
+			GenerationID:        generationID,
+			Fallback:            completion.Fallback,
+			Reasoning:           "", // Sent before the terminal chunk.
+			ReasoningDetails:    completion.ReasoningDetails,
+			ToolCalls:           completion.ToolCalls,
+			ToolArgsDiagnostics: completion.ToolArgsDiagnostics,
+			Usage:               completion.Usage,
+			AttemptUsage:        completion.AttemptUsage,
+			FinishReason:        reason,
+			Done:                true,
 		}
 		if failure.IsOutputLimitFinishReason(reason) && modelcall.HasTruncatedToolCall(completion.ToolCalls) {
-			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-				Content: completion.Content, ReasoningDetails: completion.ReasoningDetails,
-				ToolCalls: completion.ToolCalls, Usage: completion.Usage, FinishReason: reason, Done: true,
-				Err: modelcall.NewOutputTruncatedError(p.id, model, reason, completion.Usage, maxTokens, entry, completion.ToolCalls),
-			})
-			return
+			terminal.Err = modelcall.NewOutputTruncatedError(p.id, model, reason, completion.Usage, maxTokens, entry, completion.ToolCalls)
+		} else {
+			terminal.Err = modelcall.OutputTruncation(req, p.id, model, reason, completion.Usage, len(completion.ToolCalls) > 0)
 		}
-		modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
-			Content: completion.Content, ReasoningDetails: completion.ReasoningDetails,
-			ToolCalls: completion.ToolCalls, Usage: completion.Usage, FinishReason: reason, Done: true,
-			Err: modelcall.OutputTruncation(req, p.id, model, reason, completion.Usage, len(completion.ToolCalls) > 0),
-		})
+		modelcall.SendChunk(ctx, ch, terminal)
 	}()
 	return ch, nil
 }

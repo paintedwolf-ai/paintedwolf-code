@@ -32,13 +32,15 @@ type Retired struct {
 	Generation int
 }
 
-// RootRename is one kept root whose model-visible label changed. A rename
-// that arrived together with a host path move is still a rename: the model
-// addresses folders by label, never by host path.
+// RootRename is one kept root whose model-visible label or variable changed. A
+// rename that arrived together with a host path move is still a rename: the
+// model addresses folders by variable and label, never by host path.
 type RootRename struct {
-	ID       string
-	OldLabel string
-	NewLabel string
+	ID          string
+	OldLabel    string
+	NewLabel    string
+	OldVariable string
+	NewVariable string
 }
 
 // RootChange is one advance of a project's attachment generation, as the
@@ -159,6 +161,72 @@ func (v HistoryView) retired(since int) []Retired {
 	return out
 }
 
+// RetiredVariables returns the set of folder variable names retired in
+// projectID during this engine run. A path-only move keeps its variable name
+// and is not included. Returns nil when history is nil or no names are retired.
+func (h *History) RetiredVariables(projectID string) map[string]struct{} {
+	if h == nil || strings.TrimSpace(projectID) == "" {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	project := h.projects[projectID]
+	if project == nil || len(project.retired) == 0 {
+		return nil
+	}
+	var out map[string]struct{}
+	for _, r := range project.retired {
+		if !variableRetired(r) {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]struct{})
+		}
+		out[r.Root.Variable] = struct{}{}
+	}
+	return out
+}
+
+// RetiredVariables returns the set of folder variable names retired in this
+// view's project during this engine run.
+func (v HistoryView) RetiredVariables() map[string]struct{} {
+	return v.history.RetiredVariables(v.projectID)
+}
+
+// StaleVariable reports the latest retirement of a folder variable name that no
+// current attached root carries. Variable names compare case-sensitively, as
+// shell variables do. Virtual session areas (scratch, output) are never stale.
+func (v HistoryView) StaleVariable(current []RootRef, name string) (Retired, bool) {
+	if name == "" || name == VirtualScratchLabel || name == VirtualOutputLabel {
+		return Retired{}, false
+	}
+	for _, r := range current {
+		if !r.Outside && r.Variable == name {
+			return Retired{}, false
+		}
+	}
+	retired := v.retired(0)
+	for i := len(retired) - 1; i >= 0; i-- {
+		if !variableRetired(retired[i]) {
+			continue
+		}
+		if retired[i].Root.Variable == name {
+			return retired[i], true
+		}
+	}
+	return Retired{}, false
+}
+
+func variableRetired(r Retired) bool {
+	if r.Root.Variable == "" {
+		return false
+	}
+	if r.Reason == RootMoved && r.Root.Variable == r.Successor.Variable {
+		return false
+	}
+	return true
+}
+
 // StaleLabel reports the latest retirement of a label no current root
 // carries. Labels compare case-insensitively, as attached labels do.
 func (v HistoryView) StaleLabel(current []RootRef, label string) (Retired, bool) {
@@ -236,12 +304,24 @@ func DiffRoots(before, after []RootRef) RootChange {
 			change.Added = append(change.Added, r)
 		case filepath.Clean(old.Path) != filepath.Clean(r.Path):
 			change.Retired = append(change.Retired, Retired{Root: old, Reason: RootMoved, Successor: r})
-			if old.Label != r.Label {
-				change.Renamed = append(change.Renamed, RootRename{ID: r.ID, OldLabel: old.Label, NewLabel: r.Label})
+			if old.Label != r.Label || old.Variable != r.Variable {
+				change.Renamed = append(change.Renamed, RootRename{
+					ID:          r.ID,
+					OldLabel:    old.Label,
+					NewLabel:    r.Label,
+					OldVariable: old.Variable,
+					NewVariable: r.Variable,
+				})
 			}
-		case old.Label != r.Label:
+		case old.Label != r.Label || old.Variable != r.Variable:
 			change.Retired = append(change.Retired, Retired{Root: old, Reason: RootRenamed, Successor: r})
-			change.Renamed = append(change.Renamed, RootRename{ID: r.ID, OldLabel: old.Label, NewLabel: r.Label})
+			change.Renamed = append(change.Renamed, RootRename{
+				ID:          r.ID,
+				OldLabel:    old.Label,
+				NewLabel:    r.Label,
+				OldVariable: old.Variable,
+				NewVariable: r.Variable,
+			})
 		}
 	}
 	for _, r := range before {

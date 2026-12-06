@@ -24,12 +24,38 @@ const ENVIRONMENT: [&str; 6] = [
     "LC_CTYPE",
     "TZ",
 ];
+const CHOOSER_ENVIRONMENT: [&str; 10] = [
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SESSION_TYPE",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+];
 /// The only variables the observer receives, taken from the shell's own.
 pub fn environment() -> Vec<(&'static str, OsString)> {
     ENVIRONMENT
         .iter()
         .filter_map(|key| std::env::var_os(key).map(|value| (*key, value)))
         .collect()
+}
+
+/// Session variables needed by the desktop-owned file chooser portal helper.
+pub fn chooser_environment() -> Vec<(&'static str, OsString)> {
+    CHOOSER_ENVIRONMENT
+        .iter()
+        .filter_map(|key| std::env::var_os(key).map(|value| (*key, value)))
+        .collect()
+}
+
+/// Open and manifest-verify the installed `pw-desktop-settings` executable.
+pub fn open_verified_image(shell: &Path) -> io::Result<File> {
+    let image = image::Image::open(shell)?;
+    image.file().try_clone()
 }
 
 /// A started observer: the pipe ends the shell keeps, and the process lifetime.

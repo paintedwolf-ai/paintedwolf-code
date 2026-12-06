@@ -1,16 +1,16 @@
 package browserengine
 
 // PinnedChromeHeadlessShell selects the managed browser version on every platform.
-const PinnedChromeHeadlessShell = "154.0.8037.92"
+const PinnedChromeHeadlessShell = "158.0.8127.107"
 
 // pinnedChromeHeadlessShellSHA256 maps artifact IDs to reviewed archive hashes.
 var pinnedChromeHeadlessShellSHA256 = map[string]string{
-	"mac-arm64":   "77da14e75d7f2568e6f7898d3df7cdc6faac74b15e903b2c9d486ebb6ca9b929",
-	"mac-x64":     "a54292aaacbb77f76f6ef47558e7c51ab884044e0adacca315567f83c060bcc4",
-	"linux64":     "636aa5c79f2693632e9921b8bbb050038ba11672e02346c06c20f991aed096f9",
-	"linux-arm64": "0ed0e47d9e9f639197f508d62ada09e5c6b4c4c60edab3160a9312a733091df6",
-	"win64":       "3ac2561f02d9d87aadc0399d00b9002d718a4c365624fa67db9e7bfaf6b1a568",
-	"win32":       "56b30d2d6c35775ebf8dc3618680f6529e1c38c87f7feb28a16e9904273d51f7",
+	"mac-arm64":   "9ab7c86e4bee7ad5d0d6ae4eb7f23ebf82392cb404ed1e92664095bd152265e7",
+	"mac-x64":     "342b6f94805bc36cfd19118e34991d8416956d79189cf027c6c1fd74d75b91b7",
+	"linux64":     "a471489f6d63a8bf235009d2a74f4465e9adff3c79eb8620602775a284b999af",
+	"linux-arm64": "efa5fb5763113b9ef27ca815ec53550e20626c033681a59a7f00bbbde7a59bcd",
+	"win64":       "8d16d67cab7cd6a45a90af8cb56446c02afad7e5d6f2e3741f026054607b7de8",
+	"win32":       "ecca3c8c728ca1f3c46527f4e9f1663207d239fcf64117e4a3b0b70044742411",
 }
 
 // chromeForTestingBase is the CfT storage origin (overridable in tests).

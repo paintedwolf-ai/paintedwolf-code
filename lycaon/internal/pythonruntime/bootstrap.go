@@ -3,9 +3,10 @@ package pythonruntime
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/limits"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
@@ -18,6 +19,16 @@ const (
 	// DefaultGuestScratchMount is the program-private writable temporary mount.
 	DefaultGuestScratchMount = "/tmp"
 )
+
+var scratchNames = [...]string{"TMPDIR", "TEMP", "TMP"}
+var removedNames = [...]string{"PYTHONPATH", "PYTHONUSERBASE", "PYTHONSTARTUP"}
+
+const bytecodeName = "PYTHONDONTWRITEBYTECODE"
+
+// OwnsEnvironmentName reports names the isolated bootstrap clears or sets.
+func OwnsEnvironmentName(name string) bool {
+	return name == bytecodeName || slices.Contains(scratchNames[:], name) || slices.Contains(removedNames[:], name)
+}
 
 // BootstrapConfig configures the isolated CPython bootstrap preamble.
 // Clean completion is established strictly by host/embedding lifecycle
@@ -115,7 +126,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		return "", fmt.Errorf("encode bootstrap config: %w", err)
 	}
 
-	return fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern), nil
+	return fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern, strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName), nil
 }
 
 const trustedBootstrapTemplate = `import atexit, base64, builtins, io, json, os, runpy, sys
@@ -376,13 +387,12 @@ def _pw_install_interruptible_sleep():
 
 def _pw_bootstrap():
     cfg = json.loads(%[1]q)
-    for _k in ("PYTHONPATH", "PYTHONUSERBASE", "PYTHONSTARTUP"):
+    for _k in ("%[3]s",):
         os.environ.pop(_k, None)
     scratch = cfg["scratch_mount"]
-    os.environ["TMPDIR"] = scratch
-    os.environ["TEMP"] = scratch
-    os.environ["TMP"] = scratch
-    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    for _k in ("%[4]s",):
+        os.environ[_k] = scratch
+    os.environ["%[5]s"] = "1"
     sys.dont_write_bytecode = True
 
     cwd = cfg["cwd"]

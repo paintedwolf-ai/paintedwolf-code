@@ -53,6 +53,8 @@ modelIndependentWebE2e("chat links open known deletions and follow recreated pat
     return ((await read.json()) as ProjectSourceReadResponse).deleted?.previous?.availability;
   }).toBe("available");
   await link.click();
+  // Cold Files navigation loads the lazy editor bundle and initial source walk before publishing ResidentSurface.
+  await expect(page.getByTestId("project-files-view").filter({ visible: true })).toBeVisible({ timeout: 15_000 });
   const document = page.getByTestId("file-deletion-document").filter({ visible: true });
   await expect(document).toContainText("Retained before deletion");
   await expect(page.getByTestId("files-editor-restore-deleted").filter({ visible: true })).toBeVisible();

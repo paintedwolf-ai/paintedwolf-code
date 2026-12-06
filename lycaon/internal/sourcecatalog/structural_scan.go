@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -218,8 +219,14 @@ func scanStructureDirectory(ctx context.Context, root *os.Root, dir string, opti
 			return observation, readErr
 		}
 		nodes := readObservationNodes(root, directory, dir, batch)
+		hidden := 0
+		if options.store != nil {
+			read := len(nodes)
+			nodes = slices.DeleteFunc(nodes, func(node indexNode) bool { return options.store.root.hidden(node.path) })
+			hidden = read - len(nodes)
+		}
 		releaseQuantum()
-		observation.Entries += len(batch)
+		observation.Entries += len(batch) - hidden
 		observation.Complete = complete
 		children := make([]string, 0, len(nodes))
 		for _, node := range nodes {

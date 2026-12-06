@@ -98,7 +98,7 @@ var portableKeccakOutOfScope = map[string]bool{
 
 // DiagnoseImport distinguishes wrong import names (when the distribution is installed under
 // a different import spelling) from genuinely missing distributions.
-func DiagnoseImport(manifest ImageManifest, requested string) Diagnostic {
+func DiagnoseImport(manifest ImageManifest, requested string, managedRequestHelp bool) Diagnostic {
 	trimmed := strings.TrimSpace(requested)
 	if trimmed == "" {
 		return Diagnostic{
@@ -156,12 +156,16 @@ func DiagnoseImport(manifest ImageManifest, requested string) Diagnostic {
 		}
 	}
 	if portableHTTPOutOfScope[lower] {
+		suggestion := "Use the host-mediated requests client for authorized synchronous HTTP requests."
+		if managedRequestHelp {
+			suggestion += " This client resolves managed secret references for approved recipients."
+		}
 		return Diagnostic{
 			Kind:          DiagnosticMissingDistribution,
 			Requested:     trimmed,
 			Message:       fmt.Sprintf("Package or module %q is not installed in the fixed Portable Python image.", trimmed),
 			Available:     []string{"requests"},
-			Suggestion:    "Use the host-mediated `requests` client for authorized synchronous HTTPS requests.",
+			Suggestion:    suggestion,
 			ExternalRoute: ExternalPythonRoute,
 		}
 	}

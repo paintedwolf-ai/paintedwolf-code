@@ -98,8 +98,8 @@ func newMultiRootFixture(t *testing.T) multiRootFixture {
 		contractcheck.FailErr(t, "write secondary sentinel", err)
 	}
 	roots := []projectroot.RootRef{
-		{ID: "p", Label: "lycaon", Path: primary, IsPrimary: true},
-		{ID: "d", Label: "lycaon-den", Path: secondary, IsPrimary: false},
+		{ID: "p", Label: "lycaon", Variable: "lycaon", Path: primary, IsPrimary: true},
+		{ID: "d", Label: "lycaon-den", Variable: "lycaon_den", Path: secondary, IsPrimary: false},
 	}
 	return multiRootFixture{primaryDir: primary, secondaryDir: secondary, roots: roots, activeID: "p"}
 }

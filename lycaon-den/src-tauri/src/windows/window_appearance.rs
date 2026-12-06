@@ -26,6 +26,7 @@ pub fn setup(app: &AppHandle) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
         return;
     };
+    crate::windows::window_geometry::install(&window);
     prepare(&window);
 }
 

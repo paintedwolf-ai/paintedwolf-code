@@ -136,9 +136,12 @@ func CaptureGeneration() (*Generation, error) {
 	if err := rootRegular(manifest); err != nil {
 		return nil, err
 	}
-	content, err := io.ReadAll(io.LimitReader(manifest, (4<<20)+1))
+	content, err := io.ReadAll(io.LimitReader(manifest, pkgmanifest.MaxManifestBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(content) > pkgmanifest.MaxManifestBytes {
+		return nil, errors.New("generation manifest exceeds its bound")
 	}
 	digest := sha256.Sum256(content)
 	if hex.EncodeToString(digest[:]) != policy.ManifestSHA256 {
