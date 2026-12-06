@@ -314,7 +314,7 @@ _HANDLERS = {
     ("windowing", "tiling-and-multi-window"): (_run_tiling_and_multi_window, False),
     ("windowing", "mixed-scale-monitors"): (_run_mixed_scale_monitors, False),
     ("windowing", "client-and-server-decorations"): (_run_client_and_server_decorations, False),
-    ("input", "non-us-layout"): (_run_non_us_layout, False),
+    ("input", "non-us-layout"): (_run_non_us_layout, True),
 }
 
 
