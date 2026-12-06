@@ -4,6 +4,7 @@ import type { Message, Session } from "../../api/types.ts";
 import {
   UNREAD_ABSENCE_MS,
   notePresentedRowInstant,
+  presentedRowInstant,
   resetUnreadBoundariesForTests,
   unreadSince,
 } from "../../attention/unread-boundary.ts";
@@ -347,6 +348,130 @@ describe("createShellAttention", () => {
     notePresentedRowInstant("session-3", tAfterReturn);
     flush();
     expect(unreadSince("session-3")).toBe(tAnchor);
+
+    dispose();
+  });
+
+  it("clears presented row anchors on unmount or session switch and ignores non-chat layouts", () => {
+    const t1 = Date.parse("2026-10-11T10:00:00Z");
+    const t2 = Date.parse("2026-10-11T10:05:00Z");
+    const [sessionId, setSessionId] = createSignal<string | null>("session-a");
+    const [messages, setMessages] = createSignal<Message[]>([
+      makeMessage("m1", 1, new Date(t1).toISOString()),
+    ]);
+
+    const disposeChat = createRoot((d) => {
+      useTranscriptProjectionModel({
+        layout: () => "chat",
+        messages,
+        pendingSends: () => undefined,
+        sessionId,
+        projectId: () => "project",
+        workers: () => [],
+        workerTranscripts: () => undefined,
+        transcriptItems: () => undefined,
+        transcriptSpans: () => undefined,
+        visibleTurnActive: () => false,
+        turnClocks: () => ({}),
+        turnLoads: () => ({}),
+        hasMoreBefore: () => false,
+        checkpointAppStore: () => undefined,
+        exploreContext: () => undefined,
+        hasMessageActions: () => false,
+        hasWalkClient: () => false,
+        disclosureOpen: () => false,
+        rowMetrics: () => null,
+        rowGeometry: () => undefined,
+      });
+      return d;
+    });
+    flush();
+    expect(presentedRowInstant("session-a")).toBe(t1);
+
+    // A worker layout for the same session ID must not clobber the chat's presented row anchor.
+    const disposeWorker = createRoot((d) => {
+      useTranscriptProjectionModel({
+        layout: () => "worker",
+        messages: () => [],
+        pendingSends: () => undefined,
+        sessionId: () => "session-a",
+        projectId: () => "project",
+        workers: () => [],
+        workerTranscripts: () => undefined,
+        transcriptItems: () => undefined,
+        transcriptSpans: () => undefined,
+        visibleTurnActive: () => false,
+        turnClocks: () => ({}),
+        turnLoads: () => ({}),
+        hasMoreBefore: () => false,
+        checkpointAppStore: () => undefined,
+        exploreContext: () => undefined,
+        hasMessageActions: () => false,
+        hasWalkClient: () => false,
+        disclosureOpen: () => false,
+        rowMetrics: () => null,
+        rowGeometry: () => undefined,
+      });
+      return d;
+    });
+    flush();
+    expect(presentedRowInstant("session-a")).toBe(t1);
+    disposeWorker();
+    expect(presentedRowInstant("session-a")).toBe(t1);
+
+    // Switching sessions clears the previous session's presented anchor.
+    setSessionId("session-b");
+    setMessages([makeMessage("m2", 1, new Date(t2).toISOString())]);
+    flush();
+    expect(presentedRowInstant("session-a")).toBeNull();
+    expect(presentedRowInstant("session-b")).toBe(t2);
+
+    // Unmounting clears the active session's presented anchor so stale rows cannot leak.
+    disposeChat();
+    expect(presentedRowInstant("session-b")).toBeNull();
+  });
+
+  it("ignores previous-session status changes while a newly active session is readable", async () => {
+    const [presented, setPresented] = createSignal({ projectId: "project", sessionId: "session-a" });
+    const shell = createShellStore("connected");
+    const appStore = createAppStore();
+    const sessionA = makeSession("session-a", "busy", "2026-10-11T10:00:00Z");
+    appStore.actions.setCurrentSession(sessionA);
+    shell.commitStageScope({ projectId: "project", sessionId: "session-a" });
+    seams.seen.mockResolvedValue(sessionA);
+
+    const dispose = createRoot((d) => {
+      createShellAttention({
+        shell,
+        appStore,
+        projects: { state: { projects: [] } } as never,
+        recents: { state: { recents: [] } } as never,
+        attention: { index: () => new Map() } as never,
+        presentedChat: presented,
+        workspaceMounted: () => true,
+        conversationShown: () => true,
+      });
+      return d;
+    });
+    flush();
+    await settle();
+    expect(seams.seen).toHaveBeenCalledExactlyOnceWith("session-a");
+    seams.seen.mockClear();
+
+    // Switch presentedChat to session-b before appStore.currentSession catches up.
+    const sessionB = makeSession("session-b", "idle", "2026-10-11T10:00:00Z");
+    seams.seen.mockResolvedValue(sessionB);
+    setPresented({ projectId: "project", sessionId: "session-b" });
+    flush();
+    await settle();
+    expect(seams.seen).toHaveBeenCalledExactlyOnceWith("session-b");
+    seams.seen.mockClear();
+
+    // A status change on the previous session (session-a) must not re-stamp session-b.
+    appStore.actions.setCurrentSession(makeSession("session-a", "idle", "2026-10-11T10:00:00Z"));
+    flush();
+    await settle();
+    expect(seams.seen).not.toHaveBeenCalled();
 
     dispose();
   });
