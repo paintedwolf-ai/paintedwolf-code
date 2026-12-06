@@ -31,6 +31,7 @@ type ExtentPorts = {
   lastObservedOffset(): number;
   resolveTail(natural: number): number | null | undefined;
   scheduleTailBoundReconcile(attempts: number): void;
+  reconcilePendingCorrection?(): void;
   claimsInput(event: Event): boolean;
   observeNaturalHeight?(natural: number): void;
 };
@@ -379,6 +380,7 @@ export class ScrollportExtent {
   private reclaimExtent = (): void => {
     this.extentReclaimRequest = undefined;
     if (this.disposed || this.ports.isThumbGestureActive()) return;
+    this.ports.reconcilePendingCorrection?.();
     this.resizeRetainedExtent("reclaimExtent");
     this.ports.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
   };

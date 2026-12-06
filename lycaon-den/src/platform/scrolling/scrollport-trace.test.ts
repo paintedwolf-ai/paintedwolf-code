@@ -324,14 +324,14 @@ describe("ScrollportTrace records", () => {
     expect(trace.ofEvent("offset-reversal")).toHaveLength(0);
 
     // Monotonic moves inside a disclosure motion do not record offset-reversal.
-    const monotonic = fixture.motion.declareHeightChange(shell);
+    const monotonic = fixture.motion.declareHeightChange(shell, "close");
     fixture.motion.commit(900, "content_shift");
     fixture.motion.commit(860, "tail_bound");
     monotonic.end();
     expect(trace.ofEvent("offset-reversal")).toHaveLength(0);
 
     // Reversing direction inside one disclosure motion records both sources.
-    const reversing = fixture.motion.declareHeightChange(shell);
+    const reversing = fixture.motion.declareHeightChange(shell, "close");
     fixture.motion.commit(800, "content_shift");
     fixture.motion.commit(869, "layout_compensation");
     reversing.end();

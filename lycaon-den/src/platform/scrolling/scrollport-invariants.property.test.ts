@@ -7,38 +7,40 @@ import {
   findI2ViolationsForDisclosures,
   findI4ViolationsForCloses,
   runScrollportSequence,
+  summarizeCloseCoverage,
+  type InvariantRunResult,
   type StartPosition,
-} from "./scrollport-invariants-harness.ts";
+} from "./scrollport-invariants-test-harness.ts";
 
 const START_POSITIONS: readonly StartPosition[] = ["tail", "near-tail", "mid-history"];
 const REDUCED_MOTION_MODES: readonly boolean[] = [false, true];
 const SEEDS_PER_CONFIGURATION = 15;
 
-describe("ScrollportMotion systemic invariants (CB02: I2 and I4 for closes)", () => {
+describe("ScrollportMotion invariants for disclosure closes", () => {
   for (const start of START_POSITIONS) {
     for (const reducedMotion of REDUCED_MOTION_MODES) {
-      it(`holds I2 and I4 across generated sequences (start=${start}, reducedMotion=${reducedMotion})`, () => {
+      it(`holds monotonic offset (I2) and tail settle (I4) across mixed sequences (start=${start}, reducedMotion=${reducedMotion})`, async () => {
+        const results: InvariantRunResult[] = [];
         const i2Violations: string[] = [];
         const i4Violations: string[] = [];
-        let observedCloses = 0;
-        let checkedCloses = 0;
 
         for (let i = 0; i < SEEDS_PER_CONFIGURATION; i += 1) {
           const seed = 0xc0b2 + START_POSITIONS.indexOf(start) * 1000 + (reducedMotion ? 500 : 0) + i;
-          const result = runScrollportSequence({
+          const result = await runScrollportSequence({
             seed,
             start,
             reducedMotion,
             steps: 28,
           });
-          observedCloses += result.closes.length;
-          checkedCloses += result.closes.filter((c) => !c.disruptedByExternalChange).length;
+          results.push(result);
           i2Violations.push(...findI2ViolationsForCloses(result));
           i4Violations.push(...findI4ViolationsForCloses(result));
         }
 
-        expect(observedCloses).toBeGreaterThan(0);
-        expect(checkedCloses).toBeGreaterThan(0);
+        const coverage = summarizeCloseCoverage(results);
+        expect(coverage.generated).toBeGreaterThan(0);
+        expect(coverage.i2Checked).toBeGreaterThan(0);
+        expect(coverage.i4Checked).toBeGreaterThan(0);
         expect(i2Violations).toEqual([]);
         expect(i4Violations).toEqual([]);
       });
@@ -47,26 +49,29 @@ describe("ScrollportMotion systemic invariants (CB02: I2 and I4 for closes)", ()
 
   for (const start of START_POSITIONS) {
     for (const reducedMotion of REDUCED_MOTION_MODES) {
-      it(`holds I2 and I4 for every close in disclosure-only sequences (start=${start}, reducedMotion=${reducedMotion})`, () => {
+      it(`holds monotonic offset (I2) and tail settle (I4) in disclosure-only sequences (start=${start}, reducedMotion=${reducedMotion})`, async () => {
+        const results: InvariantRunResult[] = [];
         const i2Violations: string[] = [];
         const i4Violations: string[] = [];
-        let checkedCloses = 0;
 
         for (let i = 0; i < SEEDS_PER_CONFIGURATION; i += 1) {
           const seed = 0xd0b2 + START_POSITIONS.indexOf(start) * 1000 + (reducedMotion ? 500 : 0) + i;
-          const result = runScrollportSequence({
+          const result = await runScrollportSequence({
             seed,
             start,
             reducedMotion,
             steps: 24,
             allowedActions: ["open", "close", "reverse", "second-click"],
           });
-          checkedCloses += result.closes.filter((c) => !c.disruptedByExternalChange).length;
+          results.push(result);
           i2Violations.push(...findI2ViolationsForCloses(result));
           i4Violations.push(...findI4ViolationsForCloses(result));
         }
 
-        expect(checkedCloses).toBeGreaterThan(0);
+        const coverage = summarizeCloseCoverage(results);
+        expect(coverage.generated).toBeGreaterThan(0);
+        expect(coverage.i2Checked).toBeGreaterThan(0);
+        expect(coverage.i4Checked).toBeGreaterThan(0);
         expect(i2Violations).toEqual([]);
         expect(i4Violations).toEqual([]);
       });
@@ -74,16 +79,16 @@ describe("ScrollportMotion systemic invariants (CB02: I2 and I4 for closes)", ()
   }
 });
 
-describe("ScrollportMotion systemic invariants (CB03: I3 held range lease and I7 transient invariance)", () => {
+describe("ScrollportMotion invariants for range leases and height transients", () => {
   for (const start of START_POSITIONS) {
     for (const reducedMotion of REDUCED_MOTION_MODES) {
-      it(`holds I3 across generated sequences (start=${start}, reducedMotion=${reducedMotion})`, () => {
+      it(`holds range lease floors (I3) across generated sequences (start=${start}, reducedMotion=${reducedMotion})`, async () => {
         const i3Violations: string[] = [];
         let leaseObservations = 0;
 
         for (let i = 0; i < SEEDS_PER_CONFIGURATION; i += 1) {
           const seed = 0xc0b3 + START_POSITIONS.indexOf(start) * 1000 + (reducedMotion ? 500 : 0) + i;
-          const result = runScrollportSequence({
+          const result = await runScrollportSequence({
             seed,
             start,
             reducedMotion,
@@ -103,44 +108,41 @@ describe("ScrollportMotion systemic invariants (CB03: I3 held range lease and I7
 
   for (const start of START_POSITIONS) {
     for (const reducedMotion of REDUCED_MOTION_MODES) {
-      it(`holds I7 for random 1-3 frame transients injected during motions (start=${start}, reducedMotion=${reducedMotion})`, () => {
+      it(`holds final-offset invariance across 1-3 frame height transients (I7) (start=${start}, reducedMotion=${reducedMotion})`, async () => {
         const i7Violations: string[] = [];
+        let checkedPairs = 0;
+        let checkedPositive = 0;
+        let checkedNegative = 0;
 
-        for (let i = 0; i < SEEDS_PER_CONFIGURATION; i += 1) {
+        // Remaining exclusions (recorded by the harness from real run state, never by row/sign bans):
+        // - press_during_transient_above: a click landed while a transient was live above the pressed
+        //   header, shifting the press anchor's reference top relative to the baseline click.
+        // - press_ended_before_transient: a press anchor carried the transient's onset on a row above
+        //   it and ended before the transient recovered.
+        // - unpinned_negative_clamp: an unpinned viewport with no lease was natively clamped by a
+        //   negative transient; an unpinned viewport does not scroll down when content grows back.
+        // - wheel_clamped_during_transient: a wheel event hit the transient-perturbed scroll max.
+        for (let i = 0; i < 30; i += 1) {
           const seed = 0xd0b3 + START_POSITIONS.indexOf(start) * 1000 + (reducedMotion ? 500 : 0) + i;
           const rng = createRng(seed ^ 0x71a5);
           const steps = 18;
-          // Inject a random-size (25..140 px), 1..3 frame transient on a random row at a random frame.
-          // For tail-pinned closes, both positive and negative transients on any row leave the final offset
-          // identical; for unpinned mid-history/near-tail motions, perturb rows below the pressed header
-          // with positive transients (matching the real +69 px transient class without shifting the press anchor
-          // before a click).
           const injectFrame = 2 + Math.floor(rng() * (steps - 5));
-          const rowIndex = start === "tail" ? Math.floor(rng() * 12) : 11;
-          const sign = start === "tail" ? (rng() < 0.5 ? -1 : 1) : 1;
+          const rowIndex = Math.floor(rng() * 12);
+          const sign = rng() < 0.5 ? -1 : 1;
           const delta = sign * (25 + Math.floor(rng() * 115));
           const durationFrames = 1 + Math.floor(rng() * 3);
 
           const allowedActions = start === "tail"
-            ? (["close", "second-click"] as const)
+            ? (["open", "close", "second-click", "wheel"] as const)
             : (["open", "close", "reverse", "second-click"] as const);
-          const baseline = runScrollportSequence({
+          const baseline = await runScrollportSequence({
             seed,
             start,
             reducedMotion,
             steps,
             allowedActions,
-            injectedTransient: start === "tail"
-              ? undefined
-              : {
-                  frame: injectFrame,
-                  rowIndex,
-                  delta: 0,
-                  durationFrames,
-                },
-            settleAtEnd: true,
           });
-          const withTransient = runScrollportSequence({
+          const withTransient = await runScrollportSequence({
             seed,
             start,
             reducedMotion,
@@ -152,8 +154,12 @@ describe("ScrollportMotion systemic invariants (CB03: I3 held range lease and I7
               delta,
               durationFrames,
             },
-            settleAtEnd: true,
           });
+
+          if (withTransient.i7Exclusions.size > 0) continue;
+          checkedPairs += 1;
+          if (delta > 0) checkedPositive += 1;
+          else checkedNegative += 1;
 
           if (Math.abs(withTransient.finalOffset - baseline.finalOffset) > 1) {
             i7Violations.push(
@@ -164,6 +170,9 @@ describe("ScrollportMotion systemic invariants (CB03: I3 held range lease and I7
           }
         }
 
+        expect(checkedPairs).toBeGreaterThan(0);
+        expect(checkedPositive).toBeGreaterThan(0);
+        expect(checkedNegative).toBeGreaterThan(0);
         expect(i7Violations).toEqual([]);
       });
     }
@@ -173,7 +182,7 @@ describe("ScrollportMotion systemic invariants (CB03: I3 held range lease and I7
 describe("ScrollportMotion single layout correction per frame (I1 single write, I2 no disclosure reversal, I6 clamp-independent correction)", () => {
   for (const start of START_POSITIONS) {
     for (const reducedMotion of REDUCED_MOTION_MODES) {
-      it(`holds I1 (at most one application write per frame), I2 (no reversal during one disclosure motion), and I6 (no layout correction from a same-frame clamp) (start=${start}, reducedMotion=${reducedMotion})`, () => {
+      it(`holds I1 (at most one application write per frame), I2 (no reversal during one disclosure motion), and I6 (no layout correction from a same-frame clamp) (start=${start}, reducedMotion=${reducedMotion})`, async () => {
         const i1Violations: string[] = [];
         const i2Violations: string[] = [];
         const i6Violations: string[] = [];
@@ -182,7 +191,7 @@ describe("ScrollportMotion single layout correction per frame (I1 single write, 
 
         for (let i = 0; i < SEEDS_PER_CONFIGURATION; i += 1) {
           const seed = 0xc0b4 + START_POSITIONS.indexOf(start) * 1000 + (reducedMotion ? 500 : 0) + i;
-          const result = runScrollportSequence({
+          const result = await runScrollportSequence({
             seed,
             start,
             reducedMotion,

@@ -172,7 +172,9 @@ export class ScrollportInput {
     this.inputSettledTimer = setTimeout(() => {
       this.inputSettledTimer = undefined;
       if (this.isDirectInputActive()) { this.scheduleInputSettled(); return; }
+      const hadHold = this.ports.extentHeld() > 0;
       this.releaseDirectInputLease("direct_input:settled");
+      if (hadHold) this.ports.scheduleRetainedExtentReclaim();
       for (const handler of this.inputSettledHandlers) handler();
     }, Math.max(0, Math.ceil(deadline - performance.now())));
   }
@@ -216,7 +218,9 @@ export class ScrollportInput {
 
   reconcileLease(): void {
     if (this.directInputLease && !this.isDirectInputActive()) {
+      const hadHold = this.ports.extentHeld() > 0;
       this.releaseDirectInputLease("direct_input:expired");
+      if (hadHold) this.ports.scheduleRetainedExtentReclaim();
     }
   }
 

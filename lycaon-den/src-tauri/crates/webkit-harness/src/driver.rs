@@ -292,7 +292,10 @@ impl Driver {
         let approach = NSPoint::new((point.x - 1.0).max(0.0), point.y);
         for target in [approach, point] {
             let event = self.mouse_event(NS_EVENT_TYPE_MOUSE_MOVED, target, 0, 0.0);
-            self.window.sendEvent(&event);
+            // SAFETY: WKWebView implements NSResponder -mouseMoved: on the main thread.
+            unsafe {
+                let _: () = msg_send![&*self.web, mouseMoved: &*event];
+            }
         }
     }
 
@@ -330,20 +333,44 @@ impl Driver {
         };
         let event = self.mouse_event(ev_type, point, 1, pressure);
         self.app.sendEvent(&event);
+        if !self.app.isActive() {
+            // In a non-foreground session NSApplication.sendEvent swallows clicks before WKWebView.
+            // SAFETY: WKWebView implements NSResponder mouse selectors on the main thread.
+            unsafe {
+                match kind {
+                    CGEventType::LeftMouseDown => {
+                        let _: () = msg_send![&*self.web, mouseDown: &*event];
+                    }
+                    CGEventType::LeftMouseDragged => {
+                        let _: () = msg_send![&*self.web, mouseDragged: &*event];
+                    }
+                    _ => {
+                        let _: () = msg_send![&*self.web, mouseUp: &*event];
+                    }
+                }
+            }
+        }
     }
 
     fn mouse_event(&self, ev_type: usize, location: NSPoint, click_count: isize, pressure: f32) -> Retained<NSEvent> {
         let ev_cls = objc2::runtime::AnyClass::get(c"NSEvent").expect("NSEvent class");
+        let pi_cls = objc2::runtime::AnyClass::get(c"NSProcessInfo").expect("NSProcessInfo class");
+        // SAFETY: +[NSProcessInfo processInfo] and -systemUptime return monotonic seconds.
+        let timestamp: f64 = unsafe {
+            let info: *const AnyObject = msg_send![pi_cls, processInfo];
+            msg_send![info, systemUptime]
+        };
         let win_num = self.window.windowNumber();
         let nil_ctx: *const AnyObject = std::ptr::null();
-        // SAFETY: The arguments match AppKit's +[NSEvent mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:].
+        // SAFETY: Arguments match AppKit's +[NSEvent mouseEventWithType:location:modifierFlags:
+        // timestamp:windowNumber:context:eventNumber:clickCount:pressure:].
         let event: Option<Retained<NSEvent>> = unsafe {
             msg_send![
                 ev_cls,
                 mouseEventWithType: ev_type,
                 location: location,
                 modifierFlags: 0usize,
-                timestamp: 0.0f64,
+                timestamp: timestamp,
                 windowNumber: win_num,
                 context: nil_ctx,
                 eventNumber: 0isize,

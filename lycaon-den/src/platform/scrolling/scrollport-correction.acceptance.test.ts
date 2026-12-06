@@ -61,7 +61,7 @@ describe("ScrollportMotion single measure-phase layout correction", () => {
 
     // Click pressed control at offset 1000 (viewport top = 200).
     press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-    const change = fixture.motion.declareHeightChange(shell);
+    const change = fixture.motion.declareHeightChange(shell, "close");
 
     // Same frame: sibling above shrinks by 80px (header document top 1200 -> 1120) AND
     // total content contracts from 1600 -> 1550, clamping scrollTop 1000 -> 950.
@@ -115,7 +115,7 @@ describe("ScrollportMotion single measure-phase layout correction", () => {
     });
 
     press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-    const change = closeFixture.motion.declareHeightChange(shell);
+    const change = closeFixture.motion.declareHeightChange(shell, "close");
 
     const clampSequence = [279, 245, 200, 197, 140, 104];
     const closePath: number[] = [closeFixture.viewport.scrollTop];
@@ -236,5 +236,65 @@ describe("ScrollportMotion single measure-phase layout correction", () => {
     fixture1.motion.commit(650, "content_shift");
     expect(level1Records).toEqual([]);
     unbindScrollportMotion(fixture1.host);
+  });
+
+  it("preserves the new open press anchor when a close is reversed mid-motion and followed by a clamp on the next frame", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const frames = stubAnimationFrames();
+    const secondWrites = captureSecondWrites("2");
+
+    const fixture = createScrollportFixture({
+      clientHeight: 600,
+      initialScrollHeight: 1600,
+      initialScrollTop: 1000,
+    });
+    document.body.append(fixture.host);
+
+    const shell = document.createElement("details");
+    const press = document.createElement("summary");
+    shell.appendChild(press);
+    fixture.viewport.querySelector("section")!.prepend(shell);
+
+    let headerDocumentTop = 1200;
+    const rect = () => ({ top: headerDocumentTop - fixture.viewport.scrollTop, height: 48 }) as DOMRect;
+    shell.getBoundingClientRect = rect;
+    press.getBoundingClientRect = rect;
+
+    // Begin a close at the tail: frame 1 contracts 1600 -> 1540, adopting clamped offset 940.
+    press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    const closeChange = fixture.motion.declareHeightChange(shell, "close");
+    fixture.setNaturalScrollHeight(1540);
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+    expect(fixture.viewport.scrollTop).toBe(940);
+    const reversedHeaderTop = headerDocumentTop - fixture.viewport.scrollTop;
+    expect(reversedHeaderTop).toBe(260);
+
+    // Reverse mid-close into an open on the same header.
+    closeChange.end();
+    press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    const openChange = fixture.motion.declareHeightChange(shell, "open");
+
+    // Next frame: sibling above shrinks by 50px while total height clamps 1540 -> 1520 (940 -> 920).
+    // Target is 940 - 50 = 890 <= 920; the new open's press anchor must survive the clamp and carry to 890.
+    headerDocumentTop = 1150;
+    fixture.setNaturalScrollHeight(1520);
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 32);
+    expect(fixture.viewport.scrollTop).toBe(890);
+    expect(headerDocumentTop - fixture.viewport.scrollTop).toBe(reversedHeaderTop);
+
+    // Following frame: sibling above grows by 30px as the open continues; the press anchor is still active.
+    headerDocumentTop = 1180;
+    fixture.setNaturalScrollHeight(1580);
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 48);
+    expect(fixture.viewport.scrollTop).toBe(920);
+    expect(headerDocumentTop - fixture.viewport.scrollTop).toBe(reversedHeaderTop);
+    expect(secondWrites).toEqual([]);
+
+    openChange.end();
+    frames.flush(2, 64);
+    unbindScrollportMotion(fixture.host);
   });
 });
