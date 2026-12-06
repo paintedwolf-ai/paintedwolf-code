@@ -315,3 +315,77 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
                     out = desktop.execute(BINDING, cap, case, Path(tmp))
                 self.assertEqual(out, sentinel)
                 m.assert_called_once()
+
+    def test_single_pass_navigation_and_copy_error_paths(self):
+        class _StatefulUI(_FakeDesktopUI):
+            def __init__(self, app, stages):
+                super().__init__(app, [])
+                self.api.ROLE_RADIO_BUTTON = 44
+                self.api.STATE_EDITABLE = None
+                self._stages = stages
+                self._idx = 0
+
+            def windows(self, deadline: float):
+                return [({"pid": 123}, object())]
+
+            def descendants(self, window, deadline: float):
+                stage = self._stages[min(self._idx, len(self._stages) - 1)]
+                self._idx += 1
+                return list(stage)
+
+        app = _FakeApp()
+        stages = [
+            [_FakeNode("Files and chat — workspace", 44)],
+            [_FakeNode("Continue", 11)],
+            [_FakeNode("Settings", 11)],
+            [_FakeNode("Settings", 11), _FakeNode("AI providers", 11)],
+            [_FakeNode("Settings", 11), _FakeNode("Add AI provider", 11)],
+            [_FakeNode("Endpoint URL", 14)],
+        ]
+        ui = _StatefulUI(app, stages)
+        ticks = iter([float(i) for i in range(40)])
+        with (
+            mock.patch.object(dcl.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
+            mock.patch.object(dcl.time, "sleep", return_value=None),
+        ):
+            _, entry, dismissed, navigated = dcl._find_or_open_editable_entry(ui, timeout=60.0)
+        self.assertEqual(entry.name, "Endpoint URL")
+        self.assertEqual(dismissed, ["Files and chat", "Continue"])
+        self.assertEqual(navigated, ["Settings", "AI providers", "Add AI provider"])
+
+        # Timeout when no entry appears -> CaseUnavailable
+        empty_ui = _StatefulUI(app, [[]])
+        ticks2 = iter([0.0, 0.0, 25.0])
+        with (
+            mock.patch.object(dcl.time, "monotonic", side_effect=lambda: next(ticks2, 25.0)),
+            mock.patch.object(dcl.time, "sleep", return_value=None),
+        ):
+            with self.assertRaisesRegex(CaseUnavailable, "installed-clipboard-control-not-found:editable-entry"):
+                dcl._find_or_open_editable_entry(empty_ui, timeout=1.0)
+
+        # Missing X11 window -> CaseUnavailable
+        entry_ui = _StatefulUI(app, [[_FakeNode("Endpoint URL", 14)]])
+        with mock.patch.object(dcl, "_find_x11_window_id", return_value=None):
+            with self.assertRaisesRegex(CaseUnavailable, "installed-clipboard-x11-window-not-found"):
+                dcl._copy_canary_from_installed_app(app, entry_ui, {"DISPLAY": ":94"}, "/usr/bin/xdotool", "C")
+
+        # windowactivate failure -> windowfocus fallback, grabFocus error ignored, xdotool key failure -> CaseUnavailable
+        bad_focus_entry = _FakeNode("Endpoint URL", 14)
+        bad_focus_entry.queryComponent = mock.Mock(side_effect=RuntimeError("no focus"))
+        entry_ui2 = _StatefulUI(app, [[bad_focus_entry]])
+        responses = [
+            SimpleNamespace(returncode=1, stdout=b"", stderr=b"activate failed"),
+            SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+            SimpleNamespace(returncode=1, stdout=b"", stderr=b"key failed"),
+        ]
+        with (
+            mock.patch.object(dcl, "_find_x11_window_id", return_value="0x99"),
+            mock.patch.object(dcl.subprocess, "run", side_effect=responses),
+        ):
+            with self.assertRaisesRegex(CaseUnavailable, "xdotool-clipboard-copy-failed"):
+                dcl._copy_canary_from_installed_app(app, entry_ui2, {"DISPLAY": ":94"}, "/usr/bin/xdotool", "C")
+
+        # Unknown case -> unverified
+        with tempfile.TemporaryDirectory() as tmp:
+            res = dcl.execute_clipboard_lifetime_case(BINDING, "clipboard", "unknown-case", Path(tmp))
+        self.assertEqual(res["status"], "unverified")

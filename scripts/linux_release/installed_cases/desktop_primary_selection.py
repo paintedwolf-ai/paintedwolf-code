@@ -590,7 +590,7 @@ def _dismiss_onboarding_if_present(ui: DesktopUI) -> list[str]:
     return clicked
 
 
-def _find_installed_composer(ui: DesktopUI, timeout: float = 10.0):
+def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0):
     deadline = time.monotonic() + timeout
     editable_roles = {
         int(ui.api.ROLE_ENTRY),
@@ -598,23 +598,55 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 10.0):
         int(ui.api.ROLE_DOCUMENT_TEXT),
         int(ui.api.ROLE_PARAGRAPH),
     }
+    nav_roles = {
+        int(getattr(ui.api, "ROLE_PUSH_BUTTON", 43)),
+        int(getattr(ui.api, "ROLE_PAGE_TAB", 37)),
+        int(getattr(ui.api, "ROLE_LIST_ITEM", 33)),
+    }
+    settings_clicked = False
+    last_clicked: tuple[str, float] | None = None
     while ui.app.process.poll() is None and time.monotonic() < deadline:
+        now = time.monotonic()
+        scan_deadline = min(deadline, now + 5.0)
         try:
             candidates = []
-            for identity, window in ui.windows(deadline):
-                for node in ui.descendants(window, deadline):
+            buttons: dict[str, object] = {}
+            for identity, window in ui.windows(scan_deadline):
+                for node in ui.descendants(window, scan_deadline):
                     if not ui.visible(node):
                         continue
-                    if not node.getState().contains(ui.api.STATE_EDITABLE):
-                        continue
-                    if int(node.getRole()) in editable_roles:
+                    role = int(node.getRole())
+                    if role in editable_roles and node.getState().contains(ui.api.STATE_EDITABLE):
                         candidates.append((identity, node))
+                    elif role in nav_roles:
+                        name = (node.name or "").strip()
+                        if name and name not in buttons:
+                            buttons[name] = node
             if candidates:
                 for identity, node in candidates:
                     name = (node.name or "").lower()
                     if "search" not in name and "filter" not in name:
                         return identity, node
                 return candidates[0]
+            # If on the settled welcome shell with no open project, navigate to Add AI provider form
+            # (never toggle-closing Settings when AI providers / Add AI provider is already visible).
+            nav_target = None
+            for lbl in ("Add AI provider", "AI providers"):
+                if lbl in buttons:
+                    nav_target = (lbl, buttons[lbl])
+                    break
+            if nav_target is None and not settings_clicked and "Settings" in buttons:
+                nav_target = ("Settings", buttons["Settings"])
+                settings_clicked = True
+            if nav_target is not None:
+                lbl, node = nav_target
+                if last_clicked is None or last_clicked[0] != lbl or (now - last_clicked[1]) >= 1.0:
+                    try:
+                        action = node.queryAction()
+                        if action.nActions > 0 and action.doAction(0) is True:
+                            last_clicked = (lbl, now)
+                    except Exception:
+                        pass
         except CaseUnavailable:
             raise
         except Exception as error:
@@ -622,7 +654,7 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 10.0):
                 time.sleep(0.05)
                 continue
             raise CaseUnavailable("installed-app-composer-inventory-unavailable") from None
-        time.sleep(0.1)
+        time.sleep(0.15)
     raise CaseUnavailable("installed-app-composer-control-not-found")
 
 

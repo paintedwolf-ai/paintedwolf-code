@@ -3,7 +3,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { PreflightReport } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { preflightReport } from "./preflight-report.ts";
-import { preflightRefreshing, refreshPreflight, resetPreflightStore } from "./preflight-store.ts";
+import { attachmentCapabilitiesLoaded, preflightRefreshing, refreshPreflight, resetPreflightStore } from "./preflight-store.ts";
 
 const backend = vi.hoisted(() => ({ client: null as LycaonClient | null }));
 vi.mock("../connection/app-connection.ts", () => ({ getLycaonClient: () => backend.client }));
@@ -14,6 +14,20 @@ afterEach(() => { resetPreflightStore(); backend.client = null; });
 function report(overall: PreflightReport["overall"]): PreflightReport {
   return { overall, probes: [], attachment_capabilities: {} as PreflightReport["attachment_capabilities"] };
 }
+
+describe("attachment capabilities", () => {
+  it("reads readiness once when limits have not arrived, and not again once they have", async () => {
+    const getPreflight = vi.fn(async () => report("ok"));
+    backend.client = stubClient({ getPreflight });
+    expect(await attachmentCapabilitiesLoaded()).toBe(true);
+    expect(await attachmentCapabilitiesLoaded()).toBe(true);
+    expect(getPreflight).toHaveBeenCalledOnce();
+  });
+
+  it("reports limits unavailable while the engine is unreachable", async () => {
+    expect(await attachmentCapabilitiesLoaded()).toBe(false);
+  });
+});
 
 describe("preflight request ordering", () => {
   it("clears the previous backend's published verdict before a failed replacement read", async () => {

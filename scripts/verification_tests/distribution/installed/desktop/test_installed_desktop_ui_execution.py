@@ -235,3 +235,19 @@ class AtspiClientTests(unittest.TestCase):
         gi.require_version = Mock(side_effect=ValueError('Namespace Atspi not available'))
         with patch.dict(sys.modules, {'gi': gi, 'gi.repository': repository}), self.assertRaises(ui.CaseUnavailable):
             ui.load_api()
+
+    def test_transient_none_atspi_nodes_raise_inventory_changed(self):
+        fake_app = SimpleNamespace(
+            observations={'session': {}, 'launch_identity': {'pid': 10, 'parent_pid': 1, 'start_time_ticks': 1}},
+            process=SimpleNamespace(poll=lambda: None),
+        )
+        with patch.object(ui, 'accessibility_bus', return_value=nullcontext()):
+            desktop_ui = ui.DesktopUI(fake_app)
+        window_with_none = Node(API.ROLE_FRAME, 'Painted Wolf Code', children=[None])
+        with self.assertRaises(ui._InventoryChanged):
+            list(desktop_ui.descendants(window_with_none))
+
+        none_desktop = Node(0, 'desktop', children=[None])
+        desktop_ui.api = SimpleNamespace(**vars(API), Registry=SimpleNamespace(getDesktop=lambda _i: none_desktop))
+        with self.assertRaises(ui._InventoryChanged):
+            list(desktop_ui.windows())

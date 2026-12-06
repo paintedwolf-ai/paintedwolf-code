@@ -87,3 +87,33 @@ fi
   cd "${ROOT_DIR}/lycaon"
   go run ./cmd/portable-python-artifact "${ARGS[@]}"
 )
+
+# Fail closed if a staged Linux native engine exceeds the supported glibc/ABI floor.
+ENGINE_SO="${STAGE_ROOT}/portable-python/engine/libpw_cpython_wasi.so"
+if [[ -f "${ENGINE_SO}" ]]; then
+  AUDIT_ARCH="${GOARCH_ARG:-}"
+  if [[ -z "${AUDIT_ARCH}" && -n "${TARGET}" ]]; then
+    case "${TARGET}" in
+      aarch64-*|arm64-*) AUDIT_ARCH="arm64" ;;
+      x86_64-*|amd64-*) AUDIT_ARCH="amd64" ;;
+    esac
+  fi
+  if [[ -z "${AUDIT_ARCH}" ]]; then
+    AUDIT_ARCH="$(uname -m)"
+  fi
+  case "${AUDIT_ARCH}" in
+    amd64|x86_64) ELF_ARCH="x86_64" ;;
+    arm64|aarch64) ELF_ARCH="aarch64" ;;
+    *)
+      echo "error: unsupported Linux ELF architecture for ABI audit: ${AUDIT_ARCH}" >&2
+      exit 1
+      ;;
+  esac
+  AUDIT_OUT="$(mktemp "${TMPDIR:-/tmp}/pw-py-abi-audit.XXXXXX.json")"
+  trap 'rm -f "${AUDIT_OUT}"' EXIT
+  PYTHONPATH="${ROOT_DIR}" python3 -m scripts.linux_release.abi_audit \
+    --tree "${STAGE_ROOT}/portable-python/engine" \
+    --architecture "${ELF_ARCH}" \
+    --floors "${ROOT_DIR}/lycaon/internal/platformfloor/linux_floor.txt" \
+    --output "${AUDIT_OUT}"
+fi

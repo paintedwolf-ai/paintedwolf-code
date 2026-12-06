@@ -27,6 +27,7 @@ import { exitRecall } from "../../chat/composer/prompt-recall.ts";
 import { shouldAttachTextPaste } from "../../chat/composer/large-text-paste.ts";
 import { createPastedTextAttachmentController } from "../../chat/composer/pasted-text-attachment-controller.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import { attachmentCapabilitiesLoaded } from "../../platform/persistence/preflight-store.ts";
 
 /** Unreachable hosts leave a rejected file chip. */
 export function rejectChipFor(name: string): ComposerPendingAttachment {
@@ -119,6 +120,7 @@ export function useComposerAttachments(options: UseComposerAttachmentsOptions) {
     if (files.length === 0) return;
     const target = options.destination();
     options.setComposerError(target, null);
+    await attachmentCapabilitiesLoaded();
     const caps = composerAttachmentCapabilities();
     if (!caps) {
       options.setComposerError(

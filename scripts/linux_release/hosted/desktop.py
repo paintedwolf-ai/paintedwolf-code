@@ -18,7 +18,7 @@ USER = 'paintedwolf-test'
 INSTALL_PARENT = Path('/opt')
 SHARED_PARENT = Path('/usr/share')
 DESKTOP_PARENTS = tuple(Path('/usr/share') / part for part in (
-    'applications', 'polkit-1', 'polkit-1/actions', 'lintian', 'lintian/overrides',
+    'applications', 'doc', 'polkit-1', 'polkit-1/actions', 'lintian', 'lintian/overrides',
     'icons', 'icons/hicolor', 'icons/hicolor/32x32', 'icons/hicolor/32x32/apps',
     'icons/hicolor/128x128', 'icons/hicolor/128x128/apps',
     'icons/hicolor/256x256', 'icons/hicolor/256x256/apps'))
@@ -48,6 +48,16 @@ Section "Screen"
         Modes "1920x1080"
     EndSubSection
 EndSection
+'''
+GNOME_NO_LOCK_SCHEMA_OVERRIDE = '''[org.gnome.desktop.session]
+idle-delay=uint32 0
+
+[org.gnome.desktop.screensaver]
+lock-enabled=false
+idle-activation-enabled=false
+
+[org.gnome.desktop.lockdown]
+disable-lock-screen=true
 '''
 
 
@@ -186,6 +196,9 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
         raise ValueError('hosted environment file is not administrator-owned')
     with environment_file.open('a') as stream:
         stream.write('\nLIBGL_ALWAYS_SOFTWARE=1\n')
+    fresh(Path('/usr/share/glib-2.0/schemas/99-paintedwolf-qualification.gschema.override'),
+          GNOME_NO_LOCK_SCHEMA_OVERRIDE)
+    run(['glib-compile-schemas', '/usr/share/glib-2.0/schemas'], timeout=60)
     run(['systemctl', 'restart', 'gdm3'])
     probe = ('import json; from linux_release.campaign.environment import graphical_session; '
              'print(json.dumps(graphical_session()))')
@@ -208,8 +221,49 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
         raise ValueError('hosted GDM did not supply a private display authority for its account')
     (home / '.Xauthority').symlink_to(authority)
     os.lchown(home / '.Xauthority', account.pw_uid, account.pw_gid)
+    runtime_dir = f'/run/user/{account.pw_uid}'
+    user_session_env = [
+        'runuser', '-u', USER, '--', 'env',
+        f'HOME={home}',
+        f'XDG_RUNTIME_DIR={runtime_dir}',
+        f'DBUS_SESSION_BUS_ADDRESS=unix:path={runtime_dir}/bus',
+    ]
+    for schema, key, value in (
+        ('org.gnome.desktop.session', 'idle-delay', 'uint32 0'),
+        ('org.gnome.desktop.screensaver', 'lock-enabled', 'false'),
+        ('org.gnome.desktop.screensaver', 'idle-activation-enabled', 'false'),
+        ('org.gnome.desktop.lockdown', 'disable-lock-screen', 'true'),
+    ):
+        run([*user_session_env, 'gsettings', 'set', schema, key, value], timeout=15, cwd=home)
+    try:
+        run([*user_session_env, 'gdbus', 'call', '--session',
+             '--dest', 'org.gnome.ScreenSaver',
+             '--object-path', '/org/gnome/ScreenSaver',
+             '--method', 'org.gnome.ScreenSaver.SetActive', 'false'], timeout=15, cwd=home)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    session_id = session.get('id')
+    session_lock_state: dict[str, object] = {'session_id': session_id, 'locked_hint': None, 'screensaver_active': None}
+    if isinstance(session_id, str) and session_id:
+        run(['loginctl', 'unlock-session', session_id], timeout=15)
+        try:
+            session_lock_state['locked_hint'] = run(
+                ['loginctl', 'show-session', session_id, '-p', 'LockedHint', '--value'], timeout=15
+            ).decode(errors='replace').strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        session_lock_state['screensaver_active'] = run(
+            [*user_session_env, 'gdbus', 'call', '--session',
+             '--dest', 'org.gnome.ScreenSaver',
+             '--object-path', '/org/gnome/ScreenSaver',
+             '--method', 'org.gnome.ScreenSaver.GetActive'], timeout=15, cwd=home
+        ).decode(errors='replace').strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
     fresh(marker, json.dumps({'format_version': 1, 'desktop': 'gnome', 'package': '/opt/painted-wolf-code'}) + '\n')
     result = desktop_record(os.environ, selected, controller, session, account)
+    result['session_lock_state'] = session_lock_state
     result['install_parent_preparation'] = install_parent
     result['shared_parent_preparation'] = shared_parent
     result['desktop_parent_preparation'] = desktop_parents

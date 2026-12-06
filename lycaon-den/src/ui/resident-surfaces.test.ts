@@ -57,6 +57,21 @@ describe("useResidentStack", () => {
     });
   });
 
+  it("reports a surface prepared before its publish gate opens", () => {
+    const [active, setActive] = createSignal<string | null>("files");
+    const [open, setOpen] = createSignal(false);
+    withStack(active, (stack) => {
+      flush(() => setActive("search"));
+      expect(stack.prepared("search")).toBe(false);
+      stack.markReady("search");
+      flush();
+      expect(stack.prepared("search")).toBe(true);
+      expect(stack.pending()).toBe("search");
+      flush(() => setOpen(true));
+      expect(stack.displayed()).toBe("search");
+    }, { canPublish: (key) => key !== "search" || open() });
+  });
+
   it("swaps instantly when returning to a prepared surface", () => {
     const [active, setActive] = createSignal<string | null>("files");
     withStack(active, (stack) => {

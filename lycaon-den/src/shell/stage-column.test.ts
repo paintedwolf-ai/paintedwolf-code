@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../shared/app-state-types.ts";
 import {
   resolveStageColumn,
+  subjectSplit,
   type StageColumnInput,
 } from "./stage-placement.ts";
 import { companionStageId, saveStagePlacementMode, setSplitProjectId } from "./workspace-layout.ts";
@@ -99,6 +100,22 @@ describe("stage column", () => {
         splitMode: true,
       }),
     ).toEqual({ splitLive: false, stageId: null });
+  });
+});
+
+describe("conversation subject", () => {
+  it("splits a launch with no project like the chat it becomes", () => {
+    const launch = subjectSplit({ projectId: null, chatPresent: false, launching: true }, "split");
+    expect(launch).toEqual({ hasChat: true, splitMode: true });
+    expect(column({ ...launch, companion: "files" })).toEqual({ splitLive: true, stageId: "files" });
+    expect(subjectSplit({ projectId: "p1", chatPresent: true, launching: false }, "split")).toEqual(launch);
+  });
+
+  it("keeps Home and inline layouts unsplit", () => {
+    expect(subjectSplit({ projectId: null, chatPresent: false, launching: false }, "split"))
+      .toEqual({ hasChat: false, splitMode: false });
+    expect(subjectSplit({ projectId: null, chatPresent: false, launching: true }, "inline"))
+      .toEqual({ hasChat: true, splitMode: false });
   });
 });
 

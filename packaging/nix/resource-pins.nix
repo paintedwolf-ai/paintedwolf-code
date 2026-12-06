@@ -1,7 +1,7 @@
 { lib, source, system }:
 let
   fingerprints = {
-    "lycaon/config/gitengine/pin.yaml" = "8262b8d1519d513662652923c32bfc868f346cc2939202accfb9b6f8cf417de9";
+    "lycaon/config/gitengine/pin.yaml" = "c93afb1ae736d03504df78ff36b4e8a6979c04b87b88e0133810cd474372c127";
     "lycaon/config/runtime/ocrengine/pin.yaml" = "4d4b2645f091ab1f02c8920c5043c68fd53d5bde7b4e6ff0fafb1942a1e82d6f";
     "lycaon/internal/browserengine/chrome_pin.go" = "051dcbd662384c9ba772a5331ef48574528ab6197f6c49139cefce56aae3c072";
     "lycaon/internal/decide/bialy/models.go" = "e1d59b931389b1b8edd1dd54a497eb9fde89476ca62742e8087d7a9e1d0d59b9";
@@ -13,7 +13,7 @@ let
       target = "x86_64-unknown-linux-gnu";
       chromePlatform = "linux64";
       browserSHA256 = "a471489f6d63a8bf235009d2a74f4465e9adff3c79eb8620602775a284b999af";
-      gitSHA256 = "58ce0d7b5bbbf869f9047442ddd6d76d279ee35eb95fe1e658c956f645cf05b3";
+      gitSHA256 = "3f697fcd7a5cc288ddaef8cf40c085a0e597b47add5418b4610c0b80eeb0c522";
       ocrSHA256 = "7104c62a1a43d72840c522433bbf60bed0618f223480b0628603f439c5444f06";
       scannerSHA256 = "3f475535a937edae0ad2429f3720af509c45365a7858925f04f6e92656bd5d61";
     };
@@ -22,7 +22,7 @@ let
       target = "aarch64-unknown-linux-gnu";
       chromePlatform = "linux-arm64";
       browserSHA256 = "efa5fb5763113b9ef27ca815ec53550e20626c033681a59a7f00bbbde7a59bcd";
-      gitSHA256 = "c6afbebef764cee6f429ebf8902d465de40f12a7bcb40b95c6081a1f7221b6d6";
+      gitSHA256 = "ac29e31fbe2370a26bb0c56832b8b7cf847b3db8a933f12fa78937fd848a94ca";
       ocrSHA256 = "be02c0c80ff58b2f7ffe8167da483fa4603ea197ce57667ecb9204641c6bcbd4";
       scannerSHA256 = "c10664d83045aecded510387fff078ceb53d3ff2f56f53f24e42ba3a74080d2a";
     };
@@ -34,9 +34,9 @@ assert lib.assertMsg (lib.all (path:
   "Review and update the Nix resource pins together with the runtime catalogs";
 platforms.${system} // {
   browserVersion = "158.0.8127.107";
-  gitVersion = "2.53.0";
+  gitVersion = "2.56.1";
   gitBuild = "paintedwolf.1";
-  lfsVersion = "3.7.1";
+  lfsVersion = "3.8.1";
   ocrVersion = "5.5.3+paintedwolf.1";
   ocrData = {
     repository = "tesseract-ocr/tessdata_fast";
