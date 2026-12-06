@@ -4,7 +4,9 @@ package hostpower
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -71,9 +73,38 @@ func (p gnomeSessionProvider) Acquire(ctx context.Context) (Lease, error) {
 	return newSessionLease(service, p.Name(), release, ""), nil
 }
 
+// procRootAttributionPattern matches xdg-desktop-portal's failure to read
+// /proc/<pid>/root for a non-dumpable protected process (PR_SET_DUMPABLE=0).
+var procRootAttributionPattern = regexp.MustCompile(`Unable to open /proc/[0-9]+/root\b`)
+
+// shouldFallbackSession reports whether a primary session-provider error reflects
+// an unavailable provider or protected-launch attribution incompatibility rather
+// than an explicit policy/user refusal or caller cancellation.
+func shouldFallbackSession(ctx context.Context, primary provider, err error) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	switch reasonFor(primary, err).Code {
+	case ReasonNotServed, ReasonUnsupportedOperation, ReasonNoApplicationID:
+		return true
+	case ReasonPermissionDenied, ReasonCanceled:
+		return false
+	}
+	switch callErrorName(err) {
+	case "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner":
+		return true
+	}
+	return procRootAttributionPattern.MatchString(err.Error())
+}
+
 // sessionProviderChain tries primary (desktop portal) first and falls back to
-// secondary (direct desktop session manager) when the portal is unavailable or
-// refuses a non-dumpable protected process (/proc/<pid>/root unreadable).
+// secondary (direct desktop session manager) only when the portal is
+// unavailable or cannot attribute a non-dumpable protected process
+// (/proc/<pid>/root unreadable). Explicit policy/user refusals and caller
+// cancellation stay errors.
 type sessionProviderChain struct {
 	primary  provider
 	fallback provider
@@ -86,7 +117,7 @@ func (c sessionProviderChain) Check(ctx context.Context) error {
 	if primaryErr == nil {
 		return nil
 	}
-	if c.fallback != nil && c.fallback.Check(ctx) == nil {
+	if c.fallback != nil && shouldFallbackSession(ctx, c.primary, primaryErr) && c.fallback.Check(ctx) == nil {
 		return nil
 	}
 	return primaryErr
@@ -103,7 +134,7 @@ func (c sessionProviderChain) Acquire(ctx context.Context) (Lease, error) {
 		}
 		primaryErr = err
 	}
-	if c.fallback != nil {
+	if c.fallback != nil && shouldFallbackSession(ctx, c.primary, primaryErr) {
 		if err := c.fallback.Check(ctx); err == nil {
 			held, err := c.fallback.Acquire(ctx)
 			if err == nil {

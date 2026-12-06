@@ -52,12 +52,15 @@ func serveGnomeSession(t *testing.T, path string) *fixtureGnomeSession {
 	return fixture
 }
 
-type failingPortalProvider struct{ err error }
+type failingPortalProvider struct {
+	checkErr   error
+	acquireErr error
+}
 
-func (failingPortalProvider) Name() string                { return "portal" }
-func (failingPortalProvider) Check(context.Context) error { return nil }
+func (failingPortalProvider) Name() string                  { return "portal" }
+func (p failingPortalProvider) Check(context.Context) error { return p.checkErr }
 func (p failingPortalProvider) Acquire(context.Context) (Lease, error) {
-	return nil, p.err
+	return nil, p.acquireErr
 }
 
 func TestGnomeSessionFallbackSucceedsWhenPortalDeniesProcRootOnLegacyLogin1(t *testing.T) {
@@ -70,7 +73,7 @@ func TestGnomeSessionFallbackSucceedsWhenPortalDeniesProcRootOnLegacyLogin1(t *t
 		system: login1Provider{connect: connect, semantics: &lockSemantics{}},
 		session: sessionProviderChain{
 			primary: failingPortalProvider{
-				err: errors.New("acquire portal inhibitor: Portal operation not allowed: Unable to open /proc/82968/root"),
+				acquireErr: errors.New("acquire portal inhibitor: Portal operation not allowed: Unable to open /proc/82968/root"),
 			},
 			fallback: gnomeSessionProvider{connect: connect, appID: "dev.paintedwolf.code"},
 		},
@@ -106,6 +109,163 @@ func TestGnomeSessionFallbackSucceedsWhenPortalDeniesProcRootOnLegacyLogin1(t *t
 	}
 }
 
+func TestGnomeSessionFallbackSucceedsWhenPortalNotServedOnLegacyLogin1(t *testing.T) {
+	path := fixtureBus(t)
+	logind, reader := serveLogind(t, path, true)
+	gnome := serveGnomeSession(t, path)
+
+	connect := connectTo(path)
+	layers := sleepLayers{
+		system: login1Provider{connect: connect, semantics: &lockSemantics{}},
+		session: sessionProviderChain{
+			primary:  portalProvider{connect: connect, appID: testAppID, unitAppID: inOwnUnit},
+			fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+		},
+	}
+
+	testutil.FailErr(t, "availability without portal", layers.availability(t.Context()))
+	held, err := layers.acquire(t.Context())
+	testutil.FailErr(t, "acquire without portal", err)
+	if held.Provider() != "login1+gnome-session" {
+		t.Fatalf("provider = %q, want login1+gnome-session", held.Provider())
+	}
+	gnome.mu.Lock()
+	gotCookie := gnome.cookie
+	gnome.mu.Unlock()
+	if gotCookie != 1 {
+		t.Fatalf("gnome-session cookie = %d, want 1", gotCookie)
+	}
+	testutil.FailErr(t, "release layered lease", held.Release())
+	if !descriptorsClosed(t, logind, reader) {
+		t.Fatal("release left login1 sleep lock descriptor open")
+	}
+}
+
+func TestGnomeSessionFallbackDoesNotBypassPortalRefusalOrCancellation(t *testing.T) {
+	t.Run("portal method NotAllowed refusal", func(t *testing.T) {
+		path := fixtureBus(t)
+		logind, reader := serveLogind(t, path, true)
+		servePortal(t, path, true)
+		gnome := serveGnomeSession(t, path)
+
+		connect := connectTo(path)
+		layers := sleepLayers{
+			system: login1Provider{connect: connect, semantics: &lockSemantics{}},
+			session: sessionProviderChain{
+				primary:  portalProvider{connect: connect, appID: testAppID, unitAppID: inOwnUnit},
+				fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+			},
+		}
+
+		held, err := layers.acquire(t.Context())
+		if held != nil || err == nil || !strings.Contains(err.Error(), "inhibit denied") {
+			t.Fatalf("refused portal lease=%v error=%v, want inhibit denied", held, err)
+		}
+		gnome.mu.Lock()
+		gotCookie := gnome.cookie
+		gnome.mu.Unlock()
+		if gotCookie != 0 {
+			t.Fatalf("fallback was called on explicit portal refusal (cookie=%d)", gotCookie)
+		}
+		if !descriptorsClosed(t, logind, reader) {
+			t.Fatal("refused assertion left login1 sleep lock descriptor open")
+		}
+	})
+
+	for _, responseCode := range []uint32{1, 2} {
+		t.Run("portal response refusal", func(t *testing.T) {
+			path := fixtureBus(t)
+			logind, reader := serveLogind(t, path, true)
+			portal := servePortal(t, path, false)
+			portal.mu.Lock()
+			portal.grant = responseCode
+			portal.mu.Unlock()
+			gnome := serveGnomeSession(t, path)
+
+			connect := connectTo(path)
+			layers := sleepLayers{
+				system: login1Provider{connect: connect, semantics: &lockSemantics{}},
+				session: sessionProviderChain{
+					primary:  portalProvider{connect: connect, appID: testAppID, unitAppID: inOwnUnit},
+					fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+				},
+			}
+
+			held, err := layers.acquire(t.Context())
+			if held != nil || err == nil || !strings.Contains(err.Error(), "refused the inhibitor") {
+				t.Fatalf("portal response %d lease=%v error=%v", responseCode, held, err)
+			}
+			gnome.mu.Lock()
+			gotCookie := gnome.cookie
+			gnome.mu.Unlock()
+			if gotCookie != 0 {
+				t.Fatalf("fallback was called on portal response %d (cookie=%d)", responseCode, gotCookie)
+			}
+			if !descriptorsClosed(t, logind, reader) {
+				t.Fatal("refused assertion left login1 sleep lock descriptor open")
+			}
+		})
+	}
+
+	t.Run("dbus AccessDenied on check and acquire", func(t *testing.T) {
+		path := fixtureBus(t)
+		gnome := serveGnomeSession(t, path)
+		accessDenied := dbus.NewError("org.freedesktop.DBus.Error.AccessDenied", []any{"policy denied"})
+		connect := connectTo(path)
+
+		chainCheck := sessionProviderChain{
+			primary:  failingPortalProvider{checkErr: accessDenied},
+			fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+		}
+		if err := chainCheck.Check(t.Context()); reasonFor(chainCheck, err).Code != ReasonPermissionDenied {
+			t.Fatalf("Check AccessDenied = %v (%+v), want ReasonPermissionDenied", err, reasonFor(chainCheck, err))
+		}
+		if held, err := chainCheck.Acquire(t.Context()); held != nil || reasonFor(chainCheck, err).Code != ReasonPermissionDenied {
+			t.Fatalf("Acquire Check AccessDenied lease=%v err=%v", held, err)
+		}
+
+		chainAcquire := sessionProviderChain{
+			primary:  failingPortalProvider{acquireErr: accessDenied},
+			fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+		}
+		if held, err := chainAcquire.Acquire(t.Context()); held != nil || reasonFor(chainAcquire, err).Code != ReasonPermissionDenied {
+			t.Fatalf("Acquire AccessDenied lease=%v err=%v", held, err)
+		}
+
+		gnome.mu.Lock()
+		gotCookie := gnome.cookie
+		gnome.mu.Unlock()
+		if gotCookie != 0 {
+			t.Fatalf("fallback was called on AccessDenied (cookie=%d)", gotCookie)
+		}
+	})
+
+	t.Run("caller cancellation", func(t *testing.T) {
+		path := fixtureBus(t)
+		gnome := serveGnomeSession(t, path)
+		connect := connectTo(path)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		chain := sessionProviderChain{
+			primary:  failingPortalProvider{checkErr: context.Canceled, acquireErr: context.Canceled},
+			fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+		}
+		if err := chain.Check(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Check canceled = %v, want context.Canceled", err)
+		}
+		if held, err := chain.Acquire(ctx); held != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("Acquire canceled lease=%v err=%v, want context.Canceled", held, err)
+		}
+		gnome.mu.Lock()
+		gotCookie := gnome.cookie
+		gnome.mu.Unlock()
+		if gotCookie != 0 {
+			t.Fatalf("fallback was called on caller cancellation (cookie=%d)", gotCookie)
+		}
+	})
+}
+
 func TestGnomeSessionOwnerLossEndsLayeredLease(t *testing.T) {
 	path := fixtureBus(t)
 	logind, reader := serveLogind(t, path, true)
@@ -115,7 +275,9 @@ func TestGnomeSessionOwnerLossEndsLayeredLease(t *testing.T) {
 	layers := sleepLayers{
 		system: login1Provider{connect: connect, semantics: &lockSemantics{}},
 		session: sessionProviderChain{
-			primary:  failingPortalProvider{err: errors.New("portal denied")},
+			primary: failingPortalProvider{
+				acquireErr: errors.New("acquire portal inhibitor: Portal operation not allowed: Unable to open /proc/82968/root"),
+			},
 			fallback: gnomeSessionProvider{connect: connect, appID: "dev.paintedwolf.code"},
 		},
 	}
