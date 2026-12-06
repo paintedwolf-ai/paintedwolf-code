@@ -11,8 +11,12 @@ class InstalledProviderTests(unittest.TestCase):
     def request(self, result=False):
         messages = [{'role': 'user', 'content': 'private fixture prompt'}]
         if result:
-            messages += [{'role': 'assistant', 'tool_calls': []},
-                         {'role': 'tool', 'tool_call_id': 'qualification-0', 'content': 'private output'}]
+            messages += [
+                {'role': 'assistant', 'tool_calls': [
+                    {'id': 'qualification-0', 'type': 'function',
+                     'function': {'name': 'command', 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': 'qualification-0', 'content': 'private output'},
+            ]
         return {'model': MODEL, 'messages': messages, 'tools': [
             {'type': 'function', 'function': {'name': 'command'}}]}
 

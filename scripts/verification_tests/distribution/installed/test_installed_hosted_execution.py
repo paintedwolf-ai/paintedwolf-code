@@ -161,3 +161,10 @@ class HostedDesktopTests(unittest.TestCase):
             for ancestor in (destination, *destination.parents):
                 if ancestor == Path('/usr/share') or Path('/usr/share') in ancestor.parents:
                     self.assertIn(ancestor, declared, 'changed package footprint requires an explicit hosted ownership review')
+
+    def test_hosted_desktop_packages_include_libxres1_for_x11_ownership_verification(self):
+        self.assertIn('libxres1', hosted.PACKAGES)
+
+    def test_hosted_desktop_gschema_override_suppresses_gnome_welcome_dialog(self):
+        self.assertIn('[org.gnome.shell]', hosted.GNOME_NO_LOCK_SCHEMA_OVERRIDE)
+        self.assertIn("welcome-dialog-last-shown-version='9999999999'", hosted.GNOME_NO_LOCK_SCHEMA_OVERRIDE)
