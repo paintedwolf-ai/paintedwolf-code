@@ -10793,10 +10793,10 @@ export interface components {
         WorkerMergeStatus: "pending" | "applying" | "merged" | "rebasing" | "orphaned" | "rejected" | "aborted";
         /**
          * @description Per-path merge status within one overlay promote. Every declared path
-         *     ends in one of clean, applied, or conflict — no skipped category.
+         *     ends in one of clean, applied, conflict, or dropped.
          * @enum {string}
          */
-        WorkerPromotePathOutcome: "clean" | "conflict" | "applied";
+        WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
         /**
          * @description How a clean overlay path relates to pending sibling overlays on shared
          *     files. independent — 3-way clean; sibling order does not change outcome.
