@@ -5,6 +5,7 @@ package hostpower
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -296,5 +297,93 @@ func TestGnomeSessionOwnerLossEndsLayeredLease(t *testing.T) {
 	}
 	if !descriptorsClosed(t, logind, reader) {
 		t.Fatal("owner loss left login1 sleep lock descriptor open")
+	}
+}
+
+func TestGnomeSessionFallbackHandlesRealDBusAccessDeniedProcRoot(t *testing.T) {
+	path := fixtureBus(t)
+	logind, reader := serveLogind(t, path, true)
+	gnome := serveGnomeSession(t, path)
+	connect := connectTo(path)
+
+	procRootAccessDenied := dbus.Error{
+		Name: "org.freedesktop.DBus.Error.AccessDenied",
+		Body: []any{"Portal operation not allowed: Unable to open /proc/82569/root"},
+	}
+	layers := sleepLayers{
+		system: login1Provider{connect: connect, semantics: &lockSemantics{}},
+		session: sessionProviderChain{
+			primary:  failingPortalProvider{acquireErr: procRootAccessDenied},
+			fallback: gnomeSessionProvider{connect: connect, appID: "dev.paintedwolf.code"},
+		},
+	}
+
+	held, err := layers.acquire(t.Context())
+	testutil.FailErr(t, "acquire on real AccessDenied /proc/<pid>/root", err)
+	if held.Provider() != "login1+gnome-session" {
+		t.Fatalf("provider = %q, want login1+gnome-session", held.Provider())
+	}
+	testutil.FailErr(t, "release", held.Release())
+	select {
+	case cookie := <-gnome.uninhibited:
+		if cookie != 1 {
+			t.Fatalf("uninhibited cookie = %d, want 1", cookie)
+		}
+	case <-t.Context().Done():
+		t.Fatal("release did not uninhibit gnome-session")
+	}
+	if !descriptorsClosed(t, logind, reader) {
+		t.Fatal("release left login1 sleep lock descriptor open")
+	}
+
+	// Positive control: wrapped value and pointer *dbus.Error with exact attribution message also fall back.
+	wrappedValueErr := fmt.Errorf("portal inhibit: %w", procRootAccessDenied)
+	if !shouldFallbackSession(t.Context(), portalProvider{}, wrappedValueErr) {
+		t.Fatal("wrapped dbus.Error AccessDenied with exact /proc/<pid>/root attribution message must fall back")
+	}
+	var ptrErr error = &dbus.Error{
+		Name: "org.freedesktop.DBus.Error.AccessDenied",
+		Body: []any{"Portal operation not allowed: Unable to open /proc/82569/root"},
+	}
+	if !shouldFallbackSession(t.Context(), portalProvider{}, fmt.Errorf("portal inhibit: %w", ptrErr)) {
+		t.Fatal("wrapped *dbus.Error AccessDenied with exact /proc/<pid>/root attribution message must fall back")
+	}
+
+	// Negative control: generic AccessDenied without /proc/<pid>/root must NOT fall back.
+	policyDenied := dbus.Error{
+		Name: "org.freedesktop.DBus.Error.AccessDenied",
+		Body: []any{"Policy denied"},
+	}
+	if shouldFallbackSession(t.Context(), portalProvider{}, policyDenied) {
+		t.Fatal("generic AccessDenied policy refusal must not fall back to gnome-session")
+	}
+
+	// Negative control: AccessDenied policy refusal carrying diagnostic-looking /proc/<pid>/root text
+	// (not the exact complete portal attribution message) must NOT fall back.
+	policyDeniedWithProcText := dbus.Error{
+		Name: "org.freedesktop.DBus.Error.AccessDenied",
+		Body: []any{"Policy denied: Unable to open /proc/82569/root"},
+	}
+	if shouldFallbackSession(t.Context(), portalProvider{}, policyDeniedWithProcText) {
+		t.Fatal("AccessDenied policy refusal with diagnostic /proc/<pid>/root text must not fall back")
+	}
+
+	// Negative control: unrelated typed refusal carrying attribution-like text must NOT fall back.
+	authFailedWithProcText := dbus.Error{
+		Name: "org.freedesktop.DBus.Error.AuthFailed",
+		Body: []any{"Unable to open /proc/82569/root"},
+	}
+	if shouldFallbackSession(t.Context(), portalProvider{}, authFailedWithProcText) {
+		t.Fatal("AuthFailed with /proc/<pid>/root text must not fall back to gnome-session")
+	}
+	typedPermDeniedWithProcText := unavailable(ReasonPermissionDenied, "Unable to open /proc/82569/root")
+	if shouldFallbackSession(t.Context(), portalProvider{}, typedPermDeniedWithProcText) {
+		t.Fatal("non-DBus typed ReasonPermissionDenied with /proc/<pid>/root text must not fall back")
+	}
+
+	// Negative control: typed cancellation carrying attribution-like text must stay terminal.
+	canceledWithProcText := unavailable(ReasonCanceled, "Unable to open /proc/82569/root")
+	if shouldFallbackSession(t.Context(), portalProvider{}, canceledWithProcText) {
+		t.Fatal("ReasonCanceled with /proc/<pid>/root text must not fall back to gnome-session")
 	}
 }

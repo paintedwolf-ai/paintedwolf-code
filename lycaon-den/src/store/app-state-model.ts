@@ -303,6 +303,12 @@ export type AppStoreActions = {
     workflowCatalog: WorkflowSummary[];
     blueprints: BlueprintSummary[];
   }) => void;
+  setWorkflowCatalog: (
+    sessionId: string,
+    epoch: number,
+    workflowCatalog: WorkflowSummary[],
+    projectId?: string,
+  ) => void;
   /** Apply the authoritative run a workflow lifecycle event carries. */
   applyWorkflowRunEvent: (event: WorkflowEvent) => void;
   /** Exact restore from a session-chat LRU snapshot — no transcript merge. */

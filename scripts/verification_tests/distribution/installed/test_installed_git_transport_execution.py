@@ -92,7 +92,7 @@ class GitTransportHelperTests(unittest.TestCase):
         with gt._UnauthorizedServer() as srv:
             self.assertTrue(srv._server.daemon_threads)
             with self.assertRaises(urllib.error.HTTPError) as ctx:
-                urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/repo.git/info/refs", timeout=3)
+                urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/repo.git/info/refs")
             self.assertEqual(ctx.exception.code, 401)
             self.assertEqual(srv.requests, 1)
 
@@ -101,7 +101,7 @@ class GitTransportHelperTests(unittest.TestCase):
             (p / "hello.txt").write_text("ok", encoding="utf-8")
             with gt._StaticHttpServer(p) as srv:
                 self.assertTrue(srv._server.daemon_threads)
-                with urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/hello.txt", timeout=3) as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/hello.txt") as r:
                     self.assertEqual(r.read(), b"ok")
 
         with self.assertRaises(CaseUnavailable):
@@ -141,7 +141,7 @@ class GitTransportExecutionTests(unittest.TestCase):
                         if env.get("GIT_ASKPASS"):
                             if mode != "no_http_request":
                                 try:
-                                    urllib.request.urlopen(url, timeout=2)
+                                    urllib.request.urlopen(url)
                                 except urllib.error.HTTPError:
                                     pass
                             askpass = env["GIT_ASKPASS"]

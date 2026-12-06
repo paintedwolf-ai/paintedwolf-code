@@ -1,4 +1,5 @@
 """Hosted preparation and retention keep the package, contract and evidence under administrator custody."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -207,18 +208,28 @@ class RetainTests(unittest.TestCase):
             if path.name == 'campaign.json':
                 return campaign
             return json.loads(path.read_text())
+        def copy_complete_leaf(source, destination, **_):
+            destination.mkdir(parents=True, mode=0o700)
+            for name in runtime.LEAF_METADATA_FILES:
+                (destination / name).write_text('{}')
+            (destination / 'campaign.json').write_text(json.dumps(campaign))
+            (destination / 'execution.json').write_text(json.dumps({'execution_nonce': '9' * 32}))
         patches = [patch.object(runtime, 'ROOT', root),
                    patch.object(runtime, 'context', return_value=SimpleNamespace(pw_uid=1001, pw_dir=str(home))),
                    patch.object(runtime, 'read', side_effect=read),
                    patch.object(runtime, 'limits', return_value={'max_files': 8, 'max_bytes': 1 << 20, 'max_file': 1 << 20, 'other': 1}),
-                   patch.object(runtime, 'retain_tree'), patch.object(runtime, 'verify_execution_receipt'),
+                   patch.object(runtime, 'retain_tree', side_effect=copy_complete_leaf),
+                   patch.object(runtime, 'verify_execution_receipt'),
                    patch.object(runtime, 'admit', return_value={'accepted': False, 'reasons': ['failed']})]
         return patches, root, home, checkout, contract, catalog
 
-    def test_retention_copies_bootstrap_and_leaf_evidence_read_only_and_reports_counts(self):
+    def test_retention_keeps_bootstrap_restricted_and_copies_scrubbed_leaf_evidence_read_only(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             patches, root, home, checkout, contract, catalog = self.rehearsal(base)
+            bootstrap = root / 'bootstrap'
+            bootstrap.mkdir(mode=0o700)
+            (bootstrap / 'bootstrap.json').write_text('{"private": true}')
             output = base / 'evidence'
             mocks = [item.start() for item in patches]
             try:
@@ -227,6 +238,8 @@ class RetainTests(unittest.TestCase):
                 for item in patches:
                     item.stop()
             self.assertEqual(report['case_counts'], {'passed': 2, 'failed': 1, 'unverified': 1})
+            self.assertIs(report['complete'], True)
+            self.assertIs(report['interrupted'], False)
             self.assertIs(report['complete_matrix_accepted'], False)
             self.assertEqual((report['selection'], report['desktop']), (selected(), facts()))
             for key in ('application_qualified', 'physical_gpu_qualified', 'publication_authority', 'qualification_authority'):
@@ -234,18 +247,245 @@ class RetainTests(unittest.TestCase):
             self.assertEqual(json.loads((output / 'rehearsal.json').read_text()), report)
             self.assertEqual(json.loads((output / 'admission.json').read_text()), {'accepted': False, 'reasons': ['failed']})
             self.assertEqual(json.loads((output / 'final-artifacts.json').read_text()), {'final': True})
-            for name in ('bootstrap-supervision.json', 'bootstrap-invocation.json'):
-                self.assertEqual((output / name).read_text(), '{}')
+            for name in ('bootstrap', 'bootstrap-supervision.json', 'bootstrap-invocation.json'):
+                self.assertFalse((output / name).exists())
+            self.assertEqual(stat.S_IMODE(bootstrap.stat().st_mode), 0o700)
             self.assertEqual(json.loads((output / 'target' / 'execution-request.json').read_text()), {'execution_nonce': '9' * 32})
             for path in output.rglob('*'):
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755 if path.is_dir() else 0o444, path)
             trees = [call.args[:2] for call in mocks[4].call_args_list]
-            self.assertEqual(trees, [(root / 'bootstrap', output / 'bootstrap'),
-                                     (Path(contract['output']), output / 'target' / 'leaf')])
-            self.assertEqual(mocks[4].call_args_list[1].kwargs['limits'], runtime.Limits(max_files=8, max_bytes=1 << 20, max_file=1 << 20))
+            self.assertEqual(trees, [(Path(contract['output']), output / 'target' / 'leaf')])
+            self.assertEqual(mocks[4].call_args_list[0].kwargs['limits'], runtime.Limits(max_files=8, max_bytes=1 << 20, max_file=1 << 20))
             mocks[5].assert_called_once_with(output / 'target', contract, '1' * 40, 'b' * 40)
             self.assertEqual(mocks[6].call_args.args[0], catalog)
             self.assertEqual(mocks[6].call_args.args[4], output / 'target' / 'leaf' / 'evidence')
+
+    def test_interrupted_campaign_without_final_assembly_preserves_completed_receipts_and_excludes_bootstrap(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root, home, checkout = base / 'rehearsal', base / 'home', base / 'checkout'
+            root.mkdir()
+            home.mkdir()
+            checkout.mkdir()
+            bootstrap = root / 'bootstrap'
+            bootstrap.mkdir(mode=0o700)
+            (bootstrap / 'bootstrap.json').write_text('{"private": true}')
+            (root / 'bootstrap-invocation.json').write_text('{"private": true}')
+            (root / 'bootstrap-invocation.json').chmod(0o400)
+            contract = {'controller_commit': 'a' * 40, 'source_commit': '1' * 40, 'artifact_id': ARTIFACT['id'],
+                        'environment_id': 'ubuntu-floor-gnome-x11', 'variant_id': VARIANT['id'],
+                        'execution_nonce': '9' * 32,
+                        'output': str(home / 'installed-observations'), 'bootstrap_frozen': True}
+            (root / 'contract.json').write_text(json.dumps(contract))
+            final = {'format_version': 1, 'source_commit': '1' * 40, 'artifacts': [ARTIFACT]}
+            (root / 'final-artifacts.json').write_text(json.dumps(final))
+            (root / 'execution-request.json').write_text(json.dumps({'execution_nonce': '9' * 32}))
+            leaf_src = home / 'installed-observations'
+            (leaf_src / 'evidence/conversation/chat-turn').mkdir(parents=True)
+            (leaf_src / 'evidence/conversation/aborted-turn').mkdir(parents=True)
+            (leaf_src / 'binding.json').write_text(json.dumps({
+                'source_commit': '1' * 40, 'execution_nonce': '9' * 32, 'artifact': ARTIFACT}))
+            (leaf_src / 'evidence/conversation/chat-turn/execution.json').write_text(json.dumps({
+                'format_version': 1, 'source_commit': '1' * 40, 'artifact': ARTIFACT, 'capability': 'conversation',
+                'case': 'chat-turn', 'status': 'passed', 'observations': {'preserved': True}}))
+            (leaf_src / 'evidence/conversation/aborted-turn/driver-failure.json').write_text(json.dumps({
+                'reason': 'campaign-interrupted', 'error_type': 'AttributeError'}))
+            rows = [
+                {'id': 'row-1', 'environment': 'ubuntu-floor-gnome-x11', 'installation': 'deb', 'architecture': 'arm64',
+                 'capability': 'conversation', 'tier': 'installed-functional', 'cases': ['chat-turn', 'aborted-turn']},
+                {'id': 'row-2', 'environment': 'ubuntu-floor-gnome-x11', 'installation': 'deb', 'architecture': 'arm64',
+                 'capability': 'processes', 'tier': 'installed-functional', 'cases': ['never-ran']},
+            ]
+            catalog = {'environments': [{'id': 'ubuntu-floor-gnome-x11'}]}
+            real_read = runtime.read
+            def read_input(path):
+                return catalog if path == runtime.CATALOG else real_read(path)
+            output = base / 'evidence'
+            with patch.object(runtime, 'ROOT', root), \
+                    patch.object(runtime, 'context', return_value=SimpleNamespace(pw_uid=1001, pw_dir=str(home))), \
+                    patch.object(runtime, 'read', side_effect=read_input), \
+                    patch.object(runtime, 'limits', return_value={'max_files': 64, 'max_bytes': 1 << 20, 'max_file': 1 << 20}), \
+                    patch.object(runtime, 'artifacts', return_value={ARTIFACT['id']: ARTIFACT}), \
+                    patch.object(runtime, 'expand', return_value=rows), \
+                    patch.object(runtime, 'requirements', return_value=[VARIANT]):
+                report = runtime.retain(selected(), checkout, facts(), output)
+            self.assertIs(report['complete'], False)
+            self.assertIs(report['interrupted'], True)
+            self.assertIs(report['complete_matrix_accepted'], False)
+            self.assertEqual(report['case_counts'], {'passed': 1, 'failed': 1, 'unverified': 1})
+            admission = json.loads((output / 'admission.json').read_text())
+            self.assertIs(admission['accepted'], False)
+            self.assertIs(admission['interrupted'], True)
+            self.assertEqual(admission['rows'][0]['cases'], {'chat-turn': 'passed', 'aborted-turn': 'failed'})
+            self.assertEqual(admission['rows'][1]['cases'], {'never-ran': 'unverified'})
+            self.assertEqual(admission['rows'][1]['status'], 'unverified')
+            preserved = json.loads((output / 'target/leaf/evidence/conversation/chat-turn/execution.json').read_text())
+            self.assertEqual(preserved['observations'], {'preserved': True})
+            self.assertFalse((output / 'bootstrap').exists())
+            self.assertFalse((output / 'bootstrap-invocation.json').exists())
+            self.assertEqual(stat.S_IMODE(bootstrap.stat().st_mode), 0o700)
+            for path in output.rglob('*'):
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755 if path.is_dir() else 0o444, path)
+
+    def test_complete_campaign_with_interruption_receipt_is_reported_incomplete(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            patches, root, home, checkout, contract, catalog = self.rehearsal(base)
+            later_raw = json.dumps({'observations': {'reason': 'campaign-interrupted-before-case'}}).encode()
+            later_sha = hashlib.sha256(later_raw).hexdigest()
+            campaign_doc = {'results': [{'cases': [
+                {'id': 'done', 'status': 'passed', 'evidence': []},
+                {'id': 'later', 'status': 'unverified', 'evidence': [{'path': 'cap/later/execution.json', 'sha256': later_sha}]},
+            ]}]}
+            def copy_interrupted(source, destination, **_):
+                destination.mkdir(parents=True, mode=0o700)
+                for name in runtime.LEAF_METADATA_FILES:
+                    (destination / name).write_text('{}')
+                (destination / 'campaign.json').write_text(json.dumps(campaign_doc))
+                (destination / 'execution.json').write_text('{}')
+                (destination / 'evidence/cap/later').mkdir(parents=True)
+                (destination / 'evidence/cap/later/execution.json').write_bytes(later_raw)
+            real_read = runtime.read
+            def read_input(path):
+                if path == runtime.CATALOG:
+                    return catalog
+                if path.name == 'campaign.json':
+                    return campaign_doc
+                return real_read(path)
+            patches[2] = patch.object(runtime, 'read', side_effect=read_input)
+            patches[4] = patch.object(runtime, 'retain_tree', side_effect=copy_interrupted)
+            patches[6] = patch.object(runtime, 'admit', return_value={'accepted': False, 'errors': ['unverified']})
+            output = base / 'evidence'
+            mocks = [item.start() for item in patches]
+            try:
+                report = runtime.retain(selected(), checkout, facts(), output)
+            finally:
+                for item in patches:
+                    item.stop()
+            self.assertIs(report['complete'], False)
+            self.assertIs(report['interrupted'], True)
+            self.assertIs(report['complete_matrix_accepted'], False)
+            self.assertEqual(report['case_counts'], {'passed': 1, 'failed': 0, 'unverified': 1})
+
+    def test_complete_leaf_missing_required_metadata_refuses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            patches, root, home, checkout, contract, catalog = self.rehearsal(base)
+            def copy_missing_metadata(source, destination, **_):
+                destination.mkdir(parents=True, mode=0o700)
+                (destination / 'campaign.json').write_text('{"results": []}')
+                (destination / 'execution.json').write_text('{}')
+            patches[4] = patch.object(runtime, 'retain_tree', side_effect=copy_missing_metadata)
+            mocks = [item.start() for item in patches]
+            try:
+                with self.assertRaisesRegex(ValueError, 'missing required metadata'):
+                    runtime.retain(selected(), checkout, facts(), base / 'evidence')
+            finally:
+                for item in patches:
+                    item.stop()
+            mocks[5].assert_not_called()
+
+    def test_campaign_present_without_execution_receipt_preserves_interrupted_diagnostics(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            root, home, checkout = base / 'rehearsal', base / 'home', base / 'checkout'
+            root.mkdir()
+            home.mkdir()
+            checkout.mkdir()
+            contract = {'controller_commit': 'a' * 40, 'source_commit': '1' * 40, 'artifact_id': ARTIFACT['id'],
+                        'environment_id': 'ubuntu-floor-gnome-x11', 'variant_id': VARIANT['id'],
+                        'execution_nonce': '9' * 32,
+                        'output': str(home / 'installed-observations'), 'bootstrap_frozen': True}
+            (root / 'contract.json').write_text(json.dumps(contract))
+            final = {'format_version': 1, 'source_commit': '1' * 40, 'artifacts': [ARTIFACT]}
+            (root / 'final-artifacts.json').write_text(json.dumps(final))
+            (root / 'execution-request.json').write_text(json.dumps({'execution_nonce': '9' * 32}))
+            leaf_src = home / 'installed-observations'
+            (leaf_src / 'evidence/conversation/chat-turn').mkdir(parents=True)
+            (leaf_src / 'binding.json').write_text(json.dumps({
+                'source_commit': '1' * 40, 'execution_nonce': '9' * 32, 'artifact': ARTIFACT}))
+            # Interrupted between writing campaign.json and execution.json.
+            (leaf_src / 'campaign.json').write_text('{"results": []}')
+            (leaf_src / 'evidence/conversation/chat-turn/execution.json').write_text(json.dumps({
+                'format_version': 1, 'source_commit': '1' * 40, 'artifact': ARTIFACT, 'capability': 'conversation',
+                'case': 'chat-turn', 'status': 'passed', 'observations': {'preserved': True}}))
+            rows = [{'id': 'row-1', 'environment': 'ubuntu-floor-gnome-x11', 'installation': 'deb', 'architecture': 'arm64',
+                     'capability': 'conversation', 'tier': 'installed-functional', 'cases': ['chat-turn']}]
+            catalog = {'environments': [{'id': 'ubuntu-floor-gnome-x11'}]}
+            real_read = runtime.read
+            def read_input(path):
+                return catalog if path == runtime.CATALOG else real_read(path)
+            output = base / 'evidence'
+            with patch.object(runtime, 'ROOT', root), \
+                    patch.object(runtime, 'context', return_value=SimpleNamespace(pw_uid=1001, pw_dir=str(home))), \
+                    patch.object(runtime, 'read', side_effect=read_input), \
+                    patch.object(runtime, 'limits', return_value={'max_files': 64, 'max_bytes': 1 << 20, 'max_file': 1 << 20}), \
+                    patch.object(runtime, 'artifacts', return_value={ARTIFACT['id']: ARTIFACT}), \
+                    patch.object(runtime, 'expand', return_value=rows), \
+                    patch.object(runtime, 'requirements', return_value=[VARIANT]):
+                report = runtime.retain(selected(), checkout, facts(), output)
+            self.assertIs(report['complete'], False)
+            self.assertIs(report['interrupted'], True)
+            self.assertIs(report['complete_matrix_accepted'], False)
+            self.assertEqual(report['case_counts'], {'passed': 1, 'failed': 0, 'unverified': 0})
+
+    def test_campaign_interrupted_ignores_escaped_or_unverified_evidence_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            evidence_dir = base / 'leaf' / 'evidence'
+            evidence_dir.mkdir(parents=True)
+            outside = base / 'outside.json'
+            outside_raw = json.dumps({'reason': 'campaign-interrupted'}).encode()
+            outside.write_bytes(outside_raw)
+            outside_sha = hashlib.sha256(outside_raw).hexdigest()
+            inside = evidence_dir / 'cap' / 'case' / 'execution.json'
+            inside.parent.mkdir(parents=True)
+            inside.write_bytes(outside_raw)
+            campaign_doc = {'results': [{'cases': [
+                {'id': 'escape-rel', 'status': 'unverified', 'evidence': [{'path': '../../outside.json', 'sha256': outside_sha}]},
+                {'id': 'escape-abs', 'status': 'unverified', 'evidence': [{'path': str(outside), 'sha256': outside_sha}]},
+                {'id': 'bad-digest', 'status': 'unverified', 'evidence': [{'path': 'cap/case/execution.json', 'sha256': '0' * 64}]},
+            ]}]}
+            self.assertIs(runtime._campaign_interrupted(campaign_doc, evidence_dir), False)
+
+    def test_interrupted_campaign_rejects_mismatched_binding_or_artifact_as_unverified(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            leaf = base / 'leaf'
+            (leaf / 'evidence/conversation/chat-turn').mkdir(parents=True)
+            contract = {'artifact_id': ARTIFACT['id'], 'environment_id': 'ubuntu-floor-gnome-x11',
+                        'variant_id': VARIANT['id'], 'execution_nonce': '9' * 32}
+            final = {'format_version': 1, 'source_commit': '1' * 40, 'artifacts': [ARTIFACT]}
+            rows = [{'id': 'row-1', 'environment': 'ubuntu-floor-gnome-x11', 'installation': 'deb', 'architecture': 'arm64',
+                     'capability': 'conversation', 'tier': 'installed-functional', 'cases': ['chat-turn']}]
+            catalog = {'environments': [{'id': 'ubuntu-floor-gnome-x11'}]}
+            (leaf / 'evidence/conversation/chat-turn/execution.json').write_text(json.dumps({
+                'format_version': 1, 'source_commit': '1' * 40, 'artifact': ARTIFACT, 'capability': 'conversation',
+                'case': 'chat-turn', 'status': 'passed', 'observations': {'preserved': True}}))
+
+            # Wrong execution_nonce in binding.json downgrades passed -> unverified.
+            (leaf / 'binding.json').write_text(json.dumps({
+                'source_commit': '1' * 40, 'execution_nonce': '0' * 32, 'artifact': ARTIFACT}))
+            with patch.object(runtime, 'artifacts', return_value={ARTIFACT['id']: ARTIFACT}), \
+                    patch.object(runtime, 'expand', return_value=rows), \
+                    patch.object(runtime, 'requirements', return_value=[VARIANT]):
+                admission, counts = runtime._interrupted_admission(catalog, final, contract, '1' * 40, leaf)
+            self.assertEqual(counts, {'passed': 0, 'failed': 0, 'unverified': 1})
+            self.assertEqual(admission['rows'][0]['cases'], {'chat-turn': 'unverified'})
+
+            # Valid binding.json but mismatched artifact in case receipt downgrades passed -> unverified.
+            (leaf / 'binding.json').write_text(json.dumps({
+                'source_commit': '1' * 40, 'execution_nonce': '9' * 32, 'artifact': ARTIFACT}))
+            foreign_artifact = {**ARTIFACT, 'id': 'foreign.deb'}
+            (leaf / 'evidence/conversation/chat-turn/execution.json').write_text(json.dumps({
+                'format_version': 1, 'source_commit': '1' * 40, 'artifact': foreign_artifact, 'capability': 'conversation',
+                'case': 'chat-turn', 'status': 'passed', 'observations': {'preserved': True}}))
+            with patch.object(runtime, 'artifacts', return_value={ARTIFACT['id']: ARTIFACT}), \
+                    patch.object(runtime, 'expand', return_value=rows), \
+                    patch.object(runtime, 'requirements', return_value=[VARIANT]):
+                admission, counts = runtime._interrupted_admission(catalog, final, contract, '1' * 40, leaf)
+            self.assertEqual(counts, {'passed': 0, 'failed': 0, 'unverified': 1})
+            self.assertEqual(admission['rows'][0]['cases'], {'chat-turn': 'unverified'})
 
     def test_a_foreign_contract_or_an_unsafe_evidence_path_refuses_before_copying(self):
         cases = [({'controller_commit': 'b' * 40}, 'evidence'), ({'source_commit': '0' * 40}, 'evidence'),

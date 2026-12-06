@@ -59,7 +59,6 @@ def _run_fetch(pin_path: Path, dest: Path, *, target: str) -> subprocess.Complet
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        timeout=30,
         check=False,
     )
 

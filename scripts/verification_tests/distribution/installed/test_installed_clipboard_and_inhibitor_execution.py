@@ -181,13 +181,14 @@ class ClipboardDriverTests(unittest.TestCase):
         app: _FakeApp,
         composer: _FakeComposerNode,
         receive_paste: bool = True,
+        atspi_exposes_text: bool = True,
         xclip_path: str | None = "/usr/bin/xclip",
         xdotool_path: str | None = "/usr/bin/xdotool",
     ) -> dict:
         clipboard_buf = {"text": ""}
         pasted_buf = {"text": ""}
 
-        if receive_paste:
+        if receive_paste and atspi_exposes_text:
             composer._text = _FakeText(lambda: pasted_buf["text"])
 
         def fake_which(name: str):
@@ -196,16 +197,34 @@ class ClipboardDriverTests(unittest.TestCase):
         def fake_set_clip(text: str, env: dict, xclip_bin: str) -> None:
             clipboard_buf["text"] = text
 
+        def fake_read_clip(env: dict, xclip_bin: str) -> str:
+            return clipboard_buf["text"]
+
         def fake_paste(
             env: dict,
             xdotool_bin: str,
             *,
             window_id: str | None = None,
             pids: list[int] | None = None,
+            focus_callback=None,
+            click_point=None,
+            geometry_callback=None,
+            focus_state_callback=None,
         ) -> str | None:
+            if focus_callback is not None:
+                focus_callback()
             if receive_paste:
                 pasted_buf["text"] = clipboard_buf["text"]
             return window_id
+
+        def fake_subproc_run(cmd, **kwargs):
+            if len(cmd) >= 2 and cmd[1] in ("getactivewindow", "getwindowfocus"):
+                return SimpleNamespace(returncode=0, stdout=b"0x123\n", stderr=b"")
+            if len(cmd) >= 2 and cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=b"X=0\nY=0\nWIDTH=1280\nHEIGHT=800\n", stderr=b"")
+            if len(cmd) >= 4 and cmd[1] == "key" and cmd[-1] == "ctrl+c" and pasted_buf["text"]:
+                clipboard_buf["text"] = pasted_buf["text"]
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -224,7 +243,9 @@ class ClipboardDriverTests(unittest.TestCase):
                     side_effect=lambda a: _FakeDesktopUI(a, [composer]),
                 ),
                 mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set_clip),
+                mock.patch.object(desktop_clipboard, "_read_x11_clipboard", side_effect=fake_read_clip),
                 mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=fake_paste),
+                mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_subproc_run),
                 mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
             ):
                 result = desktop_clipboard.execute_text_and_image_clipboard(BINDING, root)
@@ -294,6 +315,76 @@ class ClipboardDriverTests(unittest.TestCase):
             "installed-desktop-clipboard-tools-unavailable",
         )
         self.assertIs(result["observations"]["xclip_present"], False)
+
+    def test_text_paste_observed_via_sentinel_app_copy_readback_when_atspi_empty(self):
+        app = _FakeApp()
+        composer = _FakeComposerNode(text_getter=lambda: "")
+        ticks = iter([0.0] * 8 + [10.0, 10.1, 10.2, 20.0])
+        with mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)):
+            result = self._run_clipboard(
+                app=app, composer=composer, receive_paste=True, atspi_exposes_text=False
+            )
+        self.assertEqual(result["status"], "unverified")
+        obs = result["observations"]
+        self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertEqual(obs["observation_channel"], "app_copy_readback")
+        self.assertIs(obs["marker_observed_in_composer_atspi"], False)
+
+    def test_send_paste_activates_then_focuses_clicks_and_pastes_and_reads_xclip(self):
+        events: list[str] = []
+
+        def fake_run(cmd, **kwargs):
+            if cmd[0] == "/usr/bin/xclip":
+                return SimpleNamespace(returncode=0, stdout=b"hello", stderr=b"")
+            events.append(" ".join(cmd[1:]))
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"no wm")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"no wm")
+            if cmd[1] == "getwindowfocus":
+                return SimpleNamespace(returncode=0, stdout=b"0x123\n", stderr=b"")
+            if cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=b"X=0\nY=0\nWIDTH=1280\nHEIGHT=800\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run):
+            self.assertEqual(desktop_clipboard._read_x11_clipboard({"DISPLAY": ":99"}, "/usr/bin/xclip"), "hello")
+            wid = desktop_clipboard._send_paste_keystroke(
+                {"DISPLAY": ":99"},
+                "/usr/bin/xdotool",
+                window_id="0x123",
+                focus_callback=lambda: events.append("grabFocus"),
+                click_point=(320, 240),
+            )
+        self.assertEqual(wid, "0x123")
+        self.assertEqual(
+            events,
+            [
+                "windowactivate --sync 0x123",
+                "windowfocus --sync 0x123",
+                "getactivewindow",
+                "getwindowfocus",
+                "grabFocus",
+                "getwindowgeometry --shell 0x123",
+                "mousemove 320 240 click 1",
+                "getactivewindow",
+                "getwindowfocus",
+                "key --clearmodifiers ctrl+v",
+            ],
+        )
+
+        with mock.patch.object(
+            desktop_clipboard.subprocess,
+            "run",
+            return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"err"),
+        ):
+            self.assertEqual(desktop_clipboard._read_x11_clipboard({}, "/usr/bin/xclip"), "")
+
+        ui = _FakeDesktopUI(_FakeApp(), [])
+        comp = SimpleNamespace(getExtents=lambda coord: SimpleNamespace(x=100, y=200, width=80, height=40))
+        node = SimpleNamespace(queryComponent=lambda: comp)
+        self.assertEqual(desktop_clipboard._composer_center(ui, node), (140, 220))
+        self.assertIsNone(desktop_clipboard._composer_center(ui, SimpleNamespace()))
 
     def test_desktop_dispatcher_routes_clipboard_case(self):
         sentinel = {"status": "unverified", "case": "text-and-image-clipboard"}
@@ -380,6 +471,10 @@ class ClipboardDriverTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout=b"0x420001\n", stderr=b"")
             if cmd[1] == "windowactivate":
                 return SimpleNamespace(returncode=1, stdout=b"", stderr=b"no EWMH WM")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"no EWMH WM")
+            if cmd[1] == "getwindowfocus":
+                return SimpleNamespace(returncode=0, stdout=b"0x420001\n", stderr=b"")
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         with mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run):
@@ -394,9 +489,670 @@ class ClipboardDriverTests(unittest.TestCase):
                 ["/usr/bin/xdotool", "search", "--onlyvisible", "--pid", "4242"],
                 ["/usr/bin/xdotool", "windowactivate", "--sync", "0x420001"],
                 ["/usr/bin/xdotool", "windowfocus", "--sync", "0x420001"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+                ["/usr/bin/xdotool", "getwindowfocus"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+                ["/usr/bin/xdotool", "getwindowfocus"],
                 ["/usr/bin/xdotool", "key", "--clearmodifiers", "ctrl+v"],
             ],
         )
+
+    def test_clipboard_missing_component_without_valid_geometry_returns_unverified_without_passing_paste(self):
+        class _NoComponentNode:
+            name = "Describe your idea"
+
+            def getRole(self):
+                return 79
+
+            def queryText(self):
+                raise NotImplementedError()
+
+            def queryComponent(self):
+                raise NotImplementedError()
+
+        class _ZeroExtentsNoFocusNode:
+            name = "Describe your idea"
+
+            def getRole(self):
+                return 79
+
+            def queryText(self):
+                raise NotImplementedError()
+
+            def queryComponent(self):
+                return SimpleNamespace(
+                    grabFocus=mock.Mock(side_effect=NotImplementedError()),
+                    getExtents=lambda _coord: SimpleNamespace(x=0, y=0, width=0, height=0),
+                )
+
+        for label, composer in (
+            ("missing_component", _NoComponentNode()),
+            ("zero_extents_without_focus", _ZeroExtentsNoFocusNode()),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(desktop_clipboard._read_atspi_text(composer), "")
+                self.assertIsNone(desktop_clipboard._focus_composer(composer))
+
+                app = _FakeApp()
+                fake_ui = mock.MagicMock()
+                fake_ui.__enter__.return_value = fake_ui
+                fake_ui.api = SimpleNamespace(DESKTOP_COORDS=0)
+
+                with (
+                    tempfile.TemporaryDirectory() as tmp,
+                    mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+                    mock.patch.object(desktop_clipboard, "InstalledApp", return_value=app),
+                    mock.patch.object(
+                        desktop_clipboard,
+                        "session_environment",
+                        return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+                    ),
+                    mock.patch.object(desktop_clipboard, "interactive_window", return_value={"visible": True}),
+                    mock.patch.object(desktop_clipboard, "DesktopUI", return_value=fake_ui),
+                    mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+                    mock.patch.object(
+                        desktop_clipboard,
+                        "_find_installed_composer",
+                        return_value=({"pid": 4242, "window_id": "0x42"}, composer),
+                    ),
+                    mock.patch.object(desktop_clipboard, "_send_paste_keystroke") as send_paste,
+                    mock.patch.object(desktop_clipboard, "_readback_pasted_via_app_copy") as readback,
+                ):
+                    res = desktop_clipboard.execute_text_and_image_clipboard(BINDING, Path(tmp))
+                    obs = json.loads(
+                        (Path(tmp) / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text()
+                    )["observations"]
+
+                self.assertEqual(res["status"], "unverified")
+                self.assertEqual(obs["reason"], "installed-app-composer-component-unavailable")
+                self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "not_run")
+                self.assertTrue(obs["composer_component_unavailable"])
+                send_paste.assert_not_called()
+                readback.assert_not_called()
+
+    def test_clipboard_query_text_not_implemented_with_valid_geometry_passes_via_app_copy_readback(self):
+        class _NoTextGeometryNode:
+            name = "Describe your idea"
+
+            def getRole(self):
+                return 79
+
+            def getState(self):
+                return SimpleNamespace(contains=lambda state_id: state_id in (99, 100))
+
+            def queryText(self):
+                raise NotImplementedError()
+
+            def queryComponent(self):
+                return SimpleNamespace(
+                    grabFocus=mock.Mock(side_effect=NotImplementedError()),
+                    getExtents=lambda _coord: SimpleNamespace(x=100, y=200, width=400, height=60),
+                )
+
+        composer = _NoTextGeometryNode()
+        app = _FakeApp()
+        fake_ui = mock.MagicMock()
+        fake_ui.__enter__.return_value = fake_ui
+        fake_ui.api = SimpleNamespace(DESKTOP_COORDS=0, STATE_FOCUSED=100)
+
+        clipboard_buf = {"text": ""}
+        pasted_buf = {"text": ""}
+        xdotool_cmds: list[list[str]] = []
+
+        def fake_set(text, _env, _xclip):
+            clipboard_buf["text"] = text
+
+        def fake_read(_env, _xclip):
+            return clipboard_buf["text"]
+
+        def fake_paste(_env, _xdotool, *, click_point=None, **_kwargs):
+            self.assertEqual(click_point, (300, 230))
+            pasted_buf["text"] = clipboard_buf["text"]
+            return "0x42"
+
+        def fake_subproc_run(cmd, **_kwargs):
+            xdotool_cmds.append(cmd)
+            if len(cmd) >= 2 and cmd[1] in ("getactivewindow", "getwindowfocus"):
+                return SimpleNamespace(returncode=0, stdout=b"0x42\n", stderr=b"")
+            if len(cmd) >= 2 and cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=b"X=0\nY=0\nWIDTH=1280\nHEIGHT=800\n", stderr=b"")
+            if len(cmd) >= 4 and cmd[1] == "key" and cmd[-1] == "ctrl+c":
+                clipboard_buf["text"] = pasted_buf["text"]
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        ticks = iter([0.0, 0.5, 3.0, 3.1, 3.2, 10.0])
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(desktop_clipboard, "InstalledApp", return_value=app),
+            mock.patch.object(
+                desktop_clipboard,
+                "session_environment",
+                return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+            ),
+            mock.patch.object(desktop_clipboard, "interactive_window", return_value={"visible": True}),
+            mock.patch.object(desktop_clipboard, "DesktopUI", return_value=fake_ui),
+            mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(
+                desktop_clipboard,
+                "_find_installed_composer",
+                return_value=({"pid": 4242, "window_id": "0x42"}, composer),
+            ),
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set),
+            mock.patch.object(desktop_clipboard, "_read_x11_clipboard", side_effect=fake_read),
+            mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=fake_paste),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_subproc_run),
+            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
+            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+        ):
+            res = desktop_clipboard.execute_text_and_image_clipboard(BINDING, Path(tmp))
+            obs = json.loads(
+                (Path(tmp) / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text()
+            )["observations"]
+
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertEqual(obs["observation_channel"], "app_copy_readback")
+        self.assertEqual(obs["composer_center"], {"x": 300, "y": 230})
+        self.assertIn(
+            ["/usr/bin/xdotool", "mousemove", "300", "230", "click", "1"],
+            xdotool_cmds,
+        )
+
+    def test_clipboard_explicit_focus_refusal_and_unexpected_atspi_errors_fail_closed(self):
+        key_cmds: list[list[str]] = []
+
+        def ok_x11_run(cmd, **_kwargs):
+            if len(cmd) >= 2 and cmd[1] == "key":
+                key_cmds.append(cmd)
+            if len(cmd) >= 2 and cmd[1] in ("getactivewindow", "getwindowfocus"):
+                return SimpleNamespace(returncode=0, stdout=b"0x42\n", stderr=b"")
+            if len(cmd) >= 2 and cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=b"X=0\nY=0\nWIDTH=1280\nHEIGHT=800\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=ok_x11_run):
+            with self.assertRaises(CaseFailed):
+                desktop_clipboard._send_paste_keystroke(
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xdotool",
+                    window_id="0x42",
+                    focus_callback=lambda: False,
+                    click_point=(100, 100),
+                )
+            with self.assertRaises(CaseFailed):
+                desktop_clipboard._send_paste_keystroke(
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xdotool",
+                    window_id="0x42",
+                    focus_callback=lambda: True,
+                    focus_state_callback=lambda: False,
+                )
+        self.assertEqual(key_cmds, [])
+
+        refusing_readback_node = _FakeComposerNode(focus_ok=False)
+        with (
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard"),
+            mock.patch.object(desktop_clipboard, "_read_x11_clipboard", side_effect=lambda _e, _x: "pw-clipboard-sentinel-x"),
+            mock.patch.object(desktop_clipboard.secrets, "token_hex", return_value="x"),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=ok_x11_run),
+        ):
+            with self.assertRaises(CaseFailed):
+                desktop_clipboard._readback_pasted_via_app_copy(
+                    refusing_readback_node,
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xclip",
+                    "/usr/bin/xdotool",
+                    "marker",
+                    window_id="0x42",
+                )
+        self.assertEqual(key_cmds, [])
+
+        ui = _FakeDesktopUI(_FakeApp(), [])
+        broken_comp_node = SimpleNamespace(queryComponent=mock.Mock(side_effect=RuntimeError("dbus broken")))
+        with self.assertRaises(CaseFailed):
+            desktop_clipboard._focus_composer(broken_comp_node)
+        with self.assertRaises(CaseFailed):
+            desktop_clipboard._composer_center(ui, broken_comp_node)
+
+        broken_grab_node = SimpleNamespace(
+            queryComponent=lambda: SimpleNamespace(grabFocus=mock.Mock(side_effect=RuntimeError("focus crashed")))
+        )
+        with self.assertRaises(CaseFailed):
+            desktop_clipboard._focus_composer(broken_grab_node)
+
+        broken_text_node = SimpleNamespace(queryText=mock.Mock(side_effect=RuntimeError("text crashed")))
+        with self.assertRaises(CaseFailed):
+            desktop_clipboard._read_atspi_text(broken_text_node)
+
+    def test_clipboard_failed_or_lost_x11_activation_with_unavailable_atspi_sends_zero_global_input(self):
+        class _GeometryOnlyNoStateNode:
+            name = "Describe your idea"
+
+            def getRole(self):
+                return 79
+
+            def getState(self):
+                raise NotImplementedError()
+
+            def queryText(self):
+                raise NotImplementedError()
+
+            def queryComponent(self):
+                return SimpleNamespace(
+                    grabFocus=mock.Mock(side_effect=NotImplementedError()),
+                    getExtents=lambda _coord: SimpleNamespace(x=100, y=200, width=400, height=60),
+                )
+
+        for label, mode, expected_reason in (
+            ("both_activation_calls_fail", "activate_fail", "installed-app-x11-window-activation-failed"),
+            ("other_window_is_active", "wrong_active", "installed-app-x11-window-not-active"),
+            ("geometry_outside_owned_window", "outside_window", "installed-app-composer-geometry-outside-window"),
+        ):
+            with self.subTest(label=label):
+                composer = _GeometryOnlyNoStateNode()
+                app = _FakeApp()
+                fake_ui = mock.MagicMock()
+                fake_ui.__enter__.return_value = fake_ui
+                fake_ui.api = SimpleNamespace(DESKTOP_COORDS=0)
+                dispatched_input: list[list[str]] = []
+
+                def fake_subproc_run(cmd, **_kwargs):
+                    if len(cmd) >= 2 and cmd[1] in ("key", "mousemove"):
+                        dispatched_input.append(cmd)
+                    if mode == "activate_fail" and cmd[1] in ("windowactivate", "windowfocus"):
+                        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"failed")
+                    if cmd[1] in ("getactivewindow", "getwindowfocus"):
+                        wid = b"0x999\n" if mode == "wrong_active" else b"0x42\n"
+                        return SimpleNamespace(returncode=0, stdout=wid, stderr=b"")
+                    if cmd[1] == "getwindowgeometry":
+                        # When mode == outside_window, window ends at x=200 while composer center is x=300.
+                        geo = b"X=0\nY=0\nWIDTH=200\nHEIGHT=200\n" if mode == "outside_window" else b"X=0\nY=0\nWIDTH=1280\nHEIGHT=800\n"
+                        return SimpleNamespace(returncode=0, stdout=geo, stderr=b"")
+                    return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+                with (
+                    tempfile.TemporaryDirectory() as tmp,
+                    mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+                    mock.patch.object(desktop_clipboard, "InstalledApp", return_value=app),
+                    mock.patch.object(desktop_clipboard, "session_environment", return_value={"DISPLAY": ":99"}),
+                    mock.patch.object(desktop_clipboard, "interactive_window", return_value={"visible": True}),
+                    mock.patch.object(desktop_clipboard, "DesktopUI", return_value=fake_ui),
+                    mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+                    mock.patch.object(
+                        desktop_clipboard,
+                        "_find_installed_composer",
+                        return_value=({"pid": 4242, "window_id": "0x42"}, composer),
+                    ),
+                    mock.patch.object(desktop_clipboard, "_set_x11_clipboard"),
+                    mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_subproc_run),
+                ):
+                    res = desktop_clipboard.execute_text_and_image_clipboard(BINDING, Path(tmp))
+                    obs = json.loads(
+                        (Path(tmp) / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text()
+                    )["observations"]
+
+                self.assertEqual(res["status"], "unverified")
+                self.assertIn(expected_reason, obs["reason"])
+                self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "not_run")
+                self.assertEqual(dispatched_input, [])
+
+        # Also verify copy readback itself refuses to click or send Ctrl+A/C when window focus is lost before readback.
+        dispatched_readback_input: list[list[str]] = []
+
+        def fake_lost_readback_run(cmd, **_kwargs):
+            if len(cmd) >= 2 and cmd[1] in ("key", "mousemove"):
+                dispatched_readback_input.append(cmd)
+            if cmd[1] in ("getactivewindow", "getwindowfocus"):
+                return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        fake_ui = SimpleNamespace(api=SimpleNamespace(DESKTOP_COORDS=0))
+        with (
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard"),
+            mock.patch.object(desktop_clipboard, "_read_x11_clipboard", return_value="pw-clipboard-sentinel-x"),
+            mock.patch.object(desktop_clipboard.secrets, "token_hex", return_value="x"),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_lost_readback_run),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._readback_pasted_via_app_copy(
+                    _GeometryOnlyNoStateNode(),
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xclip",
+                    "/usr/bin/xdotool",
+                    "marker",
+                    ui=fake_ui,
+                    window_id="0x42",
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+        self.assertEqual(dispatched_readback_input, [])
+
+    def test_clipboard_post_click_and_post_first_key_focus_loss_stops_before_next_global_key(self):
+        # 1) Initial activation succeeds, geometry click runs, then active window changes before ctrl+v.
+        paste_events: list[str] = []
+        active_wid = {"wid": b"0x42\n"}
+
+        def fake_paste_run(cmd, **_kwargs):
+            paste_events.append(" ".join(cmd[1:]))
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=active_wid["wid"], stderr=b"")
+            if cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=b"X=0\nY=0\nWIDTH=1280\nHEIGHT=800\n", stderr=b"")
+            if cmd[1] == "mousemove":
+                active_wid["wid"] = b"0x999\n"
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_paste_run):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._send_paste_keystroke(
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xdotool",
+                    window_id="0x42",
+                    focus_callback=lambda: None,
+                    click_point=(300, 230),
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+        self.assertIn("mousemove 300 230 click 1", paste_events)
+        self.assertFalse(any(ev.startswith("key ") for ev in paste_events))
+
+        # 2) Initial activation + click + ctrl+a succeed in readback, then active window changes before ctrl+c.
+        class _GeomOnlyNode:
+            def getState(self):
+                raise NotImplementedError()
+
+            def queryComponent(self):
+                return SimpleNamespace(
+                    grabFocus=mock.Mock(side_effect=NotImplementedError()),
+                    getExtents=lambda _coord: SimpleNamespace(x=100, y=200, width=400, height=60),
+                )
+
+        readback_events: list[str] = []
+        rb_active = {"wid": b"0x42\n"}
+
+        def fake_readback_run(cmd, **_kwargs):
+            readback_events.append(" ".join(cmd[1:]))
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=rb_active["wid"], stderr=b"")
+            if cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=b"X=0\nY=0\nWIDTH=1280\nHEIGHT=800\n", stderr=b"")
+            if cmd[1] == "key" and cmd[-1] == "ctrl+a":
+                rb_active["wid"] = b"0x999\n"
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        fake_ui = SimpleNamespace(api=SimpleNamespace(DESKTOP_COORDS=0))
+        with (
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard"),
+            mock.patch.object(desktop_clipboard, "_read_x11_clipboard", return_value="pw-clipboard-sentinel-x"),
+            mock.patch.object(desktop_clipboard.secrets, "token_hex", return_value="x"),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_readback_run),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._readback_pasted_via_app_copy(
+                    _GeomOnlyNode(),
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xclip",
+                    "/usr/bin/xdotool",
+                    "marker",
+                    ui=fake_ui,
+                    window_id="0x42",
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+        self.assertIn("mousemove 300 230 click 1", readback_events)
+        self.assertIn("key --clearmodifiers ctrl+a", readback_events)
+        self.assertNotIn("key --clearmodifiers ctrl+c", readback_events)
+
+        # 3) Known AT-SPI STATE_FOCUSED flips False after ctrl+a -> terminal before ctrl+c.
+        state_focused = {"val": True}
+        atspi_events: list[str] = []
+
+        class _LosingFocusNode(_FakeComposerNode):
+            def getState(self):
+                return SimpleNamespace(contains=lambda sid: sid == 100 and state_focused["val"])
+
+        def fake_atspi_run(cmd, **_kwargs):
+            atspi_events.append(" ".join(cmd[1:]))
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x42\n", stderr=b"")
+            if cmd[1] == "key" and cmd[-1] == "ctrl+a":
+                state_focused["val"] = False
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        focus_ui = SimpleNamespace(api=SimpleNamespace(DESKTOP_COORDS=0, STATE_FOCUSED=100))
+        with (
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard"),
+            mock.patch.object(desktop_clipboard, "_read_x11_clipboard", return_value="pw-clipboard-sentinel-x"),
+            mock.patch.object(desktop_clipboard.secrets, "token_hex", return_value="x"),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_atspi_run),
+        ):
+            out = desktop_clipboard._readback_pasted_via_app_copy(
+                _LosingFocusNode(focus_ok=True),
+                {"DISPLAY": ":99"},
+                "/usr/bin/xclip",
+                "/usr/bin/xdotool",
+                "marker",
+                ui=focus_ui,
+                window_id="0x42",
+            )
+        self.assertEqual(out, ("", False))
+        self.assertIn("key --clearmodifiers ctrl+a", atspi_events)
+        self.assertNotIn("key --clearmodifiers ctrl+c", atspi_events)
+
+    def test_activate_x11_window_accepts_owned_sibling_and_pid_windows_but_rejects_foreign(self):
+        # 1) Multi-window GTK/WebKitGTK app: search returns [0x100, 0x200]; Mutter activates 0x200.
+        def fake_sibling(cmd, **_kwargs):
+            if cmd[1] == "search":
+                return SimpleNamespace(returncode=0, stdout=b"0x100\n0x200\n", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x200\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_sibling),
+        ):
+            wid = desktop_clipboard._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
+        self.assertEqual(int(wid, 0), 0x200)
+
+        # 2) Active window ID differs from searched ID, but getwindowpid confirms owned PID.
+        def fake_owned_pid(cmd, **_kwargs):
+            if cmd[1] == "search":
+                return SimpleNamespace(returncode=0, stdout=b"0x100\n", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x300\n", stderr=b"")
+            if cmd[1] == "getwindowpid":
+                return SimpleNamespace(returncode=0, stdout=b"4242\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_owned_pid),
+        ):
+            wid = desktop_clipboard._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
+        self.assertEqual(int(wid, 0), 0x300)
+
+        # 3) Foreign active window (different PID) must STILL fail closed!
+        def fake_foreign_pid(cmd, **_kwargs):
+            if cmd[1] == "search":
+                return SimpleNamespace(returncode=0, stdout=b"0x100\n", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
+            if cmd[1] == "getwindowpid":
+                return SimpleNamespace(returncode=0, stdout=b"9999\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_foreign_pid),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._activate_x11_window({"DISPLAY": ":99"}, "/usr/bin/xdotool", pids=[4242])
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
+    def test_clipboard_wrong_sibling_foreign_ewmh_and_wayland_display_scoping_fail_closed(self):
+        # 1) Pinned window_id="0x100" must reject a sibling window 0x200 of the same PID.
+        def fake_pinned_sibling(cmd, **_kwargs):
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x200\n", stderr=b"")
+            if cmd[1] == "getwindowpid":
+                return SimpleNamespace(returncode=0, stdout=b"4242\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_pinned_sibling),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._activate_x11_window(
+                    {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x100", pids=[4242]
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
+        # 2) Foreign EWMH getactivewindow (0x999) must NOT fall through to getwindowfocus (0x100).
+        def fake_foreign_ewmh(cmd, **_kwargs):
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x999\n", stderr=b"")
+            if cmd[1] == "getwindowfocus":
+                return SimpleNamespace(returncode=0, stdout=b"0x100\n", stderr=b"")
+            if cmd[1] == "getwindowpid":
+                return SimpleNamespace(returncode=0, stdout=b"9999\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_foreign_ewmh),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._activate_x11_window(
+                    {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x100", pids=[4242]
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
+        # 3) Sibling window 0x200 active during PID discovery while composer is in 0x100 -> outside active window, zero keys.
+        dispatched_keys: list[list[str]] = []
+
+        def fake_wrong_sibling_geo(cmd, **_kwargs):
+            if len(cmd) >= 2 and cmd[1] in ("key", "mousemove"):
+                dispatched_keys.append(cmd)
+            if cmd[1] == "search":
+                return SimpleNamespace(returncode=0, stdout=b"0x100\n0x200\n", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x200\n", stderr=b"")
+            if cmd[1] == "getwindowgeometry":
+                # Active sibling 0x200 is at x=900..1300 while composer is at (300, 230).
+                return SimpleNamespace(returncode=0, stdout=b"X=900\nY=0\nWIDTH=400\nHEIGHT=300\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        composer_in_100 = SimpleNamespace(
+            queryComponent=lambda: SimpleNamespace(
+                grabFocus=lambda: True,
+                getExtents=lambda _coord: SimpleNamespace(x=100, y=200, width=400, height=60),
+            )
+        )
+        fake_ui = SimpleNamespace(api=SimpleNamespace(DESKTOP_COORDS=0))
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard"),
+            mock.patch.object(desktop_clipboard, "_read_x11_clipboard", return_value="pw-clipboard-sentinel-x"),
+            mock.patch.object(desktop_clipboard.secrets, "token_hex", return_value="x"),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_wrong_sibling_geo),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._readback_pasted_via_app_copy(
+                    composer_in_100,
+                    {"DISPLAY": ":99"},
+                    "/usr/bin/xclip",
+                    "/usr/bin/xdotool",
+                    "marker",
+                    ui=fake_ui,
+                    pids=[4242],
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-composer-geometry-outside-window")
+        self.assertEqual(dispatched_keys, [])
+
+        # 4) Stale DISPLAY in os.environ must not leak into Wayland session.
+        with (
+            mock.patch.dict(os.environ, {"DISPLAY": ":0"}, clear=False),
+            mock.patch.object(
+                desktop_clipboard,
+                "session_environment",
+                return_value={"WAYLAND_DISPLAY": "wayland-0", "XDG_SESSION_TYPE": "wayland"},
+            ),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._clipboard_env(_FakeApp())
+        self.assertEqual(str(ctx.exception), "installed-desktop-x11-display-unavailable")
+
+    def test_clipboard_misplaced_focus_negative_control_rejects_copy_readback(self):
+        class _UnfocusedComposerNode(_FakeComposerNode):
+            def getState(self):
+                # Editable (99) but NOT focused (100): another control holds focus.
+                return SimpleNamespace(contains=lambda state_id: state_id == 99)
+
+            def queryText(self):
+                raise NotImplementedError()
+
+        composer = _UnfocusedComposerNode(focus_ok=True)
+        app = _FakeApp()
+        fake_ui = mock.MagicMock()
+        fake_ui.__enter__.return_value = fake_ui
+        fake_ui.api = SimpleNamespace(DESKTOP_COORDS=0, STATE_FOCUSED=100)
+
+        clipboard_buf = {"text": ""}
+        other_control_buf = {"text": ""}
+
+        def fake_set(text, _env, _xclip):
+            clipboard_buf["text"] = text
+
+        def fake_read(_env, _xclip):
+            return clipboard_buf["text"]
+
+        def fake_paste(_env, _xdotool, **_kwargs):
+            # Simulate paste landing in some OTHER focused control instead of composer.
+            other_control_buf["text"] = clipboard_buf["text"]
+            return "0x42"
+
+        def fake_subproc_run(cmd, **_kwargs):
+            if len(cmd) >= 2 and cmd[1] in ("getactivewindow", "getwindowfocus"):
+                return SimpleNamespace(returncode=0, stdout=b"0x42\n", stderr=b"")
+            if len(cmd) >= 2 and cmd[1] == "getwindowgeometry":
+                return SimpleNamespace(returncode=0, stdout=b"X=0\nY=0\nWIDTH=1280\nHEIGHT=800\n", stderr=b"")
+            if len(cmd) >= 4 and cmd[1] == "key" and cmd[-1] == "ctrl+c":
+                clipboard_buf["text"] = other_control_buf["text"]
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        ticks = iter([0.0, 0.5, 3.0, 3.1, 3.2, 10.0])
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(desktop_clipboard, "InstalledApp", return_value=app),
+            mock.patch.object(
+                desktop_clipboard,
+                "session_environment",
+                return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+            ),
+            mock.patch.object(desktop_clipboard, "interactive_window", return_value={"visible": True}),
+            mock.patch.object(desktop_clipboard, "DesktopUI", return_value=fake_ui),
+            mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(
+                desktop_clipboard,
+                "_find_installed_composer",
+                return_value=({"pid": 4242, "window_id": "0x42"}, composer),
+            ),
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set),
+            mock.patch.object(desktop_clipboard, "_read_x11_clipboard", side_effect=fake_read),
+            mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=fake_paste),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_subproc_run),
+            mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
+            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+        ):
+            res = desktop_clipboard.execute_text_and_image_clipboard(BINDING, Path(tmp))
+            obs = json.loads(
+                (Path(tmp) / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text()
+            )["observations"]
+
+        self.assertEqual(res["status"], "failed")
+        self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "failed")
+        self.assertEqual(obs["observation_channel"], "none")
 
     def test_descendant_pids_bfs_finds_3hop_painted_wolf_code_under_pw_launch(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -429,6 +1185,8 @@ class ClipboardDriverTests(unittest.TestCase):
 
     def test_send_paste_keystroke_nonzero_raises_unavailable(self):
         def fake_run(cmd, **kwargs):
+            if cmd[1] in ("getactivewindow", "getwindowfocus"):
+                return SimpleNamespace(returncode=0, stdout=b"0x99\n", stderr=b"")
             if cmd[1] == "key":
                 return SimpleNamespace(returncode=1, stdout=b"", stderr=b"xtest failed")
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")

@@ -1,6 +1,6 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 
 const invokeMock = vi.fn();
 
@@ -11,7 +11,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { Composer } from "./Composer.tsx";
 import { mockAttachmentCapabilities } from "../../api/mocks/fixtures.ts";
 import { setPreflightReport } from "../../platform/persistence/preflight-report.ts";
-import { resetComposerDraftsForTests } from "../../chat/composer/composer-drafts.ts";
+import {
+  flushComposerDraftsToDisk,
+  resetComposerDraftsForTests,
+} from "../../chat/composer/composer-drafts.ts";
 import { resetComposerAttachmentsForTests } from "../../chat/composer/composer-attachment-store.ts";
 import { resetComposerDocumentStoreForTests } from "../../chat/composer/composer-document-store.ts";
 import { resetDispatcherForTests } from "../../shortcuts/dispatcher.ts";
@@ -50,15 +53,21 @@ describe("Composer Linux portal file attachment", () => {
     });
   });
 
-  afterEach(() => {
-    invokeMock.mockReset();
-    setPreflightReport(undefined);
-    resetDispatcherForTests();
+  afterEach(async () => {
+    cleanup();
+    resetComposerDocumentStoreForTests();
     if (originalTauri === undefined) {
       delete win.__TAURI_INTERNALS__;
     } else {
       win.__TAURI_INTERNALS__ = originalTauri;
     }
+    await flushComposerDraftsToDisk();
+    resetComposerDraftsForTests();
+    resetComposerAttachmentsForTests();
+    resetAppStateSnapshotForTests();
+    invokeMock.mockReset();
+    setPreflightReport(undefined);
+    resetDispatcherForTests();
     if (originalPlatform) {
       Object.defineProperty(Navigator.prototype, "platform", originalPlatform);
     }

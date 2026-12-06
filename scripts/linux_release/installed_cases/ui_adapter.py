@@ -69,14 +69,47 @@ def _activate_control(node) -> bool:
         return False
 
 
-def _fill_first(ui, labels: tuple[str, ...], value: str) -> str:
+def _fill_first(
+    ui,
+    labels: tuple[str, ...],
+    value: str,
+    *,
+    require_showing: bool = True,
+    dialog_name: str | None = None,
+    allow_keyboard_fallback: bool = False,
+    prefer_keyboard: bool = False,
+) -> str:
+    attempts: list[dict] = []
+    fill_kwargs: dict = {}
+    if not require_showing:
+        fill_kwargs['require_showing'] = False
+    if dialog_name is not None:
+        fill_kwargs['dialog_name'] = dialog_name
+    if allow_keyboard_fallback:
+        fill_kwargs['allow_keyboard_fallback'] = True
+    if prefer_keyboard:
+        fill_kwargs['prefer_keyboard'] = True
     for name in labels:
         try:
-            ui.fill(ui.api.ROLE_ENTRY, name, value)
+            if fill_kwargs:
+                ui.fill(ui.api.ROLE_ENTRY, name, value, **fill_kwargs)
+            else:
+                ui.fill(ui.api.ROLE_ENTRY, name, value)
             return name
-        except CaseUnavailable:
+        except CaseUnavailable as error:
+            attempts.append({
+                'label': name,
+                'reason': str(error),
+                'observations': dict(getattr(error, 'observations', {}) or {}),
+            })
             continue
-    raise CaseUnavailable(f'installed UI entry unavailable: {labels[0]}')
+    err = CaseUnavailable(f'installed UI entry unavailable: {labels[0]}')
+    err.observations = {
+        'reason': str(err),
+        'entry_attempts': attempts,
+        **({'dialog_name': dialog_name} if dialog_name is not None else {}),
+    }
+    raise err
 
 
 def dismiss_first_run_gate(ui, timeout: float = 25.0) -> list[str]:
@@ -203,10 +236,26 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
                     'visible_buttons': sorted(buttons)[:40],
                 }
             raise
-        ui.click('OpenAI-compatible')
-        _fill_first(ui, PROVIDER_NAME_FIELDS, label)
-        _fill_first(ui, PROVIDER_URL_FIELDS, fixture.base_url)
-        ui.click('Add AI provider')
+        ui.click('OpenAI-compatible', require_showing=False, dialog_name='Add an AI provider')
+        _fill_first(
+            ui,
+            PROVIDER_NAME_FIELDS,
+            label,
+            require_showing=False,
+            dialog_name='Add an AI provider',
+            allow_keyboard_fallback=True,
+            prefer_keyboard=True,
+        )
+        _fill_first(
+            ui,
+            PROVIDER_URL_FIELDS,
+            fixture.base_url,
+            require_showing=False,
+            dialog_name='Add an AI provider',
+            allow_keyboard_fallback=True,
+            prefer_keyboard=True,
+        )
+        ui.click('Add AI provider', require_showing=False, dialog_name='Add an AI provider')
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         witness = provider_for_endpoint(app, label, fixture.base_url)

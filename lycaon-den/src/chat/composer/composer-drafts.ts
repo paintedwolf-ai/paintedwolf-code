@@ -118,8 +118,7 @@ export async function flushComposerDraftsToDisk(): Promise<void> {
   clearTimeout(persistTimer);
   persistTimer = undefined;
   const persisted = persistComposerDraftSnapshot();
-  await flushAppState();
-  await persisted;
+  await Promise.all([persisted, flushAppState()]);
 }
 
 /** Reset module state between tests. */

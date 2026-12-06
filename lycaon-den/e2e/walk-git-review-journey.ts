@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect } from "@playwright/test";
+import { animationsFinished } from "./fixtures/settle.ts";
 import { apiConfig, modelIndependentWebE2e, openProjectFilesFixture } from "./helpers.ts";
 import type { ProjectSourceReadResponse, SourceWalkResponse, SourceWorkspace } from "../src/api/types.ts";
 
@@ -118,6 +119,11 @@ export function registerGitReviewJourney(browserName: "chromium" | "webkit"): vo
     await expect(currentDocument).toContainText("export const value = 2;");
     await expect(page.getByTestId("walk-git-review")).not.toBeVisible();
     await expect(page.getByTestId("files-pane-presentation")).toHaveAttribute("aria-busy", "true");
+    // Wait for the retained-wait fade/grayscale transition to settle so the
+    // two corner snapshots compare identical paint except for the injected marker.
+    const presentationContent = page.locator(".den-files-pane-presentation__content");
+    await expect(presentationContent).toHaveAttribute("data-retained", "true");
+    await animationsFinished(presentationContent);
     const deckBounds = await page.locator(".den-files-pane-presentation__content > .den-files-tab-deck").boundingBox();
     expect(deckBounds).not.toBeNull();
     const corner = { x: Math.floor(deckBounds!.x + deckBounds!.width - 24), y: Math.floor(deckBounds!.y + deckBounds!.height - 24), width: 8, height: 8 };

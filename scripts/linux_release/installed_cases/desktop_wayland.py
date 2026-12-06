@@ -14,7 +14,9 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -33,623 +35,22 @@ NON_US_PHYSICAL_KEYCODES = (21, 44, 39)  # evdev KEY_Y, KEY_Z, KEY_SEMICOLON
 NON_US_ALTGR_KEYCODE = (100, 18)  # evdev KEY_RIGHTALT + KEY_E -> '€' under de
 NON_US_EXPECTED_US_PREFIX = "yz;"
 NON_US_EXPECTED_DE = "zyö€"
-_ONBOARDING_PRIORITY_LABELS = (
-    "Files and chat",
-    "Skip",
-    "Skip for now",
-    "Continue without a local model",
-    "Continue without configuring a model",
-    "Continue",
-    "Get started",
-    "Start",
-    "Done",
+from .wayland.session import (
+    PureWaylandSession,
+    _COMPOSER_NAMES,
+    _ONBOARDING_PRIORITY_LABELS,
+    _OWNED_AT_SPI_APP_NAMES,
+    _check_tools,
+    _extract_pw_nodes,
+    _walk_sway_tree,
 )
-
-_SWAY_CONFIG = """\
-xwayland disable
-output HEADLESS-1 mode 1280x800@60Hz scale 1 pos 0 0
-input * xkb_layout "de"
-default_border normal 2
-"""
-
-_US_XKB_INPUT = """\
-xkb_keymap {
-  xkb_keycodes  { include "evdev+aliases(qwerty)" };
-  xkb_types     { include "complete" };
-  xkb_compat    { include "complete" };
-  xkb_symbols   { include "pc+us+inet(evdev)" };
-};
-"""
-
-_VK_PROTOCOL_XML = """\
-<?xml version="1.0" encoding="UTF-8"?>
-<protocol name="virtual_keyboard_unstable_v1">
-  <interface name="zwp_virtual_keyboard_v1" version="1">
-    <request name="keymap">
-      <arg name="format" type="uint"/>
-      <arg name="fd" type="fd"/>
-      <arg name="size" type="uint"/>
-    </request>
-    <request name="key">
-      <arg name="time" type="uint"/>
-      <arg name="key" type="uint"/>
-      <arg name="state" type="uint"/>
-    </request>
-    <request name="modifiers">
-      <arg name="mods_depressed" type="uint"/>
-      <arg name="mods_latched" type="uint"/>
-      <arg name="mods_locked" type="uint"/>
-      <arg name="group" type="uint"/>
-    </request>
-    <request name="destroy" type="destructor"/>
-  </interface>
-  <interface name="zwp_virtual_keyboard_manager_v1" version="1">
-    <request name="create_virtual_keyboard">
-      <arg name="seat" type="object" interface="wl_seat"/>
-      <arg name="id" type="new_id" interface="zwp_virtual_keyboard_v1"/>
-    </request>
-  </interface>
-</protocol>
-"""
-
-_VK_COMBO_C = """\
-#define _GNU_SOURCE
-#include <fcntl.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <wayland-client.h>
-#include "vk-client.h"
-
-static struct wl_seat *seat = NULL;
-static struct zwp_virtual_keyboard_manager_v1 *vk_mgr = NULL;
-
-static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t ver) {
-    (void)data; (void)ver;
-    if (strcmp(iface, wl_seat_interface.name) == 0) {
-        seat = wl_registry_bind(reg, name, &wl_seat_interface, 1);
-    } else if (strcmp(iface, zwp_virtual_keyboard_manager_v1_interface.name) == 0) {
-        vk_mgr = wl_registry_bind(reg, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
-    }
-}
-static void reg_remove(void *data, struct wl_registry *reg, uint32_t name) { (void)data; (void)reg; (void)name; }
-static const struct wl_registry_listener reg_listener = { reg_global, reg_remove };
-
-static void send_key(struct wl_display *d, struct zwp_virtual_keyboard_v1 *vk, uint32_t code, uint32_t state) {
-    zwp_virtual_keyboard_v1_key(vk, 100, code, state);
-    wl_display_flush(d);
-    usleep(30000);
-}
-
-int main(int argc, char **argv) {
-    if (argc < 3) return 2;
-    int kfd = open(argv[1], O_RDONLY);
-    if (kfd < 0) return 1;
-    struct stat st;
-    if (fstat(kfd, &st) < 0) { close(kfd); return 1; }
-    size_t sz = (size_t)st.st_size + 1;
-    char *buf = calloc(1, sz);
-    if (!buf || read(kfd, buf, (size_t)st.st_size) != st.st_size) { close(kfd); free(buf); return 1; }
-    close(kfd);
-    int mfd = memfd_create("xkb", MFD_CLOEXEC);
-    if (mfd < 0 || write(mfd, buf, sz) != (ssize_t)sz) { free(buf); return 1; }
-    lseek(mfd, 0, SEEK_SET);
-    free(buf);
-    struct wl_display *d = wl_display_connect(NULL);
-    if (!d) return 1;
-    struct wl_registry *reg = wl_display_get_registry(d);
-    wl_registry_add_listener(reg, &reg_listener, NULL);
-    wl_display_roundtrip(d);
-    if (!seat || !vk_mgr) return 1;
-    struct zwp_virtual_keyboard_v1 *vk = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_mgr, seat);
-    zwp_virtual_keyboard_v1_keymap(vk, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, mfd, (uint32_t)sz);
-    wl_display_roundtrip(d);
-    close(mfd);
-    usleep(150000);
-    for (int i = 2; i < argc; i++) {
-        const char *cmd = argv[i];
-        uint32_t code = 0;
-        int ctrl = 0;
-        if (strcmp(cmd, "ctrl+v") == 0) { ctrl = 1; code = 47; }
-        else if (strcmp(cmd, "ctrl+c") == 0) { ctrl = 1; code = 46; }
-        else if (strcmp(cmd, "ctrl+a") == 0) { ctrl = 1; code = 30; }
-        else if (strcmp(cmd, "backspace") == 0) { ctrl = 0; code = 14; }
-        else continue;
-        if (ctrl) {
-            send_key(d, vk, 29, 1);
-            zwp_virtual_keyboard_v1_modifiers(vk, 4, 0, 0, 0); wl_display_flush(d); usleep(30000);
-        }
-        send_key(d, vk, code, 1);
-        send_key(d, vk, code, 0);
-        if (ctrl) {
-            zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0); wl_display_flush(d); usleep(30000);
-            send_key(d, vk, 29, 0);
-        }
-        usleep(120000);
-    }
-    usleep(300000);
-    zwp_virtual_keyboard_v1_destroy(vk);
-    wl_display_roundtrip(d);
-    wl_display_disconnect(d);
-    return 0;
-}
-"""
-
-_PEER_WINDOW_PY = """\
-import gi
-gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk
-w = Gtk.Window(title="pw-wayland-tiling-peer")
-w.set_default_size(400, 400)
-w.show_all()
-Gtk.main()
-"""
-
-
-def _check_tools(required: tuple[str, ...]) -> dict[str, str]:
-    found: dict[str, str] = {}
-    missing: list[str] = []
-    for name in required:
-        path = shutil.which(name)
-        if not path:
-            missing.append(name)
-        else:
-            found[name] = path
-    if missing:
-        err = CaseUnavailable("pure-wayland-tooling-unavailable")
-        err.observations = {"missing_tools": missing}
-        raise err
-    return found
-
-
-def _walk_sway_tree(node: dict, output_name: str | None = None):
-    cur_out = node.get("name") if node.get("type") == "output" else output_name
-    yield cur_out, node
-    for child in node.get("nodes", []) + node.get("floating_nodes", []):
-        yield from _walk_sway_tree(child, cur_out)
-
-
-def _extract_pw_nodes(tree: dict) -> tuple[list[dict], int, int]:
-    pw_nodes: list[dict] = []
-    xwayland_count = 0
-    xdg_shell_count = 0
-    for out_name, n in _walk_sway_tree(tree):
-        if n.get("shell") == "xwayland":
-            xwayland_count += 1
-        if n.get("shell") == "xdg_shell":
-            xdg_shell_count += 1
-        if n.get("app_id") == "dev.paintedwolf.code" or (n.get("name") or "").startswith("Painted Wolf"):
-            pw_nodes.append({
-                "id": n.get("id"),
-                "output": out_name,
-                "name": n.get("name"),
-                "app_id": n.get("app_id"),
-                "shell": n.get("shell"),
-                "pid": n.get("pid"),
-                "visible": n.get("visible"),
-                "focused": n.get("focused"),
-                "border": n.get("border"),
-                "current_border_width": n.get("current_border_width"),
-                "rect": n.get("rect"),
-                "deco_rect": n.get("deco_rect"),
-                "window_rect": n.get("window_rect"),
-            })
-    return pw_nodes, xwayland_count, xdg_shell_count
-
-
-class PureWaylandSession:
-    """Isolated headless sway (xwayland disable) session hosting the installed app."""
-
-    def __init__(self, binding: dict, *, need_vk_combo: bool = False):
-        self.binding = binding
-        self.need_vk_combo = need_vk_combo
-        self.tmpdir: Path | None = None
-        self.env: dict[str, str] = {}
-        self._procs: list[subprocess.Popen] = []
-        self._dbus_proc: subprocess.Popen | None = None
-        self._sway_proc: subprocess.Popen | None = None
-        self.vk_bin: Path | None = None
-        self.us_xkb: Path | None = None
-        self.app_stdout = b""
-        self.app_stderr = b""
-
-    def __enter__(self) -> PureWaylandSession:
-        tools = ["sway", "swaymsg", "dbus-daemon"]
-        if self.need_vk_combo:
-            tools.extend(["gcc", "wayland-scanner", "xkbcomp"])
-        _check_tools(tuple(tools))
-        bound_launcher = (self.binding.get("launcher") or {}).get("path")
-        launcher = Path(bound_launcher) if bound_launcher else Path("/usr/libexec/painted-wolf-code/pw-launch")
-        if not launcher.is_file():
-            raise CaseUnavailable("installed-pw-launch-unavailable")
-
-        self.tmpdir = Path(tempfile.mkdtemp(prefix="pw-wayland-case-"))
-        home = self.tmpdir / "home"
-        runtime = self.tmpdir / "run"
-        home.mkdir(mode=0o700)
-        runtime.mkdir(mode=0o700)
-        (self.tmpdir / "sway.conf").write_text(_SWAY_CONFIG)
-
-        if self.need_vk_combo:
-            self._build_vk_combo()
-
-        # Isolated session D-Bus without DISPLAY
-        dbus_sock = runtime / "bus"
-        self.env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "HOME": str(home),
-            "XDG_RUNTIME_DIR": str(runtime),
-            "XDG_SESSION_TYPE": "wayland",
-            "XDG_CURRENT_DESKTOP": "sway",
-            "WLR_BACKENDS": "headless",
-            "WLR_LIBINPUT_NO_DEVICES": "1",
-            "WLR_RENDERER": "pixman",
-            "GDK_BACKEND": "wayland",
-            "GTK_A11Y": "atspi",
-            "ACCESSIBILITY_ENABLED": "1",
-            "NO_AT_BRIDGE": "0",
-            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={dbus_sock}",
-        }
-        self._dbus_proc = subprocess.Popen(
-            ["dbus-daemon", "--session", f"--address=unix:path={dbus_sock}", "--nofork"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=self.env,
-        )
-        self._procs.append(self._dbus_proc)
-        for _ in range(30):
-            if dbus_sock.exists():
-                break
-            time.sleep(0.1)
-
-        atspi_bin = Path("/usr/libexec/at-spi-bus-launcher")
-        if atspi_bin.is_file():
-            self._procs.append(
-                subprocess.Popen(
-                    [str(atspi_bin), "--launch-immediately"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    env=self.env,
-                )
-            )
-            time.sleep(0.4)
-            for prop in ("IsEnabled", "ScreenReaderEnabled"):
-                subprocess.run(
-                    [
-                        "gdbus", "call", "--session", "--dest", "org.a11y.Bus",
-                        "--object-path", "/org/a11y/bus",
-                        "--method", "org.freedesktop.DBus.Properties.Set",
-                        "org.a11y.Status", prop, "<true>",
-                    ],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    env=self.env,
-                    check=False,
-                )
-
-        self._sway_proc = subprocess.Popen(
-            ["sway", "-c", str(self.tmpdir / "sway.conf")],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=self.env,
-        )
-        self._procs.append(self._sway_proc)
-        for _ in range(50):
-            socks = list(runtime.glob("sway-ipc.*.sock"))
-            wls = [p for p in runtime.glob("wayland-*") if not p.name.endswith(".lock")]
-            if socks and wls:
-                self.env["SWAYSOCK"] = str(socks[0])
-                self.env["WAYLAND_DISPLAY"] = wls[0].name
-                break
-            time.sleep(0.2)
-        if "SWAYSOCK" not in self.env or "WAYLAND_DISPLAY" not in self.env:
-            raise CaseUnavailable("headless-sway-failed-to-initialize")
-
-        subprocess.run(
-            [
-                "dbus-update-activation-environment",
-                "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
-                "GDK_BACKEND", "GTK_A11Y", "ACCESSIBILITY_ENABLED", "NO_AT_BRIDGE",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=self.env,
-            check=False,
-        )
-
-        self._app_out_file = (self.tmpdir / "app-stdout.bin").open("wb")
-        self._app_err_file = (self.tmpdir / "app-stderr.bin").open("wb")
-        self._procs.append(
-            subprocess.Popen(
-                [str(launcher)],
-                stdout=self._app_out_file,
-                stderr=self._app_err_file,
-                env=self.env,
-            )
-        )
-        deadline = time.monotonic() + 45.0
-        while time.monotonic() < deadline:
-            nodes, _, _ = self.pw_nodes()
-            if nodes and self.health_status() == 200:
-                return self
-            time.sleep(0.5)
-        raise CaseFailed("installed app failed to reach healthy xdg_shell window under pure Wayland")
-
-    def _build_vk_combo(self) -> None:
-        assert self.tmpdir is not None
-        xkb_in = self.tmpdir / "us.xkb.in"
-        self.us_xkb = self.tmpdir / "us.xkb"
-        xkb_in.write_text(_US_XKB_INPUT)
-        r = subprocess.run(["xkbcomp", "-xkb", str(xkb_in), str(self.us_xkb)], capture_output=True, check=False)
-        if r.returncode != 0:
-            raise CaseUnavailable("xkbcomp-us-keymap-unavailable")
-        xml = self.tmpdir / "virtual-keyboard-unstable-v1.xml"
-        hdr = self.tmpdir / "vk-client.h"
-        proto = self.tmpdir / "vk-proto.c"
-        src = self.tmpdir / "vk_combo.c"
-        self.vk_bin = self.tmpdir / "vk_combo"
-        xml.write_text(_VK_PROTOCOL_XML)
-        src.write_text(_VK_COMBO_C)
-        for cmd in (
-            ["wayland-scanner", "client-header", str(xml), str(hdr)],
-            ["wayland-scanner", "private-code", str(xml), str(proto)],
-            ["gcc", "-O2", "-o", str(self.vk_bin), str(src), str(proto), "-lwayland-client"],
-        ):
-            res = subprocess.run(cmd, capture_output=True, check=False)
-            if res.returncode != 0:
-                raise CaseUnavailable("wayland-virtual-keyboard-helper-build-unavailable")
-
-    def __exit__(self, exc_type, exc, tb) -> bool:
-        for proc in reversed(self._procs):
-            try:
-                proc.terminate()
-            except OSError:
-                pass
-        time.sleep(0.3)
-        for proc in reversed(self._procs):
-            try:
-                proc.kill()
-                proc.wait(timeout=2)
-            except Exception:
-                pass
-        for f in (getattr(self, "_app_out_file", None), getattr(self, "_app_err_file", None)):
-            if f is not None:
-                try:
-                    f.close()
-                except OSError:
-                    pass
-        if self.tmpdir is not None:
-            for attr, fname in (("app_stdout", "app-stdout.bin"), ("app_stderr", "app-stderr.bin")):
-                p = self.tmpdir / fname
-                if p.is_file():
-                    setattr(self, attr, p.read_bytes()[: 1 << 20])
-            doc_mount = self.tmpdir / "run" / "doc"
-            for umount in ("fusermount3", "fusermount"):
-                if shutil.which(umount):
-                    subprocess.run([umount, "-u", str(doc_mount)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-                    break
-            shutil.rmtree(self.tmpdir, ignore_errors=True)
-        return False
-
-    def run(self, cmd: list[str], *, timeout: float = 10.0) -> tuple[int, str, str]:
-        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env, timeout=timeout, check=False)
-        return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
-
-    def swaymsg_json(self, kind: str):
-        rc, out, err = self.run(["swaymsg", "-t", kind])
-        if rc != 0:
-            raise CaseFailed(f"swaymsg -t {kind} failed: rc={rc} err={err.strip()}")
-        return json.loads(out)
-
-    def swaymsg_cmd(self, command: str) -> dict:
-        rc, out, err = self.run(["swaymsg", command])
-        return {"rc": rc, "stdout": out.strip(), "stderr": err.strip()}
-
-    def pw_nodes(self) -> tuple[list[dict], int, int]:
-        return _extract_pw_nodes(self.swaymsg_json("get_tree"))
-
-    def health_status(self) -> int | None:
-        if self.tmpdir is None:
-            return None
-        for root in (self.tmpdir / "home", self.tmpdir / "run"):
-            for c in root.rglob("daemon.json"):
-                try:
-                    d = json.loads(c.read_text())
-                    with urllib.request.urlopen(f"http://{d.get('host', '127.0.0.1')}:{d['port']}/health", timeout=3) as r:
-                        return r.status
-                except Exception:
-                    continue
-        return None
-
-    def xwayland_processes(self, proc_root: Path = Path("/proc")) -> tuple[int, str]:
-        sway_pid = getattr(self._sway_proc, "pid", None)
-        if not isinstance(sway_pid, int) or sway_pid <= 0:
-            return 1, ""
-        children: dict[int, list[tuple[int, str]]] = {}
-        try:
-            entries = list(proc_root.iterdir())
-        except OSError:
-            return 1, ""
-        for entry in entries:
-            if not entry.name.isdigit():
-                continue
-            try:
-                stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
-                lparen = stat.find("(")
-                rparen = stat.rfind(")")
-                if lparen < 0 or rparen <= lparen:
-                    continue
-                comm = stat[lparen + 1 : rparen]
-                fields = stat[rparen + 2 :].split()
-                if len(fields) < 2:
-                    continue
-                children.setdefault(int(fields[1]), []).append((int(entry.name), comm))
-            except (OSError, ValueError):
-                continue
-        matches: list[str] = []
-        queue = [sway_pid]
-        seen = {sway_pid}
-        while queue:
-            cur = queue.pop(0)
-            for child_pid, comm in children.get(cur, ()):
-                if child_pid in seen:
-                    continue
-                seen.add(child_pid)
-                if comm == "Xwayland":
-                    matches.append(f"{child_pid} {comm}")
-                queue.append(child_pid)
-        if matches:
-            return 0, "\n".join(matches)
-        return 1, ""
-
-    def send_vk_combos(self, *combos: str) -> tuple[int, str]:
-        if self.vk_bin is None or self.us_xkb is None:
-            raise CaseUnavailable("wayland-virtual-keyboard-helper-not-built")
-        rc, _, err = self.run([str(self.vk_bin), str(self.us_xkb), *combos])
-        return rc, err.strip()
-
-    def type_text(self, text: str) -> tuple[int, str]:
-        rc, _, err = self.run(["wtype", "-s", "200", "-d", "25", text, "-s", "150"])
-        return rc, err.strip()
-
-    def start_wl_copy(self, text: str) -> subprocess.Popen:
-        proc = subprocess.Popen(
-            ["wl-copy", "--foreground", "--type", "text/plain;charset=utf-8"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            env=self.env,
-        )
-        assert proc.stdin is not None
-        proc.stdin.write(text.encode("utf-8"))
-        proc.stdin.close()
-        time.sleep(0.4)
-        return proc
-
-    def read_wl_paste(self) -> tuple[int, str, str]:
-        return self.run(["wl-paste", "--no-newline"])
-
-    def spawn_peer_window(self) -> subprocess.Popen:
-        assert self.tmpdir is not None
-        peer = self.tmpdir / "peer_window.py"
-        peer.write_text(_PEER_WINDOW_PY)
-        return subprocess.Popen(["python3", str(peer)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env)
-
-    def focus_and_get_composer(self):
-        try:
-            import pyatspi
-        except ImportError:
-            raise CaseUnavailable("pyatspi-unavailable") from None
-
-        def pw_apps():
-            desktop = pyatspi.Registry.getDesktop(0)
-            return [
-                desktop.getChildAtIndex(i)
-                for i in range(desktop.childCount)
-                if desktop.getChildAtIndex(i) is not None
-                and "paintedwolf" in (desktop.getChildAtIndex(i).name or "").lower()
-            ]
-
-        def iter_desc(node, limit=4000):
-            stack, seen = [node], 0
-            while stack and seen < limit:
-                cur = stack.pop()
-                if cur is None:
-                    continue
-                seen += 1
-                yield cur
-                try:
-                    for i in range(cur.childCount - 1, -1, -1):
-                        stack.append(cur.getChildAtIndex(i))
-                except Exception:
-                    pass
-
-        def find_once():
-            roles = {pyatspi.ROLE_ENTRY, pyatspi.ROLE_TEXT, pyatspi.ROLE_DOCUMENT_TEXT, pyatspi.ROLE_PARAGRAPH}
-            for app in pw_apps():
-                for n in iter_desc(app):
-                    try:
-                        st = n.getState()
-                        if n.getRole() in roles and st.contains(pyatspi.STATE_EDITABLE) and st.contains(pyatspi.STATE_SHOWING):
-                            nm = (n.name or "").lower()
-                            if "search" not in nm and "filter" not in nm and "api key" not in nm:
-                                return n
-                    except Exception:
-                        pass
-            return None
-
-        # Dismiss first-launch onboarding if present
-        for _ in range(8):
-            if find_once() is not None:
-                break
-            buttons = {}
-            for app in pw_apps():
-                for n in iter_desc(app):
-                    try:
-                        st = n.getState()
-                        if not (st.contains(pyatspi.STATE_SHOWING) and st.contains(pyatspi.STATE_SENSITIVE)):
-                            continue
-                        nm = (n.name or "").strip()
-                        if not nm:
-                            continue
-                        is_btn = n.getRole() == pyatspi.ROLE_PUSH_BUTTON
-                        for lbl in _ONBOARDING_PRIORITY_LABELS:
-                            if nm == lbl or nm.startswith(lbl):
-                                if lbl not in buttons or is_btn:
-                                    buttons[lbl] = n
-                                break
-                    except Exception:
-                        pass
-            chosen = next((buttons[lbl] for lbl in _ONBOARDING_PRIORITY_LABELS if lbl in buttons), None)
-            if chosen is None:
-                break
-            try:
-                action = chosen.queryAction()
-                if action.nActions > 0:
-                    action.doAction(0)
-            except Exception:
-                break
-            time.sleep(0.8)
-
-        for _ in range(15):
-            comp = find_once()
-            if comp is not None:
-                self.swaymsg_cmd('[app_id="dev.paintedwolf.code"] focus')
-                if not comp.queryComponent().grabFocus():
-                    raise CaseFailed("installed app composer refused AT-SPI grabFocus() under pure Wayland")
-                return comp
-            time.sleep(0.3)
-        raise CaseFailed("installed app composer not found via AT-SPI under pure Wayland")
-
-    def read_composer_text(self, composer) -> str:
-        t = composer.queryText()
-        length = t.characterCount
-        if type(length) is not int or length < 0:
-            raise CaseFailed("installed app composer returned invalid AT-SPI text length")
-        return t.getText(0, min(length, 65536)) if length > 0 else ""
-
-    def send_compositor_physical_keys(self, keycodes: tuple[int, ...], altgr_pair: tuple[int, int]) -> None:
-        """Deliver real physical evdev keycodes through a compositor-governed keyboard.
-
-        Per Decision 087, wtype's ad-hoc virtual keyboard keymap bypasses compositor
-        XKB layout translation and MUST NOT be used to verify physical layout switching.
-        Headless sway with WLR_LIBINPUT_NO_DEVICES=1 has no physical evdev keyboard;
-        raise CaseUnavailable until a compositor-governed device (e.g. QEMU virtio-keyboard)
-        is attached.
-        """
-        raise CaseUnavailable("non-us-layout-requires-compositor-governed-physical-keyboard")
-
-    def clear_composer(self, composer) -> None:
-        self.send_vk_combos("ctrl+a", "backspace")
-        time.sleep(0.2)
-
-    def streams(self) -> dict[str, bytes]:
-        return {"stdout": self.app_stdout, "stderr": self.app_stderr}
-
+from .wayland.templates import (
+    _PEER_WINDOW_PY,
+    _SWAY_CONFIG,
+    _US_XKB_INPUT,
+    _VK_COMBO_C,
+    _VK_PROTOCOL_XML,
+)
 
 def _assert_pure_wayland(session: PureWaylandSession) -> dict:
     display = session.env.get("DISPLAY")
@@ -672,7 +73,11 @@ def _assert_pure_wayland(session: PureWaylandSession) -> dict:
 def _run_clipboard_no_xwayland(session: PureWaylandSession, obs: dict) -> None:
     _check_tools(("wl-copy", "wl-paste", "wtype"))
     obs["pure_wayland_pre"] = _assert_pure_wayland(session)
-    composer = session.focus_and_get_composer()
+    if hasattr(session, "focus_and_get_clipboard_target"):
+        composer, target_meta = session.focus_and_get_clipboard_target()
+        obs.update(target_meta)
+    else:
+        composer = session.focus_and_get_composer()
 
     # 1. Paste-in: wl-copy -> standard-XKB Ctrl+V -> AT-SPI queryText()
     marker_in = f"pw-wayland-in-{secrets.token_hex(6)}"
@@ -913,8 +318,18 @@ _HANDLERS = {
 }
 
 
-def execute_pure_wayland_case(binding: dict, capability: str, case: str, root: Path) -> dict:
-    """Execute one of the 5 pure-Wayland cases inside an isolated headless sway session."""
+_PURE_WAYLAND_SESSION_CLASS = PureWaylandSession
+
+
+def _execute_pure_wayland_case_inprocess(
+    binding: dict,
+    capability: str,
+    case: str,
+    root: Path,
+    *,
+    scratch_dir: Path | None = None,
+) -> dict:
+    """Execute one pure-Wayland case in the current Python process."""
     entry = _HANDLERS.get((capability, case))
     if entry is None:
         return retain(binding, capability, case, root, "unverified", {"reason": "unknown-pure-wayland-case"})
@@ -922,7 +337,7 @@ def execute_pure_wayland_case(binding: dict, capability: str, case: str, root: P
     observations: dict = {}
     streams: dict[str, bytes] = {}
     status = "failed"
-    session = PureWaylandSession(binding, need_vk_combo=need_vk)
+    session = PureWaylandSession(binding, need_vk_combo=need_vk, scratch_dir=scratch_dir)
     try:
         with session:
             handler(session, observations)
@@ -938,3 +353,187 @@ def execute_pure_wayland_case(binding: dict, capability: str, case: str, root: P
     finally:
         streams = session.streams()
     return retain(binding, capability, case, root, status, observations, streams)
+
+
+def execute_pure_wayland_case(
+    binding: dict,
+    capability: str,
+    case: str,
+    root: Path,
+    *,
+    subprocess_timeout: float = 180.0,
+) -> dict:
+    """Execute one of the 5 pure-Wayland cases inside an isolated headless sway session.
+
+    Spawns a fresh per-case Python subprocess in its own process group with a
+    parent-owned scratch directory so libatspi's process-global cached accessibility
+    bus pointer cannot contaminate sequential pure-Wayland cases and so timeout or
+    interruption always reaps the entire child process group and removes the scratch dir.
+    """
+    entry = _HANDLERS.get((capability, case))
+    if entry is None:
+        return retain(binding, capability, case, root, "unverified", {"reason": "unknown-pure-wayland-case"})
+    if PureWaylandSession is not _PURE_WAYLAND_SESSION_CLASS:
+        return _execute_pure_wayland_case_inprocess(binding, capability, case, root)
+
+    _, need_vk = entry
+    tools = ["sway", "swaymsg", "dbus-daemon"]
+    if need_vk:
+        tools.extend(["gcc", "wayland-scanner", "xkbcomp"])
+    try:
+        _check_tools(tuple(tools))
+    except CaseUnavailable as error:
+        return retain(
+            binding,
+            capability,
+            case,
+            root,
+            "unverified",
+            {
+                "error_type": type(error).__name__,
+                "reason": str(error),
+                "failure_observations": getattr(error, "observations", {}),
+            },
+        )
+
+    scripts_root = str(Path(__file__).resolve().parents[2])
+    child_env = dict(os.environ)
+    existing_pp = child_env.get("PYTHONPATH", "")
+    child_env["PYTHONPATH"] = f"{scripts_root}:{existing_pp}" if existing_pp else scripts_root
+    payload = json.dumps({
+        "binding": binding,
+        "capability": capability,
+        "case": case,
+        "root": str(root),
+    }).encode("utf-8")
+
+    scratch_dir = Path(tempfile.mkdtemp(prefix="pw-wayland-case-"))
+    proc: subprocess.Popen | None = None
+    try:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "linux_release.installed_cases.desktop_wayland",
+                "--run-case",
+                "--scratch-dir",
+                str(scratch_dir),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=child_env,
+            start_new_session=True,
+        )
+        stdout, stderr = proc.communicate(input=payload, timeout=subprocess_timeout)
+        rc = proc.returncode
+    except subprocess.TimeoutExpired:
+        return retain(
+            binding,
+            capability,
+            case,
+            root,
+            "failed",
+            {
+                "error_type": "TimeoutExpired",
+                "reason": f"pure-wayland-subprocess-timeout: {subprocess_timeout}s",
+            },
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return retain(
+            binding,
+            capability,
+            case,
+            root,
+            "failed",
+            {"error_type": type(error).__name__, "reason": f"pure-wayland-subprocess-error: {error}"},
+        )
+    finally:
+        if proc is not None:
+            pgid = getattr(proc, "pid", None)
+            if isinstance(pgid, int) and pgid > 0:
+                try:
+                    os.killpg(pgid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
+                except Exception:
+                    pass
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+                try:
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass
+            for stream in (getattr(proc, "stdin", None), getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+        doc_mount = scratch_dir / "run" / "doc"
+        if doc_mount.exists():
+            for umount in ("fusermount3", "fusermount"):
+                if shutil.which(umount):
+                    subprocess.run([umount, "-u", str(doc_mount)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                    break
+        shutil.rmtree(scratch_dir, ignore_errors=True)
+
+    if rc != 0:
+        return retain(
+            binding,
+            capability,
+            case,
+            root,
+            "failed",
+            {
+                "error_type": "SubprocessFailed",
+                "reason": f"pure-wayland-subprocess-rc={rc}",
+                "stderr_tail": stderr.decode("utf-8", "replace")[-1000:],
+            },
+        )
+    try:
+        return json.loads(stdout.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return retain(
+            binding,
+            capability,
+            case,
+            root,
+            "failed",
+            {
+                "error_type": type(error).__name__,
+                "reason": "pure-wayland-subprocess-invalid-json",
+                "stderr_tail": stderr.decode("utf-8", "replace")[-1000:],
+            },
+        )
+
+
+def _main(argv: list[str]) -> int:
+    if not argv or argv[0] != "--run-case":
+        return 2
+    scratch_dir: Path | None = None
+    if len(argv) == 3 and argv[1] == "--scratch-dir":
+        scratch_dir = Path(argv[2])
+    elif len(argv) != 1:
+        return 2
+    req = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    result = _execute_pure_wayland_case_inprocess(
+        req["binding"],
+        req["capability"],
+        req["case"],
+        Path(req["root"]),
+        scratch_dir=scratch_dir,
+    )
+    sys.stdout.write(json.dumps(result))
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main(sys.argv[1:]))

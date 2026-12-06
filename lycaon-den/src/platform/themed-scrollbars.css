@@ -161,6 +161,11 @@
   z-index: 4;
 }
 
+/* Deep rows entering view preserve the vertical track height. */
+.den-files-tree-scroll-frame[data-overlayscrollbars~="host"] > .os-scrollbar-vertical {
+  bottom: 0;
+}
+
 .den-files-tree-scroll-frame[data-overlayscrollbars~="host"]
   > .den-files-tree-scroll {
   flex: 1 1 auto;

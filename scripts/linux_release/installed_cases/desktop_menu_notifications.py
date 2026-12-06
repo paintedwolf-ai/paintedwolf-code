@@ -73,20 +73,127 @@ def _find_x11_window_id(env: dict[str, str], xdotool_bin: str, pids: list[int]) 
     return None
 
 
-def _send_window_key(
+def _is_x11_session(session: dict | None, env: dict[str, str]) -> bool:
+    """Return True only when the active graphical session is genuinely X11.
+
+    Prevents a stale DISPLAY (e.g. XWayland or inherited host DISPLAY) from
+    authorizing xdotool pointer or keyboard input on a Wayland session.
+    """
+    session_dict = session if isinstance(session, dict) else {}
+    session_type = str(
+        session_dict.get("Type") or session_dict.get("type") or env.get("XDG_SESSION_TYPE") or ""
+    ).strip().lower()
+    if session_type:
+        return session_type == "x11" and bool(str(env.get("DISPLAY") or "").strip())
+    if str(env.get("WAYLAND_DISPLAY") or "").strip():
+        return False
+    return bool(str(env.get("DISPLAY") or "").strip())
+
+
+def _normalize_x11_window_id(raw: str | None) -> int | None:
+    if not raw:
+        return None
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    token = stripped.splitlines()[0].strip()
+    if not token:
+        return None
+    try:
+        wid = int(token, 0)
+    except ValueError:
+        return None
+    return wid if wid > 0 else None
+
+
+def _active_x11_window_id(env: dict[str, str], xdotool_bin: str) -> str | None:
+    for query in ("getactivewindow", "getwindowfocus"):
+        result = subprocess.run(
+            [xdotool_bin, query],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+        if result.returncode == 0:
+            raw = result.stdout.decode("utf-8", errors="replace").strip()
+            if _normalize_x11_window_id(raw) is not None:
+                return raw.splitlines()[0].strip()
+    return None
+
+
+def _require_active_x11_window(env: dict[str, str], xdotool_bin: str, target_wid: str | None) -> None:
+    target_wid_int = _normalize_x11_window_id(target_wid)
+    active_wid_int = _normalize_x11_window_id(_active_x11_window_id(env, xdotool_bin))
+    if target_wid_int is None or active_wid_int != target_wid_int:
+        raise CaseUnavailable("installed-app-x11-window-not-active")
+
+
+def _verify_point_in_x11_window(
     env: dict[str, str],
     xdotool_bin: str,
-    keyspec: str,
+    window_id: str,
+    point: tuple[int, int],
+) -> None:
+    geo = subprocess.run(
+        [xdotool_bin, "getwindowgeometry", "--shell", window_id],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=5,
+        check=False,
+    )
+    if geo.returncode != 0:
+        raise CaseUnavailable(f"installed-app-x11-window-geometry-unavailable: rc={geo.returncode}")
+    parsed: dict[str, int] = {}
+    for line in geo.stdout.decode("utf-8", errors="replace").splitlines():
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip().upper()
+        if key in {"X", "Y", "WIDTH", "HEIGHT"}:
+            try:
+                parsed[key] = int(value.strip())
+            except ValueError:
+                raise CaseUnavailable("installed-app-x11-window-geometry-invalid") from None
+    if not {"X", "Y", "WIDTH", "HEIGHT"}.issubset(parsed):
+        raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
+    win_x, win_y = parsed["X"], parsed["Y"]
+    win_w, win_h = parsed["WIDTH"], parsed["HEIGHT"]
+    if win_w <= 0 or win_h <= 0:
+        raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
+    cx, cy = point
+    if not (win_x <= cx < win_x + win_w and win_y <= cy < win_y + win_h):
+        raise CaseUnavailable("installed-app-menu-geometry-outside-window")
+
+
+def _activate_x11_window(
+    env: dict[str, str],
+    xdotool_bin: str,
     *,
     window_id: str | None = None,
     pids: list[int] | None = None,
-) -> str | None:
+) -> str:
     target_wid = window_id
     if not target_wid and pids:
         target_wid = _find_x11_window_id(env, xdotool_bin, pids)
-    if target_wid:
-        act = subprocess.run(
-            [xdotool_bin, "windowactivate", "--sync", target_wid],
+    if not target_wid or _normalize_x11_window_id(target_wid) is None:
+        raise CaseUnavailable("installed-app-x11-window-unavailable")
+    act = subprocess.run(
+        [xdotool_bin, "windowactivate", "--sync", target_wid],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=5,
+        check=False,
+    )
+    if act.returncode != 0:
+        foc = subprocess.run(
+            [xdotool_bin, "windowfocus", "--sync", target_wid],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -94,16 +201,31 @@ def _send_window_key(
             timeout=5,
             check=False,
         )
-        if act.returncode != 0:
-            subprocess.run(
-                [xdotool_bin, "windowfocus", "--sync", target_wid],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                env=env,
-                timeout=5,
-                check=False,
+        if foc.returncode != 0:
+            raise CaseUnavailable(
+                f"installed-app-x11-window-activation-failed: activate_rc={act.returncode} focus_rc={foc.returncode}"
             )
+    _require_active_x11_window(env, xdotool_bin, target_wid)
+    return target_wid
+
+
+def _send_window_key(
+    env: dict[str, str],
+    xdotool_bin: str,
+    keyspec: str,
+    *,
+    window_id: str | None = None,
+    pids: list[int] | None = None,
+    activate: bool = True,
+) -> str:
+    target_wid = (
+        _activate_x11_window(env, xdotool_bin, window_id=window_id, pids=pids)
+        if activate
+        else (window_id or (_find_x11_window_id(env, xdotool_bin, pids) if pids else None))
+    )
+    if not target_wid or _normalize_x11_window_id(target_wid) is None:
+        raise CaseUnavailable("installed-app-x11-window-unavailable")
+    _require_active_x11_window(env, xdotool_bin, target_wid)
     result = subprocess.run(
         [xdotool_bin, "key", "--clearmodifiers", keyspec],
         stdin=subprocess.DEVNULL,
@@ -147,12 +269,52 @@ def _find_app_menu_control(ui: DesktopUI, timeout: float = 10.0):
     raise CaseUnavailable("installed-app-menu-control-not-found")
 
 
+def _control_center(ui: DesktopUI, node) -> tuple[int, int] | None:
+    coords = getattr(ui.api, "DESKTOP_COORDS", 0)
+    try:
+        ext = node.queryComponent().getExtents(coords)
+    except Exception:
+        return None
+    if getattr(ext, "width", 0) <= 0 or getattr(ext, "height", 0) <= 0:
+        return None
+    return int(ext.x) + max(int(ext.width) // 2, 1), int(ext.y) + max(int(ext.height) // 2, 1)
+
+
+def _click_x11_point(
+    env: dict[str, str],
+    xdotool_bin: str,
+    point: tuple[int, int],
+    *,
+    window_id: str | None = None,
+    session: dict | None = None,
+) -> bool:
+    if not _is_x11_session(session, env):
+        return False
+    if not window_id or _normalize_x11_window_id(window_id) is None:
+        return False
+    try:
+        _require_active_x11_window(env, xdotool_bin, window_id)
+        _verify_point_in_x11_window(env, xdotool_bin, window_id, point)
+    except CaseUnavailable:
+        return False
+    cx, cy = point
+    result = subprocess.run(
+        [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=5,
+        check=False,
+    )
+    return result.returncode == 0
+
+
 def _visible_menu_items(ui: DesktopUI, deadline: float) -> list[str]:
     menu_roles = {
         int(ui.api.ROLE_MENU_ITEM),
         int(ui.api.ROLE_CHECK_MENU_ITEM),
         int(ui.api.ROLE_RADIO_MENU_ITEM),
-        int(ui.api.ROLE_LIST_ITEM),
     }
     items: list[str] = []
     for _, window in ui.windows(deadline):
@@ -181,22 +343,6 @@ def _focus_first_visible_menu_item(ui: DesktopUI, deadline: float) -> bool:
                 except Exception:
                     return False
     return False
-
-
-def _active_x11_window_id(env: dict[str, str], xdotool_bin: str) -> str | None:
-    result = subprocess.run(
-        [xdotool_bin, "getactivewindow"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        env=env,
-        timeout=5,
-        check=False,
-    )
-    if result.returncode != 0:
-        return None
-    wid = result.stdout.decode("utf-8", errors="replace").strip()
-    return wid or None
 
 
 def _is_session_locked(env: dict[str, str], session: dict) -> bool:
@@ -291,9 +437,16 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
             if health["status"] != 200:
                 raise CaseFailed(f"installed app engine /health returned {health['status']}")
 
+            session = app.observations.get("session", {})
+            session_env = session_environment(session)
             env = dict(os.environ)
-            env.update(session_environment(app.observations.get("session", {})))
+            for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XAUTHORITY"):
+                env.pop(key, None)
+            env.update(session_env)
             env["LC_ALL"] = "C"
+
+            if not _is_x11_session(session, env):
+                raise CaseUnavailable("x11-session-required-for-xdotool-input")
 
             with DesktopUI(app) as ui:
                 identity, menu_control = _find_app_menu_control(ui)
@@ -302,30 +455,63 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                     "role": int(menu_control.getRole()),
                     "name": (menu_control.name or "").strip(),
                 }
+                candidate_pids = [
+                    pid
+                    for pid in (identity.get("pid"), getattr(app.process, "pid", None))
+                    if isinstance(pid, int) and pid > 0
+                ]
+                # Activate the X11 window BEFORE opening/focusing the menu so Mutter
+                # focus-in does not clobber menu-item focus between grabFocus and Escape.
+                target_wid = _activate_x11_window(
+                    env,
+                    xdotool_bin,
+                    window_id=identity.get("window_id"),
+                    pids=candidate_pids,
+                )
                 baseline_items = _visible_menu_items(ui, time.monotonic() + 3.0)
                 observations["baseline_menu_items_count"] = len(baseline_items)
 
-                action = menu_control.queryAction()
-                if action.nActions <= 0 or action.doAction(0) is not True:
-                    raise CaseFailed("installed app menu control refused AT-SPI doAction(0)")
+                # Click the App menu button via X11 pointer when extents are available so
+                # Mutter/WebKitGTK receives real X11 keyboard focus for the subsequent Escape.
+                menu_point = _control_center(ui, menu_control)
+                opened_via_x11_click = False
+                if menu_point is not None:
+                    opened_via_x11_click = _click_x11_point(
+                        env,
+                        xdotool_bin,
+                        menu_point,
+                        window_id=target_wid,
+                        session=session,
+                    )
+                observations["menu_opened_via_x11_click"] = opened_via_x11_click
+                if not opened_via_x11_click:
+                    action = menu_control.queryAction()
+                    if action.nActions <= 0 or action.doAction(0) is not True:
+                        raise CaseFailed("installed app menu control refused AT-SPI doAction(0)")
 
                 opened_items: list[str] = []
-                deadline = time.monotonic() + 5.0
+                deadline = time.monotonic() + (2.0 if opened_via_x11_click else 5.0)
                 while time.monotonic() < deadline:
                     current_items = _visible_menu_items(ui, time.monotonic() + 2.0)
                     if len(current_items) > len(baseline_items):
                         opened_items = current_items
                         break
                     time.sleep(0.1)
+                if not opened_items and opened_via_x11_click:
+                    action = menu_control.queryAction()
+                    if action.nActions <= 0 or action.doAction(0) is not True:
+                        raise CaseFailed("installed app menu control refused AT-SPI doAction(0)")
+                    deadline = time.monotonic() + 5.0
+                    while time.monotonic() < deadline:
+                        current_items = _visible_menu_items(ui, time.monotonic() + 2.0)
+                        if len(current_items) > len(baseline_items):
+                            opened_items = current_items
+                            break
+                        time.sleep(0.1)
                 observations["opened_menu_items"] = opened_items[:20]
                 if not opened_items:
                     raise CaseFailed("installed app menu did not open visible menu items via AT-SPI")
 
-                candidate_pids = [
-                    pid
-                    for pid in (identity.get("pid"), getattr(app.process, "pid", None))
-                    if isinstance(pid, int) and pid > 0
-                ]
                 observations["menu_item_focused_via_atspi"] = _focus_first_visible_menu_item(
                     ui, time.monotonic() + 2.0
                 )
@@ -333,10 +519,12 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                     env,
                     xdotool_bin,
                     "Escape",
-                    window_id=identity.get("window_id"),
+                    window_id=target_wid,
                     pids=candidate_pids,
+                    activate=False,
                 )
                 escape_attempts = 1
+                time.sleep(0.2)
 
                 dismissed = False
                 after_items: list[str] = []
@@ -349,13 +537,20 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
                         break
                     if escape_attempts < 2:
                         # Retry once in case the first X11 Escape only woke an idle screensaver.
+                        target_wid = _activate_x11_window(
+                            env,
+                            xdotool_bin,
+                            window_id=observations["dismiss_target_window_id"] or target_wid,
+                            pids=candidate_pids,
+                        )
                         _focus_first_visible_menu_item(ui, time.monotonic() + 1.0)
                         _send_window_key(
                             env,
                             xdotool_bin,
                             "Escape",
-                            window_id=observations["dismiss_target_window_id"] or identity.get("window_id"),
+                            window_id=target_wid,
                             pids=candidate_pids,
+                            activate=False,
                         )
                         escape_attempts += 1
                     time.sleep(0.1)

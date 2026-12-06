@@ -134,3 +134,47 @@ class InstalledLeafFailureTests(unittest.TestCase):
             stack.enter_context(patch.object(leaf, 'execute_case', side_effect=case))
             self.invoke(Path(directory) / 'leaf')
         self.assertEqual(events, ['install', 'bind', 'first-launch', 'environment', 'case'])
+
+    def test_controlled_interruption_preserves_completed_receipts_and_marks_later_cases_unverified(self):
+        for kind in ('attribute', 'sigterm', 'keyboard'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+                self.fixture(stack, lambda *args: None)
+                rows = [
+                    {'environment': 'guest', 'installation': 'deb', 'architecture': 'amd64', 'capability': 'conversation',
+                     'cases': ['completed-case', 'interrupted-case', 'skipped-in-row'], 'id': 'row-1', 'tier': 'supported'},
+                    {'environment': 'guest', 'installation': 'deb', 'architecture': 'amd64', 'capability': 'processes',
+                     'cases': ['never-ran'], 'id': 'row-2', 'tier': 'supported'},
+                ]
+                stack.enter_context(patch.object(leaf, 'expand', return_value=rows))
+                def run_case(binding, capability, case, root):
+                    if case == 'completed-case':
+                        return retain(binding, capability, case, root, 'passed', {'preserved': True})
+                    if case == 'interrupted-case':
+                        if kind == 'attribute':
+                            retain(binding, capability, case, root, 'unverified', {'partial': True})
+                            raise AttributeError("'NoneType' object has no attribute 'childCount'")
+                        if kind == 'sigterm':
+                            import os, signal
+                            os.kill(os.getpid(), signal.SIGTERM)
+                        raise KeyboardInterrupt('operator interrupt')
+                    self.fail(f'later case {case} should not execute after interruption')
+                stack.enter_context(patch.object(leaf, 'execute_case', side_effect=run_case))
+                output = Path(directory) / 'leaf'
+                if kind == 'keyboard':
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.invoke(output)
+                    campaign = json.loads((output / 'campaign.json').read_text())
+                else:
+                    campaign = self.invoke(output)
+                self.assertTrue((output / 'execution.json').is_file())
+                row1, row2 = campaign['results']
+                self.assertEqual(row1['status'], 'failed')
+                self.assertEqual([(c['id'], c['status']) for c in row1['cases']],
+                                 [('completed-case', 'passed'), ('interrupted-case', 'failed'), ('skipped-in-row', 'unverified')])
+                self.assertEqual(row2['status'], 'unverified')
+                self.assertEqual([(c['id'], c['status']) for c in row2['cases']], [('never-ran', 'unverified')])
+                completed_doc = json.loads((output / 'evidence/conversation/completed-case/execution.json').read_text())
+                self.assertEqual(completed_doc['observations'], {'preserved': True})
+                later_doc = json.loads((output / 'evidence/processes/never-ran/execution.json').read_text())
+                self.assertEqual(later_doc['observations'], {'reason': 'campaign-interrupted-before-case',
+                                                             'interrupted_by': 'conversation/interrupted-case'})

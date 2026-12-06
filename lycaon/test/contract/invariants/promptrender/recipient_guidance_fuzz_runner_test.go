@@ -178,6 +178,17 @@ var loadFuzzEnvOnce = sync.OnceValues(func() (*fuzzWorkerEnv, error) {
 			oarRender: oar.NewRenderer(guidance.NewStaticRejectFormatter(hintCfg), noopNudgeFormatter{}),
 		})
 	}
+	// Mirror production's per-session overlay anchor resolver (app/build_oar.go)
+	// so fuzz session IDs resolve bindings against their overlay's anchor.Registry
+	// while non-fuzz session IDs fall through to DefaultRegistry().
+	overlayAnchors := make(map[string]*anchor.Registry, len(bundles)*2)
+	for _, b := range bundles {
+		overlayAnchors["wsess-fuzz:"+b.overlay.ID] = b.anchorReg
+		overlayAnchors["sess-fuzz-inj:"+b.overlay.ID] = b.anchorReg
+	}
+	anchor.SetAnchorsFor(func(_ context.Context, sessionID string) *anchor.Registry {
+		return overlayAnchors[sessionID]
+	})
 	return &fuzzWorkerEnv{domains: domains, overlays: bundles, factTypes: factTypes, capFacts: capFacts}, nil
 })
 
@@ -1162,6 +1173,7 @@ func runCoordinatorInjectTwoTurnFuzzCheck(
 	kind := kinds[itemSel%len(kinds)]
 	rep.SelectedContribution = "inject:coordinator:" + kind
 
+	sessID := "sess-fuzz-inj:" + bundle.overlay.ID
 	renderOne := func(st hoststate.CoordinatorState, auth hoststate.TurnAuthority, cache *hoststate.RenderCache) (string, error) {
 		key := hoststate.RenderCacheKey("fuzz-cinj:"+kind+":"+st.ID, bundle.overlay.Catalog.Revision, nil, map[string]any{
 			"auth":       auth.Digest,
@@ -1171,7 +1183,7 @@ func runCoordinatorInjectTwoTurnFuzzCheck(
 		text, _, err := cache.RenderOrReuse(key, func() (string, error) {
 			switch kind {
 			case "turn-state":
-				return inject.RenderTurnStateBlock(ctx, bundle.injRender, "sess-fuzz-inj", inject.TurnStateInjectInput{
+				return inject.RenderTurnStateBlock(ctx, bundle.injRender, sessID, inject.TurnStateInjectInput{
 					Reader:           auth.Reader,
 					ProgressSnapshot: "- [ ] inspect",
 					VerifyRequired:   st.Posture == api.SessionPostureBuild,
@@ -1181,16 +1193,16 @@ func runCoordinatorInjectTwoTurnFuzzCheck(
 				})
 			case "board-orientation":
 				snap := api.BoardSnapshot{Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 12}}
-				return inject.RenderBoardOrientationInject(ctx, bundle.injRender, auth.Reader, "sess-fuzz-inj", snap, packboard.InjectScopeFull, false, true, jobClock)
+				return inject.RenderBoardOrientationInject(ctx, bundle.injRender, auth.Reader, sessID, snap, packboard.InjectScopeFull, false, true, jobClock)
 			case "implement-spawn":
-				return inject.RenderImplementSpawnInject(ctx, bundle.injRender, "sess-fuzz-inj", st.SpawnAllowlist, spawn.MaxInFlightTaskWorkers, auth.Reader, false)
+				return inject.RenderImplementSpawnInject(ctx, bundle.injRender, sessID, st.SpawnAllowlist, spawn.MaxInFlightTaskWorkers, auth.Reader, false)
 			case "tool-procedures":
-				return inject.RenderToolProceduresBlock(ctx, bundle.injRender, "sess-fuzz-inj", auth.Reader)
+				return inject.RenderToolProceduresBlock(ctx, bundle.injRender, sessID, auth.Reader)
 			case "source-changes":
 				if st.RootCount == 0 {
 					return "", nil
 				}
-				return inject.RenderSourceChangesBlock(ctx, bundle.injRender, auth.Reader, "sess-fuzz-inj", inject.SourceChangeBrief{
+				return inject.RenderSourceChangesBlock(ctx, bundle.injRender, auth.Reader, sessID, inject.SourceChangeBrief{
 					Files: []inject.SourceChangeFile{{Path: "a.go", Actor: "user", Op: "modify", At: "14:00 UTC", Effects: 1, WorkingSet: true}},
 				}), nil
 			default:
@@ -1245,8 +1257,15 @@ func runWorkerInjectTwoTurnFuzzCheck(
 	rep FuzzCaseReport,
 ) (FuzzCaseReport, error) {
 	kinds := []string{"worker-board", "worker-leg", "worker-task-assignment", "worker-task-preamble"}
+	workerInjectAnchors := map[string]anchor.ID{
+		"worker-board":           anchor.InjectWorkerBoard,
+		"worker-leg":             anchor.InjectWorkerLeg,
+		"worker-task-assignment": anchor.InjectWorkerTaskAssignment,
+		"worker-task-preamble":   anchor.InjectWorkerTaskPreamble,
+	}
 	kind := kinds[itemSel%len(kinds)]
 	rep.SelectedContribution = "inject:worker:" + kind
+	sessID := "wsess-fuzz:" + bundle.overlay.ID
 
 	renderOne := func(st hoststate.WorkerState, auth hoststate.TurnAuthority, cache *hoststate.RenderCache) (string, error) {
 		if st.ParentSessionMode == api.SessionModeAsk && st.MutationCapable {
@@ -1262,13 +1281,15 @@ func runWorkerInjectTwoTurnFuzzCheck(
 			if auth.Reader.Held()["command_mutation"] {
 				mode = api.TaskScopeModeWrite
 			}
+			var out string
+			var rErr error
 			switch kind {
 			case "worker-board":
-				return inject.RenderWorkerBoardInject(ctx, bundle.injRender, auth.Reader, "wsess-fuzz", api.BoardSnapshot{
+				out, rErr = inject.RenderWorkerBoardInject(ctx, bundle.injRender, auth.Reader, sessID, api.BoardSnapshot{
 					Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 12},
 				}, packboard.InjectScopeFull, true, false, jobClock)
 			case "worker-leg":
-				return inject.RenderWorkerLegInject(ctx, bundle.injRender, auth.Reader, "wsess-fuzz", inject.WorkerLegContext{
+				out, rErr = inject.RenderWorkerLegInject(ctx, bundle.injRender, auth.Reader, sessID, inject.WorkerLegContext{
 					LegID: "leg-fuzz", AgentType: st.AgentID, WorkflowID: "implement", PhaseID: "execute",
 					LegTools: auth.Offered, Checklist: []string{"Verify slice"},
 				})
@@ -1285,9 +1306,9 @@ func runWorkerInjectTwoTurnFuzzCheck(
 						})
 					}
 				}
-				return inject.RenderWorkerTaskAssignment(ctx, bundle.injRender, inject.WorkerTaskAssignmentInput{
+				out, rErr = inject.RenderWorkerTaskAssignment(ctx, bundle.injRender, inject.WorkerTaskAssignmentInput{
 					Reader:      auth.Reader,
-					SessionID:   "wsess-fuzz",
+					SessionID:   sessID,
 					WorkerName:  "w-fuzz",
 					AgentType:   st.AgentID,
 					HasGit:      st.HasGit,
@@ -1296,10 +1317,25 @@ func runWorkerInjectTwoTurnFuzzCheck(
 					Attachments: atts,
 				})
 			case "worker-task-preamble":
-				return worker.RenderWorkerTaskPreamble(ctx, bundle.injRender, auth.Reader, "wsess-fuzz", "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
+				out, rErr = worker.RenderWorkerTaskPreamble(ctx, bundle.injRender, auth.Reader, sessID, "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
 			default:
 				return "", nil
 			}
+			// Production's anchor.RenderInformWithReader resolves the session's
+			// overlay-scoped anchor.Registry (wired via SetAnchorsFor in
+			// app/build_oar.go) and fails closed with "no inform Binding for <id>"
+			// (zero fallback text) when an overlay excludes the pack owning that
+			// worker inject binding (e.g. painted-wolf/security in without-security).
+			if rErr != nil {
+				if anchorID, ok := workerInjectAnchors[kind]; ok {
+					b, lookupErr := bundle.anchorReg.ResolveInform(anchorID, anchor.MatchContext{Surface: "worker", SessionID: sessID})
+					if lookupErr == nil && b == nil && strings.Contains(rErr.Error(), "no inform Binding for "+string(anchorID)) {
+						return "", nil
+					}
+				}
+				return "", rErr
+			}
+			return out, nil
 		})
 		if err != nil {
 			return "", err
