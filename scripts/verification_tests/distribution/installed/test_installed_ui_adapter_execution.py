@@ -574,18 +574,28 @@ class InstalledUiAdapterTests(unittest.TestCase):
         from linux_release.installed_cases import desktop_ui
 
         clicks = []
-        ui_inst = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
-        ui_inst.__enter__ = lambda: ui_inst
-        ui_inst.__exit__ = lambda *args: False
-        ui_inst.api = SimpleNamespace(ROLE_ENTRY=79)
-        ui_inst.click = lambda name, **kwargs: clicks.append((name, kwargs))
-        ui_inst.fill = lambda role, name, value: None
+
+        class RecordingDesktopUI(desktop_ui.DesktopUI):
+            def __init__(self, _app):
+                self.api = SimpleNamespace(ROLE_ENTRY=79)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def click(self, name, **kwargs):
+                clicks.append((name, kwargs))
+
+            def fill(self, role, name, value):
+                return None
 
         app = MagicMock()
         fixture = SimpleNamespace(base_url='http://127.0.0.1:4444/v1')
         witness = {'provider_id': 'p-scrolled', 'witness_source': 'profile_observer'}
 
-        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_inst), \
+        with patch.object(ui_adapter, 'DesktopUI', RecordingDesktopUI), \
                 patch.object(ui_adapter, 'dismiss_first_run_gate', return_value=[]), \
                 patch.object(ui_adapter, 'open_ai_providers_settings', return_value=['Settings']), \
                 patch.object(ui_adapter, 'provider_for_endpoint', return_value=witness):
