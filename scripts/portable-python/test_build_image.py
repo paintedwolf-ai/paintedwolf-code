@@ -94,6 +94,7 @@ class BuildImageTests(unittest.TestCase):
             interpreter = tar_fixture(root / "interpreter.tar.gz", {
                 "bin/": None, "bin/python.wasm": archive_imports(),
                 "usr/local/lib/python3.12/os.py": b"NAME = 'fixture'\n",
+                "usr/local/lib/python3.12/._os.py": b"\x00\x05\x16\x07Mac OS X",
                 "lib/python3.12/__pycache__/skip.pyc": b"skip",
             })
             wheel = wheel_fixture(root / "icalendar.whl", {
@@ -101,6 +102,19 @@ class BuildImageTests(unittest.TestCase):
                 "icalendar-1.0.dist-info/METADATA": "Name: icalendar\nVersion: 1.0\n",
                 "icalendar-1.0.dist-info/RECORD": "icalendar/__init__.py,fixture,0\n",
                 "icalendar-1.0.data/bin/skip-me": "skip",
+            })
+            reportlab_wheel = wheel_fixture(root / "reportlab.whl", {
+                "reportlab/__init__.py": "VERSION = '5.1.3'\n",
+                "reportlab/fonts/00readme.txt": "fonts readme\n",
+                "reportlab/fonts/bitstream-vera-license.txt": "Vera license\n",
+                "reportlab/fonts/DarkGarden-copying.txt": "DarkGarden copying\n",
+                "reportlab/fonts/DarkGarden-copying-gpl.txt": "DarkGarden gpl\n",
+                "reportlab/fonts/DarkGarden-readme.txt": "DarkGarden readme\n",
+                "reportlab/fonts/DarkGarden-changelog.txt": "DarkGarden changelog\n",
+                "reportlab/fonts/DarkGarden.sfd": "SplineFontDB: 1.0\n",
+                "reportlab-5.1.3.dist-info/licenses/LICENSE": "ReportLab BSD license\n",
+                "reportlab-5.1.3.dist-info/METADATA": "Name: reportlab\nVersion: 5.1.3\n",
+                "reportlab-5.1.3.dist-info/RECORD": "reportlab/__init__.py,fixture,0\n",
             })
             numpy = tar_fixture(root / "numpy.tar.gz", {
                 "numpy-1.0/": None,
@@ -129,6 +143,7 @@ class BuildImageTests(unittest.TestCase):
                 },
                 "distributions": [
                     package_spec("icalendar", "wheel", **source_spec(wheel)),
+                    package_spec("reportlab", "wheel", **source_spec(reportlab_wheel)),
                     package_spec("numpy", "sdist_pure_python", **source_spec(numpy)),
                     package_spec("pandas", "sdist_pure_python", **source_spec(pandas)),
                     package_spec("rpds-py", "wasi_pure_python", source_url="urn:fixture:rpds"),
@@ -153,6 +168,8 @@ class BuildImageTests(unittest.TestCase):
                 runpy.run_path(str(BUILDER), run_name="__main__")
                 initial_tar = (out / "portable-python-image.tar.gz").read_bytes()
                 runpy.run_path(str(BUILDER), run_name="__main__")
+            self.assertEqual(int.from_bytes(initial_tar[4:8], "little"), 0)
+            self.assertFalse(initial_tar[3] & 0x08)
             self.assertEqual(initial_tar, (out / "portable-python-image.tar.gz").read_bytes())
             image = out / "image"
             manifest = json.loads((image / "image-manifest.json").read_text())
@@ -161,15 +178,23 @@ class BuildImageTests(unittest.TestCase):
             self.assertEqual([entry["disposition"] for entry in manifest["wasm_imports"]],
                              ["allowed", "mediated", "mediated", "denied", "denied", "denied"])
             self.assertEqual([entry["kind"] for entry in manifest["wasm_imports"][-3:]], ["table", "memory", "global"])
-            self.assertEqual({d["name"] for d in manifest["distributions"]}, {"icalendar", "numpy", "pandas", "rpds-py"})
+            self.assertEqual({d["name"] for d in manifest["distributions"]}, {"icalendar", "reportlab", "numpy", "pandas", "rpds-py"})
             self.assertTrue((image / "packages/numpy/__config__.py").is_file())
             self.assertTrue((image / "packages/pandas/_version_meson.py").is_file())
             self.assertFalse((image / "packages/numpy/tests").exists())
             self.assertFalse((image / "packages/numpy/native.so").exists())
             self.assertFalse((image / "packages/icalendar-1.0.data").exists())
             self.assertFalse((image / "lib/python3.12/__pycache__").exists())
+            self.assertFalse((image / "lib/python3.12/._os.py").exists())
+            self.assertTrue((image / "packages/reportlab-5.1.3.dist-info/licenses/LICENSE").is_file())
+            self.assertTrue((image / "packages/reportlab/fonts/bitstream-vera-license.txt").is_file())
+            self.assertTrue((image / "packages/reportlab/fonts/DarkGarden.sfd").is_file())
             self.assertEqual(manifest["bundled_fonts"][0]["sha256"], sha(image / "packages/fonts/Fixture.ttf"))
-            self.assertIn("Fixture Regular", (image / "THIRD_PARTY_NOTICES.txt").read_text())
+            notices = (image / "THIRD_PARTY_NOTICES.txt").read_text()
+            self.assertIn("Fixture Regular", notices)
+            self.assertIn("Pillow 13.0.0", notices)
+            self.assertIn("DarkGarden.sfd", notices)
+            self.assertIn("bitstream-vera-license.txt", notices)
             self.assertIn("dateutil.tz", (image / "packages/icalendar/__init__.py").read_text())
             self.assertIn("sha256=", (image / "packages/icalendar-1.0.dist-info/RECORD").read_text())
             self.assertIn(sha(out / "portable-python-image.tar.gz"), (out / "SHA256SUMS").read_text())

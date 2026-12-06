@@ -2,7 +2,6 @@ package toolexecution
 
 import (
 	"context"
-	"errors"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -12,13 +11,16 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// expandCommandOperands resolves unquoted session addresses to their host
-// folders, then expands unquoted glob patterns within the
-// working directory. The new arguments match the call's pre-grant read
-// boundaries, and the call keeps the arguments as written for display.
+// expandCommandOperands refuses retired unquoted @scratch operands before any
+// effect, then expands unquoted glob patterns within the working directory.
+// Folder variables are NOT rewritten in the executable command source so
+// parameter expansion (including custom IFS and quoting) stays with the
+// evaluator; pre-run readers receive proven folder-variable values via
+// inspectionArgsForFolderVariables. The call keeps arguments as written for
+// display.
 func (e *Boundary) expandCommandOperands(
 	ctx context.Context,
 	tool, profileID string,
@@ -28,12 +30,154 @@ func (e *Boundary) expandCommandOperands(
 	if tool != "command" && tool != "verify" && tool != "terminal_open" {
 		return args, nil
 	}
+	if err := e.rejectRetiredScratchOperands(ctx, tool, profileID, args); err != nil {
+		return nil, err
+	}
+	if err := e.rejectRetiredFolderVariables(ctx, tool, profileID, args, *tc); err != nil {
+		return nil, err
+	}
 	// A plan that does not parse has nothing to expand: the handler refuses
 	// that call with its own structured reason.
 	if plan, err := commandsurface.ParsePlan(args); err == nil {
 		return e.expandPlanOperands(ctx, tool, profileID, args, plan, tc)
 	}
 	return args, nil
+}
+
+// rejectRetiredScratchOperands refuses retired unquoted @scratch operands in
+// command, verify, and terminal_open before any native or external execution.
+func (e *Boundary) rejectRetiredScratchOperands(
+	ctx context.Context,
+	tool, profileID string,
+	args map[string]any,
+) error {
+	if tool != "command" && tool != "verify" && tool != "terminal_open" {
+		return nil
+	}
+	if retired, ok := commandsurface.FindRetiredScratchOperand(args); ok {
+		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, retiredScratchReject(retired))
+	}
+	return nil
+}
+
+// rejectRetiredFolderVariables refuses a command, verify, or terminal_open
+// program before any effect when it expands a folder variable name retired in
+// this engine run (via projectroot.History). It inspects both the full typed
+// command program and pipeline stage forms so compound programs refuse before
+// their first statement runs, while preserving args as written for display.
+func (e *Boundary) rejectRetiredFolderVariables(
+	ctx context.Context,
+	tool, profileID string,
+	args map[string]any,
+	tc tools.ToolContext,
+) error {
+	if tool != "command" && tool != "verify" && tool != "terminal_open" {
+		return nil
+	}
+	retired := tc.Source.RootHistory.RetiredVariables()
+	if len(retired) == 0 {
+		return nil
+	}
+	checkSource := func(src string) error {
+		name, rawRef, found := commandsurface.FindExpandedRetiredVariable(ctx, src, retired)
+		if !found {
+			return nil
+		}
+		rec, stale := tc.Source.RootHistory.StaleVariable(tc.Source.Roots, name)
+		if !stale {
+			return nil
+		}
+		reject := tools.RootNotAttachedCommandReject(tc, rawRef, rec)
+		if e.Rejections != nil {
+			return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+		}
+		return reject
+	}
+	if cmd, _ := args["command"].(string); strings.TrimSpace(cmd) != "" {
+		return checkSource(cmd)
+	}
+	switch raw := args["pipeline"].(type) {
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok {
+				if err := checkSource(s); err != nil {
+					return err
+				}
+			}
+		}
+	case []string:
+		for _, s := range raw {
+			if err := checkSource(s); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// inspectionArgsForFolderVariables returns a read-only copy of args with
+// proven folder-variable references resolved for pre-run readers (detection,
+// approval, confinement, package preflight, secret inspection) without
+// mutating the executable command source passed to the evaluator.
+// Supports both the command string and pipeline array input forms.
+func (e *Boundary) inspectionArgsForFolderVariables(
+	ctx context.Context,
+	tool string,
+	args map[string]any,
+	tc tools.ToolContext,
+) map[string]any {
+	if tool != "command" && tool != "verify" && tool != "terminal_open" {
+		return args
+	}
+	vars := projectpaths.FolderVariables(tc)
+	if len(vars) == 0 {
+		return args
+	}
+	if cmd, _ := args["command"].(string); strings.TrimSpace(cmd) != "" {
+		if updated, changed := commandsurface.ResolveFolderVariables(ctx, cmd, vars); changed {
+			cloned := maps.Clone(args)
+			cloned["command"] = updated
+			return cloned
+		}
+		return args
+	}
+	switch raw := args["pipeline"].(type) {
+	case []any:
+		changed := false
+		out := make([]any, len(raw))
+		for i, item := range raw {
+			if s, ok := item.(string); ok {
+				if updated, ok := commandsurface.ResolveFolderVariables(ctx, s, vars); ok {
+					out[i] = updated
+					changed = true
+					continue
+				}
+			}
+			out[i] = item
+		}
+		if changed {
+			cloned := maps.Clone(args)
+			cloned["pipeline"] = out
+			return cloned
+		}
+	case []string:
+		changed := false
+		out := make([]string, len(raw))
+		for i, s := range raw {
+			if updated, ok := commandsurface.ResolveFolderVariables(ctx, s, vars); ok {
+				out[i] = updated
+				changed = true
+			} else {
+				out[i] = s
+			}
+		}
+		if changed {
+			cloned := maps.Clone(args)
+			cloned["pipeline"] = out
+			return cloned
+		}
+	}
+	return args
 }
 
 func (e *Boundary) expandPlanOperands(
@@ -43,14 +187,9 @@ func (e *Boundary) expandPlanOperands(
 	plan commandsurface.Plan,
 	tc *tools.ToolContext,
 ) (map[string]any, error) {
-	stages, addressed, err := commandsurface.ResolveSessionOperands(plan.Stages, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir)
-	if err != nil {
-		if reject := sessionOperandReject(err); reject != nil {
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
-		}
-		return nil, err
-	}
+	stages := plan.Stages
 	expanded := false
+	var err error
 	if dir, ok := commandDir(plan, *tc); ok {
 		confReq := e.actionConfineRequest(ctx, *tc)
 		stages, expanded, err = commandsurface.ExpandGlobs(ctx, stages, commandsurface.GlobScope{
@@ -63,7 +202,7 @@ func (e *Boundary) expandPlanOperands(
 			return nil, err
 		}
 	}
-	if !addressed && !expanded {
+	if !expanded {
 		return args, nil
 	}
 	tc.Effects.RequestedArgs = args
@@ -77,7 +216,7 @@ func commandDir(plan commandsurface.Plan, tc tools.ToolContext) (string, bool) {
 	if cwd == "" {
 		cwd = "."
 	}
-	dir, err := tools.ApprovalFilePath(tc, cwd)
+	dir, err := tools.ApprovalFolderVariablePath(tc, cwd)
 	return dir, err == nil
 }
 
@@ -96,25 +235,16 @@ func withStages(args map[string]any, stages []exec.Stage) map[string]any {
 	return out
 }
 
-// sessionOperandReject names a session operand the model can correct; any
-// other failure is the host's.
-func sessionOperandReject(err error) *toolrejection.ToolReject {
-	operand := ""
-	var operandErr *commandsurface.SessionOperandError
-	if errors.As(err, &operandErr) {
-		operand = operandErr.Operand
+// retiredScratchReject builds the structured refusal for a retired @scratch
+// operand matched before execution.
+func retiredScratchReject(retired commandsurface.RetiredScratchOperand) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{
+		Code: commandsurface.RetiredScratchOperandCode,
+		Data: map[string]any{
+			"retired_word":   retired.Word,
+			"successor_word": retired.Successor,
+		},
 	}
-	if errors.Is(err, commandsurface.ErrSessionUnavailable) {
-		code := tools.SessionScratchUnavailableCode
-		if operandErr != nil && operandErr.Area == projectroot.VirtualOutputLabel {
-			code = tools.SessionOutputUnavailableCode
-		}
-		return &toolrejection.ToolReject{Code: code, Data: map[string]any{"path": operand}}
-	}
-	if errors.Is(err, projectroot.ErrPathEscape) {
-		return &toolrejection.ToolReject{Code: "SURVEY_PATH_ESCAPE", Data: map[string]any{"path": operand, "reason": err.Error()}}
-	}
-	return nil
 }
 
 // globReadable is the read verdict of the boundary the command launches under.

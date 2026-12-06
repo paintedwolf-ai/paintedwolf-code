@@ -125,6 +125,7 @@ class ResourceSampleTests(unittest.TestCase):
         with patch.object(performance, 'limits', return_value=LIMITS), \
                 patch.object(performance, 'InstalledApp', return_value=app), \
                 patch.object(performance, 'resources', side_effect=rows) as observe, \
+                patch.object(performance, 'probe_gpu_and_session', return_value={'graphical_session_active': True, 'hardware_gpu_required': False, 'hardware_gpu_confirmed': False}), \
                 patch.object(performance.time, 'sleep') as sleep, \
                 patch.object(performance.os, 'sysconf', return_value=100):
             facts, streams = performance.resource_samples({'artifact': {}})

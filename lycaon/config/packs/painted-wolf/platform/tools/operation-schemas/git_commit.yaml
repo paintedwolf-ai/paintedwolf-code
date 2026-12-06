@@ -13,6 +13,6 @@ schema:
       type: array
       items:
         type: string
-      description: "Paths relative to the session folder, `@label/path` for any attached folder, or absolute (empty stages this session's own writes)."
+      description: "Paths relative to the session folder, `$name/path` for any attached folder, or absolute (empty stages this session's own writes)."
   required: [message]
   additionalProperties: false

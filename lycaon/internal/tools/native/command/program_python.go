@@ -13,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+
+	"github.com/lycaon/lycaon/internal/httpevidence"
 )
 
 // PythonExecutionRequest carries a managed Portable Python command invocation
@@ -35,9 +37,11 @@ type PythonExecutionRequest struct {
 
 // PythonExecutionResponse carries the outcome of a managed Portable Python run.
 type PythonExecutionResponse struct {
+	HTTPRequest              bool
 	Port                     uint16
+	InvalidPreparedURL       bool
 	ControlledHeader         string
-	Redirects                []any
+	Redirects                httpevidence.RedirectHops
 	ExitCode                 int
 	Stdout                   string
 	Stderr                   string
@@ -156,6 +160,9 @@ func runManagedPython(
 	}
 	resp, err := runner.ExecuteCommand(ctx, req)
 	if err != nil {
+		if reject := toolrejection.AsToolReject(err); reject != nil && reject.BeforeEffect {
+			return refusedResult(reject.Code), err
+		}
 		return toolcontract.ProducerResult{
 			Status:          1,
 			Terminal:        toolcontract.ProducerFailed,
@@ -174,18 +181,22 @@ func runManagedPython(
 	}
 	if resp.StopCode != "" {
 		facts := map[string]any{
-			"python_guest": true,
-			"command":      cmdName,
-			"reason":       resp.StopMsg,
+			"python_guest":        true,
+			"python_http_request": resp.HTTPRequest,
+			"command":             cmdName,
+			"reason":              resp.StopMsg,
 		}
 		if resp.Port != 0 {
 			facts["port"] = resp.Port
+		}
+		if resp.InvalidPreparedURL {
+			facts["python_invalid_prepared_url"] = true
 		}
 		if resp.ControlledHeader != "" {
 			facts["controlled_header"] = resp.ControlledHeader
 		}
 		if len(resp.Redirects) > 0 {
-			facts["redirects"] = resp.Redirects
+			facts["redirects"] = resp.Redirects.Facts()
 		}
 		if len(resp.RedirectSecretReferences) > 0 {
 			facts["redirect_secret_references"] = resp.RedirectSecretReferences

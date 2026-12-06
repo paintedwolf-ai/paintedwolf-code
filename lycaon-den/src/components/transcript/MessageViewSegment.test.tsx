@@ -102,6 +102,8 @@ describe("the view in the message bar", () => {
     const give = (width: number) => resize([{ target: box, contentRect: { width, height: 16 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
     give(16 * 6);
     await waitFor(() => expect(box.textContent).toBe("setting…test.tsx"));
+    give(16 * 6 - 0.8);
+    await waitFor(() => expect(box.textContent).toBe("settin…test.tsx"));
     give(name.length * 6);
     await waitFor(() => expect(box.textContent).toBe(name));
   });

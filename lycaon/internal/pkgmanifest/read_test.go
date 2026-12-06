@@ -44,10 +44,16 @@ func TestReadUsesTheBoundedStrictManifestContract(t *testing.T) {
 	testutil.FailErr(t, "read fixture", err)
 	unknown := bytes.Replace(raw, []byte(`"package"`), []byte(`"unknown"`), 1)
 	for _, data := range [][]byte{append(append([]byte{}, raw...), []byte("{}")...), unknown,
-		[]byte(`{"format_version":7}`), bytes.Repeat([]byte(" "), (4<<20)+1)} {
+		[]byte(`{"format_version":7}`), bytes.Repeat([]byte(" "), pkgmanifest.MaxManifestBytes+1)} {
 		if _, err := pkgmanifest.Read(bytes.NewReader(data)); err == nil {
 			t.Fatal("accepted invalid or oversized manifest")
 		}
+	}
+	// Regression: a ~6 MiB manifest (such as the bundled Portable Python payload
+	// inventory at 5,969,102 bytes) must be admitted within MaxManifestBytes.
+	padded := append(append([]byte{}, raw...), bytes.Repeat([]byte(" "), 5_969_102-len(raw))...)
+	if _, err := pkgmanifest.Read(bytes.NewReader(padded)); err != nil {
+		t.Fatalf("rejected valid 5,969,102-byte manifest: %v", err)
 	}
 	if _, err := pkgmanifest.Read(nil); err == nil {
 		t.Fatal("accepted missing reader")

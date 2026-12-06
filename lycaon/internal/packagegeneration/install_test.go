@@ -3,6 +3,7 @@
 package packagegeneration
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/pkgmanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -292,5 +294,34 @@ func TestAForeignStoreEntryIsReportedNotRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(foreign); err != nil {
 		t.Fatal("foreign store entry was removed")
+	}
+}
+
+func TestInstallAcceptsLargeManifestUpToBoundAndRejectsOversized(t *testing.T) {
+	f := newInstallFixture(t)
+	manifestPath := filepath.Join(f.staging, "manifest.json")
+	raw, err := os.ReadFile(manifestPath)
+	testutil.FailErr(t, "read staged manifest", err)
+
+	// Regression for the 5,969,102-byte staged manifest produced by the bundled
+	// Portable Python payload inventory: must install and re-select cleanly.
+	const observedFailureBytes = 5_969_102
+	padded := append(append([]byte{}, raw...), bytes.Repeat([]byte(" "), observedFailureBytes-len(raw))...)
+	testutil.FailErr(t, "write 5.97MB manifest", os.WriteFile(manifestPath, padded, 0o644))
+	testutil.FailErr(t, "chmod 5.97MB manifest", os.Chmod(manifestPath, 0o644))
+
+	policy := &recordedPolicy{}
+	gen, err := f.install(policy, "deb")
+	testutil.FailErr(t, "install 5.97MB manifest", err)
+	if err := f.layout.selectGeneration(gen.ManifestSHA256, func(Generation) error { return nil }); err != nil {
+		t.Fatalf("re-select 5.97MB retained generation: %v", err)
+	}
+
+	// Anything beyond pkgmanifest.MaxManifestBytes must still be rejected.
+	oversized := append(append([]byte{}, raw...), bytes.Repeat([]byte(" "), pkgmanifest.MaxManifestBytes+1-len(raw))...)
+	testutil.FailErr(t, "write oversized manifest", os.WriteFile(manifestPath, oversized, 0o644))
+	testutil.FailErr(t, "chmod oversized manifest", os.Chmod(manifestPath, 0o644))
+	if _, err := f.install(policy, "deb"); err == nil || !strings.Contains(err.Error(), "staged manifest is out of bounds") {
+		t.Fatalf("oversized manifest = %v, want out-of-bounds error", err)
 	}
 }

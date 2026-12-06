@@ -55,6 +55,7 @@ type SessionFacts struct {
 	Principal                string
 	PrincipalRoles           []string
 	RecentToolNames          []string
+	ScratchAvailable         bool
 }
 
 type ProgressFacts struct {

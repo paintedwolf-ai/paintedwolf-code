@@ -117,7 +117,7 @@ jobs:
           plan=$(jq -ce '.go["test:wiring"].named_selectors["portable-python-managed-secrets"]' scripts/verification-plan.json)
           export PW_ARTIFACT_ROOT
           PW_ARTIFACT_ROOT=$(mktemp -d "$RUNNER_TEMP/python-wiring.XXXXXX")
-          ./task test:digest -- ./test/wiring/commands ./internal/portablepython ./internal/app/execution ./internal/pythonhttp --named-tests test:wiring/portable-python-managed-secrets -count=1
+          ./task test:digest -- ./test/wiring/commands ./internal/portablepython ./internal/toolhost ./internal/app/execution ./internal/pythonhttp --named-tests test:wiring/portable-python-managed-secrets -count=1
           jq -es --argjson plan "$plan" '
             [.[] | select(.Test and .Action == "pass") | .Test] as $passed |
             ($plan.tests - $passed) as $missing |
@@ -211,6 +211,7 @@ jobs:
     timeout-minutes: 240
     env:
       PW_CONFINE_REQUIRED: '1'
+      PW_TEST_HOST: dedicated
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,9 +238,20 @@ jobs:
       - name: Fetch pinned git engine
         run: ./task gitengine:fetch
 
+      # Build the two MLX/Rust native runtimes in separately budgeted steps so a
+      # cold cache miss on both cannot exhaust a single build timeout, while
+      # build:lycaon-dev reuses both compiled targets and stages the full host.
+      - name: Build decision engine
+        timeout-minutes: 45
+        run: ./task build:decide
+
+      - name: Build generation runtime
+        timeout-minutes: 45
+        run: ./task generation:build -- --backend native
+
       - name: Build sidecar and provision pinned browser
         id: browser
-        timeout-minutes: 60
+        timeout-minutes: 30
         run: |
           set -euo pipefail
           ./task build:lycaon-dev

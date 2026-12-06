@@ -39,7 +39,7 @@ func policyFixture(t *testing.T) (*Service, *api.Session, *policyRoots) {
 	t.Helper()
 	roots := &policyRoots{roots: []projectroot.RootRef{
 		{ID: "first", Label: "app", Path: t.TempDir(), IsPrimary: true},
-		{ID: "second", Label: "library", Path: t.TempDir()},
+		{ID: "second", Label: "library", Variable: "library", Path: t.TempDir()},
 	}}
 	sess := &api.Session{ID: "chat", ProjectID: "project", WorkspaceRootID: "first"}
 	m := New(policySessions{session: sess}, roots)

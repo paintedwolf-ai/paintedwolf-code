@@ -4,6 +4,11 @@ description = "Write an export to the destination a save-panel grant names."
 commands.allow = ["save_bytes"]
 
 [[permission]]
+identifier = "allow-read-picked-file"
+description = "Read bytes from the regular file an open-panel grant names."
+commands.allow = ["read_picked_file"]
+
+[[permission]]
 identifier = "allow-backup-transfer"
 description = "Stream an archive through a picker grant to or from the local engine."
 commands.allow = ["transfer_backup", "cancel_backup_transfer"]

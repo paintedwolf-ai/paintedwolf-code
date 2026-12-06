@@ -4,11 +4,19 @@ package promptrender_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/curationctx"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
@@ -68,5 +76,36 @@ func TestRejectedRulesAcrossTwoTurnRecipients(t *testing.T) {
 	if err != nil || rep.OAROutcome != "matched_selected_rule" ||
 		rep.MatchedContribution != "oar:tool.rejected:"+stockBundle.rejRules[httpIdx].Qualified() {
 		t.Fatalf("HTTP_REQUEST_FAILED on a fetch_url-withholding turn: rep=%+v err=%v", rep, err)
+	}
+}
+
+// Exercise the worker refusal delivery boundary with only Python available on its next request.
+func TestPythonOnlyWorkerReceivesHTTPFailure(t *testing.T) {
+	env, err := loadFuzzEnvOnce()
+	contractcheck.FailErr(t, "load worker guidance fixture", err)
+	bundle := env.overlays[0]
+	schemas, err := extpacks.LoadEffectiveRegistrySchemas(bundle.overlay.Catalog)
+	contractcheck.FailErr(t, "load effective registry schemas", err)
+	reach := toolreach.Offered([]string{"python"}).WithSchemas(map[string]map[string]any{"python": schemas.Tools["python"].Schema})
+	ctx := curationctx.WithSession(toolreach.WithRequest(t.Context(), reach), curationctx.Session{
+		SessionID: "worker", ParentSessionID: "coordinator", Surface: "worker", Mode: string(api.SessionModeAgent), Posture: string(api.SessionPostureBuild),
+	})
+	pipeline := oar.NewGuardPipeline(bundle.oarRules, bundle.oarLoader, oar.NewCounterStore())
+	pipeline.SetDetectors(oar.HostDetectors(nil))
+	pipeline.EnableAnchor(oar.AnchorToolRejected)
+	plane := toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: bundle.oarRender}
+	const reason = "response ended before completion"
+	refusalErr := plane.RejectObservation(ctx, "python", "implementer", nil, pyhttpfixture.WorkerHTTPFailure())
+	refusal, ok := guidance.RefusalFromError(refusalErr)
+	if !ok || refusal == nil {
+		t.Fatalf("no worker refusal: %v", refusalErr)
+	}
+	for _, want := range []string{"The host stopped the requests call.", reason, "portablepython.help", "requests"} {
+		if !strings.Contains(refusal.Body, want) {
+			t.Fatalf("worker refusal missing %q: %s", want, refusal.Body)
+		}
+	}
+	if strings.Contains(refusal.Body, "curl") {
+		t.Fatal("worker received unreachable native curl advice")
 	}
 }

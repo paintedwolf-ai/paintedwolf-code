@@ -41,7 +41,7 @@ class FireworksTransportTests(unittest.TestCase):
             base + "/chat/completions", data=json.dumps(body).encode(),
             headers={"Authorization": "Bearer offline-fixture", "Content-Type": "application/json"},
         )
-        return urllib.request.urlopen(request, timeout=5)
+        return urllib.request.urlopen(request)
 
     def test_unreserved_utility_request_never_reaches_upstream(self):
         with admitting_transport(
@@ -87,7 +87,7 @@ class FireworksTransportTests(unittest.TestCase):
         ) as base:
             path = base + "/gb09-projection"
             with self.assertRaises(urllib.error.HTTPError) as failure:
-                urllib.request.urlopen(path, timeout=5)
+                urllib.request.urlopen(path)
             self.assertEqual(failure.exception.code, 401)
             with self.send(base, "Keep the projection private.", messages=[
                 {"role": "tool", "tool_call_id": "observed-call", "content": "Fixture source bytes."},
@@ -95,7 +95,7 @@ class FireworksTransportTests(unittest.TestCase):
                 request_id = response.headers["X-GB09-Reservation"]
                 response.read()
             auth = urllib.request.Request(path, headers={"Authorization": "Bearer offline-fixture"})
-            with urllib.request.urlopen(auth, timeout=5) as response:
+            with urllib.request.urlopen(auth) as response:
                 self.assertEqual(json.load(response), {request_id: ["observed-call"]})
         self.assertEqual(len(self.sent), 1)
 

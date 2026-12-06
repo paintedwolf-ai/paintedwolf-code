@@ -275,6 +275,8 @@ case "${GOOS}" in
     done < <(find "${DEB_TREE}/etc" -type f -print0 2>/dev/null)
     audit_linux_tree ".deb" "${DEB_TREE}"
     assert_sockets_enabled ".deb" "${DEB_TREE}" "$(cat "${EXTRACT}/deb-control/postinst")"
+    # The two font overrides apply only to the audited ReportLab binaries.
+    (cd "${DEB_TREE}" && sha256sum --check "${ROOT}/packaging/linux/deb/reportlab-fonts.sha256")
     if command -v lintian >/dev/null 2>&1; then
       lintian --fail-on error --no-tag-display-limit --suppress-tags-from-file "${ROOT}/packaging/linux/deb/lintian-suppress" "${DEB_PACKAGE}" || {
         echo "error: lintian reported errors for ${DEB_PACKAGE}" >&2
@@ -303,6 +305,8 @@ case "${GOOS}" in
     done
     audit_linux_tree ".rpm" "${RPM_TREE}"
     assert_sockets_enabled ".rpm" "${RPM_TREE}" "${RPM_SCRIPTS}"
+    # Only the upstream DarkGarden notice and source bytes carry the historical FSF address.
+    (cd "${RPM_TREE}" && sha256sum --check "${ROOT}/packaging/linux/rpm/reportlab-fsf-address.sha256")
     if command -v rpmlint >/dev/null 2>&1; then
       rpmlint --config "${ROOT}/packaging/linux/rpm/rpmlint.toml" "${RPM_PACKAGE}" || {
         echo "error: rpmlint reported errors for ${RPM_PACKAGE}" >&2

@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -228,7 +229,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		defer preparedProgress.Close()
 	}
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
-		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "@output"})
+		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
 	}
 	run.windows = &tools.ProgramWindows{}
 	ctx = tools.WithProgramWindows(ctx, run.windows)
@@ -289,21 +290,9 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
+	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	sources := owners.sourceCapture()
-	ports := commandprogram.EvaluationPorts{
-		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
-		Publication: publication, Input: dispatcher.wrapInputRedirection(owners.Input, paths), Sources: sources,
-		DocumentUnresolvable: func(body string) bool {
-			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
-		},
-		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: r.Supervisor, run: run}, Predicates: commandprogram.PredicateRuntime{Patterns: commandprogram.NativePredicatePatterns{Memory: memory}},
-		Memory:         memory,
-		Clock:          r.clock(),
-		ResourceLimits: confineLimits{},
-		Environment:    run.baseEnv,
-		ScratchDir:     tc.Host.SessionScratchDir,
-		Streams:        commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr},
-	}
+	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, owners, paths, dispatcher, publication, sources, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
 	// Evaluation writes its effects privately. They are merged into the call
 	// when it returns; a detached program's later file edits go to Effects.
 	callTC := tc
@@ -319,7 +308,78 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
 		paths: paths, verification: verification, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
+}
 
+func buildProgramEvaluationPorts(
+	supervisor *ProgramSupervisor,
+	clock commandprogram.Clock,
+	run *programRun,
+	owners ProgramOwners,
+	paths *projectpaths.ProgramPaths,
+	dispatcher *ProgramDispatcher,
+	publication commandprogram.OutputPublication,
+	sources commandprogram.SourceCapture,
+	memory *toolcontract.ProgramMemory,
+	secretBindings map[string]string,
+	secretBindingLoader func() (map[string]string, error),
+	tc tools.ToolContext,
+	stdout, stderr io.Writer,
+) commandprogram.EvaluationPorts {
+	return commandprogram.EvaluationPorts{
+		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
+		Publication: publication, Input: dispatcher.wrapInputRedirection(owners.Input, paths), Sources: sources,
+		DocumentUnresolvable: func(body string) bool {
+			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
+		},
+		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run}, Predicates: commandprogram.PredicateRuntime{Patterns: commandprogram.NativePredicatePatterns{Memory: memory}},
+		Memory:              memory,
+		Clock:               clock,
+		ResourceLimits:      confineLimits{},
+		Environment:         run.baseEnv,
+		ShellVariables:      paths.FolderVariables(),
+		SecretBindings:      secretBindings,
+		SecretBindingLoader: secretBindingLoader,
+		CredentialEnvKey:    defaultCredentialEnvKey,
+		CredentialArgFlag:   defaultCredentialArgFlag,
+		ScratchDir:          tc.Host.SessionScratchDir,
+		Streams:             commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr},
+	}
+}
+
+var bundledCredentialInspector = sync.OnceValue(func() *secretmint.Inspector {
+	ins, _ := secretmint.LoadBundled()
+	return ins
+})
+
+func resolveSecretBindings(ctx context.Context, executor *toolexecution.Executor, tc tools.ToolContext) (map[string]string, func() (map[string]string, error)) {
+	if snapshot, ok := toolexecution.SecretBindingsFrom(ctx); ok {
+		return snapshot, nil
+	}
+	if loader, ok := toolexecution.SecretBindingLoaderFrom(ctx); ok {
+		return nil, loader
+	}
+	if executor == nil || executor.Secrets == nil {
+		return nil, nil
+	}
+	var (
+		loadOnce sync.Once
+		loaded   map[string]string
+		loadErr  error
+	)
+	return nil, func() (map[string]string, error) {
+		loadOnce.Do(func() {
+			loaded, loadErr = executor.Secrets.SecretBindings(ctx, tc.Identity.ProjectID, tc.ChatSessionID())
+		})
+		return loaded, loadErr
+	}
+}
+
+func defaultCredentialEnvKey(key string) bool {
+	return bundledCredentialInspector().IsCredentialEnvKey(key)
+}
+
+func defaultCredentialArgFlag(name string) bool {
+	return bundledCredentialInspector().IsCredentialFlag(name)
 }
 
 func (o ProgramOwners) sourceCapture() commandprogram.SourceCapture {
@@ -723,9 +783,9 @@ func (r *programRun) externalDefinition() (toolcontract.OperationDefinition, err
 }
 
 // launchCapabilityFields are the call's declarations that every confined launch
-// it reaches is reviewed with: confinement capabilities, SOCKS injection and
-// managed-secret use.
-var launchCapabilityFields = []string{"capability_request", "socks_proxy", "secret_use"}
+// it reaches is reviewed with: confinement capabilities and SOCKS injection.
+// Managed-secret use is validated once at the call boundary and carried on context.
+var launchCapabilityFields = []string{"capability_request", "socks_proxy"}
 
 func launchEnvelope(args map[string]any) map[string]any {
 	envelope := map[string]any{}
@@ -774,9 +834,6 @@ func (r *programRun) nativeArguments(base map[string]any, contract toolcontract.
 			}
 			request["loopback_connect"] = map[string]any{"ports": ports}
 		}
-	}
-	if secretUse, ok := r.envelope["secret_use"]; ok && contract.AcceptsSecretUse() {
-		arguments["secret_use"] = secretUse
 	}
 	return arguments
 }

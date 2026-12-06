@@ -9,6 +9,13 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
+// ToolCallArgsDiagnostic describes the raw arguments received for one tool call.
+type ToolCallArgsDiagnostic struct {
+	RawBytes     int
+	ParseOutcome string
+	RawDigest    string
+}
+
 var argumentSchemas sync.Map
 
 func compileArgumentSchema(schemaBytes []byte) (*jsonschema.Schema, error) {

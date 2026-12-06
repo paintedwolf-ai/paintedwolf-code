@@ -70,13 +70,13 @@ func TestExternalSecretContractSeparatesValueSinks(t *testing.T) {
 	request := commandprogram.OperationRequest{Argv: commandprogram.Fields{{Value: "consumer"}, {Value: reference}}, Environment: []string{"TOKEN=" + reference}}
 	args := externalValueArguments(request, "consumer "+reference, ".")
 	slots := facts.Contract.SecretReferenceArgs
-	if use := secretcap.ReferenceUseOutsideSlots(args, slots); use.Complete || use.Malformed {
+	if _, use := secretcap.FirstReferencePathOutsideSlots(args, slots); use.Complete || use.Malformed {
 		t.Fatal("value reference lies outside declared sink")
 	}
 	for _, key := range []string{"executable", "cwd", "environment_names"} {
 		changed := externalValueArguments(request, "consumer "+reference, ".")
 		changed[key] = reference
-		if !secretcap.ReferenceUseOutsideSlots(changed, slots).Complete {
+		if _, use := secretcap.FirstReferencePathOutsideSlots(changed, slots); !use.Complete {
 			t.Fatalf("%s became a value sink", key)
 		}
 	}

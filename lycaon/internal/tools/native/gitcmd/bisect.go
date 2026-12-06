@@ -153,7 +153,14 @@ func (b *bisect) start() (int, error) {
 	}
 	for _, entry := range status.Files {
 		if entry.Status != "??" {
-			return 0, &toolrejection.ToolReject{Code: "GIT_BISECT_DIRTY_TREE", Data: map[string]any{"command": "git bisect start", "path": entry.Path}}
+			return 0, &toolrejection.ToolReject{
+				Code: "GIT_BISECT_DIRTY_TREE",
+				Data: map[string]any{
+					"command":           "git bisect start",
+					"path":              entry.Path,
+					"scratch_available": strings.TrimSpace(b.tc.Host.SessionScratchDir) != "",
+				},
+			}
 		}
 	}
 	start := b.state.Start

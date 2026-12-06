@@ -73,6 +73,10 @@ import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { ContextMenu } from "../ContextMenu.tsx";
 import { MarkSecretDialog } from "../source/secrets/MarkSecretDialog.tsx";
 import { useComposerAttachments } from "./useComposerAttachments.ts";
+import {
+  pickNativeAttachmentFiles,
+  shouldUseNativeFileAttachmentPicker,
+} from "../../platform/files/native-file-attachments.ts";
 import { ComposerAttachmentStrip } from "./ComposerAttachmentStrip.tsx";
 import { createFadingInputHint } from "../../ui/fading-input-hint.ts";
 import { fitDraftHeight, useComposerDraftSizing } from "./useComposerDraftSizing.ts";
@@ -785,7 +789,35 @@ export function Composer(props: Props) {
                 class="den-quiet-icon-btn"
                 data-testid="composer-attach"
                 disabled={composeBlocked() || isAttachLimitReached()}
-                onClick={() => fileInputRef?.click()}
+                onClick={() => {
+                  if (!shouldUseNativeFileAttachmentPicker()) {
+                    fileInputRef?.click();
+                    return;
+                  }
+                  const target = destination();
+                  const maxBytes = composerAttachmentCapabilities()?.max_turn_bytes;
+                  void pickNativeAttachmentFiles({
+                    title: "Attach files",
+                    multiple: true,
+                    maxBytes,
+                  })
+                    .then((files) => {
+                      if (files && files.length > 0) {
+                        return addFiles(files);
+                      }
+                      scheduleComposerFocus(inputRef);
+                    })
+                    .catch((error: unknown) => {
+                      const msg =
+                        error instanceof Error
+                          ? error.message
+                          : typeof error === "string"
+                            ? error
+                            : "Could not open file chooser.";
+                      setComposerError(target, msg);
+                      scheduleComposerFocus(inputRef);
+                    });
+                }}
                 aria-label="Attach file"
                 data-tip={isAttachLimitReached() ? "Attachment limit reached" : undefined}
               >

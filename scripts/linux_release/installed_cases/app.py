@@ -15,10 +15,11 @@ from .app_api import EngineAPI
 from .products import require_owned_guest
 from .records import CaseUnavailable, CaseFailed
 from ..campaign.environment import graphical_session
-from ..campaign.runtime import file_identity
+from ..campaign.runtime import SETUID_LAUNCHER, file_identity
 from scripts.harness.supervise import stop_stack
 
 LIMIT = 8 << 20
+LAUNCH_POLICY = Path("/etc/paintedwolf/launch.json")
 
 
 def process_identity(pid: int) -> dict:
@@ -114,8 +115,16 @@ def session_environment(session: dict) -> dict:
 
 
 class InstalledApp:
-    def __init__(self, binding: dict, *, arguments: list[str] | None = None, timeout: float = 60):
+    def __init__(
+        self,
+        binding: dict,
+        *,
+        arguments: list[str] | None = None,
+        timeout: float = 60,
+        dbus_session_bus_address: str | None = None,
+    ):
         self.binding, self.arguments, self.timeout = binding, arguments or [], timeout
+        self.dbus_session_bus_address = dbus_session_bus_address
         if not 0 < timeout <= 300:
             raise ValueError("installed launcher readiness timeout exceeds its bound")
         for value in self.arguments:
@@ -156,6 +165,15 @@ class InstalledApp:
         require_owned_guest(self.binding)
         session = graphical_session()
         environment = session_environment(session)
+        if self.dbus_session_bus_address is not None:
+            prefix = "unix:path="
+            if not self.dbus_session_bus_address.startswith(prefix):
+                raise ValueError("isolated session bus address must use unix:path=")
+            bus_path = Path(self.dbus_session_bus_address[len(prefix):])
+            bus_info = bus_path.stat()
+            if bus_info.st_uid != os.getuid() or not stat.S_ISSOCK(bus_info.st_mode):
+                raise CaseUnavailable("isolated session bus socket is unavailable")
+            environment["DBUS_SESSION_BUS_ADDRESS"] = self.dbus_session_bus_address
         config = Path.home() / ".config/paintedwolf"
         daemon = config / "daemon.json"
         if daemon.exists():
@@ -230,6 +248,94 @@ class InstalledApp:
         except (FileNotFoundError, ProcessLookupError):
             return False
 
+    def _selected_generation(self, policy_path: Path | None = None) -> tuple[str, Path] | None:
+        policy_path = LAUNCH_POLICY if policy_path is None else policy_path
+        root = Path(self.binding["install_root"])
+        generations = root / "generations"
+        try:
+            policy_info = policy_path.lstat()
+        except FileNotFoundError:
+            if generations.exists():
+                raise ValueError("installed generations exist without an administrator launch policy") from None
+            return None
+        parent_info = policy_path.parent.lstat()
+        if (not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != 0
+                or stat.S_IMODE(parent_info.st_mode) & 0o022
+                or not stat.S_ISREG(policy_info.st_mode) or policy_info.st_uid != 0
+                or stat.S_IMODE(policy_info.st_mode) & 0o022 or policy_info.st_size > 65536):
+            raise ValueError("administrator launch policy is not a bounded root-owned file")
+        descriptor = os.open(policy_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            raw = stream.read(65537)
+        if len(raw) != policy_info.st_size:
+            raise ValueError("administrator launch policy changed while reading")
+        policy = json.loads(raw)
+        if not isinstance(policy, dict) or type(policy.get("version")) is not int or policy["version"] != 1:
+            raise ValueError("administrator launch policy has an unsupported version")
+        gen_id = policy.get("manifest_sha256")
+        if (not isinstance(gen_id, str) or re.fullmatch(r"[0-9a-f]{64}", gen_id) is None
+                or policy.get("logical_install_root") != str(root)):
+            raise ValueError("administrator launch policy differs from the selected installation root")
+        gen_dir = generations / gen_id
+        if policy.get("generation_root") != str(gen_dir):
+            raise ValueError("administrator launch policy generation root differs from its manifest digest")
+        for directory in (generations, gen_dir):
+            dir_info = directory.lstat()
+            if (not stat.S_ISDIR(dir_info.st_mode) or dir_info.st_uid != 0
+                    or stat.S_IMODE(dir_info.st_mode) & 0o022):
+                raise ValueError("selected generation directory is not root-owned and immutable")
+        # Bind the selected generation cryptographically to the current candidate manifest.
+        if (file_identity(root / "manifest.json")["sha256"] != gen_id
+                or file_identity(gen_dir / "manifest.json")["sha256"] != gen_id):
+            raise ValueError("selected generation manifest differs from the current candidate manifest")
+        return gen_id, gen_dir
+
+    def _expected_image_identity(self, rel_path: str, selected_generation: tuple[str, Path] | None) -> tuple[int, int, int] | None:
+        root = Path(self.binding["install_root"])
+        expected = self.binding["images"].get(str(root / rel_path))
+        if expected is None:
+            return None
+        if selected_generation is None:
+            return (expected["device"], expected["inode"], expected["bytes"])
+        _, gen_dir = selected_generation
+        candidate = file_identity(gen_dir / rel_path)
+        if (candidate["sha256"] != expected["sha256"]
+                or candidate["bytes"] != expected["bytes"]
+                or candidate["mode"] != expected["mode"]):
+            raise ValueError("selected generation executable differs from the sealed candidate image")
+        return (candidate["device"], candidate["inode"], candidate["bytes"])
+
+    def _verify_engine_lineage(self, engine: dict, selected_generation: tuple[str, Path] | None) -> None:
+        launcher_path = self.binding.get("launcher", {}).get("path")
+        if launcher_path != str(SETUID_LAUNCHER):
+            if engine["parent_pid"] != self.process.pid:
+                raise ValueError("installed engine is not the captured application's child")
+            return
+        try:
+            shell = process_identity(engine["parent_pid"])
+        except (FileNotFoundError, ProcessLookupError):
+            raise ValueError("installed engine is not the captured application's child") from None
+        expected_shell = self._expected_image_identity("bin/painted-wolf-code", selected_generation)
+        if (expected_shell is None
+                or engine_image(shell["pid"]) != expected_shell
+                or process_identity(shell["pid"]) != shell):
+            raise ValueError("installed engine parent differs from the selected final application image")
+        if shell["parent_pid"] == self.process.pid:
+            self.observations["shell_identity"] = shell
+            return
+        try:
+            guardian = process_identity(shell["parent_pid"])
+        except (FileNotFoundError, ProcessLookupError):
+            raise ValueError("installed engine is not the captured application's child") from None
+        expected_guardian = self._expected_image_identity("bin/pw-launch-entry", selected_generation)
+        if (guardian["parent_pid"] != self.process.pid
+                or expected_guardian is None
+                or engine_image(guardian["pid"]) != expected_guardian
+                or process_identity(guardian["pid"]) != guardian):
+            raise ValueError("installed engine is not the captured application's child")
+        self.observations["shell_identity"] = shell
+        self.observations["guardian_identity"] = guardian
+
     def _bind_engine(self, record: dict, config: Path) -> bool:
         pid, port = record.get("pid"), record.get("port")
         if type(pid) is not int or pid <= 1 or record.get("host") not in {"127.0.0.1", "localhost"}:
@@ -238,10 +344,14 @@ class InstalledApp:
             engine = process_identity(pid)
         except FileNotFoundError:
             return False
-        if engine["parent_pid"] != self.process.pid:
-            raise ValueError("installed engine is not the captured application's child")
-        expected = self.binding["images"][str(Path(self.binding["install_root"]) / "bin/pw")]
-        if engine_image(pid) != (expected["device"], expected["inode"], expected["bytes"]):
+        selected_generation = None
+        if self.binding.get("launcher", {}).get("path") == str(SETUID_LAUNCHER):
+            selected_generation = self._selected_generation()
+            if selected_generation is not None:
+                self.observations["selected_generation_id"] = selected_generation[0]
+        self._verify_engine_lineage(engine, selected_generation)
+        expected_engine = self._expected_image_identity("bin/pw", selected_generation)
+        if expected_engine is None or engine_image(pid) != expected_engine:
             raise ValueError("running engine differs from the selected final installed image")
         self.observations["engine_identity"] = engine
         api = EngineAPI(port)

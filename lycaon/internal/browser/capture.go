@@ -37,6 +37,7 @@ type CaptureRequest struct {
 	// Preview hooks a live read-only screencast for the duration of this drive.
 	Preview      *CapturePreview
 	CaptureScope captureprojection.Scope
+	Loopback     LoopbackPolicy
 }
 
 // CapturePreview binds a one-shot capture drive to the live preview stream.

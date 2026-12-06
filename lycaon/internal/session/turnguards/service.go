@@ -3,6 +3,7 @@ package turnguards
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -81,6 +82,7 @@ type PlanCloseoutChecker interface {
 }
 
 type Service struct {
+	PythonSource        func(context.Context, *api.Session) toolcontract.PythonSource
 	store               Sessions
 	progress            Progress
 	closeouts           *closeouts.Service

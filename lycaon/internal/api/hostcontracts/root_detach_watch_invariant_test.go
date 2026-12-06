@@ -50,6 +50,7 @@ func TestDetachRootRemovesDetachedWatcherAndKeepsSurvivorLive(t *testing.T) {
 		repochange.CloseRoot(surviving)
 		repochange.CloseRoot(detached)
 	})
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	var detachedID string
 	for _, r := range p.Roots {
@@ -132,6 +133,7 @@ func TestDetachRootPreservesWatchSharedWithAnotherProject(t *testing.T) {
 		repochange.CloseRoot(shared)
 		repochange.CloseRoot(keepA)
 	})
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	srv.Sources.Watch.EnsureSourceWatch(t.Context(), pA.ID)
 	srv.Sources.Watch.EnsureSourceWatch(t.Context(), pB.ID)
@@ -177,6 +179,7 @@ func TestWorkspaceReportsFaultedOnRootOutageAndRecoversOnRebind(t *testing.T) {
 		_ = sourcefeed.StopProjectWatch(context.Background(), p.ID)
 		repochange.CloseRoot(mounted)
 	})
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 
 	var mu sync.Mutex
 	var observed []string

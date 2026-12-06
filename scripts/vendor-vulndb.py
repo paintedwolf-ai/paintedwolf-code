@@ -15,11 +15,15 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import http.client
 import json
 import shutil
+import ssl
 import sys
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -29,27 +33,93 @@ VENDOR = GO_DIR / "vulndb"
 PROVENANCE = GO_DIR / "vulndb-provenance.json"
 UPSTREAM = "https://vuln.go.dev"
 FETCH_TIMEOUT = 60
-FETCH_ATTEMPTS = 4
+FETCH_ATTEMPTS = 5
 GO_PSEUDO_MODULES = ("stdlib", "toolchain")
+
+_TLS = threading.local()
+
+
+def _close_thread_connection() -> None:
+    conn = getattr(_TLS, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except OSError:
+            pass
+        _TLS.conn = None
+        _TLS.origin = None
+
+
+def _get_connection(parsed: urllib.parse.SplitResult) -> http.client.HTTPConnection:
+    origin = (parsed.scheme, parsed.hostname, parsed.port)
+    conn = getattr(_TLS, "conn", None)
+    if conn is not None and getattr(_TLS, "origin", None) == origin:
+        return conn
+    _close_thread_connection()
+    if parsed.scheme == "https":
+        conn = http.client.HTTPSConnection(
+            parsed.hostname,
+            port=parsed.port,
+            timeout=FETCH_TIMEOUT,
+            context=ssl.create_default_context(),
+        )
+    elif parsed.scheme == "http":
+        conn = http.client.HTTPConnection(
+            parsed.hostname,
+            port=parsed.port,
+            timeout=FETCH_TIMEOUT,
+        )
+    else:
+        raise ValueError(f"unsupported scheme: {parsed.scheme}")
+    _TLS.conn = conn
+    _TLS.origin = origin
+    return conn
 
 
 def transient(error: Exception) -> bool:
     if isinstance(error, urllib.error.HTTPError):
         return error.code == 429 or error.code >= 500
-    return isinstance(error, (urllib.error.URLError, TimeoutError))
+    return isinstance(error, (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError))
 
 
 def fetch(endpoint: str) -> bytes:
     url = f"{UPSTREAM}/{endpoint}.json.gz"
+    parsed = urllib.parse.urlsplit(url)
+    path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
     for attempt in range(1, FETCH_ATTEMPTS + 1):
         try:
-            with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT) as response:  # noqa: S310 — pinned https host
-                return gzip.decompress(response.read())
+            conn = _get_connection(parsed)
+            conn.request("GET", path, headers={"Connection": "keep-alive"})
+            response = conn.getresponse()
+            body = response.read()
+            if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
+                redirect_url = urllib.parse.urljoin(url, response.getheader("Location"))
+                with urllib.request.urlopen(redirect_url, timeout=FETCH_TIMEOUT) as redirected:  # noqa: S310
+                    return gzip.decompress(redirected.read())
+            if response.status != 200:
+                raise urllib.error.HTTPError(url, response.status, response.reason, response.headers, None)
+            return gzip.decompress(body)
         except Exception as error:  # noqa: BLE001 — classified by transient()
+            _close_thread_connection()
             if attempt == FETCH_ATTEMPTS or not transient(error):
                 raise SystemExit(f"vendor-vulndb: {url}: {error}") from error
-            time.sleep(2**attempt)
+            time.sleep(min(2**attempt, 16))
     raise AssertionError("unreachable")
+
+
+def cached_entry(vuln_id: str, expected_modified: str) -> dict | None:
+    if not expected_modified:
+        return None
+    path = VENDOR / "ID" / f"{vuln_id}.json"
+    if not path.is_file():
+        return None
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if isinstance(entry, dict) and entry.get("id") == vuln_id and entry.get("modified") == expected_modified:
+        return entry
+    return None
 
 
 def tree_digest(directory: Path) -> str:
@@ -60,6 +130,15 @@ def tree_digest(directory: Path) -> str:
         digest.update(b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
+
+
+def pinned_cache_available() -> bool:
+    try:
+        pin = json.loads(PROVENANCE.read_text(encoding="utf-8"))
+        return (VENDOR.is_dir() and isinstance(pin, dict) and pin.get("source") == UPSTREAM
+                and pin.get("coverage") == "complete" and pin.get("tree_sha256") == tree_digest(VENDOR))
+    except (OSError, ValueError):
+        return False
 
 
 def write_json(path: Path, value: object) -> None:
@@ -75,11 +154,31 @@ def refresh() -> int:
     ids = sorted({vuln["id"] for entry in kept for vuln in entry.get("vulns", [])})
     db = json.loads(fetch("index/db"))
     vulns = json.loads(fetch("index/vulns"))
-    # Fetch everything before replacing the vendored tree so a failed refresh
-    # leaves the previous pin intact.
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        entries = dict(zip(ids, pool.map(lambda ident: json.loads(fetch(f"ID/{ident}")), ids)))
+    # Reuse unchanged vendored advisories when their upstream modified timestamp
+    # matches, and fetch everything missing or updated before replacing the tree
+    # so a failed refresh leaves the previous pin intact.
+    upstream_modified = {v["id"]: v.get("modified", "") for v in vulns if v.get("id")}
+    entries: dict[str, dict] = {}
+    to_fetch: list[str] = []
+    reuse_cache = pinned_cache_available()
+    for ident in ids:
+        reused_entry = cached_entry(ident, upstream_modified.get(ident, "")) if reuse_cache else None
+        if reused_entry is not None:
+            entries[ident] = reused_entry
+        else:
+            to_fetch.append(ident)
+    reused = len(entries)
+
+    if to_fetch:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _fetch_one(ident: str) -> tuple[str, dict]:
+            return ident, json.loads(fetch(f"ID/{ident}"))
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for ident, entry in pool.map(_fetch_one, to_fetch):
+                entries[ident] = entry
+    _close_thread_connection()
 
     if VENDOR.exists():
         shutil.rmtree(VENDOR)
@@ -101,8 +200,8 @@ def refresh() -> int:
         },
     )
     print(
-        f"vendor-vulndb: {len(ids)} entries covering all {len(kept)} indexed modules "
-        f"(database modified {db.get('modified', 'unknown')})",
+        f"vendor-vulndb: {len(ids)} entries ({len(to_fetch)} fetched, {reused} unchanged) "
+        f"covering all {len(kept)} indexed modules (database modified {db.get('modified', 'unknown')})",
         file=sys.stderr,
     )
     return 0

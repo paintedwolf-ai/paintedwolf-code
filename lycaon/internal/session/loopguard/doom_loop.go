@@ -84,6 +84,20 @@ func doomLoopFingerprintArgs(tool string, args map[string]any) map[string]any {
 		return doomLoopRenderViewArgs(args)
 	case "update_progress":
 		return doomLoopUpdateProgressArgs(args)
+	case "python":
+		if args == nil {
+			return map[string]any{}
+		}
+		if _, hasPurpose := args["purpose"]; !hasPurpose {
+			return args
+		}
+		out := make(map[string]any, len(args)-1)
+		for k, v := range args {
+			if k != "purpose" {
+				out[k] = v
+			}
+		}
+		return out
 	default:
 		return args
 	}

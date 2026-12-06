@@ -19,7 +19,8 @@ from .repository_setup_rehearsal import rehearse as rehearse_setup, rehearse_upg
 from .repository_validation import admit
 from .repository_transaction import publish
 from .repository_r2 import publish_r2
-from .r2_objects import rehearsal_environment, warm_absence, tamper_fixture_object, delete_fixture_object
+from .r2_objects import (cleanup_rehearsal_prefix, rehearsal_environment, warm_absence,
+                         tamper_fixture_object, delete_fixture_object)
 from .repository_installation import apt as install_apt, dnf as install_dnf, serve
 from .signing import digest
 
@@ -76,6 +77,18 @@ def rejected(action):
 
 
 def rehearse(work: Path, origin: str, certificate: Path, r2_origin: str | None = None):
+    storage_prefix = "release-system-tests/native-repositories-" + uuid.uuid4().hex
+    if r2_origin is not None:
+        print("Native repository rehearsal prefix: " + storage_prefix, flush=True)
+    try:
+        return _rehearse_with_prefix(work, origin, certificate, r2_origin, storage_prefix)
+    finally:
+        if r2_origin is not None:
+            deleted = cleanup_rehearsal_prefix(storage_prefix)
+            print(f"Native repository rehearsal exact-key cleanup verified ({deleted} objects deleted)", flush=True)
+
+
+def _rehearse_with_prefix(work: Path, origin: str, certificate: Path, r2_origin: str | None, storage_prefix: str):
     os.environ.pop("LINUX_PACKAGE_SIGNING_KEY", None)
     catalog = ephemeral(work / "key")
     wrong = ephemeral(work / "wrong-key")
@@ -84,9 +97,6 @@ def rehearse(work: Path, origin: str, certificate: Path, r2_origin: str | None =
     active = {}
     retained = {}
     remote_active = {}
-    storage_prefix = "release-system-tests/native-repositories-" + uuid.uuid4().hex
-    if r2_origin is not None:
-        print("Native repository rehearsal prefix: " + storage_prefix, flush=True)
     for version in ["0.0.1", "0.0.2"]:
         fixture_work = work / version
         fixture_work.mkdir()

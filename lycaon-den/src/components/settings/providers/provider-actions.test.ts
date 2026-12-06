@@ -8,8 +8,8 @@ import { providerModel } from "../../../test/provider-fixtures.ts";
 import { createProviderActions } from "./provider-actions.ts";
 import { emptyForm } from "./provider-form-model.ts";
 
-function setup(client: Partial<LycaonClient> = {}) {
-  const provider: ProviderMeta = {
+function setup(client: Partial<LycaonClient> = {}, overrideProvider?: ProviderMeta) {
+  const provider: ProviderMeta = overrideProvider ?? {
     ...includedProvider(),
     base_url: "http://localhost:8123",
     configured_models: [providerModel("initial-model")],
@@ -88,6 +88,47 @@ describe("provider actions", () => {
       await actions.refreshModels(provider);
       expect(store.state.providers[0]?.models).toEqual([]);
       expect(actions.card(provider.id).refreshing).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("discards an in-flight connection test when the API key is replaced", async () => {
+    let resolveTest!: (res: { ok: boolean; latency_ms?: number; message?: string }) => void;
+    const pendingTest = new Promise<{ ok: boolean; latency_ms?: number; message?: string }>(resolve => {
+      resolveTest = resolve;
+    });
+    const openrouter: ProviderMeta = {
+      id: "openrouter",
+      kind: "openrouter",
+      label: "OpenRouter",
+      base_url: "https://openrouter.ai/api/v1",
+      configured: true,
+      ready_to_assign: true,
+      credential_present: true,
+      requires_api_key: true,
+      discovery_status: "ok",
+      features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
+      models: [providerModel("anthropic/claude-sonnet-4")],
+    };
+    const { actions, dispose } = setup({
+      testProvider: vi.fn().mockReturnValueOnce(pendingTest),
+      replaceProviderCredential: vi.fn().mockResolvedValue(openrouter),
+      listProviders: vi.fn().mockResolvedValue([openrouter]),
+    }, openrouter);
+    try {
+      flush();
+      const inFlight = actions.testProvider(openrouter);
+      expect(actions.card(openrouter.id).testing).toBe(true);
+
+      actions.patchCard(openrouter.id, { apiKey: "sk-or-v1-replacement" });
+      await actions.saveCredential(openrouter);
+      expect(actions.card(openrouter.id).testing).toBe(false);
+      expect(actions.card(openrouter.id).testMessage).toBeUndefined();
+
+      resolveTest({ ok: true, latency_ms: 25 });
+      await inFlight;
+      expect(actions.card(openrouter.id).testMessage).toBeUndefined();
     } finally {
       dispose();
     }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -57,19 +58,24 @@ func (c *capturingLLMClient) firstCoordinatorRequest() (modelcall.CompletionRequ
 	return modelcall.CompletionRequest{}, false
 }
 
+// Stock coordinator wording when the managed Python request and secure ask are both available.
+const managedRequestParagraph = "In `python`, pass the reference from `os.environ[\"NAME\"]` to `requests`. Never write a credential into code, even a local or test one—read its variable, or ask for it with `ask_user` and `response_type: secret`."
+
 type variantPromptMetrics struct {
-	Variant                   string `json:"variant"`
-	TotalRequestBytes         int    `json:"total_request_bytes"`
-	MessagesBytes             int    `json:"messages_bytes"`
-	StandingSystemPromptBytes int    `json:"standing_system_prompt_bytes"`
-	TurnInjectSystemBytes     int    `json:"turn_inject_system_bytes"`
-	TotalSystemTextBytes      int    `json:"total_system_text_bytes"`
-	ToolsBytes                int    `json:"tools_bytes"`
-	ToolCount                 int    `json:"tool_count"`
-	PythonToolOffered         bool   `json:"python_tool_offered"`
-	CommandToolOffered        bool   `json:"command_tool_offered"`
-	PythonToolSchemaBytes     int    `json:"python_tool_schema_bytes"`
-	VerbatimDescriptionCount  int    `json:"verbatim_description_count"`
+	standingWithoutManagedRequests [sha256.Size]byte
+	ManagedRequestParagraphBytes   int    `json:"managed_request_paragraph_bytes"`
+	Variant                        string `json:"variant"`
+	TotalRequestBytes              int    `json:"total_request_bytes"`
+	MessagesBytes                  int    `json:"messages_bytes"`
+	StandingSystemPromptBytes      int    `json:"standing_system_prompt_bytes"`
+	TurnInjectSystemBytes          int    `json:"turn_inject_system_bytes"`
+	TotalSystemTextBytes           int    `json:"total_system_text_bytes"`
+	ToolsBytes                     int    `json:"tools_bytes"`
+	ToolCount                      int    `json:"tool_count"`
+	PythonToolOffered              bool   `json:"python_tool_offered"`
+	CommandToolOffered             bool   `json:"command_tool_offered"`
+	PythonToolSchemaBytes          int    `json:"python_tool_schema_bytes"`
+	VerbatimDescriptionCount       int    `json:"verbatim_description_count"`
 }
 
 type matchedPromptDeltaReport struct {
@@ -99,8 +105,8 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 	loadableYAML := rewriteCoordinatorSurfacesPython(t, baseSurfRaw, "loadable")
 	absentYAML := rewriteCoordinatorSurfacesPython(t, baseSurfRaw, "absent")
 
-	// Share one workspace path across all three matched turns so system-prompt
-	// path strings have identical byte length.
+	// The standing prompt renders the workspace path and project root label.
+	// Give all three independent sessions the same values.
 	wsDir := t.TempDir()
 
 	measure := func(variant, surfaceOverlay string) variantPromptMetrics {
@@ -134,7 +140,7 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 				t.Fatal("active tool schema manifest lacks the Python description")
 			}
 
-			testdbseed.InsertProjectRoot(t, appInst.DB, testdbseed.DefaultProjectID, wsDir)
+			testdbseed.InsertProjectRootWithID(t, appInst.DB, testdbseed.DefaultProjectID, "matched-project-folder", wsDir)
 			sess, err := appInst.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
 			testutil.FailErr(t, "create session "+variant, err)
 			_, err = appInst.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Summarize repository layout.")
@@ -144,7 +150,17 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: no coordinator CompletionRequest captured", variant)
 			}
-			metrics = computePromptMetrics(t, variant, req, python.Description)
+			wantDescription := python.Description
+			// The offered session has a writable project, the stock resolver and network authority.
+			hasManagedRequests := variant == "offered" && appInst.Commands.PortablePythonAvailable()
+			if hasManagedRequests {
+				clause := strings.TrimSpace(python.DescriptionEffects["python_resolves_secrets"])
+				if clause == "" {
+					t.Fatal("active manifest lacks the managed Python request clause")
+				}
+				wantDescription += " " + clause
+			}
+			metrics = computePromptMetrics(t, variant, req, wantDescription, hasManagedRequests)
 		})
 		return metrics
 	}
@@ -186,8 +202,11 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 	if offered.ToolCount != absent.ToolCount+1 || loadable.ToolCount != absent.ToolCount {
 		t.Fatalf("unexpected tool counts: offered=%d loadable=%d absent=%d", offered.ToolCount, loadable.ToolCount, absent.ToolCount)
 	}
-	if report.StandingPromptDeltaBytes != 0 {
-		t.Fatalf("standing system prompt delta (offered - absent) = %d bytes, want 0", report.StandingPromptDeltaBytes)
+	if offered.standingWithoutManagedRequests != absent.standingWithoutManagedRequests {
+		t.Fatal("offered and absent standing prompts differ outside the managed Python paragraph")
+	}
+	if report.StandingPromptDeltaBytes != offered.ManagedRequestParagraphBytes {
+		t.Fatalf("standing system prompt delta (offered - absent) = %d bytes, want %d from managed requests", report.StandingPromptDeltaBytes, offered.ManagedRequestParagraphBytes)
 	}
 	if offered.VerbatimDescriptionCount != 1 {
 		t.Fatalf("offered verbatim description count = %d, want 1", offered.VerbatimDescriptionCount)
@@ -200,7 +219,7 @@ func TestPortablePythonMatchedModelRequestDelta(t *testing.T) {
 	}
 }
 
-func computePromptMetrics(t *testing.T, variant string, req modelcall.CompletionRequest, pythonDescription string) variantPromptMetrics {
+func computePromptMetrics(t *testing.T, variant string, req modelcall.CompletionRequest, pythonDescription string, hasManagedRequests bool) variantPromptMetrics {
 	t.Helper()
 	msgBytes, err := json.Marshal(req.Messages)
 	testutil.FailErr(t, "marshal messages "+variant, err)
@@ -212,6 +231,8 @@ func computePromptMetrics(t *testing.T, variant string, req modelcall.Completion
 	}{Messages: req.Messages, Tools: req.Tools})
 	testutil.FailErr(t, "marshal total request "+variant, err)
 
+	var standingWithoutManagedRequests [sha256.Size]byte
+	managedBytes := 0
 	standingBytes := 0
 	injectBytes := 0
 	sawFirstSystem := false
@@ -219,6 +240,16 @@ func computePromptMetrics(t *testing.T, variant string, req modelcall.Completion
 		if m.Role == wire.MessageRoleSystem {
 			if !sawFirstSystem {
 				standingBytes = len(m.Content)
+				count := strings.Count(m.Content, managedRequestParagraph)
+				if hasManagedRequests {
+					if count != 1 || !strings.Contains(m.Content, "\n\n"+managedRequestParagraph) {
+						t.Fatal("offered standing prompt lacks its single authorized Python paragraph and separator")
+					}
+					managedBytes = len("\n\n" + managedRequestParagraph)
+				} else if count != 0 {
+					t.Fatal("closed standing prompt contains the authorized Python paragraph")
+				}
+				standingWithoutManagedRequests = sha256.Sum256([]byte(strings.Replace(m.Content, "\n\n"+managedRequestParagraph, "", 1)))
 				sawFirstSystem = true
 			} else {
 				injectBytes += len(m.Content)
@@ -227,14 +258,16 @@ func computePromptMetrics(t *testing.T, variant string, req modelcall.Completion
 	}
 
 	m := variantPromptMetrics{
-		Variant:                   variant,
-		TotalRequestBytes:         len(totalBytes),
-		MessagesBytes:             len(msgBytes),
-		StandingSystemPromptBytes: standingBytes,
-		TurnInjectSystemBytes:     injectBytes,
-		TotalSystemTextBytes:      standingBytes + injectBytes,
-		ToolsBytes:                len(toolsBytes),
-		ToolCount:                 len(req.Tools),
+		standingWithoutManagedRequests: standingWithoutManagedRequests,
+		Variant:                        variant,
+		ManagedRequestParagraphBytes:   managedBytes,
+		TotalRequestBytes:              len(totalBytes),
+		MessagesBytes:                  len(msgBytes),
+		StandingSystemPromptBytes:      standingBytes,
+		TurnInjectSystemBytes:          injectBytes,
+		TotalSystemTextBytes:           standingBytes + injectBytes,
+		ToolsBytes:                     len(toolsBytes),
+		ToolCount:                      len(req.Tools),
 	}
 	for _, tool := range req.Tools {
 		if tool.Name == "command" {
@@ -242,7 +275,7 @@ func computePromptMetrics(t *testing.T, variant string, req modelcall.Completion
 		}
 		if tool.Name == "python" {
 			if m.PythonToolOffered || tool.Description != pythonDescription {
-				t.Fatalf("duplicate Python tool or description differs from the active manifest: %q", tool.Description)
+				t.Fatalf("duplicate Python tool or description differs from the expected request authority: %q", tool.Description)
 			}
 			m.PythonToolOffered = true
 			if b, err := json.Marshal(tool); err == nil {

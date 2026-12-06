@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -160,21 +161,64 @@ func (e *ProviderStreamError) Error() string {
 	return "provider stream error"
 }
 
-// StreamError reads the error member of a stream frame. An absent or null
-// member is not an error.
+const (
+	maxStreamErrorCodeBytes    = 64
+	maxStreamErrorMessageBytes = 256
+)
+
+// StreamError reads the error member of a response or stream frame. An absent
+// or null member is not an error. Only recognized scalar fields are preserved
+// (sanitized and bounded); unknown compound content yields a generic error.
 func StreamError(member json.RawMessage) *ProviderStreamError {
 	member = bytes.TrimSpace(member)
 	if len(member) == 0 || bytes.Equal(member, []byte("null")) {
 		return nil
 	}
 	if parsed, ok := ParseOpenAICompatError(member); ok {
-		return &ProviderStreamError{Code: parsed.Code, Param: parsed.Param, Type: parsed.Type, Message: parsed.Message}
+		return &ProviderStreamError{
+			Code:    boundStreamErrorField(parsed.Code, maxStreamErrorCodeBytes),
+			Param:   boundStreamErrorField(parsed.Param, maxStreamErrorCodeBytes),
+			Type:    boundStreamErrorField(parsed.Type, maxStreamErrorCodeBytes),
+			Message: boundStreamErrorField(parsed.Message, maxStreamErrorMessageBytes),
+		}
 	}
 	var text string
 	if err := json.Unmarshal(member, &text); err == nil {
-		return &ProviderStreamError{Message: strings.TrimSpace(text)}
+		return &ProviderStreamError{Message: boundStreamErrorField(text, maxStreamErrorMessageBytes)}
 	}
-	return &ProviderStreamError{Message: string(member)}
+	var num float64
+	if err := json.Unmarshal(member, &num); err == nil {
+		return &ProviderStreamError{Code: boundStreamErrorField(strconv.FormatFloat(num, 'f', -1, 64), maxStreamErrorCodeBytes)}
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(member, &obj); err == nil && len(obj) == 0 {
+		return &ProviderStreamError{Message: "{}"}
+	}
+	return &ProviderStreamError{}
+}
+
+func boundStreamErrorField(s string, maxBytes int) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		n = i
+	}
+	if n == 0 {
+		return ""
+	}
+	return strings.TrimSpace(s[:n])
 }
 
 type ParsedProviderError struct {
@@ -267,8 +311,32 @@ func firstPositiveInt(values ...int) int {
 }
 
 func providerErrorCode(code any) string {
-	if code == nil {
+	switch v := code.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(v)
+	case json.Number:
+		return strings.TrimSpace(v.String())
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case float32:
+		return strconv.FormatFloat(float64(v), 'f', -1, 32)
+	case int:
+		return strconv.Itoa(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case int32:
+		return strconv.FormatInt(int64(v), 10)
+	case uint:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint64:
+		return strconv.FormatUint(v, 10)
+	case uint32:
+		return strconv.FormatUint(uint64(v), 10)
+	case bool:
+		return strconv.FormatBool(v)
+	default:
 		return ""
 	}
-	return strings.TrimSpace(fmt.Sprint(code))
 }

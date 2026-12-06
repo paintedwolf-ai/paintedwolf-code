@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // Directory is the frame's absolute logical working directory: the value
@@ -21,32 +20,6 @@ func (p *ProgramPaths) PreviousDirectory() (string, bool) {
 		return "", false
 	}
 	return filepath.Clean(p.previous.Resolved.Abs), true
-}
-
-// Address converts an unquoted @label or @scratch word prefix to its native
-// absolute directory. It grants nothing: the operation or launch that uses
-// the path checks authority as for any absolute path. A label no attached
-// root carries stays literal text (ok false), so `@scope/package` reaches a
-// program unchanged; a label a root change retired refuses as stale.
-func (p *ProgramPaths) Address(ctx context.Context, label string) (string, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return "", false, err
-	}
-	resolved, err := ResolveRead(ctx, nil, p.context, "@"+label)
-	if err == nil {
-		bound, err := p.Bind(ctx, resolved.Abs, false)
-		if err != nil {
-			return "", false, err
-		}
-		if _, err := directoryInfo(bound); err != nil {
-			return "", false, err
-		}
-		return filepath.Clean(bound.Resolved.Abs), true, nil
-	}
-	if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == "UNKNOWN_ROOT_LABEL" {
-		return "", false, nil
-	}
-	return "", false, err
 }
 
 // printWorkingDirectory implements pwd: logical by default and with -L, the

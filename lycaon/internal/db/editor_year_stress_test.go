@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // Exercises retained source history and recovery over 250 simulated working days.
@@ -68,7 +69,8 @@ func TestStressEditorWorkingYearWithRecovery(t *testing.T) {
 			documents[index], err = service.Save(t.Context(), p, changed.ID, "window", operation, "", 0, pinned.Revision)
 			testutil.FailErr(t, "publish source", err)
 			// Receipt timestamps track the simulated working year.
-			_, err = database.ExecContext(t.Context(), `UPDATE editor_mutations SET updated_at=? WHERE id=?`, time.Now().UTC().Add(-time.Duration(249-day)*24*time.Hour).Format(time.RFC3339Nano), operation)
+			stampedAt := timelayout.Format(time.Now().UTC().Add(-time.Duration(249-day) * 24 * time.Hour))
+			_, err = database.ExecContext(t.Context(), `UPDATE editor_mutations SET created_at=?, updated_at=? WHERE id=?`, stampedAt, stampedAt, operation)
 			testutil.FailErr(t, "date publication receipt", err)
 		}
 		_, err := db.RunMaintenancePass(t.Context(), database, db.DefaultRetention(), true)

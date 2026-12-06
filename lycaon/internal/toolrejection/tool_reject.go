@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -29,8 +30,8 @@ type ToolReject struct {
 	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
 	ArgumentValidation    bool                                 `json:"-"`
 	BeforeEffect          bool                                 `json:"-"`
-	// Only the native body validator may expose its fixed-format reason to a guest.
-	validatedHTTPBody bool
+	// Guest-visible HTTP facts are set by the native refusal constructors.
+	httpRefusal HTTPRefusalFacts
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback   bool `json:"-"`
@@ -44,7 +45,7 @@ type ToolReject struct {
 
 // ProtectedRedirect carries the already screened facts for a refused redirect.
 type ProtectedRedirect struct {
-	Hops       []any
+	Hops       httpevidence.RedirectHops
 	References []string
 }
 
@@ -68,7 +69,8 @@ func (e *HTTPBodyError) Error() string {
 }
 
 func (e *HTTPBodyError) Reject(tool string) *ToolReject {
-	return &ToolReject{Code: "TOOL_ARGS_INVALID", validatedHTTPBody: true, Data: map[string]any{"reason": e.Error(), "tool": tool}}
+	reason := e.Error()
+	return &ToolReject{Code: "TOOL_ARGS_INVALID", httpRefusal: HTTPRefusalFacts{BodyReason: reason}, Data: map[string]any{"reason": reason, "tool": tool}}
 }
 
 // HTTPRefusalFacts are the typed, value-free details a guest terminal record can use.
@@ -79,29 +81,21 @@ type HTTPRefusalFacts struct {
 }
 
 func RefuseLoopbackPort(port uint16, target string) *ToolReject {
-	return &ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": port, "url": target}}
+	return &ToolReject{Code: isolation.CodeTryLoopbackConnect, httpRefusal: HTTPRefusalFacts{Port: port}, Data: map[string]any{"port": port, "url": target}}
 }
 
 func RefuseControlledHeader(name string) *ToolReject {
-	return &ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", BeforeEffect: true, Data: map[string]any{"controlled_header": name}}
+	return &ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", httpRefusal: HTTPRefusalFacts{ControlledHeader: name}, BeforeEffect: true, Data: map[string]any{"controlled_header": name}}
 }
 
 func (r *ToolReject) HTTPFacts() (HTTPRefusalFacts, bool) {
 	switch r.Code {
-	case "TOOL_ARGS_INVALID":
-		if r.validatedHTTPBody {
-			reason, ok := r.Data["reason"].(string)
-			return HTTPRefusalFacts{BodyReason: reason}, ok && strings.TrimSpace(reason) != ""
-		}
-		return HTTPRefusalFacts{}, true
 	case isolation.CodeTryLoopbackConnect:
-		port, ok := r.Data["port"].(uint16)
-		return HTTPRefusalFacts{Port: port}, ok && port != 0
+		return r.httpRefusal, r.httpRefusal.Port != 0
 	case "HTTP_REQUEST_HEADER_CONTROLLED":
-		name, ok := r.Data["controlled_header"].(string)
-		return HTTPRefusalFacts{ControlledHeader: name}, ok && name != ""
+		return r.httpRefusal, r.httpRefusal.ControlledHeader != ""
 	default:
-		return HTTPRefusalFacts{}, true
+		return r.httpRefusal, true
 	}
 }
 
@@ -201,6 +195,8 @@ const GrepStoppedFilesCode = "GREP_STOPPED_FILES"
 // HTTPRequestWebPageCode is stated on an http_request that delivered a remote
 // HTML document while fetch_url was on the turn's plan. The exchange stands.
 const HTTPRequestWebPageCode = "HTTP_REQUEST_WEB_PAGE"
+
+const SecretReferenceNotResolvedCode = "SECRET_REFERENCE_NOT_RESOLVED"
 
 // HTTPRequestLoopbackOtherSessionCode is stated on an http_request whose
 // loopback first hop was answered by another chat's listener or a competing

@@ -109,6 +109,8 @@ type EngineReleaseArtifact struct {
 	ArchiveSHA256    string `yaml:"archive_sha256,omitempty" json:"archive_sha256,omitempty"`
 	ArchiveBytes     int64  `yaml:"archive_bytes,omitempty" json:"archive_bytes,omitempty"`
 	CodesignHardened bool   `yaml:"codesign_hardened,omitempty" json:"codesign_hardened,omitempty"`
+	EngineTag        string `yaml:"engine_tag,omitempty" json:"engine_tag,omitempty"`
+	SourceCommit     string `yaml:"source_commit,omitempty" json:"source_commit,omitempty"`
 }
 
 // EngineSelectionReference records the authenticated release tag and producer
@@ -333,6 +335,9 @@ func ValidateBundledEngineManifest(m *BundledEngineManifest) error {
 		}
 		if target.RequiresHardenedSigning && !art.CodesignHardened {
 			return fmt.Errorf("portable python engine artifact for %s requires codesign_hardened", key)
+		}
+		if sc := strings.TrimSpace(art.SourceCommit); sc != "" && !isLowerHexLen(sc, 40) {
+			return fmt.Errorf("portable python engine artifact for %s source_commit must be a 40-char lowercase git SHA (got %q)", key, art.SourceCommit)
 		}
 	}
 	if m.Selection != nil && strings.TrimSpace(m.Selection.Tag) != "" {
