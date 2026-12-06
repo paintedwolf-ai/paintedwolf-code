@@ -145,10 +145,23 @@ def _gsettings_get(session: dict, schema: str, key: str) -> str:
     return res.stdout.strip()
 
 
-def _gsettings_set(session: dict, schema: str, key: str, value: str) -> None:
+def _gsettings_set(session: dict, schema: str, key: str, value: str) -> str:
     res = _run_session_command(session, ["gsettings", "set", schema, key, value])
     if res.returncode != 0:
         raise CaseUnavailable(f"gsettings-write-unavailable:{schema}/{key}")
+    return (res.stderr or "").strip()
+
+
+def _dconf_write(session: dict, path: str, value: str) -> dict:
+    if shutil.which("dconf") is None:
+        return {"attempted": False, "available": False}
+    res = _run_session_command(session, ["dconf", "write", path, value])
+    return {
+        "attempted": True,
+        "available": True,
+        "returncode": res.returncode,
+        "stderr": (res.stderr or "").strip(),
+    }
 
 
 def _portal_read(session: dict, namespace: str, key: str) -> str:
@@ -252,6 +265,7 @@ def _wait_for_text_scale_propagation(
             return {
                 "expected": expected,
                 "gsettings": last_gsettings,
+                "gsettings_matched": gsettings_ok,
                 "portal_read": last_portal,
                 "portal_available": portal_available,
                 "portal_matched": portal_ok,
@@ -260,11 +274,33 @@ def _wait_for_text_scale_propagation(
             return {
                 "expected": expected,
                 "gsettings": last_gsettings,
+                "gsettings_matched": gsettings_ok,
                 "portal_read": last_portal,
                 "portal_available": portal_available,
                 "portal_matched": portal_ok,
             }
         time.sleep(0.1)
+
+
+def _scale_probe_matched(probe: dict) -> bool:
+    if not probe.get("gsettings_matched"):
+        return False
+    if probe.get("portal_available") and not probe.get("portal_matched"):
+        return False
+    return True
+
+
+def _set_and_verify_text_scale(session: dict, value: str, expected: float) -> dict:
+    gsettings_stderr = _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", value)
+    probe = _wait_for_text_scale_propagation(session, expected)
+    probe["gsettings_set_stderr"] = gsettings_stderr
+    if not _scale_probe_matched(probe):
+        dconf_res = _dconf_write(session, "/org/gnome/desktop/interface/text-scaling-factor", value)
+        if dconf_res.get("attempted") and dconf_res.get("returncode") == 0:
+            probe = _wait_for_text_scale_propagation(session, expected, timeout=min(_SCALE_PROPAGATION_TIMEOUT_S, 2.0))
+            probe["gsettings_set_stderr"] = gsettings_stderr
+        probe["dconf_fallback"] = dconf_res
+    return probe
 
 
 def _scaling_growth(default_metrics: dict, large_metrics: dict) -> tuple[bool, bool]:
@@ -312,11 +348,16 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
     session = graphical_session()
     original_scale = _gsettings_get(session, "org.gnome.desktop.interface", "text-scaling-factor")
     try:
-        _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.0")
-        default_scale_probe = _wait_for_text_scale_propagation(session, 1.0)
+        default_scale_probe = _set_and_verify_text_scale(session, "1.0", 1.0)
         default_witness, default_metrics, _ = _measure_at_scale(binding)
-        _gsettings_set(session, "org.gnome.desktop.interface", "text-scaling-factor", "1.5")
-        large_scale_probe = _wait_for_text_scale_propagation(session, 1.5)
+        large_scale_probe = _set_and_verify_text_scale(session, "1.5", 1.5)
+        if not _scale_probe_matched(large_scale_probe):
+            unavailable = CaseUnavailable("desktop-settings-did-not-persist-text-scale")
+            unavailable.observations = {
+                "default_scale_probe": default_scale_probe,
+                "large_scale_probe": large_scale_probe,
+            }
+            raise unavailable
         large_witness, large_metrics, streams = _measure_at_scale(
             binding,
             baseline_metrics=default_metrics,
