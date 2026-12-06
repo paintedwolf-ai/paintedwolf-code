@@ -59,6 +59,31 @@ func (s *Watch) ScheduleSourceWatch(parent context.Context, projectID string) {
 	})
 }
 
+// ScheduleDegradedWatchRecovery re-schedules workspace watch enrollment only
+// when at least one attached root currently reports degraded coverage (such as
+// watch-limit exhaustion or truncation), avoiding redundant work on live roots.
+func (s *Watch) ScheduleDegradedWatchRecovery(parent context.Context, p *project.Project) bool {
+	if s == nil || p == nil || len(p.Roots) == 0 {
+		return false
+	}
+	coverageOf := s.CoverageForRoot
+	if coverageOf == nil {
+		coverageOf = repochange.Coverage
+	}
+	degraded := false
+	for _, r := range p.Roots {
+		if watchCoverageDegraded(SourceWatchCoverageDTO(coverageOf(r.Path))) {
+			degraded = true
+			break
+		}
+	}
+	if !degraded {
+		return false
+	}
+	s.ScheduleSourceWatch(context.WithoutCancel(parent), p.ID)
+	return true
+}
+
 // Bind the watcher before the catalog walk begins.
 func (s *Watch) EnsureSourceWatch(ctx context.Context, projectID string) (int, bool) {
 	p, err := s.ProjectRegistry.Get(ctx, projectID)

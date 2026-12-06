@@ -52,14 +52,14 @@
   min-width: 0;
 }
 
-/* Hides secondary status details as the editor narrows. */
+/* Hides secondary status details as the editor narrows, while keeping actionable watch warnings visible. */
 :where(.den-files-editor[data-editor-band~="max-620"]) {
   .den-files-editor__status {
     gap: 8px;
     padding-inline: 8px;
   }
 
-  .den-files-editor__status-detail {
+  .den-files-editor__status-detail:not(.den-files-editor__status-detail--actionable) {
     display: none;
   }
 }

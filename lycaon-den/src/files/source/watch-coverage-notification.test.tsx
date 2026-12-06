@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { Show } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
@@ -135,5 +137,15 @@ describe("watch coverage notification via workspace resync", () => {
       resetSourceRefreshForTests();
       mounted.unmount();
     }
+  });
+
+  it("keeps actionable watch-limit status note visible in narrow max-620 editor band while hiding secondary details", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/styling/files/editor-utilities.css"), "utf8");
+    const editorTsx = readFileSync(resolve(process.cwd(), "src/files/editor/FilesEditor.tsx"), "utf8");
+
+    expect(css).toContain('.den-files-editor[data-editor-band~="max-620"]');
+    expect(css).toContain(".den-files-editor__status-detail:not(.den-files-editor__status-detail--actionable)");
+    expect(editorTsx).toContain("den-files-editor__status-detail--actionable");
+    expect(editorTsx).toContain('data-testid="files-editor-status-note"');
   });
 });
