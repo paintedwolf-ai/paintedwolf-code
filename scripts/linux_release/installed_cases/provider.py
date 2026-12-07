@@ -31,6 +31,7 @@ class ProviderFixture:
         self.calls = copy.deepcopy(calls)
         self.observations = []
         self.discovery_observations = []
+        self.errors = []
         self.lock = threading.Lock()
         self.server = None
         self.thread = None
@@ -107,7 +108,12 @@ class ProviderFixture:
         matched_ids = candidate_matches[0] if len(candidate_matches) == 1 else []
         finished = bool(matched_ids)
         message = {'role': 'assistant', 'content': 'Fixture complete.' if finished else None}
-        if not finished:
+        # The installed GUI also issues text-only utility requests for names. They never settle tool calls.
+        text_only = self.gui_purpose and not tools and all(
+            row['role'] in {'system', 'developer', 'user'} and not row.get('tool_calls') for row in messages)
+        if text_only:
+            message['content'] = 'Installed qualification'
+        if not finished and not text_only:
             if not all(call['name'] in available for call in self.calls):
                 raise ValueError('required fixture tools were not offered by the installed host')
             message['tool_calls'] = [
@@ -118,12 +124,12 @@ class ProviderFixture:
             if len(self.observations) >= 64:
                 raise ValueError('fixture request bound exceeded')
             self.observations.append({'model': MODEL, 'roles': [row['role'] for row in messages],
-                                      'tools': sorted(available), 'completed': finished,
+                                      'tools': sorted(available), 'completed': finished, 'text_only': text_only,
                                       'matched_tool_call_ids': matched_ids,
                                       'matched_tool_names': expected_names if finished else []})
         return {'id': 'qualification-completion', 'object': 'chat.completion', 'created': 1,
                 'model': MODEL, 'choices': [{'index': 0, 'message': message,
-                'finish_reason': 'stop' if finished else 'tool_calls'}],
+                'finish_reason': 'tool_calls' if 'tool_calls' in message else 'stop'}],
                 'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
 
     def __enter__(self):
@@ -186,7 +192,15 @@ class ProviderFixture:
                     self.send_header('Content-Length', str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
-                except (ValueError, TypeError, OSError):
+                except (ValueError, TypeError, OSError) as error:
+                    allowed = {'fixture request boundary refused', 'fixture request was truncated',
+                               'required fixture tools were not offered by the installed host',
+                               'fixture received a foreign model request', 'fixture request bound exceeded',
+                               'fixture requires structured chat messages and tools', 'fixture received malformed chat messages'}
+                    reason = str(error) if str(error) in allowed else type(error).__name__
+                    with fixture.lock:
+                        if len(fixture.errors) < 16:
+                            fixture.errors.append(reason)
                     self.respond(400, {'error': 'fixture-request-refused'})
 
         # The kernel picks a free loopback port; the GUI case types the bound
