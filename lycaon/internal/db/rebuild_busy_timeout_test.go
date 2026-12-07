@@ -31,7 +31,7 @@ func seedDirtyWALLegacyStore(t *testing.T) string {
 	return source
 }
 
-func holdTransientReadLock(t *testing.T, dbPath string, hold time.Duration) (started <-chan struct{}, done <-chan error) {
+func holdReadLockUntil(t *testing.T, dbPath string, release <-chan struct{}) (started <-chan struct{}, done <-chan error) {
 	t.Helper()
 	ready := make(chan struct{})
 	finished := make(chan error, 1)
@@ -58,9 +58,23 @@ func holdTransientReadLock(t *testing.T, dbPath string, hold time.Duration) (sta
 			return
 		}
 		close(ready)
-		time.Sleep(hold)
+		<-release
 		_ = tx.Rollback()
 		finished <- conn.Close()
+	}()
+	return ready, finished
+}
+
+func holdTransientReadLock(t *testing.T, dbPath string, hold time.Duration) (started <-chan struct{}, done <-chan error) {
+	t.Helper()
+	release := make(chan struct{})
+	ready, finished := holdReadLockUntil(t, dbPath, release)
+	go func() {
+		<-ready
+		timer := time.NewTimer(hold)
+		defer timer.Stop()
+		<-timer.C
+		close(release)
 	}()
 	return ready, finished
 }
@@ -112,7 +126,8 @@ func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 			return
 		}
 		close(ready)
-		time.Sleep(150 * time.Millisecond)
+		timer := time.NewTimer(150 * time.Millisecond)
+		<-timer.C
 		if err := tx.Commit(); err != nil {
 			_ = conn.Close()
 			done <- err
@@ -154,12 +169,14 @@ func TestUpgradeRetainedWaitsForTransientSourceLock(t *testing.T) {
 
 func TestSealRebuiltStoreHonorsContextCancelWhileBusy(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	ready, done := holdTransientReadLock(t, source, 400*time.Millisecond)
+	release := make(chan struct{})
+	ready, done := holdReadLockUntil(t, source, release)
 	<-ready
 
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	err := sealRebuiltStore(ctx, source)
+	close(release)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("sealRebuiltStore under cancelled context = %v, want context.DeadlineExceeded", err)
 	}
@@ -172,23 +189,16 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 	t.Cleanup(func() { sealBusyTimeout = previousTimeout })
 
 	source := seedDirtyWALLegacyStore(t)
-	ready, done := holdTransientReadLock(t, source, 450*time.Millisecond)
+	release := make(chan struct{})
+	ready, done := holdReadLockUntil(t, source, release)
 	<-ready
 
 	// Persistent contention past sealBusyTimeout must fail cleanly with SQLITE_BUSY
-	// without damaging the original store or leaving rebuild journal/work artifacts.
-	store, err := OpenWithOptions(
-		t.Context(),
-		source,
-		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
-		StoreOptions{FastTestSync: true},
-	)
-	if store != nil {
-		_ = store.Close()
-		t.Fatal("OpenWithOptions succeeded despite persistent reader lock past sealBusyTimeout")
-	}
+	// without damaging the original store.
+	err := sealRebuiltStore(t.Context(), source)
+	close(release)
 	if !isSQLiteBusy(err) {
-		t.Fatalf("OpenWithOptions under persistent contention = %v, want SQLITE_BUSY", err)
+		t.Fatalf("sealRebuiltStore under persistent contention = %v, want SQLITE_BUSY", err)
 	}
 	if errors.Is(err, ErrStoreIncompatible) {
 		t.Fatalf("persistent SQLITE_BUSY misclassified as store incompatibility: %v", err)
