@@ -51,24 +51,41 @@ def rendered_facts(ui, record, channel):
     controls = {ui.api.ROLE_PUSH_BUTTON, ui.api.ROLE_PAGE_TAB, ui.api.ROLE_TOGGLE_BUTTON}
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         matches = {}
-        shown = set()
+        scroll_target = None
         try:
             for _, window in ui.windows(deadline):
                 for node in ui.descendants(window, deadline):
-                    if not ui.visible(node):
+                    if not ui.visible(node, require_showing=False):
                         continue
                     name = node.name or ''
-                    if name in expected.values():
-                        shown.add(name)
-                    if name in ('Settings', 'Updates', 'Check now') and node.getRole() in controls:
+                    role = node.getRole()
+                    showing = ui.visible(node)
+                    if showing and name in ('Settings', 'Updates', 'Check now') and role in controls:
                         matches.setdefault(name, []).append(node)
+                    if 'Check now' not in actions:
+                        continue
+                    labels = {name}
+                    if role in (ui.api.ROLE_PARAGRAPH, ui.api.ROLE_TEXT, ui.api.ROLE_STATIC):
+                        try:
+                            text = node.queryText()
+                            if 0 < text.characterCount <= 512:
+                                labels.add(text.getText(0, text.characterCount))
+                        except NotImplementedError:
+                            pass
+                    for field, label in expected.items():
+                        if field not in found and label in labels:
+                            if showing:
+                                found.add(field)
+                            elif scroll_target is None:
+                                scroll_target = node
         except Exception as error:
             if not retry_inventory(ui.app, error):
                 raise
             continue
-        found = {field for field, label in expected.items() if label in shown}
         if found == set(expected) and 'Check now' in actions:
             return {'visible': expected, 'navigation': actions}
+        if scroll_target is not None:
+            scroll_target.queryComponent().scrollTo(ui.api.SCROLL_ANYWHERE)
         if 'Check now' not in actions:
             next_action = next((name for name in ('Check now', 'Updates', 'Settings')
                                 if name not in actions and name in matches), None)
