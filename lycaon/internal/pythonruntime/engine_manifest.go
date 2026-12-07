@@ -146,6 +146,8 @@ type EngineArtifactManifest struct {
 // EngineBuildIdentity is the build-time stamped identity passed via ldflags.
 type EngineBuildIdentity struct {
 	Version               string `json:"version"`
+	EngineTag             string `json:"engine_tag,omitempty"`
+	SourceCommit          string `json:"source_commit,omitempty"`
 	GOOS                  string `json:"goos"`
 	GOARCH                string `json:"goarch"`
 	ABIVersion            uint32 `json:"abi_version"`
@@ -410,11 +412,13 @@ func (m *BundledEngineManifest) ArtifactForPlatform(goos, goarch string) (*Engin
 	}
 	if m.identity != nil && m.identity.GOOS == goos && m.identity.GOARCH == goarch {
 		return &EngineReleaseArtifact{
-			GOOS:        m.identity.GOOS,
-			GOARCH:      m.identity.GOARCH,
-			LibraryName: m.identity.LibraryName,
-			SHA256:      m.identity.LibrarySHA256,
-			Bytes:       m.identity.LibraryBytes,
+			GOOS:         m.identity.GOOS,
+			GOARCH:       m.identity.GOARCH,
+			LibraryName:  m.identity.LibraryName,
+			SHA256:       m.identity.LibrarySHA256,
+			Bytes:        m.identity.LibraryBytes,
+			EngineTag:    m.identity.EngineTag,
+			SourceCommit: m.identity.SourceCommit,
 		}, nil
 	}
 	for i := range m.Engine.Artifacts {
@@ -440,8 +444,11 @@ func (m *BundledEngineManifest) EncodedBuildIdentity(goos, goarch string) (strin
 	if err != nil {
 		return "", err
 	}
+	engineTag, sourceCommit := expectedArtifactProvenance(m, art)
 	id := EngineBuildIdentity{
 		Version:               m.Engine.Version,
+		EngineTag:             engineTag,
+		SourceCommit:          sourceCommit,
 		GOOS:                  art.GOOS,
 		GOARCH:                art.GOARCH,
 		ABIVersion:            m.Engine.ABIVersion,
@@ -478,6 +485,19 @@ func ManifestWithEngineBuildIdentity(m *BundledEngineManifest, encoded string) (
 		!strings.EqualFold(id.MeteredWasmSHA256, m.Engine.MeteredWasmSHA256) ||
 		!strings.EqualFold(id.ImportInventorySHA256, m.Engine.ImportInventorySHA256) {
 		return nil, fmt.Errorf("engine build identity does not match bundled manifest digests")
+	}
+	for i := range m.Engine.Artifacts {
+		art := &m.Engine.Artifacts[i]
+		if art.GOOS == id.GOOS && art.GOARCH == id.GOARCH {
+			wantTag, wantCommit := expectedArtifactProvenance(m, art)
+			if gotTag := strings.TrimSpace(id.EngineTag); gotTag != "" && wantTag != "" && gotTag != wantTag {
+				return nil, fmt.Errorf("engine build identity engine_tag mismatch: got %q want %q", gotTag, wantTag)
+			}
+			if gotCommit := strings.TrimSpace(id.SourceCommit); gotCommit != "" && wantCommit != "" && !strings.EqualFold(gotCommit, wantCommit) {
+				return nil, fmt.Errorf("engine build identity source_commit mismatch: got %s want %s", gotCommit, wantCommit)
+			}
+			break
+		}
 	}
 	cp := *m
 	cp.identity = &id
