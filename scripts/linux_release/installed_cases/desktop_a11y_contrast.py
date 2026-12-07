@@ -128,7 +128,7 @@ def _sample_box_background_rgb(png_bytes: bytes, extents: dict[str, int] | None)
     return Counter(border).most_common(1)[0][0]
 
 
-def _capture_single_frame(session: dict) -> bytes | None:
+def _capture_single_frame(session: dict, *, diag_out: dict | None = None) -> bytes | None:
     """Capture a single root screenshot PNG for actual rendered background sampling."""
     from . import desktop_a11y as a11y
     from . import desktop_a11y_media as media
@@ -137,9 +137,14 @@ def _capture_single_frame(session: dict) -> bytes | None:
         out_path = Path(tmpdir) / "surface.png"
         cmd = media._screenshot_command(session, out_path)
         if cmd is None:
+            if diag_out is not None:
+                diag_out["screenshot_error"] = "no-screenshot-command"
             return None
         res = a11y._run_session_command(session, cmd, timeout=10.0)
         if res.returncode != 0 or not out_path.is_file():
+            if diag_out is not None:
+                diag_out["screenshot_rc"] = res.returncode
+                diag_out["screenshot_stderr"] = (res.stderr or "")[-240:]
             return None
         return out_path.read_bytes()
 
@@ -157,7 +162,8 @@ def measure_surface_contrast(
     text_samples = metrics["text_samples"]
     if not text_samples:
         raise CaseFailed("contrast-no-visible-text-nodes")
-    frame = screenshot_bytes if screenshot_bytes is not None else _capture_single_frame(session)
+    diag: dict = {}
+    frame = screenshot_bytes if screenshot_bytes is not None else _capture_single_frame(session, diag_out=diag)
     measured: list[dict] = []
     sources: set[str] = set()
     for sample in text_samples:
@@ -192,6 +198,7 @@ def measure_surface_contrast(
         refusal.observations = {
             "text_sample_count": len(text_samples),
             "screenshot_captured": frame is not None,
+            **diag,
         }
         raise refusal
     ratios = [m["contrast_ratio"] for m in measured]
