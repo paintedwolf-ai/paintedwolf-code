@@ -109,7 +109,7 @@ def current_project(ui, project):
 
 def reconnect_during_turn(turn, provider, other_project: Path, submitted_at):
     project_id, session_id = turn.observations['project_id'], turn.session_id
-    route_capture = turn.app.performance_capture
+    route_capture = Path.home() / '.config/paintedwolf/debug/latest/performance.jsonl'
     stage = 'first streamed model response'
     try:
         if not provider.first_flushed.wait(30):
