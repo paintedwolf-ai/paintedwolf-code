@@ -74,8 +74,36 @@ def _card_stop(ui, card, deadline, trace=None):
             return stops[0] if len(stops) == 1 and not expanded else None
         ancestor = ancestor.parent
     if trace is not None and len(trace) < 8:
-        trace.append({'level': None, 'stops': 0})
+        trace.append({'level': None, 'stops': 0, 'card_body': _card_outline(ui, card, deadline)})
     return None
+
+
+def _card_outline(ui, card, deadline, levels=3, limit=40):
+    """Bounded role/name/text outline around a card that offered no Stop (diagnostic only)."""
+    ancestor = card
+    for _ in range(levels):
+        if ancestor.parent is None:
+            break
+        ancestor = ancestor.parent
+    rows = []
+    for node in ui.descendants(ancestor, deadline):
+        if len(rows) >= limit:
+            break
+        try:
+            role = node.getRoleName()
+            name = (node.name or '')[:60]
+            text = ''
+            if not node.childCount:
+                try:
+                    query = node.queryText()
+                    text = query.getText(0, min(query.characterCount, 60))
+                except Exception:
+                    text = ''
+            if name or text:
+                rows.append({'role': role, 'name': name, 'text': text})
+        except Exception:
+            continue
+    return rows
 
 
 def _action_card_stop(ui, command):
