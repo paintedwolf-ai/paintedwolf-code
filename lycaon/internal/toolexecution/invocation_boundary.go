@@ -107,7 +107,7 @@ func (e *Executor) applyPreInvokeBoundary(
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	}
 	ctx = egressgate.WithReviewedRecipients(ctx)
-	ctx, err = e.reviewPreInvokeApprovals(ctx, tool, profileID, args, inspectArgs, tc, request, true)
+	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, true)
 	if err != nil {
 		return nil, tc, false, err
 	}
@@ -242,7 +242,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	}
 	tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	inspectArgs := e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
-	ctx, err = e.reviewPreInvokeApprovals(ctx, tool, profileID, args, inspectArgs, tc, request, false)
+	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, false)
 	if err != nil {
 		return ctx, nil, tc, err
 	}

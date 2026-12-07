@@ -50,7 +50,8 @@ type preparedPreInvokeCollection struct {
 // reviewPreInvokeApprovals runs every pre-run gate in preparation mode, refuses
 // immediately if any gate refuses outright, and composes >= 1 approval items
 // into a single card before execution proceeds.
-func (e *Executor) reviewPreInvokeApprovals(
+func reviewPreInvokeApprovals(
+	e *Executor,
 	ctx context.Context,
 	tool, profileID string,
 	args, inspectArgs map[string]any,
@@ -58,7 +59,7 @@ func (e *Executor) reviewPreInvokeApprovals(
 	request *capabilityrequest.CapabilityRequest,
 	includeToolPolicy bool,
 ) (context.Context, error) {
-	collected, err := e.collectPreInvokeApprovals(ctx, tool, profileID, args, inspectArgs, tc, request, includeToolPolicy)
+	collected, err := collectPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, includeToolPolicy)
 	if err != nil || len(collected.reviews) == 0 {
 		return ctx, err
 	}
@@ -101,7 +102,7 @@ func (e *Executor) reviewPreInvokeApprovals(
 		reject.Data["reason"] = err.Error()
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
-	raise := e.buildComposedApprovalRaise(action, plan, decision, collected, tc)
+	raise := buildComposedApprovalRaise(action, plan, decision, collected, tc)
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, raise)
 	if err != nil {
 		return ctx, err
@@ -109,7 +110,7 @@ func (e *Executor) reviewPreInvokeApprovals(
 	ctx = hitl.WithPreparedApprovalAnswer(ctx, collected.reviews, final)
 	if !hitl.CheckpointAuthorizes(final) {
 		if len(collected.reviews) == 1 && collected.toolPolicyReview == collected.reviews[0] {
-			return ctx, e.toolPolicyDeclineErr(final)
+			return ctx, toolPolicyDeclineErr(e, final)
 		}
 		denialCode, denialPath := capabilityReviewDenialCodeAndPath(plan)
 		var reject *toolrejection.ToolReject
@@ -127,7 +128,7 @@ func (e *Executor) reviewPreInvokeApprovals(
 		}
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
-	e.commitPreRunEgressApprovals(ctx, collected.pendingEgress)
+	commitPreRunEgressApprovals(e, ctx, collected.pendingEgress)
 	if collected.toolPolicyReview != nil {
 		ctx = context.WithValue(ctx, preInvokeToolPolicyApprovedKey{}, preInvokeToolPolicyApproved{
 			final:    final,
@@ -140,7 +141,7 @@ func (e *Executor) reviewPreInvokeApprovals(
 	return ctx, nil
 }
 
-func (e *Executor) buildComposedApprovalRaise(
+func buildComposedApprovalRaise(
 	action hitl.ProposedAction,
 	plan *hitl.ApprovalPlan,
 	decision *gate.Decision,
@@ -211,7 +212,7 @@ func (e *Executor) buildComposedApprovalRaise(
 	}
 }
 
-func (e *Executor) toolPolicyDeclineErr(final *hitl.CheckpointResponse) error {
+func toolPolicyDeclineErr(e *Executor, final *hitl.CheckpointResponse) error {
 	if final == nil {
 		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied)
 	}
@@ -227,7 +228,8 @@ func (e *Executor) toolPolicyDeclineErr(final *hitl.CheckpointResponse) error {
 	}
 }
 
-func (e *Executor) collectPreInvokeApprovals(
+func collectPreInvokeApprovals(
+	e *Executor,
 	ctx context.Context,
 	tool, profileID string,
 	args, inspectArgs map[string]any,
@@ -370,7 +372,7 @@ func (e *Executor) collectPreInvokeApprovals(
 	}
 
 	// 6. Known-host egress preflight.
-	egressReviews, pendingEgress, err := e.preparePreRunEgress(prepCtx, tool, inspectArgs, prepTC)
+	egressReviews, pendingEgress, err := preparePreRunEgress(e, prepCtx, tool, inspectArgs, prepTC)
 	if err != nil {
 		return out, err
 	}
