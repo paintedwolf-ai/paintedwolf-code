@@ -51,9 +51,7 @@ def x11_editor_keyboard(ui, actor: EntryFocus) -> bool:
     if not window:
         raise CaseUnavailable('owned X11 editor has no active window')
     frame = focus['frame']
-    result = subprocess.run([tool, 'getwindowpid', window], env=env,
-                            check=True, capture_output=True, timeout=5)
-    if result.stdout.strip() != str(frame['pid']).encode():
+    if ui._x11_window_local_client_pid(env, window) != frame['pid']:
         raise CaseUnavailable('active X11 window belongs to another process')
     commands = [['key', '--clearmodifiers', 'ctrl+a']]
     for line in EDITOR_TEXT.splitlines(keepends=True):

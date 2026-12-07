@@ -1,5 +1,6 @@
 """Bind native input to the selected focused entry and its actual owned active frame."""
 from __future__ import annotations
+import shutil
 import time
 
 from ..installed_cases.app import process_identity
@@ -33,11 +34,17 @@ class EntryFocus:
         session = self.app.observations.get('session')
         if not isinstance(session, dict) or session.get('Type') != 'x11':
             return
-        try:
-            from ..installed_cases.x11.ownership import activate_app_window
-            activate_app_window(self.app)
-        except Exception:
-            pass
+        env = self.ui._x11_session_env()
+        tool = shutil.which('xdotool')
+        if env is None or tool is None:
+            raise CaseUnavailable('normal-owned-editor-x11-activation-unavailable')
+        self.app.require_running()
+        self._stable(self.launch)
+        if not owned_process(self.launch['pid'], self.app):
+            raise CaseUnavailable('normal-owned-editor-x11-launch-unowned')
+        window = self.ui._activate_x11_window(env, tool, pids=[self.launch['pid']])
+        if not window or not self.ui._x11_window_is_owned_active(env, tool, window, self.launch):
+            raise CaseUnavailable('normal-owned-editor-x11-activation-refused')
 
     def _stable(self, expected: dict):
         try:
