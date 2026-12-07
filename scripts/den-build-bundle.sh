@@ -322,13 +322,11 @@ elif [[ "${HOST_KIND}" == "windows" ]]; then
     BUILD_CONFIG+=(--config "${WINDOWS_CONFIG}")
   fi
 elif [[ "${HOST_KIND}" == "darwin" && -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-  # Build the signed, notarized .app and updater archive independently from the
-  # DMG so a transient macOS hdiutil busy race never discards notarization.
-  BUNDLE_KIND="app"
+  # Updater archives require the app bundle beside the disk image.
+  BUNDLE_KIND="app,dmg"
 elif [[ "${HOST_KIND}" == "darwin" ]]; then
-  echo "warning: TAURI_SIGNING_PRIVATE_KEY not set — building app+dmg WITHOUT" >&2
+  echo "warning: TAURI_SIGNING_PRIVATE_KEY not set — building dmg only, WITHOUT" >&2
   echo "         updater artifacts (.app.tar.gz/.sig). Release publishes must set it." >&2
-  BUNDLE_KIND="app"
 fi
 
 BUNDLE_DIR="${TAURI_DIR}/target/${TARGET}/release/bundle"
@@ -393,12 +391,6 @@ fi
 
 DMG_PATH=""
 if [[ "${HOST_KIND}" == "darwin" ]]; then
-  [[ -n "${APP_PATH}" ]] || { echo "error: tauri bundle produced no .app under ${BUNDLE_DIR}/macos" >&2; exit 1; }
-  echo "den:bundle — tauri bundle (--bundles dmg, target ${TARGET})" >&2
-  python3 "${ROOT}/scripts/macos_dmg_bundle.py" \
-    --dmg-dir "${BUNDLE_DIR}/dmg" \
-    --cwd "${DEN_DIR}" \
-    -- bun run tauri bundle --bundles "dmg" --target "${TARGET}" "${BUILD_CONFIG[@]}"
   DMG_PATH="$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' -print -quit 2>/dev/null || true)"
 fi
 
