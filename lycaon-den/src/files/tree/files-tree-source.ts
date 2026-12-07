@@ -12,7 +12,7 @@ import { FILES_TREE_ROW_HEIGHT_PX } from "./project-files-tree-flat.ts";
 import { getFilesTreeScrollTop } from "./files-tree-view-state.ts";
 import { workspaceMismatchId } from "../source/source-workspace-identity.ts";
 import { chatLocationsEpoch, recordChatLocations, refreshChatLocations } from "../source/chat-locations.ts";
-import { onWorkerSourceChanges, recordWorkerWorkspaces, workerWorkspacesRefreshEpoch } from "../source/worker-workspaces.ts";
+import { onWorkerSourceChanges, recordWorkerTreeRows, recordWorkerWorkspaces, workerWorkspacesRefreshEpoch } from "../source/worker-workspaces.ts";
 import { type FilesTreeProps, type ActiveFile } from "./files-tree-context.ts";
 
 function activeFileRevealKey(file: ActiveFile): string | null {
@@ -112,6 +112,14 @@ export function createFilesTreeSource(props: SourceProps, deps: {
         recordChatLocations(project, locations);
         recordWorkerWorkspaces(project, workers);
       });
+    });
+    createEffect(() => {
+      viewVersion();
+      const frames = sourceView()?.presentation()?.frames ?? [];
+      return { project: props.projectId, frames };
+    }, ({ project, frames }) => {
+      if (!frames.length) return;
+      untrack(() => recordWorkerTreeRows(project, frames.flatMap((frame) => frame.rows)));
     });
     let replayedWorkerKey = "";
     createEffect(() => {

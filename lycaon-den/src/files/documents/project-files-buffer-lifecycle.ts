@@ -1,4 +1,5 @@
 import { snapshot } from "solid-js";
+import { resolveWorkerBufferFacts } from "../source/worker-workspaces.ts";
 import { chatContentDocumentKey, type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { defaultEol } from "../../components/source/editor/eol.ts";
 import { isComposedBufferKind, type FileBufferKind } from "./project-files-buffer-kind.ts";
@@ -92,6 +93,7 @@ export function openFilesBuffer(
     workerChange?: import("../../api/types.ts").WorkerWorkspaceChangeKind;
     workerRenamedFrom?: string;
     workerChangesUnavailable?: boolean;
+    workerChangeKnown?: boolean;
     revealLine?: number;
     revealColumn?: number;
     revealEndLine?: number;
@@ -123,6 +125,19 @@ export function openFilesBuffer(
   const jobId = args.jobId?.trim() || undefined;
   const workspaceKey = args.workspaceKey?.trim() || undefined;
   const isWorker = Boolean(workspaceKey || jobId);
+  const workerFacts = workspaceKey
+    ? resolveWorkerBufferFacts(projectId, {
+        workspaceKey,
+        rootId: args.rootId,
+        path: args.path,
+        workerLabel: args.workerLabel,
+        workerDisplayPrefix: args.workerDisplayPrefix,
+        workerChange: args.workerChange,
+        workerRenamedFrom: args.workerRenamedFrom,
+        workerChangesUnavailable: args.workerChangesUnavailable,
+        workerChangeKnown: args.workerChangeKnown,
+      })
+    : undefined;
   const origin = args.origin ?? "reader";
   ensureProject(projectId);
   const currentState = projectFilesState(projectId);
@@ -151,11 +166,12 @@ export function openFilesBuffer(
       if (args.fileId && existing.fileId === args.fileId && existing.rootId === args.rootId) existing.rootLabel = args.rootLabel;
       if (workspaceKey) existing.workspaceKey = workspaceKey;
       if (args.incarnation?.trim()) existing.incarnation = args.incarnation.trim();
-      if (args.workerLabel?.trim()) existing.workerLabel = args.workerLabel.trim();
-      if (args.workerDisplayPrefix !== undefined) existing.workerDisplayPrefix = args.workerDisplayPrefix;
-      if (args.workerChange !== undefined) existing.workerChange = args.workerChange;
-      if (args.workerRenamedFrom !== undefined) existing.workerRenamedFrom = args.workerRenamedFrom;
-      if (args.workerChangesUnavailable !== undefined) existing.workerChangesUnavailable = args.workerChangesUnavailable;
+      if (workerFacts?.workerLabel) existing.workerLabel = workerFacts.workerLabel;
+      if (workerFacts?.workerDisplayPrefix !== undefined) existing.workerDisplayPrefix = workerFacts.workerDisplayPrefix;
+      if (workerFacts?.workerChange !== undefined) existing.workerChange = workerFacts.workerChange;
+      if (workerFacts?.workerRenamedFrom !== undefined) existing.workerRenamedFrom = workerFacts.workerRenamedFrom;
+      if (workerFacts?.workerChangesUnavailable !== undefined) existing.workerChangesUnavailable = workerFacts.workerChangesUnavailable;
+      if (workerFacts?.workerChangeKnown !== undefined) existing.workerChangeKnown = workerFacts.workerChangeKnown;
       if (args.revealLine != null) existing.revealLine = args.revealLine;
       if (args.revealColumn != null) existing.revealColumn = args.revealColumn;
       else if (args.revealLine != null) existing.revealColumn = null;
@@ -223,11 +239,12 @@ export function openFilesBuffer(
       ...(jobId ? { jobId } : {}),
       ...(workspaceKey ? { workspaceKey } : {}),
       ...(args.incarnation?.trim() ? { incarnation: args.incarnation.trim() } : {}),
-      ...(args.workerLabel?.trim() ? { workerLabel: args.workerLabel.trim() } : {}),
-      ...(args.workerDisplayPrefix !== undefined ? { workerDisplayPrefix: args.workerDisplayPrefix } : {}),
-      ...(args.workerChange !== undefined ? { workerChange: args.workerChange } : {}),
-      ...(args.workerRenamedFrom !== undefined ? { workerRenamedFrom: args.workerRenamedFrom } : {}),
-      ...(args.workerChangesUnavailable !== undefined ? { workerChangesUnavailable: args.workerChangesUnavailable } : {}),
+      ...(workerFacts?.workerLabel ? { workerLabel: workerFacts.workerLabel } : {}),
+      ...(workerFacts?.workerDisplayPrefix !== undefined ? { workerDisplayPrefix: workerFacts.workerDisplayPrefix } : {}),
+      ...(workerFacts?.workerChange !== undefined ? { workerChange: workerFacts.workerChange } : {}),
+      ...(workerFacts?.workerRenamedFrom !== undefined ? { workerRenamedFrom: workerFacts.workerRenamedFrom } : {}),
+      ...(workerFacts?.workerChangesUnavailable !== undefined ? { workerChangesUnavailable: workerFacts.workerChangesUnavailable } : {}),
+      ...(workerFacts?.workerChangeKnown ? { workerChangeKnown: true } : {}),
       ...(workspaceKey ? { workerFault: null } : {}),
       loading: true, sourcePresent: false, loadError: null,
       content: { state: "unloaded" }, payloadGeneration: nextBufferPayloadGeneration(),

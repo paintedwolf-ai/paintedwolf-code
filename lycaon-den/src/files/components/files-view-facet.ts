@@ -12,8 +12,8 @@ type TreeEntry = { rootId: string; path: string; kind: string; workspaceKey?: st
 export type FilesViewFacetOptions = {
   /** Current selection in a read-only worker text viewer. */
   selection?: ViewSelection;
-  /** Incarnation of the displayed worker buffer's workspace when not on the buffer itself. */
-  previewIncarnation?: string;
+  /** True when the live worker workspace is no longer ready at the buffer's incarnation. */
+  previewStale?: boolean;
   /** Incarnation of the selected worker folder's workspace when not on the entry itself. */
   folderIncarnation?: string;
 };
@@ -31,8 +31,8 @@ export function filesViewFacet(
   const facet: ViewFacet = {};
   if (buffer && isWorkerFileBuffer(buffer)) {
     const workspaceKey = buffer.workspaceKey?.trim();
-    const incarnation = buffer.incarnation?.trim() || options?.previewIncarnation?.trim();
-    if (workspaceKey && incarnation && buffer.rootId && buffer.path) {
+    const incarnation = buffer.incarnation?.trim();
+    if (workspaceKey && incarnation && !buffer.workerFault && !options?.previewStale && buffer.rootId && buffer.path) {
       facet.preview = {
         workspace_key: workspaceKey,
         incarnation,
@@ -83,14 +83,21 @@ export function offerFilesViewFacet(deps: {
         selection = { start_line: range.startLine, end_line: range.endLine, cursor: range.empty };
       }
     }
-    const previewIncarnation =
+    const previewDescriptor =
       buffer && isWorkerFileBuffer(buffer) && buffer.workspaceKey
-        ? workerWorkspaceDescriptor(projectId, buffer.workspaceKey)?.incarnation
+        ? workerWorkspaceDescriptor(projectId, buffer.workspaceKey)
         : undefined;
+    const previewStale = Boolean(
+      previewDescriptor &&
+        (previewDescriptor.state !== "ready" ||
+          (previewDescriptor.incarnation &&
+            buffer?.incarnation &&
+            previewDescriptor.incarnation !== buffer.incarnation)),
+    );
     const folderIncarnation =
       treeShown && entry?.kind === "folder" && entry.workspaceKey
         ? workerWorkspaceDescriptor(projectId, entry.workspaceKey)?.incarnation
         : undefined;
-    return filesViewFacet(buffer, treeShown, entry, { selection, previewIncarnation, folderIncarnation });
+    return filesViewFacet(buffer, treeShown, entry, { selection, previewStale, folderIncarnation });
   });
 }

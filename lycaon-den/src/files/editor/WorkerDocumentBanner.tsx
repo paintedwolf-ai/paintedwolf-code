@@ -15,6 +15,7 @@ import {
   restoreUnavailableCountCopy,
   restoreWorkerWorkspace,
   workerDocumentChangeStatusCopy,
+  workerFileChangeFact,
   workerRestoreState,
   workerWorkspaceDescriptor,
   workerWorkspaceLabel,
@@ -51,13 +52,27 @@ export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
     props.buffer?.jobId?.trim() || descriptor()?.binding_job_id?.trim() || "";
   const projectHasRoot = () =>
     props.roots.some((root) => root.id === props.buffer?.rootId);
-  const changeStatus = () =>
-    workerDocumentChangeStatusCopy({
-      workerChange: props.buffer?.workerChange,
-      renamedFrom: props.buffer?.workerRenamedFrom,
-      changesUnavailable: props.buffer?.workerChangesUnavailable ?? descriptor()?.changes_unavailable,
-    });
   const fault = () => props.buffer?.workerFault ?? null;
+  const liveFileFact = () => {
+    const desc = descriptor();
+    if (fault() || (desc && desc.state !== "ready")) return undefined;
+    if (desc?.incarnation && props.buffer?.incarnation && desc.incarnation !== props.buffer.incarnation) {
+      return undefined;
+    }
+    return workerFileChangeFact(props.projectId, wsKey(), props.buffer?.rootId, props.buffer?.path);
+  };
+  const changeStatus = () => {
+    const fact = liveFileFact();
+    return workerDocumentChangeStatusCopy({
+      workerChange: props.buffer?.workerChange ?? fact?.workerChange,
+      renamedFrom: props.buffer?.workerRenamedFrom ?? fact?.renamedFrom,
+      changesUnavailable:
+        props.buffer?.workerChangesUnavailable ?? fact?.changesUnavailable ?? descriptor()?.changes_unavailable,
+      changeStatusKnown: props.buffer?.workerChangeKnown || fact !== undefined,
+      workspaceState: descriptor()?.state,
+      hasFault: Boolean(fault()),
+    });
+  };
 
   const handleCopyPath = () => {
     void copyTextToClipboard(formatWorkerCopyPath(workerLabel(), displayPrefix(), props.buffer.path));
@@ -110,9 +125,11 @@ export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
           <span class="den-files-editor__worker-label" data-testid="files-editor-worker-label">
             {workerLabel()} · read-only
           </span>
-          <span class="den-files-editor__worker-status" data-testid="files-editor-worker-change-status">
-            {changeStatus()}
-          </span>
+          <Show when={Boolean(changeStatus())}>
+            <span class="den-files-editor__worker-status" data-testid="files-editor-worker-change-status">
+              {changeStatus()}
+            </span>
+          </Show>
           <Show when={(restoreReport()?.unavailableFiles.length ?? 0) > 0}>
             <button
               type="button"

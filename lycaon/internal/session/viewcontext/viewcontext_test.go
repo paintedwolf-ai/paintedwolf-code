@@ -366,3 +366,51 @@ func TestRecordDropsForeignStaleClearedUnownedAndWorkerDiffPlaces(t *testing.T) 
 		t.Fatalf("all invalid worker places should be dropped, recorded %+v", f.store.patched["u1"])
 	}
 }
+
+func TestBuildDropsReplacedPreviewAndKeepsLivePlaces(t *testing.T) {
+	const wsReplaced = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	const wsLive = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+
+	workerScope := scope
+	workerScope.WorkerWorkspaces = []WorkerDescriptor{
+		{
+			WorkspaceKey: wsReplaced,
+			WorkerName:   "worker-a",
+			Ready:        true,
+			Incarnation:  "inc-2",
+			Roots:        []projectroot.RootRef{{ID: primary, Label: "R1", IsPrimary: true}},
+		},
+		{
+			WorkspaceKey: wsLive,
+			WorkerName:   "worker-b",
+			Ready:        true,
+			Incarnation:  "inc-b",
+			Roots:        []projectroot.RootRef{{ID: primary, Label: "R1", IsPrimary: true}},
+		},
+	}
+
+	f := newFixture(
+		report("w:stale-preview", api.ReplaceProjectViewRequest{
+			Preview: &api.ViewReportPreview{WorkspaceKey: wsReplaced, Incarnation: "inc-1", RootID: primary, Path: "src/config.ts"},
+			Folder:  &api.ViewReportPath{RootID: primary, Path: "src"},
+		}),
+		report("w:live-preview", api.ReplaceProjectViewRequest{
+			Preview: &api.ViewReportPreview{WorkspaceKey: wsLive, Incarnation: "inc-b", RootID: primary, Path: "src/other.ts"},
+		}),
+	)
+
+	got := f.m.Build(t.Context(), workerScope)
+	if got == nil {
+		t.Fatal("Build returned nil; want live folder and live worker file preserved")
+	}
+	wantFiles := []api.ViewWorkerFile{
+		{WorkspaceKey: wsLive, WorkerName: "worker-b", RootID: primary, Path: "src/other.ts", DisplayPath: "src/other.ts"},
+	}
+	if !reflect.DeepEqual(got.WorkerFiles, wantFiles) {
+		t.Fatalf("worker_files = %+v; want %+v", got.WorkerFiles, wantFiles)
+	}
+	wantFolder := &api.ViewPath{RootID: primary, Path: "src", DisplayPath: "src"}
+	if !reflect.DeepEqual(got.Folder, wantFolder) {
+		t.Fatalf("folder = %+v; want %+v", got.Folder, wantFolder)
+	}
+}
