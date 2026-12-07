@@ -123,6 +123,7 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 		Impact: impact, Who: who, IfWrong: consequence,
 		AllowLine: hitl.ExecutionAllowLine,
 		Gate:      primary, Cited: cited, Detection: detectionOf(result), GrantDelta: result.GrantDelta,
+		ApprovalRules: approvalRuleMatches(result),
 	}, reasons, options, hitl.FaceContext{})
 	if err != nil {
 		return toolrejection.ApprovalPlanInvalid()
