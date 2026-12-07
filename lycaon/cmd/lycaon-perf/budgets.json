@@ -17,6 +17,10 @@
   },
   "idle": {
     "engine_cpu_percent": 2.0,
-    "engine_wakeups_per_second": 250
+    "engine_wakeups_per_second": 150
+  },
+  "launch": {
+    "cold_interactive_ms": 30000,
+    "warm_interactive_ms": 25000
   }
 }

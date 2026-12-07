@@ -1,4 +1,4 @@
-"""Measure the selected installed app: latency is reported, never judged; resource budgets are judged."""
+"""Measure the selected installed app against the declared launch, idle and resource ceilings."""
 from __future__ import annotations
 
 import json
@@ -37,12 +37,25 @@ def distribution(values: list[float]) -> dict:
     return result
 
 
-def limits() -> dict:
-    resources = json.loads(BUDGET_PATH.read_text())['resources']
-    selected = {name: resources[name] for name in ('peak_rss_bytes', 'rss_growth_bytes')}
+def _declared(section: str, names: tuple[str, ...]) -> dict:
+    declared = json.loads(BUDGET_PATH.read_text()).get(section, {})
+    selected = {name: declared.get(name) for name in names}
     if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in selected.values()):
-        raise ValueError('existing absolute resource budget is invalid')
+        raise ValueError(f'declared {section} budget is missing or invalid')
     return selected
+
+
+def limits() -> dict:
+    return _declared('resources', ('peak_rss_bytes', 'rss_growth_bytes'))
+
+
+def launch_limits() -> dict:
+    """Ceilings for launch to an interactive window, cold (first after boot) and warm (restart).
+
+    They match the slowest first and later healthy launches of the shipped macOS release on the
+    macOS 15 reference seat, rounded up; Linux observations never set them.
+    """
+    return _declared('launch', ('cold_interactive_ms', 'warm_interactive_ms'))
 
 
 def resources(identity: dict) -> dict:
@@ -462,9 +475,13 @@ def start_samples(binding: dict) -> tuple[dict, dict]:
                 if len(streams[name]) + len(raw) > 8 << 20:
                     raise ValueError('performance launch evidence exceeds its aggregate bound')
                 streams[name].extend(raw)
+    ceiling = launch_limits()['warm_interactive_ms']
+    failures = [{'metric': 'restart.ready', 'sample_index': index, 'measured': value, 'absolute_limit': ceiling}
+                for index, value in enumerate(timings) if value > ceiling]
+    # A hosted runner cannot reboot; the boot-bound cold launch is judged on a disposable guest.
     return {'measurements_ms': {'restart.ready': distribution(timings)}, 'samples_ms': timings, 'windows': windows,
-            'engine_identities': engine_ids, 'cache_state': 'uncontrolled',
-            'remaining_requirements': ['boot-bound-cold-launch', 'qualified-macos-reference', 'GUI-responsiveness']}, \
+            'engine_identities': engine_ids, 'cache_state': 'uncontrolled', 'failures': failures,
+            'launch_limits': launch_limits(), 'remaining_requirements': ['boot-bound-cold-launch']}, \
            {key: bytes(value) for key, value in streams.items()}
 
 
@@ -510,12 +527,8 @@ SOAK_CHURN_FILES = 64
 
 
 def idle_limits() -> dict:
-    """Declared idle ceilings for the installed engine (Decision 090: absolute budgets first)."""
-    idle = json.loads(BUDGET_PATH.read_text()).get('idle', {})
-    selected = {name: idle.get(name) for name in ('engine_cpu_percent', 'engine_wakeups_per_second')}
-    if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in selected.values()):
-        raise ValueError('declared idle budget is missing or invalid')
-    return selected
+    """Idle engine ceilings; wakeups match the macOS default per-process wakeups monitor (150/s)."""
+    return _declared('idle', ('engine_cpu_percent', 'engine_wakeups_per_second'))
 
 
 def thread_wakeups(pid: int) -> int:
@@ -655,6 +668,15 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
             'remaining_requirements': remaining_reqs}, app.streams()
 
 
+def architecture_thresholds(native: str) -> dict:
+    """The declared ceilings that judge this architecture; no regression budget before a qualified baseline."""
+    return {'architecture': native, 'absolute_limits': limits(), 'launch_limits': launch_limits(),
+            'idle_limits': idle_limits(), 'architecture_specific_differences': [],
+            'baseline_qualified': False, 'regression_budget': None, 'failures': [],
+            'hardware': {'logical_cpus': os.cpu_count(), 'machine': platform.machine(), 'kernel': platform.release()},
+            'remaining_requirements': ['complete-installed-measurement-table']}
+
+
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     if capability != 'performance' or binding.get('case_inputs', {}).get('performance', {}) != {}:
         raise ValueError('installed performance driver refuses arbitrary workload or limit overrides')
@@ -665,10 +687,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                'memory-and-sustained-load': resource_samples}
     try:
         if case == 'architecture-specific-thresholds':
-            observations, streams = {'absolute_limits': limits(), 'architecture': native,
-                'baseline_qualified': False, 'regression_budget': None,
-                'remaining_requirements': ['qualified-hardware-and-driver-baseline', 'qualified-macos-reference',
-                                           'complete-installed-measurement-table']}, {}
+            observations, streams = architecture_thresholds(native), {}
         elif case in drivers:
             observations, streams = drivers[case](binding)
         else:

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from linux_release.installed_cases import performance
 
 LIMITS = {'peak_rss_bytes': 512 << 20, 'rss_growth_bytes': 16 << 20}
+LAUNCH_LIMITS = {'cold_interactive_ms': 30000.0, 'warm_interactive_ms': 25000.0}
 IDENTITY = {'pid': 42, 'parent_pid': 7, 'start_time_ticks': 9}
 
 
@@ -30,12 +31,13 @@ def installed_app(complete=True, limit=False, streams=None):
 class StartSampleTests(unittest.TestCase):
     def measure(self, app, step=0.5):
         with patch.object(performance, 'InstalledApp', return_value=app) as launches, \
+                patch.object(performance, 'launch_limits', return_value=LAUNCH_LIMITS), \
                 patch('linux_release.installed_cases.desktop_ui.interactive_window', return_value={'window': 'main'}) as window, \
                 patch.object(performance.time, 'monotonic', Clock(step)):
             facts, streams = performance.start_samples({'artifact': {}})
         return facts, streams, launches, window
 
-    def test_twenty_launches_report_restart_ready_without_judging_it(self):
+    def test_twenty_launches_within_the_warm_ceiling_pass_it(self):
         app = installed_app()
         facts, streams, launches, window = self.measure(app)
         self.assertEqual(launches.call_count, 20)
@@ -44,17 +46,20 @@ class StartSampleTests(unittest.TestCase):
         self.assertEqual(app.stop.call_count, 20)
         self.assertEqual(facts['measurements_ms']['restart.ready']['samples'], 20)
         self.assertEqual(facts['samples_ms'], [500.0] * 20)
-        self.assertNotIn('failures', facts)
+        self.assertEqual(facts['failures'], [])
+        self.assertEqual(facts['launch_limits'], LAUNCH_LIMITS)
         self.assertEqual(facts['windows'], [{'window': 'main'}] * 20)
         self.assertEqual(facts['engine_identities'], [IDENTITY] * 20)
         self.assertEqual(facts['cache_state'], 'uncontrolled')
-        self.assertIn('boot-bound-cold-launch', facts['remaining_requirements'])
+        self.assertEqual(facts['remaining_requirements'], ['boot-bound-cold-launch'])
         self.assertEqual(streams, {'app-stdout': b'out' * 20, 'app-stderr': b'err' * 20})
 
-    def test_a_slow_restart_is_reported_not_failed(self):
+    def test_every_restart_beyond_the_warm_ceiling_is_a_failure(self):
         facts, _, _, _ = self.measure(installed_app(), step=60.0)
         self.assertEqual(facts['measurements_ms']['restart.ready']['p95'], 60000.0)
-        self.assertNotIn('failures', facts)
+        self.assertEqual(len(facts['failures']), 20)
+        self.assertEqual(facts['failures'][0], {'metric': 'restart.ready', 'sample_index': 0,
+                                                'measured': 60000.0, 'absolute_limit': 25000.0})
 
     def test_a_launch_without_bounded_capture_or_within_evidence_bounds_is_refused(self):
         for app in [installed_app(complete=False), installed_app(limit=True),

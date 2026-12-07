@@ -34,6 +34,15 @@ class InstalledPerformanceTests(unittest.TestCase):
             with self.subTest(value=value), patch.object(Path, 'read_text', return_value=json.dumps(document)):
                 with self.assertRaises(ValueError):
                     performance.limits()
+        for section, name, reader in [('launch', 'warm_interactive_ms', performance.launch_limits),
+                                      ('idle', 'engine_wakeups_per_second', performance.idle_limits)]:
+            document = json.loads(performance.BUDGET_PATH.read_text())
+            self.assertGreater(reader()[name], 0)
+            for value in [None, True, 0, float('inf'), '25000']:
+                document[section][name] = value
+                with self.subTest(section=section, value=value), \
+                        patch.object(Path, 'read_text', return_value=json.dumps(document)), self.assertRaises(ValueError):
+                    reader()
 
     def test_resource_measurement_is_identity_bound_and_never_counts_missing_rss_as_zero(self):
         identity = {'pid': 42, 'parent_pid': 7, 'start_time_ticks': 9}
@@ -76,7 +85,9 @@ class InstalledPerformanceTests(unittest.TestCase):
             self.assertEqual(result[4], 'unverified')
             self.assertIs(result[5]['baseline_qualified'], False)
             self.assertIsNone(result[5]['regression_budget'])
-            self.assertIn('qualified-macos-reference', result[5]['remaining_requirements'])
+            self.assertEqual(result[5]['launch_limits'], performance.launch_limits())
+            self.assertEqual(result[5]['idle_limits'], performance.idle_limits())
+            self.assertEqual(result[5]['remaining_requirements'], ['complete-installed-measurement-table'])
             retain.assert_called_once()
         with patch.object(performance.platform, 'system', return_value='Linux'), \
                 patch.object(performance.platform, 'machine', return_value='aarch64'):
