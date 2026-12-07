@@ -41,6 +41,19 @@ class _FakeApp:
 
 
 class InstalledGeometryRecoveryTests(unittest.TestCase):
+    def test_only_owned_windows_enter_geometry_measurement(self):
+        env = {"DISPLAY": ":0"}
+        pinned, pids = {"102"}, {4242}
+        geometry = {"x": 4, "y": 8, "width": 1000, "height": 700}
+        with patch.object(drv, "find_x11_window_ids", return_value=(["101", "102", "103"], pinned, pids)), \
+                patch.object(drv, "x11_window_ownership_status", autospec=True,
+                             side_effect=["foreign", "xres-unavailable", "owned"]) as ownership, \
+                patch.object(drv, "_window_geometry", return_value=geometry) as measure:
+            self.assertEqual(drv._find_owned_window(_FakeApp(BINDING), env, "xdotool"), ("103", geometry))
+        self.assertEqual([call.args for call in ownership.call_args_list],
+                         [(env, wid, pinned, pids) for wid in ("101", "102", "103")])
+        measure.assert_called_once_with(env, "xdotool", "103")
+
     def test_geometry_recovery_positive_and_negative_controls(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake_home = Path(tmp) / "home"
