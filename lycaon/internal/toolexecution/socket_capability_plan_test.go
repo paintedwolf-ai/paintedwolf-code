@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -162,10 +163,10 @@ func TestAttachRealizationWriteRootsSkipsOnce(t *testing.T) {
 	for _, option := range options {
 		hasWriteRoot := false
 		for _, delta := range option.Authority {
-			if delta.Kind == hitl.AuthorityWriteRootChat {
+			if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessWrite {
 				hasWriteRoot = true
-				if len(delta.WriteRoots) != 1 || delta.WriteRoots[0] != "/Users/me/.docker/buildx" {
-					t.Fatalf("write roots = %v", delta.WriteRoots)
+				if delta.Grant.Predicate.Path.Path != "/Users/me/.docker/buildx" {
+					t.Fatalf("write root = %q", delta.Grant.Predicate.Path.Path)
 				}
 			}
 		}
