@@ -28,20 +28,27 @@ import (
 
 func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 	for _, kind := range []hitl.AuthorityDeltaKind{
-		hitl.AuthorityGrantedPath, hitl.AuthorityReadPathChat, hitl.AuthorityWriteRootChat,
+		hitl.AuthorityGenericGrant,
 		hitl.AuthorityLocalListenChat, hitl.AuthorityLoopbackConnectChat,
 		hitl.AuthoritySocketChat, hitl.AuthorityDirectIPChat,
 	} {
 		t.Run(string(kind), func(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create approval store", err)
-			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+			ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+			grantedRT := grantedpath.NewRuntime()
+			grantedRT.SetPathGrantsSource(ruleGate.PathGrants)
+			readRT := approvalstate.NewSandboxPathGrantRuntime()
+			readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
+			writeRT := approvalstate.NewSandboxPathGrantRuntime()
+			writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+			gate := hitl.ApprovalGate(ruleGate)
 			handler := New(&httpio.Responder{}, withHost(t, Deps{
 				Settings: &settings.Service{Approvals: store}, Gate: gate,
 				Authority: Authority{
-					GrantedPaths: grantedpath.NewRuntime(),
-					ReadPaths:    approvalstate.NewSandboxPathGrantRuntime(),
-					WriteRoots:   approvalstate.NewSandboxPathGrantRuntime(),
+					GrantedPaths: grantedRT,
+					ReadPaths:    readRT,
+					WriteRoots:   writeRT,
 					Listen:       approvalstate.NewSandboxPortGrantRuntime(),
 					Loopback:     approvalstate.NewSandboxPortGrantRuntime(),
 					Sockets:      approvalstate.NewSocketCapabilityRuntime(),
@@ -70,19 +77,28 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 			}
 			grant := hitl.ApprovalGrant{
 				ID: "grant_shared", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-a",
-				Predicate: hitl.ApprovalGrantPredicate{Category: "path", Pattern: path},
+				Predicate: hitl.ApprovalGrantPredicate{Category: "path", Pattern: path, Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessWrite, Tree: true}},
 			}
-			delta := hitl.ApprovalAuthorityDelta{
-				Kind: kind, Grant: &grant, ChatSessionID: "chat-a",
-				GrantedPath: &hitl.GrantedPathDelta{Path: path, Access: pathgrant.AccessWrite},
-				ReadPaths:   []string{path}, WriteRoots: []string{path},
-				ListenPorts: []uint16{19001}, ConnectPorts: []uint16{19002},
-				Sockets:       []hitl.ApprovalSocketTarget{{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding}},
-				DirectIPLease: &hitl.DirectIPLease{ActionDigest: "action", RequestDigest: "request", ConfinementDigest: "confinement"},
+			var option hitl.ApprovalOption
+			if kind == hitl.AuthorityGenericGrant {
+				option = hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
+					{Kind: hitl.AuthorityGenericGrant, Grant: &grant},
+				}}
+			} else {
+				delta := hitl.ApprovalAuthorityDelta{
+					Kind: kind, Grant: &grant, ChatSessionID: "chat-a",
+					ListenPorts: []uint16{19001}, ConnectPorts: []uint16{19002},
+					Sockets:       []hitl.ApprovalSocketTarget{{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding}},
+					DirectIPLease: &hitl.DirectIPLease{ActionDigest: "action", RequestDigest: "request", ConfinementDigest: "confinement"},
+				}
+				nonPathGrant := hitl.ApprovalGrant{
+					ID: "grant_shared", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-a",
+					Predicate: hitl.ApprovalGrantPredicate{Category: "host", Pattern: "example.test"},
+				}
+				option = hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
+					{Kind: hitl.AuthorityGenericGrant, Grant: &nonPathGrant}, delta,
+				}}
 			}
-			option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
-				{Kind: hitl.AuthorityGenericGrant, Grant: &grant}, delta,
-			}}
 			_, err = s.Installation.InstallApprovalOption(t.Context(), "checkpoint-a", option)
 			testutil.FailErr(t, "install all projections", err)
 			if owner != nil {
@@ -167,8 +183,8 @@ func withHost(t *testing.T, deps Deps) Deps {
 }
 
 func approvalRuntimeCount(s *Handler) int {
-	return len(s.Installation.GrantedPaths.List("chat-a")) + len(s.Installation.ReadPaths.ListChatGrants("chat-a")) +
-		len(s.Installation.WriteRoots.ListChatGrants("chat-a")) + len(s.Installation.Listen.ListChatGrants("chat-a")) +
+	return len(s.Installation.ReadPaths.SessionWriteRoots("chat-a", "")) +
+		len(s.Installation.WriteRoots.SessionWriteRoots("chat-a", "")) + len(s.Installation.Listen.ListChatGrants("chat-a")) +
 		len(s.Installation.Loopback.ListChatGrants("chat-a")) + len(s.Installation.Sockets.ListChatGrants("chat-a")) +
 		len(s.Installation.DirectIP.ListChatGrants("chat-a"))
 }

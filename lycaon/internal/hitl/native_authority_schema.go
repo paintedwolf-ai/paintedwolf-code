@@ -28,7 +28,7 @@ func authorityKnownType(t reflect.Type) bool {
 		reflect.TypeFor[ApprovalGrant](), reflect.TypeFor[ApprovalGrantPredicate](), reflect.TypeFor[ApprovalGrantWitness](),
 		reflect.TypeFor[ApprovalSocketTarget](), reflect.TypeFor[ApprovedWriteRootCreation](), reflect.TypeFor[DirectIPLease](),
 		reflect.TypeFor[ApprovalControlPlaneAccess](), reflect.TypeFor[confine.ControlPlaneAccessBinding](),
-		reflect.TypeFor[confine.ControlPlaneSubject](), reflect.TypeFor[confine.FilesystemAccess](), reflect.TypeFor[GrantedPathDelta](), reflect.TypeFor[pathgrant.Access](), reflect.TypeFor[AskQuietDelta](), reflect.TypeFor[TrustDestinationDelta](),
+		reflect.TypeFor[confine.ControlPlaneSubject](), reflect.TypeFor[confine.FilesystemAccess](), reflect.TypeFor[pathgrant.Path](), reflect.TypeFor[pathgrant.Access](), reflect.TypeFor[AskQuietDelta](), reflect.TypeFor[TrustDestinationDelta](),
 		reflect.TypeFor[authzledger.PolicyIdentity](), reflect.TypeFor[secretmatch.Recipient](), reflect.TypeFor[secretmatch.ScreenSurface](), reflect.TypeFor[secretmatch.DestinationKind](), reflect.TypeFor[api.ElevatedAccessEffect]():
 		return true
 	default:

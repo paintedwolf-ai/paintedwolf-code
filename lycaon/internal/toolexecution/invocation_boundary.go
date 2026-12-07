@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -245,7 +246,7 @@ func (e *Executor) applyPreInvokePolicy(
 			return nil, fmt.Errorf("file change approval checkpoints not configured")
 		}
 		if decision.Approval != nil {
-			tc.Files.PreparedFileAccess = append([]hitl.GrantedPathDelta(nil), decision.Approval.FileAccess...)
+			tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
 		} else if !boundaryApprovalSatisfied {
 			tc.Files.PreparedFileAccess = nil
 		}
@@ -271,7 +272,7 @@ func (e *Executor) applyPreInvokePolicy(
 		if reviewedApproval == nil {
 			break
 		}
-		tc.Files.ApprovedFileAccess = append([]hitl.GrantedPathDelta(nil), reviewedApproval.FileAccess...)
+		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), reviewedApproval.FileAccess...)
 		if e.Boundary.pathGrantsSource != nil {
 			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
 		}

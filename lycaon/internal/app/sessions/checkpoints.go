@@ -103,7 +103,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	releaseOwnedLoopback := confine.SetOwnedLoopbackResolver(ownedLoopbackResolver(loopbackProv, deps.Execution.Host.Authority.ApprovalPosture))
 	deps.Resources.Track("owned-loopback-observation", 22, releaseOwnedLoopback)
 
-	if err := registerSessionGrantLifecycle(r, deps, grantedRT); err != nil {
+	if err := registerSessionGrantLifecycle(r, deps); err != nil {
 		return err
 	}
 	if err := r.wireCredentialFiles(ctx, deps); err != nil {
@@ -268,7 +268,7 @@ func wireToolApprovalCheckpointHooks(ctx context.Context, mgr *hitl.Checkpoints,
 	return nil
 }
 
-func registerSessionGrantLifecycle(r *Runtime, deps CheckpointDependencies, grantedRT *grantedpath.Runtime) error {
+func registerSessionGrantLifecycle(r *Runtime, deps CheckpointDependencies) error {
 	if err := r.Manager.Resources.RegisterCleanup("approval-run", 50, func(_ context.Context, sessionID string) error {
 		deps.Execution.Host.Authority.ReleaseSessionRun(sessionID)
 		r.SandboxReadPath.ReleaseRun(sessionID)
@@ -278,7 +278,6 @@ func registerSessionGrantLifecycle(r *Runtime, deps CheckpointDependencies, gran
 	}
 	if err := r.Manager.Resources.RegisterDisposal("approvals", 50, func(_ context.Context, sessionID string) error {
 		deps.Execution.Host.Authority.ForgetSessionAuthorization(sessionID)
-		grantedRT.Forget(sessionID)
 		r.SandboxReadPath.ForgetSession(sessionID)
 		return nil
 	}); err != nil {
