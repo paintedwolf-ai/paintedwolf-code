@@ -382,7 +382,9 @@ func TestStructuralSegmentsResidentTracksStoredBytes(t *testing.T) {
 		if store.spill != nil {
 			t.Fatalf("%d bytes spilled below the memory limit", total)
 		}
-		if limit := max(int64(structuralSegmentChunkMin), 2*store.Bytes()); store.resident > limit {
+		// Doubling chunks hold at most three times the stored bytes; the
+		// worst case is a record that just opens the second chunk.
+		if limit := max(int64(structuralSegmentChunkMin), 3*store.Bytes()); store.resident > limit {
 			t.Fatalf("%d stored bytes reserve %d resident bytes, want at most %d", store.Bytes(), store.resident, limit)
 		}
 		testutil.FailErr(t, "close structural segments", store.Close())
