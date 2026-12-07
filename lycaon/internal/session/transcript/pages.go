@@ -71,6 +71,7 @@ func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs
 	}
 	return origins
 }
+
 // withPageTurnFacts keeps the clocks and receipts of the turns the bounded page
 // still opens.
 func (m *Service) withPageTurnFacts(ctx context.Context, page api.SessionTranscriptPage) (api.SessionTranscriptPage, error) {
