@@ -81,3 +81,105 @@ func approvedDirectoryOption(t *testing.T, parent string, roots ...string) hitl.
 	}
 	return hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}
 }
+
+// TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback verifies D7:
+// writing A/B/f with A missing creates A, A/B, and empty f on approval at any
+// rung; f's mode follows the umask; rollback removes unchanged entries; an
+// entry changed after creation is kept on rollback; restart requires fresh review.
+func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	parentID, err := fspath.EntryIdentity(base)
+	testutil.FailErr(t, "identify base", err)
+
+	// Measure process umask.
+	probe := filepath.Join(base, "umask-probe")
+	pf, err := os.OpenFile(probe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	testutil.FailErr(t, "create umask probe", err)
+	testutil.FailErr(t, "close umask probe", pf.Close())
+	probeInfo, err := os.Lstat(probe)
+	testutil.FailErr(t, "stat umask probe", err)
+	wantFileMode := probeInfo.Mode().Perm()
+	testutil.FailErr(t, "remove umask probe", os.Remove(probe))
+
+	t.Run("unchanged entries removed on rollback", func(t *testing.T) {
+		dirA := filepath.Join(base, "A")
+		dirB := filepath.Join(dirA, "B")
+		fileF := filepath.Join(dirB, "f")
+
+		s := &Installation{WriteRoots: approvalstate.NewSandboxPathGrantRuntime(), authorityMu: &sync.Mutex{}}
+		delta := hitl.ApprovalAuthorityDelta{
+			Kind:          hitl.AuthorityWriteRootChat,
+			Grant:         &hitl.ApprovalGrant{ID: "grant-nested"},
+			ChatSessionID: "chat",
+			// Approved at rung above A (base).
+			WriteRoots: []string{base},
+			CreateDirectories: []hitl.ApprovedWriteRootCreation{
+				{Path: dirA, ParentIdentity: parentID},
+				{Path: dirB},
+				{Path: fileF, File: true},
+			},
+		}
+		undo, err := s.InstallApprovalOption(t.Context(), "cp-nested", hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}})
+		testutil.FailErr(t, "install nested creation", err)
+
+		for _, d := range []string{dirA, dirB} {
+			info, err := os.Lstat(d)
+			testutil.FailErr(t, "stat dir "+d, err)
+			if !info.IsDir() {
+				t.Fatalf("%s is not a directory", d)
+			}
+		}
+		info, err := os.Lstat(fileF)
+		testutil.FailErr(t, "stat file "+fileF, err)
+		if !info.Mode().IsRegular() || info.Size() != 0 {
+			t.Fatalf("%s: want empty regular file, got mode=%v size=%d", fileF, info.Mode(), info.Size())
+		}
+		if info.Mode().Perm() != wantFileMode {
+			t.Fatalf("%s mode = %o, want %o (0666 less umask)", fileF, info.Mode().Perm(), wantFileMode)
+		}
+
+		// Restart requires fresh review (simulated with a fresh runtime).
+		restarted := &Installation{WriteRoots: approvalstate.NewSandboxPathGrantRuntime(), authorityMu: &sync.Mutex{}}
+		restoreCtx := hitl.WithRestoringChatGrant(t.Context())
+		if _, err := restarted.InstallApprovalOption(restoreCtx, "cp-restore", hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}); err == nil {
+			t.Fatal("restore unexpectedly succeeded without fresh review")
+		}
+
+		// Rollback removes f, B, and A because all are unchanged.
+		undo()
+		if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
+			t.Fatalf("dir A still exists after rollback: %v", err)
+		}
+	})
+
+	t.Run("changed file kept on rollback", func(t *testing.T) {
+		dirA := filepath.Join(base, "A2")
+		dirB := filepath.Join(dirA, "B")
+		fileF := filepath.Join(dirB, "f")
+
+		s := &Installation{WriteRoots: approvalstate.NewSandboxPathGrantRuntime(), authorityMu: &sync.Mutex{}}
+		delta := hitl.ApprovalAuthorityDelta{
+			Kind:          hitl.AuthorityWriteRootChat,
+			Grant:         &hitl.ApprovalGrant{ID: "grant-nested-2"},
+			ChatSessionID: "chat",
+			WriteRoots:    []string{dirA},
+			CreateDirectories: []hitl.ApprovedWriteRootCreation{
+				{Path: dirA, ParentIdentity: parentID},
+				{Path: dirB},
+				{Path: fileF, File: true},
+			},
+		}
+		undo, err := s.InstallApprovalOption(t.Context(), "cp-nested-2", hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}})
+		testutil.FailErr(t, "install nested creation 2", err)
+
+		testutil.FailErr(t, "write to f", os.WriteFile(fileF, []byte("written"), 0o600))
+		undo()
+
+		raw, err := os.ReadFile(fileF)
+		testutil.FailErr(t, "read changed file after rollback", err)
+		if string(raw) != "written" {
+			t.Fatalf("changed file contents = %q, want %q", string(raw), "written")
+		}
+	})
+}

@@ -59,18 +59,22 @@ func SplitChatOverlay(paths []string) (roots []string, protected []ProtectedPath
 	return roots, protected
 }
 
-// NewProtectedPathGrant canonicalizes an approved path.
+// NewProtectedPathGrant canonicalizes an approved path. Subtree is true only
+// when approvedPath explicitly names a folder (trailing separator), never inferred via Lstat (D5).
 func NewProtectedPathGrant(approvedPath string) ProtectedPathGrant {
+	trimmed := strings.TrimSpace(approvedPath)
+	subtree := len(trimmed) > 1 && (strings.HasSuffix(trimmed, "/") || strings.HasSuffix(trimmed, string(filepath.Separator)))
+	return NewProtectedPathGrantWithTree(trimmed, subtree)
+}
+
+// NewProtectedPathGrantWithTree canonicalizes an approved path with an explicit folder flag (D5).
+func NewProtectedPathGrantWithTree(approvedPath string, subtree bool) ProtectedPathGrant {
 	approved := filepath.Clean(strings.TrimSpace(approvedPath))
 	dir := fspath.CanonicalPath(filepath.Dir(approved))
 	if dir == "" {
-		return ProtectedPathGrant{ApprovedPath: approved}
+		return ProtectedPathGrant{ApprovedPath: approved, Subtree: subtree}
 	}
 	resolved := filepath.Join(dir, filepath.Base(approved))
-	subtree := false
-	if info, statErr := os.Lstat(resolved); statErr == nil && info.IsDir() {
-		subtree = true
-	}
 	return ProtectedPathGrant{
 		ApprovedPath: approved,
 		ResolvedPath: resolved,

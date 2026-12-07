@@ -546,18 +546,20 @@ func TestWriteRootBrokerReviewsAncestorOfControlPlane(t *testing.T) {
 	if refused, code := confine.GrantedWriteRootRefused(ancestor); refused {
 		t.Fatalf("the reviewed root was refused: %q", code)
 	}
+	// Under D4, an ancestor of the control plane is reviewed like any ordinary
+	// folder (floors stay enforced inside it), not treated as a "broad" special case.
 	runtime := approvalstate.NewSandboxPathGrantRuntime()
 	checkpoints := &cannedWriteRootCheckpoints{approve: false}
 	broker := &WriteRootCheckpointBroker{
 		Checkpoints: checkpoints, Runtime: runtime,
-		ApprovalsDisabled: func(string) bool { return true },
+		Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
 	result, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 		SessionID: "session", ProposedWriteRoot: ancestor, ToolName: "command",
 	})
 	testutil.FailErr(t, "review state ancestor", err)
 	if checkpoints.requested == nil || result.Authorized || !result.Raised || !result.Denied {
-		t.Fatalf("expected a declined review of the broad folder, got %+v", result)
+		t.Fatalf("expected a declined review of the ancestor folder, got %+v", result)
 	}
 	if roots := runtime.SessionWriteRoots("session"); len(roots) != 0 {
 		t.Fatalf("decline left session write roots %v", roots)

@@ -3,8 +3,8 @@ package capabilityadmin
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -12,24 +12,32 @@ import (
 )
 
 func (s *Installation) installWriteRootChat(ctx context.Context, checkpointID string, delta hitl.ApprovalAuthorityDelta) (func(), error) {
-	directoryIDs := make(map[string]string, len(delta.CreateDirectories))
+	createdIDs := make(map[string]string, len(delta.CreateDirectories))
+	createdFiles := make(map[string]bool, len(delta.CreateDirectories))
 	var undos []func()
-	undoDirectories := func() {
+	undoEntries := func() {
 		for i := len(undos) - 1; i >= 0; i-- {
 			undos[i]()
 		}
 	}
-	for _, dir := range delta.CreateDirectories {
-		if directoryIDs[dir.Path] != "" || !slices.Contains(delta.WriteRoots, dir.Path) {
-			undoDirectories()
-			return nil, fmt.Errorf("directory is not an exact write-root target")
+	for _, entry := range delta.CreateDirectories {
+		if createdIDs[entry.Path] != "" || !coveredByAnyRoot(entry.Path, delta.WriteRoots) {
+			undoEntries()
+			return nil, fmt.Errorf("creation entry is not covered by approved write roots")
 		}
-		id, undo, err := realizeApprovedDirectory(ctx, dir)
+		parentID := entry.ParentIdentity
+		if parentID == "" {
+			parentID = createdIDs[filepath.Dir(entry.Path)]
+		}
+		id, undo, err := realizeApprovedEntry(ctx, entry, parentID)
 		if err != nil {
-			undoDirectories()
+			undoEntries()
 			return nil, err
 		}
-		directoryIDs[dir.Path] = id
+		createdIDs[entry.Path] = id
+		if entry.File {
+			createdFiles[entry.Path] = true
+		}
 		if undo != nil {
 			undos = append(undos, undo)
 		}
@@ -39,14 +47,14 @@ func (s *Installation) installWriteRootChat(ctx context.Context, checkpointID st
 	created := false
 	for _, root := range delta.WriteRoots {
 		expiry := chatExpiry(delta.TTLSeconds)
-		id := directoryIDs[root]
-		if id == "" {
+		id := createdIDs[root]
+		if id == "" || createdFiles[root] {
 			created = s.WriteRoots.GrantChat(chat, root, delta.Grant.ID, checkpointID, expiry) || created
 			continue
 		}
 		if !s.WriteRoots.GrantCreatedDirectory(chat, root, id, delta.Grant.ID, checkpointID, expiry) {
 			revoke()
-			undoDirectories()
+			undoEntries()
 			return nil, fmt.Errorf("created directory changed before authority installation")
 		}
 		created = true
@@ -56,28 +64,55 @@ func (s *Installation) installWriteRootChat(ctx context.Context, checkpointID st
 	}
 	return func() {
 		revoke()
-		undoDirectories()
+		undoEntries()
 	}, nil
 }
 
-func realizeApprovedDirectory(ctx context.Context, dir hitl.ApprovedWriteRootCreation) (string, func(), error) {
+func coveredByAnyRoot(path string, roots []string) bool {
+	for _, root := range roots {
+		if confine.PathAtOrUnder(path, root) {
+			return true
+		}
+	}
+	return false
+}
+
+func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreation, parentID string) (string, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
-	if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path || dir.ParentIdentity == "" {
-		return "", nil, fmt.Errorf("invalid approved directory target")
+	if !filepath.IsAbs(entry.Path) || filepath.Clean(entry.Path) != entry.Path || parentID == "" {
+		return "", nil, fmt.Errorf("invalid approved creation target")
 	}
-	if refused, _ := confine.GrantedWriteRootRefused(dir.Path); refused {
-		return "", nil, fmt.Errorf("approved directory no longer passes the write boundary")
+	if entry.File {
+		if confine.ControlPlaneWriteDenied(entry.Path) {
+			return "", nil, fmt.Errorf("approved file no longer passes the write boundary")
+		}
+	} else {
+		if refused, _ := confine.GrantedWriteRootRefused(entry.Path); refused {
+			return "", nil, fmt.Errorf("approved directory no longer passes the write boundary")
+		}
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(dir.Path))
-	if err != nil || filepath.Join(parent, filepath.Base(dir.Path)) != dir.Path {
-		return "", nil, fmt.Errorf("approved directory parent changed")
+	parent, err := filepath.EvalSymlinks(filepath.Dir(entry.Path))
+	if err != nil || filepath.Join(parent, filepath.Base(entry.Path)) != entry.Path {
+		return "", nil, fmt.Errorf("approved creation parent changed")
 	}
 	if hitl.RestoringChatGrant(ctx) {
-		return "", nil, fmt.Errorf("created directory authority requires fresh review after restart")
+		return "", nil, fmt.Errorf("created entry authority requires fresh review after restart")
 	}
-	identity, undo, err := fseffect.MkdirApproved(fseffect.Location{Root: parent, Rel: filepath.Base(dir.Path)}, dir.ParentIdentity)
+	loc := fseffect.Location{Root: parent, Rel: filepath.Base(entry.Path)}
+	if entry.File {
+		mode := os.FileMode(0o666)
+		if confine.ClassifyBlockedWrite(entry.Path).Kind != confine.WriteSubjectOrdinary {
+			mode = 0o600
+		}
+		identity, undo, err := fseffect.CreateApprovedFile(loc, parentID, mode)
+		if err != nil {
+			return "", nil, fmt.Errorf("create approved file: %w", err)
+		}
+		return identity, undo, nil
+	}
+	identity, undo, err := fseffect.MkdirApproved(loc, parentID)
 	if err != nil {
 		return "", nil, fmt.Errorf("create approved directory: %w", err)
 	}
