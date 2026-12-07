@@ -110,7 +110,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		_ = proxy.Close()
 		return nil, err
 	}
-	downloads := watchDownloads(page, opts.DownloadDir, opts.RecordDownload)
+	downloads := watchDownloads(ctx, page, opts.DownloadDir, opts.RecordDownload)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))

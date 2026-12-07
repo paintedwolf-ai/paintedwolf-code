@@ -76,9 +76,12 @@ type pageDownloads struct {
 	result  []DownloadRecord
 }
 
-func watchDownloads(page *rod.Page, dir string, record func(path string)) *pageDownloads {
+// watchDownloads listens for the page's lifetime, or until ctx ends.
+func watchDownloads(ctx context.Context, page *rod.Page, dir string, record func(path string)) *pageDownloads {
 	d := &pageDownloads{dir: dir, record: record, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
-	b := page.Browser().Context(page.GetContext())
+	listenCtx, cancel := context.WithCancel(page.GetContext())
+	context.AfterFunc(ctx, cancel)
+	b := page.Browser().Context(listenCtx)
 	wait := b.EachEvent(func(e *proto.BrowserDownloadWillBegin) {
 		d.begin(e)
 	}, func(e *proto.BrowserDownloadProgress) {
@@ -124,6 +127,7 @@ func (d *pageDownloads) progress(e *proto.BrowserDownloadProgress) {
 		case proto.BrowserDownloadProgressStateCanceled:
 			entry.done = true
 			entry.record.State = DownloadCanceled
+		case proto.BrowserDownloadProgressStateInProgress:
 		}
 	}
 	d.mu.Unlock()
@@ -225,7 +229,7 @@ func digestDownload(path string, record *DownloadRecord) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	n, err := io.Copy(h, f)
 	if err != nil {
