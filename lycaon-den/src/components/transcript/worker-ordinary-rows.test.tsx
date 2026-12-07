@@ -1,6 +1,6 @@
 import { render } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { ActionDescriptor, Message } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -35,22 +35,8 @@ function makeInstrumentedStore() {
 describe("ordinary worker rows rendering", () => {
   afterEach(resetSessionTranscriptChatTest);
 
-  it("renders worker rows with an empty roster and performs zero roster, board, or child-transcript reads", () => {
+  it("renders worker rows with an empty roster and performs zero roster, board, or checkpoint reads", () => {
     const { store, forbiddenReads } = makeInstrumentedStore();
-    const childTranscriptGetter = vi.fn();
-    const childTranscripts = new Proxy(
-      {},
-      {
-        get(target, prop, receiver) {
-          childTranscriptGetter(String(prop));
-          return Reflect.get(target, prop, receiver);
-        },
-        ownKeys(target) {
-          childTranscriptGetter("ownKeys");
-          return Reflect.ownKeys(target);
-        },
-      },
-    );
 
     const messages: Message[] = [
       {
@@ -193,7 +179,6 @@ describe("ordinary worker rows rendering", () => {
         sessionId="sess-1"
         messages={messages}
         workers={[]}
-        workerTranscripts={childTranscripts}
         checkpointAppStore={store}
       />
     ));
@@ -212,9 +197,8 @@ describe("ordinary worker rows rendering", () => {
     expect(cards[3]?.textContent).toContain("Answer decision");
     expect(cards[3]?.textContent).toContain("Answered");
 
-    // Zero roster, board, checkpoint, or child-transcript reads from activity rows.
+    // Zero roster, board, or checkpoint reads from activity rows (and row components take no child-transcript cache).
     expect(forbiddenReads).toEqual([]);
-    expect(childTranscriptGetter).not.toHaveBeenCalled();
   });
 
   it("updates a round-starting row only on its message update while a queued instruction keeps Queued", () => {

@@ -421,13 +421,10 @@ describe("SessionTranscript tools and progress", () => {
     );
     flush(() => spanToggle?.click());
     expect(container.querySelectorAll('[data-testid="action-card"]').length).toBe(2);
-    expect(container.textContent).toContain("Worker · web-researcher");
-    expect(container.textContent).toContain(
-      "Research the latest cutting-edge AI trends",
-    );
+    expect(container.textContent).toContain("Start worker");
   });
 
-  it("updates the task card turns chip when the matched worker advances", async () => {
+  it("keeps ordinary worker rows unaffected when live roster turns advance", async () => {
     const sessionId = "2464e5bf-18f9-4995-8c6b-740347362a49";
     const jobId = "fd5c17f1-e76a-48d1-845e-9a9f35b0e8f4";
     const messages: Message[] = [
@@ -440,6 +437,7 @@ describe("SessionTranscript tools and progress", () => {
             id: "functions.task:6",
             name: "task",
             args: {
+              name: "trend-researcher",
               agent_type: "web-researcher",
               brief: { goal: "Research AI trends", done_when: ["Return results."] },
             },
@@ -467,8 +465,18 @@ describe("SessionTranscript tools and progress", () => {
           tool_call_id: "functions.task:6",
           assistant_message_id: "a1",
           tool_args: {
+            name: "trend-researcher",
             agent_type: "web-researcher",
             brief: { goal: "Research AI trends", done_when: ["Return results."] },
+          },
+          action: {
+            label: "Start worker",
+            row_target: "trend-researcher",
+            status: "done",
+            ran: { text: "Research AI trends", noun: "brief" },
+            facts: [{ kind: "worker", role: "web-researcher", state: "started" }],
+            row: ["worker", "result"],
+            links: [{ kind: "input" }, { kind: "output" }],
           },
         },
         created_at: "2026-06-06T13:14:29.063328Z",
@@ -492,8 +500,15 @@ describe("SessionTranscript tools and progress", () => {
         workers={workers()}
       />
     ));
-    const turns = () => container.querySelector(".den-worker-turns")?.textContent;
-    expect(turns()).toBe("1 turn");
+    const spanToggle = container.querySelector<HTMLElement>(
+      '[data-testid="activity-span-card"] > .den-transcript-disclosure-header',
+    );
+    flush(() => spanToggle?.click());
+    const cardBefore = container.querySelector('[data-testid="action-card"]')?.textContent;
+    expect(cardBefore).toContain("Start worker");
+    expect(cardBefore).toContain("trend-researcher");
+    expect(cardBefore).toContain("Started");
+    expect(container.querySelector(".den-worker-turns")).toBeNull();
 
     setWorkers([
       {
@@ -502,7 +517,8 @@ describe("SessionTranscript tools and progress", () => {
       },
     ]);
     await Promise.resolve();
-    expect(turns()).toBe("4 turns");
+    expect(container.querySelector('[data-testid="action-card"]')?.textContent).toBe(cardBefore);
+    expect(container.querySelector(".den-worker-turns")).toBeNull();
   });
 
 });
