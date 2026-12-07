@@ -73,7 +73,7 @@ func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 					return tc, declined
 				}
 				if outcome == "approved" {
-					tc.Files.GrantedReadPaths = []string{target}
+					tc.Files.SessionReadPaths = []string{target}
 				}
 				return tc, nil
 			}
@@ -89,8 +89,8 @@ func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 				}
 			case "approved":
 				testutil.FailErr(t, "bind reviewed input redirect", err)
-				if bound.Resolved.Abs != path || len(tc.Files.GrantedReadPaths) != 1 || tc.Files.GrantedReadPaths[0] != path {
-					t.Fatalf("bound path %q with grants %v", bound.Resolved.Abs, tc.Files.GrantedReadPaths)
+				if bound.Resolved.Abs != path || len(tc.Files.SessionReadPaths) != 1 || tc.Files.SessionReadPaths[0] != path {
+					t.Fatalf("bound path %q with grants %v", bound.Resolved.Abs, tc.Files.SessionReadPaths)
 				}
 			}
 		})
