@@ -30,7 +30,6 @@ from .x11.ownership import (
 GEOMETRY_FILE_NAME = "window-geometry.json"
 WIDTH_TOLERANCE_PX = 48
 HEIGHT_TOLERANCE_PX = 72
-POS_TOLERANCE_PX = 96
 MIN_WINDOW_WIDTH = 720
 MIN_WINDOW_HEIGHT = 480
 
@@ -185,29 +184,28 @@ def _move_and_resize(
     return _window_geometry(env, xdotool_bin, window_id)
 
 
-def _wait_for_persisted_geometry(path: Path, moved: dict[str, int], *, timeout: float = 4.0) -> dict:
+def _geometry_revision(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return info.st_ino, info.st_mtime_ns
+
+
+def _wait_for_persisted_geometry(path: Path, previous: tuple[int, int] | None, *, timeout: float = 4.0) -> dict:
     deadline = time.monotonic() + timeout
-    last: dict | None = None
     while time.monotonic() < deadline:
-        data = _read_geometry_file(path)
-        if data is not None:
-            last = data
-            if (
-                abs(data["width"] - moved["width"]) <= WIDTH_TOLERANCE_PX
-                and abs(data["height"] - moved["height"]) <= HEIGHT_TOLERANCE_PX
-            ):
+        if _geometry_revision(path) != previous:
+            data = _read_geometry_file(path)
+            if data is not None and data["width"] > 0 and data["height"] > 0:
                 return data
         time.sleep(0.15)
-    raise CaseFailed(f"window-geometry-file-did-not-persist-resized-bounds: last={last!r} moved={moved!r}")
+    raise CaseFailed("window-geometry-file-did-not-update-after-move")
 
 
 def _geometry_matches(actual: dict[str, int], expected: dict[str, int]) -> bool:
-    return (
-        abs(actual["width"] - expected["width"]) <= WIDTH_TOLERANCE_PX
-        and abs(actual["height"] - expected["height"]) <= HEIGHT_TOLERANCE_PX
-        and abs(actual["x"] - expected["x"]) <= POS_TOLERANCE_PX
-        and abs(actual["y"] - expected["y"]) <= POS_TOLERANCE_PX
-    )
+    # Both samples are X11 window rectangles under the same display configuration.
+    return all(abs(actual[key] - expected[key]) <= 4 for key in ("x", "y", "width", "height"))
 
 
 def _geometry_on_screen(actual: dict[str, int], screen_w: int, screen_h: int) -> bool:
@@ -260,9 +258,13 @@ def execute_geometry_recovery(binding: dict, root: Path) -> dict:
             observations["geometry_initial"] = geom_initial
             tx, ty, tw, th = _choose_target_geometry(geom_initial, screen_w, screen_h)
             observations["geometry_target"] = {"x": tx, "y": ty, "width": tw, "height": th}
+            previous = _geometry_revision(geom_path)
             geom_moved = _move_and_resize(env, xdotool_bin, wid1, tx, ty, tw, th)
             observations["geometry_moved"] = geom_moved
-            persisted = _wait_for_persisted_geometry(geom_path, geom_moved)
+            if _geometry_matches(geom_moved, geom_initial) or not _geometry_matches(geom_moved, observations["geometry_target"]):
+                raise CaseFailed("installed window did not take the requested X11 bounds")
+            # The persisted GTK content dimensions exclude decorations and may be logical pixels.
+            persisted = _wait_for_persisted_geometry(geom_path, previous)
             observations["persisted_after_move"] = persisted
         streams.update({f"launch1-{k}": v for k, v in app1.streams().items()})
         if not app1.observations.get("capture_complete") or app1.observations.get("output_limit"):
