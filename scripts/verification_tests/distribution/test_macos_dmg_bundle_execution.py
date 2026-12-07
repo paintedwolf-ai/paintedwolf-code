@@ -1,17 +1,30 @@
-"""Unit tests for transient-busy retry in `scripts/macos_dmg_bundle.py`."""
+"""Unit tests for transient-busy retry in `scripts/macos-build-tools/hdiutil_retry.py`."""
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
-import scripts.macos_dmg_bundle as macos_dmg_bundle
-
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _load_hdiutil_retry():
+    path = REPO_ROOT / "scripts" / "macos-build-tools" / "hdiutil_retry.py"
+    spec = importlib.util.spec_from_file_location("macos_hdiutil_retry", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+macos_dmg_bundle = _load_hdiutil_retry()
 
 
 class MacosDmgBundleTest(unittest.TestCase):
