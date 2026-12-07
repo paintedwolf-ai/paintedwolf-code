@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/lycaon/lycaon/internal/exec"
 )
 
@@ -60,7 +62,9 @@ func (tc toolchainDef) parse(out string) string {
 }
 
 const (
-	toolchainProbeBudget   = 2 * time.Second
+	toolchainProbeBudget = 2 * time.Second
+	// Concurrent focus refreshes share the same background child-process budget.
+	toolchainProcessLimit  = 4
 	toolchainResultTTL     = time.Hour
 	toolchainRetryInterval = time.Minute
 	// Without a language focus, the report names the first few toolchains by priority.
@@ -99,14 +103,15 @@ type toolchainResult struct {
 
 // toolchainProbes caches answers per resolved PATH and language focus.
 type toolchainProbes struct {
-	host    toolchainHost
-	mu      sync.Mutex
-	results map[string]toolchainResult
-	wg      sync.WaitGroup
+	host      toolchainHost
+	processes *semaphore.Weighted
+	mu        sync.Mutex
+	results   map[string]toolchainResult
+	wg        sync.WaitGroup
 }
 
 func newToolchainProbes(host toolchainHost) *toolchainProbes {
-	return &toolchainProbes{host: host, results: map[string]toolchainResult{}}
+	return &toolchainProbes{host: host, processes: semaphore.NewWeighted(toolchainProcessLimit), results: map[string]toolchainResult{}}
 }
 
 var sharedToolchainProbes = newToolchainProbes(defaultToolchainHost)
@@ -172,7 +177,11 @@ func (p *toolchainProbes) probe(ctx context.Context, pathValue string, tc toolch
 	if err != nil {
 		return toolchainAnswer{due: time.Now().Add(toolchainResultTTL)}
 	}
-	output, err := p.host.version(ctx, binary, tc.args)
+	var output string
+	if err = p.processes.Acquire(ctx, 1); err == nil {
+		defer p.processes.Release(1)
+		output, err = p.host.version(ctx, binary, tc.args)
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, exec.ErrTimeout) {
 		backoff := min(toolchainResultTTL, max(toolchainRetryInterval, previousBackoff*2))
 		return toolchainAnswer{due: time.Now().Add(backoff), backoff: backoff}
