@@ -7,10 +7,10 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
 from linux_release.installed_cases import watch_exhaustion, workspace
-from linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
 def _binding() -> dict:
@@ -215,6 +215,59 @@ class WatchExhaustionExecutionTests(unittest.TestCase):
         self.assertEqual(obs['reason'], 'not owned')
         self.assertEqual(state['writes'], [])
         self.assertTrue(fake_app.stopped)
+
+    def test_watch_notice_is_observed_through_the_editors_exact_controls(self) -> None:
+        app = MagicMock(binding=_binding())
+        ui = MagicMock()
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(watch_exhaustion, 'DesktopUI') as desktop,
+            patch.object(watch_exhaustion, 'require_owned_guest') as owned,
+            patch.object(watch_exhaustion, 'interactive_window', return_value={'ui_identity': {'pid': 81}}),
+            patch.object(watch_exhaustion, 'dismiss_first_run_gate') as dismiss,
+            patch.object(watch_exhaustion, 'run', side_effect=[
+                {'exit_code': 0, 'timed_out': False, 'output_limit': False},
+                {'exit_code': 1, 'timed_out': False, 'output_limit': False},
+            ]),
+        ):
+            desktop.return_value.__enter__.return_value = ui
+            workspace_path = Path(tmp)
+            self.assertEqual(watch_exhaustion._prepare_desktop_watch(app, workspace_path), {'ui_identity': {'pid': 81}})
+            owned.assert_called_once_with(app.binding)
+            dismiss.assert_called_once_with(ui)
+            self.assertTrue((workspace_path / watch_exhaustion.PRIMARY_FILE).is_file())
+            self.assertTrue((workspace_path / watch_exhaustion.SECONDARY_FILE).is_file())
+            watch_exhaustion._observe_desktop_watch_exhaustion(app, workspace_path)
+            self.assertEqual(ui.click.call_args_list, [call('Files'), call(watch_exhaustion.PRIMARY_FILE)])
+            ui.find.assert_called_with(ui.api.ROLE_STATUS_BAR, watch_exhaustion.WATCH_NOTICE)
+            with self.assertRaisesRegex(CaseFailed, 'refused'):
+                watch_exhaustion._observe_desktop_watch_exhaustion(app, workspace_path)
+
+    def test_watch_recovery_requires_exact_edit_and_disappearance_on_the_same_desktop(self) -> None:
+        app, ui, editor, notice = (MagicMock() for _ in range(4))
+        ui.api.ROLE_ENTRY, ui.api.ROLE_STATUS_BAR = 1, 2
+        ui.windows.return_value = [({'pid': 42}, 'foreign'), ({'pid': 81}, 'selected')]
+        editor.name = 'Contents of ' + watch_exhaustion.PRIMARY_FILE
+        editor.getRole.return_value = ui.api.ROLE_ENTRY
+        content = watch_exhaustion.OUTSIDE_EDIT
+        editor.queryText.return_value.characterCount = len(content)
+        editor.queryText.return_value.getText.return_value = content
+        notice.name = watch_exhaustion.WATCH_NOTICE
+        notice.getRole.return_value = ui.api.ROLE_STATUS_BAR
+        with tempfile.TemporaryDirectory() as tmp, patch.object(watch_exhaustion, 'DesktopUI') as desktop:
+            desktop.return_value.__enter__.return_value = ui
+            ui.descendants.return_value = [editor, notice]
+            with (
+                patch.object(watch_exhaustion.time, 'monotonic', side_effect=[0, 1, 21]),
+                patch.object(watch_exhaustion.time, 'sleep'),
+                self.assertRaisesRegex(CaseFailed, 'did not recover'),
+            ):
+                watch_exhaustion._observe_desktop_watch_recovery(app, Path(tmp), {'ui_identity': {'pid': 81}})
+            ui.descendants.return_value = [editor]
+            result = watch_exhaustion._observe_desktop_watch_recovery(app, Path(tmp), {'ui_identity': {'pid': 81}})
+            self.assertEqual(result, {'notice_cleared': True, 'outside_edit_reflected': True, 'same_desktop_process': True})
+            self.assertTrue(all(entry.args[0] == 'selected' for entry in ui.descendants.call_args_list))
+            self.assertEqual((Path(tmp) / watch_exhaustion.PRIMARY_FILE).read_text(), content + '\n')
 
     def test_negative_control_broken_app_never_reports_exhaustion_fails_and_records_restore(self) -> None:
         record, obs, watch_state, _ = self._run_with_state(
