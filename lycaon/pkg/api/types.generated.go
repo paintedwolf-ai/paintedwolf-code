@@ -1611,6 +1611,8 @@ type CitationGroundingCitedEvidence struct {
 	Verdict CitationVerdict `json:"verdict,omitempty"`
 	// True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false.
 	Openable *bool `json:"openable,omitempty"`
+	// The tool call in this session whose result minted the cited handle. Absent for a worker leg's handle and when that tool result is no longer in the session's history.
+	ToolCallID string `json:"tool_call_id,omitempty"`
 }
 
 // CitationGroundingEvidenceRecord
@@ -4022,7 +4024,9 @@ type GitCommitRequest struct {
 	// Paths to stage; all changes are staged when omitted unless staged_only is true.
 	Paths []string `json:"paths,omitempty"`
 	// Commit only changes already staged in the checkout index.
-	StagedOnly       bool   `json:"staged_only,omitempty"`
+	StagedOnly bool `json:"staged_only,omitempty"`
+	// Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned).
+	Sign             bool   `json:"sign,omitempty"`
 	ExpectedHead     string `json:"expected_head,omitempty"`
 	ExpectedRevision uint64 `json:"expected_revision,omitempty"`
 }

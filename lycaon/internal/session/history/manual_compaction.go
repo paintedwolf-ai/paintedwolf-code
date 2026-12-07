@@ -47,10 +47,10 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 		return compaction.CompactionReport{}, err
 	}
 	if m.Compactor == nil {
-		return compaction.CompactionReport{TokensBefore: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(originals))}, fmt.Errorf("compactor not configured")
+		return compaction.CompactionReport{TokensBefore: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(originals)))}, fmt.Errorf("compactor not configured")
 	}
 	cfg := m.compactionConfig(ctx, sess)
-	base := api.FilterPromptHistory(promptassembly.MarkContextPins(sess, m.ApplyView(ctx, sess, originals), min(8192, max(256, cfg.HardCeilingTokens/5))))
+	base := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(promptassembly.MarkContextPins(sess, m.ApplyView(ctx, sess, originals), min(8192, max(256, cfg.HardCeilingTokens/5)))))
 	ctxMsgs := compaction.ContextMessagesFromAPI(base)
 	info := m.sessionInfo(ctx, sess, originals)
 	compactor := m.Compactor

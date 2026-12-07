@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/launchbroker"
+	"github.com/lycaon/lycaon/internal/lineage"
 )
 
 // LaunchBrokerFDEnv names the descriptor on which the desktop hands the
@@ -56,6 +58,32 @@ func init() {
 		}
 		return cmd.Run()
 	})
+	// Loopback egress attribution inspects brokered descendants in the initial
+	// user namespace through the trusted launch broker when the engine itself
+	// runs inside the protected user namespace.
+	lineage.SetPeerResolver(func(local, remote netip.AddrPort, handles []uint64) (int, uint64, bool) {
+		return resolveProtectedPeer(protectedState(), local, remote, handles)
+	})
+}
+
+func resolveProtectedPeer(state protectedLaunch, local, remote netip.AddrPort, handles []uint64) (int, uint64, bool) {
+	if !state.protected || state.err != nil || state.broker == nil || len(handles) == 0 {
+		return 0, 0, false
+	}
+	for start := 0; start < len(handles); start += launchbroker.MaxPeerHandles {
+		end := start + launchbroker.MaxPeerHandles
+		if end > len(handles) {
+			end = len(handles)
+		}
+		match, err := launchbroker.InspectPeer(state.broker, local, remote, handles[start:end])
+		if err != nil {
+			return 0, 0, false
+		}
+		if match.Matched && match.PID > 0 && match.Handle != 0 {
+			return match.PID, match.Handle, true
+		}
+	}
+	return 0, 0, false
 }
 
 var protectedState = sync.OnceValue(func() protectedLaunch {

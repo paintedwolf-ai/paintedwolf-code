@@ -29,6 +29,7 @@ type Props = {
   projectId?: string;
   rootRefs?: readonly import("../../api/project-path.ts").ResolveProjectRoot[];
   exploreContext?: CitationExploreContext;
+  revealSessionId?: string;
   onExplore?: (query: string) => void;
   sessionId?: string | null;
   /** The assistant row the evidence belongs to. */
@@ -80,6 +81,7 @@ export function CitationEvidenceChicklet(props: Props) {
               projectId={props.projectId}
               rootRefs={props.rootRefs}
               exploreContext={props.exploreContext}
+              revealSessionId={props.revealSessionId}
               onExplore={props.onExplore}
             />
           </TranscriptDisclosurePanel>

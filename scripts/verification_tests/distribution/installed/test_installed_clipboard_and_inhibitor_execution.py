@@ -184,6 +184,7 @@ class ClipboardDriverTests(unittest.TestCase):
         atspi_exposes_text: bool = True,
         xclip_path: str | None = "/usr/bin/xclip",
         xdotool_path: str | None = "/usr/bin/xdotool",
+        image_paste_side_effect=None,
     ) -> dict:
         clipboard_buf = {"text": ""}
         pasted_buf = {"text": ""}
@@ -213,6 +214,10 @@ class ClipboardDriverTests(unittest.TestCase):
         ) -> str | None:
             if focus_callback is not None:
                 focus_callback()
+            if geometry_callback is not None:
+                geometry_callback()
+            if focus_state_callback is not None:
+                focus_state_callback()
             if receive_paste:
                 pasted_buf["text"] = clipboard_buf["text"]
             return window_id
@@ -245,6 +250,21 @@ class ClipboardDriverTests(unittest.TestCase):
                 mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set_clip),
                 mock.patch.object(desktop_clipboard, "_read_x11_clipboard", side_effect=fake_read_clip),
                 mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=fake_paste),
+                mock.patch.object(
+                    desktop_clipboard,
+                    "verify_image_clipboard_paste",
+                    side_effect=image_paste_side_effect
+                    or (
+                        lambda _ui, _env, _xclip, send_paste: {
+                            "baseline_image_chip_present": False,
+                            "negative_control_corrupt_png_rejected": True,
+                            "clipboard_png_readback_matched": True,
+                            "image_paste_target_window_id": send_paste(),
+                            "image_chip_observed": True,
+                            "chip_removed_after_click": True,
+                        }
+                    ),
+                ),
                 mock.patch.object(desktop_clipboard, "_x11_window_local_client_pid", return_value=4242),
                 mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_subproc_run),
                 mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
@@ -255,18 +275,35 @@ class ClipboardDriverTests(unittest.TestCase):
                 )
                 return {**result, "observations": doc["observations"]}
 
-    def test_text_paste_observed_in_composer_returns_unverified_until_image_paste_wired(self):
+    def test_text_and_image_paste_observed_in_composer_returns_passed(self):
         app = _FakeApp()
         composer = _FakeComposerNode()
         result = self._run_clipboard(app=app, composer=composer, receive_paste=True)
-        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["status"], "passed")
         obs = result["observations"]
         self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
-        self.assertIn("unverified", obs["sub_assertions"]["image_clipboard_paste"])
+        self.assertEqual(obs["sub_assertions"]["image_clipboard_paste"], "passed")
         self.assertIs(obs["marker_observed_in_composer_atspi"], True)
         self.assertIs(obs["composer_focused"], True)
         self.assertEqual(obs["composer"]["pid"], 4242)
         self.assertTrue(app.stopped)
+
+    def test_image_paste_case_failed_marks_image_sub_assertion_failed(self):
+        app = _FakeApp()
+        composer = _FakeComposerNode()
+        result = self._run_clipboard(
+            app=app,
+            composer=composer,
+            receive_paste=True,
+            image_paste_side_effect=CaseFailed(
+                "installed app composer did not attach pasted X11 CLIPBOARD PNG"
+            ),
+        )
+        self.assertEqual(result["status"], "failed")
+        obs = result["observations"]
+        self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertEqual(obs["sub_assertions"]["image_clipboard_paste"], "failed")
+        self.assertEqual(obs["error_type"], "CaseFailed")
 
     def test_broken_app_missing_pasted_marker_in_composer_fails_closed(self):
         app = _FakeApp()
@@ -325,9 +362,10 @@ class ClipboardDriverTests(unittest.TestCase):
             result = self._run_clipboard(
                 app=app, composer=composer, receive_paste=True, atspi_exposes_text=False
             )
-        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["status"], "passed")
         obs = result["observations"]
         self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertEqual(obs["sub_assertions"]["image_clipboard_paste"], "passed")
         self.assertEqual(obs["observation_channel"], "app_copy_readback")
         self.assertIs(obs["marker_observed_in_composer_atspi"], False)
 
@@ -504,6 +542,119 @@ class ClipboardDriverTests(unittest.TestCase):
             ],
         )
 
+    def test_activate_x11_window_falls_back_to_windowfocus_when_windowactivate_exits_zero_without_focus(self):
+        calls: list[list[str]] = []
+        focused = {"done": False}
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "windowfocus":
+                focused["done"] = True
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                wid = b"0x420001\n" if focused["done"] else b"0x999999\n"
+                return SimpleNamespace(returncode=0, stdout=wid, stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run):
+            wid = desktop_clipboard._activate_x11_window(
+                {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x420001"
+            )
+
+        self.assertEqual(wid, "0x420001")
+        self.assertEqual(
+            calls,
+            [
+                ["/usr/bin/xdotool", "windowactivate", "--sync", "0x420001"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+                ["/usr/bin/xdotool", "windowfocus", "--sync", "0x420001"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+            ],
+        )
+
+    def test_activate_x11_window_fails_closed_when_foreign_window_remains_active_after_windowfocus(self):
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[1] in ("windowactivate", "windowfocus"):
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x999999\n", stderr=b"")
+            if cmd[1] == "getwindowfocus":
+                # Even if windowfocus moved X11 input focus to the owned window while
+                # EWMH _NET_ACTIVE_WINDOW stayed on a stale foreign window, we must fail closed.
+                return SimpleNamespace(returncode=0, stdout=b"0x420001\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(
+                desktop_clipboard,
+                "_x11_window_local_client_pid",
+                side_effect=lambda _env, wid: 4242 if int(wid, 0) == 0x420001 else 9999,
+            ),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._activate_x11_window(
+                    {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x420001", pids=[4242]
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+        self.assertEqual(
+            calls,
+            [
+                ["/usr/bin/xdotool", "windowactivate", "--sync", "0x420001"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+                ["/usr/bin/xdotool", "windowfocus", "--sync", "0x420001"],
+                ["/usr/bin/xdotool", "getactivewindow"],
+            ],
+        )
+
+    def test_activate_x11_window_fallback_windowfocus_nonzero_after_zero_activate_fails_closed(self):
+        def fake_run(cmd, **kwargs):
+            if cmd[1] == "windowactivate":
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+            if cmd[1] == "windowfocus":
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=b"focus denied")
+            if cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x999999\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(desktop_clipboard, "_descendant_pids", return_value=[4242]),
+            mock.patch.object(desktop_clipboard, "_x11_window_local_client_pid", return_value=4242),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run),
+        ):
+            with self.assertRaises(CaseUnavailable) as ctx:
+                desktop_clipboard._activate_x11_window(
+                    {"DISPLAY": ":99"}, "/usr/bin/xdotool", window_id="0x420001", pids=[4242]
+                )
+        self.assertEqual(str(ctx.exception), "installed-app-x11-window-not-active")
+
+    def test_activate_x11_window_dismisses_gnome_overview_before_windowactivate(self):
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **_kwargs):
+            calls.append(list(cmd))
+            if cmd[0] == "/usr/bin/xdotool" and cmd[1] == "getactivewindow":
+                return SimpleNamespace(returncode=0, stdout=b"0x555\n", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        env = {"DISPLAY": ":99", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}
+        with (
+            mock.patch.object(desktop_clipboard._x11_ownership.shutil, "which", return_value="/usr/bin/gdbus"),
+            mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_run),
+        ):
+            wid = desktop_clipboard._activate_x11_window(env, "/usr/bin/xdotool", window_id="0x555")
+        self.assertEqual(wid, "0x555")
+        self.assertEqual(calls[0][0], "/usr/bin/gdbus")
+        self.assertIn("OverviewActive", calls[0])
+        self.assertIn("<false>", calls[0])
+        self.assertEqual(calls[1], ["/usr/bin/xdotool", "windowactivate", "--sync", "0x555"])
+
     def test_clipboard_missing_component_without_valid_geometry_returns_unverified_without_passing_paste(self):
         class _NoComponentNode:
             name = "Describe your idea"
@@ -648,6 +799,17 @@ class ClipboardDriverTests(unittest.TestCase):
             mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set),
             mock.patch.object(desktop_clipboard, "_read_x11_clipboard", side_effect=fake_read),
             mock.patch.object(desktop_clipboard, "_send_paste_keystroke", side_effect=fake_paste),
+            mock.patch.object(
+                desktop_clipboard,
+                "verify_image_clipboard_paste",
+                return_value={
+                    "baseline_image_chip_present": False,
+                    "negative_control_corrupt_png_rejected": True,
+                    "clipboard_png_readback_matched": True,
+                    "image_chip_observed": True,
+                    "chip_removed_after_click": True,
+                },
+            ),
             mock.patch.object(desktop_clipboard, "_x11_window_local_client_pid", return_value=4242),
             mock.patch.object(desktop_clipboard.subprocess, "run", side_effect=fake_subproc_run),
             mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
@@ -658,8 +820,9 @@ class ClipboardDriverTests(unittest.TestCase):
                 (Path(tmp) / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text()
             )["observations"]
 
-        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(res["status"], "passed")
         self.assertEqual(obs["sub_assertions"]["text_clipboard_paste"], "passed")
+        self.assertEqual(obs["sub_assertions"]["image_clipboard_paste"], "passed")
         self.assertEqual(obs["observation_channel"], "app_copy_readback")
         self.assertEqual(obs["composer_center"], {"x": 300, "y": 230})
         self.assertIn(

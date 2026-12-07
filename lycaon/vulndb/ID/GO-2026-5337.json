@@ -11,6 +11,9 @@
      "events": [
       {
        "introduced": "0"
+      },
+      {
+       "fixed": "1.17.2"
       }
      ],
      "type": "SEMVER"
@@ -23,21 +26,17 @@
   "GHSA-cvq5-hhx3-f99p"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-5337"
  },
  "details": "Kyverno: Cross-Namespace Read Bypasses RBAC Isolation (CVE-2026-22039 Incomplete Fix) in github.com/kyverno/kyverno",
  "id": "GO-2026-5337",
- "modified": "2026-06-25T18:43:19Z",
+ "modified": "2026-11-23T20:03:54Z",
  "published": "2026-06-25T18:43:19Z",
  "references": [
   {
    "type": "ADVISORY",
    "url": "https://github.com/kyverno/kyverno/security/advisories/GHSA-cvq5-hhx3-f99p"
-  },
-  {
-   "type": "ADVISORY",
-   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-41068"
   },
   {
    "type": "FIX",

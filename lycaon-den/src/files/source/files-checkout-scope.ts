@@ -29,8 +29,14 @@ const knownCheckoutsByProject = new Map<string, Map<string, KnownCheckoutEntrySu
 const selectedWorktreesByProject = new Map<string, string[]>();
 const [checkoutScopeEpoch, setCheckoutScopeEpoch] = createSignal(0);
 
+let checkoutScopeBumpScheduled = false;
 function bumpCheckoutScope(): void {
-  setCheckoutScopeEpoch((n) => n + 1);
+  if (checkoutScopeBumpScheduled) return;
+  checkoutScopeBumpScheduled = true;
+  queueMicrotask(() => {
+    checkoutScopeBumpScheduled = false;
+    setCheckoutScopeEpoch((n) => n + 1);
+  });
 }
 
 function projectRootKey(projectId: string, rootId: string): string {

@@ -20,6 +20,9 @@ type CloseoutEvidence struct {
 	WatchObservations bool
 	// currentHandles contains host-minted tool observations since the triggering user message.
 	currentHandles map[string]bool
+	// handleToolCalls maps each session-local handle listed on a tool result in
+	// history to that tool result's ToolCallID.
+	handleToolCalls map[string]string
 }
 
 // EvidenceLeg is one worker leg whose ledger a closeout may cite. LegID
@@ -79,6 +82,7 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 			}
 		}
 	}
+	out.handleToolCalls = handleToolCallMap(history)
 	watchMatches, err := reader.WatchMatches(ctx, parentSessionID, intentTime)
 	if err != nil {
 		return CloseoutEvidence{}, err
@@ -174,5 +178,45 @@ func (ev CloseoutEvidence) BindCurrentSample(report CoordinatorCompletionReport,
 	fresh := ev.ledgerForReport(nil)
 	report = BindObservedSample(report, fresh, roots)
 	grounding := BuildObservedAutobindGrounding(roots, fresh, report)
+	if grounding != nil {
+		for i := range grounding.CitedEvidence {
+			grounding.CitedEvidence[i].ToolCallID = ev.toolCallIDForHandle(grounding.CitedEvidence[i].Handle)
+		}
+	}
 	return report, grounding
+}
+
+func handleToolCallMap(history []api.Message) map[string]string {
+	var out map[string]string
+	for _, msg := range history {
+		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
+			continue
+		}
+		callID := strings.TrimSpace(msg.ToolResult.ToolCallID)
+		if callID == "" {
+			continue
+		}
+		for _, handle := range msg.EvidenceHandles {
+			handle = strings.TrimSpace(handle)
+			if handle == "" || evidence.IsLegNamespacedHandle(handle) {
+				continue
+			}
+			if out == nil {
+				out = make(map[string]string)
+			}
+			if _, seen := out[handle]; seen {
+				continue
+			}
+			out[handle] = callID
+		}
+	}
+	return out
+}
+
+func (ev CloseoutEvidence) toolCallIDForHandle(handle string) string {
+	handle = strings.TrimSpace(handle)
+	if handle == "" || evidence.IsLegNamespacedHandle(handle) {
+		return ""
+	}
+	return ev.handleToolCalls[handle]
 }

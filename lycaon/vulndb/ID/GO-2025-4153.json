@@ -6,12 +6,6 @@
      {
       "events": [
        {
-        "introduced": "0"
-       },
-       {
-        "fixed": "1.9.2-0.20251106142618-ca5d89812015"
-       },
-       {
         "introduced": "12.0.0"
        },
        {
@@ -32,6 +26,11 @@
       ],
       "type": "ECOSYSTEM"
      }
+    ],
+    "imports": [
+     {
+      "path": "github.com/grafana/grafana/pkg/services/sqlstore/migrations"
+     }
     ]
    },
    "package": {
@@ -43,6 +42,9 @@
      "events": [
       {
        "introduced": "1.9.2-0.20250310110405-e6fdb746f235"
+      },
+      {
+       "fixed": "1.9.2-0.20251106142618-ca5d89812015"
       }
      ],
      "type": "SEMVER"
@@ -55,21 +57,17 @@
   "GHSA-w62r-7c53-fmc5"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2025-4153"
  },
- "details": "Grafana Incorrect Privilege Assignment vulnerability in github.com/grafana/grafana.\n\nNOTE: The source advisory for this report contains additional versions that could not be automatically mapped to standard Go module versions.\n\n(If this is causing false-positive reports from vulnerability scanners, please suggest an edit to the report.)\n\nThe additional affected modules and versions are: github.com/grafana/grafana before v1.9.2-0.20251106142618-ca5d89812015, from v12.0.0 before v12.0.7, from v12.1.0 before v12.1.4, from v12.2.0 before v12.2.2.",
+ "details": "Grafana Incorrect Privilege Assignment vulnerability in github.com/grafana/grafana",
  "id": "GO-2025-4153",
- "modified": "2025-11-25T18:12:18Z",
+ "modified": "2026-11-23T20:02:59Z",
  "published": "2025-11-25T18:12:18Z",
  "references": [
   {
    "type": "ADVISORY",
    "url": "https://github.com/advisories/GHSA-w62r-7c53-fmc5"
-  },
-  {
-   "type": "ADVISORY",
-   "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-41115"
   },
   {
    "type": "FIX",

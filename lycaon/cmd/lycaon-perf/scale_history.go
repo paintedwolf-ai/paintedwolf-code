@@ -21,9 +21,17 @@ var historyNamespace = uuid.MustParse("7f3c2a6e-5d1b-4f0e-9a8c-25b1e7d40c19")
 
 // recordProjectHistory writes, through the engine's source ledger, the history
 // an agent leaves by creating every file of the project: what a project owns
-// after use, and what deleting it removes.
+// after use, and what deleting it removes. It preserves the engine's recorded
+// app_version so the subsequent boot measurement measures steady-state boot
+// rather than a synthetic version-upgrade recovery from "dev".
 func recordProjectHistory(ctx context.Context, configDir, projectID, sessionID string, files int) (err error) {
-	store, err := db.OpenWithOptions(ctx, filepath.Join(configDir, "store.db"), db.UpgradeHooks{}, db.StoreOptions{})
+	storePath := filepath.Join(configDir, "store.db")
+	restoreVersion, err := preserveStoreAppVersion(ctx, storePath)
+	if err != nil {
+		return err
+	}
+	defer restoreVersion()
+	store, err := db.OpenWithOptions(ctx, storePath, db.UpgradeHooks{}, db.StoreOptions{})
 	if err != nil {
 		return err
 	}
@@ -49,4 +57,18 @@ func recordProjectHistory(ctx context.Context, configDir, projectID, sessionID s
 		}
 	}
 	return nil
+}
+
+func preserveStoreAppVersion(ctx context.Context, storePath string) (func(), error) {
+	raw, err := openFixtureStore(storePath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = raw.Close() }()
+	appVersion, found, err := db.ReadAppVersion(ctx, raw)
+	if err != nil || !found || appVersion == "" {
+		return func() {}, err
+	}
+	db.SetRunningAppVersion(appVersion)
+	return func() { db.SetRunningAppVersion("") }, nil
 }

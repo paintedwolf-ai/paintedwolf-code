@@ -54,6 +54,9 @@
      "events": [
       {
        "introduced": "0"
+      },
+      {
+       "fixed": "4.4.0"
       }
      ],
      "type": "SEMVER"
@@ -71,7 +74,7 @@
  },
  "details": "GoBGP vulnerable to a denial of service via the NEXT_HOP path attribute in github.com/osrg/gobgp",
  "id": "GO-2026-4736",
- "modified": "2026-04-07T14:58:41Z",
+ "modified": "2026-11-24T15:56:00Z",
  "published": "2026-04-07T14:58:41Z",
  "references": [
   {

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -274,6 +275,33 @@ def x11_point_in_window(
     return ww > 0 and wh > 0 and wx <= x < wx + ww and wy <= y < wy + wh
 
 
+def dismiss_gnome_shell_overview(env: dict[str, str], *, run=subprocess.run) -> None:
+    """Best-effort dismissal of GNOME Shell Activities Overview before X11 activation."""
+    if not env.get('DBUS_SESSION_BUS_ADDRESS'):
+        return
+    gdbus_bin = shutil.which('gdbus')
+    if not gdbus_bin:
+        return
+    try:
+        run(
+            [
+                gdbus_bin, 'call', '--session',
+                '--dest', 'org.gnome.Shell',
+                '--object-path', '/org/gnome/Shell',
+                '--method', 'org.freedesktop.DBus.Properties.Set',
+                'org.gnome.Shell', 'OverviewActive', '<false>',
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def activate_x11_window_with_reason(
     env: dict[str, str],
     xdotool_bin: str,
@@ -290,6 +318,7 @@ def activate_x11_window_with_reason(
     candidate_wids, pinned_wids, owned_pids = find_fn(
         env, xdotool_bin, window_id=window_id, pids=pids,
     )
+    dismiss_gnome_shell_overview(env, run=run)
     if diag is not None:
         diag.update({
             'candidate_wids': list(candidate_wids[:8]),

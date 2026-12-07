@@ -31,6 +31,9 @@
      "events": [
       {
        "introduced": "0"
+      },
+      {
+       "fixed": "0.6.1-0.20260604061523-d2b56efcb4e4"
       }
      ],
      "type": "SEMVER"
@@ -48,7 +51,7 @@
  },
  "details": "Portainer has Unauthenticated Restore Endpoint that Allows Admin Takeover on Uninitialized Instances in github.com/portainer/portainer.\n\nNOTE: The source advisory for this report contains additional versions that could not be automatically mapped to standard Go module versions.\n\n(If this is causing false-positive reports from vulnerability scanners, please suggest an edit to the report.)\n\nThe additional affected modules and versions are: github.com/portainer/portainer from v2.39.0 before v2.39.4, from v2.40.0 before v2.43.0.",
  "id": "GO-2026-6324",
- "modified": "2026-09-02T18:37:27Z",
+ "modified": "2026-12-04T21:10:53Z",
  "published": "2026-09-02T18:37:27Z",
  "references": [
   {

@@ -91,7 +91,7 @@ func benchMatcher(b *testing.B) *Matcher {
 	return m
 }
 
-// BenchmarkScreenRequestContextCold resets the cache without rebuilding the detector.
+// BenchmarkScreenRequestContextCold resets the byte-budgeted cache without rebuilding the detector.
 func BenchmarkScreenRequestContextCold(b *testing.B) {
 	for _, size := range []int{64 << 10, 180 << 10, 450 << 10} {
 		b.Run(strconv.Itoa(size>>10)+"KB", func(b *testing.B) {
@@ -101,7 +101,7 @@ func BenchmarkScreenRequestContextCold(b *testing.B) {
 			b.ResetTimer()
 			for range b.N {
 				b.StopTimer()
-				m.screenCache = newScreenCache()
+				m.screenCache = newScreenCache(screenCacheBudgetBytes)
 				b.StartTimer()
 				screenTranscript(b, m, msgs)
 			}
@@ -127,17 +127,43 @@ func BenchmarkScreenRequestContextWarm(b *testing.B) {
 
 // BenchmarkScreenGrowingSession re-screens a transcript that grows by one
 // message per turn. Reported time is the whole session, not one turn.
+// Interleaved5000 inserts 5,000 unrelated bodies into the cache between
+// requests to measure eviction-driven rescanning.
 func BenchmarkScreenGrowingSession(b *testing.B) {
 	const turns = 24
+	const interleavedBodies = 5000
 	msgs := syntheticTranscript(180 << 10)
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		b.StopTimer()
-		m := benchMatcher(b)
-		b.StartTimer()
-		for turn := 1; turn <= turns && turn <= len(msgs); turn++ {
-			screenTranscript(b, m, msgs[:turn])
+
+	b.Run("Steady", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			b.StopTimer()
+			m := benchMatcher(b)
+			b.StartTimer()
+			for turn := 1; turn <= turns && turn <= len(msgs); turn++ {
+				screenTranscript(b, m, msgs[:turn])
+			}
 		}
-	}
+	})
+
+	b.Run("Interleaved5000", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			b.StopTimer()
+			m := benchMatcher(b)
+			b.StartTimer()
+			seq := 0
+			for turn := 1; turn <= turns && turn <= len(msgs); turn++ {
+				screenTranscript(b, m, msgs[:turn])
+				b.StopTimer()
+				for range interleavedBodies {
+					seq++
+					m.screenCache.put(screenCacheKeyFor("unrelated-"+strconv.Itoa(seq)), nil)
+				}
+				b.StartTimer()
+			}
+		}
+	})
 }

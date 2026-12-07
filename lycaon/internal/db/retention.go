@@ -48,14 +48,16 @@ type RetentionReport struct {
 	// OrphanBlueprintGrants counts revocations, not deleted rows.
 	OrphanBlueprintGrants int64
 	// BlobFindings counts aged per-file findings cache rows removed.
-	BlobFindings        int64
-	IncrementalVacuumed bool
-	Vacuum              VacuumPass
-	FTSOptimized        []string
+	BlobFindings int64
+	// DeletedSessionReclamations counts detached session rows reclaimed after logical delete.
+	DeletedSessionReclamations int64
+	IncrementalVacuumed        bool
+	Vacuum                     VacuumPass
+	FTSOptimized               []string
 }
 
 func (r RetentionReport) TotalDeleted() int64 {
-	total := r.OrphanLLMCalls + r.BlobFindings
+	total := r.OrphanLLMCalls + r.BlobFindings + r.DeletedSessionReclamations
 	for _, n := range r.OperationJournals {
 		total += n
 	}
@@ -123,6 +125,10 @@ func purgeRetainedRows(ctx context.Context, sqlDB Handle, cfg RetentionConfig) (
 		return rep, err
 	}
 	rep.BlobFindings, err = purgeAgedBlobFindings(ctx, sqlDB, now, cfg.BlobFindings, batchSize)
+	if err != nil {
+		return rep, err
+	}
+	rep.DeletedSessionReclamations, err = ReclaimDeletedSessionsStep(ctx, sqlDB)
 	return rep, err
 }
 

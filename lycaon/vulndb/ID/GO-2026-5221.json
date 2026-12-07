@@ -1,24 +1,16 @@
 {
  "affected": [
   {
-   "ecosystem_specific": {},
-   "package": {
-    "ecosystem": "Go",
-    "name": "github.com/patrickhener/goshs"
+   "ecosystem_specific": {
+    "imports": [
+     {
+      "path": "github.com/patrickhener/goshs/v2/httpserver",
+      "symbols": [
+       "FileServer.handler"
+      ]
+     }
+    ]
    },
-   "ranges": [
-    {
-     "events": [
-      {
-       "introduced": "0"
-      }
-     ],
-     "type": "SEMVER"
-    }
-   ]
-  },
-  {
-   "ecosystem_specific": {},
    "package": {
     "ecosystem": "Go",
     "name": "github.com/patrickhener/goshs/v2"
@@ -43,12 +35,12 @@
   "GHSA-7h3j-592v-jcrp"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-5221"
  },
- "details": "goshs's public collaborator feed leaks .goshs ACL credentials and enables unauthorized access in github.com/patrickhener/goshs",
+ "details": "Public collaborator feed leaks .goshs ACL credentials in github.com/patrickhener/goshs/v2",
  "id": "GO-2026-5221",
- "modified": "2026-06-25T18:43:15Z",
+ "modified": "2026-12-04T21:12:39Z",
  "published": "2026-06-25T18:43:15Z",
  "references": [
   {
@@ -56,10 +48,10 @@
    "url": "https://github.com/patrickhener/goshs/security/advisories/GHSA-7h3j-592v-jcrp"
   },
   {
-   "type": "ADVISORY",
-   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-40885"
+   "type": "FIX",
+   "url": "https://github.com/patrickhener/goshs/commit/00765a7b559dfaa018f54c521d576828ed698ec8"
   }
  ],
  "schema_version": "1.3.1",
- "summary": "goshs's public collaborator feed leaks .goshs ACL credentials and enables unauthorized access in github.com/patrickhener/goshs"
+ "summary": "Public collaborator feed leaks .goshs ACL credentials in github.com/patrickhener/goshs/v2"
 }

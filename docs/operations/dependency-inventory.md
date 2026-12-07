@@ -13,7 +13,7 @@ engineering cost and verification surface. Review both before choosing an update
 **See also:** [Dependencies policy](../dependencies.md) ·
 [Licensing](../licensing.md) · [Compatibility](../compatibility.md) · [Dev tasks](../dev-tasks.md)
 
-Pinned values are read from the tree when this page is generated. Upstream values come from `dependencies/upstream.json`, last refreshed on **2026-10-07**. The dependency inventory workflow regenerates this page after dependency changes land on main and refreshes upstream weekly. This page highlights priority updates and upgrade constraints; the complete policy and pin sources are linked below.
+Pinned values are read from the tree when this page is generated. Upstream values come from `dependencies/upstream.json`, last refreshed on **2026-12-06**. The dependency inventory workflow regenerates this page after dependency changes land on main and refreshes upstream weekly. This page highlights priority updates and upgrade constraints; the complete policy and pin sources are linked below.
 
 ---
 
@@ -21,11 +21,29 @@ Pinned values are read from the tree when this page is generated. Upstream value
 
 Critical- and high-urgency entries whose pinned version trails the upstream snapshot.
 
-* **Git and Git LFS (dugite-native, paintedwolf-git on Linux)** (critical): `2.53.0` → `2.56.0`; `3.7.1` → `3.8.0`
-* **Opengrep** (high): `1.30.0+paintedwolf.40` → `1.30.1`
-* **Document core** (high): `0.27.4` → `0.28.0`
+* **`isomorphic-dompurify`** (critical): `4.9.0` → `4.10.0`
+* **`dompurify` · via `isomorphic-dompurify`** (critical): `3.5.0` → `3.5.1`
+* **`filippo.io/age`** (critical): `v1.3.2` → `v1.4.0`
+* **`tauri`** (critical): `2.12.7` → `2.13.0`
+* **`tauri-build` · build** (critical): `2.7.6` → `2.8.0`
+* **Opengrep** (high): `1.30.0+paintedwolf.40` → `2.1.0`
+* **Tesseract OCR engine (Linux)** (high): `5.5.3+paintedwolf.1` → `5.5.5`
+* **Document core** (high): `0.27.4` → `0.28.2`
+* **`third_party/go-nfs`** (high): `v0.0.4` → `v0.1.0`
+* **`marked`** (high): `18.3.0` → `18.4.0`
+* **`undici` · override** (high): `8.13.1` → `8.14.1`
 * **`yjs`** (high): `13.6.32` → `13.6.33`
-* **`yrs`** (high): `0.27.4` → `0.28.0`
+* **`github.com/aws/aws-sdk-go-v2`** (high): `v1.48.1` → `v1.49.0`
+* **`github.com/aws/aws-sdk-go-v2/config`** (high): `v1.33.22` → `v1.33.26`
+* **`github.com/aws/aws-sdk-go-v2/credentials`** (high): `v1.21.4` → `v1.21.7`
+* **`github.com/aws/aws-sdk-go-v2/service/bedrock`** (high): `v1.75.1` → `v1.75.3`
+* **`github.com/aws/aws-sdk-go-v2/service/bedrockruntime`** (high): `v1.64.1` → `v1.64.3`
+* **`github.com/aws/smithy-go`** (high): `v1.28.10` → `v1.28.13`
+* **`github.com/go-git/go-git/v5`** (high): `v5.19.3` → `v5.19.4`
+* **`github.com/ulikunitz/xz`** (high): `v0.5.17` → `v0.5.18`
+* **`modernc.org/sqlite`** (high): `v1.63.0` → `v1.64.0`
+* **`rustls`** (high): `0.23.46` → `0.23.48`
+* **`yrs`** (high): `0.27.4` → `0.28.2`
 
 ---
 
@@ -76,30 +94,30 @@ Held packages, restricted update policies, and high-friction upgrades, even when
 
 | Name | Pinned | Upstream | Urgency | Friction | Dependabot | Notes |
 |---|---|---|---|---|---|---|
-| Chrome headless shell (Chrome for Testing) | `158.0.8127.107` | Stable `155.0.8059.39` | **Critical** | **High** | — | **Urgency:** Renders adversarial web content. `internal/browser` launches it with `NoSandbox` because host confinement replaces Chrome's own sandbox, so V8 and Blink fixes matter directly.<br>**Friction:** Update the version and the per-platform SHA-256 values in `chrome_pin.go`. Provision with `./task browser:ensure` and check that `go-rod` still drives the new CDP protocol. Re-verify confinement with `./task test:seatbelt`, `./task test:confine:linux`, and the CI `confinement` job. The macOS bundle Developer ID–signs the tree. |
-| Git and Git LFS (dugite-native, paintedwolf-git on Linux) | Git `2.53.0`<br>LFS `3.7.1`<br>dugite build `f49d009`<br>paintedwolf-git build `paintedwolf.1` | Git `2.56.0`<br>LFS `3.8.0`<br>dugite `2.53.0-4`<br>paintedwolf-git not refreshed | **Critical** | **High** | — | **Urgency:** Git runs against untrusted repositories and remotes on the workstation.<br>**Friction:** Pinned per platform in `lycaon/config/gitengine/pin.yaml`. Dugite trails upstream Git, so a newer Git is usable only once a dugite release ships it; Linux needs a matching paintedwolf-git release. Follow the [bump procedure](../dependencies.md#bump-procedure), including the parity suite. The fetch fails closed on a hash mismatch, prunes to a 40 MB Unix and 140 MB Windows budget, and the macOS bundle signs every Mach-O with Developer ID and hardened runtime. |
-| Opengrep | `1.30.0+paintedwolf.40` | Opengrep `1.30.1`<br>fork `1.30.0+paintedwolf.39` | **High** | **High** | — | **Urgency:** SAST engine for secret screening and code policy.<br>**Friction:** Downstream fork in `paintedwolf-ai/paintedwolf-opengrep`, recorded in `bundled-manifest.yaml`, which pins `darwin/arm64`, `linux/amd64`, and `linux/arm64` artifacts. Authenticate a release with `./task scan:opengrep:select -- --tag <tag> --expected-commit <sha> <release.json>`, then run `./task test:scanners` so first-party and vendored rules still load. |
-| Document core | yrs `0.27.4` | yrs `0.28.0` | **High** | **High** | — | **Urgency:** Divergence in CRDT state loses user edits.<br>**Friction:** Built by `scripts/build-document-core.sh` into the native `pw-document-core`, which the host runs confined beside itself and every release signs and probes. Den binds CodeMirror to Yjs text and the host applies Yrs updates, so a bump must stay update-compatible with Den's `yjs`. Treat a 0.x minor bump as breaking. |
-| `third_party/gotreesitter` | `v0.52.0` | `v0.55.1` | **Moderate** | **High** | — | **Urgency:** Parses repository source into symbols and outlines.<br>**Friction:** `third_party/gotreesitter.patch` covers Swift optional-binding recovery, comment-only PowerShell programs, and TypeScript/TSX finalization inside the parse timeout. The rationale and update procedure are in [`third_party/README.md`](../../third_party/README.md). |
-| `third_party/goawk` | `v1.32.0` | not refreshed | **Moderate** | **High** | — | **Urgency:** Interprets model-authored `awk` programs inside `command`; execution, environment and file doors are disabled by the host.<br>**Friction:** `third_party/goawk.patch` adds program inspection for refused constructs and the work and allocation budget. The rationale and update procedure are in [`third_party/README.md`](../../third_party/README.md). |
-| `@codemirror/view` | `6.43.6` + local patch | `6.43.13` | **Low** | **High** | Held | **Urgency:** Text rendering only; no HTML evaluation.<br>**Friction:** The patch adds a measure-timing facet, line-padding measurement, and scroll and wrapped-line height changes, duplicated across `dist/index.cjs` and `dist/index.js`. |
+| Chrome headless shell (Chrome for Testing) | `158.0.8127.107` | Stable current | **Critical** | **High** | — | **Urgency:** Renders adversarial web content. `internal/browser` launches it with `NoSandbox` because host confinement replaces Chrome's own sandbox, so V8 and Blink fixes matter directly.<br>**Friction:** Update the version and the per-platform SHA-256 values in `chrome_pin.go`. Provision with `./task browser:ensure` and check that `go-rod` still drives the new CDP protocol. Re-verify confinement with `./task test:seatbelt`, `./task test:confine:linux`, and the CI `confinement` job. The macOS bundle Developer ID–signs the tree. |
+| Git and Git LFS (dugite-native, paintedwolf-git on Linux) | Git `2.56.1`<br>LFS `3.8.1`<br>dugite build `238326e`<br>paintedwolf-git build `paintedwolf.1` | Git current<br>LFS current<br>dugite `2.56.1`<br>paintedwolf-git `2.56.1+paintedwolf.1` | **Critical** | **High** | — | **Urgency:** Git runs against untrusted repositories and remotes on the workstation.<br>**Friction:** Pinned per platform in `lycaon/config/gitengine/pin.yaml`. Dugite trails upstream Git, so a newer Git is usable only once a dugite release ships it; Linux needs a matching paintedwolf-git release. Follow the [bump procedure](../dependencies.md#bump-procedure), including the parity suite. The fetch fails closed on a hash mismatch, prunes to a 40 MB Unix and 140 MB Windows budget, and the macOS bundle signs every Mach-O with Developer ID and hardened runtime. |
+| Opengrep | `1.30.0+paintedwolf.40` | Opengrep `2.1.0`<br>fork current | **High** | **High** | — | **Urgency:** SAST engine for secret screening and code policy.<br>**Friction:** Downstream fork in `paintedwolf-ai/paintedwolf-opengrep`, recorded in `bundled-manifest.yaml`, which pins `darwin/arm64`, `linux/amd64`, and `linux/arm64` artifacts. Authenticate a release with `./task scan:opengrep:select -- --tag <tag> --expected-commit <sha> <release.json>`, then run `./task test:scanners` so first-party and vendored rules still load. |
+| Document core | yrs `0.27.4` | yrs `0.28.2` | **High** | **High** | — | **Urgency:** Divergence in CRDT state loses user edits.<br>**Friction:** Built by `scripts/build-document-core.sh` into the native `pw-document-core`, which the host runs confined beside itself and every release signs and probes. Den binds CodeMirror to Yjs text and the host applies Yrs updates, so a bump must stay update-compatible with Den's `yjs`. Treat a 0.x minor bump as breaking. |
+| `third_party/gotreesitter` | `v0.52.0` | `v0.59.0` | **Moderate** | **High** | — | **Urgency:** Parses repository source into symbols and outlines.<br>**Friction:** `third_party/gotreesitter.patch` covers Swift optional-binding recovery, comment-only PowerShell programs, and TypeScript/TSX finalization inside the parse timeout. The rationale and update procedure are in [`third_party/README.md`](../../third_party/README.md). |
+| `third_party/goawk` | `v1.32.0` | current | **Moderate** | **High** | — | **Urgency:** Interprets model-authored `awk` programs inside `command`; execution, environment and file doors are disabled by the host.<br>**Friction:** `third_party/goawk.patch` adds program inspection for refused constructs and the work and allocation budget. The rationale and update procedure are in [`third_party/README.md`](../../third_party/README.md). |
+| `@codemirror/view` | `6.43.6` + local patch | `6.44.2` | **Low** | **High** | Held | **Urgency:** Text rendering only; no HTML evaluation.<br>**Friction:** The patch adds a measure-timing facet, line-padding measurement, and scroll and wrapped-line height changes, duplicated across `dist/index.cjs` and `dist/index.js`. |
 | `@replit/codemirror-emacs` | `6.1.0` + local patch | current | **Low** | **Moderate** | Held | **Friction:** The patch drops the pure annotations on key and command registration, which otherwise let bundlers remove every Emacs command. |
-| `overlayscrollbars` | `2.16.0` + local patch | current | **Low** | **High** | Held | Themed scrollbar chrome. |
+| `overlayscrollbars` | `2.16.0` + local patch | `2.17.1` | **Low** | **High** | Held | Themed scrollbar chrome. |
 | `typescript` · dev | `6.0.3` | `7.0.2` | **Moderate** | **High** | No majors | TypeScript 7 is the native compiler port. `typescript-eslint` and the Solid toolchain must support it first; plan it as dedicated work. |
 | `yjs` | `13.6.32` | `13.6.33` | **High** | **High** | Held | Den's replica of the editor document. Must stay update-compatible with the host's `yrs`; bump both together and test end to end against the WASM core. |
-| Charm v2 (`charm.land/bubbletea/v2`, `charm.land/bubbles/v2`) | — | bubbletea `v2.0.10`<br>bubbles `v2.2.1` | **Low** | **High** | — | New import paths and a breaking redesign. Migrate the whole log browser at once, and only when it is scheduled. |
+| Charm v2 (`charm.land/bubbletea/v2`, `charm.land/bubbles/v2`) | — | bubbletea `v2.2.0`<br>bubbles `v2.2.2` | **Low** | **High** | — | New import paths and a breaking redesign. Migrate the whole log browser at once, and only when it is scheduled. |
 | `objc2` · macOS | `0.6.5` | current | **Moderate** | **High** |  | Cocoa, WebKit, LocalAuthentication, and notification bindings. Treat 0.x minor bumps as breaking. |
 | `objc2-app-kit` · macOS | `0.3.2` | current | **Moderate** | **High** |  |  |
 | `objc2-foundation` · macOS | `0.3.2` | current | **Moderate** | **High** |  |  |
 | `objc2-local-authentication` · macOS | `0.3.2` | current | **Moderate** | **High** |  |  |
 | `objc2-user-notifications` · macOS | `0.3.2` | current | **Moderate** | **High** |  |  |
 | `objc2-web-kit` · macOS | `0.3.2` | current | **Moderate** | **High** |  |  |
-| `ureq` | `2.12.1` | `3.4.2` | **Low** | **High** | No majors | Blocking localhost calls to the sidecar (attachment import, secret reveal). Version 3 rewrites the API. |
-| `candle-core` | `0.11.1` | `0.11.0` | **Moderate** | **High** |  | Update with candle-nn. Validate CPU and the shipped GPU backends with `./task decide:test` and the decision-engine evaluation procedure before release. |
-| `candle-nn` | `0.11.1` | `0.11.0` | **Moderate** | **High** |  | Keep aligned with candle-core; numerical changes can affect the trained heads. |
-| `mlx-rs` · cfg(all(target_os = "macos", target_arch = "aarch64")) | `0.34.0` | `0.32.0` | **Moderate** | **High** |  | Apple silicon backend. Review its compiled MLX version and bundled notices, rebuild the metallib, and verify inference on Apple silicon. |
+| `ureq` | `2.12.1` | `3.6.0` | **Low** | **High** | No majors | Blocking localhost calls to the sidecar (attachment import, secret reveal). Version 3 rewrites the API. |
+| `candle-core` | `0.11.1` | current | **Moderate** | **High** |  | Update with candle-nn. Validate CPU and the shipped GPU backends with `./task decide:test` and the decision-engine evaluation procedure before release. |
+| `candle-nn` | `0.11.1` | current | **Moderate** | **High** |  | Keep aligned with candle-core; numerical changes can affect the trained heads. |
+| `mlx-rs` · cfg(all(target_os = "macos", target_arch = "aarch64")) | `0.34.0` | current | **Moderate** | **High** |  | Apple silicon backend. Review its compiled MLX version and bundled notices, rebuild the metallib, and verify inference on Apple silicon. |
 | `tokenizers` | `0.23.2` | current | **High** | **High** |  | Tokenization must agree with the pinned checkpoint and trained heads. Treat 0.x minor upgrades as breaking and compare token IDs and ranking results before adoption. |
-| `yrs` | `0.27.4` | `0.28.0` | **High** | **High** | Held | Exact pin; see the document core engine row. Bump together with Den's `yjs`. |
+| `yrs` | `0.27.4` | `0.28.2` | **High** | **High** | Held | Exact pin; see the document core engine row. Bump together with Den's `yjs`. |
 
 ## Complete inventory sources
 
@@ -112,7 +130,7 @@ Policy files retain every declared entry, package rating, rationale, and verific
 | Development, build, and verification tools | 10 | [Policy](../../dependencies/sections/tools.yaml) | Declared pin sources in policy |
 | Vendored catalogs, datasets, and specifications | 7 | [Policy](../../dependencies/sections/vendored.yaml) | Declared pin sources in policy |
 | Frontend packages (`lycaon-den`) | 71 | [Policy](../../dependencies/sections/frontend.yaml) | [Manifest](../../lycaon-den/package.json) · [Lockfile](../../lycaon-den/bun.lock) |
-| Backend Go modules (`lycaon`) | 84 | [Policy](../../dependencies/sections/backend-go.yaml) | [Manifest](../../lycaon/go.mod) |
+| Backend Go modules (`lycaon`) | 85 | [Policy](../../dependencies/sections/backend-go.yaml) | [Manifest](../../lycaon/go.mod) |
 | Tauri shell crates (`lycaon-den/src-tauri`) | 46 | [Policy](../../dependencies/sections/tauri.yaml) | [Manifest](../../lycaon-den/src-tauri/Cargo.toml) · [Lockfile](../../lycaon-den/src-tauri/Cargo.lock) |
 | Bialy decision engine crates (`lycaon/internal/decide/native`) | 10 | [Policy](../../dependencies/sections/decision-engine.yaml) | [Manifest](../../lycaon/internal/decide/native/Cargo.toml) · [Lockfile](../../lycaon/internal/decide/native/Cargo.lock) |
 | Document core crates (`lycaon/internal/documentcore/native`) | 4 | [Policy](../../dependencies/sections/document-core.yaml) | [Manifest](../../lycaon/internal/documentcore/native/Cargo.toml) · [Lockfile](../../lycaon/internal/documentcore/native/Cargo.lock) |

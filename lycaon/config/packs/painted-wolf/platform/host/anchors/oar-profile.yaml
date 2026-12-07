@@ -1234,6 +1234,10 @@ host_facts:
    type: string
  - name: paintedwolf.conflict_paths
    type: list<string>
+ - name: paintedwolf.unhealthy_count
+   type: int
+ - name: paintedwolf.unhealthy_in_scope_count
+   type: int
  - name: paintedwolf.content_type
    type: string
  - name: paintedwolf.count

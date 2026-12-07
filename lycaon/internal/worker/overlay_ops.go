@@ -162,7 +162,11 @@ func (s *MergeService) buildValidatedPromotePlans(
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
 	plans := append(append([]promoteMutation(nil), mergePlans...), resolutionPlans...)
-	if issue := validatePromoteSyntax(ctx, plans); issue != nil {
+	var scopePaths []string
+	if work.task != nil {
+		scopePaths = work.task.EffectiveScope().Paths
+	}
+	if issue := validatePromoteSyntax(ctx, plans, scopePaths); issue != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, OverlayPromoteSyntaxUnhealthyCode, issue.rejectData(work.overlayID))
 	}
 	out := promotePlans{all: plans, direct: plans, resolved: validated}

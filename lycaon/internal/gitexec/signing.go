@@ -66,6 +66,9 @@ var gitGlobalOptionsWithValue = map[string]bool{
 
 func signingUnsupported(args []string, opts Opts) *SigningUnsupportedError {
 	subject, ok := signingRequested(args, opts.ExtraConfig)
+	if !ok && opts.HostSign {
+		subject, ok = signingSubjectCommit, true
+	}
 	if !ok {
 		return nil
 	}
@@ -111,12 +114,39 @@ func signingSubcommand(args []string) (signingSubject, []string, bool) {
 	return "", nil, false
 }
 
+// subcommandOptionsWithValue consume the following token as data (e.g. commit
+// messages), never as a signing flag.
+var subcommandOptionsWithValue = map[string]bool{
+	"-m":                   true,
+	"--message":            true,
+	"-F":                   true,
+	"--file":               true,
+	"-C":                   true,
+	"--reuse-message":      true,
+	"-c":                   true,
+	"--reedit-message":     true,
+	"-t":                   true,
+	"--template":           true,
+	"--author":             true,
+	"--date":               true,
+	"--cleanup":            true,
+	"--fixup":              true,
+	"--squash":             true,
+	"--trailer":            true,
+	"--pathspec-from-file": true,
+}
+
 // The last explicit signing flag wins.
 func signFlagRequest(subject signingSubject, args []string) (requested, explicit bool) {
 	flags := signingFlags[subject]
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--" {
 			break
+		}
+		if subcommandOptionsWithValue[arg] {
+			i++
+			continue
 		}
 		switch {
 		case matchesAny(arg, flags.off, nil):
@@ -172,6 +202,64 @@ var signingProgramDefaults = map[string]string{
 }
 
 const defaultSigningFormat = "openpgp"
+
+// HostSigningConfig holds user-owned global signing settings read from the
+// user's global gitconfig, never from repository-local .git/config.
+type HostSigningConfig struct {
+	Format               string
+	SigningKey           string
+	Program              string
+	OpenPGPProgram       string
+	SSHProgram           string
+	X509Program          string
+	SSHDefaultKeyCommand string
+}
+
+// hostSigningConfigEntries translates user-owned global signing settings into
+// command-line -c overrides that outrank repository-local .git/config so an
+// untrusted repository cannot hijack signing format or signer program paths.
+func hostSigningConfigEntries(cfg HostSigningConfig) []string {
+	format := strings.ToLower(strings.TrimSpace(cfg.Format))
+	if format == "" {
+		format = defaultSigningFormat
+	}
+	openpgpProg := strings.TrimSpace(cfg.Program)
+	if openpgpProg == "" {
+		openpgpProg = signingProgramDefaults[defaultSigningFormat]
+	}
+	explicitOpenPGP := strings.TrimSpace(cfg.OpenPGPProgram)
+	if explicitOpenPGP == "" {
+		explicitOpenPGP = openpgpProg
+	}
+	sshProg := strings.TrimSpace(cfg.SSHProgram)
+	if sshProg == "" {
+		sshProg = signingProgramDefaults["ssh"]
+	}
+	x509Prog := strings.TrimSpace(cfg.X509Program)
+	if x509Prog == "" {
+		x509Prog = signingProgramDefaults["x509"]
+	}
+	entries := []string{
+		"gpg.format=" + format,
+		"gpg.program=" + openpgpProg,
+		"gpg.openpgp.program=" + explicitOpenPGP,
+		"gpg.ssh.program=" + sshProg,
+		"gpg.x509.program=" + x509Prog,
+		"gpg.ssh.defaultKeyCommand=" + strings.TrimSpace(cfg.SSHDefaultKeyCommand),
+		// Always pin user.signingkey (even when empty) so repository-local
+		// .git/config cannot supply a fallback signing key.
+		"user.signingkey=" + strings.TrimSpace(cfg.SigningKey),
+	}
+	return entries
+}
+
+func hasTrustedSigningIdentity(cfg HostSigningConfig, extraConfig []string) bool {
+	if strings.TrimSpace(cfg.SigningKey) != "" || strings.TrimSpace(cfg.SSHDefaultKeyCommand) != "" {
+		return true
+	}
+	return strings.TrimSpace(configValue(extraConfig, "user.signingkey")) != "" ||
+		strings.TrimSpace(configValue(extraConfig, "gpg.ssh.defaultKeyCommand")) != ""
+}
 
 // unresolvedSigningProgram resolves the configured or format-default program.
 func unresolvedSigningProgram(extraConfig []string) (string, bool) {

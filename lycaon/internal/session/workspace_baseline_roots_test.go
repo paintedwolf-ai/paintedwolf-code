@@ -10,10 +10,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -206,5 +210,59 @@ func TestOverlayTreeReportsAnUnusableBaseline(t *testing.T) {
 	}
 	if _, err := (OverlayTree{}).TreePathChange(t.Context(), tree, "main.go"); err == nil {
 		t.Fatal("path change with no baseline succeeded")
+	}
+}
+
+func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
+	manifest := checkpoint.Manifest{
+		Entries: []checkpoint.ManifestEntry{
+			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a"}, Kind: layeredfs.EntryDirectory},
+			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a/b"}, Kind: layeredfs.EntryDirectory},
+			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a/b/c.txt"}, Kind: layeredfs.EntryRegular},
+			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "e"}, Kind: layeredfs.EntryDirectory},
+			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "link"}, Kind: layeredfs.EntrySymlink},
+			{
+				Path:    layeredfs.QualifiedPath{RootID: "primary", Rel: "removed.go"},
+				Kind:    layeredfs.EntryAbsent,
+				Deleted: true,
+				Base:    layeredfs.BaseCapture{Kind: layeredfs.EntryRegular},
+			},
+			{
+				Path:    layeredfs.QualifiedPath{RootID: "primary", Rel: "removed_dir"},
+				Kind:    layeredfs.EntryAbsent,
+				Deleted: true,
+				Base:    layeredfs.BaseCapture{Kind: layeredfs.EntryDirectory},
+			},
+			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: ".paintedwolf/internal.json"}, Kind: layeredfs.EntryRegular},
+		},
+	}
+
+	gotEntries := checkpointManifestChangedEntries(manifest, nil)
+	wantEntries := []workercompletion.ChangedEntry{
+		{Path: "a", Kind: workercompletion.ChangedEntryKindDirectory},
+		{Path: "a/b", Kind: workercompletion.ChangedEntryKindDirectory},
+		{Path: "a/b/c.txt", Kind: workercompletion.ChangedEntryKindFile},
+		{Path: "e", Kind: workercompletion.ChangedEntryKindDirectory},
+		{Path: "link", Kind: workercompletion.ChangedEntryKindSymlink},
+		{Path: "removed.go", Kind: workercompletion.ChangedEntryKindFile, Deleted: true},
+		{Path: "removed_dir", Kind: workercompletion.ChangedEntryKindDirectory, Deleted: true},
+	}
+	if !reflect.DeepEqual(gotEntries, wantEntries) {
+		t.Fatalf("checkpointManifestChangedEntries =\n%+v\nwant:\n%+v", gotEntries, wantEntries)
+	}
+
+	gotPaths := checkpointManifestChangedPaths(manifest, nil)
+	if len(gotPaths) != len(gotEntries) {
+		t.Fatalf("path count %d != entry count %d", len(gotPaths), len(gotEntries))
+	}
+	for i := range gotPaths {
+		if gotPaths[i] != gotEntries[i].Path {
+			t.Fatalf("path[%d] = %q != entry[%d].Path = %q", i, gotPaths[i], i, gotEntries[i].Path)
+		}
+	}
+
+	summary := workercompletion.SummarizeChangedEntries(gotEntries, nil)
+	if summary.Files != 3 || summary.Deleted != 1 || summary.Directories != 2 {
+		t.Fatalf("summary = %+v, want Files=3 Deleted=1 Directories=2", summary)
 	}
 }
