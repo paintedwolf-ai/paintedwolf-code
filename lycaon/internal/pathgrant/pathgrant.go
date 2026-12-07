@@ -1,0 +1,89 @@
+// Package pathgrant defines canonical path identity and coverage matching for
+// filesystem access grants.
+package pathgrant
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
+)
+
+// Access is the filesystem operation class a path grant permits.
+type Access string
+
+const (
+	// AccessRead permits reading the covered path(s).
+	AccessRead Access = "read"
+	// AccessWrite permits writing and reading the covered path(s).
+	AccessWrite Access = "write"
+)
+
+// Valid reports whether a is a recognized access level.
+func (a Access) Valid() bool {
+	return a == AccessRead || a == AccessWrite
+}
+
+// Permits reports whether holding a satisfies a request for want.
+// Write access implies read access.
+func (a Access) Permits(want Access) bool {
+	if !want.Valid() {
+		return false
+	}
+	return a == AccessWrite || a == want
+}
+
+// Path is the canonical subject of one filesystem access grant.
+type Path struct {
+	Path   string `json:"path" yaml:"path"`
+	Access Access `json:"access" yaml:"access"`
+	Tree   bool   `json:"tree" yaml:"tree"`
+}
+
+// Canonical reduces an absolute path (or ~/... home-relative path) to its
+// canonical spelling by resolving the deepest existing ancestor through
+// symlinks and preserving any missing suffix components.
+// Non-absolute, empty, or unresolvable paths return "".
+func Canonical(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" || strings.ContainsRune(path, 0) {
+		return ""
+	}
+	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~"+string(filepath.Separator)) {
+		home, err := os.UserHomeDir()
+		if err != nil || strings.TrimSpace(home) == "" {
+			return ""
+		}
+		if path == "~" {
+			path = home
+		} else {
+			path = filepath.Join(home, path[2:])
+		}
+	}
+	if !filepath.IsAbs(path) {
+		return ""
+	}
+	return fspath.CanonicalPath(path)
+}
+
+// Covers reports whether grant permits access to target. Both grant.Path and
+// target are canonicalised before comparison. A file grant (Tree=false) matches
+// with confine.PathEqual; a tree grant (Tree=true) matches with
+// confine.PathAtOrUnder; write access covers reads. Case sensitivity follows
+// the volume through confine.
+func Covers(grant Path, target string, access Access) bool {
+	if !grant.Access.Permits(access) {
+		return false
+	}
+	grantPath := Canonical(grant.Path)
+	targetPath := Canonical(target)
+	if grantPath == "" || targetPath == "" {
+		return false
+	}
+	if grant.Tree {
+		return confine.PathAtOrUnder(targetPath, grantPath)
+	}
+	return confine.PathEqual(targetPath, grantPath)
+}
