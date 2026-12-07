@@ -292,8 +292,9 @@ def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) ->
         except CaseUnavailable:
             pass
 
-    if high_contrast["min_contrast"] < 3.0 or high_contrast["median_contrast"] < 4.5:
-        failure = CaseFailed("high-contrast-wcag-threshold-not-met")
+    if default_contrast["aa_fail_count"] or high_contrast["aa_fail_count"]:
+        reason = "default-contrast-wcag-threshold-not-met" if default_contrast["aa_fail_count"] else "high-contrast-wcag-threshold-not-met"
+        failure = CaseFailed(reason)
         failure.observations = {
             "default_contrast": default_contrast,
             "high_contrast": high_contrast,
