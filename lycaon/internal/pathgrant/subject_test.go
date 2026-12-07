@@ -385,3 +385,93 @@ func TestSubjectFileCreationModeAndIsFile(t *testing.T) {
 		t.Errorf("key Exact = false, want true")
 	}
 }
+
+// TestSixMockupScenarioFixtures exercises the six UA02/UA05 mockup scenarios
+// through pathgrant.BuildSubject with bundled floor packs installed.
+func TestSixMockupScenarioFixtures(t *testing.T) {
+	installBundledFloorPacks(t)
+
+	home := pathgrant.Canonical(t.TempDir())
+	t.Setenv("HOME", home)
+	tmpAliasRoot := pathgrant.Canonical(t.TempDir())
+	testutil.FailErr(t, "mkdir docs/notes", os.MkdirAll(filepath.Join(home, "Documents", "notes"), 0o755))
+	testutil.FailErr(t, "seed todo.md", os.WriteFile(filepath.Join(home, "Documents", "notes", "todo.md"), []byte("- item\n"), 0o644))
+	testutil.FailErr(t, "mkdir Downloads", os.MkdirAll(filepath.Join(home, "Downloads"), 0o755))
+	testutil.FailErr(t, "seed report.csv", os.WriteFile(filepath.Join(home, "Downloads", "report.csv"), []byte("a,b\n"), 0o644))
+	testutil.FailErr(t, "mkdir .swiftpm", os.MkdirAll(filepath.Join(home, ".swiftpm"), 0o755))
+	testutil.FailErr(t, "mkdir TemporaryItems", os.MkdirAll(filepath.Join(tmpAliasRoot, "TemporaryItems"), 0o755))
+	testutil.FailErr(t, "mkdir .ssh", os.MkdirAll(filepath.Join(home, ".ssh"), 0o700))
+
+	scenarios := []struct {
+		id         string
+		reqs       []pathgrant.SubjectRequest
+		wantFolder []bool
+		wantExact  []bool
+		wantCreate []bool
+	}{
+		{
+			id:         "redirect",
+			reqs:       []pathgrant.SubjectRequest{{Kind: pathgrant.InputOutputRedirect, Path: filepath.Join(tmpAliasRoot, "pw-ua", "notes.txt")}},
+			wantFolder: []bool{false},
+			wantExact:  []bool{false},
+			wantCreate: []bool{true},
+		},
+		{
+			id:         "mkdir",
+			reqs:       []pathgrant.SubjectRequest{{Kind: pathgrant.InputFileTool, Path: filepath.Join(tmpAliasRoot, "pw-ua"), Access: pathgrant.AccessWrite, Folder: true}},
+			wantFolder: []bool{true},
+			wantExact:  []bool{false},
+			wantCreate: []bool{true},
+		},
+		{
+			id:         "native",
+			reqs:       []pathgrant.SubjectRequest{{Kind: pathgrant.InputFileTool, Path: "~/Documents/notes/todo.md", Access: pathgrant.AccessWrite, Folder: false}},
+			wantFolder: []bool{false},
+			wantExact:  []bool{false},
+			wantCreate: []bool{false},
+		},
+		{
+			id:         "read",
+			reqs:       []pathgrant.SubjectRequest{{Kind: pathgrant.InputFileTool, Path: "~/Downloads/report.csv", Access: pathgrant.AccessRead, Folder: false}},
+			wantFolder: []bool{false},
+			wantExact:  []bool{false},
+			wantCreate: []bool{false},
+		},
+		{
+			id: "declared",
+			reqs: []pathgrant.SubjectRequest{
+				{Kind: pathgrant.InputCapabilityRequest, Path: "~/.swiftpm", Access: pathgrant.AccessWrite},
+				{Kind: pathgrant.InputCapabilityRequest, Path: filepath.Join(tmpAliasRoot, "TemporaryItems"), Access: pathgrant.AccessWrite},
+			},
+			wantFolder: []bool{true, true},
+			wantExact:  []bool{false, false},
+			wantCreate: []bool{false, false},
+		},
+		{
+			id:         "key",
+			reqs:       []pathgrant.SubjectRequest{{Kind: pathgrant.InputCapabilityRequest, Path: "~/.ssh/deploy_ed25519", Access: pathgrant.AccessWrite}},
+			wantFolder: []bool{false},
+			wantExact:  []bool{true},
+			wantCreate: []bool{true},
+		},
+	}
+
+	for _, sc := range scenarios {
+		t.Run(sc.id, func(t *testing.T) {
+			for i, req := range sc.reqs {
+				s, err := pathgrant.BuildSubject(req)
+				testutil.FailErr(t, "BuildSubject "+sc.id, err)
+				assertI3(t, s)
+				if s.Folder != sc.wantFolder[i] {
+					t.Errorf("Folder = %v, want %v", s.Folder, sc.wantFolder[i])
+				}
+				if s.Exact != sc.wantExact[i] {
+					t.Errorf("Exact = %v, want %v", s.Exact, sc.wantExact[i])
+				}
+				if (len(s.Create) > 0) != sc.wantCreate[i] {
+					t.Errorf("Create = %v, want non-empty=%v", s.Create, sc.wantCreate[i])
+				}
+			}
+		})
+	}
+}
