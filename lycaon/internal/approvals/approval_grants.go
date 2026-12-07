@@ -139,8 +139,33 @@ func populateLocalPortSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant)
 	row.Subject = wire.ApprovalSubject{
 		Kind:    wire.ApprovalSubjectKindLocalPort,
 		Title:   label,
+		Summary: localPortSummary(grant.Predicate.LocalPort, label),
 		Targets: []wire.ApprovalTarget{{Kind: "local_port", Label: label, Details: details}},
 	}
+}
+
+func localPortSummary(lp *hitl.LocalPort, fallback string) string {
+	if lp == nil {
+		return "Local port " + fallback
+	}
+	var action string
+	switch {
+	case lp.Listen && lp.Connect:
+		action = "Listen and connect on"
+	case lp.Listen:
+		action = "Listen on"
+	case lp.Connect:
+		action = "Connect to"
+	default:
+		action = "Local access on"
+	}
+	if lp.AnyPort {
+		return action + " any local port"
+	}
+	if lp.Port > 0 {
+		return fmt.Sprintf("%s localhost:%d", action, lp.Port)
+	}
+	return action + " " + fallback
 }
 
 func populateDirectIPSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
@@ -167,15 +192,22 @@ func populateDirectIPSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) 
 func populateHostSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	label := fallbackLabel(grant.Predicate.Pattern, grant.Title)
 	var details map[string]any
+	summary := "Outbound requests to " + label
 	if h := grant.Predicate.Host; h != nil && h.Valid() {
 		details = map[string]any{
 			"pattern": h.Pattern,
 			"port":    h.Port,
 		}
+		if h.Port > 0 {
+			summary = fmt.Sprintf("Outbound requests to %s:%d", h.Pattern, h.Port)
+		} else {
+			summary = "Outbound requests to " + h.Pattern
+		}
 	}
 	row.Subject = wire.ApprovalSubject{
 		Kind:    wire.ApprovalSubjectKindDestinationSet,
 		Title:   label,
+		Summary: summary,
 		Targets: []wire.ApprovalTarget{{Kind: "destination", Label: label, Details: details}},
 	}
 }

@@ -103,11 +103,9 @@
 }
 
 @utility den-saved-approvals-priority-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 5px;
+  display: block;
   min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--den-text-muted);
   font-size: var(--text-den-hint);
   line-height: 1.4;
@@ -399,6 +397,19 @@
   .den-saved-approvals-detail {
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+  .den-saved-approvals-session-head {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .den-saved-approvals-session-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .den-saved-approvals-session-head .den-saved-approvals-group-revoke {
+    flex-basis: 100%;
+    margin-left: 0;
+    text-align: right;
   }
 }
 

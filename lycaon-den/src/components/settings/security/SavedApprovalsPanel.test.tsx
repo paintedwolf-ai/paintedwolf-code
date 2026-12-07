@@ -65,7 +65,7 @@ describe("SavedApprovalsPanel", () => {
     const client = mockClient({
       listApprovalGrants: vi.fn().mockResolvedValue({ grants: [
         grant({ id: "ordinary", scope: "project", project_id: "proj-1", subject: subjectOf("ordinary") }),
-        grant({ id: "host", scope: "chat", chat_session_id: "chat-1", title: "Host execution", coverage: "Commands outside the sandbox", subject: subjectOf("host", "host_execution"), elevated_effects: [...elevated] }),
+        grant({ id: "host", scope: "chat", chat_session_id: "chat-1", title: "Allow for this chat", coverage: "Commands outside the sandbox", subject: subjectOf("Run outside the command sandbox", "host_execution"), elevated_effects: [...elevated] }),
         grant({ id: "worker", scope: "chat", chat_session_id: "worker-1", subject: subjectOf("worker", "host_execution"), elevated_effects: [...elevated] }),
         grant({ id: "shared", scope: "device", subject: subjectOf("shared", "direct_ip"), elevated_effects: ["direct_network"] }),
         grant({ id: "other-project", scope: "project", project_id: "proj-2", subject: subjectOf("other-project", "host_execution"), elevated_effects: [...elevated] }),
@@ -80,7 +80,8 @@ describe("SavedApprovalsPanel", () => {
     const band = await screen.findByTestId("saved-approvals-band-elevated");
     await waitFor(() => expect(band.querySelector('[data-grant-id="worker"]')).toBeTruthy());
     expect(band.querySelector('[data-grant-id="host"]')).toBeTruthy();
-    expect(band.querySelector('[data-grant-id="host"]')?.textContent).toContain("Host execution");
+    expect(band.querySelector('[data-grant-id="host"]')?.textContent).toContain("Run outside the command sandbox");
+    expect(band.querySelector('[data-grant-id="host"]')?.textContent).not.toContain("Allow for this chat");
     expect(band.querySelector('[data-grant-id="host"]')?.textContent).toContain("Commands outside the sandbox");
     expect(band.querySelector('[data-grant-id="host"]')?.querySelector('[data-testid="saved-approvals-revoke"]')).toBeTruthy();
     expect(band.compareDocumentPosition(screen.getByTestId("saved-approvals-toolbar")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
