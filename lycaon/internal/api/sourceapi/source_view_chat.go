@@ -40,7 +40,11 @@ func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID str
 	defer view.mu.Unlock()
 	outsideSame := reflect.DeepEqual(view.navigation.outside, locations.details)
 	workersSame := workerDescriptorsEqual(view.navigation.workers, workers.details)
-	if outsideSame && workersSame {
+	wasUnavailable := view.navigation.workersUnavailable
+	view.navigation.workerBranchRoots = workers.branchRoots
+	view.navigation.workerFamilySessions = workers.familySessions
+	view.navigation.workersUnavailable = false
+	if outsideSame && workersSame && !wasUnavailable {
 		view.navigation.treeIntent.ChatID = chatID
 		return nil, nil
 	}

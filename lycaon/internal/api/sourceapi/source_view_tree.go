@@ -31,6 +31,9 @@ func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request w
 	}
 	view.navigation.outside = locations.details
 	view.navigation.workers = workers.details
+	view.navigation.workerBranchRoots = workers.branchRoots
+	view.navigation.workerFamilySessions = workers.familySessions
+	view.navigation.workersUnavailable = false
 	roots = append(roots, locations.roots...)
 	view.navigation.tree = sourcetree.New(ctx, scope, roots, sourcecatalog.Process(), func() { s.treeViewChanged(view) })
 	if request.Intent.IncludeWorkers && s.Views != nil && s.Views.Workspace != nil && s.Views.Workspace.WorkerWorkspaces != nil {

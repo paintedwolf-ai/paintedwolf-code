@@ -18497,6 +18497,8 @@ export interface components {
             outside_locations: components["schemas"]["SourceChatLocation"][];
             /** @description The view's chat family's visible private worker working lanes, in tree order after outside locations. Populated when include_workers is enabled on the tree intent. */
             worker_workspaces?: components["schemas"]["WorkerWorkspaceDescriptor"][];
+            /** @description True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh. */
+            workers_unavailable?: boolean;
             /** @description Directory reads still pending for this view. */
             loading_directories: number;
         };
@@ -18760,6 +18762,8 @@ export interface components {
             sections: components["schemas"]["SourceTreeSection"][];
             /** @description Count of collapsed worker workspaces whose contents were not searched by the active filter (D14). */
             unsearched_workspaces?: number;
+            /** @description True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh. */
+            workers_unavailable?: boolean;
             extent: components["schemas"]["SourceViewExtent"];
             span: components["schemas"]["SourceViewSpan"];
             /**

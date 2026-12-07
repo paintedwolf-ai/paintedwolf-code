@@ -634,3 +634,39 @@ it("refuses incomplete host frames without replacing its complete presentation",
     expect(session.presentation()).toEqual(previous);
   } finally { detach(); await session.close(); }
 });
+
+it("ignores stale frames arriving after reconnect to a fresh view", async () => {
+  const host = treeViewFixture([treeRow(".", "directory", true), treeRow("before.ts")]);
+  let releaseStale!: () => void;
+  const staleGate = new Promise<void>(resolve => { releaseStale = resolve; });
+  let blockNext = false;
+  host.read(async () => {
+    if (blockNext) {
+      blockNext = false;
+      await staleGate;
+    }
+  });
+  const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
+  const detach = session.attach();
+  try {
+    const initial = await session.frame(0);
+    // Start a frame read on the old view and hold it in flight.
+    blockNext = true;
+    const inflight = session.frame(0).catch(() => undefined);
+    // Simulate disconnect/expire and reconnect with updated host rows.
+    host.expire();
+    host.rows([treeRow(".", "directory", true), treeRow("after-reconnect.ts")]);
+    await session.refresh();
+    const fresh = await session.frame(0);
+    expect(fresh.view_id).not.toBe(initial.view_id);
+    // Now release the superseded pre-reconnect frame read.
+    releaseStale();
+    await inflight;
+    // Retained frames must reflect only the fresh post-reconnect view.
+    const retained = session.frames.frames();
+    expect(retained.length).toBeGreaterThan(0);
+    expect(retained.every(f => f.view_id === fresh.view_id)).toBe(true);
+    expect(retained[0]?.rows.some(r => r.address.path === "after-reconnect.ts")).toBe(true);
+    expect(retained[0]?.rows.some(r => r.address.path === "before.ts")).toBe(false);
+  } finally { releaseStale(); detach(); await session.close(); }
+});

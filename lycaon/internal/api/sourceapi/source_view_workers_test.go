@@ -1,11 +1,17 @@
 package sourceapi
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcetree"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -198,4 +204,245 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	if remaining != 0 {
 		t.Fatalf("expected workers cleared after selectTreeChat, got %d", remaining)
 	}
+}
+
+type stubWorkerSessionReader struct {
+	fail     atomic.Bool
+	sessions map[string]*wire.Session
+}
+
+func (r *stubWorkerSessionReader) Get(_ context.Context, id string) (*wire.Session, error) {
+	if r.fail.Load() {
+		return nil, errors.New("session store unavailable")
+	}
+	return r.sessions[id], nil
+}
+
+type testStaticWorkerResolver struct {
+	branchRoot  string
+	incarnation string
+	rootID      string
+	resolves    atomic.Int64
+}
+
+func (r *testStaticWorkerResolver) ResolveLive(_ context.Context, _, _ string) (*sourcetree.MountedWorkerWorkspace, error) {
+	r.resolves.Add(1)
+	return &sourcetree.MountedWorkerWorkspace{
+		BranchRoot:  r.branchRoot,
+		Incarnation: r.incarnation,
+		Roots:       []projectroot.RootRef{{ID: r.rootID, Label: "repo", Path: r.branchRoot, IsPrimary: true}},
+		Release:     func() {},
+		Compute: func(context.Context) (*workerworkspace.ChangeMarks, error) {
+			return workerworkspace.BuildChangeMarks(workspace.WorkerTreeChangeSet{}), nil
+		},
+	}, nil
+}
+
+func TestSecondChatEventsDoZeroDescriptorReadsAndZeroEnumerationsV2(t *testing.T) {
+	server := newSourceHandlerFixture(t)
+	p := sourceViewFixtureProject(t, server)
+	owner := testutil.HostOwner()
+	scope := pagedview.Scope{Person: owner.ID, Project: p.ID}
+
+	chat1ID := uuid.NewString()
+	chat2ID := uuid.NewString()
+	incReg := branchgen.New()
+	sessions := &stubWorkerSessionReader{
+		sessions: map[string]*wire.Session{
+			chat1ID: {ID: chat1ID, ProjectID: p.ID, OwnerPersonID: owner.ID},
+			chat2ID: {ID: chat2ID, ProjectID: p.ID, OwnerPersonID: owner.ID},
+		},
+	}
+	wsSvc := workerworkspace.New(workerworkspace.Dependencies{
+		Sessions:     sessions,
+		Workers:      server.Workspace.Workers,
+		Incarnations: incReg,
+	})
+	server.Workspace.WorkerWorkspaces = wsSvc
+
+	key1 := uuid.NewString()
+	branch1 := filepath.Clean(t.TempDir())
+	branch2 := filepath.Clean(t.TempDir())
+	req := wire.SourceTreeViewCreate{
+		Kind:        "tree",
+		OperationID: uuid.NewString(),
+		ClientID:    "window:v2-scope",
+		WorkspaceID: p.WorkspaceID(),
+		Intent:      wire.SourceTreeIntent{ChatID: chat1ID, IncludeWorkers: true},
+	}
+	view := server.Trees.newTreeView(scope, p, req, chatLocationProjection{}, workerWorkspaceProjection{
+		details: []wire.WorkerWorkspaceDescriptor{
+			{WorkspaceKey: key1, BindingJobID: "job-chat1", State: wire.WorkerWorkspaceStateReady, Incarnation: "inc-1"},
+		},
+		tree: []sourcetree.WorkerWorkspace{
+			{WorkspaceKey: key1, BindingJobID: "job-chat1", Label: "alpha", State: workerworkspace.StateReady, Incarnation: "inc-1"},
+		},
+		branchRoots:    map[string]struct{}{branch1: {}},
+		familySessions: map[string]struct{}{chat1ID: {}},
+	})
+	t.Cleanup(view.close)
+
+	beforeLookups := wsSvc.Stats().FamilyLookups
+
+	// 1. Second chat's incarnation advance must not trigger descriptor reads.
+	incReg.Advance(branch2)
+	if view.ownsWorkerBranchRoot(branch2) {
+		t.Fatal("chat1 view should not own chat2 branch root")
+	}
+
+	// 2. Second chat's worker lifecycle event must do zero descriptor reads.
+	server.Trees.handleWorkerLifecycleEvent(t.Context(), view, wire.WorkerEvent{
+		WorkerID:        "job-chat2",
+		ParentSessionID: chat2ID,
+		Status:          wire.WorkerStatusComplete,
+	})
+
+	// 3. Second chat's worker-kind source notice must do zero descriptor reads or refreshes.
+	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
+		WorkspaceKind: wire.SourceWorkspaceKindWorker,
+		WorkerIDs:     []string{"job-chat2"},
+		Changed:       []sourcefeed.Address{{RootID: p.Roots[0].ID, Path: "other.go"}},
+	})
+
+	if got := wsSvc.Stats().FamilyLookups - beforeLookups; got != 0 {
+		t.Fatalf("second chat events caused %d descriptor reads in chat1 view, want 0", got)
+	}
+}
+
+func TestRefreshTreeWorkersFailureMarksUnavailableAndNextSuccessClearsIt(t *testing.T) {
+	server := newSourceHandlerFixture(t)
+	p := sourceViewFixtureProject(t, server)
+	owner := testutil.HostOwner()
+	scope := pagedview.Scope{Person: owner.ID, Project: p.ID}
+
+	chatID := uuid.NewString()
+	sessions := &stubWorkerSessionReader{
+		sessions: map[string]*wire.Session{
+			chatID: {ID: chatID, ProjectID: p.ID, OwnerPersonID: owner.ID},
+		},
+	}
+	server.Workspace.WorkerWorkspaces = workerworkspace.New(workerworkspace.Dependencies{
+		Sessions: sessions,
+		Workers:  server.Workspace.Workers,
+	})
+
+	req := wire.SourceTreeViewCreate{
+		Kind:        "tree",
+		OperationID: uuid.NewString(),
+		ClientID:    "window:unavail",
+		WorkspaceID: p.WorkspaceID(),
+		Intent:      wire.SourceTreeIntent{ChatID: chatID, IncludeWorkers: true},
+	}
+	view := server.Trees.newTreeView(scope, p, req, chatLocationProjection{}, workerWorkspaceProjection{
+		familySessions: map[string]struct{}{chatID: {}},
+	})
+	t.Cleanup(view.close)
+
+	// Failure sets typed workers_unavailable state on view and snapshot.
+	sessions.fail.Store(true)
+	server.Trees.refreshTreeWorkers(t.Context(), view)
+	snap, err := view.snapshot(t.Context())
+	testutil.FailErr(t, "snapshot while unavailable", err)
+	if snap.Tree == nil || !snap.Tree.WorkersUnavailable {
+		t.Fatalf("expected workers_unavailable=true after failed refresh, got %+v", snap.Tree)
+	}
+
+	// Next successful refresh clears workers_unavailable.
+	sessions.fail.Store(false)
+	server.Trees.refreshTreeWorkers(t.Context(), view)
+	snap, err = view.snapshot(t.Context())
+	testutil.FailErr(t, "snapshot after recovery", err)
+	if snap.Tree == nil || snap.Tree.WorkersUnavailable {
+		t.Fatalf("expected workers_unavailable=false after successful refresh, got %+v", snap.Tree)
+	}
+}
+
+func TestShellWriteWithoutSourceNoticeAppearsAfterRoundFinishedEvent(t *testing.T) {
+	server := newSourceHandlerFixture(t)
+	p := sourceViewFixtureProject(t, server)
+	owner := testutil.HostOwner()
+	scope := pagedview.Scope{Person: owner.ID, Project: p.ID}
+
+	chatID := uuid.NewString()
+	branchDir := t.TempDir()
+	testutil.FailErr(t, "seed initial file", os.WriteFile(filepath.Join(branchDir, "initial.txt"), []byte("init\n"), 0o600))
+
+	key := uuid.NewString()
+	rootID := p.Roots[0].ID
+	jobID := "job-shell-write"
+	resolver := &testStaticWorkerResolver{branchRoot: branchDir, incarnation: "inc-shell-1", rootID: rootID}
+
+	req := wire.SourceTreeViewCreate{
+		Kind:        "tree",
+		OperationID: uuid.NewString(),
+		ClientID:    "window:shell-d29",
+		WorkspaceID: p.WorkspaceID(),
+		Intent:      wire.SourceTreeIntent{ChatID: chatID, IncludeWorkers: true},
+	}
+	view := server.Trees.newTreeView(scope, p, req, chatLocationProjection{}, workerWorkspaceProjection{
+		details: []wire.WorkerWorkspaceDescriptor{
+			{WorkspaceKey: key, BindingJobID: jobID, State: wire.WorkerWorkspaceStateReady, Incarnation: "inc-shell-1"},
+		},
+		tree: []sourcetree.WorkerWorkspace{
+			{
+				WorkspaceKey: key,
+				BindingJobID: jobID,
+				Label:        "shell-worker",
+				State:        workerworkspace.StateReady,
+				Incarnation:  "inc-shell-1",
+				Roots:        []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
+			},
+		},
+		branchRoots:    map[string]struct{}{filepath.Clean(branchDir): {}},
+		familySessions: map[string]struct{}{chatID: {}},
+	})
+	t.Cleanup(view.close)
+	view.navigation.tree.SetWorkerWorkspaceResolver(resolver)
+
+	// Disclose the worker workspace so it is mounted and listed.
+	testutil.FailErr(t, "expand worker", view.navigation.tree.Toggle(t.Context(), nil, sourcetree.Address{WorkspaceKey: key, Root: key, Path: "."}, false))
+	testutil.WaitFor(t, "initial file listed", func() bool {
+		pres, err := view.navigation.tree.Capture(t.Context())
+		if err != nil {
+			return false
+		}
+		defer pres.Close()
+		frame, err := pres.Frame(t.Context(), sourcetree.FrameRequest{Limit: 50})
+		if err != nil {
+			return false
+		}
+		for _, r := range frame.Rows {
+			if r.Address == (sourcetree.Address{WorkspaceKey: key, Root: rootID, Path: "initial.txt"}) {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Simulate a shell write directly to disk with NO worker-kind sourcefeed event (D29).
+	testutil.FailErr(t, "shell write", os.WriteFile(filepath.Join(branchDir, "shell-output.txt"), []byte("from shell\n"), 0o600))
+
+	// Round-finished lifecycle event triggers refresh of the disclosed binding, surfacing the shell write.
+	server.Trees.handleWorkerLifecycleEvent(t.Context(), view, wire.WorkerEvent{
+		WorkerID:        jobID,
+		ParentSessionID: chatID,
+		Status:          wire.WorkerStatusComplete,
+	})
+	testutil.WaitFor(t, "shell write surfaces after round-finished event", func() bool {
+		pres, err := view.navigation.tree.Capture(t.Context())
+		if err != nil {
+			return false
+		}
+		defer pres.Close()
+		frame, err := pres.Frame(t.Context(), sourcetree.FrameRequest{Limit: 50})
+		if err != nil {
+			return false
+		}
+		for _, r := range frame.Rows {
+			if r.Address == (sourcetree.Address{WorkspaceKey: key, Root: rootID, Path: "shell-output.txt"}) {
+				return true
+			}
+		}
+		return false
+	})
 }

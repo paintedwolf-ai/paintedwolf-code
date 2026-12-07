@@ -8763,9 +8763,11 @@ type SourceTreeFrame struct {
 	// Ordered section boundaries for this frame's revision, in host row coordinates.
 	Sections []SourceTreeSection `json:"sections"`
 	// Count of collapsed worker workspaces whose contents were not searched by the active filter (D14).
-	UnsearchedWorkspaces int              `json:"unsearched_workspaces,omitempty"`
-	Extent               SourceViewExtent `json:"extent"`
-	Span                 SourceViewSpan   `json:"span"`
+	UnsearchedWorkspaces int `json:"unsearched_workspaces,omitempty"`
+	// True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh.
+	WorkersUnavailable bool             `json:"workers_unavailable,omitempty"`
+	Extent             SourceViewExtent `json:"extent"`
+	Span               SourceViewSpan   `json:"span"`
 	// Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
 	Target *int64 `json:"target,omitempty"`
 	// Reusable prefix proof for this frame. May be absent for filtered or review projections.
@@ -8910,6 +8912,8 @@ type SourceTreeView struct {
 	OutsideLocations []SourceChatLocation `json:"outside_locations"`
 	// The view's chat family's visible private worker working lanes, in tree order after outside locations. Populated when include_workers is enabled on the tree intent.
 	WorkerWorkspaces []WorkerWorkspaceDescriptor `json:"worker_workspaces,omitempty"`
+	// True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh.
+	WorkersUnavailable bool `json:"workers_unavailable,omitempty"`
 	// Directory reads still pending for this view.
 	LoadingDirectories int `json:"loading_directories"`
 }

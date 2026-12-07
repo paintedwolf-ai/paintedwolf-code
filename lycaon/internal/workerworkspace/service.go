@@ -68,6 +68,7 @@ type Descriptor struct {
 	Incarnation    string
 	Roots          []Root
 	BranchRoot     string
+	ChildSessionID string
 	LaneGeneration int64
 }
 
@@ -445,6 +446,7 @@ func (s *Service) buildLaneBinding(
 		Incarnation:    incarnation,
 		Roots:          roots,
 		BranchRoot:     branchRoot,
+		ChildSessionID: strings.TrimSpace(latest.ChildSessionID),
 		LaneGeneration: laneGen,
 	}
 	return laneBinding{descriptor: desc, bindingTask: &taskCopy}, nil
