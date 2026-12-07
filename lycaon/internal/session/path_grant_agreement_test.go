@@ -137,8 +137,9 @@ func TestCrossGatePathAgreement(t *testing.T) {
 					ProjectID:     projectID,
 					ProjectDir:    projectDir,
 					Predicate: hitl.ApprovalGrantPredicate{
-						Category: string(settings.ApprovalCategoryWriteRoot),
+						Category: string(settings.ApprovalCategoryPath),
 						Pattern:  tc.grantPath,
+						Path:     &pathgrant.Path{Path: tc.grantPath, Access: pathgrant.AccessWrite, Tree: true},
 					},
 					GrantedAt: now,
 				})
@@ -255,17 +256,11 @@ func TestCrossGatePathAgreement(t *testing.T) {
 	// Pre-UA03 stored grant compatibility: a durable grant already persisted in
 	// non-canonical alias spelling must still cover canonical targets.
 	t.Run("pre-UA03 non-canonical stored durable grant still matches", func(t *testing.T) {
-		store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+		yamlPath := filepath.Join(t.TempDir(), "approvals.yaml")
+		legacyYAML := "grants:\n  - id: legacy-wr\n    scope: device\n    category: write_root\n    pattern: " + exchangeAlias + "\n    title: Allow write root\n    granted_by_person_id: " + testutil.HostOwner().ID + "\n"
+		testutil.FailErr(t, "write legacy approvals.yaml", os.WriteFile(yamlPath, []byte(legacyYAML), 0o600))
+		store, err := settings.NewApprovalStoreAt(yamlPath)
 		testutil.FailErr(t, "NewApprovalStoreAt", err)
-		_, err = store.UpsertGlobalGrant(settings.ApprovalGrant{
-			ID:                "legacy-wr",
-			Scope:             hitl.ApprovalGrantScopeDevice,
-			Category:          settings.ApprovalCategoryWriteRoot,
-			Pattern:           exchangeAlias,
-			GrantedByPersonID: testutil.HostOwner().ID,
-			GrantedAt:         time.Now().UTC(),
-		})
-		testutil.FailErr(t, "UpsertGlobalGrant legacy write_root", err)
 
 		gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 		if !gate.GrantCovers(hitl.ProposedAction{

@@ -100,7 +100,7 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 func assertBrokerRuleDenialAttribution(t *testing.T) {
 	denyRoot := filepath.Join(t.TempDir(), "blocked-write")
 	denyWriteRule := settings.ApprovalRule{
-		Category: settings.ApprovalCategoryWriteRoot,
+		Category: settings.ApprovalCategoryPath,
 		Pattern:  denyRoot,
 		Effect:   settings.ApprovalEffectDeny,
 		Source: settings.ApprovalRuleSource{

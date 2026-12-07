@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 func TestDurableGrantedPathsRespectScope(t *testing.T) {
@@ -18,8 +19,12 @@ func TestDurableGrantedPathsRespectScope(t *testing.T) {
 				expires := time.Now().Add(time.Hour)
 				lease := hitl.ApprovalGrant{
 					ID: "grant_path", Scope: scope, ProjectID: "project-a", ChatSessionID: "chat-a",
-					GrantedPath: &hitl.GrantedPathDelta{Path: "/outside/file", Write: true, Tree: true},
-					ExpiresAt:   &expires,
+					Predicate: hitl.ApprovalGrantPredicate{
+						Category: hitl.ApprovalGrantCategoryPath,
+						Pattern:  "/outside/file",
+						Path:     &pathgrant.Path{Path: "/outside/file", Access: pathgrant.AccessWrite, Tree: true},
+					},
+					ExpiresAt: &expires,
 				}
 				got := durableGrantedPaths([]hitl.ApprovalGrant{lease}, projectID)
 				allowed := scope == hitl.ApprovalGrantScopeDevice ||
@@ -31,7 +36,7 @@ func TestDurableGrantedPathsRespectScope(t *testing.T) {
 					return
 				}
 				if len(got) != 1 || got[0].ID != lease.ID || got[0].Mode != grantedpath.ModeWrite ||
-					!got[0].Tree || got[0].Path != lease.GrantedPath.Path || got[0].ExpiresAt != lease.ExpiresAt {
+					!got[0].Tree || got[0].Path != lease.Predicate.Path.Path || got[0].ExpiresAt != lease.ExpiresAt {
 					t.Fatalf("durable authority changed: %+v", got)
 				}
 			})

@@ -5,13 +5,13 @@ import (
 	"fmt"
 )
 
-const pathGrantRecordShape = "0000000000000000000000000000000000000000000000000000000000000000"
+const pathGrantRecordShape = "8da2626ccd55bbeb188a077951e6bb1b49591b740d5357ae18be017087f4bbdd"
 
 var pathGrantRecordStep = Step{
 	ID:       "path-grant-record",
 	From:     Baseline{Revision: 5, Shape: sessionDeleteReclamationsShape},
 	To:       Baseline{Revision: 5, Shape: pathGrantRecordShape},
-	Checksum: "0000000000000000000000000000000000000000000000000000000000000000",
+	Checksum: "29412f0fb5ebb2c55686da798091d9dfc684703c8be145a7ad2001c34d378562",
 }
 
 // WithPathGrantRecord extends every registered format through session delete

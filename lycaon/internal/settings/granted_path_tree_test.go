@@ -38,8 +38,8 @@ func TestOrdinaryOutsideReadGrantsTheContainingFolder(t *testing.T) {
 	}
 	_, offers := filesystemCard(t, action)
 	for _, offer := range offers {
-		gp := offer.Grant.GrantedPath
-		if gp == nil || !gp.Tree || !pathgrant.Covers(pathgrant.Path{Path: gp.Path, Access: pathgrant.AccessRead, Tree: true}, file, pathgrant.AccessRead) || gp.Write {
+		gp := offer.Grant.Predicate.Path
+		if gp == nil || !gp.Tree || !pathgrant.Covers(*gp, file, pathgrant.AccessRead) || gp.Access == pathgrant.AccessWrite {
 			t.Fatalf("%s: ordinary outside read must grant the folder tree, got %+v", offer.Scope, gp)
 		}
 		if offer.Coverage != hitl.CoverageReadsOfTree(gp.Path) &&
@@ -68,7 +68,7 @@ func TestDirectoryReadGrantsThatDirectory(t *testing.T) {
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
-	gp := offers[0].Grant.GrantedPath
+	gp := offers[0].Grant.Predicate.Path
 	if gp == nil || !gp.Tree || gp.Path != dir {
 		t.Fatalf("grep of a directory must grant that directory, got %+v", gp)
 	}
@@ -94,8 +94,8 @@ func TestHomeFileReadOffersHomeAndAncestors(t *testing.T) {
 		t.Fatal("expected granted-path offers")
 	}
 	for _, offer := range offers {
-		gp := offer.Grant.GrantedPath
-		if gp == nil || !gp.Tree || !pathgrant.Covers(pathgrant.Path{Path: gp.Path, Access: pathgrant.AccessRead, Tree: true}, file, pathgrant.AccessRead) {
+		gp := offer.Grant.Predicate.Path
+		if gp == nil || !gp.Tree || !pathgrant.Covers(*gp, file, pathgrant.AccessRead) {
 			t.Fatalf("%s: home scope must cover the file as a tree, got %+v", offer.Scope, gp)
 		}
 	}
@@ -149,7 +149,7 @@ func TestTaskReadGrantSilencesLaterReadsInTheFolder(t *testing.T) {
 			break
 		}
 	}
-	if task.ID == "" || task.GrantedPath == nil || !task.GrantedPath.Tree {
+	if task.ID == "" || task.Predicate.Path == nil || !task.Predicate.Path.Tree {
 		t.Fatalf("missing folder task grant: %+v", offers)
 	}
 	_, err = g.ApplyGrant(task)
@@ -307,8 +307,8 @@ func TestOrdinaryOutsideWriteStaysExact(t *testing.T) {
 	}
 	_, offers := filesystemCard(t, action)
 	for _, offer := range offers {
-		gp := offer.Grant.GrantedPath
-		if gp == nil || gp.Tree || gp.Path != file || !gp.Write {
+		gp := offer.Grant.Predicate.Path
+		if gp == nil || gp.Tree || gp.Path != file || gp.Access != pathgrant.AccessWrite {
 			t.Fatalf("%s: an outside write must stay exact, got %+v", offer.Scope, gp)
 		}
 		if offer.Coverage != hitl.CoverageWritesTo(file) &&
@@ -360,7 +360,7 @@ func TestDurableTreeGrantSurvivesReloadAndSilencesReads(t *testing.T) {
 			break
 		}
 	}
-	if project.ID == "" || project.GrantedPath == nil || !project.GrantedPath.Tree {
+	if project.ID == "" || project.Predicate.Path == nil || !project.Predicate.Path.Tree {
 		t.Fatalf("missing folder durable grant: %+v", offers)
 	}
 	project.GrantedByPersonID = testutil.HostOwner().ID
