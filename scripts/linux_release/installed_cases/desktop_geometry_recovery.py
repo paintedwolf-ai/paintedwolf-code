@@ -121,10 +121,8 @@ def _find_owned_window(
             env, xdotool_bin, pids=pids, descendants_fn=descendant_pids
         )
         for wid in candidates:
-            if wid not in pinned and owned_pids:
-                status = x11_window_ownership_status(env, wid, owned_pids)
-                if status == "foreign":
-                    continue
+            if x11_window_ownership_status(env, wid, pinned, owned_pids) != "owned":
+                continue
             try:
                 geom = _window_geometry(env, xdotool_bin, wid)
             except CaseFailed:
