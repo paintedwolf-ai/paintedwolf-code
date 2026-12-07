@@ -1,12 +1,15 @@
-"""Observe a real installed browser capture and its bounded download attempt."""
+"""Observe installed browser capture and downloads that persist only into a chosen destination."""
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import stat
 import struct
 import tempfile
 import time
+import uuid
 
 from .app import InstalledApp
 from .desktop_ui import interactive_window
@@ -30,25 +33,94 @@ document.querySelector('#download').addEventListener('click', event => {
 """
 
 
-def capture_result(results: list[dict]) -> dict:
+def _capture_rows(results: list[dict]) -> list[dict]:
     rows = [row for row in results if row.get('tool') == 'capture_page']
-    if len(rows) != 1 or rows[0].get('outcome') != 'completed':
-        raise CaseFailed('installed desktop did not complete its unique capture tool call')
-    content = rows[0].get('content')
+    if len(rows) != 2 or any(row.get('outcome') != 'completed' for row in rows):
+        raise CaseFailed('installed desktop did not complete both capture tool calls')
+    parsed = []
+    for row in rows:
+        content = row.get('content')
+        try:
+            if isinstance(content, str) and content.startswith('[page#') and '\n' in content:
+                content = content.split('\n', 1)[1]
+            result = json.loads(content)
+        except (TypeError, ValueError):
+            raise CaseFailed('installed browser capture omitted its structured result') from None
+        if (not isinstance(result, dict) or result.get('capture') != 'screenshot'
+                or result.get('mime') != 'image/png'
+                or result.get('width') != WIDTH or result.get('height') != HEIGHT
+                or not isinstance(result.get('snapshot'), dict)
+                or MARKER not in json.dumps(result['snapshot'])):
+            raise CaseFailed('installed browser capture did not show the requested attachment action')
+        parsed.append((row['tool_call_id'], result))
+    return parsed
+
+
+def capture_result(results: list[dict], destination: Path, digest: str, size: int) -> dict:
+    """Split the two drives: one without a destination, one into the user-chosen folder."""
+    denied, chosen = [], []
+    for call_id, result in _capture_rows(results):
+        downloads = result.get('downloads') or []
+        if not isinstance(downloads, list):
+            raise CaseFailed('installed browser capture returned malformed downloads')
+        completed = [d for d in downloads if isinstance(d, dict) and d.get('state') == 'completed']
+        (chosen if completed else denied).append((call_id, downloads, completed))
+    if len(denied) != 1 or len(chosen) != 1:
+        raise CaseFailed('installed browser did not separate the denied and chosen-destination downloads')
+    denied_id, denied_downloads, _ = denied[0]
+    if any(d.get('path') for d in denied_downloads if isinstance(d, dict)):
+        raise CaseFailed('installed browser reported a saved file without a chosen destination')
+    chosen_id, chosen_downloads, completed = chosen[0]
+    if len(completed) != 1:
+        raise CaseFailed('installed browser saved an unexpected number of attachments')
+    record = completed[0]
+    path = Path(str(record.get('path', ''))).resolve()
+    if path.parent != destination.resolve():
+        raise CaseFailed('installed browser saved the attachment outside the chosen destination')
+    if record.get('sha256') != digest or record.get('bytes') != size:
+        raise CaseFailed('installed browser reported different attachment bytes')
     try:
-        if isinstance(content, str) and content.startswith('[page#') and '\n' in content:
-            content = content.split('\n', 1)[1]
-        result = json.loads(content)
-    except (TypeError, ValueError):
-        raise CaseFailed('installed browser capture omitted its structured result') from None
-    if (not isinstance(result, dict) or result.get('capture') != 'screenshot'
-            or result.get('mime') != 'image/png'
-            or result.get('width') != WIDTH or result.get('height') != HEIGHT
-            or not isinstance(result.get('snapshot'), dict)
-            or MARKER not in json.dumps(result['snapshot'])):
-        raise CaseFailed('installed browser capture did not show the requested attachment action')
-    return {'tool_call_id': rows[0]['tool_call_id'], 'mode': 'screenshot',
-            'trusted_attachment_action': True, 'width': WIDTH, 'height': HEIGHT}
+        data = path.read_bytes()
+    except OSError:
+        raise CaseFailed('installed browser attachment is missing at its reported path') from None
+    observed = hashlib.sha256(data).hexdigest()
+    if observed != digest or len(data) != size:
+        raise CaseFailed('installed browser attachment bytes differ from the served payload')
+    return {
+        'trusted_attachment_action': True, 'mode': 'screenshot', 'width': WIDTH, 'height': HEIGHT,
+        'without_destination': {'tool_call_id': denied_id,
+                                'download_states': [d.get('state') for d in denied_downloads if isinstance(d, dict)]},
+        'chosen_destination': {'tool_call_id': chosen_id, 'path': str(path), 'bytes': len(data),
+                               'sha256': observed, 'reported_sha256': record['sha256'],
+                               'suggested_filename': record.get('suggested_filename')},
+    }
+
+
+SCAN_SKIP = ('/proc', '/sys', '/dev', '/run')
+
+
+def stray_copies(roots, digest: str, size: int, since: float, allowed) -> list[str]:
+    """Find files written during the case whose bytes equal the attachment, outside allowed paths."""
+    allowed = {Path(p).resolve() for p in allowed}
+    found = []
+    for root in roots:
+        for top, dirs, files in os.walk(root, followlinks=False):
+            if top.startswith(SCAN_SKIP):
+                dirs[:] = []
+                continue
+            for name in files:
+                path = Path(top, name)
+                try:
+                    info = path.lstat()
+                    if not stat.S_ISREG(info.st_mode) or info.st_size != size or info.st_mtime < since:
+                        continue
+                    if path.resolve() in allowed:
+                        continue
+                    if hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+                        found.append(str(path))
+                except OSError:
+                    continue
+    return sorted(set(found))
 
 
 def observed_raster(provider, turn, timeout: float = 10) -> dict:
@@ -68,23 +140,40 @@ def capture_and_download(binding: dict) -> tuple[str, dict, dict]:
         raise CaseUnavailable('installed browser capture requires a selected package binding')
     with tempfile.TemporaryDirectory(prefix='paintedwolf-browser-capture-') as scratch:
         project = Path(scratch).resolve()
+        destination = project / 'chosen-downloads'
+        destination.mkdir()
+        payload = f'Installed browser attachment payload {uuid.uuid4().hex}.\n'.encode()
+        digest, size = hashlib.sha256(payload).hexdigest(), len(payload)
         (project / 'index.html').write_text(PAGE, encoding='utf-8')
-        (project / 'fixture.txt').write_text('Installed browser attachment payload.\n', encoding='utf-8')
-        arguments = {'project_dir': '.', 'path': 'index.html', 'capture': 'screenshot',
-                     'viewport': {'width': WIDTH, 'height': HEIGHT},
-                     'actions': [{'type': 'click', 'selector': '#download'}]}
-        with VisualProvider.gui([{'name': 'capture_page', 'arguments': arguments}]) as provider:
+        (project / 'fixture.txt').write_bytes(payload)
+        base = {'project_dir': '.', 'path': 'index.html', 'capture': 'screenshot',
+                'viewport': {'width': WIDTH, 'height': HEIGHT},
+                'actions': [{'type': 'click', 'selector': '#download'}]}
+        calls = [{'name': 'capture_page', 'arguments': dict(base)},
+                 {'name': 'capture_page', 'arguments': {**base, 'download_dir': destination.name}}]
+        started = time.time() - 1
+        with VisualProvider.gui(calls) as provider:
             with InstalledApp(binding) as app:
-                facts = {'interactive_window': interactive_window(app)}
+                facts = {'interactive_window': interactive_window(app),
+                         'payload': {'sha256': digest, 'bytes': size}}
                 with GuiToolTurn(app, provider, project, vision=True) as turn:
                     turn.submit()
                     try:
-                        facts['capture'] = capture_result(turn.wait())
+                        facts['capture'] = capture_result(turn.wait(), destination, digest, size)
                         facts['raster'] = observed_raster(provider, turn)
                     except CaseFailed as error:
                         error.observations = {**facts, 'turn': turn.observations}
                         raise
                     facts['turn'] = turn.observations
                 facts['app'] = app.observations
-                facts['reason'] = 'installed-browser-attachment-persistence-unverified'
-            return 'unverified', facts, app.streams()
+            roots = [str(Path.home()), tempfile.gettempdir(), '/tmp', '/var/tmp', str(project)]
+            allowed = [project / 'fixture.txt', facts['capture']['chosen_destination']['path']]
+            strays = stray_copies(dict.fromkeys(roots), digest, size, started, allowed)
+            facts['outside_destination'] = {'roots': list(dict.fromkeys(roots)), 'copies': strays}
+            if strays:
+                error = CaseFailed('installed browser wrote the attachment outside the chosen destination')
+                error.observations = facts
+                raise error
+            if sorted(p.name for p in destination.iterdir()) != [Path(allowed[1]).name]:
+                raise CaseFailed('chosen destination holds unexpected files')
+            return 'passed', facts, app.streams()

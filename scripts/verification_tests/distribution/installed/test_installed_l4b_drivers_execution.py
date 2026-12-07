@@ -54,36 +54,65 @@ class InstalledL4bDriversTests(unittest.TestCase):
         with self.assertRaises(CaseUnavailable):
             browser_capture.capture_and_download({})
 
-    def test_installed_browser_capture_without_controlled_download_stays_unverified(self):
-        app, provider, turn = MagicMock(), MagicMock(), MagicMock()
-        app.__enter__.return_value = app
-        provider.__enter__.return_value = provider
-        turn.__enter__.return_value = turn
-        turn.wait.return_value = [{'tool': 'capture_page', 'tool_call_id': 'capture-fixture',
-            'outcome': 'completed', 'content': json.dumps({
-                'capture': 'screenshot', 'mime': 'image/png', 'width': browser_capture.WIDTH,
-                'height': browser_capture.HEIGHT, 'snapshot': {'text': browser_capture.MARKER},
-            })}]
-        with patch.object(browser_capture, 'InstalledApp', return_value=app), \
-                patch.object(browser_capture.VisualProvider, 'gui', return_value=provider) as provider_factory, \
-                patch.object(browser_capture, 'GuiToolTurn', return_value=turn), \
-                patch.object(browser_capture, 'interactive_window'), \
-                patch.object(browser_capture, 'observed_raster', return_value={'bytes': 2500}):
-            status, facts, _ = browser_capture.capture_and_download({'install_root': '/owned/package'})
-        self.assertEqual(status, 'unverified')
-        self.assertEqual(facts['reason'], 'installed-browser-attachment-persistence-unverified')
-        self.assertTrue(facts['capture']['trusted_attachment_action'])
-        turn.submit.assert_called_once_with()
-        args = provider_factory.call_args.args[0][0]['arguments']
-        self.assertEqual(args['actions'], [{'type': 'click', 'selector': '#download'}])
+    @staticmethod
+    def _capture_row(call_id, downloads):
+        return {'tool': 'capture_page', 'tool_call_id': call_id, 'outcome': 'completed',
+                'content': json.dumps({'capture': 'screenshot', 'mime': 'image/png',
+                    'width': browser_capture.WIDTH, 'height': browser_capture.HEIGHT,
+                    'snapshot': {'text': browser_capture.MARKER}, 'downloads': downloads})}
+
+    def test_installed_browser_download_persists_exact_bytes_only_in_chosen_destination(self):
+        import hashlib
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp, 'chosen')
+            dest.mkdir()
+            payload = b'payload\n'
+            digest = hashlib.sha256(payload).hexdigest()
+            saved = dest / 'qualification-attachment.txt'
+            saved.write_bytes(payload)
+            rows = [self._capture_row('denied', [{'state': 'denied', 'suggested_filename': 'q.txt'}]),
+                    self._capture_row('chosen', [{'state': 'completed', 'path': str(saved),
+                                                  'bytes': len(payload), 'sha256': digest}])]
+            facts = browser_capture.capture_result(rows, dest, digest, len(payload))
+            self.assertEqual(facts['chosen_destination']['sha256'], digest)
+            self.assertEqual(facts['without_destination']['download_states'], ['denied'])
+            saved.write_bytes(b'tampered')
+            with self.assertRaisesRegex(CaseFailed, 'different attachment bytes|differ'):
+                browser_capture.capture_result(rows, dest, digest, len(payload))
+            saved.write_bytes(payload)
+            outside = [self._capture_row('denied', []), self._capture_row('chosen', [{
+                'state': 'completed', 'path': str(Path(tmp, 'elsewhere.txt')), 'bytes': len(payload), 'sha256': digest}])]
+            with self.assertRaisesRegex(CaseFailed, 'outside the chosen destination'):
+                browser_capture.capture_result(outside, dest, digest, len(payload))
+            both_saved = [self._capture_row('a', [{'state': 'completed', 'path': str(saved), 'bytes': len(payload), 'sha256': digest}])] * 2
+            with self.assertRaisesRegex(CaseFailed, 'separate'):
+                browser_capture.capture_result(both_saved, dest, digest, len(payload))
+
+    def test_installed_browser_stray_copy_scan_finds_only_unallowed_matches(self):
+        import hashlib
+        import tempfile
+        import time as _time
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = b'attachment-bytes\n'
+            digest = hashlib.sha256(payload).hexdigest()
+            allowed = Path(tmp, 'chosen.txt')
+            allowed.write_bytes(payload)
+            Path(tmp, 'other.txt').write_bytes(b'x' * len(payload))
+            since = _time.time() - 5
+            self.assertEqual(browser_capture.stray_copies([tmp], digest, len(payload), since, [allowed]), [])
+            stray = Path(tmp, 'Downloads', 'qualification-attachment.txt')
+            stray.parent.mkdir()
+            stray.write_bytes(payload)
+            self.assertEqual(browser_capture.stray_copies([tmp], digest, len(payload), since, [allowed]), [str(stray)])
 
     def test_installed_browser_capture_rejects_screenshot_before_attachment_action(self):
-        rows = [{'tool': 'capture_page', 'tool_call_id': 'capture-fixture', 'outcome': 'completed',
+        rows = [{'tool': 'capture_page', 'tool_call_id': f'capture-{i}', 'outcome': 'completed',
                  'content': json.dumps({'capture': 'screenshot', 'mime': 'image/png',
                     'width': browser_capture.WIDTH, 'height': browser_capture.HEIGHT,
-                    'snapshot': {'text': 'Ready'}})}]
+                    'snapshot': {'text': 'Ready'}})} for i in range(2)]
         with self.assertRaisesRegex(CaseFailed, 'did not show'):
-            browser_capture.capture_result(rows)
+            browser_capture.capture_result(rows, Path('/nonexistent'), '0' * 64, 1)
 
     def test_installed_browser_capture_requires_emitted_raster_at_the_expected_size(self):
         import struct
