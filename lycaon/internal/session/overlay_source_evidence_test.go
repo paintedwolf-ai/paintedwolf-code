@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -392,7 +391,7 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 
 }
 
-func TestWorkerProjectionWaitsForOriginalDispatchResponse(t *testing.T) {
+func TestWorkerProjectionRepairsMissingDispatchResponse(t *testing.T) {
 	for _, tool := range []string{"task"} {
 		t.Run(tool, func(t *testing.T) {
 			ctx := context.Background()
@@ -415,24 +414,19 @@ func TestWorkerProjectionWaitsForOriginalDispatchResponse(t *testing.T) {
 				ToolCalls: []api.ToolCall{{ID: "call-dispatch", Name: tool}},
 			}))
 			summary := workerSummaryFixture(jobID, "child", "implementer", api.WorkerSummaryStatusFailed)
-			if err := mgr.Workers.Cards.Project(ctx, parent.ID, jobID, summary); err == nil {
-				t.Fatal("terminal projection must remain pending until its dispatch response exists")
-			}
-			pending, err := messages.Transcript.GetMessages(ctx, parent.ID)
-			testutil.FailErr(t, "read pending conversation", err)
-			if len(pending) != 1 {
-				t.Fatalf("pending conversation has %d messages; synthetic calls must not split the open tool group", len(pending))
-			}
-			result := &api.ToolResult{ToolCallID: "call-dispatch", AssistantMessageID: "assistant", Content: "queued"}
-			guidance.ApplyTaskDispatchMetadata(tool, result, &api.WorkerDispatch{WorkerID: jobID})
-			testutil.FailErr(t, "append original response", messages.Transcript.AppendMessages(ctx, parent.ID, api.Message{
-				ID: "response", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "queued", ToolResult: result,
-			}))
-			testutil.FailErr(t, "retry terminal projection", mgr.Workers.Cards.Project(ctx, parent.ID, jobID, summary))
+			testutil.FailErr(t, "project completion repairs missing tool row", mgr.Workers.Cards.Project(ctx, parent.ID, jobID, summary))
 			projected, err := messages.Transcript.GetMessages(ctx, parent.ID)
 			testutil.FailErr(t, "read projected conversation", err)
-			if len(projected) != 2 || projected[1].ID != "response" || projected[1].WorkerSummary == nil || projected[1].ToolResult.ToolCallID != "call-dispatch" {
-				t.Fatalf("completion did not update the original dispatch response: %+v", projected)
+			if len(projected) != 2 || projected[0].ID != "assistant" || projected[1].Role != api.MessageRoleTool || projected[1].ToolResult == nil ||
+				projected[1].ToolResult.AssistantMessageID != "assistant" || projected[1].ToolResult.ToolCallID != "call-dispatch" || projected[1].WorkerSummary == nil {
+				t.Fatalf("completion did not repair and project onto owning call: %+v", projected)
+			}
+			// Re-projecting the same completion updates the repaired row in place without duplicating it.
+			testutil.FailErr(t, "retry terminal projection", mgr.Workers.Cards.Project(ctx, parent.ID, jobID, summary))
+			afterRetry, err := messages.Transcript.GetMessages(ctx, parent.ID)
+			testutil.FailErr(t, "read conversation after retry", err)
+			if len(afterRetry) != 2 || afterRetry[1].ID != projected[1].ID {
+				t.Fatalf("retry duplicated repaired tool row: before=%+v after=%+v", projected, afterRetry)
 			}
 		})
 	}
