@@ -634,7 +634,14 @@ class InstalledImageClipboardTests(unittest.TestCase):
             "desktop_bin": "/usr/bin/paintedwolf-code",
             "pw_bin": "/usr/bin/pw",
         }
-        ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0])
+        ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0, 30.0, 30.1, 60.0])
+        fake_provider_cm = mock.MagicMock()
+        fake_provider_cm.__enter__.return_value = object()
+        fake_provider_cm.__exit__.return_value = False
+        fake_turn = types.SimpleNamespace(observations={"project_opened": True})
+        fake_turn_cm = mock.MagicMock()
+        fake_turn_cm.__enter__.return_value = fake_turn
+        fake_turn_cm.__exit__.return_value = False
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(
@@ -651,6 +658,9 @@ class InstalledImageClipboardTests(unittest.TestCase):
             ),
             mock.patch.object(desktop_clipboard, "DesktopUI", side_effect=_OwnedFilterUI),
             mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(desktop_clipboard.ProviderFixture, "gui", return_value=fake_provider_cm),
+            mock.patch.object(desktop_clipboard, "GuiToolTurn", return_value=fake_turn_cm),
+            mock.patch.object(desktop_clipboard, "_invoke_named_control", return_value=None),
             mock.patch.object(desktop_clipboard, "_send_paste_keystroke") as mock_paste,
             mock.patch.object(desktop_clipboard, "verify_image_clipboard_paste") as mock_img_paste,
             mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
@@ -741,8 +751,14 @@ class InstalledImageClipboardTests(unittest.TestCase):
         }
 
         # Negative controls: unlabelled (""), generic ("Untitled input"), and GitStrip ("Commit message…") fail closed.
+        fake_provider_cm = mock.MagicMock()
+        fake_provider_cm.__enter__.return_value = object()
+        fake_provider_cm.__exit__.return_value = False
+        fake_turn_cm = mock.MagicMock()
+        fake_turn_cm.__enter__.return_value = types.SimpleNamespace(observations={"project_opened": True})
+        fake_turn_cm.__exit__.return_value = False
         for bad_name in ("", "Untitled input", "Commit message\u2026 (⏎ commit · ⇧⏎ newline)"):
-            ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0])
+            ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0, 30.0, 30.1, 60.0])
             with (
                 tempfile.TemporaryDirectory() as tmp,
                 mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
@@ -759,6 +775,9 @@ class InstalledImageClipboardTests(unittest.TestCase):
                     side_effect=lambda app, n=bad_name: _OwnedUI(app, [_EditableNode(n)]),
                 ),
                 mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+                mock.patch.object(desktop_clipboard.ProviderFixture, "gui", return_value=fake_provider_cm),
+                mock.patch.object(desktop_clipboard, "GuiToolTurn", return_value=fake_turn_cm),
+                mock.patch.object(desktop_clipboard, "_invoke_named_control", return_value=None),
                 mock.patch.object(desktop_clipboard, "_send_paste_keystroke") as mock_paste,
                 mock.patch.object(desktop_clipboard, "verify_image_clipboard_paste") as mock_img_paste,
                 mock.patch.object(desktop_clipboard.time, "monotonic", side_effect=lambda: next(ticks, 100.0)),
@@ -828,6 +847,151 @@ class InstalledImageClipboardTests(unittest.TestCase):
                 doc["observations"]["sub_assertions"],
                 {"text_clipboard_paste": "passed", "image_clipboard_paste": "passed"},
             )
+
+    def test_fresh_profile_mounts_composer_via_provider_fixture_and_reraises_other_unavailable(self):
+        class _FakeOwnedApp:
+            def __init__(self):
+                self.process = types.SimpleNamespace(pid=4242, poll=lambda: None)
+                self.observations = {"capture_complete": True, "output_limit": False, "session": {}}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def request(self, _method, _path):
+                return {"status": 200}
+
+            def stop(self):
+                return None
+
+            def streams(self):
+                return {}
+
+        class _SimpleUI(_FakeDesktopUI):
+            def __init__(self, app):
+                super().__init__(lambda: [])
+                self.app = app
+                self.api = types.SimpleNamespace(DESKTOP_COORDS=0, STATE_FOCUSED=200)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        class _Composer(_FakeNode):
+            def __init__(self):
+                super().__init__("What would you like to work on?", role=79)
+                self.text_value = ""
+
+            def queryComponent(self):
+                return types.SimpleNamespace(
+                    grabFocus=lambda: True,
+                    getExtents=lambda _ct: types.SimpleNamespace(x=10, y=20, width=200, height=40),
+                )
+
+            def queryText(self):
+                return _FakeText(self.text_value)
+
+            def getState(self):
+                return types.SimpleNamespace(contains=lambda state: state == 200)
+
+        binding = {
+            "source_commit": "0" * 40,
+            "artifact": {"kind": "deb", "arch": "x86_64", "version": "1.1.0"},
+            "package_kind": "deb",
+            "arch": "x86_64",
+            "version": "1.1.0",
+            "desktop_bin": "/usr/bin/paintedwolf-code",
+            "pw_bin": "/usr/bin/pw",
+        }
+
+        # 1. Fresh profile: first lookup misses composer -> ProviderFixture + GuiToolTurn mounts it -> passes.
+        composer = _Composer()
+        staged = {"text": ""}
+        fake_provider_cm = mock.MagicMock()
+        fake_provider_cm.__enter__.return_value = object()
+        fake_provider_cm.__exit__.return_value = False
+        fake_turn_cm = mock.MagicMock()
+        fake_turn_cm.__enter__.return_value = types.SimpleNamespace(observations={"turn_mounted": True})
+        fake_turn_cm.__exit__.return_value = False
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(desktop_clipboard, "InstalledApp", return_value=_FakeOwnedApp()),
+            mock.patch.object(desktop_clipboard, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
+            mock.patch.object(
+                desktop_clipboard,
+                "session_environment",
+                return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+            ),
+            mock.patch.object(desktop_clipboard, "DesktopUI", side_effect=_SimpleUI),
+            mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(
+                desktop_clipboard,
+                "_find_installed_composer",
+                side_effect=[
+                    CaseUnavailable("installed-app-composer-control-not-found"),
+                    ({"pid": 4242, "window_id": "0x123"}, composer),
+                ],
+            ),
+            mock.patch.object(desktop_clipboard.ProviderFixture, "gui", return_value=fake_provider_cm) as mock_pf,
+            mock.patch.object(desktop_clipboard, "GuiToolTurn", return_value=fake_turn_cm) as mock_turn,
+            mock.patch.object(desktop_clipboard, "_invoke_named_control", return_value="Got it") as mock_got_it,
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=lambda t, _e, _x: staged.__setitem__("text", t)),
+            mock.patch.object(
+                desktop_clipboard,
+                "_send_paste_keystroke",
+                side_effect=lambda *_a, **_kw: (setattr(composer, "text_value", staged["text"]), "0x123")[1],
+            ),
+            mock.patch.object(
+                desktop_clipboard,
+                "verify_image_clipboard_paste",
+                return_value={"image_chip_observed": True, "chip_removed_after_click": True},
+            ),
+            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+        ):
+            root = Path(tmp)
+            result = desktop_clipboard.execute_text_and_image_clipboard(binding, root)
+            doc = json.loads((root / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text())
+
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(doc["observations"]["session_setup"], {"turn_mounted": True})
+        mock_pf.assert_called_once_with([])
+        mock_turn.assert_called_once()
+        mock_got_it.assert_called_once()
+
+        # 2. Non-matching CaseUnavailable re-raises without launching ProviderFixture or GuiToolTurn.
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(desktop_clipboard, "InstalledApp", return_value=_FakeOwnedApp()),
+            mock.patch.object(desktop_clipboard, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
+            mock.patch.object(
+                desktop_clipboard,
+                "session_environment",
+                return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+            ),
+            mock.patch.object(desktop_clipboard, "DesktopUI", side_effect=_SimpleUI),
+            mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(
+                desktop_clipboard,
+                "_find_installed_composer",
+                side_effect=CaseUnavailable("installed-app-composer-inventory-unavailable"),
+            ),
+            mock.patch.object(desktop_clipboard.ProviderFixture, "gui") as mock_pf2,
+            mock.patch.object(desktop_clipboard, "GuiToolTurn") as mock_turn2,
+        ):
+            root = Path(tmp)
+            result2 = desktop_clipboard.execute_text_and_image_clipboard(binding, root)
+            doc2 = json.loads((root / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text())
+
+        self.assertEqual(result2["status"], "unverified")
+        self.assertEqual(doc2["observations"]["reason"], "installed-app-composer-inventory-unavailable")
+        mock_pf2.assert_not_called()
+        mock_turn2.assert_not_called()
 
 
 if __name__ == "__main__":

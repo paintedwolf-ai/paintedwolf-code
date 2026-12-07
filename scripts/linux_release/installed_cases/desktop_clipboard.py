@@ -1,6 +1,7 @@
 """Real installed-product clipboard driver using X11 CLIPBOARD + AT-SPI composer observation."""
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 import secrets
@@ -12,7 +13,9 @@ import time
 from .app import InstalledApp, session_environment
 from .desktop_clipboard_image import verify_image_clipboard_paste
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
+from .ui_adapter import GuiToolTurn
 from .x11 import ownership as _x11_ownership
 
 _ONBOARDING_LAYOUT_LABELS = ("Files and chat", "Chat only")
@@ -559,8 +562,10 @@ _NON_COMPOSER_INPUT_MARKERS = (
     "password",
 )
 _PREFERRED_COMPOSER_MARKERS = (
+    "what would you like to work on",
     "describe your idea",
     "ask anything",
+    "chat input",
     "message",
     "prompt",
     "composer",
@@ -603,7 +608,7 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0, *, allow_sett
     last_clicked: tuple[str, float] | None = None
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         now = time.monotonic()
-        scan_deadline = min(deadline, now + 5.0)
+        scan_deadline = now + 5.0
         try:
             candidates = []
             buttons: dict[str, object] = {}
@@ -763,9 +768,26 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 raise CaseFailed(f"installed app engine /health returned {health['status']}")
 
             env = _clipboard_env(app)
-            with DesktopUI(app) as ui:
+            with contextlib.ExitStack() as stack:
+                ui = stack.enter_context(DesktopUI(app))
                 observations["onboarding_dismissed"] = _dismiss_onboarding_if_present(ui)
-                identity, composer = _find_installed_composer(ui, allow_settings_nav=False)
+                try:
+                    identity, composer = _find_installed_composer(
+                        ui, timeout=4.0, allow_settings_nav=False
+                    )
+                except CaseUnavailable as first_err:
+                    if str(first_err) != "installed-app-composer-control-not-found":
+                        raise
+                    project_dir = Path(
+                        stack.enter_context(tempfile.TemporaryDirectory(prefix="pw-clipboard-project-"))
+                    ).resolve()
+                    provider = stack.enter_context(ProviderFixture.gui([]))
+                    turn = stack.enter_context(GuiToolTurn(app, provider, project_dir))
+                    observations["session_setup"] = dict(turn.observations)
+                    _invoke_named_control(ui, ("Got it",), timeout=2.0)
+                    identity, composer = _find_installed_composer(
+                        ui, timeout=20.0, allow_settings_nav=False
+                    )
                 observations["composer"] = {
                     "pid": identity.get("pid"),
                     "role": int(composer.getRole()),
