@@ -81,7 +81,7 @@ func TestI6MkdirThenRedirectRaisesNoSecondCard(t *testing.T) {
 					return nil
 				}
 				return []pathgrant.Path{{Path: approvedRung, Access: pathgrant.AccessWrite, Tree: true}}
-			})
+			}, pathgrant.AccessWrite)
 
 			redirectSubject, err := pathgrant.OutputRedirectSubject(fileF)
 			testutil.FailErr(t, "redirect subject", err)
