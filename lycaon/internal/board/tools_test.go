@@ -493,7 +493,7 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 	rawPaths = append(rawPaths, inScope...)
 
 	dir := t.TempDir()
-	q := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID)
+	q := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID, "sess-forensic")
 	task := api.WorkerTask{
 		ID:              "job-forensic-3574",
 		ProjectID:       testdbseed.DefaultProjectID,
