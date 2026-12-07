@@ -108,7 +108,7 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 	})
 
 	t.Run("retired worker_id is rejected with 400 invalid_request", func(t *testing.T) {
-		errBody := getJSON[wire.Error](t, base, sourcePath(url.Values{
+		errBody := getJSON[wire.ErrorResponse](t, base, sourcePath(url.Values{
 			"path":      {rel},
 			"worker_id": {workerID},
 		}), http.StatusBadRequest)
@@ -122,7 +122,7 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 		testutil.FailErr(t, "mkdir primary", os.MkdirAll(filepath.Dir(landed), 0o755))
 		testutil.FailErr(t, "write primary", os.WriteFile(landed, []byte(content), 0o644))
 
-		errBody := getJSON[wire.Error](t, base, sourcePath(url.Values{
+		errBody := getJSON[wire.ErrorResponse](t, base, sourcePath(url.Values{
 			"path":          {rel},
 			"session_id":    {session.ID},
 			"workspace_key": {"3f2a1b0c-0000-4000-8000-000000000000"},

@@ -2,6 +2,7 @@ package workerworkspace_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -96,13 +97,23 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue shared", err)
 
-	// Reviewer job (even if write-scoped): must be excluded (D7).
-	_, err = q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+	// Reviewer job (linked via worker_rounds.review_subject_json): must be excluded (D7/X9).
+	records := workerrecords.New(database)
+	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
+	revRec, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-rev"}, workerrecords.WorkerSpec{
+		Name: "reviewer", AgentType: "reviewer", ScopeMode: workerrecords.ScopeRead, Brief: "review A",
+	})
+	testutil.FailErr(t, "create reviewer record", err)
+	revJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		Prompt: "rev", Brief: "rev", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
-		ReviewOf: jobA,
-		Scope:    &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue reviewer", err)
+	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-rev"}, revRec.WorkerID, workerrecords.RoundSpec{
+		JobID: revJob, ExecutionTarget: "local",
+		ReviewSubject: json.RawMessage(`{"result_id":"result-` + jobA + `"}`),
+	})
+	testutil.FailErr(t, "admit reviewer round", err)
 
 	// Other chat's write worker in the same project: must be excluded (H1).
 	branchOther := workertest.NewBranch(t, database)
@@ -234,7 +245,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(primary, "a.go"), []byte("package a\n"), 0o600))
 
 	reg := branchgen.New()
-	branchesDir := filepath.Join(t.TempDir(), enginepaths.WorkerBranchesDirName)
+	branchesDir := enginepaths.WorkerBranchesRootUnder(db.DataDir(database))
 	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
 	q.Branches.SetWorkerWorkspaceManager(mgr)
 	roots := []projectroot.RootRef{{ID: p.Roots[0].ID, Label: p.Roots[0].Label, Path: primary, IsPrimary: true}}

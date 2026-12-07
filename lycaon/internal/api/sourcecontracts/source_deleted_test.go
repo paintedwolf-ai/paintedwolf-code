@@ -157,7 +157,7 @@ func TestDeletedWorkerSourceDoesNotOpenThePrimaryReplacement(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("retired worker_id read = %d %s, want 400", rec.Code, rec.Body.String())
 	}
-	var errResp wire.Error
+	var errResp wire.ErrorResponse
 	testutil.FailErr(t, "decode error", json.Unmarshal(rec.Body.Bytes(), &errResp))
 	if errResp.Code != wire.ApiErrorCodeInvalidRequest {
 		t.Fatalf("code = %q want invalid_request", errResp.Code)

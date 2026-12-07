@@ -66,7 +66,7 @@ func setupWorkerSourceFixture(t *testing.T) (*hostapi.Server, *wire.Project, wir
 	testutil.FailErr(t, "enqueue worker", err)
 	workertest.BindBranch(t, database, jobID, branchRoot)
 	workspaceKey := workerworkspace.Key(p.ID, "", jobID)
-	return srv, p, sess, primary, branchRoot, jobID, workspaceKey
+	return srv, &p, sess, primary, branchRoot, jobID, workspaceKey
 }
 
 func TestWorkerSourceReadPipelineAndEncodings(t *testing.T) {
@@ -152,7 +152,7 @@ func TestWorkerSourceReadPipelineAndEncodings(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing worker file = %d %s, want 404", rec.Code, rec.Body.String())
 	}
-	var missingErr wire.Error
+	var missingErr wire.ErrorResponse
 	testutil.FailErr(t, "decode missing err", json.Unmarshal(rec.Body.Bytes(), &missingErr))
 	if missingErr.Code != wire.ApiErrorCodeSourceNotFound {
 		t.Fatalf("missing code = %q want source_not_found", missingErr.Code)
@@ -166,12 +166,12 @@ func TestWorkerSourceD21ErrorRowsAndReadOnlyMutations(t *testing.T) {
 	testutil.FailErr(t, "worker file", os.WriteFile(filepath.Join(branchRoot, "a.txt"), []byte("worker\n"), 0o644))
 	testutil.FailErr(t, "project file", os.WriteFile(filepath.Join(primary, "a.txt"), []byte("project\n"), 0o644))
 
-	decodeErr := func(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int, wantCode wire.ApiErrorCode) wire.Error {
+	decodeErr := func(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int, wantCode wire.ApiErrorCode) wire.ErrorResponse {
 		t.Helper()
 		if rec.Code != wantStatus {
 			t.Fatalf("status = %d (%s), want %d (%s)", rec.Code, rec.Body.String(), wantStatus, wantCode)
 		}
-		var e wire.Error
+		var e wire.ErrorResponse
 		testutil.FailErr(t, "decode error", json.Unmarshal(rec.Body.Bytes(), &e))
 		if e.Code != wantCode {
 			t.Fatalf("code = %q, want %q", e.Code, wantCode)
@@ -231,7 +231,7 @@ func TestWorkerSourceD21ErrorRowsAndReadOnlyMutations(t *testing.T) {
 			body   any
 		}{
 			{"PUT /source", http.MethodPut, "/v1/projects/" + p.ID + "/source", wire.PutProjectSourceRequest{
-				OperationID: opID, Path: "a.txt", RootID: rootID, WorkspaceKey: workspaceKey, Content: "x", Encoding: wire.SourceEncodingUtf8, BaseSHA256: "abc",
+				OperationID: opID, Path: "a.txt", RootID: rootID, WorkspaceKey: workspaceKey, Content: "x", Encoding: wire.SourceEncodingUTF8, BaseSHA256: "abc",
 			}},
 			{"POST /source create", http.MethodPost, "/v1/projects/" + p.ID + "/source", wire.CreateProjectSourceEntryRequest{
 				OperationID: opID, Path: "new.txt", Kind: "file", RootID: rootID, WorkspaceKey: workspaceKey,
@@ -325,7 +325,7 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 	testutil.FailErr(t, "new tracker", err)
 	engine, err := consumer.NewEngine(consumer.EngineConfig{
 		ViewID: "view-h4", Roots: roots, MountedRootPaths: map[string]string{rootID: branchRoot},
-		BackingDir: t.TempDir(), Core: core, Observations: tracker,
+		BackingDir: t.TempDir(), Core: core, Tracker: tracker,
 	})
 	testutil.FailErr(t, "new engine", err)
 	t.Cleanup(func() { consumer.UnregisterEngine(engine) })
@@ -353,10 +353,10 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 		t.Fatalf("human reads polluted worker observations: count=%d", obs)
 	}
 	// Prove zero negative lookups via the existing production CoherenceTracker
-	// reader: RecordWorkerMutation(TrunkModify) emits InvalidateNegativeName if
-	// and only if the path was recorded as a negative lookup.
+	// reader embedded on Tracker: RecordWorkerMutation(TrunkWriteInPlace) emits
+	// InvalidateNegativeName if and only if the path was recorded as a negative lookup.
 	for _, missingPath := range []string{"does-not-exist.go", "missing.png"} {
-		events := tracker.Coherence().RecordWorkerMutation(layeredfs.QualifiedPath{RootID: rootID, Rel: missingPath}, observation.TrunkModify)
+		events := tracker.RecordWorkerMutation(layeredfs.QualifiedPath{RootID: rootID, Rel: missingPath}, observation.TrunkWriteInPlace)
 		for _, ev := range events {
 			if ev.Kind == observation.InvalidateNegativeName {
 				t.Fatalf("human miss for %q polluted worker negative lookups: %+v", missingPath, ev)
