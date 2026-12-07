@@ -75,14 +75,33 @@ def _finished_notice(bus, offset: int, baseline: float) -> dict:
     raise CaseFailed('installed background chat did not deliver its finished notification')
 
 
-def _await_activated_chat(ui, env: dict, xdotool: str, window: str, identity: dict):
+def _shows_fixture_reply(ui, node) -> bool:
+    if not ui.visible(node):
+        return False
+    if node.name == _RESULT:
+        return True
+    text_roles = {ui.api.ROLE_TEXT, ui.api.ROLE_LABEL, ui.api.ROLE_PARAGRAPH, ui.api.ROLE_STATIC}
+    if node.getRole() not in text_roles:
+        return False
+    try:
+        text = node.queryText()
+        length = text.characterCount
+        return type(length) is int and len(_RESULT) <= length <= 512 and text.getText(0, length).strip() == _RESULT
+    except NotImplementedError:
+        return False
+
+
+def _await_activated_chat(ui, env: dict, xdotool: str, window: str, identity: dict, observations: dict):
     deadline = time.monotonic() + 20
+    observations['owned_window_raised'] = False
+    observations['visible_fixture_reply'] = False
     while time.monotonic() < deadline:
         if ui._x11_window_is_owned_active(env, xdotool, window, identity):
+            observations['owned_window_raised'] = True
             for _, frame in ui.windows(deadline):
-                for node in ui.descendants(frame, deadline):
-                    if node.name == _RESULT and ui.visible(node):
-                        return
+                if any(_shows_fixture_reply(ui, node) for node in ui.descendants(frame, deadline)):
+                    observations['visible_fixture_reply'] = True
+                    return
         time.sleep(0.1)
     raise CaseFailed('notification activation did not raise the installed window and restore the completed chat')
 
@@ -124,8 +143,8 @@ def notification_chat(app, bus, observations: dict):
                     observations['activation_timestamp_probe'] = 'observed'
                     bus.emit_activation_and_action(notice['id'], token=f'pw-qualification_TIME{timestamp}')
                     observations['activation_signals_observed'] = True
-                    _await_activated_chat(ui, env, xdotool, window, identity)
-                    observations['activated_chat'] = {'session_id': turn.session_id, 'visible_fixture_reply': True}
+                    observations['activated_chat'] = {'session_id': turn.session_id}
+                    _await_activated_chat(ui, env, xdotool, window, identity, observations['activated_chat'])
                 if provider.errors:
                     raise CaseFailed('installed notification provider recorded a fixture error')
             except subprocess.SubprocessError as error:

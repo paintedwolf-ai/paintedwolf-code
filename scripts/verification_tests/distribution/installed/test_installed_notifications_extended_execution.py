@@ -428,6 +428,20 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             accepted["observations"]["sub_assertions"]["installed_app_activation_and_chat_navigation"], "passed",
         )
 
+    def test_activation_reply_can_be_accessible_text_with_no_element_name(self):
+        ui, node = mock.MagicMock(), mock.MagicMock()
+        node.name = ''
+        node.getRole.return_value = ui.api.ROLE_PARAGRAPH
+        text = node.queryText.return_value
+        text.characterCount = len(chat._RESULT)
+        text.getText.return_value = chat._RESULT
+        self.assertTrue(chat._shows_fixture_reply(ui, node))
+        ui.visible.return_value = False
+        self.assertFalse(chat._shows_fixture_reply(ui, node))
+        ui.visible.return_value = True
+        text.getText.return_value = 'another chat'
+        self.assertFalse(chat._shows_fixture_reply(ui, node))
+
     def test_activation_never_minimizes_a_foreign_x11_window(self):
         ui = mock.Mock()
         ui._active_x11_window.return_value = '17'
