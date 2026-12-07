@@ -91,7 +91,6 @@ func makeSyntheticMergeResult(mode string, status api.WorkerMergeStatus, cleanCo
 		})
 		out.ConflictDigest = append(out.ConflictDigest, api.WorkerPromoteConflictDigest{
 			Path:         p,
-			HunkCount:    2,
 			ConflictTier: api.WorkerPromoteConflictTierOverlappingEdit,
 			Summary:      []string{"L1-3: primary vs branch"},
 		})
@@ -304,7 +303,7 @@ func TestOversizedResolutionOmittedWholeAndCounted(t *testing.T) {
 		})
 		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: item.path, Kind: "file"})
 		out.Conflicts = append(out.Conflicts, api.WorkerMergeConflict{Path: item.path, Reason: api.WorkerPromoteReasonThreeWayUnresolved})
-		out.ConflictDigest = append(out.ConflictDigest, api.WorkerPromoteConflictDigest{Path: item.path, HunkCount: 1, Summary: []string{"L1: conflict"}})
+		out.ConflictDigest = append(out.ConflictDigest, api.WorkerPromoteConflictDigest{Path: item.path, ConflictTier: api.WorkerPromoteConflictTierOverlappingEdit, Summary: []string{"L1: conflict"}})
 		out.ReadyResolutions = append(out.ReadyResolutions, api.WorkerReadyResolution{
 			Path: item.path, Status: api.WorkerPromotePathOutcomeConflict, Action: api.WorkerPromoteResolutionActionKeepBoth, ProposedContent: item.payload,
 		})
