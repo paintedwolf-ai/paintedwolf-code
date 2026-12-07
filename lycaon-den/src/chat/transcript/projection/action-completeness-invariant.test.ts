@@ -199,22 +199,15 @@ describe("action completeness invariant", () => {
     expect(cards[0]!.part.status).toBe("error");
   });
 
-  it("failed worker dispatch rejects hide when verbose is off", () => {
-    const items = createTranscriptDisplayProjector()(inFlightVisibleToolRejected("task"), undefined, {
-      verboseMode: false,
-    })[0]!;
-    expect(
-		toolCards(items, "task"),
-    ).toHaveLength(0);
-  });
-
-  it("failed worker dispatch rejects stay as durable error cards when verbose is on", () => {
-    const items = createTranscriptDisplayProjector()(inFlightVisibleToolRejected("task"), undefined, {
-      verboseMode: true,
-    })[0]!;
-	const cards = toolCards(items, "task");
-    expect(cards).toHaveLength(1);
-    expect(cards[0]!.part.status).toBe("error");
+  it("refused worker dispatches stay visible as settled refusal rows in quiet and verbose chat", () => {
+    for (const verboseMode of [false, true]) {
+      const items = createTranscriptDisplayProjector()(inFlightVisibleToolRejected("task"), undefined, {
+        verboseMode,
+      })[0]!;
+      const cards = toolCards(items, "task");
+      expect(cards).toHaveLength(1);
+      expect(cards[0]!.part.status).toBe("error");
+    }
   });
 
   it.each([...PROGRAM_ACTIVITY_TOOLS])("%s hides benign repeat outcomes that never went live", (tool) => {

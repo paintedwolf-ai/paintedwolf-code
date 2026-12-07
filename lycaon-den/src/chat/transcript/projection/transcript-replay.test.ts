@@ -261,7 +261,7 @@ describe("guarded coordinator turn replay", () => {
     expect(finalChip?.part.args).toEqual({ path: "." });
   });
 
-  it("hides rejected task cards unless verbose — never sticky Spawning worker", () => {
+  it("keeps rejected task rows settled as error — never sticky Spawning worker", () => {
     const store: Store = { messages: [] };
     const reject =
       "Rejected: You called **`task`** but no session **`## Progress`** checklist exists yet.\n\nCode: PROGRESS_MISSING";
@@ -361,19 +361,16 @@ describe("guarded coordinator turn replay", () => {
       },
     } as Message);
 
-    const quiet = createTranscriptDisplayProjector()(store.messages, undefined, {
-      verboseMode: false,
-    })[0]!;
-    expect(toolItemsByName(quiet, "task")).toHaveLength(0);
-
-    const verbose = createTranscriptDisplayProjector()(store.messages, undefined, {
-      verboseMode: true,
-    })[0]!;
-    const taskCards = toolItemsByName(verbose, "task");
-    expect(taskCards).toHaveLength(2);
-    for (const card of taskCards) {
-      expect(card.part.status).toBe("error");
-      expect(card.part.status).not.toBe("running");
+    for (const verboseMode of [false, true]) {
+      const projected = createTranscriptDisplayProjector()(store.messages, undefined, {
+        verboseMode,
+      })[0]!;
+      const taskRows = toolItemsByName(projected, "task");
+      expect(taskRows).toHaveLength(2);
+      for (const row of taskRows) {
+        expect(row.part.status).toBe("error");
+        expect(row.part.status).not.toBe("running");
+      }
     }
   });
 
