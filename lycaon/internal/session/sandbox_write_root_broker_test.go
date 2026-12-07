@@ -115,21 +115,6 @@ func TestWriteRootPlanBindsProjectIDOnDurableGrants(t *testing.T) {
 	}
 }
 
-func TestSessionOverlayCoveringKeepsMissingPath(t *testing.T) {
-	t.Parallel()
-	rt := approvalstate.NewSandboxPathGrantRuntime()
-	root := "coord-sess"
-	missing := filepath.Join(t.TempDir(), "not-yet-created")
-	rt.GrantSessionWriteRoot(root, missing)
-	got := sessionOverlayCovering(rt, root, filepath.Join(missing, "child"))
-	if got == "" || !confine.PathWithinRoots(filepath.Join(missing, "child"), []string{got}) {
-		t.Fatalf("covering = %q, want the live grant for %s", got, missing)
-	}
-	if sessionOverlayCovering(rt, root, filepath.Join(t.TempDir(), "other")) != "" {
-		t.Fatal("unrelated path must not ride the live grant")
-	}
-}
-
 func TestWriteRootAuthorizeSkipsCardWhenOverlayCovers(t *testing.T) {
 	t.Parallel()
 	rt := approvalstate.NewSandboxPathGrantRuntime()

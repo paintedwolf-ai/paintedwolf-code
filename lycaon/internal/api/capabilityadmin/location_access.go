@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,8 +27,9 @@ func (s *Inventory) SourceLocationAccess(chat, project, anchor string, exact boo
 		if path == nil && grant.Predicate.Category == hitl.ApprovalGrantCategoryWriteRoot {
 			path = &hitl.GrantedPathDelta{Path: grant.Predicate.Pattern, Write: true, Tree: true}
 		}
-		if path == nil || !grantedpath.CoversPath(path.Path, path.Tree, anchor) &&
-			(exact || !grantedpath.CoversPath(anchor, true, path.Path)) {
+		if path == nil ||
+			!pathgrant.Covers(pathgrant.Path{Path: path.Path, Access: pathgrant.AccessRead, Tree: path.Tree}, anchor, pathgrant.AccessRead) &&
+				(exact || !pathgrant.Covers(pathgrant.Path{Path: anchor, Access: pathgrant.AccessRead, Tree: true}, path.Path, pathgrant.AccessRead)) {
 			continue
 		}
 		mode := "read"
