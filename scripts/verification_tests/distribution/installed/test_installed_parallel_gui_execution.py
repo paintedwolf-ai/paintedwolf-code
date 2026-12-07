@@ -43,6 +43,9 @@ class FakeDesktop:
         finished = 'scan' not in self.never and self.clock() - self.scan_requested >= self.scan_at
         return ['Full scan finished' if finished else 'Full scan · 1 of 3 done'] if self.view == 'Security scanners' else []
 
+    def outline(self):
+        return [['AXWindow', self.view or '']]
+
     def labels_within(self, name):
         if name == 'Project root details' and self.view == 'Files':
             return ['Files', '2,000 indexed' if 'index' not in self.never and self.clock() >= self.index_at else 'Indexing…']
@@ -77,6 +80,7 @@ class WorkloadTests(unittest.TestCase):
             with self.subTest(missing=missing):
                 result, _ = self.run_workload(never=(missing,))
                 self.assertEqual(result['errors'], [error])
+                self.assertEqual(result['outline'][0][0], 'AXWindow')
                 self.assertIsNone(parallel_workload.summary(result)[{'index': 'index_ready_ms', 'search': 'search_result_ms',
                                                                      'scan': 'scan_complete_ms'}[missing]])
 
@@ -96,6 +100,9 @@ class WorkloadTests(unittest.TestCase):
 class Node:
     def __init__(self, name='', text='', showing=True, children=()):
         self.name, self.text, self.showing, self.children = name, text, showing, list(children)
+
+    def getRoleName(self):
+        return 'panel'
 
     def getState(self):
         state = MagicMock()
@@ -130,6 +137,10 @@ class AtspiSurfaceTests(unittest.TestCase):
         self.assertEqual(surface.labels(), ['Painted Wolf Code', 'Full scan finished', 'Search results'])
         self.assertEqual(surface.labels_within('Search results'), ['file_23.py'])
         self.assertEqual(surface.labels_within('Project root details'), [])
+        self.assertEqual(surface.outline()[:3], [['panel', 'Painted Wolf Code', 'Painted Wolf Code', 'showing'],
+                                                 ['panel', 'Full scan finished', 'Full scan finished', 'showing'],
+                                                 ['panel', 'Search results', 'Search results', 'showing']])
+        self.assertEqual(surface.outline()[4], ['panel', '', 'module_17', 'hidden'])
 
     def test_search_fills_the_combo_box_or_falls_back_to_an_entry(self):
         window = Node('w')
@@ -222,6 +233,7 @@ class MacReferenceTests(unittest.TestCase):
             surface.fill_search('kind:file module_1/file_2.py')
             self.assertEqual(surface.labels(), ['Files', '2,000 indexed'])
             self.assertEqual(surface.labels_within('Search results'), ['file_23.py'])
+            self.assertEqual(surface.outline(), [['AXButton', 'Files'], ['AXStaticText', '2,000 indexed']])
         self.assertEqual(calls[:3], [['/h/macos_ax', 'press', '42', 'AXButton', 'Files']] * 2
                          + [['/h/macos_ax', 'fill', '42', 'AXComboBox', 'Search query', 'kind:file module_1/file_2.py']])
 
