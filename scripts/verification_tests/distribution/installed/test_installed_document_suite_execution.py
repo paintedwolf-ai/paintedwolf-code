@@ -167,7 +167,7 @@ class TurnTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
-    def exercise(self, fail=False):
+    def exercise(self, fail=False, diagnostic=None):
         app=MagicMock()
         app.observations={"capture_complete":True}
         app.streams.return_value={"stdout":b"stream"}
@@ -184,9 +184,9 @@ class SessionTests(unittest.TestCase):
                 patch.object(session.DocumentProvider,"gui",return_value=provider), \
                 patch.object(session,"GuiToolTurn"), patch.object(recovery,"verify",side_effect=formats_ok), \
                 patch.object(raster,"verify",side_effect=raster_ok):
-            result, streams=session.qualify({},f"(languages: {PROFILE})".encode(),None)
+            result, streams=session.qualify({}, f"(languages: {PROFILE})".encode() if diagnostic is None else diagnostic, None)
         self.assertEqual(streams,{"document-stdout":b"stream"})
-        self.assertTrue(result["raster_and_recovery"]["passed"])
+        self.assertEqual(result["raster_and_recovery"]["passed"], diagnostic is None)
         return result
 
     def test_actual_count_health_and_later_family_survive_a_failure(self):
@@ -194,3 +194,10 @@ class SessionTests(unittest.TestCase):
         result=self.exercise(fail=True)
         self.assertFalse(result["passed"])
         self.assertEqual(result["formats_and_recovery"]["error"], "format unavailable")
+
+
+    def test_unavailable_ocr_profile_preserves_successful_python_format_evidence(self):
+        result = self.exercise(diagnostic=b"no OCR profile")
+        self.assertFalse(result["passed"])
+        self.assertTrue(result["formats_and_recovery"]["passed"])
+        self.assertIn("profile", result["raster_and_recovery"]["error"])

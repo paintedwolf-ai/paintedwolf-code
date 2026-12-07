@@ -333,12 +333,17 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             observations[role] = result
             failed |= result['exit_code'] != 0 or result['timed_out'] or result['output_limit']
         if not failed:
-            observations['native_visual'], visual_streams = visual_roundtrip(binding, False)
-            streams.update(visual_streams)
-            suite, suite_streams = qualify(binding, streams["ocr-engine-stdout"] + streams["ocr-engine-stderr"], _png_to_pgm)
-            observations["document_suite"] = suite
-            streams.update(suite_streams)
-            failed = not suite["passed"]
+            try:
+                observations['native_visual'], visual_streams = visual_roundtrip(binding, False)
+                streams.update(visual_streams)
+            except (ValueError, OSError, TimeoutError, RuntimeError) as error:
+                observations['native_visual'] = {'error': str(error), **getattr(error, 'observations', {})}
+                streams.update(getattr(error, 'streams', {}))
+                failed = True
+        suite, suite_streams = qualify(binding, streams['ocr-engine-stdout'] + streams['ocr-engine-stderr'], _png_to_pgm)
+        observations['document_suite'] = suite
+        streams.update(suite_streams)
+        failed |= not suite['passed']
         status = "failed" if failed else "passed"
     else:
         raise ValueError('document case belongs to a different fixed probe owner')
