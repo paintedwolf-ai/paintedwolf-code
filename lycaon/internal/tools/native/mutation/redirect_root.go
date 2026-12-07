@@ -26,19 +26,15 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 	if p.ReviewRoot == nil || !p.reviewable(err, path, true) {
 		return bound, tc, err
 	}
-	canonical := pathgrant.Canonical(path)
-	if canonical == "" {
+	subject, subErr := pathgrant.OutputRedirectSubject(path)
+	if subErr != nil {
 		return bound, tc, err
 	}
-	root, ok := redirectWriteRoot(canonical, destination.RequestedWriteRoots...)
-	if !ok {
-		return bound, tc, err
-	}
-	tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, canonical, root)
+	tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, subject.Path, subject.Path)
 	if err != nil {
 		return bound, tc, err
 	}
-	return p.rebind(ctx, tc, canonical, true)
+	return p.rebind(ctx, tc, subject.Path, true)
 }
 
 // bindInput carries reviewed read access into both the binding and the stream open.
@@ -48,15 +44,15 @@ func (p *Publication) bindInput(ctx context.Context, operator, path string) (pro
 	if p.ReviewRead == nil || !p.reviewable(err, path, false) {
 		return bound, tc, err
 	}
-	canonical := pathgrant.Canonical(path)
-	if canonical == "" {
+	subject, subErr := pathgrant.InputRedirectSubject(path)
+	if subErr != nil {
 		return bound, tc, err
 	}
-	tc, err = p.ReviewRead(ctx, tc, operator, canonical)
+	tc, err = p.ReviewRead(ctx, tc, operator, subject.Path)
 	if err != nil {
 		return bound, tc, err
 	}
-	return p.rebind(ctx, tc, canonical, false)
+	return p.rebind(ctx, tc, subject.Path, false)
 }
 
 // reviewable reports a refused absolute path outside the attached folders that
@@ -78,37 +74,4 @@ func (p *Publication) rebind(ctx context.Context, tc tools.ToolContext, path str
 	}
 	bound, err := frame.Bind(ctx, path, write)
 	return bound, tc, err
-}
-
-// redirectWriteRoot uses a valid declared root or the exact output path.
-func redirectWriteRoot(path string, requested ...string) (string, bool) {
-	subject := confine.ClassifyBlockedWrite(path)
-	switch subject.Kind {
-	case confine.WriteSubjectCredentialStore:
-		return subject.GrantPath, true
-	case confine.WriteSubjectKeyMaterial:
-		return path, true
-	case confine.WriteSubjectOrdinary:
-	default:
-		return "", false
-	}
-	var narrowest string
-	for _, root := range requested {
-		if !filepath.IsAbs(root) || !confine.PathWithinRoots(path, []string{root}) {
-			continue
-		}
-		if grantable(root) &&
-			(narrowest == "" || confine.PathWithinRoots(root, []string{narrowest})) {
-			narrowest = root
-		}
-	}
-	if narrowest != "" {
-		return narrowest, true
-	}
-	return path, grantable(path)
-}
-
-func grantable(root string) bool {
-	refused, _ := confine.GrantedWriteRootRefused(root)
-	return !refused
 }

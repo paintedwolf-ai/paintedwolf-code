@@ -34,9 +34,9 @@ func TestBoundaryProtectedWriteApprovalScope(t *testing.T) {
 		{name: "unapproved"},
 		{name: "certificate", grant: certificate, certificateAllowed: true},
 		{name: "credential", grant: credential, credentialAllowed: true},
-		{name: "directory", grant: parent, certificateAllowed: true, credentialAllowed: true},
+		{name: "directory", grant: parent + string(filepath.Separator), certificateAllowed: true, credentialAllowed: true},
 		{name: "reviewed directory", reviewedRoot: parent},
-		{name: "reviewed and protected directories", reviewedRoot: parent, grant: data, certificateAllowed: true, credentialAllowed: true},
+		{name: "reviewed and protected directories", reviewedRoot: parent, grant: data + string(filepath.Separator), certificateAllowed: true, credentialAllowed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			boundary := confine.Confinement{Roots: []string{parent}}

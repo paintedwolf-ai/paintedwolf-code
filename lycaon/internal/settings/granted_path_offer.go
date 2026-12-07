@@ -8,21 +8,50 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // GrantedPathOffers builds the reuse ladder for a filesystem crossing.
-func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, locations *sensitivepath.Catalog) []hitl.ApprovalGrantOffer {
+func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, _ *sensitivepath.Catalog) []hitl.ApprovalGrantOffer {
+	access := pathgrant.AccessRead
+	if target.Mode == gate.ModeWrite {
+		access = pathgrant.AccessWrite
+	}
+	folder := isFolderFileTool(action.Invocation.Tool, target)
+	subject, err := pathgrant.FileToolSubject(target.Path, access, folder)
+	if err != nil {
+		return nil
+	}
 	var offers []hitl.ApprovalGrantOffer
-	for _, access := range grantedPathCandidates(target, locations) {
-		offers = append(offers, grantedPathOffersForAccess(action, target, decision, access)...)
+	for i, rung := range subject.Rungs {
+		delta := hitl.GrantedPathDelta{
+			Path:  rung,
+			Write: subject.Access == pathgrant.AccessWrite,
+			Tree:  i > 0 || subject.Folder,
+		}
+		offers = append(offers, grantedPathOffersForAccess(action, target, decision, delta)...)
 	}
 	return offers
+}
+
+func isFolderFileTool(tool string, target gate.FileTarget) bool {
+	switch strings.TrimSpace(tool) {
+	case "mkdir", "list_dir":
+		return true
+	}
+	if target.Exists != nil && !*target.Exists {
+		return false
+	}
+	canonical := pathgrant.Canonical(target.Path)
+	if canonical == "" {
+		return false
+	}
+	info, err := os.Lstat(canonical)
+	return err == nil && info.IsDir()
 }
 
 func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, access hitl.GrantedPathDelta) []hitl.ApprovalGrantOffer {
@@ -137,50 +166,6 @@ func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarg
 	return offers
 }
 
-func grantedPathAccess(target gate.FileTarget, locations *sensitivepath.Catalog) hitl.GrantedPathDelta {
-	abs := filepath.Clean(strings.TrimSpace(target.Path))
-	write := target.Mode == gate.ModeWrite
-	exact := hitl.GrantedPathDelta{Path: abs, Write: write}
-	if write || target.ProtectedSubject || target.Sensitive {
-		return exact
-	}
-	// Canonical folders prevent alias-based tree grants.
-	folder, exists, isDir := probeTargetFolder(abs)
-	if target.Exists != nil && !*target.Exists && filepath.IsAbs(abs) {
-		// The card already says the target is missing; a tree rooted at a
-		// missing folder would cover nothing and mint a dead lease.
-		exists, isDir = false, false
-	}
-	if !exists || !isDir {
-		folder = filepath.Dir(folder)
-		// A tree grant needs a folder that actually exists to root at.
-		if _, parentExists, parentIsDir := probeTargetFolder(folder); !parentExists || !parentIsDir {
-			return exact
-		}
-	}
-	if folder == "" || folder == "." {
-		return exact
-	}
-	if refused, code := confine.AttachedWriteRootRefused(folder); refused && code != confine.WriteRootCodeContainsState {
-		return exact
-	}
-	if locations != nil {
-		if _, ok := locations.Match(folder, sensitivepath.ModeRead); ok {
-			return exact
-		}
-	}
-	return hitl.GrantedPathDelta{Path: folder, Tree: true}
-}
-
-// probeTargetFolder stats the canonical spelling of a declared target. The
-// card's existence fact and the grant-shape minting read the same observation,
-// so a missing path is disclosed and granted from one probe.
-func probeTargetFolder(path string) (folder string, exists, isDir bool) {
-	folder = filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(strings.TrimSpace(path))))
-	info, err := os.Lstat(folder)
-	return folder, err == nil, err == nil && info.IsDir()
-}
-
 func grantedPathCoverage(access hitl.GrantedPathDelta) string {
 	if access.Write {
 		return hitl.CoverageWritesTo(access.Path)
@@ -208,33 +193,4 @@ func grantedPathGrantID(
 		action.Scope.ChatSession(), action.Scope.ProjectID,
 	}, "\x00")))
 	return "grant_" + hex.EncodeToString(sum[:8])
-}
-
-// grantedPathCandidates orders canonical read scopes from the target folder outward.
-func grantedPathCandidates(target gate.FileTarget, locations *sensitivepath.Catalog) []hitl.GrantedPathDelta {
-	access := grantedPathAccess(target, locations)
-	out := []hitl.GrantedPathDelta{access}
-	if !access.Tree {
-		return out
-	}
-	for dir := filepath.Dir(access.Path); dir != access.Path; dir = filepath.Dir(dir) {
-		if refused, code := confine.AttachedWriteRootRefused(dir); refused && code != confine.WriteRootCodeContainsState {
-			break
-		}
-		if locations != nil {
-			if _, sensitive := locations.Match(dir, sensitivepath.ModeRead); sensitive {
-				break
-			}
-		}
-		// Every offered tree roots at a folder that exists; a lease over a
-		// missing folder would silently widen once something creates it.
-		if _, exists, isDir := probeTargetFolder(dir); !exists || !isDir {
-			continue
-		}
-		out = append(out, hitl.GrantedPathDelta{Path: dir, Tree: true})
-		if filepath.Dir(dir) == dir {
-			break
-		}
-	}
-	return out
 }
