@@ -1,4 +1,5 @@
 """Measure public health and RSS of identified signed GUI stacks in fresh homes."""
+from collections import Counter
 import hashlib
 import json
 import os
@@ -9,7 +10,7 @@ import sys
 import time
 import urllib.request
 
-from process import Installation
+from process import Installation, process_identity
 
 root = Path(sys.argv[1]).resolve()
 client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -26,23 +27,49 @@ def rss(pid):
 BOOT_RECORD = re.compile(rb"startup kind=(phase|failed|ready) phase=([a-z_]+) sequence=([0-9]+) elapsed_ms=([0-9]+)")
 
 
+def boot_records(config):
+    log = config / "engine.log"
+    if not log.is_file() or log.stat().st_size > 1024 * 1024:
+        return []
+    return [
+        {"kind": kind.decode("ascii"), "phase": phase.decode("ascii"),
+         "sequence": int(sequence), "elapsed_ms": int(elapsed)}
+        for line in log.read_bytes().splitlines()
+        if (match := BOOT_RECORD.fullmatch(line)) is not None
+        for kind, phase, sequence, elapsed in [match.groups()]
+    ]
+
+
 def engine_boot_records(config):
     deadline = time.monotonic() + 2
-    while True:
-        log = config / "engine.log"
-        if log.is_file() and log.stat().st_size <= 1024 * 1024:
-            records = [
-                {"kind": kind.decode("ascii"), "phase": phase.decode("ascii"),
-                 "sequence": int(sequence), "elapsed_ms": int(elapsed)}
-                for line in log.read_bytes().splitlines()
-                if (match := BOOT_RECORD.fullmatch(line)) is not None
-                for kind, phase, sequence, elapsed in [match.groups()]
-            ]
-            if records and records[-1]["kind"] in ("ready", "failed"):
-                return records
-        if time.monotonic() >= deadline:
-            return []
+    while time.monotonic() < deadline:
+        records = boot_records(config)
+        if records and records[-1]["kind"] in ("ready", "failed"):
+            return records
         time.sleep(.05)
+    return []
+
+
+def sample_tool_runtime(stack, work):
+    stack.capture_owned()
+    engines = [(pid, identity) for pid, (identity, kind) in stack.owned.items()
+               if kind == 2 and process_identity(pid) == identity]
+    if len(engines) != 1:
+        return {"outcome": "engine_not_uniquely_observed"}
+    pid, identity = engines[0]
+    output = work / "tool-runtime.sample"
+    try:
+        sampled = subprocess.run(["/usr/bin/sample", str(pid), "1", "10", "-file", str(output)],
+                                 capture_output=True, timeout=8, check=False)
+    except subprocess.TimeoutExpired:
+        return {"outcome": "native_sample_deadline"}
+    result = {"outcome": "recorded" if sampled.returncode == 0 else "native_sample_refused",
+              "returncode": sampled.returncode}
+    if output.is_file() and output.stat().st_size <= 1024 * 1024 and process_identity(pid) == identity:
+        functions = re.findall(r"github\.com/lycaon/lycaon/[a-zA-Z0-9_./*()\-]+",
+                               output.read_text(errors="replace"))
+        result["product_symbols"] = dict(Counter(functions).most_common(30))
+    return result
 
 
 def launch(work, app, version, index):
@@ -61,7 +88,16 @@ def launch(work, app, version, index):
         run('/usr/bin/open', '-n', '--env', 'HOME=' + str(home), '--env', 'LYCAON_CONFIG_DIR=' + str(cfg),
             '--env', 'LYCAON_LLM_MOCK=1', '--stdout', str(log), '--stderr', str(log), str(app))
         row['open_returned_epoch_s'] = time.time()
+        tool_runtime_first_seen = None
         while time.monotonic() - start < 90:
+            if "tool_runtime_sample" not in row:
+                startup = boot_records(cfg)
+                tool_runtime_active = ([record["phase"] for record in startup].count("tools") == 1
+                                       and startup[-1]["phase"] == "tools")
+                if tool_runtime_active:
+                    tool_runtime_first_seen = tool_runtime_first_seen or time.monotonic()
+                    if time.monotonic() - tool_runtime_first_seen >= 2:
+                        row["tool_runtime_sample"] = sample_tool_runtime(stack, home)
             if 'daemon_observed_epoch_s' not in row and (cfg / 'daemon.json').is_file():
                 row['daemon_observed_epoch_s'] = time.time()
             obs = stack.observe(version) if (cfg / 'daemon.json').is_file() else None
