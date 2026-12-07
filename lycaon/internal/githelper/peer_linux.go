@@ -9,15 +9,12 @@ import (
 	"math"
 	"net"
 	"os"
-	"path/filepath"
-	"strconv"
 	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/githelper/peerproc"
-	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // PeerIdentityVerifier verifies a Git helper peer's executable and ancestry
@@ -140,23 +137,4 @@ func attestedCredentials(oob []byte) (*unix.Ucred, error) {
 		}
 	}
 	return nil, errors.New("git helper sent no credentials")
-}
-
-func processExecutable(pid int) (string, error) {
-	return os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe"))
-}
-
-func parentProcess(pid int) (int, error) {
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return 0, err
-	}
-	record, err := osprocess.ParseLinuxStat(raw)
-	if err != nil {
-		return 0, err
-	}
-	if record.PID != pid {
-		return 0, errors.New("process record names a different pid")
-	}
-	return record.ParentPID, nil
 }
