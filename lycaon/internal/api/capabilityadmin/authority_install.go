@@ -127,6 +127,14 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 		if s.GrantedPaths == nil || delta.Grant == nil || delta.GrantedPath == nil {
 			return nil, fmt.Errorf("granted-path approval authority is not configured")
 		}
+		var undoEntries func()
+		if len(delta.CreateDirectories) > 0 {
+			var err error
+			_, _, undoEntries, err = realizeApprovedCreations(ctx, delta.CreateDirectories, []string{delta.GrantedPath.Path})
+			if err != nil {
+				return nil, err
+			}
+		}
 		mode := grantedpath.ModeRead
 		if delta.GrantedPath.Write {
 			mode = grantedpath.ModeWrite
@@ -141,13 +149,24 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 			ExpiresAt: delta.Grant.ResolveExpiry(time.Now()),
 		})
 		if err != nil {
+			if undoEntries != nil {
+				undoEntries()
+			}
 			return nil, err
 		}
 		if !created {
+			if undoEntries != nil {
+				undoEntries()
+			}
 			return nil, nil
 		}
 		chatSessionID, id := delta.ChatSession(), delta.Grant.ID
-		return func() { s.GrantedPaths.RevokeInstalledBy(chatSessionID, id, checkpointID) }, nil
+		return func() {
+			s.GrantedPaths.RevokeInstalledBy(chatSessionID, id, checkpointID)
+			if undoEntries != nil {
+				undoEntries()
+			}
+		}, nil
 	case hitl.AuthorityTrustDestination:
 		if s.LLMService == nil || delta.TrustDestination == nil {
 			return nil, fmt.Errorf("provider trust authority is not configured")

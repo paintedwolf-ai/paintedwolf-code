@@ -3,7 +3,6 @@ package settings
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -21,10 +20,13 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	if target.Mode == gate.ModeWrite {
 		access = pathgrant.AccessWrite
 	}
-	folder := isFolderFileTool(action.Invocation.Tool, target)
-	subject, err := pathgrant.FileToolSubject(target.Path, access, folder)
+	subject, err := pathgrant.FileToolSubject(action.Invocation.Tool, target.Path, access, target.Exists)
 	if err != nil {
 		return nil
+	}
+	var creations []hitl.ApprovedWriteRootCreation
+	if len(subject.Create) > 0 {
+		creations, _ = hitl.ApprovedCreationsForSubject(subject)
 	}
 	var offers []hitl.ApprovalGrantOffer
 	for i, rung := range subject.Rungs {
@@ -33,28 +35,12 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 			Write: subject.Access == pathgrant.AccessWrite,
 			Tree:  i > 0 || subject.Folder,
 		}
-		offers = append(offers, grantedPathOffersForAccess(action, target, decision, delta)...)
+		offers = append(offers, grantedPathOffersForAccess(action, target, decision, delta, creations)...)
 	}
 	return offers
 }
 
-func isFolderFileTool(tool string, target gate.FileTarget) bool {
-	switch strings.TrimSpace(tool) {
-	case "mkdir", "list_dir":
-		return true
-	}
-	if target.Exists != nil && !*target.Exists {
-		return false
-	}
-	canonical := pathgrant.Canonical(target.Path)
-	if canonical == "" {
-		return false
-	}
-	info, err := os.Lstat(canonical)
-	return err == nil && info.IsDir()
-}
-
-func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, access hitl.GrantedPathDelta) []hitl.ApprovalGrantOffer {
+func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, access hitl.GrantedPathDelta, creations []hitl.ApprovedWriteRootCreation) []hitl.ApprovalGrantOffer {
 	ceiling := decision.Reuse().Scope
 	if ceiling == gate.ScopeNone || strings.TrimSpace(target.Path) == "" {
 		return nil
@@ -143,10 +129,11 @@ func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarg
 		accessCopy := access
 		grantCopy := grant
 		authority := []hitl.ApprovalAuthorityDelta{{
-			Kind:          hitl.AuthorityGrantedPath,
-			Grant:         &grantCopy,
-			ChatSessionID: action.Scope.ChatSession(),
-			GrantedPath:   &accessCopy,
+			Kind:              hitl.AuthorityGrantedPath,
+			Grant:             &grantCopy,
+			ChatSessionID:     action.Scope.ChatSession(),
+			GrantedPath:       &accessCopy,
+			CreateDirectories: creations,
 		}, {
 			Kind: hitl.AuthorityGenericGrant, Grant: &grantCopy,
 		}}

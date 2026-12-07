@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -46,6 +47,7 @@ func (e *Boundary) preflightWriteRootPath(ctx context.Context, tool string, args
 }
 
 type redirectReviewExecutionKey struct{}
+type redirectReviewSubjectKey struct{}
 
 // RedirectReviewExecution identifies the reached output effect for this review.
 func RedirectReviewExecution(ctx context.Context) string {
@@ -53,15 +55,22 @@ func RedirectReviewExecution(ctx context.Context) string {
 	return execution
 }
 
+// RedirectReviewSubject returns the pathgrant.Subject for an output redirect review.
+func RedirectReviewSubject(ctx context.Context) (pathgrant.Subject, bool) {
+	subject, ok := ctx.Value(redirectReviewSubjectKey{}).(pathgrant.Subject)
+	return subject, ok
+}
+
 // ReviewRedirectRoot reviews the destination before its producer starts.
-func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext, executionID, operator, path, root string) (tools.ToolContext, error) {
+func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext, executionID, operator string, subject pathgrant.Subject) (tools.ToolContext, error) {
 	tc.Files.GrantedWriteRoots = e.actionConfineRequest(ctx, tc).GrantedWriteRoots
-	if confine.PathWithinRoots(path, tc.Files.GrantedWriteRoots) {
+	if confine.PathWithinRoots(subject.Path, tc.Files.GrantedWriteRoots) {
 		return tc, nil
 	}
 	ctx = context.WithValue(ctx, redirectReviewExecutionKey{}, executionID)
-	args := map[string]any{"command": operator + " " + path}
-	if err := e.reviewWriteRoot(ctx, "command", args, &tc, root); err != nil {
+	ctx = context.WithValue(ctx, redirectReviewSubjectKey{}, subject)
+	args := map[string]any{"command": operator + " " + subject.Path}
+	if err := e.reviewWriteRoot(ctx, "command", args, &tc, subject.Path); err != nil {
 		return tc, err
 	}
 	tc.Files.GrantedWriteRoots = e.actionConfineRequest(ctx, tc).GrantedWriteRoots
@@ -114,6 +123,11 @@ func pathPreflightReject(
 	case isolation.PathDenialControlPlanePolicy:
 		return &toolrejection.ToolReject{
 			Code: isolation.CodeControlPlaneDenied,
+			Data: map[string]any{"path": path, "capability": capability},
+		}
+	case isolation.PathDenialPathTooLong:
+		return &toolrejection.ToolReject{
+			Code: isolation.CodePathTooLong,
 			Data: map[string]any{"path": path, "capability": capability},
 		}
 	case isolation.PathDenialUserDeclined, isolation.PathDenialPriorUserDeclined, isolation.PathDenialNonHumanRejected:

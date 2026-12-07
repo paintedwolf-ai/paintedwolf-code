@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -91,6 +92,14 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 			},
 			wantWriteCode: isolation.CodeControlPlaneDenied,
 			wantReadCode:  isolation.CodeControlPlaneDenied,
+		},
+		{
+			name: "path_too_long",
+			result: PathPreflightResult{
+				DenialCause: isolation.PathDenialPathTooLong,
+			},
+			wantWriteCode: isolation.CodePathTooLong,
+			wantReadCode:  isolation.CodePathTooLong,
 		},
 		{
 			name: "user_declined",
@@ -205,7 +214,9 @@ func assertPathDenialPreflights(
 	tctxWrite := toolCtx
 	checkErr("preflightWriteRoot", exec.Boundary.preflightWriteRoot(t.Context(), "command", writeArgs, &tctxWrite), wantWriteCode)
 
-	_, redirectErr := exec.Boundary.ReviewRedirectRoot(t.Context(), toolCtx, "redirect-effect", ">", filepath.Join(target, "file.txt"), target)
+	redirectSubject, subErr := pathgrant.OutputRedirectSubject(filepath.Join(target, "file.txt"))
+	testutil.FailErr(t, "redirect subject", subErr)
+	_, redirectErr := exec.Boundary.ReviewRedirectRoot(t.Context(), toolCtx, "redirect-effect", ">", redirectSubject)
 	if !wantRuleFields {
 		checkErr("ReviewRedirectRoot", redirectErr, wantWriteCode)
 	} else if refusal, ok := guidance.RefusalFromError(redirectErr); !ok || refusal.Code() != wantWriteCode {

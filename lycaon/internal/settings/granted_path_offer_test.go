@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -649,5 +650,33 @@ func TestMultipleReadTargetsOfferOneCrossingHierarchy(t *testing.T) {
 			t.Fatalf("unrelated crossing added to hierarchy: %q after %q", path, previous)
 		}
 		previous = path
+	}
+}
+
+// TestNativeFileToolRefusesPathTooLongBeforeCard verifies D23 for native file
+// tools (read and write): canonical paths over 1023 bytes are denied with
+// SANDBOX_PATH_TOO_LONG before any approval card is required.
+func TestNativeFileToolRefusesPathTooLongBeforeCard(t *testing.T) {
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approvals", err)
+	g := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+
+	base := pathgrant.Canonical(t.TempDir())
+	longPath := base
+	for len(longPath) <= pathgrant.MaxCanonicalPathBytes {
+		longPath = filepath.Join(longPath, strings.Repeat("a", 100))
+	}
+
+	for _, tool := range []string{"read", "write", "mkdir"} {
+		t.Run(tool, func(t *testing.T) {
+			res, err := g.Evaluate(context.Background(), hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{Tool: tool, Files: []string{longPath}},
+				Scope:      hitl.ActionScope{ProjectID: "proj", ProjectDir: t.TempDir(), SessionID: "chat"},
+			})
+			testutil.FailErr(t, "evaluate "+tool, err)
+			if res == nil || !res.Denied || res.Required() || res.DenyCode != isolation.CodePathTooLong {
+				t.Fatalf("%s overlong path = %+v, want Denied with %s and Required=false", tool, res, isolation.CodePathTooLong)
+			}
+		})
 	}
 }

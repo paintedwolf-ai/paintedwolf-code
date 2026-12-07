@@ -5,11 +5,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/socketref"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -185,6 +189,39 @@ type ApprovedWriteRootCreation struct {
 	Path           string `json:"path"`
 	ParentIdentity string `json:"parent_identity,omitempty"`
 	File           bool   `json:"file,omitempty"`
+}
+
+// ApprovedCreationsForSubject binds each missing Create entry of s (shallowest
+// first) to the reviewed parent identity of the shallowest missing ancestor (D7).
+func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreation, error) {
+	if len(s.Create) == 0 {
+		return nil, nil
+	}
+	shallowest := s.Create[0]
+	parent, err := filepath.EvalSymlinks(filepath.Dir(shallowest))
+	if err != nil {
+		return nil, fmt.Errorf("locate parent of %s: %w", shallowest, err)
+	}
+	info, err := os.Lstat(parent)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("missing existing parent directory for %s", shallowest)
+	}
+	parentID, err := fspath.EntryIdentity(parent)
+	if err != nil {
+		return nil, fmt.Errorf("identify parent of %s: %w", shallowest, err)
+	}
+	out := make([]ApprovedWriteRootCreation, 0, len(s.Create))
+	for i, entry := range s.Create {
+		c := ApprovedWriteRootCreation{
+			Path: entry,
+			File: s.CreationIsFile(entry),
+		}
+		if i == 0 {
+			c.ParentIdentity = parentID
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // ApprovalControlPlaneAccess binds one-use access to its project and reviewed entry.

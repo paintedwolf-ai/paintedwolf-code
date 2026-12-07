@@ -31,10 +31,27 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	if b == nil || b.Checkpoints == nil || b.ReadRuntime == nil {
 		return out, nil
 	}
-	proposed := pathgrant.Canonical(in.ProposedReadPath)
-	if proposed == "" {
+	var pathSubject pathgrant.Subject
+	var subErr error
+	switch {
+	case in.Subject != nil:
+		pathSubject = *in.Subject
+	case in.AfterRefusal:
+		pathSubject, subErr = pathgrant.BoundaryRefusalSubject(in.ProposedReadPath, pathgrant.AccessRead, false)
+	default:
+		pathSubject, subErr = pathgrant.CapabilityRequestSubject(in.ProposedReadPath, pathgrant.AccessRead)
+	}
+	if pathgrant.IsPathTooLong(subErr) {
+		return command.SandboxReadPathResult{
+			Denied:           true,
+			DenialCause:      isolation.PathDenialPathTooLong,
+			ProposedReadPath: in.ProposedReadPath,
+		}, nil
+	}
+	if subErr != nil {
 		return out, nil
 	}
+	proposed := pathSubject.Path
 	if confine.ControlPlanePathDenied(proposed, false, in.SessionScratchRoot, in.SessionOutputRoot) {
 		if !in.AfterRefusal && in.ToolCallID != "" {
 			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessRead, in.ControlPlaneScope)

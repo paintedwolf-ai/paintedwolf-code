@@ -5,9 +5,11 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -67,7 +69,7 @@ func TestI6MkdirThenRedirectRaisesNoSecondCard(t *testing.T) {
 			folderF := filepath.Join(parent, "F")
 			fileF := filepath.Join(folderF, "f")
 
-			mkdirSubject, err := pathgrant.FileToolSubject(folderF, pathgrant.AccessWrite, true)
+			mkdirSubject, err := pathgrant.FileToolSubject("mkdir", folderF, pathgrant.AccessWrite, nil)
 			testutil.FailErr(t, "mkdir subject", err)
 			if len(mkdirSubject.Rungs) < 2 || mkdirSubject.Rungs[0] != folderF || mkdirSubject.Rungs[1] != parent {
 				t.Fatalf("unexpected rungs for F: %v", mkdirSubject.Rungs)
@@ -133,5 +135,86 @@ func TestBroadFolderContainingControlPlaneNoLongerMarkedSensitive(t *testing.T) 
 	details := checkpoints.requested.ApprovalPlan.Subject.Targets[0].Details
 	if _, hasBroadDetail := details["control_plane_within"]; hasBroadDetail {
 		t.Fatalf("broad detail control_plane_within should be removed (D4), got %+v", details)
+	}
+}
+
+// TestWriteRootAndReadPathBrokerRefusePathTooLongBeforeCard verifies D23 for
+// declared write_root and read_path requests through WriteRootCheckpointBroker.
+func TestWriteRootAndReadPathBrokerRefusePathTooLongBeforeCard(t *testing.T) {
+	base := pathgrant.Canonical(t.TempDir())
+	longPath := base
+	for len(longPath) <= pathgrant.MaxCanonicalPathBytes {
+		longPath = filepath.Join(longPath, strings.Repeat("a", 100))
+	}
+
+	checkpoints := &cannedWriteRootCheckpoints{}
+	broker := &WriteRootCheckpointBroker{
+		Checkpoints: checkpoints,
+		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
+		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
+		Posture:     func(string) gate.Posture { return gate.PostureStrict },
+	}
+
+	wRes, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+		SessionID: "chat", ProjectDir: t.TempDir(), ToolCallID: "call-w", ToolName: "command",
+		ProposedWriteRoot: longPath,
+	})
+	testutil.FailErr(t, "Authorize overlong write_root", err)
+	if !wRes.Denied || wRes.Authorized || wRes.Raised || wRes.DenialCause != isolation.PathDenialPathTooLong {
+		t.Fatalf("overlong write_root = %+v, want Denied with PathDenialPathTooLong", wRes)
+	}
+
+	rRes, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+		SessionID: "chat", ProjectDir: t.TempDir(), ToolCallID: "call-r", ToolName: "command",
+		ProposedReadPath: longPath,
+	})
+	testutil.FailErr(t, "AuthorizeRead overlong read_path", err)
+	if !rRes.Denied || rRes.Authorized || rRes.Raised || rRes.DenialCause != isolation.PathDenialPathTooLong {
+		t.Fatalf("overlong read_path = %+v, want Denied with PathDenialPathTooLong", rRes)
+	}
+	if checkpoints.requested != nil {
+		t.Fatal("overlong path minted a checkpoint")
+	}
+}
+
+// TestRedirectSubjectCarriesNestedCreationsThroughBroker verifies D7 wiring on
+// the redirect -> broker route: `> A/B/f` with A missing binds A, A/B, and f
+// (File: true) onto the card's approval authority, and a declined card leaves
+// nothing on disk.
+func TestRedirectSubjectCarriesNestedCreationsThroughBroker(t *testing.T) {
+	base := pathgrant.Canonical(t.TempDir())
+	dirA := filepath.Join(base, "A")
+	dirB := filepath.Join(dirA, "B")
+	fileF := filepath.Join(dirB, "f")
+
+	subject, err := pathgrant.OutputRedirectSubject(fileF)
+	testutil.FailErr(t, "OutputRedirectSubject", err)
+
+	checkpoints := &cannedWriteRootCheckpoints{approve: false}
+	broker := &WriteRootCheckpointBroker{
+		Checkpoints: checkpoints,
+		Runtime:     approvalstate.NewSandboxPathGrantRuntime(),
+		Posture:     func(string) gate.Posture { return gate.PostureStrict },
+	}
+	got, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+		SessionID: "chat", ProjectDir: t.TempDir(), ToolCallID: "call-redir", ToolName: "command",
+		ProposedWriteRoot: subject.Path, Subject: &subject,
+	})
+	testutil.FailErr(t, "Authorize redirect", err)
+	if !got.Raised || !got.Denied || got.Authorized || checkpoints.requested == nil {
+		t.Fatalf("declined redirect = %+v", got)
+	}
+	plan := checkpoints.requested.ApprovalPlan
+	if len(plan.Options) == 0 || len(plan.Options[0].Authority) == 0 {
+		t.Fatalf("missing options on redirect plan: %+v", plan)
+	}
+	creations := plan.Options[0].Authority[0].CreateDirectories
+	if len(creations) != 3 || creations[0].Path != dirA || creations[0].File ||
+		creations[1].Path != dirB || creations[1].File ||
+		creations[2].Path != fileF || !creations[2].File {
+		t.Fatalf("redirect creations = %+v, want [A, A/B, A/B/f(file)]", creations)
+	}
+	if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
+		t.Fatalf("declined redirect created %s: %v", dirA, err)
 	}
 }

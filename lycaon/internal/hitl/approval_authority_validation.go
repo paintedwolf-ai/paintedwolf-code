@@ -129,16 +129,27 @@ func (d ApprovalAuthorityDelta) validateFields() error {
 		}
 	}
 	if len(d.CreateDirectories) != 0 {
-		if d.Kind != AuthorityWriteRootChat {
-			return fmt.Errorf("authority %q cannot create a write-root directory", d.Kind)
+		if d.Kind != AuthorityWriteRootChat && d.Kind != AuthorityGrantedPath {
+			return fmt.Errorf("authority %q cannot create filesystem entries", d.Kind)
+		}
+		var roots []string
+		switch d.Kind {
+		case AuthorityWriteRootChat:
+			roots = d.WriteRoots
+		case AuthorityGrantedPath:
+			if d.GrantedPath == nil || !d.GrantedPath.Write {
+				return fmt.Errorf("granted-path creation requires a write grant")
+			}
+			roots = []string{d.GrantedPath.Path}
 		}
 		seen := make(map[string]bool, len(d.CreateDirectories))
-		for _, dir := range d.CreateDirectories {
-			if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path ||
-				strings.TrimSpace(dir.ParentIdentity) == "" || !slices.Contains(d.WriteRoots, dir.Path) || seen[dir.Path] {
-				return fmt.Errorf("directory creation must name an exact approved write root and its parent identity")
+		for _, entry := range d.CreateDirectories {
+			hasParent := strings.TrimSpace(entry.ParentIdentity) != "" || seen[filepath.Dir(entry.Path)]
+			if !filepath.IsAbs(entry.Path) || filepath.Clean(entry.Path) != entry.Path ||
+				!hasParent || !creationAuthorizedByRoots(entry, roots) || seen[entry.Path] {
+				return fmt.Errorf("creation entry must be covered by an approved write root and bound to a parent identity")
 			}
-			seen[dir.Path] = true
+			seen[entry.Path] = true
 		}
 	}
 	if d.Kind != AuthorityLocalListenChat && len(d.ListenPorts) != 0 {
@@ -346,4 +357,16 @@ func directoryLeasePath(grant *ApprovalGrant) *GrantedPathDelta {
 		return nil
 	}
 	return grant.GrantedPath
+}
+
+func creationAuthorizedByRoots(entry ApprovedWriteRootCreation, roots []string) bool {
+	for _, root := range roots {
+		if confine.PathAtOrUnder(entry.Path, root) {
+			return true
+		}
+		if !entry.File && confine.PathAtOrUnder(root, entry.Path) {
+			return true
+		}
+	}
+	return false
 }

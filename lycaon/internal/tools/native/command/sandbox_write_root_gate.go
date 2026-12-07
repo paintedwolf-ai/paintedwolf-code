@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // SandboxWriteRootAsk is the structured pre-spawn input for write authority.
@@ -25,6 +26,10 @@ type SandboxWriteRootAsk struct {
 	ToolName          string
 	Command           string
 	ProposedWriteRoot string
+	// Subject is the pre-built pathgrant.Subject when already constructed from a
+	// structured input (output redirect or boundary refusal). When nil, the broker
+	// constructs it via pathgrant.CapabilityRequestSubject or BoundaryRefusalSubject.
+	Subject *pathgrant.Subject
 	// CreateDirectory asks to create the exact missing directory on approval.
 	CreateDirectory bool
 	// SessionScratchRoot is the invoking session's scratch folder, the same
@@ -70,6 +75,7 @@ type SandboxReadPathAsk struct {
 	ToolName           string
 	Command            string
 	ProposedReadPath   string
+	Subject            *pathgrant.Subject
 	SessionScratchRoot string
 	SessionOutputRoot  string
 	// ReadDenyPaths are additional host-resolved exclusions for this action.
