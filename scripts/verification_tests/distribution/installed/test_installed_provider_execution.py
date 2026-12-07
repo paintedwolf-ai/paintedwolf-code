@@ -53,6 +53,18 @@ class InstalledProviderTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 404)
         self.assertFalse(fixture.thread.is_alive())
 
+    def test_http_refusal_records_only_the_known_reason(self):
+        with ProviderFixture([{'name': 'command', 'arguments': {}}]) as fixture:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            for raw in [json.dumps(dict(self.request(), model="private-fixture-text")).encode(), b"invalid JSON"]:
+                request = urllib.request.Request(fixture.base_url + '/chat/completions', data=raw,
+                                                 headers={'Content-Type':'application/json'})
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    opener.open(request, timeout=5)
+                self.assertEqual(error.exception.code, 400)
+                error.exception.close()
+            self.assertEqual(fixture.errors, ['fixture received a foreign model request', 'JSONDecodeError'])
+
     def test_gui_text_only_naming_request_never_settles_a_tool_action(self):
         fixture = ProviderFixture.gui([{'name':'command','arguments':{}}])
         request = {'model':MODEL, 'messages':[{'role':'system','content':'Name the project.'},
