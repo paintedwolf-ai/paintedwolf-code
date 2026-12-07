@@ -9,12 +9,10 @@ import type { ToolPartView } from "../tool/tool-part-model.ts";
 import {
   taskJobIdFromPart,
   taskJobIdFromToolMessage,
-  isEnqueuedWorkerDispatchResult,
 } from "../task/task-result-model.ts";
 import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import { isTaskToolName } from "../tool/tool-part-model.ts";
 import { workerOverlayOpen } from "./worker-branch-model.ts";
-import { workerFailureFromDispatchReject } from "./worker-failure-model.ts";
 import {
   collapseWorkersByIdentity,
   findSessionWorker,
@@ -24,21 +22,6 @@ export {
   collapseWorkersByIdentity,
   findSessionWorker,
 };
-
-/** Prefix for rejected dispatches without job IDs. */
-const FAILED_DISPATCH_WORKER_ID_PREFIX = "dispatch-reject:";
-
-export function failedDispatchWorkerId(toolCallId: string): string {
-  return `${FAILED_DISPATCH_WORKER_ID_PREFIX}${toolCallId.trim()}`;
-}
-
-function toolCallIdFromFailedDispatchWorkerId(
-  id: string,
-): string | undefined {
-  if (!id.startsWith(FAILED_DISPATCH_WORKER_ID_PREFIX)) return undefined;
-  const callId = id.slice(FAILED_DISPATCH_WORKER_ID_PREFIX.length).trim();
-  return callId || undefined;
-}
 
 export type WorkerRowStatus =
   | "running"
@@ -110,6 +93,20 @@ export function workerAgentLabel(worker: WorkerTask): string {
   return worker.agent_type?.trim() || "worker";
 }
 
+/** Heading for a Workers tab row; nested workers show "<name> · started by <parent>". */
+export function workerRowAgentHeading(worker: WorkerTask): string {
+  const name = worker.worker_name?.trim();
+  const agent = workerAgentLabel(worker);
+  const parent = worker.parent_worker_name?.trim();
+  if (parent) {
+    return `${name || agent} · started by ${parent}`;
+  }
+  if (name && name !== agent) {
+    return `${name} · ${agent}`;
+  }
+  return agent;
+}
+
 /** First non-empty line of text, for card titles and drawer rows. */
 export function workerBriefTitleLine(
   brief: string | undefined,
@@ -143,6 +140,7 @@ export function workerStoreFingerprint(worker: WorkerTask): string {
     worker.status,
     worker.worker_record_id ?? "",
     worker.worker_name ?? "",
+    worker.parent_worker_name ?? "",
     String(worker.round ?? ""),
     worker.result_handle ?? "",
     worker.result_disposition ?? "",
@@ -314,14 +312,43 @@ export function sortWorkerTasks(workers: WorkerTask[]): WorkerTask[] {
   });
 }
 
-/** Workers belonging to the active coordinator session. */
+/** Session IDs belonging to a root session and every nested worker child in its family. */
+export function familySessionIds(
+  workers: readonly WorkerTask[],
+  sessionId: string,
+): Set<string> {
+  const root = sessionId.trim();
+  const ids = new Set<string>();
+  if (!root) return ids;
+  ids.add(root);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const w of workers) {
+      const parent = w.parent_session_id?.trim();
+      const child = w.child_session_id?.trim();
+      if (parent && ids.has(parent) && child && !ids.has(child)) {
+        ids.add(child);
+        grew = true;
+      }
+    }
+  }
+  return ids;
+}
+
+/** Workers belonging to the active chat's session family. */
 export function workersForSession(
   workers: readonly WorkerTask[],
   sessionId: string,
 ): WorkerTask[] {
   const sid = sessionId.trim();
   if (!sid) return [...workers];
-  return workers.filter((w) => w.parent_session_id?.trim() === sid);
+  const family = familySessionIds(workers, sid);
+  return workers.filter((w) => {
+    const parent = w.parent_session_id?.trim();
+    if (!parent) return true;
+    return family.has(parent) || Boolean(w.parent_worker_name?.trim());
+  });
 }
 
 
@@ -445,17 +472,12 @@ export function taskDispatchCallForWorker(
 ): WorkerTaskDispatchCall | null {
   const id = workerId.trim();
   if (!id) return null;
-  const rejectCallId = toolCallIdFromFailedDispatchWorkerId(id);
   const childId = worker?.child_session_id?.trim() || "";
   const workerName = worker?.worker_name?.trim() || "";
   let matched: WorkerTaskDispatchCall | null = null;
   let fallback: WorkerTaskDispatchCall | null = null;
   forEachStructuredToolResult(messages, ({ call, result }) => {
     if (!call.name?.trim() || !isTaskToolName(call.name)) return;
-    if (rejectCallId && call.id?.trim() === rejectCallId) {
-      matched = { tool: call.name, args: call.args ?? {} };
-      return true;
-    }
     const jobId = taskJobIdFromToolMessage(result);
     if (jobId === id) {
       matched = { tool: call.name, args: call.args ?? {} };
@@ -683,12 +705,6 @@ export function matchWorkerForTask(
     );
     if (byName) return byName;
   }
-  const callId = part.toolCallId?.trim();
-  if (callId) {
-    const rejectId = failedDispatchWorkerId(callId);
-    const byReject = available.find((w) => w.id === rejectId);
-    if (byReject) return byReject;
-  }
 
   return undefined;
 }
@@ -732,59 +748,11 @@ export function canCancelWorker(worker: WorkerTask): boolean {
   return worker.status === "running" || worker.status === "pending" || worker.status === "waiting" || worker.status === "held";
 }
 
-/** Active workers and completed workers with unmerged overlays. */
-export function liveWorkerRows(workers: readonly WorkerTask[]): WorkerTask[] {
-  return sortWorkerTasks([...workers]).filter((w) => {
-    const status = workerRowStatus(w);
-    return status === "running" || status === "open";
-  });
-}
-
-/** Failed and canceled workers appear only in verbose mode. */
+/** Real worker jobs for the session family, including failed and canceled runs. */
 export function sessionWorkerRows(
   workers: readonly WorkerTask[],
-  opts?: { verboseMode?: boolean },
 ): WorkerTask[] {
-  const verboseMode = opts?.verboseMode ?? false;
-  return sortWorkerTasks([...workers]).filter((w) => {
-    if (w.status === "failed" || w.status === "canceled") return verboseMode;
-    return true;
-  });
-}
-
-/** Derive failed dispatch rows without a job ID. */
-export function failedDispatchWorkersFromMessages(
-  sessionId: string,
-  messages: readonly Message[],
-): WorkerTask[] {
-  const sid = sessionId.trim();
-  if (!sid) return [];
-  const rows: WorkerTask[] = [];
-  forEachStructuredToolResult(messages, ({ call, result }) => {
-    const callId = call.id?.trim();
-    const toolName = call.name?.trim() ?? "";
-    if (!callId || !isTaskToolName(toolName)) return;
-    const outcome = result.tool_result?.outcome;
-    if (outcome !== "rejected" && outcome !== "error") return;
-    if (isEnqueuedWorkerDispatchResult(toolName, result)) return;
-    const args = call.args ?? {};
-    const brief = dispatchBriefFromArgs(args);
-    const failure = workerFailureFromDispatchReject(
-      result.tool_result?.feedback?.[0]?.code,
-    );
-    rows.push({
-      id: failedDispatchWorkerId(callId),
-      parent_session_id: sid,
-      agent_type: dispatchAgentTypeFromArgs(args) || "worker",
-      status: "failed",
-      brief: brief || undefined,
-      failure,
-      error: failure.message,
-      created_at:
-        result.created_at?.trim() || new Date(0).toISOString(),
-    });
-  });
-  return rows;
+  return sortWorkerTasks([...workers]);
 }
 
 export function workerDependencyLabel(worker: WorkerTask): string | undefined {

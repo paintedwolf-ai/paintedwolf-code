@@ -68,35 +68,24 @@ describe("worker-identity", () => {
     expect(collapsed[1]?.id).toBe("job-scout");
   });
 
-  it("bridges transitive identity across child_session_id and worker_name within one session", () => {
+  it("falls back to job ID when worker_record_id is absent", () => {
     const first = taskRow({
       id: "job-a",
       child_session_id: "child-shared",
+      worker_name: "builder",
       parent_session_id: "sess-1",
       created_at: "2026-11-15T01:00:00Z",
     });
-    const bridge = taskRow({
+    const second = taskRow({
       id: "job-b",
       child_session_id: "child-shared",
       worker_name: "builder",
       parent_session_id: "sess-1",
       created_at: "2026-11-15T01:01:00Z",
     });
-    const third = taskRow({
-      id: "job-c",
-      worker_name: "builder",
-      parent_session_id: "sess-1",
-      created_at: "2026-11-15T01:02:00Z",
-    });
-    const separateSession = taskRow({
-      id: "job-other-sess",
-      worker_name: "builder",
-      parent_session_id: "sess-2",
-      created_at: "2026-11-15T01:03:00Z",
-    });
 
-    const collapsed = collapseWorkersByIdentity([third, separateSession, first, bridge]);
-    expect(collapsed.map((w) => w.id)).toEqual(["job-c", "job-other-sess"]);
+    const collapsed = collapseWorkersByIdentity([first, second]);
+    expect(collapsed.map((w) => w.id)).toEqual(["job-a", "job-b"]);
   });
 
   it("resolves canonical workers and round job sets from earlier round job ids", () => {

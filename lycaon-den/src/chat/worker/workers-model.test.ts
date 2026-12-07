@@ -20,12 +20,10 @@ import {
   workersForSession,
   workerRowStatus,
   workerDependencyLabel,
+  workerRowAgentHeading,
   workerStoreFingerprint,
   workerTasksSliceEqual,
-  failedDispatchWorkersFromMessages,
-  failedDispatchWorkerId,
   sessionWorkerRows,
-  liveWorkerRows,
   taskDispatchCallForWorker,
 } from "./workers-model.ts";
 import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
@@ -443,88 +441,41 @@ describe("workers-model", () => {
     ).toBe("job-2");
   });
 
-  it("derives failed-dispatch workers from rejected task tools", () => {
-    const messages = [
-      {
-        id: "a1",
-        role: "assistant" as const, origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-        content: "",
-        tool_calls: [
-          {
-            id: "call_task_1",
-            name: "task",
-            args: {
-              agent_type: "repo-researcher",
-              brief: { goal: "Focus on the CLI.", done_when: ["Return results."] },
-            },
-          },
-        ],
-        created_at: "t1",
-      },
-      {
-        id: "tr1",
-        role: "tool" as const, origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
-        content:
-          "Rejected: You called task but no progress checklist exists yet.\n\nCode: PROGRESS_MISSING",
-        tool_result: {
-          content:
-            "Rejected: You called task but no progress checklist exists yet.\n\nCode: PROGRESS_MISSING",
-          outcome: "rejected" as const,
-          feedback: [{ code: "PROGRESS_MISSING" }],
-          tool: "task",
-          tool_call_id: "call_task_1",
-          assistant_message_id: "a1",
-          tool_args: {
-            agent_type: "repo-researcher",
-            brief: { goal: "Focus on the CLI.", done_when: ["Return results."] },
-          },
-        },
-        created_at: "t2",
-      },
-    ];
-    const derived = failedDispatchWorkersFromMessages("sess-1", messages);
-    expect(derived).toHaveLength(1);
-    expect(derived[0]?.id).toBe(failedDispatchWorkerId("call_task_1"));
-    expect(derived[0]?.status).toBe("failed");
-    expect(derived[0]?.agent_type).toBe("repo-researcher");
-    expect(derived[0]?.failure?.code).toBe("PROGRESS_MISSING");
-    expect(
-      taskDispatchCallForWorker(messages, derived[0]!.id)?.args.agent_type,
-    ).toBe("repo-researcher");
-    const part: ToolPartView = {
-      id: "a1:call_task_1",
-      toolCallId: "call_task_1",
-      assistantMessageId: "assistant-message",
-      messageId: "a1",
-      tool: "task",
-      kind: "task",
-      status: "error",
-      args: {
-        agent_type: "repo-researcher",
-        brief: { goal: "Focus on the CLI.", done_when: ["Return results."] },
-      },
-      error: messages[1]!.content,
+  it("includes nested grandchild workers in the session family and formats their heading", () => {
+    const child: WorkerTask = {
+      ...worker("job-child", "running", "2026-01-01T00:01:00Z"),
+      parent_session_id: "sess-1",
+      child_session_id: "child-1",
+      worker_name: "audit",
     };
-    expect(matchWorkerForTask(part, derived, { sessionId: "sess-1" })?.id).toBe(
-      derived[0]!.id,
-    );
+    const grandchild: WorkerTask = {
+      ...worker("job-grandchild", "running", "2026-01-01T00:02:00Z"),
+      parent_session_id: "child-1",
+      child_session_id: "grandchild-1",
+      worker_name: "sub-audit",
+      parent_worker_name: "audit",
+    };
+    const unrelated: WorkerTask = {
+      ...worker("job-other", "running", "2026-01-01T00:03:00Z"),
+      parent_session_id: "sess-other",
+    };
+    const family = workersForSession([child, grandchild, unrelated], "sess-1");
+    expect(family.map((w) => w.id)).toEqual(["job-child", "job-grandchild"]);
+    expect(workerRowAgentHeading(grandchild)).toBe("sub-audit · started by audit");
   });
 
-  it("sessionWorkerRows keeps history and gates failed on verbose", () => {
+  it("sessionWorkerRows lists failed and canceled real jobs in normal mode", () => {
     const rows = [
-      worker("job-run", "running", "2026-01-01T00:02:00Z"),
-      worker("job-done", "complete", "2026-01-01T00:01:00Z"),
-      worker("job-fail", "failed", "2026-01-01T00:00:00Z"),
+      worker("job-run", "running", "2026-01-01T00:03:00Z"),
+      worker("job-done", "complete", "2026-01-01T00:02:00Z"),
+      worker("job-fail", "failed", "2026-01-01T00:01:00Z"),
+      worker("job-cancel", "canceled", "2026-01-01T00:00:00Z"),
     ];
-    expect(liveWorkerRows(rows).map((w) => w.id)).toEqual(["job-run"]);
-    expect(sessionWorkerRows(rows, { verboseMode: false }).map((w) => w.id)).toEqual([
-      "job-run",
-      "job-done",
-    ]);
-    expect(sessionWorkerRows(rows, { verboseMode: true }).map((w) => w.id)).toEqual([
+    expect(sessionWorkerRows(rows).map((w) => w.id)).toEqual([
       "job-run",
       "job-done",
       "job-fail",
+      "job-cancel",
     ]);
   });
 });
