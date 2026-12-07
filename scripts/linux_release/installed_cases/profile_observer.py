@@ -15,7 +15,7 @@ import yaml
 from .products import require_owned_guest
 from .app import engine_image
 
-TOOLS = frozenset({'command', 'read', 'write', 'edit', 'list', 'search', 'view_image', 'page_open',
+TOOLS = frozenset({'command', 'python', 'read', 'write', 'edit', 'list', 'search', 'view_image', 'page_open', 'capture_page',
                    'terminal_open', 'terminal_send', 'terminal_read', 'terminal_close'})
 COLUMNS = {
     'projects': {'id': 'TEXT'},
@@ -173,6 +173,30 @@ def _bounded_codes(raw_codes) -> list[str]:
             not isinstance(code, str) or not 1 <= len(code) <= 128 for code in parsed):
         raise ValueError('profile observer tool codes exceed declared bound')
     return list(parsed)
+
+
+def fixture_call_ids(app, session_id, tool, arguments):
+    """Read host call IDs for exactly the arguments supplied by this local fixture."""
+    identifier(session_id)
+    if tool not in TOOLS:
+        raise ValueError("undeclared installed fixture tool")
+    with _database(app) as connection:
+        found = rows(connection.execute("""
+            SELECT json_extract(call.value,'$.id'), json_extract(call.value,'$.args')
+            FROM messages AS m, json_each(
+                CASE WHEN length(CAST(m.tool_calls_json AS BLOB)) <= 65536
+                THEN m.tool_calls_json ELSE '[]' END) AS call
+            WHERE m.session_id=? AND m.role='assistant' AND json_extract(call.value,'$.name')=?
+            AND NOT coalesce(json_extract(call.value,'$.args_truncated'), 0)
+            AND NOT coalesce(json_extract(call.value,'$.args_malformed'), 0)
+            UNION ALL
+            SELECT json_extract(m.tool_result_json,'$.tool_call_id'), json_extract(m.tool_result_json,'$.tool_args')
+            FROM messages AS m
+            WHERE m.session_id=? AND m.role='tool' AND length(CAST(m.tool_result_json AS BLOB)) <= 1048576
+            AND json_extract(m.tool_result_json,'$.tool')=?
+            LIMIT 257""", (session_id, tool, session_id, tool)))
+    return {call_id for call_id, raw in found if isinstance(call_id, str) and
+            re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", call_id) and raw and json.loads(raw) == arguments}
 
 
 def invocations(app, session_id, tool_names, *, include_result: bool = False):

@@ -31,15 +31,18 @@ class ProviderFixture:
         self.calls = copy.deepcopy(calls)
         self.observations = []
         self.discovery_observations = []
+        self.errors = []
         self.lock = threading.Lock()
         self.server = None
         self.thread = None
         self.gui_purpose = False
+        self.supports_vision = False
 
     @classmethod
-    def gui(cls, calls: list[dict]):
+    def gui(cls, calls: list[dict], *, vision: bool = False):
         fixture = cls(calls)
         fixture.gui_purpose = True
+        fixture.supports_vision = bool(vision)
         return fixture
 
     def completion(self, request: dict) -> dict:
@@ -54,7 +57,18 @@ class ProviderFixture:
                      if isinstance(row, dict) and row.get('type') == 'function'
                      and isinstance(row.get('function'), dict)
                      and isinstance(row['function'].get('name'), str)}
-        last_user = max((i for i, row in enumerate(messages) if row['role'] == 'user'), default=-1)
+        def _is_visual_projection(row: dict) -> bool:
+            content = row.get('content')
+            return (
+                row.get('role') == 'user'
+                and isinstance(content, list)
+                and any(isinstance(part, dict) and part.get('type') == 'image_url' for part in content)
+            )
+
+        last_user = max(
+            (i for i, row in enumerate(messages) if row['role'] == 'user' and not _is_visual_projection(row)),
+            default=-1,
+        )
         turn_messages = messages[last_user + 1:]
         expected_names = [call['name'] for call in self.calls]
         candidate_matches: list[list[str]] = []
@@ -152,7 +166,7 @@ class ProviderFixture:
                             'path': '/v1/model/info', 'structured_tools': True, 'fixture_credential_observed': True})
                     return self.respond(200, {'data': [{'model_name': MODEL, 'model_info': {
                         'mode': 'chat', 'max_input_tokens': 131072, 'supports_function_calling': True,
-                        'supports_vision': False, 'supports_reasoning': False,
+                        'supports_vision': bool(fixture.supports_vision), 'supports_reasoning': False,
                         'supports_response_schema': False, 'supports_prompt_caching': False}}]})
                 if self.path != '/v1/models':
                     return self.respond(404, {'error': 'fixture-path-refused'})
@@ -186,7 +200,10 @@ class ProviderFixture:
                     self.send_header('Content-Length', str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
-                except (ValueError, TypeError, OSError):
+                except (ValueError, TypeError, OSError) as exc:
+                    with fixture.lock:
+                        if len(fixture.errors) < 16:
+                            fixture.errors.append(type(exc).__name__)
                     self.respond(400, {'error': 'fixture-request-refused'})
 
         # The kernel picks a free loopback port; the GUI case types the bound

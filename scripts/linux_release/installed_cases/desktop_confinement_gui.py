@@ -12,6 +12,7 @@ import socket
 import sys
 import tempfile
 import threading
+import traceback
 import uuid
 
 from .app import InstalledApp
@@ -90,8 +91,19 @@ def hosted_egress_control():
 
 
 def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
-    with hosted_egress_control() as peer:
-        return filesystem_egress_with_peer(binding, peer)
+    try:
+        with hosted_egress_control() as peer:
+            return filesystem_egress_with_peer(binding, peer)
+    except (ValueError, TypeError, KeyError) as error:
+        refusal = CaseFailed('installed-egress-controller-rejected-an-observation')
+        refusal.observations = {
+            'reason': str(refusal), 'exception_type': type(error).__name__,
+            'controller_locations': [
+                {'module': Path(frame.filename).name, 'line': frame.lineno, 'function': frame.name}
+                for frame in traceback.extract_tb(error.__traceback__)[-8:]
+            ],
+        }
+        raise refusal from None
 
 
 def filesystem_egress_with_peer(binding: dict, peer) -> tuple[str, dict, dict]:
