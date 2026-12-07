@@ -37,7 +37,7 @@ func assertResolvedProfileWriteScope(ctx context.Context, boundary *sandbox.Boun
 	}
 	profile := tctx.ProfileID()
 	projectDir, scopeRel := workerWriteScopeDir(tctx, resolved)
-	if profile == coordinatorProfileID && tctx.Turn.TurnSurfaceID == toolcontract.SurfaceImplementInvestigate {
+	if profile == coordinatorProfileID && surface.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
 		if progress.IsShadowBoardPath(path) {
 			return &toolrejection.ToolReject{
 				Code: "COORDINATOR_PROGRESS_SHADOW_BOARD",
