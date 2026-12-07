@@ -615,3 +615,56 @@ func TestBuildTurnRequestBoundsStateAndTranscriptReadings(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildTurnRequestCancellationDoesNotLeakSessionState verifies that when
+// BuildMessages fails or is cancelled after stamping SessionState onto the
+// passed frame, st.coordinatorFrame.SessionState remains nil and a subsequent
+// request does not inherit stale state.
+func TestBuildTurnRequestCancellationDoesNotLeakSessionState(t *testing.T) {
+	t.Parallel()
+
+	sess := &api.Session{
+		ID:        "coord-cancel",
+		ProjectID: "proj-cancel",
+		AgentType: "coordinator",
+		Mode:      api.SessionModeAgent,
+		Posture:   api.SessionPostureBuild,
+	}
+	st := &promptLoopTurnState{
+		coordinatorFrame: inject.CoordinatorTurnFrame{
+			RunContext: api.CoordinatorRunContext{RunID: "run-cancel", CurrentPhase: "work"},
+		},
+		coordinatorFrameReady: true,
+	}
+
+	var calls int
+	var seenIncoming []bool
+	ctxDeps := ContextDeps{
+		BuildMessages: func(_ context.Context, _ *api.Session, _ []api.Message, f *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+			calls++
+			seenIncoming = append(seenIncoming, f != nil && f.SessionState != nil)
+			if f != nil {
+				stamped := surface.ImplementSessionState{BatchSeq: calls}
+				f.SessionState = &stamped
+			}
+			return nil, context.Canceled
+		},
+	}
+	turn := NewPromptLoop(PromptLoopDeps{Context: ctxDeps}).Model
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := turn.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 4, false, st); err != context.Canceled {
+		t.Fatalf("first buildTurnRequest err = %v, want context.Canceled", err)
+	}
+	if st.coordinatorFrame.SessionState != nil {
+		t.Fatal("st.coordinatorFrame.SessionState leaked after cancelled BuildMessages")
+	}
+
+	if _, err := turn.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 1, 4, false, st); err != context.Canceled {
+		t.Fatalf("second buildTurnRequest err = %v, want context.Canceled", err)
+	}
+	if len(seenIncoming) != 2 || seenIncoming[0] || seenIncoming[1] {
+		t.Fatalf("BuildMessages observed leaked incoming SessionState: %v", seenIncoming)
+	}
+}
