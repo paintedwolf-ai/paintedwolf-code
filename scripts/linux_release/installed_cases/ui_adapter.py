@@ -195,19 +195,21 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
     nav: list[str] = []
     deadline = time.monotonic() + timeout
     expanded = getattr(ui.api, 'STATE_EXPANDED', None)
+    forward = ('AI providers', 'Add a provider', 'Settings')
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         buttons, _ = _visible_controls(ui, min(deadline, time.monotonic() + 5.0))
         if 'Add AI provider' in buttons:
             return nav
-        for label in ('AI providers', 'Add a provider', 'Settings'):
+        for label in forward:
             node = buttons.get(label)
-            if node is None or label in nav:
+            if node is None:
                 continue
             if label == 'Settings' and expanded is not None and node.getState().contains(expanded):
                 continue
             # The Settings action toggles a fold. Wait for an accepted transition to render.
             if _activate_control(node):
                 nav.append(label)
+                forward = forward[:forward.index(label)]
                 break
         time.sleep(0.15)
     return nav
