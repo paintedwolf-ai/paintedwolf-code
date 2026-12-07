@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/api/capabilityadmin"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -167,8 +169,14 @@ func TestAppBuildDeferredGateCapabilityGrantStoreWiring(t *testing.T) {
 		CheckpointID:  "cp-restore",
 		Delta:         hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: &crossChatGrant},
 	})
-	if err == nil || !strings.Contains(err.Error(), "another chat") {
-		t.Fatalf("cross-chat RestoreUnavailableSocketIntent err = %v, want belongs to another chat", err)
+	if !errors.Is(err, capabilityadmin.ErrSocketIntentAnotherChat) {
+		t.Fatalf("cross-chat RestoreUnavailableSocketIntent err = %v, want %v", err, capabilityadmin.ErrSocketIntentAnotherChat)
+	}
+	if held, found := capStore.FindGrantByID("grant_app_sock"); !found || held.ChatSessionID != "chat-app-1" {
+		t.Fatalf("grant_app_sock after refused cross-chat restore: found=%v chat=%q, want chat-app-1", found, held.ChatSessionID)
+	}
+	if otherGrants := capStore.ListGrants("chat-app-other"); len(otherGrants) != 0 {
+		t.Fatalf("chat-app-other received unexpected grants after refused cross-chat restore: %+v", otherGrants)
 	}
 
 	// Revoke the socket grant through built capabilityadmin.

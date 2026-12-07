@@ -2,12 +2,16 @@ package capabilityadmin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
+
+// ErrSocketIntentAnotherChat reports that a saved socket intent's grant ID is already held by another chat session.
+var ErrSocketIntentAnotherChat = errors.New("saved socket intent belongs to another chat")
 
 // RestoreUnavailableSocketIntent restores reviewable history into the gate store without live grants.
 func (s *Installation) RestoreUnavailableSocketIntent(ctx context.Context, saved hitl.ChatGrant) error {
@@ -38,7 +42,7 @@ func (s *Installation) RestoreUnavailableSocketIntent(ctx context.Context, saved
 		defer s.authorityMu.Unlock()
 	}
 	if existing, exists := store.FindGrantByID(saved.ID); exists && existing.ChatSessionID != chatSessionID {
-		return fmt.Errorf("saved socket intent belongs to another chat")
+		return ErrSocketIntentAnotherChat
 	}
 	grant := *delta.Grant
 	grant.ID = saved.ID
