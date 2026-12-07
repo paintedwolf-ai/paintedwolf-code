@@ -1,6 +1,7 @@
 """Observe an installed folder chooser against a private bus without a portal provider."""
 from contextlib import contextmanager
 from pathlib import Path
+import json
 import shutil
 import subprocess
 import tempfile
@@ -83,6 +84,26 @@ def without_portal():
                         owned.wait()
 
 
+@contextmanager
+def refusing_portal(address, atspi, absent):
+    with tempfile.TemporaryDirectory(prefix="pw-chooser-denial-") as scratch:
+        trace = Path(scratch) / "calls.jsonl"
+        process = subprocess.Popen(
+            ["/usr/bin/python3", str(Path(__file__).with_name("accessibility_bus.py")), address, atspi, str(trace)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            deadline = time.monotonic() + 4
+            while process.poll() is None and absent() and time.monotonic() < deadline:
+                time.sleep(.05)
+            if process.poll() is not None or absent():
+                raise CaseUnavailable("private-folder-chooser-refusal-provider-did-not-start")
+            yield trace
+        finally:
+            process.terminate()
+            process.wait(timeout=4)
+
+
 def open_folder_without_portal(binding: dict) -> dict:
     from ..desktop_portal_files import _click_open_folder, _navigate_to_home_for_open_folder
     from ..ui_adapter import dismiss_first_run_gate
@@ -93,26 +114,48 @@ def open_folder_without_portal(binding: dict) -> dict:
             interactive_window(app)
             dismiss_first_run_gate(ui)
             _navigate_to_home_for_open_folder(ui)
+            with refusing_portal(address, atspi, absent) as trace:
+                _click_open_folder(ui)
+                try:
+                    denied = _error_notice(ui, "Desktop file chooser portal denied access")
+                except (CaseFailed, CaseUnavailable) as error:
+                    error.observations = {**getattr(error, "observations", {}),
+                                          "chooser_calls": trace.read_text().splitlines()[:4] if trace.exists() else []}
+                    raise
+                calls = [json.loads(line) for line in trace.read_text().splitlines()]
+                if (len(calls) != 1 or calls[0]["method"] != "OpenFile"
+                        or calls[0]["directory"] is not True or not calls[0]["parent_window"]):
+                    raise CaseFailed("installed-folder-chooser-missing-owned-denial-call")
+            if not absent():
+                raise CaseFailed("private-folder-chooser-owner-was-not-released")
             _click_open_folder(ui)
-            notice = _error_notice(ui)
+            notice = _error_notice(ui, _UNAVAILABLE)
             healthy = app.request("GET", "/health")["status"] == 200 and app.process.poll() is None
             if not (healthy and absent()):
                 raise CaseFailed("folder-chooser-loss-did-not-preserve-the-app-and-absent-service")
             return {"alive": healthy, "structured_error_surfaced": True, "error_notice": notice,
+                    "denial_notice": denied, "denied_call": calls[0],
                     "portal_owner_present": False, "interactive_window": interactive_window(app)}
 
 
-def _error_notice(ui: DesktopUI) -> str:
+def _error_notice(ui: DesktopUI, expected: str = _UNAVAILABLE) -> str:
     deadline = time.monotonic() + 15
+    observed = set()
     while time.monotonic() < deadline:
         try:
             for _, window in ui.windows(deadline):
                 for node in ui.descendants(window, deadline):
                     label = (node.name or "").strip()
-                    if _UNAVAILABLE in label and ui.visible(node):
+                    if label and node.getRole() == ui.api.ROLE_LIST_ITEM and ui.visible(node):
+                        observed.add(label[:360])
+                    if expected in label and ui.visible(node):
                         return label[:360]
         except Exception as error:
+            if isinstance(error, CaseUnavailable) and time.monotonic() >= deadline:
+                break
             if not retry_inventory(ui.app, error):
                 raise
         time.sleep(.1)
-    raise CaseFailed("installed-app-did-not-surface-folder-portal-unavailability")
+    error = CaseFailed("installed-app-did-not-surface-folder-chooser-result")
+    error.observations = {"expected": expected, "observed_notice_rows": sorted(observed)[:12]}
+    raise error
