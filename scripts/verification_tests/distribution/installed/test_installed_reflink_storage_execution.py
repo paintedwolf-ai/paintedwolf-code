@@ -469,7 +469,7 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
                 with self.assertRaises(CaseFailed):
                     drs._verify_app_volume_storage_io(_binding(), vol, "ext4")
 
-        # 5. Remaining UI observer + volume I/O negative controls (broken node, transient windows, unhealthy health, mutation, invalid rev)
+        # 5. UI observer + volume I/O negative controls (broken node, transient windows, unhealthy, mutation).
         class _BrokenNode:
             @property
             def name(self):
