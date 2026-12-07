@@ -40,7 +40,11 @@ class ReconnectProvider(ProviderFixture):
             yield {'index': 0, 'delta': {}, 'finish_reason': 'stop'}
 
 
-def canceled_streams(path, opened_after, switching_at):
+def canceled_streams(path, opened_after, switching_at, counts=None):
+    if counts is None:
+        counts = {}
+    counts.clear()
+    counts.update(capture=path.is_file(), http=0, session_streams=0, canceled=0, before=0, after=0)
     if not path.is_file():
         return []
     if path.stat().st_size > 16 << 20:
@@ -52,15 +56,22 @@ def canceled_streams(path, opened_after, switching_at):
                 break
             record = json.loads(line)
             dims = record.get('dimensions', {})
-            if (record.get('kind') != 'operation' or record.get('operation') != 'http.request'
-                    or record.get('outcome') != 'canceled' or dims.get('method') != 'GET'
-                    or dims.get('route') != '/v1/sessions/{id}/stream' or dims.get('status') != '200'):
+            if record.get('kind') != 'operation' or record.get('operation') != 'http.request':
                 continue
+            counts['http'] += 1
+            if dims.get('method') != 'GET' or dims.get('route') != '/v1/sessions/{id}/stream':
+                continue
+            counts['session_streams'] += 1
+            if record.get('outcome') != 'canceled' or dims.get('status') != '200':
+                continue
+            counts['canceled'] += 1
             duration = record.get('duration_us')
             if type(duration) is not int or duration <= 0:
                 continue
             finished = datetime.fromisoformat(record['time'].replace('Z', '+00:00')).timestamp()
             started = finished - duration / 1_000_000
+            counts['before'] += int(started < opened_after or finished < switching_at)
+            counts['after'] += int(started > switching_at)
             if opened_after <= started <= switching_at <= finished:
                 results.append({'started_at': started, 'finished_at': finished, 'duration_us': duration})
     return results
@@ -68,14 +79,15 @@ def canceled_streams(path, opened_after, switching_at):
 
 def wait_canceled_stream(path, opened_after, switching_at):
     deadline = time.monotonic() + 15
+    counts = {}
     while time.monotonic() < deadline:
-        spans = canceled_streams(path, opened_after, switching_at)
+        spans = canceled_streams(path, opened_after, switching_at, counts)
         if len(spans) == 1:
             return spans[0]
         if len(spans) > 1:
             raise CaseUnavailable('more than one live session stream overlapped the native switch')
         time.sleep(.1)
-    raise CaseUnavailable('the installed engine did not record the owned session stream closing on the native switch')
+    raise CaseUnavailable(f'the installed engine did not record the owned session stream closing on the native switch: {counts}')
 
 
 def current_project(ui, project):
