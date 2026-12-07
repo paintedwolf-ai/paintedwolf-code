@@ -365,6 +365,43 @@
   text-align: center;
 }
 
+/* Stack saved-approval toolbar and grant rows in narrow columns so subjects and Revoke never clip. */
+@container den-settings-col (max-width: 34rem) {
+  .den-saved-approvals .den-browse-chrome__primary {
+    flex-wrap: wrap;
+  }
+  .den-saved-approvals .den-browse-chrome__primary-slot {
+    flex: 1 1 12rem;
+  }
+  .den-saved-approvals .den-browse-chrome__primary-slot input {
+    width: 100%;
+    min-width: 0;
+  }
+  .den-saved-approvals-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 6px 10px;
+  }
+  .den-saved-approvals-row > .den-saved-approvals-kind {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+  .den-saved-approvals-row > button {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .den-saved-approvals-row > .den-saved-approvals-main,
+  .den-saved-approvals-row > .den-saved-approvals-dates {
+    grid-column: 1 / -1;
+  }
+  .den-saved-approvals-what code,
+  .den-saved-approvals-detail {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 @utility den-settings-model-policy {
   display: flex;
   flex-direction: column;
