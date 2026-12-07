@@ -190,7 +190,7 @@ func workerProjectFromRootMap(p *project.Project, rootMap []projectroot.RootRef)
 		attached[r.ID] = true
 	}
 	scoped := *p
-	scoped.Outside = project.Outside{}
+	scoped.Outside = project.Root{}
 	scoped.Roots = make([]project.Root, 0, len(rootMap))
 	for _, r := range rootMap {
 		if !attached[r.ID] {

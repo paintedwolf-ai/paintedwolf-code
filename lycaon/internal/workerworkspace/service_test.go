@@ -56,7 +56,7 @@ func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string)
 func newTestEnv(t *testing.T) (db.Handle, *store.Repositories, project.Registry, *worker.SQLQueue, *project.Project, string, *wire.Session) {
 	t.Helper()
 	database := testdbfixture.Open(t, "ww04.db")
-	repos := store.NewRepositories(database)
+	repos := store.NewSQL(database)
 	projects := project.NewSQLRegistry(database)
 	primary := t.TempDir()
 	p, err := projecttest.CreateWithRoot(t.Context(), projects, primary)
