@@ -701,6 +701,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
 
       fixture.setNaturalScrollHeight(1700);
       fixture.motion.notifyLayoutMutated();
+      frames.flush(1, 0);
       expect(extentHoldRecords).toHaveLength(1);
       expect(extentHoldRecords[0]).toContain("holders=undeclared_contraction");
       expect(extentHoldRecords[0]).toContain("to=300");
