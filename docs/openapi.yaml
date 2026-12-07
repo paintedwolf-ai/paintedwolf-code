@@ -712,6 +712,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: Worker workspace was replaced by a newer incarnation (worker_workspace_replaced)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '410':
           description: Worker workspace tree is gone and cannot be restored (worker_workspace_gone)
           content:

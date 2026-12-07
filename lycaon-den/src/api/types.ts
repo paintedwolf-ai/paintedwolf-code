@@ -20277,6 +20277,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description Worker workspace was replaced by a newer incarnation (worker_workspace_replaced) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Worker workspace tree is gone and cannot be restored (worker_workspace_gone) */
             410: {
                 headers: {
