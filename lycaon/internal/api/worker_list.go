@@ -339,7 +339,7 @@ func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, j
 	for _, callID := range candidates {
 		raw, err := q.GetWorkerSummaryByToolCallID(ctx, db.GetWorkerSummaryByToolCallIDParams{
 			SessionID:  parentSessionID,
-			ToolCallID: callID,
+			ToolCallID: db.NullString(callID),
 		})
 		if err != nil || strings.TrimSpace(raw) == "" {
 			continue

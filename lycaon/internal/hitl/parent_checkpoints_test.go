@@ -94,13 +94,10 @@ func TestPendingCheckpointScopeAgeAndIsolation(t *testing.T) {
 
 func TestParentCheckpointQueryIncludesGrandchildAndResolvesFamilyRoot(t *testing.T) {
 	database := testdbfixture.Open(t, "grandchild-checkpoints.db")
-	for _, id := range []string{"root", "child", "grandchild", "other"} {
-		testdbseed.InsertSession(t, database, id, "p")
-	}
-	_, err := database.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'root', root_session_id = 'root', mode = NULL, started = 0 WHERE id = 'child'`)
-	testutil.FailErr(t, "link child session", err)
-	_, err = database.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'child', root_session_id = 'root', mode = NULL, started = 0 WHERE id = 'grandchild'`)
-	testutil.FailErr(t, "link grandchild session", err)
+	testdbseed.InsertSession(t, database, "root", "p")
+	testdbseed.InsertChildSession(t, database, "child", "root")
+	testdbseed.InsertChildSession(t, database, "grandchild", "child")
+	testdbseed.InsertSession(t, database, "other", "p")
 
 	store := hitl.NewSQLStore(database)
 	for _, id := range []string{"grandchild", "other"} {
