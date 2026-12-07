@@ -307,6 +307,8 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			}
 			if delta.Kind == AuthorityCurrentAction {
 				covered["secret"] = true
+				covered["write_path"] = true
+				covered["read_path"] = true
 			}
 			covered["action"] = true
 			// Current-action covers both local-network axes on this spawn.

@@ -397,9 +397,9 @@ func TestProtectedReadSetSharesOneReview(t *testing.T) {
 		t.Fatalf("reviews = %d, command calls = %d", len(f.checkpoints.requests), f.invocations)
 	}
 	var reviewed []string
-	for _, target := range f.checkpoints.requests[0].ApprovalPlan.Subject.Targets {
-		if target.Kind == "read_path" {
-			reviewed = append(reviewed, target.Label)
+	for _, subj := range f.checkpoints.requests[0].ApprovalPlan.PathSubjects {
+		if subj.Access == pathgrant.AccessRead {
+			reviewed = append(reviewed, subj.Path)
 		}
 	}
 	slices.Sort(reviewed)
@@ -453,12 +453,12 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	if req.ToolCallID != in.ToolCallID || req.ProposedAction.Invocation.ActionID != in.ActionID {
 		t.Fatalf("review lost the finished action identity: %+v", req.ProposedAction.Invocation)
 	}
-	targets := map[string]string{}
-	for _, target := range req.ApprovalPlan.Subject.Targets {
-		targets[target.Kind] = target.Label
+	targets := map[pathgrant.Access]string{}
+	for _, subj := range req.ApprovalPlan.PathSubjects {
+		targets[subj.Access] = subj.Path
 	}
-	if len(req.ApprovalPlan.Subject.Targets) != 2 || targets["read_path"] != pathgrant.Canonical(read) || targets["write_root"] != pathgrant.Canonical(write) {
-		t.Fatalf("review targets = %+v", req.ApprovalPlan.Subject.Targets)
+	if len(req.ApprovalPlan.PathSubjects) != 2 || targets[pathgrant.AccessRead] != pathgrant.Canonical(read) || targets[pathgrant.AccessWrite] != pathgrant.Canonical(write) {
+		t.Fatalf("review subjects = %+v", req.ApprovalPlan.PathSubjects)
 	}
 	in.ActionID = "detached-job"
 	broker.ReviewPathRefusals(t.Context(), in)
@@ -515,9 +515,9 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 			}
 			plan := f.checkpoints.requests[0].ApprovalPlan
 			wantRoot := target
-			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != wantRoot ||
-				(plan.Subject.Targets[0].Details["creates_folder"] == true) != tc.directory {
-				t.Fatalf("unexpected folder review: %+v", plan.Subject.Targets)
+			if len(plan.PathSubjects) != 1 || plan.PathSubjects[0].Path != wantRoot ||
+				plan.PathSubjects[0].Folder != tc.directory || len(plan.PathSubjects[0].Create) != 1 {
+				t.Fatalf("unexpected folder review: %+v", plan.PathSubjects)
 			}
 			option, ok := plan.Option(plan.RecommendedOptionID)
 			if !ok || len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGenericGrant ||

@@ -37,10 +37,14 @@ func TestWriteRootApprovalDisclosesNewDirectoryBeforeAnyMutation(t *testing.T) {
 		t.Fatalf("review outcome = %+v", got)
 	}
 	plan := checkpoints.requested.ApprovalPlan
-	if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Details["creates_folder"] != true {
-		t.Fatalf("approval concealed the creation: %+v", plan.Subject.Targets)
+	if len(plan.PathSubjects) != 1 || !plan.PathSubjects[0].Folder ||
+		len(plan.PathSubjects[0].Create) != 1 || plan.PathSubjects[0].Create[0] != root {
+		t.Fatalf("approval concealed the creation: %+v", plan.PathSubjects)
 	}
 	for _, option := range plan.Options {
+		if option.Kind == hitl.ApprovalOptionCurrentAction {
+			continue
+		}
 		for _, authority := range option.Authority {
 			if len(authority.CreateDirectories) != 1 || authority.CreateDirectories[0].Path != root {
 				t.Fatalf("approval bound a different directory: %+v", authority)
@@ -211,10 +215,11 @@ func TestRedirectSubjectCarriesNestedCreationsThroughBroker(t *testing.T) {
 		t.Fatalf("declined redirect = %+v", got)
 	}
 	plan := checkpoints.requested.ApprovalPlan
-	if len(plan.Options) == 0 || len(plan.Options[0].Authority) != 1 || plan.Options[0].Authority[0].Kind != hitl.AuthorityGenericGrant {
+	rec, ok := plan.Option(plan.RecommendedOptionID)
+	if !ok || len(rec.Authority) != 1 || rec.Authority[0].Kind != hitl.AuthorityGenericGrant {
 		t.Fatalf("missing generic_grant option on redirect plan: %+v", plan)
 	}
-	creations := plan.Options[0].Authority[0].CreateDirectories
+	creations := rec.Authority[0].CreateDirectories
 	if len(creations) != 3 || creations[0].Path != dirA || creations[0].File ||
 		creations[1].Path != dirB || creations[1].File ||
 		creations[2].Path != fileF || !creations[2].File {
