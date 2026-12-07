@@ -10576,14 +10576,15 @@ type WorkflowFailure struct {
 
 // WorkflowFeedbackMeta
 type WorkflowFeedbackMeta struct {
-	PhaseID string `json:"phase_id"`
+	// The workflow phase that asked; absent for a worker's decision
+	PhaseID string `json:"phase_id,omitempty"`
 	// Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.
 	Prompt       string               `json:"prompt"`
 	ResponseType FeedbackResponseType `json:"response_type"`
 	Options      []string             `json:"options,omitempty"`
 	AllowOther   bool                 `json:"allow_other,omitempty"`
 	Answer       string               `json:"answer,omitempty"`
-	// user when a person closes the card
+	// user when a person closes the card; coordinator when the coordinator answers a worker's decision
 	ResolvedBy string `json:"resolved_by,omitempty"`
 	// The person who closed the card; present when resolved_by is user
 	ResolvedByPersonID string `json:"resolved_by_person_id,omitempty"`
