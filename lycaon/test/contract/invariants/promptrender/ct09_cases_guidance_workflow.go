@@ -358,6 +358,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	knobs := []casegen.Knob{
 		repKnob([]string{"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_has_preview_overlay", "profile_has_worker_history", "profile_has_update_progress", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handle", []string{"worker_result.result_handle"}, []string{"named", "none"}),
+		indexKnob("disposition", []string{"worker_result.disposition"}, []string{"none", "pending", "landed"}),
 		{Name: "progress_open", Facts: []string{"progress_closure_armed"}, Values: []any{1, 0}},
 		indexKnob("changed", []string{"worker_result.changed", "worker_result.changed_omitted"}, []string{"bounded", "shown", "none"}),
 		indexKnob("not_applied", []string{"worker_result.not_applied"}, []string{"none", "one"}),
@@ -373,6 +374,12 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			notice := map[string]any{"worker": "impl-1", "leg_status": "complete", "changed": []string(nil), "changed_omitted": 0, "not_applied": []string(nil)}
 			if knobValue[int](knobs, set, "handle") == 0 {
 				notice["result_handle"] = "res-1"
+			}
+			switch knobValue[int](knobs, set, "disposition") {
+			case 1:
+				notice["disposition"] = "pending"
+			case 2:
+				notice["disposition"] = "landed"
 			}
 			switch knobValue[int](knobs, set, "changed") {
 			case 0:
