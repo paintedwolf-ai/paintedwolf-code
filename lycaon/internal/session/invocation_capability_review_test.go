@@ -83,8 +83,8 @@ func (c *capabilityReviewCheckpoints) RequestCheckpoint(_ context.Context, req h
 func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta) {
 	switch delta.Kind {
 	case hitl.AuthorityGenericGrant:
-		if delta.Grant != nil && delta.Grant.Predicate.Path != nil {
-			if delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && c.omitRead {
+		if delta.Grant != nil && (delta.Grant.Predicate.Path != nil || delta.Grant.Predicate.LocalPort != nil) {
+			if delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && c.omitRead {
 				return
 			}
 			if c.authority != nil {
