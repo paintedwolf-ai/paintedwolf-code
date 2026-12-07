@@ -175,6 +175,25 @@ def _bounded_codes(raw_codes) -> list[str]:
     return list(parsed)
 
 
+def fixture_call_ids(app, session_id, tool, arguments):
+    """Read host call IDs for exactly the arguments supplied by this local fixture."""
+    identifier(session_id)
+    if tool not in TOOLS:
+        raise ValueError("undeclared installed fixture tool")
+    with _database(app) as connection:
+        found = rows(connection.execute("""
+            SELECT json_extract(call.value,'$.id'), json_extract(call.value,'$.args')
+            FROM messages AS m, json_each(
+                CASE WHEN length(CAST(m.tool_calls_json AS BLOB)) <= 65536
+                THEN m.tool_calls_json ELSE '[]' END) AS call
+            WHERE m.session_id=? AND m.role='assistant' AND json_extract(call.value,'$.name')=?
+            AND NOT coalesce(json_extract(call.value,'$.args_truncated'), 0)
+            AND NOT coalesce(json_extract(call.value,'$.args_malformed'), 0)
+            LIMIT 257""", (session_id, tool)))
+    return {call_id for call_id, raw in found if isinstance(call_id, str) and
+            re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", call_id) and raw and json.loads(raw) == arguments}
+
+
 def invocations(app, session_id, tool_names, *, include_result: bool = False):
     identifier(session_id)
     if (not isinstance(tool_names, (list, tuple)) or not tool_names or len(tool_names) > len(TOOLS)

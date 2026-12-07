@@ -11,7 +11,7 @@ import uuid
 
 from .app import InstalledApp
 from .conversation_gui import _wait_session_idle
-from .profile_observer import invocations
+from .profile_observer import fixture_call_ids, invocations
 from .provider import ProviderFixture
 from .ui_adapter import GuiToolTurn
 
@@ -108,11 +108,16 @@ def one_turn(turn, provider, label, code=None, marker=None, stop=None, visual=Fa
     name = "view_image" if visual else "python"
     provider.call_id = "doc-" + uuid.uuid4().hex
     provider.calls = [{"name": name, "arguments": {"path": "wide.png"}}] if visual else [call(code)]
+    args = provider.calls[0]["arguments"]
+    before = fixture_call_ids(turn.app, turn.session_id, name, args)
     turn.submit()
     deadline = time.monotonic() + 100
     while time.monotonic() < deadline:
+        host_ids = fixture_call_ids(turn.app, turn.session_id, name, args) - before
+        if len(host_ids) > 1:
+            raise ValueError("multiple host calls matched one fixture submission")
         found = [r for r in invocations(turn.app, turn.session_id, [name], include_result=True)
-                 if r["tool_call_id"] == provider.call_id]
+                 if r["tool_call_id"] in host_ids]
         if found:
             break
         time.sleep(0.25)
@@ -134,7 +139,7 @@ def one_turn(turn, provider, label, code=None, marker=None, stop=None, visual=Fa
     idle, status = _wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id, 40)
     return {"label": label, "passed": bool(idle and (good if marker is not None else stopped)),
             "session_status": status, "tool_outcome": row["outcome"], "codes": row["codes"],
-            "message_id": row["message_id"], "stop_code": observed_stop, "engine_tag": body.get("engine_tag"),
+            "message_id": row["message_id"], "host_call_id": row["tool_call_id"], "stop_code": observed_stop, "engine_tag": body.get("engine_tag"),
             "backend": body.get("backend"), "exit_code": body.get("exit_code"),
             "clean_completion": body.get("clean_completion"), "stderr": str(body.get("stderr", ""))[:1000],
             "output_matched": good, "content_fields": sorted(body)[:40],
