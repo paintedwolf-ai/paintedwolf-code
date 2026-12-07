@@ -123,8 +123,22 @@ jobs:
         run: |
           contract=/var/lib/paintedwolf-installed-rehearsal/contract.json
           go_bin="$(dirname "$(command -v go)")"
+          original_watches="$(cat /proc/sys/fs/inotify/max_user_watches)"
+          [[ "$original_watches" =~ ^[1-9][0-9]*$ ]] && (( original_watches > 64 ))
+          watch_rule=/etc/sudoers.d/paintedwolf-watch-rehearsal
+          watch_rule_source="$(mktemp)"
+          cleanup_watch_rehearsal() {
+            sudo /usr/sbin/sysctl -q -w "fs.inotify.max_user_watches=$original_watches"
+            sudo rm -f -- "$watch_rule"
+            rm -f -- "$watch_rule_source"
+          }
+          test ! -e "$watch_rule"
+          trap cleanup_watch_rehearsal EXIT
+          printf 'paintedwolf-test ALL=(root) NOPASSWD: /usr/sbin/sysctl -q -w fs.inotify.max_user_watches=64, /usr/sbin/sysctl -q -w fs.inotify.max_user_watches=%s\n' "$original_watches" > "$watch_rule_source"
+          sudo /usr/sbin/visudo -cf "$watch_rule_source"
+          sudo install -o root -g root -m 0440 "$watch_rule_source" "$watch_rule"
           sudo -H -u paintedwolf-test /bin/bash -c 'cd /home/paintedwolf-test/controller && exec "$@"' -- \
-            env "PATH=$go_bin:/usr/bin:/bin" PW_ALLOW_INOTIFY_SYSCTL=1 ./task test:linux:installed -- --run-cases \
+            env "PATH=$go_bin:/usr/sbin:/usr/bin:/bin" PW_ALLOW_INOTIFY_SYSCTL=1 ./task test:linux:installed -- --run-cases \
             --source-commit "$APPLICATION_COMMIT" --driver-tree "$(jq -r .controller_tree "$SELECTION")" \
             --artifact-id "$(jq -r .artifact_id "$contract")" --environment-id "$(jq -r .environment_id "$contract")" \
             --variant-id "$(jq -r .variant_id "$contract")" --snapshot "$(jq -c .snapshot "$contract")" \
