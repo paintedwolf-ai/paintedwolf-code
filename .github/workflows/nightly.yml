@@ -1,5 +1,5 @@
 name: Nightly short sidecar diagnostic
-run-name: Child ownership through the original hosted workload sequence
+run-name: Paired conventional and all-tools Packboard sidecar workloads
 on:
   workflow_dispatch:
 
@@ -50,10 +50,8 @@ jobs:
             test "$(git rev-parse HEAD)" = "$commit"
             test "$(git write-tree)" = "$tree"
             test ! -e "$PERF_ROOT/sidecar.json"
-            if [[ "$label" == owners-staged-git ]]; then
-              export LYCAON_ENGINE_ROOT="$GITHUB_WORKSPACE/lycaon-den/src-tauri/engine-root"
-              test -x "$LYCAON_ENGINE_ROOT/gitengine/bin/git"
-            fi
+            export PW_REHEARSAL_ALL_TOOLCHAINS=0
+            if [[ "$label" == *-all-tools ]]; then export PW_REHEARSAL_ALL_TOOLCHAINS=1; fi
             status=0
             ./task perf:sidecar || status=$?
             if [[ -f "$PERF_ROOT/sidecar.json" ]]; then
@@ -68,10 +66,10 @@ jobs:
               '{source: $source, tree: $tree, task_status: $status}' > "$reports/$label-source.json"
             if (( status != 0 )); then failed=1; fi
           done <<'CASES'
-          tf06-original 3f73be215a6a009f07bd5d06ccb33d0072f618f5 ed0926ea7e671d0e731614f98cc6107c92b42913
-          tf06-dual 94d97057df9d9597c87323cb17c376915844bb25 24a7e95d9886a8f9188042c0e3bf0f778cf39da6
-          owners-sequence 4a1f12ce1cc0b57050900dc57ee893eb736a5a7a fedfb0171b53d8d7d48c6cea61e5ec654ded75ad
-          owners-staged-git 4a1f12ce1cc0b57050900dc57ee893eb736a5a7a fedfb0171b53d8d7d48c6cea61e5ec654ded75ad
+          owners-before-conventional 440846033de32d4c95fbb622c65775c2ce743611 91a7fee0e7b872b3e7aedf7a153768f4b2f11dd2
+          owners-before-all-tools 440846033de32d4c95fbb622c65775c2ce743611 91a7fee0e7b872b3e7aedf7a153768f4b2f11dd2
+          owners-after-conventional 3872c496d284995d90931e7e0eec3f038dd9ce52 9bc09375b04ad002016cd4d3a9627a3a6cfd65c6
+          owners-after-all-tools 3872c496d284995d90931e7e0eec3f038dd9ce52 9bc09375b04ad002016cd4d3a9627a3a6cfd65c6
           CASES
           exit "$failed"
       - name: Retain every source and short workload result
