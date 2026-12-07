@@ -253,7 +253,7 @@ export async function refreshSessionWorkers(
   const eventEpoch = appStore.state.workerEventEpochs[sid] ?? 0;
   const request = {};
   if (appStore.state.currentSession?.id?.trim() === sid) workerRefreshes.set(appStore, request);
-  const workers = await client.listWorkers(projectId, { sessionId });
+  const workers = await client.listWorkers(projectId, { sessionId, scope: "family" });
   if (
     workerRefreshes.get(appStore) !== request ||
     appStore.state.currentSession?.id?.trim() !== sid ||

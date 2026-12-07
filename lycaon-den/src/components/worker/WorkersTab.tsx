@@ -8,6 +8,7 @@ import {
   sessionWorkerRows,
   workerAgentLabel,
   workerDependencyLabel,
+  workerRowAgentHeading,
   workerRowTitleDisambiguated,
 } from "../../chat/worker/workers-model.ts";
 import { pendingWorkerApprovalByJob } from "../../chat/worker/worker-approval-model.ts";
@@ -31,15 +32,12 @@ type Props = {
   pendingCheckpoints?: readonly PendingCheckpoint[];
   /** Worker with an in-flight cancel request. */
   busyWorkerId?: Accessor<string | null>;
-  /** Whether to include finished failures. */
-  verboseMode?: boolean;
 };
 
 const ACK_MS = 280;
 
 export function WorkersTab(props: Props) {
-  const rows = () =>
-    sessionWorkerRows(props.workers, { verboseMode: props.verboseMode ?? false });
+  const rows = () => sessionWorkerRows(props.workers);
   const pendingApprovals = () =>
     pendingWorkerApprovalByJob(props.workers, props.pendingCheckpoints ?? []);
   const busyWorkerId = () => props.busyWorkerId?.() ?? null;
@@ -113,10 +111,7 @@ export function WorkersTab(props: Props) {
                     onClick={() => selectWorker(worker.id)}
                   >
                     <span class="den-workers-tab-agent">
-                      {live().worker_name?.trim() &&
-                      live().worker_name?.trim() !== workerAgentLabel(worker)
-                        ? `${live().worker_name?.trim()} · ${workerAgentLabel(worker)}`
-                        : workerAgentLabel(worker)}
+                      {workerRowAgentHeading(live())}
                     </span>
                     <span class="den-workers-tab-title">
                       {workerRowTitleDisambiguated(worker, props.workers)}
