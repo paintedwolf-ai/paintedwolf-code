@@ -20,6 +20,7 @@ CASES = (
     "overflow-and-large-text",
     "orca-navigation",
     "reduced-motion",
+    "contrast-and-reduced-motion",
 )
 
 REQUIRED_TEXT_ATTRS = frozenset({"family-name", "size", "fg-color", "weight"})
@@ -730,6 +731,12 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
     return observations, streams
 
 
+from .desktop_a11y_contrast import (
+    _run_contrast_and_reduced_motion,
+    measure_surface_contrast,
+    parse_rgb_color,
+    wcag_contrast_ratio,
+)
 from .desktop_a11y_media import (
     _capture_frame_diffs,
     _collect_focusable_controls,
@@ -745,6 +752,7 @@ _HANDLERS = {
     "overflow-and-large-text": _run_overflow_and_large_text,
     "orca-navigation": _run_orca_navigation,
     "reduced-motion": _run_reduced_motion,
+    "contrast-and-reduced-motion": _run_contrast_and_reduced_motion,
 }
 
 
