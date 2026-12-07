@@ -107,19 +107,13 @@ func (s *denialInvariantStores) authority() []string {
 		if granted, ports := port.rt.SessionPorts(denialInvariantChat); granted {
 			held = append(held, fmt.Sprintf("%s session port lease %v", port.name, ports))
 		}
-		if grants := port.rt.ListChatGrants(denialInvariantChat); len(grants) > 0 {
-			held = append(held, fmt.Sprintf("%d %s chat grant(s)", len(grants), port.name))
-		}
 	}
 	for _, path := range []struct {
 		name string
 		rt   *approvalstate.SandboxPathGrantRuntime
 	}{{"write root", s.write}, {"read path", s.read}} {
-		if roots := path.rt.SessionWriteRoots(denialInvariantChat); len(roots) > 0 {
+		if roots := path.rt.SessionWriteRoots(denialInvariantChat, ""); len(roots) > 0 {
 			held = append(held, fmt.Sprintf("%s session lease %v", path.name, roots))
-		}
-		if grants := path.rt.ListChatGrants(denialInvariantChat); len(grants) > 0 {
-			held = append(held, fmt.Sprintf("%d %s chat grant(s)", len(grants), path.name))
 		}
 	}
 	return held
@@ -536,7 +530,7 @@ func TestAuthorizeReadFailsClosedWhenRulesCannotBeEvaluated(t *testing.T) {
 	if !errors.Is(err, errRules) || got.Authorized {
 		t.Fatalf("result = %+v, err = %v; want the evaluation error and no grant", got, err)
 	}
-	if len(broker.ReadRuntime.SessionWriteRoots("sess")) != 0 {
+	if len(broker.ReadRuntime.SessionWriteRoots("sess", "")) != 0 {
 		t.Fatal("an unevaluated read was granted to the chat")
 	}
 }

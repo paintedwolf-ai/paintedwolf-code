@@ -25,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/fileops"
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/harnessfixture"
 	"github.com/lycaon/lycaon/internal/historyretention"
@@ -142,7 +141,6 @@ type ApprovalsDependencies struct {
 	SecretSpans    *secretspan.Screener
 	Checkpoints    hitl.CheckpointManager
 	ApprovalGate   hitl.ApprovalGate
-	GrantedPaths   *grantedpath.Runtime
 	Authority      capabilityadmin.Authority
 }
 

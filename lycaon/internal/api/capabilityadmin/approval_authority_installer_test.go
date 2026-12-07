@@ -27,6 +27,18 @@ func grantedPathOption(t *testing.T, path string, write bool) hitl.ApprovalOptio
 	return grantedPathOptionAccess(t, pathgrant.Path{Path: path, Access: access})
 }
 
+func newPathGateFixture(t *testing.T) (*settings.RuleApprovalGate, *grantedpath.Runtime, *approvalstate.SandboxPathGrantRuntime) {
+	t.Helper()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	rt := grantedpath.NewRuntime()
+	rt.SetPathGrantsSource(gate.PathGrants)
+	writeRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRT.SetPathGrantsSource(gate.PathGrants, pathgrant.AccessWrite)
+	return gate, rt, writeRT
+}
+
 func grantedPathOptionAccess(t *testing.T, access pathgrant.Path) hitl.ApprovalOption {
 	t.Helper()
 	expires := time.Now().UTC().Add(time.Hour)
@@ -93,46 +105,76 @@ func TestApprovalRecoveryRevokesOnlyItsInstalledAskQuiet(t *testing.T) {
 	}
 }
 
-func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
-	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
-	listenRT := approvalstate.NewSandboxPortGrantRuntime()
-	listenRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionListen)
-	past := time.Now().UTC().Add(-time.Minute)
-	_, err := gate.ApplyGrant(hitl.ApprovalGrant{
-		ID: "grant_a", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
-		Predicate: hitl.ApprovalGrantPredicate{
-			Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)",
-			LocalPort: &hitl.LocalPort{Port: 8000, Listen: true},
-		},
-		ExpiresAt: &past, OwnerOperationID: "checkpoint-old",
-	})
-	testutil.FailErr(t, "seed expired port grant", err)
+func TestTaskApprovalDoesNotReplaceLiveWriteAuthority(t *testing.T) {
+	gate, _, _ := newPathGateFixture(t)
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
+	root := pathgrant.Canonical(t.TempDir())
+	option := func(id string) hitl.ApprovalOption {
+		grant := hitl.ApprovalGrant{
+			ID: id, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath,
+				Pattern:  root,
+				Path:     &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true},
+			},
+		}
+		return hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{
+			Kind: hitl.AuthorityGenericGrant, Grant: &grant,
+		}}}
+	}
 
+	_, err := s.InstallApprovalOption(t.Context(), "checkpoint-1", option("grant_a"))
+	testutil.FailErr(t, "install first approval", err)
+	rollback, err := s.InstallApprovalOption(t.Context(), "checkpoint-2", option("grant_b"))
+	testutil.FailErr(t, "install duplicate approval", err)
+	rollback()
+
+	grants := gate.ListGrants("chat-1")
+	if len(grants) != 1 || grants[0].ID != "grant_a" || grants[0].OwnerOperationID != "checkpoint-1" {
+		t.Fatalf("live authority changed installer: %+v", grants)
+	}
+}
+
+func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open store", err)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	runtime := approvalstate.NewSandboxPortGrantRuntime()
+	runtime.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionListen)
+	past := time.Now().UTC().Add(-time.Minute)
+	_, err = gate.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_a", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
+		Title:            hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000",
+		ExpiresAt:        &past,
+		OwnerOperationID: "checkpoint-old",
+	})
+	testutil.FailErr(t, "seed expired listen grant", err)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	grant := hitl.ApprovalGrant{
 		ID: "grant_a", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
-		Predicate: hitl.ApprovalGrantPredicate{
-			Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)",
-			LocalPort: &hitl.LocalPort{Port: 8000, Listen: true},
-		},
+		Predicate:  hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
+		Title:      hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000",
 		TTLSeconds: 60,
 	}
 	option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{
-		Kind: hitl.AuthorityGenericGrant, Grant: &grant, TTLSeconds: 60,
+		Kind: hitl.AuthorityGenericGrant, Grant: &grant,
 	}}}
 
 	_, err = s.InstallApprovalOption(t.Context(), "checkpoint-new", option)
 	testutil.FailErr(t, "renew listen approval", err)
-	ok, ports := listenRT.SessionPorts("chat-1")
-	if !ok || len(ports) != 1 || ports[0] != 8000 {
-		t.Fatalf("renewed ports = (%v, %v), want (true, [8000])", ok, ports)
+	grants := gate.ListGrants("chat-1")
+	if len(grants) != 1 || grants[0].OwnerOperationID != "checkpoint-new" ||
+		grants[0].ExpiresAt == nil || !grants[0].ExpiresAt.After(time.Now().UTC()) {
+		t.Fatalf("renewed authority = %+v", grants)
+	}
+	if ok, ports := runtime.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 8000 {
+		t.Fatalf("listen view after renew = (%v, %v)", ok, ports)
 	}
 }
 
 func TestInstallGrantedPathWidensAccess(t *testing.T) {
-	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
-	rt := grantedpath.NewRuntime()
-	rt.SetPathGrantsSource(gate.PathGrants)
+	gate, rt, _ := newPathGateFixture(t)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 
 	rollback, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOption(t, "/etc/hosts", true))
@@ -149,9 +191,7 @@ func TestInstallGrantedPathWidensAccess(t *testing.T) {
 }
 
 func TestInstallGrantedPathKeepsDirection(t *testing.T) {
-	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
-	rt := grantedpath.NewRuntime()
-	rt.SetPathGrantsSource(gate.PathGrants)
+	gate, rt, _ := newPathGateFixture(t)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 
 	if _, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOption(t, "/mnt/report.pdf", false)); err != nil {
@@ -166,9 +206,7 @@ func TestInstallGrantedPathKeepsDirection(t *testing.T) {
 }
 
 func TestGrantedPathRollbackPreservesIndependentApproval(t *testing.T) {
-	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
-	rt := grantedpath.NewRuntime()
-	rt.SetPathGrantsSource(gate.PathGrants)
+	gate, rt, _ := newPathGateFixture(t)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	first := grantedPathOption(t, "/etc/hosts", true)
 	second := grantedPathOption(t, "/etc/hosts", true)
@@ -187,10 +225,25 @@ func TestGrantedPathRollbackPreservesIndependentApproval(t *testing.T) {
 	}
 }
 
+func TestInstallRetiredGrantedPathDeltaFails(t *testing.T) {
+	gate, _, _ := newPathGateFixture(t)
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
+	grant := hitl.ApprovalGrant{ID: "grant_old", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1"}
+	legacy := hitl.ApprovalOption{
+		ID: grant.ID, Kind: hitl.ApprovalOptionLease, Scope: grant.Scope,
+		DecisionAction: hitl.ApprovalOptionApprove,
+		Authority: []hitl.ApprovalAuthorityDelta{{
+			Kind: hitl.AuthorityGrantedPath, Grant: &grant, ChatSessionID: "chat-1",
+			GrantedPath: &pathgrant.Path{Path: "/etc/hosts", Access: pathgrant.AccessWrite},
+		}},
+	}
+	if _, err := s.InstallApprovalOption(context.Background(), "cp-1", legacy); err == nil {
+		t.Fatal("installing retired granted_path delta must fail")
+	}
+}
+
 func TestInstallGrantedPathTreeCoversDescendants(t *testing.T) {
-	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
-	rt := grantedpath.NewRuntime()
-	rt.SetPathGrantsSource(gate.PathGrants)
+	gate, rt, _ := newPathGateFixture(t)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 
 	folder := "/srv/sdk"

@@ -58,7 +58,7 @@ func TestPythonAndCurlResponseCodings(t *testing.T) {
 			}))
 			defer server.Close()
 			port := uint16(server.Listener.Addr().(*net.TCPAddr).Port)
-			if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "coding", "fixture", nil) {
+			if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "coding") {
 				t.Fatal("grant failed")
 			}
 			code := fmt.Sprintf("import requests\nurl=%q\n", server.URL)

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/grantedpath"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -74,14 +73,19 @@ func TestOutsideGrantOpensItsObjectThroughALeafSymlink(t *testing.T) {
 			switch shape {
 			case "folder":
 				runtime := grantedpath.NewRuntime()
-				_, err := runtime.Grant("chat", grantedpath.Grant{ID: "grant_folder", Path: filepath.Dir(grantedpath.Normalize(target)), Mode: grantedpath.ModeRead, Tree: true})
-				testutil.FailErr(t, "install folder grant", err)
+				dir := filepath.Dir(pathgrant.Canonical(target))
+				runtime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+					if session != "chat" {
+						return nil
+					}
+					return []pathgrant.Path{{Path: dir, Access: pathgrant.AccessRead, Tree: true}}
+				})
 				t.Cleanup(projectpaths.SetGrantedAccessSource(func(session, project, path string, write bool) (projectpaths.Access, bool) {
 					g, ok := runtime.Covers(session, project, path, grantedpath.ModeRead)
 					return projectpaths.Access{Path: g.Path, Tree: g.Tree}, ok && !write
 				}))
 			case "current-action":
-				tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: grantedpath.Normalize(link), Access: pathgrant.AccessRead}}
+				tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: pathgrant.Canonical(link), Access: pathgrant.AccessRead}}
 			}
 			paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, ".")
 			testutil.FailErr(t, "bind cwd", err)

@@ -135,11 +135,7 @@ func populateLocalPortSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant)
 		if label == "" {
 			label = lp.Pattern()
 		}
-		details = map[string]any{
-			"port":    lp.Port,
-			"listen":  lp.Listen,
-			"connect": lp.Connect,
-		}
+		details = lp.TargetDetails()
 	}
 	label = fallbackLabel(label, grant.Title)
 	row.Subject = wire.ApprovalSubject{

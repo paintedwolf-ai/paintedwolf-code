@@ -196,6 +196,10 @@ func (s *SQLStore) eachChatGrant(ctx context.Context, state toolcontract.ReviewS
 	return nil
 }
 
+func (s *SQLStore) recordChatGrant(ctx context.Context, params db.UpsertChatGrantParams) error {
+	return s.queries.UpsertChatGrant(ctx, params)
+}
+
 func (s *SQLStore) forgetChatGrant(ctx context.Context, id string) (bool, error) {
 	rows, err := s.queries.DeleteChatGrant(ctx, id)
 	return rows > 0, err
@@ -275,6 +279,38 @@ func (m *ApprovalAuthority) restoreChatGrant(ctx context.Context, grant ChatGran
 		}
 	}
 	return nil
+}
+
+// RecordChatGrant persists a chat-scoped generic grant outside a checkpoint
+// commit (such as a prompt-reference attachment or an auto-granted path lease).
+func (m *ApprovalAuthority) RecordChatGrant(ctx context.Context, checkpointID string, grant ApprovalGrant) error {
+	if m == nil || m.store == nil {
+		return nil
+	}
+	if grant.Scope != ApprovalGrantScopeChat || strings.TrimSpace(grant.ChatSessionID) == "" || strings.TrimSpace(grant.ID) == "" {
+		return fmt.Errorf("chat grant identity is incomplete")
+	}
+	delta := ApprovalAuthorityDelta{Kind: AuthorityGenericGrant, Grant: &grant}
+	raw, err := json.Marshal(delta)
+	if err != nil {
+		return fmt.Errorf("encode chat grant %s: %w", grant.ID, err)
+	}
+	now := grant.GrantedAt.UTC()
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var expiresAt sql.NullString
+	if expires := delta.chatExpiry(now); expires != nil {
+		expiresAt = db.NullString(timelayout.Format(*expires))
+	}
+	return m.store.recordChatGrant(ctx, db.UpsertChatGrantParams{
+		ChatSessionID: strings.TrimSpace(grant.ChatSessionID),
+		ID:            strings.TrimSpace(grant.ID),
+		CheckpointID:  strings.TrimSpace(checkpointID),
+		DeltaJson:     string(raw),
+		CreatedAt:     timelayout.Format(now),
+		ExpiresAt:     expiresAt,
+	})
 }
 
 // ForgetChatGrant removes a revoked chat grant from the ledger.
