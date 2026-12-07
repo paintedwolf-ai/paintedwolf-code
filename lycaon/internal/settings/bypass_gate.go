@@ -42,6 +42,9 @@ func (BypassApprovalGate) ListGrants(string) []hitl.ApprovalGrant { return nil }
 // PathGrants returns nothing under bypass.
 func (BypassApprovalGate) PathGrants(string, string) []pathgrant.Path { return nil }
 
+// PortGrants returns nothing under bypass.
+func (BypassApprovalGate) PortGrants(string, string) []hitl.LocalPort { return nil }
+
 func (BypassApprovalGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
 	return false
 }
