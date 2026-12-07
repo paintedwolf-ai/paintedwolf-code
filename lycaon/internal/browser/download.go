@@ -237,7 +237,9 @@ func safeDownloadName(name string) string {
 		}
 		return r
 	}, name)
-	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
+	if name == "" || name == "." || name == ".." {
+		name = "download"
+	} else if strings.HasPrefix(name, ".") {
 		name = "download" + name
 	}
 	if len(name) > 200 {
