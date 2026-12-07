@@ -19,7 +19,7 @@ from linux_release.installed_cases import (
     security_vault,
     workspace,
 )
-from linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
 def _fake_app(health_status=200, rev=4, pid=1001, stderr=b'', private_api=True, capture_complete=True):
@@ -53,6 +53,51 @@ class InstalledL4bDriversTests(unittest.TestCase):
     def test_browser_capture_and_download_fails_closed_without_proxy_pass(self):
         with self.assertRaises(CaseUnavailable):
             browser_capture.capture_and_download({})
+
+    def test_installed_browser_capture_without_controlled_download_stays_unverified(self):
+        app, provider, turn = MagicMock(), MagicMock(), MagicMock()
+        app.__enter__.return_value = app
+        provider.__enter__.return_value = provider
+        turn.__enter__.return_value = turn
+        turn.wait.return_value = [{'tool': 'capture_page', 'tool_call_id': 'capture-fixture',
+            'outcome': 'completed', 'content': json.dumps({
+                'capture': 'screenshot', 'mime': 'image/png', 'width': browser_capture.WIDTH,
+                'height': browser_capture.HEIGHT, 'snapshot': {'text': browser_capture.MARKER},
+            })}]
+        with patch.object(browser_capture, 'InstalledApp', return_value=app), \
+                patch.object(browser_capture.VisualProvider, 'gui', return_value=provider) as provider_factory, \
+                patch.object(browser_capture, 'GuiToolTurn', return_value=turn), \
+                patch.object(browser_capture, 'interactive_window'), \
+                patch.object(browser_capture, 'observed_raster', return_value={'bytes': 2500}):
+            status, facts, _ = browser_capture.capture_and_download({'install_root': '/owned/package'})
+        self.assertEqual(status, 'unverified')
+        self.assertEqual(facts['reason'], 'installed-browser-attachment-persistence-unverified')
+        self.assertTrue(facts['capture']['trusted_attachment_action'])
+        turn.submit.assert_called_once_with()
+        args = provider_factory.call_args.args[0][0]['arguments']
+        self.assertEqual(args['actions'], [{'type': 'click', 'selector': '#download'}])
+
+    def test_installed_browser_capture_rejects_screenshot_before_attachment_action(self):
+        rows = [{'tool': 'capture_page', 'tool_call_id': 'capture-fixture', 'outcome': 'completed',
+                 'content': json.dumps({'capture': 'screenshot', 'mime': 'image/png',
+                    'width': browser_capture.WIDTH, 'height': browser_capture.HEIGHT,
+                    'snapshot': {'text': 'Ready'}})}]
+        with self.assertRaisesRegex(CaseFailed, 'did not show'):
+            browser_capture.capture_result(rows)
+
+    def test_installed_browser_capture_requires_emitted_raster_at_the_expected_size(self):
+        import struct
+        png_header = b'\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR'
+        small = png_header + struct.pack('!II', 16, 16) + bytes(9)
+        expected = png_header + struct.pack('!II', browser_capture.WIDTH, browser_capture.HEIGHT) + bytes(9)
+        provider = SimpleNamespace(images=[small])
+        turn = MagicMock()
+        with patch.object(browser_capture.time, 'monotonic', side_effect=[0, 1, 11]), \
+                patch.object(browser_capture.time, 'sleep'):
+            with self.assertRaisesRegex(CaseFailed, 'expected PNG raster'):
+                browser_capture.observed_raster(provider, turn)
+        provider.images.append(expected)
+        self.assertEqual(browser_capture.observed_raster(provider, turn)['bytes'], len(expected))
 
     def test_session_initial_lock_state_positive_and_negative_controls(self):
         ctx = {'Active': True, 'Remote': False, 'Type': 'x11', 'session_object': '/org/freedesktop/login1/session/1'}
