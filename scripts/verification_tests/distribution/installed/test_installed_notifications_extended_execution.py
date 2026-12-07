@@ -360,6 +360,9 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             def __init__(self, name: str):
                 self.name = name
 
+            def getRole(self):
+                return 43
+
             def queryAction(self):
                 name = self.name
 
@@ -373,6 +376,8 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 return _Act()
 
         class _FakeUI:
+            api = type("API", (), {"ROLE_PUSH_BUTTON": 43, "ROLE_PAGE_TAB": 37, "ROLE_TOGGLE_BUTTON": 60})
+
             def __init__(self, app):
                 self.app = app
                 self._stage = 0
