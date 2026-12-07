@@ -21,7 +21,7 @@ func uncoveredServicePorts(ports []uint16, authority []ApprovalAuthorityDelta, c
 		if delta.Grant.Scope == ApprovalGrantScopeChat && delta.Grant.ChatSessionID != chatSessionID {
 			continue
 		}
-		if delta.Grant.Predicate.LocalPort.Port == 0 {
+		if delta.Grant.Predicate.LocalPort.AnyPort {
 			return nil
 		}
 		port := uint16(delta.Grant.Predicate.LocalPort.Port)

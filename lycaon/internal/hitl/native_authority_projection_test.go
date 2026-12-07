@@ -472,8 +472,9 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 	grant := hitl.ApprovalGrant{
 		ID: "grant_protected", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: sessionID, ProjectID: testdbseed.DefaultProjectID,
 		Predicate: hitl.ApprovalGrantPredicate{
-			Category: hitl.ApprovalGrantCategoryPath, Pattern: protected,
-			Path: &pathgrant.Path{Path: protected, Access: pathgrant.AccessRead},
+			Category: hitl.ApprovalGrantCategoryPath,
+			Pattern:  protected,
+			Path:     &pathgrant.Path{Path: protected, Access: pathgrant.AccessRead, Tree: false},
 		},
 		Title: hitl.TitleAllowForThisChat, Coverage: "protected path", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different path is requested",
 	}

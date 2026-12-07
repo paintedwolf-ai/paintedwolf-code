@@ -61,6 +61,7 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 		if grant.Predicate.Category == string(settings.ApprovalCategoryLocalPort) && grant.Predicate.LocalPort != nil {
 			row.LocalPort = &wire.ApprovalGrantLocalPort{
 				Port:    grant.Predicate.LocalPort.Port,
+				AnyPort: grant.Predicate.LocalPort.AnyPort,
 				Listen:  grant.Predicate.LocalPort.Listen,
 				Connect: grant.Predicate.LocalPort.Connect,
 			}

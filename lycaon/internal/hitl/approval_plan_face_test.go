@@ -176,8 +176,8 @@ func TestCapabilityWideningActionSetFacesTask(t *testing.T) {
 		Title: hitl.TitleAllowForThisChat, Coverage: "c", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "r",
 		DecisionAction: hitl.ApprovalOptionApprove,
 		Authority: []hitl.ApprovalAuthorityDelta{
-			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "listen", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "listen", LocalPort: &hitl.LocalPort{Listen: true}}}},
-			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "connect", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "connect", LocalPort: &hitl.LocalPort{Connect: true}}}},
+			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "listen", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "listen", LocalPort: &hitl.LocalPort{AnyPort: true, Listen: true}}}},
+			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "connect", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "connect", LocalPort: &hitl.LocalPort{AnyPort: true, Connect: true}}}},
 		},
 	}
 	day := hitl.ApprovalOption{
@@ -185,8 +185,8 @@ func TestCapabilityWideningActionSetFacesTask(t *testing.T) {
 		Title: hitl.TitleAllowFor1Day, Coverage: "c", ExpiresWhen: hitl.ExpiresIn1DayOrRevoked, ReaskWhen: "r",
 		DecisionAction: hitl.ApprovalOptionApprove,
 		Authority: []hitl.ApprovalAuthorityDelta{
-			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "listen-day", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "listen", LocalPort: &hitl.LocalPort{Listen: true}}}, TTLSeconds: hitl.DayRungTTLSeconds},
-			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "connect-day", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "connect", LocalPort: &hitl.LocalPort{Connect: true}}}, TTLSeconds: hitl.DayRungTTLSeconds},
+			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "listen-day", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "listen", LocalPort: &hitl.LocalPort{AnyPort: true, Listen: true}}}, TTLSeconds: hitl.DayRungTTLSeconds},
+			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "connect-day", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "connect", LocalPort: &hitl.LocalPort{AnyPort: true, Connect: true}}}, TTLSeconds: hitl.DayRungTTLSeconds},
 		},
 	}
 	plan, err := hitl.NewApprovalPlan(

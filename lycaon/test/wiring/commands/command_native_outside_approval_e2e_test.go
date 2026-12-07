@@ -223,7 +223,7 @@ func TestNativeCommandApprovalCardCounts(t *testing.T) {
 			testutil.FailErr(t, "parse local port", err)
 
 			granted := p.program(t, "curl -s '"+server.URL+"'", "")
-			if !granted.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(granted.session, []uint16{uint16(port)}, "granted-listener", "test-listener", nil) {
+			if !grantLoopbackConnect(granted.h, granted.session, []uint16{uint16(port)}, "granted-listener") {
 				t.Fatal("listener grant failed")
 			}
 			runCommandWithApprovals(t, granted)

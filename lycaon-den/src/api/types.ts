@@ -17207,8 +17207,10 @@ export interface components {
             tree: boolean;
         };
         ApprovalGrantLocalPort: {
-            /** @description Local TCP/UDP port number; 0 means any local port. */
-            port: number;
+            /** @description Specific local TCP/UDP port number (1-65535); mutually exclusive with any_port. */
+            port?: number;
+            /** @description True when the grant permits any local port; mutually exclusive with a specific port. */
+            any_port?: boolean;
             /** @description True when the grant permits binding/accepting on this port. */
             listen?: boolean;
             /** @description True when the grant permits connecting to this port on loopback. */

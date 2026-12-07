@@ -282,7 +282,7 @@ func TestAuthorityKindsI7IndependentOracle(t *testing.T) {
 		for _, port := range []int{80, 8080, 9090, 9999} {
 			for _, dir := range []struct{ l, c bool }{{true, false}, {false, true}, {true, true}} {
 				oldOK := independentPortOracle(tc.raw, port, dir.l, dir.c)
-				newOK := (!dir.l || lp.Listen) && (!dir.c || lp.Connect) && (lp.Port == 0 || lp.Port == port)
+				newOK := (!dir.l || lp.Listen) && (!dir.c || lp.Connect) && (lp.AnyPort || lp.Port == port)
 				if newOK != oldOK {
 					t.Fatalf("I7 violation for %s port=%d l=%v c=%v: old=%v new=%v", tc.id, port, dir.l, dir.c, oldOK, newOK)
 				}
