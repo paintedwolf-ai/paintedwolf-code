@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	recoveryFormatTargetShape = "0008db96346def4c09f4420ff55624f6890d1c5b050b278e95f7c4f4bc6ac511"
+	recoveryFormatTargetShape = "1fe4043482d6b0a6001bdef9c4acf665207fb04683965edc5c95045bde8fa857"
 	recoveryFormatChecksum    = "8e2729a84d8c2854b55a89011a63c9329daae37e6015f3d75a8076104178b58d"
 	recoveryStorageWriteBytes = 1 << 20
 )
@@ -32,7 +32,7 @@ func RecoveryFormatSource() Baseline {
 // ComposedRecoveryFormatSource identifies the composed revision 5 produced by
 // the released route before the recovery-format marker is installed.
 func ComposedRecoveryFormatSource() Baseline {
-	return Baseline{Revision: 5, Shape: "540563389eb86f17e9cae79710c77076e9be5730b054b49217d87968f5ce3e7c"}
+	return Baseline{Revision: 5, Shape: "9f3267ea0f7230abaf710b0a76563bff2fbac87f91671f5ba5f9e2fa4d089081"}
 }
 
 func formatSQL(source []byte, writeBytes uint64) Part {

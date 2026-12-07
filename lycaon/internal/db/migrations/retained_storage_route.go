@@ -78,5 +78,5 @@ func (p Plan) reviewedRetainedRoute() bool {
 	// do not rewrite rows. Workflow manifest storage adds an empty table
 	// and a constant-default column. Watch and checkout usage storage start empty.
 	return p.steps[0].ID == "source-manifests-and-command-records" &&
-		p.steps[0].Checksum == "4b5bb0ae1d3cd2dba62a2f58cbe00c0d74e7cae98fe70fc291ea30285b3bdae9"
+		p.steps[0].Checksum == "e57335f66b948454fe0b1b25d185db6d4f555b339f7ddc9ef05170b07615f9ab"
 }

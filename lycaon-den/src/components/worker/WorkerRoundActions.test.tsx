@@ -62,7 +62,7 @@ describe("WorkerTranscript selected-round detail (WW01)", () => {
             envelope: "Round 1 host-persisted summary.",
             grounding: {
               traced: true,
-              checks: [{ kind: "citation", target: "src/config.ts", status: "passed" }],
+              checks: [{ kind: "citation", status: "passed" }],
             },
           },
           created_at: "2026-12-01T00:00:00Z",

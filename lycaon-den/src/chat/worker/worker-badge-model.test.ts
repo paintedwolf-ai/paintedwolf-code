@@ -134,9 +134,23 @@ describe("worker-badge-model (D6)", () => {
 
     expect(runningWorkerCount([held, openOverlay, waiting], board)).toBe(0);
     expect(workersTabBadge([held, openOverlay, waiting], [], board)).toBeUndefined();
-    // Without board snapshot, held/waiting/open-overlay still count as 0.
-    expect(runningWorkerCount([held, openOverlay, waiting])).toBe(0);
-    expect(workersTabBadge([held, openOverlay, waiting], [])).toBeUndefined();
+  });
+
+  it("counts held jobs and completed jobs with open overlays as neither when no board row exists", () => {
+    const held = task({
+      id: "job-held-no-board",
+      worker_record_id: "rec-held-no-board",
+      status: "held",
+    });
+    const openOverlay = task({
+      id: "job-open-no-board",
+      worker_record_id: "rec-open-no-board",
+      status: "complete",
+      merge_status: "pending",
+      scope: { mode: "write" },
+    });
+    expect(runningWorkerCount([held, openOverlay])).toBe(0);
+    expect(workersTabBadge([held, openOverlay], [])).toBeUndefined();
   });
 
   it("collapses two rounds of the same worker record into one running count", () => {
