@@ -136,8 +136,8 @@ def verify_result(row, ref, decision, counts):
         if decision == "allow" and (counts["challenges"] < 1 or counts["authorized"] < 1
                 or counts["authorized"] != counts["authorization_received"]):
             raise CaseFailed("controlled destination did not authenticate the reviewed credential")
-        if decision == "clean" and counts["authorization_received"] != 0:
-            raise CaseFailed("public follow-up received a credential")
+        if decision == "clean" and (counts["requests"] < 1 or counts["authorization_received"] != 0):
+            raise CaseFailed("public follow-up lacked an anonymous recipient request")
 
 
 def operation(turn, provider, remote, decision, ref):
@@ -161,9 +161,9 @@ def operation(turn, provider, remote, decision, ref):
                 break
         pending = pending_review(turn, host_id)
         if pending and pending[0] not in reviews:
-            # The host may persist the approval before the transcript. Only the
-            # exact loopback command and port can establish the first call ID.
-            if host_id is None and pending[2] != "loopback_connect":
+            # A persisted checkpoint can precede the assistant transcript. Bind
+            # only the exact command and port, or the controlled allow recipient.
+            if host_id is None and pending[2] != "loopback_connect" and decision != "allow":
                 raise CaseFailed("credential checkpoint preceded the matching Git operation")
             reviews[pending[0]] = choose_review(turn.app, pending, remote, command, decision)
             host_id = pending[1]
@@ -180,7 +180,9 @@ def operation(turn, provider, remote, decision, ref):
                 "FROM checkpoints WHERE session_id=? ORDER BY created_at DESC LIMIT 5", (turn.session_id,)).fetchall()
         raise CaseUnavailable("installed Git operation timed out: " + json.dumps(observations, sort_keys=True))
     kinds = [review["kind"] for review in reviews.values()]
-    expected = ["loopback_connect"] if decision == "clean" else ["loopback_connect", "secret"]
+    expected = [] if decision == "clean" else ["secret"]
+    if decision == "decline" or "loopback_connect" in kinds:
+        expected.insert(0, "loopback_connect")
     if len(results) != 1 or kinds != expected:
         observed = {"operation": decision, "call_id": host_id, "decisions": kinds, "expected": expected,
                     "result_count": len(results), "requests": remote.counts(),

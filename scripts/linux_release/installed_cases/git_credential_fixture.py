@@ -21,7 +21,7 @@ class CredentialRemote:
     def __init__(self, bare: Path, *, protected: bool):
         self.protected = protected
         self.token = secrets.token_hex(24)
-        self.denied = self.authenticated = self.with_authorization = 0
+        self.requests = self.denied = self.authenticated = self.with_authorization = 0
         self.content = {
             "/repo.git/info/refs": (bare / "info/refs").read_bytes(),
             "/repo.git/HEAD": (bare / "HEAD").read_bytes(),
@@ -37,6 +37,7 @@ class CredentialRemote:
                 if data is None:
                     self.send_error(404)
                     return
+                fixture.requests += 1
                 credentials = self.headers.get_all("Authorization", [])
                 valid = len(credentials) == 1 and hmac.compare_digest(credentials[0].encode(), expected)
                 if credentials:
@@ -73,7 +74,7 @@ class CredentialRemote:
         self.token = ""
 
     def counts(self):
-        return {"challenges": self.denied, "authorization_received": self.with_authorization,
+        return {"requests": self.requests, "challenges": self.denied, "authorization_received": self.with_authorization,
                 "authorized": self.authenticated}
 
 
