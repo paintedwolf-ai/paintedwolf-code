@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -260,10 +261,14 @@ type preRunEgressTarget struct {
 	ep           egressproxy.Endpoint
 	recipientIDs []string
 	cmd          confine.EgressCommand
+	origin       string
 }
 
 type preRunEgressApproval struct {
 	recipientIDs []string
+	cmd          confine.EgressCommand
+	ep           egressproxy.Endpoint
+	detection    *confine.EgressDetectionCitation
 	raise        egressRaise
 }
 
@@ -290,8 +295,22 @@ func preparePreRunEgress(
 		if preRunRecipientsReviewed(prepCtx, target.recipientIDs) {
 			continue
 		}
-		detection := confine.MatchEgressDetection(target.cmd, target.ep)
-		raise, needsAsk, _ := e.Network.evaluateEgress(prepCtx, target.cmd, target.ep, detection)
+		decision := confine.DecidePreRunEgress(prepCtx, target.cmd, target.ep, target.origin)
+		if decision.Decided {
+			if !decision.Allowed {
+				return nil, nil, &toolrejection.ToolReject{
+					Code: "EGRESS_HOST_DENIED",
+					Data: map[string]any{
+						"host":   target.ep.Host,
+						"reason": decision.Reason,
+					},
+				}
+			}
+			continue
+		}
+		cmd := target.cmd
+		cmd.UserRule = decision.Rule
+		raise, needsAsk, _ := e.Network.evaluateEgress(prepCtx, cmd, target.ep, decision.Detection)
 		if !needsAsk {
 			continue
 		}
@@ -304,6 +323,9 @@ func preparePreRunEgress(
 			reviews = append(reviews, review)
 			pending = append(pending, preRunEgressApproval{
 				recipientIDs: target.recipientIDs,
+				cmd:          cmd,
+				ep:           target.ep,
+				detection:    decision.Detection,
 				raise:        raise,
 			})
 			continue
@@ -321,6 +343,7 @@ func commitPreRunEgressApprovals(e *Executor, ctx context.Context, approvals []p
 		for _, id := range item.recipientIDs {
 			egressgate.ApproveRecipient(ctx, id)
 		}
+		confine.RecordApprovedEgressAction(item.cmd, item.ep, item.detection)
 		e.Network.recordHostVisit(ctx, item.raise.facts.RetrievalCovers(), item.raise.action.ChatSession(), item.raise.ep.Host)
 	}
 }
@@ -342,6 +365,10 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 	var out []preRunEgressTarget
 	seen := map[endpointKey]bool{}
 	cmd := preRunEgressCommand(tool, args, tc)
+	origin := confine.EgressOriginConfinedProxy
+	if tool == "http_request" {
+		origin = confine.EgressOriginAttributedHost
+	}
 
 	addTarget := func(ep egressproxy.Endpoint, recipientIDs []string) {
 		host := strings.ToLower(strings.TrimSpace(ep.Host))
@@ -354,12 +381,13 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 			ep:           ep,
 			recipientIDs: recipientIDs,
 			cmd:          cmd,
+			origin:       origin,
 		})
 	}
 
 	if tool == "http_request" {
 		if dest, err := egressgate.ParseHTTPRequestTarget(args); err == nil && dest.UnixSocket == "" && dest.URL != nil {
-			if ep, ok := httpEndpointForURL(dest.URL, dest.Method); ok {
+			if ep, ok := httpEndpointForURL(dest.URL, dest.Method, egressproxy.TransportHTTPRequest); ok {
 				var ids []string
 				if dest.RecipientID != "" {
 					ids = []string{dest.RecipientID}
@@ -377,7 +405,11 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 			}
 			if strings.Contains(raw, "://") {
 				if target, err := outboundhttp.NormalizeURL(raw); err == nil && target != nil {
-					if ep, ok := httpEndpointForURL(target, "GET"); ok {
+					transport := egressproxy.TransportHTTPConnect
+					if tool == "http_request" || strings.EqualFold(target.Scheme, "http") {
+						transport = egressproxy.TransportHTTPRequest
+					}
+					if ep, ok := httpEndpointForURL(target, "GET", transport); ok {
 						recipientID, _ := secretmatch.HTTPDestination(target)
 						var ids []string
 						if recipientID != "" {
@@ -391,6 +423,9 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 			ep, err := egressproxy.ParseHTTPEndpoint(raw, egressproxy.TransportHTTPConnect)
 			if err != nil || ep.Host == "" {
 				continue
+			}
+			if ep.Port == 80 {
+				ep.Transport = egressproxy.TransportHTTPRequest
 			}
 			addTarget(ep, recipientIDsForHostPort(ep.Host, ep.Port))
 		}
@@ -406,7 +441,7 @@ func preRunEgressCommand(tool string, args map[string]any, tc tools.ToolContext)
 	return tools.CommandEgressIdentity(tc, tool, commandsurface.PrimaryCommandLine(args, nil))
 }
 
-func httpEndpointForURL(target *url.URL, method string) (egressproxy.Endpoint, bool) {
+func httpEndpointForURL(target *url.URL, method string, transport egressproxy.Transport) (egressproxy.Endpoint, bool) {
 	host := strings.ToLower(strings.TrimSpace(target.Hostname()))
 	if host == "" {
 		return egressproxy.Endpoint{}, false
@@ -415,20 +450,22 @@ func httpEndpointForURL(target *url.URL, method string) (egressproxy.Endpoint, b
 	if port == "" {
 		port = strconv.Itoa(int(outboundhttp.DefaultPort(target.Scheme)))
 	}
-	ep, err := egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, port), egressproxy.TransportHTTPRequest)
+	ep, err := egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, port), transport)
 	if err != nil {
 		return egressproxy.Endpoint{}, false
 	}
-	method = strings.ToUpper(strings.TrimSpace(method))
-	if method == "" {
-		method = "GET"
+	if transport == egressproxy.TransportHTTPRequest {
+		method = strings.ToUpper(strings.TrimSpace(method))
+		if method == "" {
+			method = "GET"
+		}
+		path := target.EscapedPath()
+		if path == "" {
+			path = "/"
+		}
+		ep.RequestMethod = method
+		ep.RequestPath = path
 	}
-	path := target.EscapedPath()
-	if path == "" {
-		path = "/"
-	}
-	ep.RequestMethod = method
-	ep.RequestPath = path
 	return ep, true
 }
 

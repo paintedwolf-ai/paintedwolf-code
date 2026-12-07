@@ -593,7 +593,6 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		numReadPaths := rng.Intn(3)
 		withDirectIP := rng.Intn(2) == 1
 		withKnownHost := rng.Intn(2) == 1
-		withMultiPortBareHost := isHTTP && withDirectIP && withKnownHost && (iter%4 == 0 || rng.Intn(2) == 1)
 		withHostExec := !isHTTP && rng.Intn(2) == 1
 		withPkgInstall := !isHTTP && !withDirectIP && !withHostExec && rng.Intn(3) == 0
 
@@ -613,23 +612,40 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		h.mgr.chooseRung = hitl.ApprovalRungOnce
 
 		host := fmt.Sprintf("host-%d.example.test", iter)
+		// Draw URL and declared-destination forms from the general form generator
+		// (https URL, plain http URL, explicit-port URL, bare host, host:port).
+		urlForms := []string{
+			fmt.Sprintf("https://%s/resource", host),
+			fmt.Sprintf("http://%s/resource", host),
+			fmt.Sprintf("https://%s:8443/resource", host),
+		}
+		declaredForms := []string{
+			host,
+			fmt.Sprintf("%s:8443", host),
+			fmt.Sprintf("https://%s/resource", host),
+			fmt.Sprintf("http://%s/resource", host),
+		}
+		selectedURL := urlForms[rng.Intn(len(urlForms))]
+		selectedDeclared := declaredForms[rng.Intn(len(declaredForms))]
+		var inRunHopURLs []string
+		if isHTTP {
+			if withKnownHost {
+				inRunHopURLs = append(inRunHopURLs, selectedURL)
+			}
+			if withDirectIP && withKnownHost {
+				if strings.Contains(selectedDeclared, "://") {
+					inRunHopURLs = append(inRunHopURLs, selectedDeclared)
+				} else {
+					inRunHopURLs = append(inRunHopURLs, "https://"+selectedDeclared+"/declared")
+				}
+			}
+		}
+
 		testutil.FailErr(t, "register "+toolName, h.registry.Register(toolName, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
-			if withMultiPortBareHost {
-				hopCtx := egressgate.WithAttribution(ctx, confine.EgressCommand{
-					SessionID:     tc.Identity.SessionID,
-					RootSessionID: tc.ChatSessionID(),
-					ProjectID:     tc.Identity.ProjectID,
-					ProjectDir:    tc.ActiveRootPath(),
-					ToolCallID:    tc.Identity.ToolCallID,
-					Image:         "http_request",
-					ToolName:      "http_request",
-					ActionID:      tc.EffectActionID(),
-				})
+			if len(inRunHopURLs) > 0 {
+				hopCtx := egressgate.WithAttribution(ctx, tools.HTTPRequestEgressAttribution(tc))
 				defer confine.ForgetEgressAction(tc.Identity.SessionID, tc.EffectActionID())
-				for _, hopRaw := range []string{
-					fmt.Sprintf("https://%s:8443/resource", host),
-					fmt.Sprintf("https://%s/default-port", host),
-				} {
+				for _, hopRaw := range inRunHopURLs {
 					hopURL, parseErr := url.Parse(hopRaw)
 					if parseErr != nil {
 						return "", parseErr
@@ -644,10 +660,8 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 
 		args := map[string]any{}
 		if isHTTP {
-			if withMultiPortBareHost {
-				args["url"] = fmt.Sprintf("https://%s:8443/resource", host)
-			} else if withKnownHost {
-				args["url"] = fmt.Sprintf("https://%s/resource", host)
+			if withKnownHost {
+				args["url"] = selectedURL
 			} else {
 				args["url"] = "https://example.test/default"
 			}
@@ -680,7 +694,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		if withDirectIP {
 			dip := map[string]any{}
 			if withKnownHost {
-				dip["declared_destinations"] = []any{host}
+				dip["declared_destinations"] = []any{selectedDeclared}
 			}
 			capReq["direct_ip"] = dip
 		}

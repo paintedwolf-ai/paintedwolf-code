@@ -308,27 +308,57 @@ func currentEgressDetection(cmd EgressCommand) (EgressDetectionSource, gate.Post
 	return egressDetectionSrc, posture
 }
 
-// MatchEgressDetection evaluates the registered detection overlay for (cmd, ep)
-// using the exact same observation and posture escalation check as in-run dials.
-func MatchEgressDetection(cmd EgressCommand, ep egressproxy.Endpoint) *EgressDetectionCitation {
-	src, posture := currentEgressDetection(cmd)
-	if src == nil {
-		return nil
+// Egress decision origins matching what in-run transports pass to ruleOrPosture.
+const (
+	EgressOriginAttributedHost = "attributed_host"
+	EgressOriginConfinedProxy  = "confined_proxy"
+)
+
+// EgressPreDialDecision is the outcome of ruleOrPosture before any human ask.
+type EgressPreDialDecision struct {
+	Allowed   bool
+	Decided   bool
+	Reason    string
+	Rule      *EgressUserRule
+	Detection *EgressDetectionCitation
+}
+
+// DecidePreRunEgress runs the exact same ruleOrPosture decision that in-run
+// hops run, with the origin that transport uses in-run.
+func DecidePreRunEgress(ctx context.Context, cmd EgressCommand, ep egressproxy.Endpoint, origin string) EgressPreDialDecision {
+	allow, decided, reason, rule, det := egressBroker.ruleOrPosture(ctx, cmd, ep, origin)
+	return EgressPreDialDecision{
+		Allowed:   allow,
+		Decided:   decided,
+		Reason:    reason,
+		Rule:      rule,
+		Detection: det,
 	}
-	observation := EgressDetectionObservation{
-		Endpoint:      ep,
-		Image:         cmd.Image,
-		CommandLine:   cmd.CommandLine,
-		SessionID:     cmd.SessionID,
-		ActionID:      cmd.EffectActionID(),
-		Origin:        "egress",
-		DecisionStage: "pre_dial",
+}
+
+// RecordApprovedEgressAction records an approved pre-run egress decision in the
+// action's verdict cache so in-run dials for the same endpoint raise no card.
+func RecordApprovedEgressAction(cmd EgressCommand, ep egressproxy.Endpoint, detection *EgressDetectionCitation) {
+	key := egressVerdictKey(cmd, cmd.EffectActionID(), ep, detection)
+	if key == "" {
+		return
 	}
-	if m, ok := src.Match(observation); ok && src.Escalates(m, posture) {
-		cit := m
-		return &cit
-	}
-	return nil
+	egressBroker.verdict.Store(key, true)
+}
+
+// DecideConfinedProxyEndpoint runs the confined-proxy verdict path for an
+// attributed command and endpoint, matching what the in-run proxy calls.
+func DecideConfinedProxyEndpoint(ctx context.Context, cmd EgressCommand, ep egressproxy.Endpoint) egressproxy.EndpointDecision {
+	token := "proxy-" + cmd.EffectActionID()
+	egressBroker.mu.Lock()
+	egressBroker.tokens[token] = cmd
+	egressBroker.mu.Unlock()
+	defer func() {
+		egressBroker.mu.Lock()
+		delete(egressBroker.tokens, token)
+		egressBroker.mu.Unlock()
+	}()
+	return egressBroker.decideVerdictEndpoint(ctx, token, ep)
 }
 
 // loopbackConnectAuthority projects the boundary's local port grant.
@@ -586,7 +616,7 @@ func DecideAttributedEndpoint(ctx context.Context, cmd EgressCommand, ep egressp
 }
 
 func (b *egressBrokerT) decideAttributedEndpoint(ctx context.Context, cmd EgressCommand, ep egressproxy.Endpoint) bool {
-	allow, decided, _, rule, det := b.ruleOrPosture(ctx, cmd, ep, "attributed_host")
+	allow, decided, _, rule, det := b.ruleOrPosture(ctx, cmd, ep, EgressOriginAttributedHost)
 	if decided {
 		return allow
 	}
@@ -598,7 +628,7 @@ func (b *egressBrokerT) decideVerdictEndpoint(ctx context.Context, token string,
 	b.mu.Lock()
 	cmd, attributed := b.tokens[token]
 	b.mu.Unlock()
-	allow, decided, reason, rule, det := b.ruleOrPosture(ctx, cmd, ep, "confined_proxy")
+	allow, decided, reason, rule, det := b.ruleOrPosture(ctx, cmd, ep, EgressOriginConfinedProxy)
 	if decided {
 		return egressproxy.EndpointDecision{Allowed: allow, Reason: reason}
 	}
