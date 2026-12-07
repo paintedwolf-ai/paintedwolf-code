@@ -217,7 +217,7 @@ type ApprovalAuthorityDelta struct {
 	// ConnectPorts narrows local outbound connections; empty means any local port.
 	ConnectPorts []uint16 `json:"connect_ports,omitempty"`
 	// GrantedPath carries the approved filesystem access.
-	GrantedPath *GrantedPathDelta `json:"granted_path,omitempty"`
+	GrantedPath *pathgrant.Path `json:"granted_path,omitempty"`
 	// AskQuiet carries the quiet key/label installed by a quiet option.
 	AskQuiet *AskQuietDelta `json:"ask_quiet,omitempty"`
 	// TrustDestination carries the provider trust installed by a trust option.
@@ -237,9 +237,6 @@ type AskQuietDelta struct {
 	Key             string                     `json:"key"`
 	Label           string                     `json:"label"`
 }
-
-// GrantedPathDelta is one filesystem access an approval installs.
-type GrantedPathDelta = pathgrant.Path
 
 // ApprovalOption is one exact affirmative choice on a plan.
 type ApprovalOption struct {

@@ -1,6 +1,7 @@
 package promptadmin
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,16 +11,29 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/grantedpath"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/people"
-
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/promptattach"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	"github.com/lycaon/lycaon/internal/visual"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/api/apitest"
 )
+
+func newPromptGate(t *testing.T) (*settings.RuleApprovalGate, *grantedpath.Runtime) {
+	t.Helper()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	grantedRT := grantedpath.NewRuntime()
+	grantedRT.SetPathGrantsSource(gate.PathGrants)
+	return gate, grantedRT
+}
 
 func canonPath(t *testing.T, p string) string {
 	t.Helper()
@@ -32,8 +46,8 @@ func canonPath(t *testing.T, p string) string {
 
 func TestPromptAdmissionWithExternalReferencesGrantsAccessAndPerceivesImages(t *testing.T) {
 	handler, _, attachments, sess := newPromptAttachmentRecoveryFixture(t)
-	grantedRT := grantedpath.NewRuntime()
-	handler.Submission.GrantedPaths = grantedRT
+	gate, grantedRT := newPromptGate(t)
+	handler.Submission.Gate = gate
 	handler.Submission.VisualStore = visual.NewMemoryStore()
 	handler.Submission.Caps = promptattach.Active()
 	handler.Submission.References = &References{Caps: promptattach.Active()}
@@ -76,12 +90,12 @@ func TestPromptAdmissionWithExternalReferencesGrantsAccessAndPerceivesImages(t *
 		t.Fatalf("preparePromptAdmission failed: code=%d body=%s", response.Code, response.Body.String())
 	}
 
-	if len(grantedRT.List(sess.ID)) != 0 {
+	if len(gate.ListGrants(sess.ID)) != 0 {
 		t.Fatal("preparing a prompt installed access before admission")
 	}
 	installed, err := handler.Submission.grantPromptReferences(t.Context(), sess.ID, req.OperationID, prepared.input.ContentParts)
 	testutil.FailErr(t, "install submission grants", err)
-	defer handler.Submission.revokePromptGrants(installed)
+	defer handler.Submission.revokePromptGrants(t.Context(), installed)
 
 	// Verify grants in GrantedPaths
 	if _, ok := grantedRT.Covers(sess.ID, "", extFile, grantedpath.ModeWrite); !ok {
@@ -127,7 +141,8 @@ func TestPromptAdmissionWithExternalReferencesGrantsAccessAndPerceivesImages(t *
 
 func TestExplicitProtectedFileReferenceHasNoAgentGrant(t *testing.T) {
 	handler, _, attachments, sess := newPromptAttachmentRecoveryFixture(t)
-	handler.Submission.GrantedPaths = grantedpath.NewRuntime()
+	gate, _ := newPromptGate(t)
+	handler.Submission.Gate = gate
 	handler.Submission.Caps = promptattach.Active()
 	handler.Submission.References = &References{Caps: promptattach.Active()}
 	state := canonPath(t, t.TempDir())
@@ -157,28 +172,73 @@ func TestExplicitProtectedFileReferenceHasNoAgentGrant(t *testing.T) {
 	}
 	installed, err := handler.Submission.grantPromptReferences(t.Context(), sess.ID, req.OperationID, prepared.input.ContentParts)
 	testutil.FailErr(t, "apply prompt grants", err)
-	if len(installed) != 0 || len(handler.Submission.GrantedPaths.List(sess.ID)) != 0 {
+	if len(installed) != 0 || len(gate.ListGrants(sess.ID)) != 0 {
 		t.Fatal("protected file reference granted subsequent agent access")
 	}
+}
+
+type memoryChatGrantStore struct {
+	recorded map[string]hitl.ApprovalGrant
+}
+
+func (m *memoryChatGrantStore) RecordChatGrant(_ context.Context, _ string, grant hitl.ApprovalGrant) error {
+	if m.recorded == nil {
+		m.recorded = map[string]hitl.ApprovalGrant{}
+	}
+	m.recorded[grant.ID] = grant
+	return nil
+}
+
+func (m *memoryChatGrantStore) ForgetChatGrant(_ context.Context, id string) (bool, error) {
+	if _, ok := m.recorded[id]; !ok {
+		return false, nil
+	}
+	delete(m.recorded, id)
+	return true, nil
 }
 
 func TestPromptGrantRollbackPreservesAnotherSubmission(t *testing.T) {
 	handler, _, _, sess := newPromptAttachmentRecoveryFixture(t)
 	handler.Submission.SessionQueries = handler.Attachments.SessionQueries
-	handler.Submission.GrantedPaths = grantedpath.NewRuntime()
+	gate, grantedRT := newPromptGate(t)
+	chatStore := &memoryChatGrantStore{}
+	handler.Submission.Gate = gate
+	handler.Submission.ChatGrants = chatStore
 	path := filepath.Join(canonPath(t, t.TempDir()), "notes.txt")
 	parts := []wire.MessageContentPart{{Path: path, ReferenceKind: wire.MessageReferenceKindExternalFile}}
 	first, err := handler.Submission.grantPromptReferences(t.Context(), sess.ID, uuid.NewString(), parts)
 	testutil.FailErr(t, "first grant", err)
 	second, err := handler.Submission.grantPromptReferences(t.Context(), sess.ID, uuid.NewString(), parts)
 	testutil.FailErr(t, "second grant", err)
-	handler.Submission.revokePromptGrants(second)
-	if _, ok := handler.Submission.GrantedPaths.Covers(sess.ID, "", path, grantedpath.ModeWrite); !ok {
+	if len(chatStore.recorded) != 2 {
+		t.Fatalf("persisted chat grants = %d, want 2", len(chatStore.recorded))
+	}
+	// Listed in gate with canonical path predicate.
+	listed := gate.ListGrants(sess.ID)
+	if len(listed) != 2 {
+		t.Fatalf("ListGrants = %d, want 2", len(listed))
+	}
+	for _, g := range listed {
+		if g.Predicate.Category != hitl.ApprovalGrantCategoryPath || g.Predicate.Path == nil ||
+			g.Predicate.Path.Path != pathgrant.Canonical(path) || g.Predicate.Path.Access != pathgrant.AccessWrite || g.Predicate.Path.Tree {
+			t.Fatalf("unexpected prompt reference grant shape: %+v", g)
+		}
+	}
+	// Rollback of second submission removes only second's grant from gate and persisted store.
+	handler.Submission.revokePromptGrants(t.Context(), second)
+	if _, ok := grantedRT.Covers(sess.ID, "", path, grantedpath.ModeWrite); !ok {
 		t.Fatal("rollback revoked another submission's grant")
 	}
-	handler.Submission.revokePromptGrants(first)
-	if _, ok := handler.Submission.GrantedPaths.Covers(sess.ID, "", path, grantedpath.ModeWrite); ok {
+	if len(chatStore.recorded) != 1 || len(gate.ListGrants(sess.ID)) != 1 {
+		t.Fatalf("after second rollback: persisted=%d listed=%d, want 1 each", len(chatStore.recorded), len(gate.ListGrants(sess.ID)))
+	}
+	// Revoking first removes remaining access cleanly.
+	handler.Submission.revokePromptGrants(t.Context(), first)
+	if _, ok := grantedRT.Covers(sess.ID, "", path, grantedpath.ModeWrite); ok {
 		t.Fatal("refused submission retained access")
+	}
+	if len(chatStore.recorded) != 0 || len(gate.ListGrants(sess.ID)) != 0 {
+		t.Fatalf("after full revoke: persisted=%d listed=%d, want 0", len(chatStore.recorded), len(gate.ListGrants(sess.ID)))
 	}
 
 	if _, err := handler.Submission.grantPromptReferences(t.Context(), "", uuid.NewString(), []wire.MessageContentPart{
@@ -187,9 +247,9 @@ func TestPromptGrantRollbackPreservesAnotherSubmission(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected relative external reference grant to fail")
 	}
-	handler.Submission.GrantedPaths = nil
+	handler.Submission.Gate = nil
 	if _, err := handler.Submission.grantPromptReferences(t.Context(), sess.ID, uuid.NewString(), parts); err == nil {
-		t.Fatal("expected nil GrantedPaths to refuse external reference grants")
+		t.Fatal("expected nil Gate to refuse external reference grants")
 	}
 }
 

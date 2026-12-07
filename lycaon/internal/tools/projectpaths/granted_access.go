@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -91,7 +90,7 @@ func resolveGranted(tctx tools.ToolContext, modelPath string, op sandbox.PathOp)
 }
 
 func lookupGrantedAccess(tctx tools.ToolContext, rootSession, abs string, write bool) (Access, bool) {
-	accesses := append([]hitl.GrantedPathDelta(nil), tctx.Files.ApprovedFileAccess...)
+	accesses := append([]pathgrant.Path(nil), tctx.Files.ApprovedFileAccess...)
 	if tctx.Files.FileChangeReview != nil {
 		accesses = append(accesses, tctx.Files.PreparedFileAccess...)
 	}

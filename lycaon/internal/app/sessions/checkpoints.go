@@ -273,13 +273,6 @@ func wireGrantedAccess(r *Runtime, deps CheckpointDependencies) error {
 		PathGrants(session, project string) []pathgrant.Path
 	}); ok {
 		grantedRT.SetPathGrantsSource(pathSource.PathGrants)
-	} else {
-		grantedRT.SetDurableSource(func(projectID string) []grantedpath.Grant {
-			if approvalGate == nil {
-				return nil
-			}
-			return durableGrantedPaths(approvalGate.ListGrants(""), projectID)
-		})
 	}
 	releaseGrantedAccess := projectpaths.SetGrantedAccessSource(func(rootSession, projectID, abs string, write bool) (projectpaths.Access, bool) {
 		mode := grantedpath.ModeRead
@@ -302,7 +295,6 @@ func wireGrantedAccess(r *Runtime, deps CheckpointDependencies) error {
 	}
 	if err := r.Manager.Resources.RegisterDisposal("approvals", 50, func(_ context.Context, sessionID string) error {
 		deps.Execution.Host.Authority.ForgetSessionAuthorization(sessionID)
-		grantedRT.Forget(sessionID)
 		r.SandboxReadPath.ForgetSession(sessionID)
 		return nil
 	}); err != nil {

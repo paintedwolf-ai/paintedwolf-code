@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -62,7 +63,7 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 
 // reviewOutsideRead evaluates one outside file read through the action gate
 // and returns the exact access an approval installs for this invocation.
-func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, path string) ([]hitl.GrantedPathDelta, error) {
+func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, path string) ([]pathgrant.Path, error) {
 	if e.Approvals.approvalGate == nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, "command", tc.Identity.Agent, args, &toolrejection.ToolReject{
 			Code: isolation.CodeApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
@@ -79,7 +80,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			Files:              []string{path},
 			ResolvedFiles:      []string{fspath.CanonicalPath(path)},
 			NativePathTargets:  []hitl.NativePathTarget{{Path: path}},
-			ApprovedFileAccess: append([]hitl.GrantedPathDelta(nil), tc.Files.ApprovedFileAccess...),
+			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
 		},
 		Scope: hitl.ActionScope{

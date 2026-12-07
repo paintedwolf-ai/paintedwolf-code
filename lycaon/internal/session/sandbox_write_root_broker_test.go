@@ -5,15 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/grantedpath"
@@ -125,9 +130,14 @@ func TestWriteRootPlanBindsProjectIDOnDurableGrants(t *testing.T) {
 
 func TestWriteRootAuthorizeSkipsCardWhenOverlayCovers(t *testing.T) {
 	t.Parallel()
+	missing := pathgrant.Canonical(filepath.Join(t.TempDir(), "not-yet-created"))
 	rt := approvalstate.NewSandboxPathGrantRuntime()
-	missing := filepath.Join(t.TempDir(), "not-yet-created")
-	rt.GrantSessionWriteRoot("sess", missing)
+	rt.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+		if session != "sess" {
+			return nil
+		}
+		return []pathgrant.Path{{Path: missing, Access: pathgrant.AccessWrite, Tree: true}}
+	}, pathgrant.AccessWrite)
 	broker := &WriteRootCheckpointBroker{
 		Checkpoints: unusedWriteRootCheckpoints{t: t},
 		Runtime:     rt,
@@ -149,9 +159,14 @@ func TestWorkerUsesItsChatsApprovedWriteRoot(t *testing.T) {
 	testutil.FailErr(t, "create chat", err)
 	child, err := store.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create worker", err)
+	approved := pathgrant.Canonical(filepath.Join(t.TempDir(), "approved"))
 	rt := approvalstate.NewSandboxPathGrantRuntime()
-	approved := filepath.Join(t.TempDir(), "approved")
-	rt.GrantChat(parent.ID, approved, "grant-approved", "cp-1", nil)
+	rt.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+		if session != parent.ID {
+			return nil
+		}
+		return []pathgrant.Path{{Path: approved, Access: pathgrant.AccessWrite, Tree: true}}
+	}, pathgrant.AccessWrite)
 	broker := &WriteRootCheckpointBroker{Checkpoints: unusedWriteRootCheckpoints{t: t}, Runtime: rt, Store: store.Sessions}
 	got, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 		SessionID: child.ID, ParentSessionID: parent.ID, ProposedWriteRoot: approved,
@@ -267,7 +282,7 @@ func TestWriteRootAuthorizeAsksForStoreAncestorAndDisclosesProtected(t *testing.
 	}
 
 	// The installed lease passes the granted lane.
-	if err := confine.ValidateGrantedWriteRoots(rt.SessionWriteRoots("sess")); err != nil {
+	if err := confine.ValidateGrantedWriteRoots(rt.SessionWriteRoots("sess", "")); err != nil {
 		t.Fatalf("granted lease refused by the boundary: %v", err)
 	}
 }
@@ -440,7 +455,12 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 				root := fspath.CanonicalPath(t.TempDir())
 				path := filepath.Join(root, name)
 				checkpoints := &cannedWriteRootCheckpoints{approve: approved}
-				broker := &WriteRootCheckpointBroker{Checkpoints: checkpoints, ReadRuntime: approvalstate.NewSandboxPathGrantRuntime()}
+				approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+				testutil.FailErr(t, "NewApprovalStoreAt", err)
+				ruleGate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+				readRT := approvalstate.NewSandboxPathGrantRuntime()
+				readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
+				broker := &WriteRootCheckpointBroker{Checkpoints: checkpoints, ReadRuntime: readRT, Authority: ruleGate}
 				ask := command.SandboxReadPathAsk{SessionID: "sess", ToolName: "command", ProposedReadPath: path, ReadDenyPaths: []string{root}}
 				got, err := broker.AuthorizeRead(t.Context(), ask)
 				testutil.FailErr(t, "review excluded read", err)
@@ -459,7 +479,8 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 				if approved {
 					// The API applies the selected option before completing a live checkpoint.
 					delta := option.Authority[0]
-					broker.ReadRuntime.GrantChat(delta.Grant.ChatSessionID, delta.Grant.Predicate.Path.Path, delta.Grant.ID, "cp-1", nil)
+					_, err := ruleGate.ApplyGrant(*delta.Grant)
+					testutil.FailErr(t, "ApplyGrant read", err)
 				}
 				paths := broker.SessionReadPaths(t.Context(), "sess", "")
 				if approved && !slices.Equal(paths, []string{canonPath}) || !approved && len(paths) != 0 {
@@ -559,7 +580,7 @@ func TestWriteRootBrokerReviewsAncestorOfControlPlane(t *testing.T) {
 	if checkpoints.requested == nil || result.Authorized || !result.Raised || !result.Denied {
 		t.Fatalf("expected a declined review of the broad folder, got %+v", result)
 	}
-	if roots := runtime.SessionWriteRoots("session"); len(roots) != 0 {
+	if roots := runtime.SessionWriteRoots("session", ""); len(roots) != 0 {
 		t.Fatalf("decline left session write roots %v", roots)
 	}
 }
@@ -753,7 +774,7 @@ func assertCrossGatePathAgreementRow(t *testing.T, projectDir, name, grantPath s
 		caStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "ca.yaml"))
 		testutil.FailErr(t, "NewApprovalStoreAt ca", err)
 		caGate := settings.NewRuleApprovalGate(caStore, settingstest.EmptySources())
-		approved := []hitl.GrantedPathDelta{{Path: pathgrant.Canonical(grantPath), Access: pathgrant.AccessWrite, Tree: false}}
+		approved := []pathgrant.Path{{Path: pathgrant.Canonical(grantPath), Access: pathgrant.AccessWrite, Tree: false}}
 		caWriteRes, err := caGate.Evaluate(t.Context(), hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{target}, ApprovedFileAccess: approved},
 			Scope:      hitl.ActionScope{SessionID: sessionID, ProjectID: projectID, ProjectDir: projectDir},
@@ -773,13 +794,12 @@ func assertCrossGatePathAgreementRow(t *testing.T, projectDir, name, grantPath s
 	}
 
 	gpRT := grantedpath.NewRuntime()
-	_, err = gpRT.Grant(sessionID, grantedpath.Grant{
-		ID:   "g-native",
-		Path: grantPath,
-		Mode: grantedpath.ModeWrite,
-		Tree: tree,
+	gpRT.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+		if session != sessionID {
+			return nil
+		}
+		return []pathgrant.Path{{Path: pathgrant.Canonical(grantPath), Access: pathgrant.AccessWrite, Tree: tree}}
 	})
-	testutil.FailErr(t, "grantedpath.Runtime.Grant", err)
 	_, gpVerdict := gpRT.Covers(sessionID, projectID, target, grantedpath.ModeWrite)
 
 	release := projectpaths.SetGrantedAccessSource(func(rootSession, projID, abs string, write bool) (projectpaths.Access, bool) {
@@ -815,7 +835,12 @@ func assertCrossGatePathAgreementRow(t *testing.T, projectDir, name, grantPath s
 	brokerVerdict := want
 	if tree {
 		wrRT := approvalstate.NewSandboxPathGrantRuntime()
-		wrRT.GrantSessionWriteRoot(sessionID, grantPath)
+		wrRT.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+			if session != sessionID {
+				return nil
+			}
+			return []pathgrant.Path{{Path: pathgrant.Canonical(grantPath), Access: pathgrant.AccessWrite, Tree: true}}
+		}, pathgrant.AccessWrite)
 		broker := &WriteRootCheckpointBroker{
 			Checkpoints: &cannedWriteRootCheckpoints{approve: false},
 			Runtime:     wrRT,
@@ -965,7 +990,7 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 				if len(matched) != 1 {
 					t.Fatalf("ListGrants returned %d grants for %s, want 1: %+v", len(matched), targetDir, matched)
 				}
-				if roots := writeRT.SessionWriteRoots(chatID); len(roots) == 0 {
+				if roots := writeRT.SessionWriteRoots(chatID, "proj-i8"); len(roots) == 0 {
 					t.Fatalf("SandboxPathGrantRuntime did not observe gate write grant for %s", targetDir)
 				}
 				found, err := ruleGate.RevokeGrant(matched[0].ID)
@@ -973,7 +998,7 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 				if !found {
 					t.Fatal("RevokeGrant returned found=false")
 				}
-				for _, r := range writeRT.SessionWriteRoots(chatID) {
+				for _, r := range writeRT.SessionWriteRoots(chatID, "proj-i8") {
 					if r == targetDir {
 						t.Fatalf("revoked write grant %s still present in SessionWriteRoots", targetDir)
 					}
@@ -1024,12 +1049,12 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 		if len(matched) != 1 {
 			t.Fatalf("ListGrants returned %d grants for %s, want 1", len(matched), protected)
 		}
-		if reads := readRT.SessionWriteRoots(chatID); len(reads) != 1 || reads[0] != protected {
+		if reads := readRT.SessionWriteRoots(chatID, "proj-i8"); len(reads) != 1 || reads[0] != protected {
 			t.Fatalf("ReadRuntime did not observe gate read grant: %v", reads)
 		}
 		_, err = ruleGate.RevokeGrant(matched[0].ID)
 		testutil.FailErr(t, "RevokeGrant read", err)
-		if reads := readRT.SessionWriteRoots(chatID); len(reads) != 0 {
+		if reads := readRT.SessionWriteRoots(chatID, "proj-i8"); len(reads) != 0 {
 			t.Fatalf("revoked read grant still present: %v", reads)
 		}
 	})
@@ -1078,6 +1103,207 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 			t.Fatal("revoked native grant still covered by grantedpath.Runtime")
 		}
 	})
+
+	t.Run("auto_grant_write_root_and_read_path", func(t *testing.T) {
+		autoWriteDir := pathgrant.Canonical(filepath.Join(t.TempDir(), "auto-wr"))
+		testutil.FailErr(t, "mkdir auto-wr", os.MkdirAll(autoWriteDir, 0o755))
+		autoReadFile := pathgrant.Canonical(filepath.Join(t.TempDir(), "auto-read.key"))
+		testutil.FailErr(t, "write auto-read", os.WriteFile(autoReadFile, []byte("secret"), 0o600))
+		chatID := "chat-auto-i8"
+		broker := &WriteRootCheckpointBroker{
+			Checkpoints:       unusedWriteRootCheckpoints{t: t},
+			Runtime:           writeRT,
+			ReadRuntime:       readRT,
+			Authority:         ruleGate,
+			ApprovalsDisabled: func(string) bool { return true },
+		}
+
+		// Write-root auto-grant installs one chat path grant in the gate.
+		wRes, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+			SessionID: chatID, ProjectID: "proj-i8", ProjectDir: t.TempDir(),
+			ToolCallID: "call-auto-wr", ProposedWriteRoot: autoWriteDir,
+		})
+		testutil.FailErr(t, "auto Authorize write_root", err)
+		if !wRes.Authorized || wRes.Raised {
+			t.Fatalf("auto write_root = %+v, want authorized without card", wRes)
+		}
+		var wMatched []hitl.ApprovalGrant
+		for _, g := range ruleGate.ListGrants(chatID) {
+			if g.Predicate.Path != nil && g.Predicate.Path.Path == autoWriteDir {
+				wMatched = append(wMatched, g)
+			}
+		}
+		if len(wMatched) != 1 {
+			t.Fatalf("ListGrants returned %d auto write grants, want 1", len(wMatched))
+		}
+		if roots := writeRT.SessionWriteRoots(chatID, "proj-i8"); !slices.Contains(roots, autoWriteDir) {
+			t.Fatalf("writeRT did not observe auto write grant: %v", roots)
+		}
+		found, err := ruleGate.RevokeGrant(wMatched[0].ID)
+		testutil.FailErr(t, "RevokeGrant auto write", err)
+		if !found || slices.Contains(writeRT.SessionWriteRoots(chatID, "proj-i8"), autoWriteDir) {
+			t.Fatal("revoking auto write grant did not remove access")
+		}
+
+		// Read-path auto-grant installs one chat path grant in the gate.
+		rRes, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+			SessionID: chatID, ProjectID: "proj-i8", ProjectDir: t.TempDir(),
+			ToolCallID: "call-auto-rp", ProposedReadPath: autoReadFile, ReadDenyPaths: []string{autoReadFile},
+		})
+		testutil.FailErr(t, "auto AuthorizeRead", err)
+		if !rRes.Authorized || rRes.Raised {
+			t.Fatalf("auto read_path = %+v, want authorized without card", rRes)
+		}
+		var rMatched []hitl.ApprovalGrant
+		for _, g := range ruleGate.ListGrants(chatID) {
+			if g.Predicate.Path != nil && g.Predicate.Path.Path == autoReadFile {
+				rMatched = append(rMatched, g)
+			}
+		}
+		if len(rMatched) != 1 {
+			t.Fatalf("ListGrants returned %d auto read grants, want 1", len(rMatched))
+		}
+		if reads := readRT.SessionWriteRoots(chatID, "proj-i8"); !slices.Contains(reads, autoReadFile) {
+			t.Fatalf("readRT did not observe auto read grant: %v", reads)
+		}
+		found, err = ruleGate.RevokeGrant(rMatched[0].ID)
+		testutil.FailErr(t, "RevokeGrant auto read", err)
+		if !found || slices.Contains(readRT.SessionWriteRoots(chatID, "proj-i8"), autoReadFile) {
+			t.Fatal("revoking auto read grant did not remove access")
+		}
+	})
+}
+
+// TestSandboxPathGrantsReachConfinementLive verifies Decision 010 Item 5 live
+// through ActionConfineRequest + ConfinementFor on both Linux and macOS:
+// (a) a read under a chat read folder grant is allowed (sibling denied);
+// (b) a project-duration path grant from approvals.yaml reaches the sandbox
+// for that project, and not for another project.
+func TestSandboxPathGrantsReachConfinementLive(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("live confinement requires darwin or linux")
+	}
+	testutil.RequireConfinement(t, confine.Available())
+	python := "/usr/bin/python3"
+	if _, err := os.Stat(python); err != nil {
+		python, err = exec.LookPath("python3")
+		if err != nil {
+			t.Skip("python3 is required for live confinement probe")
+		}
+	}
+	_, _ = exec.Command(python, "-c", "pass").CombinedOutput()
+	self, err := os.Executable()
+	testutil.FailErr(t, "os.Executable", err)
+
+	account, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	testutil.FailErr(t, "lookup user", err)
+	// Outside system /tmp so Seatbelt/Landlock write rules do not implicitly allow writes.
+	outsideBase, err := os.MkdirTemp(account.HomeDir, ".paintedwolf-ua03-live-") //nolint:usetesting // Must be outside machine temp.
+	testutil.FailErr(t, "create outside dir", err)
+	t.Cleanup(func() { _ = os.RemoveAll(outsideBase) })
+	outsideBase = pathgrant.Canonical(outsideBase)
+
+	projectDir := pathgrant.Canonical(t.TempDir())
+	denyRoot := filepath.Join(outsideBase, "denied-reads")
+	grantedReadDir := filepath.Join(denyRoot, "allowed-folder")
+	siblingReadDir := filepath.Join(denyRoot, "denied-sibling")
+	testutil.FailErr(t, "mkdir read dirs", os.MkdirAll(grantedReadDir, 0o755))
+	testutil.FailErr(t, "mkdir sibling dir", os.MkdirAll(siblingReadDir, 0o755))
+	allowedReadFile := filepath.Join(grantedReadDir, "inside.txt")
+	deniedReadFile := filepath.Join(siblingReadDir, "secret.txt")
+	testutil.FailErr(t, "write inside", os.WriteFile(allowedReadFile, []byte("folder-read-ok"), 0o600))
+	testutil.FailErr(t, "write sibling", os.WriteFile(deniedReadFile, []byte("sibling-secret"), 0o600))
+
+	projWriteDir := filepath.Join(outsideBase, "proj-durable-write")
+	testutil.FailErr(t, "mkdir proj write", os.MkdirAll(projWriteDir, 0o755))
+
+	// Seed a project-duration path grant in approvals.yaml for proj-A only.
+	expires := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
+	approvalsYAML := fmt.Sprintf(`grants:
+  - id: grant_proj_a_write
+    scope: project
+    project_id: proj-A
+    category: path
+    pattern: %q
+    title: Allow for this project
+    coverage: writes within %s
+    expires_at: %s
+    expires_when: in 7 days or when revoked
+    reask_when: project changes
+    granted_by_person_id: %s
+    path:
+      path: %q
+      access: write
+      tree: true
+`, projWriteDir, projWriteDir, expires, testutil.HostOwner().ID, projWriteDir)
+	yamlPath := filepath.Join(t.TempDir(), "approvals.yaml")
+	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(yamlPath, []byte(approvalsYAML), 0o600))
+	approvalStore, err := settings.NewApprovalStoreAt(yamlPath)
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	ruleGate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+
+	writeRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+	readRT := approvalstate.NewSandboxPathGrantRuntime()
+	readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
+
+	// Install a chat read folder grant into the gate.
+	_, err = ruleGate.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_chat_read_folder", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-live",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath, Pattern: grantedReadDir,
+			Path: &pathgrant.Path{Path: grantedReadDir, Access: pathgrant.AccessRead, Tree: true},
+		},
+		Title: hitl.TitleAllowForThisChat, Coverage: "reading `" + grantedReadDir + "`",
+		GrantedAt: time.Now().UTC(), ExpiresWhen: hitl.ExpiresWhenChatDeleted,
+		ReaskWhen: "different folder", Source: "checkpoint",
+	})
+	testutil.FailErr(t, "ApplyGrant chat read folder", err)
+
+	runProbe := func(t *testing.T, sessionID, projectID, script, target string) ([]byte, error) {
+		t.Helper()
+		req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+			ProjectID:         projectID,
+			Roots:             []string{projectDir},
+			OverlayWriteRoots: writeRT.SessionWriteRoots(sessionID, projectID),
+			OverlayReadPaths:  readRT.SessionWriteRoots(sessionID, projectID),
+			ReadDenyPaths:     []string{denyRoot},
+		})
+		c, ok := confine.ConfinementFor(req, "launch")
+		if !ok || c == nil {
+			t.Fatalf("ConfinementFor(%s) unavailable", projectID)
+		}
+		cmd, cleanup, err := confinetest.Command(context.Background(), self, python, []string{"-", target}, *c)
+		testutil.FailErr(t, "build confined command", err)
+		cmd.Stdin = strings.NewReader(script)
+		out, runErr := cmd.CombinedOutput()
+		cleanup()
+		return out, runErr
+	}
+
+	const (
+		readScript  = "import sys\nprint(open(sys.argv[1]).read(), end='')\n"
+		writeScript = "import sys\nopen(sys.argv[1], 'w').write('ok')\n"
+	)
+
+	// (a) Chat read folder grant allows reading inside the folder, denies sibling.
+	out, err := runProbe(t, "chat-live", "proj-A", readScript, allowedReadFile)
+	if err != nil || string(out) != "folder-read-ok" {
+		t.Fatalf("read under chat read folder grant failed: err=%v out=%q", err, out)
+	}
+	if out, err := runProbe(t, "chat-live", "proj-A", readScript, deniedReadFile); err == nil {
+		t.Fatalf("sibling under ReadDenyPaths unexpectedly readable: out=%q", out)
+	}
+
+	// (b) Project-duration grant from approvals.yaml reaches sandbox for proj-A, not proj-B.
+	targetA := filepath.Join(projWriteDir, "from-proj-a.txt")
+	if out, err := runProbe(t, "chat-live", "proj-A", writeScript, targetA); err != nil {
+		t.Fatalf("proj-A durable path grant did not reach sandbox: err=%v out=%q", err, out)
+	}
+	targetB := filepath.Join(projWriteDir, "from-proj-b.txt")
+	if out, err := runProbe(t, "chat-live", "proj-B", writeScript, targetB); err == nil {
+		t.Fatalf("proj-A durable path grant leaked to proj-B sandbox: out=%q", out)
+	}
 }
 
 func TestCapabilityRequestPreservesSpellingAndBrokerMatchesCanonical(t *testing.T) {
@@ -1117,7 +1343,12 @@ func TestCapabilityRequestPreservesSpellingAndBrokerMatchesCanonical(t *testing.
 				t.Fatalf("Canonical(%q) returned empty", tc.requested)
 			}
 			rt := approvalstate.NewSandboxPathGrantRuntime()
-			rt.GrantSessionWriteRoot("sess-spell", canonical)
+			rt.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+				if session != "sess-spell" {
+					return nil
+				}
+				return []pathgrant.Path{{Path: canonical, Access: pathgrant.AccessWrite, Tree: true}}
+			}, pathgrant.AccessWrite)
 			broker := &WriteRootCheckpointBroker{
 				Checkpoints: unusedWriteRootCheckpoints{t: t},
 				Runtime:     rt,

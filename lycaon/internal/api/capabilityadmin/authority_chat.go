@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
 
@@ -60,41 +59,6 @@ func (s *Installation) installChatApprovalDelta(ctx context.Context, checkpointI
 			return nil, nil
 		}
 		return func() { _, _ = s.DirectIP.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID) }, nil
-	case hitl.AuthorityWriteRootChat:
-		if s.WriteRoots == nil || delta.Grant == nil {
-			return nil, fmt.Errorf("write-root approval authority is not configured")
-		}
-		if existing, root, exists := s.WriteRoots.FindByID(delta.Grant.ID); exists {
-			if root != chatSessionID || !writeRootGrantSetMatches(
-				s.WriteRoots.ListChatGrants(chatSessionID), delta.Grant.ID, delta.WriteRoots,
-			) {
-				return nil, fmt.Errorf("write-root task authority id is already installed with different roots")
-			}
-			if existing.Live(time.Now().UTC()) {
-				return nil, nil
-			}
-		}
-		return s.installWriteRootChat(ctx, checkpointID, delta)
-	case hitl.AuthorityReadPathChat:
-		if s.ReadPaths == nil || delta.Grant == nil {
-			return nil, fmt.Errorf("read-path approval authority is not configured")
-		}
-		if _, root, exists := s.ReadPaths.FindByID(delta.Grant.ID); exists {
-			if root != chatSessionID || !writeRootGrantSetMatches(
-				s.ReadPaths.ListChatGrants(chatSessionID), delta.Grant.ID, delta.ReadPaths,
-			) {
-				return nil, fmt.Errorf("read-path task authority id is already installed with different paths")
-			}
-			return nil, nil
-		}
-		created := false
-		for _, path := range delta.ReadPaths {
-			created = s.ReadPaths.GrantChat(chatSessionID, path, delta.Grant.ID, checkpointID, chatExpiry(delta.TTLSeconds)) || created
-		}
-		if !created {
-			return nil, nil
-		}
-		return func() { _, _ = s.ReadPaths.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID) }, nil
 	case hitl.AuthorityLocalListenChat:
 		if s.Listen == nil || delta.Grant == nil {
 			return nil, fmt.Errorf("local-listen approval authority is not configured")
@@ -161,30 +125,6 @@ func directIPGrantMatches(existing approvalstate.DirectIPChatGrant, requested hi
 	return existing.ActionDigest == strings.TrimSpace(requested.ActionDigest) &&
 		existing.RequestDigest == strings.TrimSpace(requested.RequestDigest) &&
 		existing.ConfinementDigest == strings.TrimSpace(requested.ConfinementDigest)
-}
-
-func writeRootGrantSetMatches(existing []approvalstate.PathChatGrant, id string, requested []string) bool {
-	want := make(map[string]struct{}, len(requested))
-	for _, root := range requested {
-		if normalized := pathgrant.Canonical(root); normalized != "" {
-			want[normalized] = struct{}{}
-		}
-	}
-	got := map[string]struct{}{}
-	for _, grant := range existing {
-		if grant.ID == id {
-			got[grant.Root] = struct{}{}
-		}
-	}
-	if len(got) != len(want) {
-		return false
-	}
-	for root := range want {
-		if _, exists := got[root]; !exists {
-			return false
-		}
-	}
-	return true
 }
 
 func chatExpiry(ttlSeconds int) *time.Time {
