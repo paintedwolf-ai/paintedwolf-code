@@ -34,7 +34,8 @@ class InstalledActivityRegionTests(unittest.TestCase):
         ui.windows.return_value = [({"pid": 23}, window)]
         ui.descendants.side_effect = lambda node, _: [other, status] if node is window else []
         with patch.object(region, "DesktopUI", return_value=nullcontext(ui)):
-            self.assertEqual(region.spinner_bounds(object()), (200, 48, 218, 66))
+            control = region.activity_control(ui)
+            self.assertEqual(region.icon_slot(ui, control), (200, 48, 218, 66))
             ui.windows.assert_called_once()
 
     def test_rejects_multiple_activity_regions(self):
@@ -48,4 +49,4 @@ class InstalledActivityRegionTests(unittest.TestCase):
         ui.descendants.side_effect = lambda node, _: [status, status] if node is window else [status]
         with patch.object(region, "DesktopUI", return_value=nullcontext(ui)):
             with self.assertRaisesRegex(CaseUnavailable, "ambiguous"):
-                region.spinner_bounds(object())
+                region.activity_control(ui)
