@@ -153,6 +153,7 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 				exec := toolexecution.NewExecutor(nil, nil, "")
 				exec.Approvals.SetCheckpointManager(t.Context(), denyAllEgressReview{}, gate)
 				exec.Network.SetEgressPostureSource(func(string) appgate.Posture { return appgate.PostureStrict })
+				exec.Secrets.SetSecretExposureSource(func(context.Context, string) (bool, error) { return false, nil })
 				confine.SetEgressPosture(confine.PostureAsk)
 				t.Cleanup(func() {
 					confine.SetEgressPosture(confine.PostureObserve)
@@ -294,7 +295,9 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 					t.Fatalf("confinement direct-IP after revoke = (avail=%v, req=%v, c=%+v)", avail, req.Egress, c)
 				}
 			case hitl.ApprovalGrantCategoryHost:
-				egressCtx := egressgate.WithAttribution(t.Context(), egressCmd)
+				afterCmd := egressCmd
+				afterCmd.ToolCallID = "egress-i8-after"
+				egressCtx := egressgate.WithAttribution(t.Context(), afterCmd)
 				var denied *egressgate.HostDeniedError
 				if err := egressgate.AwaitHost(egressCtx, "api.example.test"); !errors.As(err, &denied) {
 					t.Fatalf("egressgate after revoke = %v, want HostDeniedError", err)
