@@ -262,6 +262,7 @@ func TestCrossGatePathAgreement(t *testing.T) {
 			Scope:             hitl.ApprovalGrantScopeDevice,
 			Category:          settings.ApprovalCategoryWriteRoot,
 			Pattern:           exchangeAlias,
+			Title:             "Allow for this device",
 			GrantedByPersonID: testutil.HostOwner().ID,
 			GrantedAt:         time.Now().UTC(),
 		})
