@@ -168,24 +168,31 @@ def browser_sandbox_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                             if not settled_idle:
                                 raise CaseFailed(f"browser sandbox session failed to settle idle ({final_status!r})")
                             engine = app.observations["engine_identity"]
+                            guardian = app.observations.get("guardian_identity")
                             selected_generation_id = app.observations.get("selected_generation_id")
                             phase = "browser-namespace-observer"
                             observation: dict | None = None
                             try:
                                 host = namespace_observer(engine)
                                 phase = "browser-process-observer"
-                                observation = (
-                                    observe(binding, engine, selected_generation_id=selected_generation_id)
-                                    if selected_generation_id is not None
-                                    else observe(binding, engine)
-                                )
+                                obs_kwargs: dict = {}
+                                if selected_generation_id is not None:
+                                    obs_kwargs["selected_generation_id"] = selected_generation_id
+                                if guardian is not None:
+                                    obs_kwargs["guardian"] = guardian
+                                observation = observe(binding, engine, **obs_kwargs)
                                 phase = "browser-sandbox-validation"
-                                identities = validate(observation, engine, host, os.getuid())
+                                identities = (
+                                    validate(observation, engine, host, os.getuid(), guardian=guardian)
+                                    if guardian is not None
+                                    else validate(observation, engine, host, os.getuid())
+                                )
                             except (ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
                                 typed_obs = dict(getattr(error, "observations", {}) or {})
                                 typed_obs.setdefault("observer_phase", phase)
                                 typed_obs.setdefault("error_type", type(error).__name__)
                                 typed_obs["selected_generation_id_present"] = bool(selected_generation_id)
+                                typed_obs["guardian_identity_present"] = bool(guardian)
                                 if isinstance(observation, dict) and isinstance(observation.get("browsers"), list):
                                     typed_obs["observed_browser_count"] = len(observation["browsers"])
                                 error.observations = typed_obs

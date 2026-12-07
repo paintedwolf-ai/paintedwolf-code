@@ -174,6 +174,31 @@ class BrowserGenerationObserverTests(unittest.TestCase):
         self.assertEqual(ctx.exception.observations["observed_browser_count"], 0)
         self.assertEqual(ctx.exception.streams, {"app-stderr": b"err"})
 
+    def test_validate_accepts_guardian_owned_confined_browser_descendant(self):
+        guardian = {"pid": 50, "parent_pid": 40, "start_time_ticks": 100}
+        engine = {"pid": 123, "parent_pid": 80, "start_time_ticks": 456}
+        bwrap = {"pid": 200, "parent_pid": 50, "start_time_ticks": 500}
+        chrome = {"pid": 201, "parent_pid": 200, "start_time_ticks": 505}
+        doc = {
+            "engine": engine,
+            "browsers": [
+                {
+                    "identity": chrome,
+                    "ancestors": [chrome, bwrap],
+                    "namespaces": {"user": 11, "mnt": 12, "pid": 13, "net": 14},
+                    "uids": [1000, 1000, 1000, 1000],
+                    "no_new_privs": 1,
+                    "seccomp": 2,
+                    "capabilities": {"CapInh": 0, "CapPrm": 0, "CapEff": 0, "CapBnd": 0, "CapAmb": 0},
+                }
+            ],
+        }
+        host_ns = {"user": 1, "mnt": 2, "pid": 3, "net": 4}
+        with self.assertRaisesRegex(ValueError, "complete owned ancestry"):
+            browser_boundary.validate(doc, engine, host_ns, 1000)
+        identities = browser_boundary.validate(doc, engine, host_ns, 1000, guardian=guardian)
+        self.assertEqual(identities, [{"pid": 201, "start_ticks": "505"}])
+
 
 class WorkspaceTrashRightClickTests(unittest.TestCase):
     def _fake_ui_and_node(self):
