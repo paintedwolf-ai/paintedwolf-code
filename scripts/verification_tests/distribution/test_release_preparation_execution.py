@@ -393,16 +393,18 @@ else:
     raise SystemExit(1)
 """)
             program.chmod(0o755)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            commit(root, "Prepare independent native fixture")
             env = {**os.environ, "SYSTEM":"aarch64-linux", "PATH":str(root) + os.pathsep + os.environ["PATH"],
                    "NIX_CONFIG":job["env"]["NIX_CONFIG"], "CACHE":"https://cache.nixos.org/", "RUNNER_TEMP":str(root)}
-            subprocess.run(["bash", "-c", build], env=env, cwd=ROOT, check=True, capture_output=True)
+            subprocess.run(["bash", "-c", build], env=env, cwd=root, check=True, capture_output=True)
             record = json.loads((root / "prepared/source-build.json").read_text())
             self.assertIs(record["local_build_log"], True)
             self.assertIs(record["output_preexisting"], False)
-            self.assertEqual(record["source_tree"], subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip())
+            self.assertEqual(record["source_tree"], subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=root, text=True).strip())
             self.assertEqual((root / "prepared/outputs.txt").read_text(), record["output"] + "\n")
             refused = subprocess.run(["bash", "-c", build], env={**env, "CACHE":"https://product.invalid"},
-                                     cwd=ROOT, capture_output=True)
+                                     cwd=root, capture_output=True)
             self.assertNotEqual(refused.returncode, 0)
 
     def test_release_delivery_imports_prepared_closures_and_compiles_none(self):
