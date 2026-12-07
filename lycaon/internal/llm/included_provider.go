@@ -9,7 +9,7 @@ import (
 )
 
 const IncludedProviderID = "nativegen"
-const IncludedProviderLabel = "Painted Wolf Code (included)"
+const IncludedProviderLabel = "Painted Wolf Code (local model)"
 
 var ErrCannotRemoveIncludedProvider = errors.New("included provider cannot be removed")
 

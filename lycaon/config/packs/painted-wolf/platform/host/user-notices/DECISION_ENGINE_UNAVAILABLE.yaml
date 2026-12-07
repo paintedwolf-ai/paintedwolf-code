@@ -2,9 +2,10 @@ surfaces: [preflight]
 notification: { tier: non_catastrophic, scope: app }
 title: Local decision model unavailable
 message: >-
-  The local model that ranks code for the agent and trims each turn's context is
-  not answering. Everything still works; the agent reads a little more and finds
-  a little less on its own.
+  The local model that chooses which tools and skills each request starts with,
+  and ranks code for the agent, is not answering. Everything still works. The
+  agent starts with every available tool, finds skills by name and ranks code
+  less precisely.
 suggested_action: >-
   {% if reason == "model_missing" -%}
   The model that ships with the app is missing or incomplete. Reinstall the
