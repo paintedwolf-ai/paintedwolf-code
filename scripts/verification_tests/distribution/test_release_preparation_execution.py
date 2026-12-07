@@ -366,6 +366,45 @@ class WorkflowTests(unittest.TestCase):
                 self.assertNotIn("max-parallel", jobs[name]["strategy"])
         self.assertEqual(sorted(jobs["receipt"]["needs"]), sorted(["source", *builds]))
 
+    def test_native_build_records_its_exact_realization_and_refuses_unexpected_substituters(self):
+        job = self.workflow("release-prepare.yml")["jobs"]["nix-closures"]
+        build = next(step["run"] for step in job["steps"] if step.get("name") == "Build and export the application closure")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            program = root / "nix"
+            program.write_text("""#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+output = '/nix/store/' + '1'*32 + '-painted-wolf-code-1.1.0'
+derivation = '/nix/store/' + '2'*32 + '-painted-wolf-code-1.1.0.drv'
+if 'config' in args:
+    print(json.dumps({'substituters':{'value':[os.environ['CACHE']]},'builders':{'value':''},'require-sigs':{'value':True}}))
+elif 'eval' in args:
+    assert args[-1] == '.#packages.aarch64-linux.default.outPath'
+    print(output)
+elif 'build' in args:
+    assert args[-1] == '.#packages.aarch64-linux.default'
+    print(json.dumps([{'outputs':{'out':output},'drvPath':derivation}]))
+elif 'log' in args:
+    assert args[-4:] == ['substituters','','log',derivation]
+elif 'copy' in args:
+    assert args[-1] == output
+else:
+    raise SystemExit(1)
+""")
+            program.chmod(0o755)
+            env = {**os.environ, "SYSTEM":"aarch64-linux", "PATH":str(root) + os.pathsep + os.environ["PATH"],
+                   "NIX_CONFIG":job["env"]["NIX_CONFIG"], "CACHE":"https://cache.nixos.org/", "RUNNER_TEMP":str(root)}
+            subprocess.run(["bash", "-c", build], env=env, cwd=ROOT, check=True, capture_output=True)
+            record = json.loads((root / "prepared/source-build.json").read_text())
+            self.assertIs(record["local_build_log"], True)
+            self.assertIs(record["output_preexisting"], False)
+            self.assertEqual(record["source_tree"], subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip())
+            self.assertEqual((root / "prepared/outputs.txt").read_text(), record["output"] + "\n")
+            refused = subprocess.run(["bash", "-c", build], env={**env, "CACHE":"https://product.invalid"},
+                                     cwd=ROOT, capture_output=True)
+            self.assertNotEqual(refused.returncode, 0)
+
     def test_release_delivery_imports_prepared_closures_and_compiles_none(self):
         jobs = self.workflow("release-linux-delivery.yml")["jobs"]
         steps = [step for job in jobs.values() for step in job.get("steps", [])]
