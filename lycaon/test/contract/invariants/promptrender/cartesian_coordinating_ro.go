@@ -101,3 +101,13 @@ func checkDirectWorkReturnsInput(directWorkReturns bool, label string, vars map[
 	}
 	return ""
 }
+
+// coordinatingROAuthKey partitions claim-cache keys by CoordinatingReadOnly so
+// a non-coordinating-read-only render sharing the same authority digest cannot
+// shadow a coordinating-read-only I14 check.
+func coordinatingROAuthKey(base string, cro bool) string {
+	if cro {
+		return base + "|cro=1"
+	}
+	return base
+}
