@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: a5e4d2e1369749c27fbf42d16e5075a478e45c50
+          ref: 462f5bc0a917713b72a813208283c4eb43acdca3
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
@@ -36,33 +36,15 @@ jobs:
                     "image":os.getenv("ImageOS"),"image_version":os.getenv("ImageVersion"),"tools":paths}
           print(json.dumps(record, sort_keys=True))
           (pathlib.Path(os.environ["RUNNER_TEMP"])/"rehearsal"/"admission.json").write_text(json.dumps(record,indent=2)+"\n")
-          assert record["source"] == "a5e4d2e1369749c27fbf42d16e5075a478e45c50"
-          assert record["tree"] == "8428329982e1aefdb536af4aac73f6741dfcd5c4"
+          assert record["source"] == "462f5bc0a917713b72a813208283c4eb43acdca3"
+          assert record["tree"] == "27b64f188f4b438b00aceb6f2d37223cd1fad4ba"
           assert record["rpm"].startswith("RPM version 6.") and record["rpm_format"] == "6"
           assert all(paths.values()), paths
           PY
-      - name: Preserve package manager errors on the disposable host
-        run: |
-          for name in apt-get dnf; do
-            tool=$(command -v "$name")
-            sudo install -d /usr/local/sbin
-            sudo tee "/usr/local/sbin/$name" >/dev/null <<SH
-          #!/usr/bin/env bash
-          "$tool" "\$@" > >(tee -a "$RUNNER_TEMP/$name.stdout") 2> >(tee -a "$RUNNER_TEMP/$name.stderr" >&2)
-          SH
-            sudo chmod 755 "/usr/local/sbin/$name"
-            test "$(sudo -n env which "$name")" = "/usr/local/sbin/$name"
-          done
+      - name: Exercise signing with disposable keys
+        run: ./task release:rehearse:linux-signing -- --receipt "$RUNNER_TEMP/rehearsal/linux-signing.json"
       - name: Rehearse native apt and dnf install, activation and recovery
         run: ./task release:rehearse:native-repositories -- --receipt "$RUNNER_TEMP/rehearsal/native-repositories.json"
-      - name: Report the package manager's bounded error
-        if: failure()
-        run: |
-          for file in "$RUNNER_TEMP"/{apt-get,dnf}.{stdout,stderr}; do
-            if test -f "$file"; then
-              sudo grep -Ei '(^[EWN]:|error|denied|could not|invalid|signature|not signed|failed|missing|certificate)' "$file" | head -35 || true
-            fi
-          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
