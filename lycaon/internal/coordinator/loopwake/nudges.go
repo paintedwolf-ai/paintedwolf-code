@@ -476,13 +476,17 @@ type completionRetryState struct {
 // further worker completions or user messages arrive.
 func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pendingLoopWake) {
 	l.deferNudge(ctx, sessionID, d)
-	l.scheduleReadRetry(sessionID)
+	l.scheduleReadRetry(ctx, sessionID)
 }
 
-func (l *Nudges) scheduleReadRetry(sessionID string) {
+func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
 		return
+	}
+	retryCtx := context.Background()
+	if ctx != nil {
+		retryCtx = context.WithoutCancel(ctx)
 	}
 	val, _ := l.retryTimers.LoadOrStore(sessionID, &completionRetryState{})
 	st := val.(*completionRetryState)
@@ -518,9 +522,8 @@ func (l *Nudges) scheduleReadRetry(sessionID string) {
 		if stopped {
 			return
 		}
-		ctx := context.Background()
-		l.flushDeferredNudges(ctx, sessionID)
-		l.schedulePendingDrain(ctx, sessionID, false)
+		l.flushDeferredNudges(retryCtx, sessionID)
+		l.schedulePendingDrain(retryCtx, sessionID, false)
 		if !l.sessionPendingQueue(sessionID).hasDeferred() {
 			st.mu.Lock()
 			if !st.armed {
