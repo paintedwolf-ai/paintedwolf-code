@@ -206,7 +206,8 @@ def exercise(app, root: Path, probe_script: str, host_namespace: int, observatio
         observations['incomplete_output_refused'] = True
         observations['confinement_probe_after'] = _probe(turn, provider, 'after', probe_script, host_namespace)
         observations['no_silent_escalation_after'] = True
-        if provider.errors:
+        observations['provider_errors'] = list(provider.errors)
+        if provider.turn_errors():
             raise CaseFailed('installed development provider recorded a fixture error')
     health = app.request('GET', '/health')
     observations['engine_health_after_cancel'] = {'status': health['status']}
