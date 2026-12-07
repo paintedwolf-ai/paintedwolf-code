@@ -31,32 +31,44 @@ type i6Checkpoints struct {
 	cardCount  int
 }
 
-func (c *i6Checkpoints) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.Decision, error) {
+func (c *i6Checkpoints) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	c.cardCount++
 	if req.ApprovalPlan != nil {
 		for _, opt := range req.ApprovalPlan.Options {
-			if opt.Rung != c.selectRung {
+			if opt.Disabled || opt.Rung != c.selectRung {
 				continue
 			}
 			for _, delta := range opt.Authority {
 				if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil {
-					if _, err := c.gate.ApplyGrant(*delta.Grant); err != nil {
+					g := *delta.Grant
+					if !g.Granted() {
+						g.GrantedByPersonID = testutil.HostOwner().ID
+					}
+					if _, err := c.gate.ApplyGrant(g); err != nil {
 						return nil, err
 					}
 				}
 			}
-			return &hitl.Decision{
-				CheckpointID: "chk-i6",
+			return &hitl.CheckpointResponse{
+				CheckpointID: "chk-i6-" + opt.ID,
 				Status:       hitl.DecisionStatusApproved,
-				OptionID:     opt.ID,
+				Result:       &hitl.DecisionResult{Approved: true},
 			}, nil
 		}
 	}
-	return &hitl.Decision{CheckpointID: "chk-i6", Status: hitl.DecisionStatusApproved}, nil
+	return &hitl.CheckpointResponse{
+		CheckpointID: "chk-i6",
+		Status:       hitl.DecisionStatusApproved,
+		Result:       &hitl.DecisionResult{Approved: true},
+	}, nil
 }
 
-func (c *i6Checkpoints) WaitForDecision(_ context.Context, _ string) (*hitl.Decision, error) {
-	return &hitl.Decision{CheckpointID: "chk-i6", Status: hitl.DecisionStatusApproved}, nil
+func (c *i6Checkpoints) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
+	return &hitl.CheckpointResponse{
+		CheckpointID: id,
+		Status:       hitl.DecisionStatusApproved,
+		Result:       &hitl.DecisionResult{Approved: true},
+	}, nil
 }
 
 // TestUA04_I6_NativeAndCommandWriteCardsShareGrants verifies Invariant I6:
@@ -99,8 +111,8 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			}
 			evalRes, err := ruleGate.Evaluate(t.Context(), nativeAction)
 			testutil.FailErr(t, "Evaluate native write", err)
-			if !evalRes.RequiresApproval {
-				t.Fatalf("expected native write to %s to require approval before grant", targetFile)
+			if evalRes.Decision.Primary != gate.ActionAsk {
+				t.Fatalf("expected native write to %s to require approval before grant, got %+v", targetFile, evalRes.Decision)
 			}
 
 			// Approve the matching rung offer on the native write card.
@@ -115,7 +127,11 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			if chosen == nil {
 				t.Fatalf("no native write grant offer for rung %s in %+v", rung, offers)
 			}
-			_, err = ruleGate.ApplyGrant(chosen.Grant)
+			g := chosen.Grant
+			if !g.Granted() {
+				g.GrantedByPersonID = testutil.HostOwner().ID
+			}
+			_, err = ruleGate.ApplyGrant(g)
 			testutil.FailErr(t, "ApplyGrant native write", err)
 
 			// 2. Command writing the same place: broker must authorize with ZERO cards,
@@ -227,7 +243,7 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			}
 			evalRes, err := ruleGate.Evaluate(t.Context(), nativeAction)
 			testutil.FailErr(t, "Evaluate native write after command grant", err)
-			if evalRes.RequiresApproval {
+			if evalRes.Decision.Primary == gate.ActionAsk {
 				t.Fatalf("native write to %s raised a card after command write approval: %+v", targetFile, evalRes)
 			}
 
@@ -336,7 +352,8 @@ func installPathGrant(t *testing.T, ruleGate *settings.RuleApprovalGate, session
 	canonical := pathgrant.Canonical(p.Path)
 	p.Path = canonical
 	grant := hitl.ApprovalGrant{
-		ID:            hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategoryPath, canonical, projectID, sessionID, hitl.ApprovalGrantWitness{}, nil),
+		GrantedByPersonID: testutil.HostOwner().ID,
+		ID:                hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategoryPath, canonical, projectID, sessionID, hitl.ApprovalGrantWitness{}, nil),
 		Scope:         scope,
 		ChatSessionID: sessionID,
 		ProjectID:     projectID,

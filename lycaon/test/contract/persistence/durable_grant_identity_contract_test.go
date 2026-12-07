@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -43,7 +44,7 @@ func TestDurableGrantSurvivesFolderChanges(t *testing.T) {
 	tmp := t.TempDir()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	ruleGate := settings.NewRuleApprovalGate(store, settings.RuleSources{}).(*settings.RuleApprovalGate)
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	root := pathgrant.Canonical(filepath.Join(tmp, "cache"))
 
 	for _, folder := range []string{
@@ -71,7 +72,7 @@ func TestDeviceWriteRootIdentityIsCrossProject(t *testing.T) {
 	tmp := t.TempDir()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	ruleGate := settings.NewRuleApprovalGate(store, settings.RuleSources{}).(*settings.RuleApprovalGate)
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	root := pathgrant.Canonical(filepath.Join(tmp, "cache"))
 	empty := hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice,
 		string(settings.ApprovalCategoryPath), root, "", "", hitl.ApprovalGrantWitness{}, nil)
