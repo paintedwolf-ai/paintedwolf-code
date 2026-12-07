@@ -148,12 +148,12 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				}
 				return name
 			},
-			CompletionOwed: func(ctx context.Context, sessionID, jobID string) bool {
+			CompletionOwed: func(ctx context.Context, sessionID, jobID string) (bool, error) {
 				if m == nil || m.Results == nil {
-					return true
+					return true, nil
 				}
-				owed, _ := m.Results.CompletionOwed(ctx, sessionID, jobID)
-				return owed
+				owed, _, err := m.Results.CompletionOwed(ctx, sessionID, jobID)
+				return owed, err
 			},
 			HostWakeOverlayPromoteDue: func(ctx context.Context, sessionID string) bool {
 				if m == nil {

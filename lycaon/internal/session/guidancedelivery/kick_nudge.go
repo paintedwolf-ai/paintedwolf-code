@@ -84,7 +84,11 @@ func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 		}
 		if id == workerFinished || anchor.SameInform(id, anchor.WorkerTaskFinished) {
 			if m.rounds != nil && strings.TrimSpace(subject) != "" {
-				owed, _ := m.rounds.CompletionOwed(ctx, sessionID, subject)
+				owed, _, err := m.rounds.CompletionOwed(ctx, sessionID, subject)
+				if err != nil {
+					slog.WarnContext(ctx, "preserve worker-finished kick after live completion read failure", "session_id", sessionID, "job_id", subject, "error", err)
+					return false
+				}
 				return !owed
 			}
 			return false
@@ -120,7 +124,8 @@ func (m *Service) EmitEager(ctx context.Context, sessionID string, id anchor.ID,
 // so a turn opened for one fact also sees the facts that waited before it.
 func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 	kicks := m.kicks
-	cleared := m.cleared(ctx, sessionID)
+	baseCleared := m.cleared(ctx, sessionID)
+	workerFinished := anchor.InformRender(anchor.WorkerTaskFinished)
 	renderCtx, ok, err := m.renderContext(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("build coordinator kick render context: %w", err)
@@ -129,19 +134,42 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		return nil
 	}
 	for range kick.MaxQueuedGuidance + 1 {
-		kickID := kicks.TakePendingKickIDUnless(sessionID, cleared)
+		var observed workeroutcomes.CompletionObservation
+		var observedSubject string
+		var observeErr error
+		stagingCleared := func(id, subject string) bool {
+			if id == workerFinished || anchor.SameInform(id, anchor.WorkerTaskFinished) {
+				subj := strings.TrimSpace(subject)
+				if m.rounds != nil && subj != "" {
+					obs, err := m.rounds.ObserveCompletion(ctx, sessionID, subj)
+					if err != nil {
+						// Preserve the kick in the queue for retry; do not clear or render invented facts.
+						observeErr = err
+						return false
+					}
+					if !obs.Owed {
+						return true
+					}
+					observed = obs
+					observedSubject = subj
+					return false
+				}
+				return false
+			}
+			return baseCleared(id, subject)
+		}
+		kickID := kicks.TakePendingKickIDUnless(sessionID, stagingCleared)
+		if observeErr != nil {
+			return fmt.Errorf("observe worker completion for kick staging: %w", observeErr)
+		}
 		if kickID == "" {
 			return nil
 		}
 		itemRenderCtx := renderCtx
 		if anchor.SameInform(kickID, anchor.WorkerTaskFinished) {
-			if subject := strings.TrimSpace(kicks.StagedSubject(sessionID)); subject != "" && m.rounds != nil {
-				notice, ok, err := m.rounds.CompletedResult(ctx, sessionID, subject)
-				if err != nil {
-					slog.WarnContext(ctx, "load live worker result for kick render", "session_id", sessionID, "job_id", subject, "error", err)
-				} else if ok {
-					itemRenderCtx.CompletedResult = notice
-				}
+			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
+			if subject != "" && subject == observedSubject && observed.HasNotice {
+				itemRenderCtx.CompletedResult = observed.Notice
 			}
 		}
 		nudge, lease, ok, err := kicks.RenderPendingNudge(ctx, sessionID, itemRenderCtx)

@@ -2,6 +2,7 @@ package workeroutcomes
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -31,23 +32,52 @@ func (f ResultFacts) Owed() bool {
 	return !f.Acknowledged
 }
 
+// CompletionObservation is a single coherent live snapshot of a worker job's
+// obligation and renderable result notice at kick staging time.
+type CompletionObservation struct {
+	Owed      bool
+	Facts     ResultFacts
+	Notice    map[string]any
+	HasNotice bool
+}
+
 // ProgressClosureReader inspects the session's progress closure latch.
 type ProgressClosureReader interface {
 	Baseline(rootID string) (guard.ProgressClosureBaseline, bool)
 }
 
+// ResultFactsLookup reads live disposition and acknowledgement state for a job
+// without constructing full result notices or path lists.
+type ResultFactsLookup func(ctx context.Context, jobID string) (disposition string, acknowledged bool, ok bool, err error)
+
 // CompletionOwed reads live state for jobID in sessionID and reports whether
-// the completion still owes the coordinator a wake or kick.
-func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (bool, ResultFacts) {
+// the completion still owes the coordinator a wake or kick. Any live-state
+// read error is returned alongside owed=true so callers preserve the obligation
+// for retry rather than treating an unavailable decision or result as settled.
+func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (bool, ResultFacts, error) {
 	facts := ResultFacts{Disposition: "none"}
 	jobID = strings.TrimSpace(jobID)
 	if m == nil || jobID == "" {
-		return true, facts
+		return true, facts, nil
 	}
-	var noticeLoaded bool
-	if m.resultNotices != nil {
-		if notice, ok, err := m.resultNotices(ctx, jobID); err == nil && ok && notice != nil {
-			noticeLoaded = true
+	var factsLoaded bool
+	if m.resultFacts != nil {
+		disp, ack, ok, err := m.resultFacts(ctx, jobID)
+		if err != nil {
+			return true, ResultFacts{}, fmt.Errorf("read worker result facts for %s: %w", jobID, err)
+		}
+		if ok {
+			factsLoaded = true
+			facts.Disposition = normalizeResultDisposition(disp)
+			facts.Acknowledged = ack
+		}
+	} else if m.resultNotices != nil {
+		notice, ok, err := m.resultNotices(ctx, jobID)
+		if err != nil {
+			return true, ResultFacts{}, fmt.Errorf("read worker result notice for %s: %w", jobID, err)
+		}
+		if ok && notice != nil {
+			factsLoaded = true
 			if disp, ok := notice["disposition"].(string); ok && strings.TrimSpace(disp) != "" {
 				facts.Disposition = normalizeResultDisposition(disp)
 			}
@@ -56,7 +86,7 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 			}
 		}
 	}
-	if !noticeLoaded && m.tasks != nil {
+	if !factsLoaded && m.tasks != nil {
 		if task, ok := m.tasks.Get(jobID); ok && task != nil {
 			facts.Disposition = dispositionFromTask(task)
 		}
@@ -65,32 +95,77 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 		facts.Acknowledged = false
 	}
 	if m.decisions != nil {
-		if _, pending, err := m.decisions.GetByJob(ctx, jobID); err == nil && pending {
-			facts.DecisionPending = true
+		_, pending, err := m.decisions.GetByJob(ctx, jobID)
+		if err != nil {
+			return true, ResultFacts{}, fmt.Errorf("read worker decision for %s: %w", jobID, err)
 		}
+		facts.DecisionPending = pending
 	}
-	return facts.Owed(), facts
+	return facts.Owed(), facts, nil
 }
 
-// CompletedResult loads the live result notice for jobID at kick render time,
-// reconciling acknowledgement against the session's progress closure latch.
-func (m *Results) CompletedResult(ctx context.Context, sessionID, jobID string) (map[string]any, bool, error) {
+// ObserveCompletion takes a single coherent live snapshot of jobID for kick
+// staging so clearance and rendering agree on the exact same state. Any read
+// failure returns an error so staging preserves the kick for retry without
+// rendering invented facts.
+func (m *Results) ObserveCompletion(ctx context.Context, sessionID, jobID string) (CompletionObservation, error) {
+	facts := ResultFacts{Disposition: "none"}
 	jobID = strings.TrimSpace(jobID)
-	if m == nil || m.resultNotices == nil || jobID == "" {
-		return nil, false, nil
+	if m == nil || jobID == "" {
+		return CompletionObservation{Owed: true, Facts: facts}, nil
 	}
-	notice, ok, err := m.resultNotices(ctx, jobID)
-	if err != nil || !ok || notice == nil {
-		return nil, ok, err
+	var notice map[string]any
+	var hasNotice bool
+	if m.resultNotices != nil {
+		raw, ok, err := m.resultNotices(ctx, jobID)
+		if err != nil {
+			return CompletionObservation{}, fmt.Errorf("read worker result notice for %s: %w", jobID, err)
+		}
+		if ok && raw != nil {
+			hasNotice = true
+			notice = maps.Clone(raw)
+			if disp, ok := notice["disposition"].(string); ok && strings.TrimSpace(disp) != "" {
+				facts.Disposition = normalizeResultDisposition(disp)
+				notice["disposition"] = facts.Disposition
+			}
+			if ack, ok := notice["acknowledged"].(bool); ok {
+				facts.Acknowledged = ack
+			}
+		}
+	} else if m.resultFacts != nil {
+		disp, ack, ok, err := m.resultFacts(ctx, jobID)
+		if err != nil {
+			return CompletionObservation{}, fmt.Errorf("read worker result facts for %s: %w", jobID, err)
+		}
+		if ok {
+			facts.Disposition = normalizeResultDisposition(disp)
+			facts.Acknowledged = ack
+		}
 	}
-	out := maps.Clone(notice)
-	if disp, ok := out["disposition"].(string); ok && strings.TrimSpace(disp) != "" {
-		out["disposition"] = normalizeResultDisposition(disp)
+	if !hasNotice && m.resultFacts == nil && m.tasks != nil {
+		if task, ok := m.tasks.Get(jobID); ok && task != nil {
+			facts.Disposition = dispositionFromTask(task)
+		}
 	}
 	if m.closureArmedForJob(ctx, sessionID, jobID) {
-		out["acknowledged"] = false
+		facts.Acknowledged = false
+		if notice != nil {
+			notice["acknowledged"] = false
+		}
 	}
-	return out, true, nil
+	if m.decisions != nil {
+		_, pending, err := m.decisions.GetByJob(ctx, jobID)
+		if err != nil {
+			return CompletionObservation{}, fmt.Errorf("read worker decision for %s: %w", jobID, err)
+		}
+		facts.DecisionPending = pending
+	}
+	return CompletionObservation{
+		Owed:      facts.Owed(),
+		Facts:     facts,
+		Notice:    notice,
+		HasNotice: hasNotice,
+	}, nil
 }
 
 func (m *Results) closureArmedForJob(ctx context.Context, sessionID, jobID string) bool {

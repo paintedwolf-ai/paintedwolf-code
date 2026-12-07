@@ -65,7 +65,10 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	if l.Observations.wakeConsumed(ctx, sessionID, pending) {
 		return true
 	}
-	if l.Subscriptions.staleWorkerCompletion(ctx, sessionID, wake, pending.completingJobID) {
+	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, pending.completingJobID); err != nil {
+		l.Nudges.deferNudge(ctx, sessionID, pending)
+		return true
+	} else if !owed {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 		return true
 	}

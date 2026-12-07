@@ -22,9 +22,13 @@ func (s *stubClosure) Baseline(rootID string) (guard.ProgressClosureBaseline, bo
 
 type stubDecisions struct {
 	byJob map[string]api.WorkerDecisionRequest
+	err   error
 }
 
 func (s *stubDecisions) GetByJob(_ context.Context, jobID string) (api.WorkerDecisionRequest, bool, error) {
+	if s.err != nil {
+		return api.WorkerDecisionRequest{}, false, s.err
+	}
 	req, ok := s.byJob[jobID]
 	return req, ok, nil
 }
@@ -58,9 +62,9 @@ func TestTerminalEnvelopeCarriesIdentityNotFrozenResultNotice(t *testing.T) {
 	}
 }
 
-// CompletedResult reads live result notices on every call and reconciles
-// acknowledgement against the progress closure latch.
-func TestCompletedResultReadsLiveState(t *testing.T) {
+// ObserveCompletion reads a single coherent live snapshot of result notice,
+// progress closure, and decision state, propagating read errors.
+func TestObserveCompletionSingleCoherentSnapshot(t *testing.T) {
 	closure := &stubClosure{baselines: map[string]guard.ProgressClosureBaseline{
 		"coord": {JobIDs: []string{"job-1"}},
 	}}
@@ -69,22 +73,28 @@ func TestCompletedResultReadsLiveState(t *testing.T) {
 		"disposition": "landed", "acknowledged": true,
 	}
 	for name, tc := range map[string]struct {
-		ok      bool
-		err     error
-		wantAck bool
-		wantOK  bool
+		ok        bool
+		noticeErr error
+		decErr    error
+		wantAck   bool
+		wantOwed  bool
+		wantOK    bool
 	}{
-		"closure armed overrides ack": {ok: true, wantAck: false, wantOK: true},
-		"no round":                    {ok: false, wantOK: false},
-		"load failure":                {err: errors.New("store closed"), wantOK: false},
+		"closure armed overrides ack": {ok: true, wantAck: false, wantOwed: true, wantOK: true},
+		"no round":                    {ok: false, wantOwed: true, wantOK: false},
+		"notice load failure":         {noticeErr: errors.New("store closed")},
+		"decision load failure":       {ok: true, decErr: errors.New("decision db busy")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Closure: closure})
+			decisions := &stubDecisions{err: tc.decErr}
+			results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Closure: closure, Decisions: decisions})
+			calls := 0
 			results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, bool, error) {
-				return notice, tc.ok, tc.err
+				calls++
+				return notice, tc.ok, tc.noticeErr
 			})
-			got, ok, err := results.CompletedResult(t.Context(), "coord", "job-1")
-			if tc.err != nil {
+			obs, err := results.ObserveCompletion(t.Context(), "coord", "job-1")
+			if tc.noticeErr != nil || tc.decErr != nil {
 				if err == nil {
 					t.Fatal("expected error")
 				}
@@ -93,17 +103,20 @@ func TestCompletedResultReadsLiveState(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if ok != tc.wantOK {
-				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			if calls != 1 {
+				t.Fatalf("resultNotices calls = %d, want 1", calls)
 			}
-			if !ok {
+			if obs.HasNotice != tc.wantOK || obs.Owed != tc.wantOwed {
+				t.Fatalf("obs = %+v, want HasNotice=%v Owed=%v", obs, tc.wantOK, tc.wantOwed)
+			}
+			if !obs.HasNotice {
 				return
 			}
-			if got["acknowledged"] != tc.wantAck {
-				t.Fatalf("acknowledged = %v, want %v", got["acknowledged"], tc.wantAck)
+			if obs.Notice["acknowledged"] != tc.wantAck {
+				t.Fatalf("acknowledged = %v, want %v", obs.Notice["acknowledged"], tc.wantAck)
 			}
-			if !reflect.DeepEqual(got["disposition"], "landed") {
-				t.Fatalf("disposition = %v, want landed", got["disposition"])
+			if !reflect.DeepEqual(obs.Notice["disposition"], "landed") {
+				t.Fatalf("disposition = %v, want landed", obs.Notice["disposition"])
 			}
 		})
 	}
@@ -127,7 +140,10 @@ func TestCompletionOwedTruthTableAndLiveMutation(t *testing.T) {
 						"acknowledged": ack,
 					}, true, nil
 				})
-				owed, facts := results.CompletionOwed(t.Context(), "coord", "job-1")
+				owed, facts, err := results.CompletionOwed(t.Context(), "coord", "job-1")
+				if err != nil {
+					t.Fatalf("disp=%s ack=%v dec=%v: unexpected error: %v", disp, ack, dec, err)
+				}
 				wantOwed := !(ack && disp != "pending" && !dec)
 				if owed != wantOwed {
 					t.Fatalf("disp=%s ack=%v dec=%v: owed=%v want %v (facts=%+v)", disp, ack, dec, owed, wantOwed, facts)
@@ -146,15 +162,58 @@ func TestCompletionOwedTruthTableAndLiveMutation(t *testing.T) {
 	results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, bool, error) {
 		return map[string]any{"disposition": liveDisp, "acknowledged": liveAck}, true, nil
 	})
-	if owed, _ := results.CompletionOwed(t.Context(), "coord", "job-1"); !owed {
-		t.Fatal("pending+unack must be owed")
+	if owed, _, err := results.CompletionOwed(t.Context(), "coord", "job-1"); err != nil || !owed {
+		t.Fatalf("pending+unack: owed=%v err=%v, want true, nil", owed, err)
 	}
 	liveDisp = "landed"
-	if owed, _ := results.CompletionOwed(t.Context(), "coord", "job-1"); !owed {
-		t.Fatal("landed+unack must still be owed")
+	if owed, _, err := results.CompletionOwed(t.Context(), "coord", "job-1"); err != nil || !owed {
+		t.Fatalf("landed+unack: owed=%v err=%v, want true, nil", owed, err)
 	}
 	liveAck = true
-	if owed, _ := results.CompletionOwed(t.Context(), "coord", "job-1"); owed {
-		t.Fatal("landed+ack with no decision must not be owed")
+	if owed, _, err := results.CompletionOwed(t.Context(), "coord", "job-1"); err != nil || owed {
+		t.Fatalf("landed+ack: owed=%v err=%v, want false, nil", owed, err)
+	}
+}
+
+// CompletionOwed prefers lightweight ResultFactsLookup without building full
+// notices or path lists, and preserves the obligation on decision-store read
+// failure even when the job is landed and acknowledged.
+func TestCompletionOwedLightweightFactsAndDecisionReadError(t *testing.T) {
+	decisions := &stubDecisions{
+		byJob: map[string]api.WorkerDecisionRequest{"job-1": {Question: "Approve?"}},
+		err:   errors.New("sqlite busy"),
+	}
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Decisions: decisions})
+	noticeCalled := false
+	results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, bool, error) {
+		noticeCalled = true
+		return nil, false, nil
+	})
+	factsCalls := 0
+	results.SetResultFacts(func(_ context.Context, _ string) (string, bool, bool, error) {
+		factsCalls++
+		return "landed", true, true, nil
+	})
+
+	// Transient decision read error on a landed+acknowledged job must NOT report not-owed.
+	owed, _, err := results.CompletionOwed(t.Context(), "coord", "job-1")
+	if err == nil || !owed {
+		t.Fatalf("on decision read failure: owed=%v err=%v, want owed=true err!=nil", owed, err)
+	}
+	if noticeCalled {
+		t.Fatal("CompletionOwed built full result notice despite lightweight ResultFactsLookup")
+	}
+	if factsCalls != 1 {
+		t.Fatalf("factsCalls = %d, want 1", factsCalls)
+	}
+
+	// Recovery with open decision returns owed=true, DecisionPending=true, err=nil.
+	decisions.err = nil
+	owed, facts, err := results.CompletionOwed(t.Context(), "coord", "job-1")
+	if err != nil || !owed || !facts.DecisionPending {
+		t.Fatalf("after recovery: owed=%v facts=%+v err=%v, want owed=true DecisionPending=true err=nil", owed, facts, err)
+	}
+	if noticeCalled {
+		t.Fatal("CompletionOwed must not build full result notice when ResultFactsLookup is configured")
 	}
 }

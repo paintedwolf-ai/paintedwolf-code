@@ -55,8 +55,10 @@ type LoopWakeSignalDeps struct {
 	// waits address workers.
 	WorkerName func(ctx context.Context, jobID string) string
 	// CompletionOwed reports whether completingJobID still owes the coordinator
-	// a wake or kick at the moment the decision is made. Nil defaults to owed.
-	CompletionOwed func(ctx context.Context, sessionID, jobID string) bool
+	// a wake or kick at the moment the decision is made. A non-nil error means
+	// live state could not be read authoritatively; the wake must be preserved
+	// for retry rather than discarded. Nil defaults to owed.
+	CompletionOwed func(ctx context.Context, sessionID, jobID string) (bool, error)
 	ScanCycleOpen  func(ctx context.Context, sessionID string) bool
 }
 
