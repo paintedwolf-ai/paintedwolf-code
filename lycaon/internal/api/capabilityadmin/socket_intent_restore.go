@@ -16,7 +16,7 @@ func (s *Installation) RestoreUnavailableSocketIntent(ctx context.Context, saved
 	}
 	store, ok := s.Gate.(hitl.CapabilityGrantStore)
 	if !ok || store == nil {
-		return fmt.Errorf("saved socket intent store is not configured")
+		return fmt.Errorf("approval gate %T does not implement CapabilityGrantStore", s.Gate)
 	}
 	delta := saved.Delta
 	if delta.Grant == nil || saved.ID == "" {
