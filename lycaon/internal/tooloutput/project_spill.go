@@ -164,6 +164,15 @@ func PromoteSpillRelPath(overlayID string) string {
 	return PromoteSpillDir + "/" + id + ".json"
 }
 
+// PromoteSpillPathsRelPath returns the host-data-relative line manifest path for one overlay assessment.
+func PromoteSpillPathsRelPath(overlayID string) string {
+	id := sanitizeSpillName(overlayID)
+	if id == "" {
+		id = "spill"
+	}
+	return PromoteSpillDir + "/" + id + ".paths"
+}
+
 func sanitizeSpillName(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
