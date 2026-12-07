@@ -31,6 +31,7 @@ def apt_candidate(binding, channel):
     if not record or not record.get('origins'):
         raise CaseUnavailable('installed source case requires a signed repository offering the final DEB')
     if (record['name'] != 'painted-wolf-code' or record['installed'] != record['version']
+            or record['architecture'] != binding['artifact']['architecture']
             or record['sha256'] != binding['artifact']['identity']['sha256']
             or record['origins'] != [['Painted Wolf Code', channel, True]]):
         raise CaseFailed('cached APT candidate differs from the exact final package or its trusted preview source')
