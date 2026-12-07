@@ -1,4 +1,4 @@
-package toolhost_test
+package app
 
 import (
 	"fmt"
@@ -8,58 +8,30 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/toolhost"
 )
 
-// TestDeferredGatePortGrantsReachEnforcingRuntimes verifies the production
-// construction path (toolhost.NewRuntime -> *settings.DeferredGate -> SealApprovalGate):
-//   - before sealing, PortGrants yields nothing and ApplyGrant is a no-op;
-//   - after sealing, local_port grants installed via ApplyGrant on the
-//     DeferredGate handle are immediately observed by the listen and loopback
-//     enforcing runtimes, isolated by direction and scope, and removed on RevokeGrant.
-func TestDeferredGatePortGrantsReachEnforcingRuntimes(t *testing.T) {
-	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-	testutil.FailErr(t, "open approval store", err)
+// TestBuildWiresDeferredGatePortGrantsToEnforcingRuntimes boots the real app
+// via Build and verifies production wiring end-to-end without hand-wiring any
+// runtime:
+//   - an unsealed *settings.DeferredGate yields nothing and refuses ApplyGrant;
+//   - after Build seals the gate, local_port grants applied through the built
+//     app's approval gate reach the SandboxListen and SandboxLoopback runtimes
+//     that Build/WireCheckpoints wired, remain isolated by direction, session,
+//     and project, and disappear on RevokeGrant.
+func TestBuildWiresDeferredGatePortGrantsToEnforcingRuntimes(t *testing.T) {
+	// First verify an unsealed DeferredGate handle yields nothing before seal.
+	unsealedStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "unsealed-approvals.yaml"))
+	testutil.FailErr(t, "open unsealed approval store", err)
+	_, unsealed := settings.NewGateBuilder(unsealedStore)
 
-	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
-		ConfigRoot: configlayout.FindModuleRoot(),
-		Catalog:    extpackstest.StockCatalog(t),
-		Approvals:  store,
-	})
-	testutil.FailErr(t, "build toolhost runtime", err)
-
-	gateHandle := rt.Authority.ApprovalGate()
-	if _, ok := gateHandle.(*settings.DeferredGate); !ok {
-		t.Fatalf("ApprovalGate() = %T, want *settings.DeferredGate", gateHandle)
-	}
-	portSource, ok := gateHandle.(hitl.PortGrantReader)
-	if !ok {
-		t.Fatalf("ApprovalGate() (%T) does not implement hitl.PortGrantReader", gateHandle)
-	}
-
-	// Wire enforcing consumers before sealing, matching app/sessions/checkpoints.go boot order.
-	listenRT := approvalstate.NewSandboxPortGrantRuntime()
-	listenRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionListen)
-	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
-	loopbackRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionConnect)
-
-	// Unsealed handle must yield nothing and refuse to record grants.
-	if got := portSource.PortGrants("chat-unsealed", "proj-1"); len(got) != 0 {
+	if got := unsealed.PortGrants("chat-unsealed", "proj-1"); len(got) != 0 {
 		t.Fatalf("unsealed PortGrants = %+v, want empty", got)
 	}
-	if ok, ports := listenRT.SessionPortsForProject("chat-unsealed", "proj-1"); ok || len(ports) != 0 {
-		t.Fatalf("unsealed listenRT.SessionPortsForProject = (%v, %v), want (false, nil)", ok, ports)
-	}
-	if ok, ports := loopbackRT.SessionPortsForProject("chat-unsealed", "proj-1"); ok || len(ports) != 0 {
-		t.Fatalf("unsealed loopbackRT.SessionPortsForProject = (%v, %v), want (false, nil)", ok, ports)
-	}
-	created, err := gateHandle.ApplyGrant(hitl.ApprovalGrant{
+	created, err := unsealed.ApplyGrant(hitl.ApprovalGrant{
 		ID:            "port-grant-unsealed",
-		Title:         "unsealed local port",
+		Title:         "before-seal",
 		ChatSessionID: "chat-unsealed",
 		Scope:         hitl.ApprovalGrantScopeChat,
 		Predicate: hitl.ApprovalGrantPredicate{
@@ -72,15 +44,36 @@ func TestDeferredGatePortGrantsReachEnforcingRuntimes(t *testing.T) {
 	if created {
 		t.Fatal("ApplyGrant before seal returned created=true, want false")
 	}
-	if got := portSource.PortGrants("chat-unsealed", "proj-1"); len(got) != 0 {
+	if got := unsealed.PortGrants("chat-unsealed", "proj-1"); len(got) != 0 {
 		t.Fatalf("PortGrants after unsealed ApplyGrant = %+v, want empty", got)
 	}
 
-	// Seal the gate just as app/build_server.go does at the end of startup.
-	rt.Authority.SealApprovalGate()
-	if !rt.Authority.ApprovalGateSealed() {
-		t.Fatal("expected ApprovalGateSealed() == true after SealApprovalGate")
+	// Boot the real app as production does (matching TestBuildSucceedsWithoutMockOrProviders).
+	t.Setenv("LYCAON_LLM_MOCK", "")
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("FIREWORKS_API_KEY", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LYCAON_API_TOKEN", "test-token")
+
+	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
+	built, err := Build(t.Context(), cfg)
+	testutil.FailErr(t, "Build failed", err)
+	t.Cleanup(func() { _ = built.Close() })
+
+	if built.Sessions == nil || built.Sessions.SandboxListen == nil || built.Sessions.SandboxLoopback == nil {
+		t.Fatalf("built Sessions missing port runtimes: %+v", built.Sessions)
 	}
+	gateHandle := built.Sessions.ApprovalGate
+	deferred, ok := gateHandle.(*settings.DeferredGate)
+	if !ok {
+		t.Fatalf("built Sessions.ApprovalGate = %T, want *settings.DeferredGate", gateHandle)
+	}
+	if !deferred.Sealed() {
+		t.Fatal("expected built DeferredGate to be sealed")
+	}
+
+	listenRT := built.Sessions.SandboxListen
+	loopbackRT := built.Sessions.SandboxLoopback
 
 	type spec struct {
 		name  string
@@ -149,7 +142,7 @@ func TestDeferredGatePortGrantsReachEnforcingRuntimes(t *testing.T) {
 				t.Fatalf("other scope unexpectedly saw connect ports %v", ports)
 			}
 
-			// Revoking through the DeferredGate handle removes access from both consumers.
+			// Revoking through the built app's approval gate removes access from both consumers.
 			found, err := gateHandle.RevokeGrant(grantID)
 			testutil.FailErr(t, "RevokeGrant", err)
 			if !found {
