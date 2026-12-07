@@ -52,7 +52,7 @@ def _cancel(turn, provider: PlannedCommandFixture) -> dict:
     fixture = workspace / 'development-stop.py'
     fixture.write_text(SCRIPT + "\n(root / 'completed.flag').touch()\n", encoding='utf-8')
     command = shlex.join([str(Path(sys.executable).resolve()), '-I', str(fixture), 'primary'])
-    arguments = {'command': command, 'background': True, 'wait_ms': 1}
+    arguments = {'command': command + ' &'}
     members = []
     try:
         receipt = submit_command(turn, provider, arguments)

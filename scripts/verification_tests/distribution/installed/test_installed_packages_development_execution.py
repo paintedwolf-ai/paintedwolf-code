@@ -636,7 +636,7 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
             with self.subTest(surviving=surviving), tempfile.TemporaryDirectory() as temporary:
                 workspace = Path(temporary)
                 turn.workspace = workspace
-                with patch.object(cancellation, 'submit_command', return_value='receipt'), \
+                with patch.object(cancellation, 'submit_command', return_value='receipt') as submit, \
                         patch.object(cancellation, 'DesktopUI', return_value=ui), \
                         patch.object(cancellation, '_idle'), \
                         patch.object(cancellation, '_wait_for_json_witness', return_value={'namespace': 42}), \
@@ -654,6 +654,9 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
                         self.assertTrue(result['process_reaped'])
                         self.assertTrue((workspace / 'qualification-release').exists())
                     cleanup.assert_called_once_with(members)
+                    self.assertEqual(set(submit.call_args.args[2]), {'command'})
+                    self.assertTrue(submit.call_args.args[2]['command'].endswith(' primary &'))
+
 
     def test_unavailable_gui_stays_unverified_and_remote_builder_negative_control_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
