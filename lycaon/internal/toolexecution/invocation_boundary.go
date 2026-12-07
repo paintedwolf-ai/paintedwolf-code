@@ -237,14 +237,16 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if reject != nil {
 		return ctx, nil, tc, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	}
-	if request == nil {
-		return ctx, args, tc, nil
-	}
-	tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	inspectArgs := e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
-	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, false)
+	if request != nil {
+		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
+	}
+	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, true)
 	if err != nil {
 		return ctx, nil, tc, err
+	}
+	if request == nil {
+		return ctx, args, tc, nil
 	}
 	if err := e.Boundary.preflightFileAccess(ctx, tool, inspectArgs, &tc); err != nil {
 		return ctx, nil, tc, err
