@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 import time
 
-from ..app import InstalledApp
+from ..app import InstalledApp, session_environment
+from ..desktop_menu_notifications import _click_x11_point, _control_center, _find_x11_window_id
 from ..desktop_ui import DesktopUI, retry_inventory
 from ..process import run
 from ..profile_observer import project_for_owned_root
@@ -33,6 +35,7 @@ def _wait_and_activate(
     timeout: float = 15.0,
     description: str,
     focus_only: bool = False,
+    click_option: bool = False,
 ) -> str:
     """Poll the installed app's live AT-SPI tree until a matching visible control activates."""
     deadline = time.monotonic() + timeout
@@ -61,6 +64,15 @@ def _wait_and_activate(
                                 return name
                         elif _activate_node(node):
                             return name
+                        elif click_option:
+                            session = ui.app.observations["session"]
+                            point = _control_center(ui, node)
+                            tool = shutil.which("xdotool")
+                            if point and tool and session.get("Type") == "x11":
+                                env = session_environment(session)
+                                wid = _find_x11_window_id(env, tool, [_identity["pid"]])
+                                if _click_x11_point(env, tool, point, window_id=wid, session=session):
+                                    return name
                     except Exception as error:
                         if retry_inventory(ui.app, error):
                             continue
@@ -133,6 +145,7 @@ def _select_external_editor_via_ui(app: InstalledApp, display_name: str, *, time
             lambda name: _match_accessible_label(name, display_name),
             timeout=timeout,
             description=f"External editor option {display_name}",
+            click_option=True,
         )
         actions.append(selected_label)
         try:
