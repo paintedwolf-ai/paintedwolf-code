@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -337,4 +338,41 @@ func TestCommandJqEditArgCarriesAValueLineSinksRefuse(t *testing.T) {
 	if written["token"] != multiline || written["name"] != "renamed" || len(written) != 2 {
 		t.Fatalf("document has %d keys; token match %t", len(written), written["token"] == multiline)
 	}
+}
+
+func grantLoopbackConnect(h *wiring.Harness, chatSessionID string, ports []uint16, grantIDPrefix string) bool {
+	if h == nil || h.Server == nil || h.Server.Admin.Capabilities.Installation.Gate == nil {
+		return false
+	}
+	gate := h.Server.Admin.Capabilities.Installation.Gate
+	if len(ports) == 0 {
+		lp := hitl.LocalPort{Port: 0, Connect: true}
+		_, err := gate.ApplyGrant(hitl.ApprovalGrant{
+			ID:            grantIDPrefix,
+			Scope:         hitl.ApprovalGrantScopeChat,
+			ChatSessionID: chatSessionID,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category:  hitl.ApprovalGrantCategoryLocalPort,
+				Pattern:   lp.Pattern(),
+				LocalPort: &lp,
+			},
+		})
+		return err == nil
+	}
+	for _, port := range ports {
+		lp := hitl.LocalPort{Port: int(port), Connect: true}
+		if _, err := gate.ApplyGrant(hitl.ApprovalGrant{
+			ID:            fmt.Sprintf("%s-%d", grantIDPrefix, port),
+			Scope:         hitl.ApprovalGrantScopeChat,
+			ChatSessionID: chatSessionID,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category:  hitl.ApprovalGrantCategoryLocalPort,
+				Pattern:   lp.Pattern(),
+				LocalPort: &lp,
+			},
+		}); err != nil {
+			return false
+		}
+	}
+	return true
 }

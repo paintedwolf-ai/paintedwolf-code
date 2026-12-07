@@ -41,7 +41,7 @@ func TestCommandCurlUsesManagedJarsAcrossSubmissions(t *testing.T) {
 	testutil.FailErr(t, "parse fixture URL", err)
 	port, err := strconv.ParseUint(u.Port(), 10, 16)
 	testutil.FailErr(t, "parse fixture port", err)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{uint16(port)}, "managed-jar", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{uint16(port)}, "managed-jar") {
 		t.Fatal("loopback grant failed")
 	}
 	const jars = "curl -s --managed-cookie-jar browser --managed-token-jar api "

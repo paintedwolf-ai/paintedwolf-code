@@ -5,13 +5,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
 )
-
-// portRunGrantCap bounds the unnamed port grants one chat derives while commands run.
-const portRunGrantCap = 16
 
 // PortDirection selects which direction a SandboxPortGrantRuntime view projects.
 type PortDirection int
@@ -24,10 +20,15 @@ const (
 // PortGrantsSource returns active local-port grants for a chat session and project.
 type PortGrantsSource func(session, project string) []hitl.LocalPort
 
-// SandboxPortGrantRuntime is a view over the gate's local-port grants for one
-// direction, plus the per-chat ask-coalesce guard and ephemeral run leases.
+type noPortGrant struct{}
+
+func (noPortGrant) grantID() string           { return "" }
+func (noPortGrant) grantCheckpointID() string { return "" }
+
+// SandboxPortGrantRuntime coordinates pending port reviews and projects live
+// local-port grants from the gate's unified store for one direction.
 type SandboxPortGrantRuntime struct {
-	guard        sandboxAskGuard[PortLeaseChatGrant]
+	guard        sandboxAskGuard[noPortGrant]
 	portGrantsMu sync.RWMutex
 	portGrants   PortGrantsSource
 	direction    PortDirection
@@ -42,22 +43,6 @@ func (r *SandboxPortGrantRuntime) SetPortGrantsSource(fn PortGrantsSource, direc
 	defer r.portGrantsMu.Unlock()
 	r.portGrants = fn
 	r.direction = direction
-}
-
-// PortLeaseChatGrant is a revocable lease held in its capability’s runtime.
-type PortLeaseChatGrant struct {
-	ID                 string
-	Ports              []uint16
-	CreatedAt          time.Time
-	ExpiresAt          *time.Time
-	SourceCheckpointID string
-}
-
-func (g PortLeaseChatGrant) grantID() string           { return g.ID }
-func (g PortLeaseChatGrant) grantCheckpointID() string { return g.SourceCheckpointID }
-
-func (g PortLeaseChatGrant) expired(now time.Time) bool {
-	return g.ExpiresAt != nil && !g.ExpiresAt.After(now)
 }
 
 // PortGrantKey canonicalizes a port set for guard and coalesce state:
@@ -77,9 +62,7 @@ func PortGrantKey(ports []uint16) string {
 
 // NewSandboxPortGrantRuntime constructs empty guard state.
 func NewSandboxPortGrantRuntime() *SandboxPortGrantRuntime {
-	return &SandboxPortGrantRuntime{guard: sandboxAskGuard[PortLeaseChatGrant]{
-		overlayCap: portRunGrantCap,
-	}}
+	return &SandboxPortGrantRuntime{}
 }
 
 // Begin reserves an invocation before checkpoint creation.
@@ -130,44 +113,6 @@ func (r *SandboxPortGrantRuntime) FinishCheckpoint(rootSessionID, portKey, check
 	r.guard.finishCheckpoint(rootSessionID, portKey, checkpointID)
 }
 
-// GrantSessionPorts records implicit chat authority.
-func (r *SandboxPortGrantRuntime) GrantSessionPorts(rootSessionID string, ports []uint16) {
-	_ = r.grantChat(rootSessionID, ports, "", "", nil)
-}
-
-// GrantChat records a human-approved, revocable chat port lease.
-func (r *SandboxPortGrantRuntime) GrantChat(rootSessionID string, ports []uint16, grantID, checkpointID string, expiresAt *time.Time) bool {
-	return r.grantChat(rootSessionID, ports, strings.TrimSpace(grantID), strings.TrimSpace(checkpointID), expiresAt)
-}
-
-// Matching live grants are unchanged; expired grants are replaced.
-func (r *SandboxPortGrantRuntime) grantChat(rootSessionID string, ports []uint16, grantID, checkpointID string, expiresAt *time.Time) bool {
-	if r == nil {
-		return false
-	}
-	key := PortGrantKey(ports)
-	now := time.Now().UTC()
-	return r.guard.mergeGrants(rootSessionID, func(existing []PortLeaseChatGrant) ([]PortLeaseChatGrant, bool) {
-		next := make([]PortLeaseChatGrant, 0, len(existing)+1)
-		for _, grant := range existing {
-			if grant.ID != grantID {
-				next = append(next, grant)
-				continue
-			}
-			if PortGrantKey(grant.Ports) != key {
-				return nil, false
-			}
-			if !grant.expired(now) {
-				return nil, false
-			}
-		}
-		return append(next, PortLeaseChatGrant{
-			ID: grantID, Ports: append([]uint16(nil), ports...),
-			CreatedAt: now, ExpiresAt: expiresAt, SourceCheckpointID: checkpointID,
-		}), true
-	})
-}
-
 // SessionPorts returns live authority; granted with empty ports covers every port.
 func (r *SandboxPortGrantRuntime) SessionPorts(rootSessionID string) (bool, []uint16) {
 	return r.SessionPortsForProject(rootSessionID, "")
@@ -179,120 +124,48 @@ func (r *SandboxPortGrantRuntime) SessionPortsForProject(rootSessionID, projectI
 	if r == nil {
 		return false, nil
 	}
-	granted := false
-	seen := map[uint16]struct{}{}
-	var collected []uint16
-	unrestricted := false
-
 	r.portGrantsMu.RLock()
 	source := r.portGrants
 	direction := r.direction
 	r.portGrantsMu.RUnlock()
-	if source != nil {
-		for _, lp := range source(rootSessionID, projectID) {
-			if direction == PortDirectionListen && !lp.Listen {
-				continue
-			}
-			if direction == PortDirectionConnect && !lp.Connect {
-				continue
-			}
-			granted = true
-			if lp.Port == 0 {
-				unrestricted = true
-				break
-			}
-			p := uint16(lp.Port)
-			if _, dup := seen[p]; !dup {
-				seen[p] = struct{}{}
-				collected = append(collected, p)
-			}
-		}
-	}
-	if unrestricted {
-		return true, nil
-	}
-	r.guard.readGrants(rootSessionID, func(grants []PortLeaseChatGrant) {
-		if len(grants) == 0 {
-			return
-		}
-		now := time.Now().UTC()
-		for _, grant := range grants {
-			if grant.expired(now) {
-				continue
-			}
-			granted = true
-			if len(grant.Ports) == 0 {
-				unrestricted = true
-				return
-			}
-			for _, p := range grant.Ports {
-				if _, dup := seen[p]; dup {
-					continue
-				}
-				seen[p] = struct{}{}
-				collected = append(collected, p)
-			}
-		}
-	})
-	if !granted {
+	if source == nil {
 		return false, nil
 	}
-	if unrestricted {
-		return true, nil
+	granted := false
+	seen := map[uint16]struct{}{}
+	var collected []uint16
+	for _, lp := range source(rootSessionID, projectID) {
+		if direction == PortDirectionListen && !lp.Listen {
+			continue
+		}
+		if direction == PortDirectionConnect && !lp.Connect {
+			continue
+		}
+		granted = true
+		if lp.Port == 0 {
+			return true, nil
+		}
+		p := uint16(lp.Port)
+		if _, dup := seen[p]; !dup {
+			seen[p] = struct{}{}
+			collected = append(collected, p)
+		}
+	}
+	if !granted {
+		return false, nil
 	}
 	sort.Slice(collected, func(i, j int) bool { return collected[i] < collected[j] })
 	return true, collected
 }
 
-// ListChatGrants returns the human-approved port leases for one session tree.
-func (r *SandboxPortGrantRuntime) ListChatGrants(rootSessionID string) []PortLeaseChatGrant {
-	if r == nil {
-		return nil
-	}
-	return r.guard.listGrants(rootSessionID)
-}
-
-// ListAllChatGrants returns human-approved port leases for every chat.
-func (r *SandboxPortGrantRuntime) ListAllChatGrants() map[string][]PortLeaseChatGrant {
-	if r == nil {
-		return nil
-	}
-	return r.guard.listAllGrants()
-}
-
-// FindByID locates a human-approved chat port lease.
-func (r *SandboxPortGrantRuntime) FindByID(id string) (PortLeaseChatGrant, string, bool) {
-	if r == nil {
-		return PortLeaseChatGrant{}, "", false
-	}
-	return r.guard.findByID(id)
-}
-
-// RevokeByID removes the port lease installed by one approval option.
-func (r *SandboxPortGrantRuntime) RevokeByID(id string) (PortLeaseChatGrant, bool) {
-	if r == nil {
-		return PortLeaseChatGrant{}, false
-	}
-	return r.guard.revokeByID(id, "")
-}
-
-// RevokeByIDInstalledBy checks the installing checkpoint before revocation.
-func (r *SandboxPortGrantRuntime) RevokeByIDInstalledBy(id, checkpointID string) (PortLeaseChatGrant, bool) {
-	checkpointID = strings.TrimSpace(checkpointID)
-	if r == nil || checkpointID == "" {
-		return PortLeaseChatGrant{}, false
-	}
-	return r.guard.revokeByID(id, checkpointID)
-}
-
-// ReleaseRun clears one run's reviews and run grants; approved grants last for the chat.
+// ReleaseRun clears one run's pending reviews.
 func (r *SandboxPortGrantRuntime) ReleaseRun(rootSessionID string) {
 	if r != nil {
 		r.guard.releaseRun(rootSessionID)
 	}
 }
 
-// ForgetSession releases every grant when the chat is disposed.
+// ForgetSession releases pending review state when the chat is disposed.
 func (r *SandboxPortGrantRuntime) ForgetSession(rootSessionID string) {
 	if r == nil {
 		return

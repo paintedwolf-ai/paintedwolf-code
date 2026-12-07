@@ -120,7 +120,6 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 					Host: &hs,
 				}
 			}
-
 			option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
 				{Kind: hitl.AuthorityGenericGrant, Grant: &grant},
 			}}
@@ -142,7 +141,7 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 				if _, ok := grantedRT.Covers("chat-a", "", path, grantedpath.ModeWrite); !ok {
 					t.Fatal("path enforcement missing before revoke")
 				}
-				if len(writeRT.SessionWriteRoots("chat-a")) != 1 {
+				if len(writeRT.SessionWriteRoots("chat-a", "")) != 1 {
 					t.Fatal("write root view missing before revoke")
 				}
 			case hitl.ApprovalGrantCategoryLocalPort:
@@ -184,7 +183,7 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 				if _, ok := grantedRT.Covers("chat-a", "", path, grantedpath.ModeWrite); ok {
 					t.Fatal("path enforcement active after revoke")
 				}
-				if len(writeRT.SessionWriteRoots("chat-a")) != 0 {
+				if len(writeRT.SessionWriteRoots("chat-a", "")) != 0 {
 					t.Fatal("write root view active after revoke")
 				}
 			case hitl.ApprovalGrantCategoryLocalPort:
