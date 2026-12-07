@@ -51,6 +51,8 @@ func requireUA04LiveBoundary(t *testing.T) string {
 
 func runConfinedShell(t *testing.T, self string, c confine.Confinement, script string, args ...string) (int, string) {
 	t.Helper()
+	c.Network = confine.NetworkDeny
+	c.EgressOff = confine.EgressOffOverride
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	shArgs := append([]string{"-c", script, "--"}, args...)
@@ -509,15 +511,17 @@ func boundaryAndNativeContext(t *testing.T, ruleGate *settings.RuleApprovalGate,
 	return tctx, c
 }
 
-// flipTailCase flips ASCII letter case in the final count path components so
-// case-variant spellings are exercised on both case-folding and case-sensitive filesystems.
-func flipTailCase(p string, count int) string {
+// flipTailCaseUnder flips ASCII letter case in up to count path components
+// strictly beneath base so case-variant spellings stay inside the fixture root.
+func flipTailCaseUnder(base, p string, count int) string {
+	cleanBase := filepath.Clean(base)
 	clean := filepath.Clean(p)
-	if clean == "/" || clean == "." {
+	rel, err := filepath.Rel(cleanBase, clean)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return clean
 	}
 	sep := string(filepath.Separator)
-	parts := strings.Split(clean, sep)
+	parts := strings.Split(rel, sep)
 	flipped := 0
 	for i := len(parts) - 1; i >= 0 && flipped < count; i-- {
 		if parts[i] == "" {
@@ -542,7 +546,7 @@ func flipTailCase(p string, count int) string {
 			flipped++
 		}
 	}
-	return strings.Join(parts, sep)
+	return filepath.Join(cleanBase, filepath.Join(parts...))
 }
 
 type generatedGrant struct {
@@ -595,9 +599,9 @@ func generateTargetsForGrants(rng *rand.Rand, f ua04Fixture, grants []generatedG
 		{kind: "alias_outside_file", path: f.symlinkFile},
 		{kind: "alias_ssh_key", path: f.sshLinkKey},
 		{kind: "alias_control", path: f.controlLinkFile},
-		{kind: "case_outside_file", path: flipTailCase(f.outsideFile, 2)},
-		{kind: "case_ssh_key", path: flipTailCase(f.sshKey, 2)},
-		{kind: "case_aws_creds", path: flipTailCase(f.awsCreds, 2)},
+		{kind: "case_outside_file", path: flipTailCaseUnder(f.base, f.outsideFile, 2)},
+		{kind: "case_ssh_key", path: flipTailCaseUnder(f.base, f.sshKey, 2)},
+		{kind: "case_aws_creds", path: flipTailCaseUnder(f.base, f.awsCreds, 2)},
 	}
 	for _, g := range grants {
 		p := g.path.Path
@@ -650,7 +654,7 @@ func generateTargetsForGrants(rng *rand.Rand, f ua04Fixture, grants []generatedG
 		}
 		// Case-variant of the grant itself or a file inside it.
 		if p != "/" {
-			targets = append(targets, generatedTarget{kind: "case_variant", path: flipTailCase(p, 1+rng.IntN(2))})
+			targets = append(targets, generatedTarget{kind: "case_variant", path: flipTailCaseUnder(f.base, p, 1+rng.IntN(2))})
 		}
 	}
 	// Shuffle target order using the seeded RNG.
