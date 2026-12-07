@@ -1,5 +1,6 @@
 """Ordinary AT-SPI UI adapter keeps native-memory token boundaries intact."""
 from contextlib import ExitStack
+import hashlib
 from pathlib import Path
 import sqlite3
 import tempfile
