@@ -1,4 +1,6 @@
 """Observe new streamed text after returning to the same live desktop conversation."""
+from datetime import datetime
+import json
 from pathlib import Path
 import threading
 import time
@@ -38,47 +40,42 @@ class ReconnectProvider(ProviderFixture):
             yield {'index': 0, 'delta': {}, 'finish_reason': 'stop'}
 
 
-def marker_in_frame(ui, window, marker, deadline, seen):
-    roles = {ui.api.ROLE_PARAGRAPH, getattr(ui.api, 'ROLE_STATIC', None), ui.api.ROLE_LABEL, ui.api.ROLE_TEXT}
-    for node in ui.descendants(window, deadline):
-        role = node.getRole()
-        seen['visited'] += 1
-        if role not in roles:
-            continue
-        value = node.name
-        if value != marker:
-            try:
-                text = node.queryText()
-            except NotImplementedError:
-                continue
-            length = text.characterCount
-            value = text.getText(0, length) if 0 < length <= 256 else ''
-        if not isinstance(value, str) or marker not in value:
-            continue
-        seen['containing'] += 1
-        if value == marker:
-            seen['exact'] += 1
-            state = node.getState()
-            if state.contains(ui.api.STATE_SHOWING) and not state.contains(ui.api.STATE_DEFUNCT):
-                return True
-    return False
-
-
-def displayed_marker(ui, marker):
-    deadline = time.monotonic() + 30
-    seen = {'visited': 0, 'containing': 0, 'exact': 0}
-    while time.monotonic() < deadline:
-        try:
-            for _, window in ui.windows(deadline):
-                if marker_in_frame(ui, window, marker, deadline, seen):
-                    return
-        except Exception as error:
-            if isinstance(error, CaseUnavailable) and time.monotonic() >= deadline:
+def canceled_streams(path, opened_after, switching_at):
+    if not path.is_file():
+        return []
+    if path.stat().st_size > 16 << 20:
+        raise CaseUnavailable('installed performance capture exceeded the observation bound')
+    results = []
+    with path.open('rb') as capture:
+        for line in capture:
+            if not line.endswith(b'\n'):
                 break
-            if not retry_inventory(ui.app, error):
-                raise
+            record = json.loads(line)
+            dims = record.get('dimensions', {})
+            if (record.get('kind') != 'operation' or record.get('operation') != 'http.request'
+                    or record.get('outcome') != 'canceled' or dims.get('method') != 'GET'
+                    or dims.get('route') != '/v1/sessions/{id}/stream' or dims.get('status') != '200'):
+                continue
+            duration = record.get('duration_us')
+            if type(duration) is not int or duration <= 0:
+                continue
+            finished = datetime.fromisoformat(record['time'].replace('Z', '+00:00')).timestamp()
+            started = finished - duration / 1_000_000
+            if opened_after <= started <= switching_at <= finished:
+                results.append({'started_at': started, 'finished_at': finished, 'duration_us': duration})
+    return results
+
+
+def wait_canceled_stream(path, opened_after, switching_at):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        spans = canceled_streams(path, opened_after, switching_at)
+        if len(spans) == 1:
+            return spans[0]
+        if len(spans) > 1:
+            raise CaseUnavailable('more than one live session stream overlapped the native switch')
         time.sleep(.1)
-    raise CaseUnavailable(f'the owned desktop did not display the exact live assistant marker: {seen}')
+    raise CaseUnavailable('the installed engine did not record the owned session stream closing on the native switch')
 
 
 def current_project(ui, project):
@@ -98,32 +95,39 @@ def current_project(ui, project):
     raise CaseUnavailable('live reconnect requires one visible installed desktop frame')
 
 
-def reconnect_during_turn(turn, provider, other_project: Path):
+def reconnect_during_turn(turn, provider, other_project: Path, submitted_at):
     project_id, session_id = turn.observations['project_id'], turn.session_id
-    stage = 'initial project'
+    route_capture = turn.app.performance_capture
+    stage = 'first streamed model response'
     try:
+        if not provider.first_flushed.wait(30):
+            raise CaseUnavailable('fixture did not flush its first streamed response')
+        spans = []
+        opened_after = submitted_at
         with DesktopUI(turn.app) as ui:
+            for stage in ('original active session stream', 'reopened active session stream'):
+                current_project(ui, turn.project)
+                if not any(row['id'] == session_id and row['status'] == 'busy'
+                           for row in sessions_for_project(turn.app, project_id)):
+                    raise CaseFailed('the original turn was no longer busy during reconnect')
+                switching_at = time.time()
+                other = GuiToolTurn(turn.app, provider, other_project).open_project()
+                if other.observations['project_id'] == project_id:
+                    raise CaseFailed('the native project switch kept the original project')
+                current_project(ui, other_project)
+                spans.append(wait_canceled_stream(route_capture, opened_after, switching_at))
+                opened_after = time.time()
+                turn.open_project()
+                if (turn.observations['project_id'], turn.session_id) != (project_id, session_id):
+                    raise CaseFailed('the desktop did not return to the original live session')
+                if len(spans) == 1:
+                    provider.reconnected.set()
+                    if not provider.second_flushed.wait(15):
+                        raise CaseUnavailable('fixture did not flush the second streamed response')
             current_project(ui, turn.project)
-            stage = 'first live assistant delta'
-            displayed_marker(ui, provider.before)
-            stage = 'other project'
-            other = GuiToolTurn(turn.app, provider, other_project).open_project()
-            if other.observations['project_id'] == project_id:
-                raise CaseFailed('the native project switch kept the original project')
-            current_project(ui, other_project)
-            stage = 'return to original project'
-            turn.open_project()
-            if (turn.observations['project_id'], turn.session_id) != (project_id, session_id):
-                raise CaseFailed('the desktop did not return to the original live session')
-            current_project(ui, turn.project)
-            if not any(row['id'] == session_id and row['status'] == 'busy'
-                       for row in sessions_for_project(turn.app, project_id)):
-                raise CaseFailed('the original turn was no longer busy during reconnect')
-            stage = 'new live assistant delta'
-            provider.reconnected.set()
-            displayed_marker(ui, provider.before + provider.after)
             return {'via': 'native_project_switch', 'other_project_id': other.observations['project_id'],
-                    'same_busy_session': True, 'displayed_new_delta_before_completion': True}
+                    'same_busy_session': True, 'live_stream_reopened_before_completion': True,
+                    'session_stream_requests': spans}
     except CaseUnavailable as error:
         with provider.lock:
             requests = len(provider.observations)

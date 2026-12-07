@@ -130,10 +130,12 @@ class InstalledApp:
         timeout: float = 60,
         dbus_session_bus_address: str | None = None,
         at_spi_bus_address: str | None = None,
+        performance_capture: Path | None = None,
     ):
         self.binding, self.arguments, self.timeout = binding, arguments or [], timeout
         self.dbus_session_bus_address = dbus_session_bus_address
         self.at_spi_bus_address = at_spi_bus_address
+        self.performance_capture = performance_capture
         if not 0 < timeout <= 300:
             raise ValueError("installed launcher readiness timeout exceeds its bound")
         for value in self.arguments:
@@ -174,6 +176,9 @@ class InstalledApp:
         require_owned_guest(self.binding)
         session = graphical_session()
         environment = session_environment(session)
+        if self.performance_capture is not None:
+            environment['LYCAON_PERF_DEBUG'] = '1'
+            environment['LYCAON_PERF_DEBUG_FILE'] = str(self.performance_capture)
         if self.dbus_session_bus_address is not None:
             prefix = "unix:path="
             if not self.dbus_session_bus_address.startswith(prefix):
