@@ -69,6 +69,25 @@
   white-space: nowrap;
 }
 
+/* Worker names keep a readable floor; inline status/count links yield first. */
+@utility den-files-tree__name--workspace {
+  flex: 1 1 5rem;
+  min-width: 4.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@utility den-files-tree__workers-unavailable {
+  box-sizing: border-box;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 4px;
+}
+
 @utility den-files-tree__drag-ghost-title {
   overflow: hidden;
   text-overflow: ellipsis;

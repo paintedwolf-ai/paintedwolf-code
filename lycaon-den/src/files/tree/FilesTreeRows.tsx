@@ -110,9 +110,9 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
           data-testid="files-tree-workers-unavailable-row"
         >
           <span
-            class="den-files-tree__worker-meta"
+            class="den-files-tree__worker-meta--full"
             data-testid="files-tree-workers-unavailable"
-            title="Workers couldn't be loaded"
+            data-tip="Workers couldn't be loaded"
           >
             Workers couldn't be loaded
           </span>
@@ -268,9 +268,9 @@ function WorkspaceEntryRow(props: {
           }
         }}
       >
-        <span class="den-files-tree__name" title={label()}>{label()}</span>
+        <span class="den-files-tree__name--workspace" data-tip={label()}>{label()}</span>
         <Show when={restore().restoring}>
-          <span class="den-files-tree__worker-meta" data-testid="files-tree-workspace-restoring" title="Restoring…">
+          <span class="den-files-tree__worker-meta" data-testid="files-tree-workspace-restoring" data-tip="Restoring…">
             Restoring…
           </span>
         </Show>
@@ -278,7 +278,7 @@ function WorkspaceEntryRow(props: {
           <span
             class="den-files-tree__worker-meta"
             data-testid="files-tree-workspace-state"
-            title={workerWorkspaceStateCopy(state())}
+            data-tip={workerWorkspaceStateCopy(state())}
           >
             {workerWorkspaceStateCopy(state())}
           </span>
@@ -287,7 +287,7 @@ function WorkspaceEntryRow(props: {
           <span
             class="den-files-tree__worker-meta"
             data-testid="files-tree-workspace-changes-unavailable"
-            title="Changes not shown"
+            data-tip="Changes not shown"
           >
             Changes not shown
           </span>
@@ -296,7 +296,7 @@ function WorkspaceEntryRow(props: {
           <span
             class="den-files-tree__worker-meta"
             data-testid="files-tree-workspace-changed-count"
-            title={`${changeSummary()?.changed ?? 0} changed`}
+            data-tip={`${changeSummary()?.changed ?? 0} changed`}
           >
             {changeSummary()?.changed ?? 0} changed
           </span>
@@ -308,7 +308,7 @@ function WorkspaceEntryRow(props: {
           class="den-files-tree__worker-link"
           tabindex={-1}
           data-testid="files-tree-workspace-deleted-count"
-          title={`${changeSummary()?.deleted ?? 0} deleted`}
+          data-tip={`${changeSummary()?.deleted ?? 0} deleted`}
           onClick={(e) => {
             e.stopPropagation();
             if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "changed-paths");
@@ -323,7 +323,7 @@ function WorkspaceEntryRow(props: {
           class="den-files-tree__worker-link"
           tabindex={-1}
           data-testid="files-tree-workspace-restore-unavailable"
-          title={restoreUnavailableCountCopy(restore().report?.unavailableFiles.length ?? 0)}
+          data-tip={restoreUnavailableCountCopy(restore().report?.unavailableFiles.length ?? 0)}
           onClick={(e) => {
             e.stopPropagation();
             if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "restore-report");
@@ -338,7 +338,7 @@ function WorkspaceEntryRow(props: {
           class="den-files-tree__worker-link"
           tabindex={-1}
           data-testid="files-tree-workspace-restore-substituted"
-          title={restoreSubstitutedCountCopy(restore().report?.substitutedFiles.length ?? 0)}
+          data-tip={restoreSubstitutedCountCopy(restore().report?.substitutedFiles.length ?? 0)}
           onClick={(e) => {
             e.stopPropagation();
             if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "restore-report");
