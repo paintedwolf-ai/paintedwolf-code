@@ -155,7 +155,14 @@ class InstalledL4bDriversTests(unittest.TestCase):
     def test_installed_browser_capture_and_download_fails_on_missing_stray_or_extra_files(self):
         with self.assertRaisesRegex(CaseFailed, 'separate') as missing:
             self._drive_capture_and_download(save=False)
-        self.assertIn('turn', missing.exception.observations)
+        facts = missing.exception.observations
+        self.assertIn('turn', facts)
+        self.assertIn('separate', facts['failure'])
+        self.assertEqual([c['downloads'] for c in facts['captures']],
+                         [[{'state': 'denied', 'suggested_filename': None, 'bytes': None, 'sha256': None, 'path': None}], []])
+        self.assertEqual(facts['destination_entries'], [])
+        self.assertEqual(browser_capture.capture_summary([{'tool': 'capture_page', 'content': '[page#1]\nnot json'},
+                                                          {'tool': 'read'}])[0]['parse_error'], 'JSONDecodeError')
         with self.assertRaisesRegex(CaseFailed, 'outside the chosen destination') as stray:
             self._drive_capture_and_download(save=True, stray=True)
         self.assertEqual(len(stray.exception.observations['outside_destination']['copies']), 1)
