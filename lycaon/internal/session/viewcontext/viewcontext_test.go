@@ -399,7 +399,7 @@ func TestBuildDropsReplacedPreviewAndKeepsLivePlaces(t *testing.T) {
 		}),
 	)
 
-	got := f.m.Build(t.Context(), workerScope)
+	got := f.m.build(t.Context(), workerScope)
 	if got == nil {
 		t.Fatal("Build returned nil; want live folder and live worker file preserved")
 	}
