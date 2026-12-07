@@ -105,6 +105,65 @@ class InstalledWorkspaceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 workspace.observed_file(path)
 
+    def test_search_and_review_require_match_and_exact_seen_file(self):
+        ui = MagicMock()
+        ui.__enter__.return_value = ui
+        checkbox = MagicMock()
+        checkbox.getState.return_value.contains.side_effect = [False, True]
+        checkbox.queryAction.return_value.nActions = 1
+        checkbox.queryAction.return_value.doAction.return_value = True
+        ui.find.side_effect = [Mock(), checkbox, checkbox, Mock()]
+        observations = {}
+        path = Path('/owned/fixture.txt')
+        with patch.object(workspace, 'DesktopUI', return_value=ui):
+            workspace.verify_search_and_review(Mock(), path, observations)
+        self.assertEqual(observations['search']['matches'], 1)
+        self.assertEqual(observations['review'], {'file': path.name, 'open_diffs': True, 'marked_seen': True})
+        self.assertEqual(ui.find.call_args_list[0].args, (ui.api.ROLE_STATIC, '1 of 1'))
+        ui.find.assert_called_with(ui.api.ROLE_PUSH_BUTTON, 'Mark fixture.txt unseen')
+        checkbox.queryAction.return_value.doAction.assert_called_once_with(0)
+
+    def test_review_requires_explicitly_checked_mark_my_edits(self):
+        for action_result in (False, True):
+            ui = MagicMock()
+            ui.__enter__.return_value = ui
+            checkbox = MagicMock()
+            checkbox.getState.return_value.contains.return_value = False
+            checkbox.queryAction.return_value.nActions = 1
+            checkbox.queryAction.return_value.doAction.return_value = action_result
+            ui.find.side_effect = [Mock(), checkbox, checkbox]
+            observations = {}
+            with patch.object(workspace, 'DesktopUI', return_value=ui):
+                with self.assertRaises(workspace.CaseUnavailable):
+                    workspace.verify_search_and_review(Mock(), Path('/owned/fixture.txt'), observations)
+            self.assertNotIn('review', observations)
+
+    def test_editor_case_passes_only_after_review_and_owned_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            observed = {'remaining_requirements': []}
+            app = MagicMock()
+            app.__enter__.return_value = app
+            app.observations = {'exit_code': 0, 'capture_complete': True}
+            app.streams.return_value = {}
+            with patch.object(workspace, 'InstalledApp', return_value=app), \
+                    patch.object(workspace, 'edit_and_find', return_value=(observed, {})), \
+                    patch.object(workspace, 'verify_search_and_review') as review, \
+                    patch.object(workspace, 'retain') as retain:
+                workspace.execute({}, 'files', 'edit-search-review', root)
+            review.assert_called_once()
+            self.assertEqual(retain.call_args.args[4], 'passed')
+            self.assertTrue(observed['owned_fixture_removed'])
+            self.assertFalse(Path(observed['fixture_root']).exists())
+            app.observations['capture_complete'] = False
+            with patch.object(workspace, 'InstalledApp', return_value=app), \
+                    patch.object(workspace, 'edit_and_find', return_value=({}, {})), \
+                    patch.object(workspace, 'verify_search_and_review'), \
+                    patch.object(workspace, 'retain') as retain:
+                with self.assertRaises(workspace.CaseFailed):
+                    workspace.execute({}, 'files', 'edit-search-review', root)
+            retain.assert_not_called()
+
     def test_editor_uses_exact_owned_label_then_save_and_normal_find(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'fixture.txt'

@@ -207,6 +207,29 @@ def fixture_path(root: Path) -> Path:
     return path
 
 
+def verify_search_and_review(app, path: Path, observations: dict) -> None:
+    with DesktopUI(app) as ui:
+        ui.click('Find next')
+        ui.find(ui.api.ROLE_STATIC, '1 of 1')
+        observations['search'] = {'navigation': 'Find next', 'matches': 1, 'selected_match': 1}
+        ui.click('Close find')
+        ui.click('Review')
+        scope = 'Scope: New since you looked'
+        ui.click(scope)
+        checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Mark my edits')
+        if not checkbox.getState().contains(ui.api.STATE_CHECKED):
+            action = checkbox.queryAction()
+            if action.nActions != 1 or action.doAction(0) is not True:
+                raise CaseUnavailable('review scope refused to include the installed editor changes')
+        checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Mark my edits')
+        if not checkbox.getState().contains(ui.api.STATE_CHECKED):
+            raise CaseUnavailable('review scope did not include the installed editor changes')
+        ui.click(scope)
+        ui.click('Open all diffs · new since you looked')
+        ui.find(ui.api.ROLE_PUSH_BUTTON, f'Mark {path.name} unseen')
+        observations['review'] = {'file': path.name, 'open_diffs': True, 'marked_seen': True}
+
+
 def restore_after_restart(binding: dict, root: Path) -> tuple[str, dict, dict]:
     """Verify the installed product persists and restores the opened project across restart."""
     from .profile_observer import project_for_owned_root
@@ -317,15 +340,20 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     path = fixture_path(root)
     app = InstalledApp(binding)
     app.observations['fixture_root'] = str(path.parent)
+    observations, streams = {}, {}
     try:
         with app:
             observations, streams = edit_and_find(app, path)
+            verify_search_and_review(app, path, observations)
     except (OSError, ValueError, TypeError) as error:
-        app.stop()
-        error.observations = {**app.observations, **getattr(error, 'observations', {})}
-        error.streams = {**app.streams(), **getattr(error, 'streams', {})}
+        error.observations = {**app.observations, **observations, **getattr(error, 'observations', {})}
+        error.streams = {**app.streams(), **streams, **getattr(error, 'streams', {})}
         raise
-    finally:
-        app.stop()
+    if app.observations.get('exit_code') is None or app.observations.get('capture_complete') is not True:
+        raise CaseFailed('owned editor application did not stop cleanly after the installed review')
     observations['fixture_root'] = str(path.parent)
-    return retain(binding, capability, case, root, 'unverified', observations, {**app.streams(), **streams})
+    path.unlink()
+    path.parent.rmdir()
+    observations['owned_fixture_removed'] = True
+    observations.pop('remaining_requirements')
+    return retain(binding, capability, case, root, 'passed', observations, {**app.streams(), **streams})
