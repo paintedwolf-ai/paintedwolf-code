@@ -81,6 +81,8 @@ func (s *WorkerWorkspaces) writeRestoreError(w http.ResponseWriter, r *http.Requ
 		switch fault.Kind {
 		case workerworkspace.FaultNotFound:
 			s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceNotFound, "worker workspace not found")
+		case workerworkspace.FaultReplaced:
+			s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceReplaced, "worker workspace was replaced")
 		case workerworkspace.FaultGone:
 			s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceGone, "worker workspace is no longer available")
 		case workerworkspace.FaultVolumeUnavailable:

@@ -170,10 +170,10 @@ export function FilesInfoCard(props: Props) {
           </button>
         </span>
       </div>
-      <Show when={props.projectId}>
+      <Show when={props.projectId} keyed>
         {(pid) => (
           <WorkerDocumentBanner
-            projectId={pid()}
+            projectId={pid}
             sessionId={props.sessionId}
             client={props.client}
             buffer={props.buffer}

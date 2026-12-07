@@ -174,8 +174,9 @@ function WorkspaceEntryRow(props: {
   const changeSummary = () => row().changeSummary ?? descriptor()?.change_summary;
   const changesUnavailable = () => Boolean(row().changesUnavailable ?? descriptor()?.changes_unavailable);
   const statusSummary = () => {
-    if (restore().restoring) return "Restoring…";
-    if (restore().error) return restore().error!;
+    const restoreState = restore();
+    if (restoreState.restoring) return "Restoring…";
+    if (restoreState.error) return restoreState.error;
     if (state() !== "ready") return workerWorkspaceStateCopy(state());
     return workerWorkspaceChangeSummaryCopy(changeSummary(), changesUnavailable());
   };
@@ -263,7 +264,7 @@ function WorkspaceEntryRow(props: {
         </Show>
         <Show when={!restore().restoring && state() === "ready" && !changesUnavailable() && (changeSummary()?.changed ?? 0) > 0}>
           <span class="den-files-tree__worker-meta" data-testid="files-tree-workspace-changed-count">
-            {changeSummary()!.changed} changed
+            {changeSummary()?.changed ?? 0} changed
           </span>
         </Show>
       </button>
@@ -278,7 +279,7 @@ function WorkspaceEntryRow(props: {
             if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "changed-paths");
           }}
         >
-          {changeSummary()!.deleted} deleted
+          {changeSummary()?.deleted ?? 0} deleted
         </button>
       </Show>
       <Show when={!sticky() && !restore().restoring && state() === "ready" && (restore().report?.unavailableFiles.length ?? 0) > 0}>
@@ -292,7 +293,7 @@ function WorkspaceEntryRow(props: {
             if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "restore-report");
           }}
         >
-          {restoreUnavailableCountCopy(restore().report!.unavailableFiles.length)}
+          {restoreUnavailableCountCopy(restore().report?.unavailableFiles.length ?? 0)}
         </button>
       </Show>
       <Show when={!sticky() && !restore().restoring && state() === "ready" && (restore().report?.substitutedFiles.length ?? 0) > 0}>
@@ -306,7 +307,7 @@ function WorkspaceEntryRow(props: {
             if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "restore-report");
           }}
         >
-          {restoreSubstitutedCountCopy(restore().report!.substitutedFiles.length)}
+          {restoreSubstitutedCountCopy(restore().report?.substitutedFiles.length ?? 0)}
         </button>
       </Show>
       <Show when={!sticky() && restore().error}>

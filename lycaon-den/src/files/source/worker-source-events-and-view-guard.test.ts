@@ -13,7 +13,7 @@ import {
 } from "../documents/files-buffer-state.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
-import { setBufferLiveHandlers } from "../documents/buffer-live.ts";
+import { applyBufferSourceResync, setBufferLiveHandlers } from "../documents/buffer-live.ts";
 
 describe("source-events.ts worker routing (D29)", () => {
   beforeEach(() => {
@@ -114,6 +114,53 @@ describe("source-events.ts worker routing (D29)", () => {
       expect(treeListener).toHaveBeenCalledOnce();
       expect(onCleanDiskChange).toHaveBeenCalledTimes(1);
       expect(onCleanDiskChange.mock.calls[0]?.[0]?.workspaceKey).toBe("ws-1");
+
+      // Worker event with different workspace_id still matches via descriptor binding_job_id.
+      onCleanDiskChange.mockClear();
+      applySourceChangesEvent({
+        project_id: "p1",
+        workspace_id: "other-ws",
+        workspace_kind: "worker",
+        resync: false,
+        changes: [
+          {
+            op: "write",
+            root_id: "r1",
+            path: "src/config.ts",
+            worker_id: "job-1",
+            origin: "agent",
+            changed_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+      });
+      expect(onCleanDiskChange).toHaveBeenCalledTimes(1);
+      expect(onCleanDiskChange.mock.calls[0]?.[0]?.workspaceKey).toBe("ws-1");
+
+      // Unmatched worker_id + workspace_id does not touch worker buffer.
+      onCleanDiskChange.mockClear();
+      applySourceChangesEvent({
+        project_id: "p1",
+        workspace_id: "other-ws",
+        workspace_kind: "worker",
+        resync: false,
+        changes: [
+          {
+            op: "write",
+            root_id: "r1",
+            path: "src/config.ts",
+            worker_id: "job-other",
+            origin: "agent",
+            changed_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+      });
+      expect(onCleanDiskChange).not.toHaveBeenCalled();
+
+      // Project resync touches only the project buffer, never the worker buffer.
+      onCleanDiskChange.mockClear();
+      applyBufferSourceResync("p1");
+      expect(onCleanDiskChange).toHaveBeenCalledTimes(1);
+      expect(onCleanDiskChange.mock.calls[0]?.[0]?.workspaceKey).toBeUndefined();
     } finally {
       unsubTree();
       disposeHandlers.dispose();

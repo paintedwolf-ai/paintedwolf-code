@@ -226,10 +226,12 @@ export function FileEntryRow(props: {
         });
   const workerAccessibleSuffix = () =>
     workerChangeAccessibleLabel(row().workerChange, row().renamedFrom, undefined);
-  const workerFileTip = () =>
-    row().workerChange === "renamed" && row().renamedFrom?.trim()
-      ? `Renamed from ${row().renamedFrom!.trim()}`
+  const workerFileTip = () => {
+    const renamedFrom = row().renamedFrom?.trim();
+    return row().workerChange === "renamed" && renamedFrom
+      ? `Renamed from ${renamedFrom}`
       : undefined;
+  };
 
   return (
     <Show when={!isRenamingSelf()} fallback={props.renameFallback(rowPaddingLeft(), row)}>

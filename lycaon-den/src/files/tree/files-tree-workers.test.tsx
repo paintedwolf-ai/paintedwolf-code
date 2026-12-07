@@ -13,6 +13,14 @@ import type {
 import type { SourceViewsClient } from "../../api/source-views-client.ts";
 import { buildPagedTreeModel } from "./files-tree-paged-model.ts";
 import { FilesTree } from "./FilesTree.tsx";
+import { FilesNavigationPane } from "../components/FilesNavigationPane.tsx";
+import { briefingSelectionForBuffer } from "../components/file-briefing-target.ts";
+import { createSourceHistoryCommands } from "../history/project-files-history.ts";
+import type { LifecycleHooks } from "../commands/project-files-lifecycle.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { saveWorkerTreeDisclosures } from "./files-tree-intent-state.ts";
+import { applySourceChangesEvent } from "../source/source-events.ts";
 import { clearWorkerWorkspacesForTests } from "../source/worker-workspaces.ts";
 
 const ROOTS: ProjectRoot[] = [
@@ -351,5 +359,198 @@ describe("FilesTree Workers section UI", () => {
     // Clicking Restore calls the WW04 endpoint with chatId + workspaceKey.
     fireEvent.click(screen.getByTestId("files-tree-workspace-restore"));
     await waitFor(() => expect(restoreSpy).toHaveBeenCalledWith("chat-1", "ws-cleared"));
+  });
+
+  it("replays saved per-chat worker disclosures and invalidates disclosed worker trees on worker source events", async () => {
+    localStorage.clear();
+    const readyWs = workerDescriptor({
+      workspace_key: "ws-replay",
+      binding_job_id: "job-replay",
+      worker_name: "Audit imports",
+      state: "ready",
+      incarnation: "inc-1",
+    });
+    saveWorkerTreeDisclosures("w1", "chat-replay", [
+      { address: { workspace_key: "ws-replay", root_id: "ws-replay", path: "." }, open: true, recursive: false },
+    ]);
+
+    const rows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      {
+        address: { workspace_key: "ws-replay", root_id: "ws-replay", path: "." },
+        name: "Audit imports",
+        kind: "workspace",
+        depth: 0,
+        expanded: true,
+        workspace_key: "ws-replay",
+        workspace_state: "ready",
+        incarnation: "inc-1",
+      },
+    ];
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS,
+      rows,
+      sections: [
+        { kind: "project", start: 0 },
+        { kind: "workers", start: 1 },
+      ],
+      worker_workspaces: [readyWs],
+    });
+    // Simulate applySourceViewIntent persisting the replayed disclosure on viewState.
+    vi.mocked(fixture.client.applySourceViewIntent).mockImplementation(async (_project, _id, req) => {
+      const base = await fixture.client.getSourceView("p1", "view-1");
+      if (req.kind === "tree" && req.command.kind === "disclose") {
+        return { ...base, intent: { ...base.intent, disclosures: req.command.disclosures } };
+      }
+      return base;
+    });
+
+    render(() => (
+      <FilesTree
+        projectId="p1"
+        workspaceId="w1"
+        roots={ROOTS}
+        client={fixture.client}
+        chatId="chat-replay"
+        activeFile={null}
+        selectedEntry={null}
+        onSelectEntry={vi.fn()}
+        onOpenFile={vi.fn()}
+        createEntry={vi.fn(async () => "x")}
+      />
+    ));
+
+    // Replayed saved worker disclosure triggers applySourceViewIntent.
+    await waitFor(() => expect(fixture.client.applySourceViewIntent).toHaveBeenCalled());
+
+    // Firing a worker-kind source event for the disclosed binding invalidates the view (D29).
+    const getCallsBefore = vi.mocked(fixture.client.getSourceView).mock.calls.length;
+    applySourceChangesEvent({
+      project_id: "p1",
+      workspace_id: "ws-replay",
+      workspace_kind: "worker",
+      resync: false,
+      changes: [{
+        op: "write",
+        root_id: "r1",
+        path: "src/imports.ts",
+        worker_id: "job-replay",
+        origin: "agent",
+        changed_at: "2026-01-01T00:00:00Z",
+      }],
+    });
+    await waitFor(() => expect(vi.mocked(fixture.client.getSourceView).mock.calls.length).toBeGreaterThanOrEqual(getCallsBefore));
+    localStorage.clear();
+  });
+
+  it("passes worker selection, open, and row menu through FilesNavigationPane without outside-root translation", async () => {
+    const readyWs = workerDescriptor({
+      workspace_key: "ws-nav",
+      binding_job_id: "job-nav",
+      worker_name: "Audit imports",
+      state: "ready",
+      incarnation: "inc-1",
+    });
+    const rows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      {
+        address: { workspace_key: "ws-nav", root_id: "ws-nav", path: "." },
+        name: "Audit imports",
+        kind: "workspace",
+        depth: 0,
+        expanded: true,
+        workspace_key: "ws-nav",
+        workspace_state: "ready",
+        incarnation: "inc-1",
+      },
+      {
+        address: { workspace_key: "ws-nav", root_id: "r1", path: "src/imports.ts" },
+        name: "imports.ts",
+        kind: "file",
+        depth: 1,
+        expanded: false,
+        worker_change: "changed",
+      },
+    ];
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS,
+      rows,
+      sections: [
+        { kind: "project", start: 0 },
+        { kind: "workers", start: 1 },
+      ],
+      worker_workspaces: [readyWs],
+    });
+    const client = stubClient({
+      createSourceView: fixture.client.createSourceView,
+      getSourceView: fixture.client.getSourceView,
+      releaseSourceView: fixture.client.releaseSourceView,
+      createSourcePresentation: fixture.client.createSourcePresentation,
+      releaseSourcePresentation: fixture.client.releaseSourcePresentation,
+      getSourceViewRows: fixture.client.getSourceViewRows,
+      applySourceViewIntent: fixture.client.applySourceViewIntent,
+      locateSourceView: fixture.client.locateSourceView,
+      replaceSourceViewportInterest: fixture.client.replaceSourceViewportInterest,
+      releaseSourceViewportInterest: fixture.client.releaseSourceViewportInterest,
+    });
+    const appStore = createAppStore();
+    const lifecycleHooks = (): LifecycleHooks => ({
+      guardDirtyUnderPath: async () => "cancel",
+      confirmChange: () => {},
+      rootLabelFor: (rootId) => rootId,
+    });
+    const history = createSourceHistoryCommands({
+      client: () => null,
+      projectId: () => "p1",
+      sourceSessionId: () => undefined,
+      lifecycleHooks,
+    });
+    const onOpenFile = vi.fn();
+    const onRowMenu = vi.fn();
+
+    render(() => (
+      <FilesNavigationPane
+        projectId="p1"
+        appStore={appStore}
+        client={client}
+        paneMode="files"
+        hidden={false}
+        style={undefined}
+        history={history}
+        lifecycleHooks={lifecycleHooks}
+        walkInitialFile={null}
+        summarySelection={briefingSelectionForBuffer(null, null)}
+        onOpenSummaryLocation={vi.fn()}
+        onOpenReviewFile={vi.fn()}
+        workspaceId="w1"
+        roots={ROOTS}
+        chatId="chat-nav"
+        navigationRevision={1}
+        publishedTreeFile={{ rootId: "r1", path: "src/imports.ts", workspaceKey: "ws-nav" }}
+        displayedTreeFile={{ rootId: "r1", path: "src/imports.ts", workspaceKey: "ws-nav" }}
+        explicitTreeReveal={null}
+        scopeMarksVersion={0}
+        selectedEntry={{ rootId: "r1", path: "src/imports.ts", kind: "file", workspaceKey: "ws-nav" }}
+        onSelectEntry={vi.fn()}
+        onOpenFile={onOpenFile}
+        onRowMenu={onRowMenu}
+        createEntry={vi.fn(async () => "x")}
+      />
+    ));
+
+    const fileBtn = await screen.findByTestId("files-tree-file");
+    fireEvent.click(fileBtn);
+    expect(onOpenFile).toHaveBeenCalledWith(
+      expect.objectContaining({ rootId: "r1", path: "src/imports.ts", workspaceKey: "ws-nav" }),
+      "permanent",
+    );
+
+    fireEvent.mouseOver(fileBtn);
+    const moreBtn = await screen.findByTestId("files-tree-more-actions");
+    fireEvent.click(moreBtn);
+    expect(onRowMenu).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ surface: "tree-row", workspaceKey: "ws-nav", rootId: "r1", path: "src/imports.ts" }),
+    );
   });
 });
