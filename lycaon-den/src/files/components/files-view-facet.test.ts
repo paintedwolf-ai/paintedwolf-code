@@ -128,6 +128,7 @@ describe("offerFilesViewFacet", () => {
     } finally {
       dispose();
       stop();
+      vi.useRealTimers();
     }
   });
 
@@ -186,6 +187,7 @@ describe("offerFilesViewFacet", () => {
   });
 
   it("drops preview in offerFilesViewFacet after the workspace is replaced to a newer incarnation", async () => {
+    vi.useFakeTimers();
     clearWorkerWorkspacesForTests();
     recordWorkerWorkspaces("p1", [
       {
@@ -259,6 +261,7 @@ describe("offerFilesViewFacet", () => {
     } finally {
       dispose();
       stop();
+      vi.useRealTimers();
     }
   });
 });
