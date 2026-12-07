@@ -26,8 +26,8 @@ const (
 type ApprovalGrantPredicate struct {
 	Category  string          `json:"category"`
 	Pattern   string          `json:"pattern"`
-	Path      *pathgrant.Path `json:"path,omitempty" yaml:"path,omitempty"`
-	LocalPort *LocalPort      `json:"local_port,omitempty" yaml:"local_port,omitempty"`
+	Path      *pathgrant.Path `json:"path,omitempty,omitzero" yaml:"path,omitempty"`
+	LocalPort *LocalPort      `json:"local_port,omitempty,omitzero" yaml:"local_port,omitempty"`
 }
 
 // ApprovalGrantCategoryPath covers filesystem path access grants.
