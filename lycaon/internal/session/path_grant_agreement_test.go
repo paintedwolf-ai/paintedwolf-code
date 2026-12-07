@@ -165,7 +165,7 @@ func TestCrossGatePathAgreement(t *testing.T) {
 						Category: string(settings.ApprovalCategoryPath),
 						Pattern:  tc.grantPath,
 					},
-					Witness:   hitl.BoundaryWitness(false),
+					Witness:   hitl.BoundaryWitness(hitl.Contained{}),
 					GrantedAt: now,
 				})
 				testutil.FailErr(t, "ApplyGrant exact path", err)
