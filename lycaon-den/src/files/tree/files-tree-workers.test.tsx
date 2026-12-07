@@ -681,17 +681,17 @@ describe("FilesTree Workers section UI", () => {
     const treeRestoreBtn = await screen.findByTestId("files-tree-workspace-restore");
     const bannerRestoreBtn = screen.getByTestId("files-editor-worker-restore");
 
-    // Quick double press on the tree row sends only one Restore request.
+    // Quick double press on the tree row + pressing the document banner sends only one Restore request.
     fireEvent.click(treeRestoreBtn);
     fireEvent.click(treeRestoreBtn);
+    fireEvent.click(bannerRestoreBtn);
     expect(restoreSpy).toHaveBeenCalledTimes(1);
 
-    // Banner reflects the same in-flight Restore; pressing banner too (or concurrent call) still sends only one request.
+    // Banner reflects the same in-flight Restore (hides its Restore button and shows "Restoring…").
     await waitFor(() => {
-      expect(bannerRestoreBtn.textContent).toContain("Restoring");
-      expect((bannerRestoreBtn as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByTestId("files-editor-worker-cleared").textContent).toContain("Restoring…");
+      expect(screen.queryByTestId("files-editor-worker-restore")).toBeNull();
     });
-    fireEvent.click(bannerRestoreBtn);
     const joinedPromise = restoreWorkerWorkspace(client, "p1", "chat-sf", "ws-single-flight");
     expect(restoreSpy).toHaveBeenCalledTimes(1);
 
@@ -809,19 +809,43 @@ describe("FilesTree Workers section UI", () => {
 
     let treeHandle: FilesTreeHandle | undefined;
     render(() => (
-      <FilesTree
-        projectId="p1"
-        workspaceId="w1"
-        roots={ROOTS}
-        client={fixture.client}
-        chatId="chat-1"
-        activeFile={null}
-        selectedEntry={null}
-        onSelectEntry={vi.fn()}
-        onOpenFile={vi.fn()}
-        onReady={(handle) => { treeHandle = handle; }}
-        createEntry={vi.fn(async () => "x")}
-      />
+      <div class="den-files-tree-scroll-frame">
+        <div
+          class="den-files-tree-scroll"
+          style={{ height: "300px", overflow: "auto" }}
+          ref={(element) => {
+            Object.defineProperties(element, {
+              clientHeight: { configurable: true, value: 300 },
+              clientWidth: { configurable: true, value: 240 },
+              scrollHeight: {
+                configurable: true,
+                get: () =>
+                  Math.max(
+                    300,
+                    Number.parseFloat(
+                      element.querySelector<HTMLElement>(".den-files-tree-virtual")?.style.height ?? "0",
+                    ),
+                  ),
+              },
+            });
+          }}
+        >
+          <FilesTree
+            projectId="p1"
+            workspaceId="w1"
+            roots={ROOTS}
+            client={fixture.client}
+            chatId="chat-1"
+            activeFile={null}
+            selectedEntry={null}
+            onSelectEntry={vi.fn()}
+            onOpenFile={vi.fn()}
+            onReady={(handle) => { treeHandle = handle; }}
+            createEntry={vi.fn(async () => "x")}
+          />
+        </div>
+        <div data-files-tree-sticky-host />
+      </div>
     ));
 
     await screen.findByTestId("files-tree-workers-section");
@@ -946,19 +970,43 @@ describe("FilesTree Workers section UI", () => {
 
     let treeHandle: FilesTreeHandle | undefined;
     render(() => (
-      <FilesTree
-        projectId="p1"
-        workspaceId="w1"
-        roots={ROOTS}
-        client={client}
-        chatId="chat-1"
-        activeFile={null}
-        selectedEntry={null}
-        onSelectEntry={vi.fn()}
-        onOpenFile={vi.fn()}
-        onReady={(handle) => { treeHandle = handle; }}
-        createEntry={vi.fn(async () => "x")}
-      />
+      <div class="den-files-tree-scroll-frame">
+        <div
+          class="den-files-tree-scroll"
+          style={{ height: "300px", overflow: "auto" }}
+          ref={(element) => {
+            Object.defineProperties(element, {
+              clientHeight: { configurable: true, value: 300 },
+              clientWidth: { configurable: true, value: 240 },
+              scrollHeight: {
+                configurable: true,
+                get: () =>
+                  Math.max(
+                    300,
+                    Number.parseFloat(
+                      element.querySelector<HTMLElement>(".den-files-tree-virtual")?.style.height ?? "0",
+                    ),
+                  ),
+              },
+            });
+          }}
+        >
+          <FilesTree
+            projectId="p1"
+            workspaceId="w1"
+            roots={ROOTS}
+            client={client}
+            chatId="chat-1"
+            activeFile={null}
+            selectedEntry={null}
+            onSelectEntry={vi.fn()}
+            onOpenFile={vi.fn()}
+            onReady={(handle) => { treeHandle = handle; }}
+            createEntry={vi.fn(async () => "x")}
+          />
+        </div>
+        <div data-files-tree-sticky-host />
+      </div>
     ));
 
     await screen.findByTestId("files-tree-workers-section");
