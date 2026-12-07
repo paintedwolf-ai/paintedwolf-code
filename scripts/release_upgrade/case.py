@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import sqlite3
 import subprocess
 import sys
 
+from release_upgrade.semantics import verify_semantics
 from release_upgrade.plan import activation
 from release_upgrade.prepare import archive_path, file_digest
 from release_upgrade.process import Installation, read_json, wait_for
@@ -23,32 +23,6 @@ def materialize(fixture: Path, config: Path, project: Path):
     (project / "overlay-dir").rename(project / ".paintedwolf")
     with sqlite3.connect(config / "store.db") as database:
         database.execute("UPDATE project_roots SET path = ? WHERE path = 'project-root' OR path LIKE 'project-root/%'", (str(project),))
-
-
-def sync_engine_token(config: Path, observation: dict):
-    pid = observation.get("engine_pid")
-    if type(pid) is not int or pid <= 1:
-        return
-    command = subprocess.run(["ps", "eww", "-p", str(pid), "-o", "command="],
-                             capture_output=True, text=True, check=True, timeout=5).stdout
-    for field in command.split():
-        if field.startswith("LYCAON_API_TOKEN="):
-            token = field.removeprefix("LYCAON_API_TOKEN=").strip()
-            if token:
-                token_file = config / "api.token"
-                token_file.write_text(token)
-                token_file.chmod(0o600)
-                return
-
-
-def verify_semantics(config: Path, fixture: Path, observation: dict, evidence: Path, phase: str):
-    sync_engine_token(config, observation)
-    # Exclusive creation keeps each phase's log for comparison with the others.
-    with (evidence / f"semantics-{phase}.log").open("xb") as log:
-        subprocess.run([sys.executable, str(SCRIPTS / "upgrade-corpus-semantics.py"), "verify",
-                        "--base", f"http://127.0.0.1:{observation['port']}", "--token-file", str(config / "api.token"),
-                        "--fixture", str(fixture), "--config-dir", str(config)], stdout=log, stderr=log, check=True, timeout=120,
-                       env={**os.environ, "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"})
 
 
 def verify_preferences(path: Path, channel: str):
@@ -151,7 +125,6 @@ def run_case(case: dict, plan: dict, root: Path, work: Path, config: Path, evide
         before = installation.healthy(case["source_version"])
         if before["health"].get("schema_version") != plan["schemas"][case["source_version"]]:
             raise ValueError("prior engine does not match its exact corpus schema")
-        verify_semantics(config, fixture, before, evidence, "prior")
         installed = case["source_version"]
         for step in case["steps"]:
             version = step["version"]
@@ -163,6 +136,8 @@ def run_case(case: dict, plan: dict, root: Path, work: Path, config: Path, evide
             prepared_inode = prepared.stat().st_ino
             prior_inode = app.stat().st_ino
             installation.stop(crash_app=True)
+            if not observations:
+                verify_semantics(config, fixture, before, evidence, "prior")
             if app.stat().st_ino != prior_inode:
                 raise ValueError("the staged source activated before its startup rehearsal")
             installation.launch()
@@ -190,13 +165,13 @@ def run_case(case: dict, plan: dict, root: Path, work: Path, config: Path, evide
             observations.append({"version": version, "activation_trigger": trigger, "health": after["health"],
                                  "transaction_id": transaction["id"]})
             installed = version
-        verify_semantics(config, fixture, after, evidence, "activated")
         installation.stop()
+        verify_semantics(config, fixture, after, evidence, "activated")
         installation.launch()
         restart = installation.healthy(plan["candidate"]["version"])
         verify_preferences(preferences, case["channel"])
-        verify_semantics(config, fixture, restart, evidence, "restarted")
         installation.stop()
+        verify_semantics(config, fixture, restart, evidence, "restarted")
         helper = probe_helper(installation.executable)
         return {"id": case["id"], "result": "passed", "steps": observations,
                 "restart_health": restart["health"], "helper_probe": helper}
