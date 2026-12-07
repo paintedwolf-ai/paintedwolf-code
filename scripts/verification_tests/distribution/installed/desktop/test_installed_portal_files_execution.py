@@ -1048,6 +1048,7 @@ class PortalFileDriverTests(unittest.TestCase):
             fake_app.observations["session"] = {"Display": ":0", "Type": "x11"}
             run_cmds: list[list[str]] = []
             selected_folders: list[Path] = []
+            wrong_folder = False
 
             def select_fixture(_env, _wid, fixture):
                 self.assertTrue(fixture.is_dir())
@@ -1069,6 +1070,8 @@ class PortalFileDriverTests(unittest.TestCase):
                     self.calls += 1
                     if self.calls == 1:
                         return _OPEN_FILE_LOG_TWO
+                    if wrong_folder:
+                        return _OPEN_FILE_LOG_TWO + accepted_log
                     return _OPEN_FILE_LOG_TWO + accepted_log.replace(
                         "file:///home/paintedwolf-test/d253-pick-folder",
                         selected_folders[-1].as_uri(),
@@ -1111,12 +1114,18 @@ class PortalFileDriverTests(unittest.TestCase):
                 mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
             ):
                 res = desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+                wrong_folder = True
+                with self.assertRaisesRegex(CaseFailed, "different folder"):
+                    desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+                wrong_folder = False
             self.assertTrue(res["small_screen_constrained"])
             self.assertEqual(res["viewport"], "800x600")
             self.assertEqual(res["response_code"], 0)
             self.assertEqual(res["returned_folder_path"], str(selected_folders[0]))
             self.assertIn(["/usr/bin/xrandr", "-s", "1280x900"], run_cmds)
-            self.assertFalse(selected_folders[0].exists())
+            self.assertEqual(len(selected_folders), 2)
+            self.assertNotEqual(selected_folders[0], selected_folders[1])
+            self.assertTrue(all(not fixture.exists() for fixture in selected_folders))
 
             # Failure paths (missing portal window AND missing Response uint32 0) MUST still restore original display mode!
             for fail_mode in ("no_portal_window", "no_response"):
@@ -1181,7 +1190,10 @@ class PortalFileDriverTests(unittest.TestCase):
                         desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
                 self.assertIn(["/usr/bin/xrandr", "-s", "1280x900"], fail_cmds)
                 self.assertTrue(fail_app.stopped)
-                self.assertEqual(list(home_path.glob("pw-small-screen-pick-*")), [preexisting] if fail_mode == "no_response" else [])
+                self.assertEqual(
+                    list(home_path.glob("pw-small-screen-pick-*")),
+                    [preexisting] if fail_mode == "no_response" else [],
+                )
                 if fail_mode == "no_response":
                     self.assertTrue(preexisting.exists())
                     preexisting.rmdir()
