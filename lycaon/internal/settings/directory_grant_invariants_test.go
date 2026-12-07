@@ -40,7 +40,7 @@ func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 					}
 				}
 			case "non-canonical subject":
-				plan.PathSubjects[0].Path = filepath.Join(folder, ".", "file.go")
+				plan.PathSubjects[0].Path = folder + string(filepath.Separator) + "." + string(filepath.Separator) + "file.go"
 			case "missing lease path":
 				for i := range plan.Options {
 					if plan.Options[i].Kind == hitl.ApprovalOptionLease {

@@ -76,7 +76,12 @@ func TestI6MkdirThenRedirectRaisesNoSecondCard(t *testing.T) {
 			runtime := approvalstate.NewSandboxPathGrantRuntime()
 			// Approve the chosen rung for this chat.
 			approvedRung := mkdirSubject.Rungs[rungIndex]
-			runtime.GrantSessionWriteRoot("chat", approvedRung)
+			runtime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+				if session != "chat" {
+					return nil
+				}
+				return []pathgrant.Path{{Path: approvedRung, Access: pathgrant.AccessWrite, Tree: true}}
+			})
 
 			redirectSubject, err := pathgrant.OutputRedirectSubject(fileF)
 			testutil.FailErr(t, "redirect subject", err)
