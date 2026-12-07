@@ -781,7 +781,9 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     project_dir = Path(
                         stack.enter_context(tempfile.TemporaryDirectory(prefix="pw-clipboard-project-"))
                     ).resolve()
-                    provider = stack.enter_context(ProviderFixture.gui([]))
+                    provider = stack.enter_context(
+                        ProviderFixture.gui([{"name": "command", "arguments": {"command": "true"}}])
+                    )
                     turn = stack.enter_context(GuiToolTurn(app, provider, project_dir))
                     observations["session_setup"] = dict(turn.observations)
                     _invoke_named_control(ui, ("Got it",), timeout=2.0)
