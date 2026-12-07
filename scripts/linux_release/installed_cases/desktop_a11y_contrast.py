@@ -250,10 +250,15 @@ def _repeatable_turn_animator(app):
 def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) -> dict:
     from . import desktop_a11y as a11y
 
+    from .desktop_a11y_media import wait_for_portal_boolean
+
     original_hc = a11y._gsettings_get(session, "org.gnome.desktop.a11y.interface", "high-contrast")
     try:
         _set_high_contrast(session, binding, "false", recoveries)
-        portal_default = a11y._portal_read(session, "org.gnome.desktop.a11y.interface", "high-contrast")
+        portal_default = wait_for_portal_boolean(
+            session, "org.gnome.desktop.a11y.interface", "high-contrast", False,
+            "portal-did-not-reflect-default-contrast-toggle",
+        )
         app_def = a11y.InstalledApp(binding)
         try:
             with app_def:
@@ -264,11 +269,10 @@ def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) ->
             app_def.stop()
 
         _set_high_contrast(session, binding, "true", recoveries)
-        portal_hc = a11y._portal_read(session, "org.gnome.desktop.a11y.interface", "high-contrast")
-        if "true" not in portal_hc.lower():
-            failure = CaseFailed("portal-did-not-reflect-high-contrast-toggle")
-            failure.observations = {"portal_default": portal_default, "portal_high_contrast": portal_hc}
-            raise failure
+        portal_hc = wait_for_portal_boolean(
+            session, "org.gnome.desktop.a11y.interface", "high-contrast", True,
+            "portal-did-not-reflect-high-contrast-toggle",
+        )
 
         app_hc = a11y.InstalledApp(binding)
         try:
