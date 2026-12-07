@@ -240,7 +240,7 @@ def _capture_frame_diffs(session: dict, *, region=None, frames: int = 4, interva
 
     from .desktop_activity_region import crop_frame
 
-    captured: list[bytes] = []
+    captured = []
     with tempfile.TemporaryDirectory(prefix="pw-rm-frames-") as tmpdir:
         for idx in range(frames):
             out_path = Path(tmpdir) / f"frame-{idx}.png"
@@ -256,7 +256,8 @@ def _capture_frame_diffs(session: dict, *, region=None, frames: int = 4, interva
                 time.sleep(interval)
     diffs: list[dict] = []
     for prev, curr in zip(captured, captured[1:]):
-        changed = count_changed_pixels(prev, curr)
+        changed = (sum(left != right for left, right in zip(prev, curr))
+                   if region is not None else count_changed_pixels(prev, curr))
         diffs.append({"identical_bytes": prev == curr, "changed_pixels": changed})
     return diffs
 

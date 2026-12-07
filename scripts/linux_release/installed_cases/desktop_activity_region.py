@@ -1,7 +1,6 @@
 """Observe the leading spinner of the accessible busy composer activity line."""
 from __future__ import annotations
 
-from io import BytesIO
 import threading
 import time
 
@@ -47,14 +46,19 @@ def spinner_bounds(app):
 
 
 def crop_frame(data, bounds):
-    from PIL import Image
-    with Image.open(BytesIO(data)) as image:
-        x, y, right, bottom = bounds
-        if not (0 <= x < right <= image.width and 0 <= y < bottom <= image.height):
-            raise CaseUnavailable("installed-activity-spinner-outside-frame")
-        result = BytesIO()
-        image.crop(bounds).convert("RGB").save(result, format="PNG")
-        return result.getvalue()
+    from .desktop_a11y_contrast import _decode_png_rgb_grid
+
+    grid = _decode_png_rgb_grid(data)
+    if grid is None:
+        raise CaseUnavailable("installed-activity-frame-decode-unavailable")
+    width, height, pixel = grid
+    x, y, right, bottom = bounds
+    if not (0 <= x < right <= width and 0 <= y < bottom <= height):
+        raise CaseUnavailable("installed-activity-spinner-outside-frame")
+    pixels = [pixel((col, row)) for row in range(y, bottom) for col in range(x, right)]
+    if all(value == pixels[0] for value in pixels):
+        raise CaseUnavailable("installed-activity-indicator-is-blank")
+    return pixels
 
 
 class HeldGuiCompletion(ProviderFixture):
