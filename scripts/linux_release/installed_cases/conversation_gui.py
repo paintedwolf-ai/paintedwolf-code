@@ -92,7 +92,7 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
     with tempfile.TemporaryDirectory(prefix='pw-gui-restart-') as directory:
         project_dir = Path(directory).resolve()
         app1 = InstalledApp(binding)
-        with ProviderFixture([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}]) as provider:
+        with ProviderFixture.gui([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}]) as provider:
             try:
                 with app1:
                     w1 = interactive_window(app1)
@@ -131,8 +131,8 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
 
     process_restarted = (
         h1.get('status') == 200 and h2.get('status') == 200
-        and isinstance(rev1, int) and isinstance(rev2, int) and rev2 >= rev1
-        and pid1 != pid2
+        and type(rev1) is int and type(rev2) is int and rev2 >= rev1
+        and type(pid1) is int and type(pid2) is int and pid1 > 0 and pid2 > 0 and pid1 != pid2
         and isinstance(w1, dict) and w1.get('visible') is True
         and isinstance(w2, dict) and w2.get('visible') is True
     )

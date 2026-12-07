@@ -95,7 +95,7 @@ class ProtectedGuiConversationTests(unittest.TestCase):
 
         # Happy protected GUI restart retention -> honest unverified separating live stream reconnect
         with patch.object(conversation_gui, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=1001), _fake_app(rev=5, pid=1002)]), \
-                patch.object(conversation_gui, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation_gui.ProviderFixture, 'gui', return_value=provider), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
                 patch.object(conversation_gui, 'project_for_owned_root', return_value={'project_id': 'proj-1', 'root_id': 'root-1'}), \
@@ -113,7 +113,7 @@ class ProtectedGuiConversationTests(unittest.TestCase):
 
         # Negative control: session lost after restart -> failed
         with patch.object(conversation_gui, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=1001), _fake_app(rev=5, pid=1002)]), \
-                patch.object(conversation_gui, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation_gui.ProviderFixture, 'gui', return_value=provider), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
                 patch.object(conversation_gui, 'project_for_owned_root', return_value={'project_id': 'proj-1', 'root_id': 'root-1'}), \
