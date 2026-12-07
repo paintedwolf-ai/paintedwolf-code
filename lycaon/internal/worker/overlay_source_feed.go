@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -80,7 +81,7 @@ type promotionSourceFacts struct {
 	changes      []sourcefeed.Change
 	files        []api.FileEditSnapshot
 	filesOmitted int
-	omittedFiles api.OmittedFileEdits
+	omittedFiles fileedit.Omitted
 	documents    *promotedDocuments
 }
 
