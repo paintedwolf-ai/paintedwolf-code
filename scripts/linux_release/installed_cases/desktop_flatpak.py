@@ -358,7 +358,7 @@ def _list_portal_documents(flatpak_bin: str, app_id: str, env: dict[str, str]) -
     """Return {doc_id: origin_path} currently exported to app_id via xdg-document-portal."""
     try:
         res = subprocess.run(
-            [flatpak_bin, "documents", app_id],
+            [flatpak_bin, "documents", "--columns=id,origin", app_id],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -849,9 +849,10 @@ def _exercise_installed_app_flatpak_editor_ui(
                 time.sleep(0.2)
 
             if observed_doc_id is None or not portal_content_verified:
-                raise CaseFailed(
-                    "installed app Open in Flatpak editor did not export the fixture via xdg-document-portal"
-                )
+                failure = CaseFailed("installed app Open in Flatpak editor did not export the fixture via xdg-document-portal")
+                failure.observations = {"open_receipt": open_receipt, "portal_content_verified": portal_content_verified,
+                                        "selected_editor_marker_seen": matched_instance is not None}
+                raise failure
             if matched_instance is None:
                 raise CaseFailed(
                     f"no confined {app_id!r} editor displayed the unique forwarded file marker"
