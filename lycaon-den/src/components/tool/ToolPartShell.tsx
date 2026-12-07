@@ -85,7 +85,8 @@ export function ToolPartShell(props: Props) {
       if (!open()) return;
       const client = props.client ?? getLycaonClient();
       const sessionId = props.sessionId;
-      const handle = props.part.process?.handle;
+      // A silent job publishes no process event, so its card reads the job's state itself.
+      const handle = props.part.process?.handle ?? props.part.commandActivity?.fact.job_handle;
       return client && sessionId && handle ? { client, sessionId, handle } : undefined;
     },
     (request) => {

@@ -310,6 +310,24 @@ describe("ActionCard", () => {
     resetBackgroundProcessStoreForTests();
   });
 
+  it("offers Stop for a silent job that started after its session hydrated", async () => {
+    const sessionId = "command-stop-silent";
+    applyBackgroundProcessOutputs(sessionId, []);
+    const getSessionBackgroundProcessOutput = vi.fn().mockResolvedValue({ process_id: "silent-job", running: true, chunks: [] });
+    setLycaonClientForTest(stubClient({ getSessionBackgroundProcessOutput }));
+    const fact = activityFact("launch", { job_handle: "silent-job", phase: "execute", state: "running" });
+    const command: ToolPartView = { ...part(), commandActivity: { fact, members: [fact], calls: [], receiptScopes: [] } };
+    try {
+      const view = render(() => <ActionCard part={command} action={descriptor} layout="chat" sessionId={sessionId} />);
+      open(view.container);
+      await waitFor(() => expect(view.getByTestId("background-process-stop").textContent).toBe("Stop"));
+      expect(getSessionBackgroundProcessOutput).toHaveBeenCalledWith(sessionId, "silent-job");
+    } finally {
+      setLycaonClientForTest(null);
+      resetBackgroundProcessStoreForTests();
+    }
+  });
+
   it("draws only a fold's newest capture", () => {
     const capture = (id: string): ToolPartView => ({ ...part(), id, toolCallId: id, tool: "page_snapshot",
       visual: { id, mime: "image/png", source: "capture", caption: `Capture ${id}`, bytes: "iVBORw0KGgo=" } });
