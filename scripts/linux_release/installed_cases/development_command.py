@@ -1,4 +1,5 @@
 """Submit selected fixture commands through one ordinary installed provider."""
+import re
 import threading
 import time
 
@@ -36,6 +37,17 @@ def submit_command(turn, provider: PlannedCommandFixture, arguments: dict) -> st
         if len(rows) == 1 and rows[0]['outcome'] == 'completed':
             return rows[0]['message_id']
         if rows:
-            raise CaseFailed('installed development chat returned an unexpected command outcome')
+            details = invocations(turn.app, turn.session_id, ['command'], include_result=True)
+            codes_by_identity = {(row['message_id'], row['tool_call_id'], row['outcome']): row['codes'] for row in details}
+            evidence = []
+            for row in rows[:4]:
+                codes = codes_by_identity.get((row['message_id'], row['tool_call_id'], row['outcome']), [])
+                safe_codes = [code for code in codes if re.fullmatch(r'[A-Za-z][A-Za-z0-9_.:-]{0,79}', code)][:8]
+                evidence.append({'message_id': row['message_id'], 'tool_call_id': row['tool_call_id'],
+                                 'outcome': row['outcome'], 'codes': safe_codes,
+                                 'omitted_code_count': len(codes) - len(safe_codes)})
+            error = CaseFailed('installed development chat returned an unexpected command outcome')
+            error.observations = {'new_command_count': len(rows), 'new_command_results': evidence}
+            raise error
         time.sleep(0.1)
     raise CaseFailed('installed development chat did not produce its new command receipt')
