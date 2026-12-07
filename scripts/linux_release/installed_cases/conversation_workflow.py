@@ -27,13 +27,14 @@ def snapshot(app, session, project, label):
 
 def completed_call(turn, tool, arguments, previous):
     with _database(turn.app) as db:
-        rows = db.execute("""SELECT tool_result_call_id,json_extract(tool_result_json,'$.outcome')
-            FROM messages WHERE session_id=? AND role='tool' AND length(CAST(tool_result_json AS BLOB)) <= 1048576
-            AND json_extract(tool_result_json,'$.tool')=?
-            AND json_extract(tool_result_json,'$.tool_args') IS NOT NULL
-            AND json(json_extract(tool_result_json,'$.tool_args'))=json(?) LIMIT 3""",
-            (turn.session_id, tool, json.dumps(arguments, separators=(",",":")))).fetchall()
-    fresh = [(call_id, outcome) for call_id, outcome in rows if call_id and call_id not in previous]
+        rows = db.execute("""SELECT tool_result_call_id,json_extract(tool_result_json,'$.outcome'),
+            json_extract(tool_result_json,'$.tool_args') FROM messages
+            WHERE session_id=? AND role='tool' AND length(CAST(tool_result_json AS BLOB)) <= 1048576
+            AND json_extract(tool_result_json,'$.tool')=? LIMIT 33""", (turn.session_id, tool)).fetchall()
+    if len(rows) >= 33:
+        raise ValueError("installed workflow result count exceeded the fixture bound")
+    fresh = [(call_id, outcome) for call_id, outcome, raw in rows
+             if call_id and call_id not in previous and raw and json.loads(raw) == arguments]
     if len(fresh) > 1:
         raise ValueError("installed workflow fixture produced multiple matching invocations")
     return dict(zip(("id", "outcome"), fresh[0])) if fresh else {}
