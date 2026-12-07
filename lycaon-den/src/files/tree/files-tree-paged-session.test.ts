@@ -639,26 +639,30 @@ it("ignores stale frames arriving after reconnect to a fresh view", async () => 
   const host = treeViewFixture([treeRow(".", "directory", true), treeRow("before.ts")]);
   let releaseStale!: () => void;
   const staleGate = new Promise<void>(resolve => { releaseStale = resolve; });
+  let markStaleStarted!: () => void;
+  const staleStarted = new Promise<void>(resolve => { markStaleStarted = resolve; });
   let blockNext = false;
   host.read(async () => {
     if (blockNext) {
       blockNext = false;
+      markStaleStarted();
       await staleGate;
     }
   });
   const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
   const detach = session.attach();
   try {
-    const initial = await session.frame(0);
-    // Start a frame read on the old view and hold it in flight.
+    const initialState = await session.ready();
+    // Start an uncached frame read on the old view and hold it in flight.
     blockNext = true;
     const inflight = session.frame(0).catch(() => undefined);
+    await staleStarted;
     // Simulate disconnect/expire and reconnect with updated host rows.
     host.expire();
     host.rows([treeRow(".", "directory", true), treeRow("after-reconnect.ts")]);
     await session.refresh();
     const fresh = await session.frame(0);
-    expect(fresh.view_id).not.toBe(initial.view_id);
+    expect(fresh.view_id).not.toBe(initialState.id);
     // Now release the superseded pre-reconnect frame read.
     releaseStale();
     await inflight;

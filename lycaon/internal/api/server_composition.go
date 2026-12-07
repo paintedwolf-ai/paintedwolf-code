@@ -79,6 +79,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Branches:     deps.Workflow.Branches,
 		Projects:     deps.Core.Projects,
 		Incarnations: deps.Workflow.BranchIncarnations,
+		Background:   &s.background,
 	})
 	if deps.Core.Sessions != nil && deps.Core.Sessions.ViewContexts != nil {
 		deps.Core.Sessions.ViewContexts.SetWorkerWorkspaces(workerWorkspaceViewAdapter{service: workerWorkspaces})
