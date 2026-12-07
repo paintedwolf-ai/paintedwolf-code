@@ -113,19 +113,29 @@ class CredentialReviewTests(unittest.TestCase):
         with mock.patch.object(profile_observer, "_database", return_value=nullcontext(cn)):
             self.assertEqual(profile_observer.fixture_call_ids(None, session, "command", args), {"call_right", "call_settled"})
 
-    def test_vault_receives_disposable_value_on_stdin_and_cleans_up_on_failure(self):
-        remote = SimpleNamespace(origin="http://127.0.0.1:54321", token="only-for-this-test")
-        with mock.patch.object(fixture, "probe_path", return_value=Path("/package/pw")), \
-             mock.patch.object(fixture.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as invoked:
-            with self.assertRaisesRegex(RuntimeError, "interrupted"):
-                with fixture.saved_credential({}, remote):
-                    raise RuntimeError("interrupted")
-        saving, removal = invoked.call_args_list
-        self.assertEqual(saving.args[0], ["/package/pw", "credentials", "git", "set", remote.origin,
-                                          "--username", "fixture"])
-        self.assertEqual(saving.kwargs["input"], b"only-for-this-test\n")
-        self.assertEqual(removal.args[0], ["/package/pw", "credentials", "git", "remove", remote.origin])
-        self.assertEqual(removal.kwargs["input"], b"")
+    def test_scoped_git_helper_keeps_the_token_off_disk_and_cleans_up_after_failure(self):
+        remote = SimpleNamespace(origin="http://127.0.0.1:54321", port=54321, token="only-for-this-test")
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            with mock.patch.object(fixture.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as invoked:
+                with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                    with fixture.saved_credential(home, remote):
+                        config = home / ".gitconfig"
+                        self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+                        self.assertIn(remote.origin, config.read_text())
+                        self.assertNotIn(remote.token, config.read_text())
+                        self.assertIn("credential-cache", config.read_text())
+                        raise RuntimeError("interrupted")
+                saving, cleanup = invoked.call_args_list
+                self.assertEqual(saving.args[0][-1], "store")
+                self.assertIn(b"password=only-for-this-test", saving.kwargs["input"])
+                self.assertEqual(cleanup.args[0][-1], "exit")
+                self.assertEqual(list(home.iterdir()), [])
+                config.write_text("preserve")
+                with self.assertRaises(CaseFailed):
+                    with fixture.saved_credential(home, remote):
+                        self.fail("existing config was replaced")
+                self.assertEqual(config.read_text(), "preserve")
 
     def test_review_is_scoped_to_the_matching_pending_command(self):
         from contextlib import nullcontext
