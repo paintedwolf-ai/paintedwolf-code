@@ -36,3 +36,48 @@ class NixGuiReceiptTests(unittest.TestCase):
                 read()
             with self.assertRaisesRegex(ValueError, "bounded"):
                 nix_receipt.command_receipt(None, PROJECT, SESSION, "bad call ID")
+
+    def test_sealed_package_uses_two_public_projects_and_requires_native_and_receipt_evidence(self):
+        from contextlib import ExitStack
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from linux_release.installed_cases import package_development as native
+
+        phases = [dict(socket_errno=13, exit_code=1, pid_namespace=41, stdout=""),
+                  dict(socket_errno=0, exit_code=0, pid_namespace=40, stdout='{"version":"2.35.3"}')]
+        binding = {"artifact": {"installation": "deb"}}
+        for settled, receipt in [(True, True), (False, True), (True, False)]:
+            with self.subTest(settled=settled, receipt=receipt), ExitStack() as scope:
+                app = MagicMock()
+                app.observations = {"private_api_available": False}
+                scope.enter_context(patch.object(native, "InstalledApp", return_value=nullcontext(app)))
+                scope.enter_context(patch.object(native, "native_nix_client", return_value=Path("/usr/bin/nix")))
+                scope.enter_context(patch.object(native, "_host_pid_namespace", return_value=40))
+                scope.enter_context(patch.object(native.ProviderFixture, "gui",
+                                    return_value=nullcontext(SimpleNamespace(observations={}))))
+                locations = []
+                def open_turn(_app, _provider, project):
+                    locations.append(project)
+                    turn = MagicMock()
+                    turn.session_id = SESSION
+                    turn.observations = {"project_id": PROJECT}
+                    turn.wait.return_value = [{"tool": "command", "tool_call_id": "call-1", "outcome": "completed"}]
+                    return nullcontext(turn)
+                scope.enter_context(patch.object(native, "GuiToolTurn", side_effect=open_turn))
+                approval = scope.enter_context(patch.object(native, "approve_nix_host_once"))
+                scope.enter_context(patch.object(native, "command_receipt", return_value={"invoked": True},
+                                                 side_effect=None if receipt else ValueError("no receipt")))
+                scope.enter_context(patch.object(native, "_wait_session_idle", return_value=(settled, "idle")))
+                scope.enter_context(patch.object(native, "witness", side_effect=phases))
+                if not (settled and receipt):
+                    with self.assertRaises(ValueError):
+                        native._exercise_nix_daemon_or_dev_shell(binding, "daemon")
+                    approval.assert_not_called()
+                    continue
+                status, observed, _ = native._exercise_nix_daemon_or_dev_shell(binding, "daemon")
+                self.assertEqual(status, "passed")
+                self.assertEqual([p.name for p in locations], ["ordinary", "approved"])
+                self.assertEqual(len(set(locations)), 2)
+                self.assertEqual([r["native"] for r in observed["phases"]], phases)
+                self.assertEqual(approval.call_args.args[1]["capability_request"], {"host_execution": True})
