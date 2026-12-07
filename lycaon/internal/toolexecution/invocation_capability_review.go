@@ -113,7 +113,7 @@ func (e *Executor) reviewPreInvokeApprovals(
 		}
 		denialCode, denialPath := capabilityReviewDenialCodeAndPath(plan)
 		var reject *toolrejection.ToolReject
-		if final != nil && final.Status == hitl.DecisionStatusRejected && final.ResolvedBy != authzledger.ResolvedByHuman {
+		if final != nil && final.Status == hitl.DecisionStatusRejected && final.ResolvedBy != "" && final.ResolvedBy != authzledger.ResolvedByHuman {
 			reject = approvalRefusalReject(denialCode, isolation.PathDenialNonHumanRejected, final.ResolvedBy, "")
 		} else {
 			reject = isolationCheckpointReject(denialCode, final)

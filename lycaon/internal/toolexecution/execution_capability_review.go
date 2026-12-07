@@ -82,6 +82,18 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 		}
 	}
 	if len(errs) > 0 {
+		if hitl.ApprovalPreparing(ctx) {
+			allPrepared := true
+			for _, err := range errs {
+				if !hitl.IsPreparedApproval(err) {
+					allPrepared = false
+					break
+				}
+			}
+			if allPrepared {
+				tc.StampExecutionApproval(args, fullAction)
+			}
+		}
 		return errs
 	}
 	tc.StampExecutionApproval(args, fullAction)
