@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -30,7 +29,7 @@ func TestApprovedExternalWriteDoesNotRecordAProjectRewindPath(t *testing.T) {
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
 			ActiveRootID:     "root",
 			MutationRecorder: recorder},
-		Files: tools.InvocationFiles{ApprovedFileAccess: []hitl.GrantedPathDelta{{Path: grantedpath.Normalize(target), Access: pathgrant.AccessWrite}}},
+		Files: tools.InvocationFiles{ApprovedFileAccess: []hitl.GrantedPathDelta{{Path: pathgrant.Canonical(target), Access: pathgrant.AccessWrite}}},
 	}
 	_, err := projectpaths.ResolveWrite(t.Context(), nil, tc, target)
 	testutil.FailErr(t, "resolve external write", err)
@@ -51,7 +50,7 @@ func TestCurrentActionFileAccessIsExactAndDirectional(t *testing.T) {
 	tc := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
 			ActiveRootID: "root"},
-		Files: tools.InvocationFiles{ApprovedFileAccess: []hitl.GrantedPathDelta{{Path: grantedpath.Normalize(target), Access: pathgrant.AccessRead}}},
+		Files: tools.InvocationFiles{ApprovedFileAccess: []hitl.GrantedPathDelta{{Path: pathgrant.Canonical(target), Access: pathgrant.AccessRead}}},
 	}
 	_, err := projectpaths.ResolveRead(t.Context(), nil, tc, target)
 	testutil.FailErr(t, "read approved path", err)
@@ -75,7 +74,7 @@ func TestCurrentActionFileAccessRejectsRetargetedSymlink(t *testing.T) {
 	tc := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
 			ActiveRootID: "root"},
-		Files: tools.InvocationFiles{ApprovedFileAccess: []hitl.GrantedPathDelta{{Path: grantedpath.Normalize(target), Access: pathgrant.AccessWrite}}},
+		Files: tools.InvocationFiles{ApprovedFileAccess: []hitl.GrantedPathDelta{{Path: pathgrant.Canonical(target), Access: pathgrant.AccessWrite}}},
 	}
 	testutil.FailErr(t, "remove reviewed alias", os.Remove(alias))
 	testutil.FailErr(t, "retarget alias", os.Symlink(second, alias))

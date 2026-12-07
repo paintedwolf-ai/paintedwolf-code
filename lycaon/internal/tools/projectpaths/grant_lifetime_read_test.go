@@ -52,7 +52,7 @@ func TestBoundReadRechecksReusableGrantWithoutRevokingCurrentAction(t *testing.T
 				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "root"},
 			}
 			if currentAction {
-				tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: grantedpath.Normalize(target), Access: pathgrant.AccessRead}}
+				tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: pathgrant.Canonical(target), Access: pathgrant.AccessRead}}
 			}
 			paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, ".")
 			testutil.FailErr(t, "bind cwd", err)
