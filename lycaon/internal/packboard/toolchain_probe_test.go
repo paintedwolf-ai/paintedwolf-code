@@ -153,22 +153,19 @@ func TestToolchainProcessesShareOneLimitAcrossConcurrentFocuses(t *testing.T) {
 	})
 }
 
-func TestToolchainRefreshDeadlineStopsWaitingProbesBeforeLaunch(t *testing.T) {
+func TestToolchainRefreshDeadlineStopsWaitingProbeBeforeLaunch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		fake := newFakeToolchainHost(time.Hour)
-		for _, tc := range knownToolchains {
-			fake.versions[tc.binary] = "1.2.3"
-		}
+		fake := newFakeToolchainHost(0)
 		probes := newToolchainProbes(fake.host())
-		probes.toolchains(t.Context(), nil)
-		probes.wg.Wait()
-		if len(fake.queries) != 4 {
-			t.Fatalf("started %d expired or active probes, want 4", len(fake.queries))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := probes.processes.Acquire(ctx, toolchainProcessLimit); err != nil {
+			t.Fatal(err)
 		}
-		for _, answer := range probes.results[pathHash("/resolved/bin")+":"].answers {
-			if answer.backoff != toolchainRetryInterval {
-				t.Fatalf("deadline retry = %v, want %v", answer.backoff, toolchainRetryInterval)
-			}
+		defer probes.processes.Release(toolchainProcessLimit)
+		answer := probes.probe(ctx, "/resolved/bin", knownToolchains[1], 0)
+		if len(fake.queries) != 0 || answer.backoff != toolchainRetryInterval {
+			t.Fatalf("expired queued version probe: queries=%v, retry=%v", fake.queries, answer.backoff)
 		}
 	})
 }
