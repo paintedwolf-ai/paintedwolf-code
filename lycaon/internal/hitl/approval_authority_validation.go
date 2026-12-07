@@ -143,23 +143,20 @@ func (d ApprovalAuthorityDelta) validateFields() error {
 		case AuthorityGenericGrant:
 			if !d.hasGrant() || d.Grant.Predicate.Category != ApprovalGrantCategoryPath ||
 				d.Grant.Predicate.Path == nil || d.Grant.Predicate.Path.Access != pathgrant.AccessWrite {
-				return fmt.Errorf("generic grant directory creation requires a write path predicate")
+				return fmt.Errorf("generic grant creation requires a write path predicate")
 			}
+			roots := []string{d.Grant.Predicate.Path.Path}
 			seen := make(map[string]bool, len(d.CreateDirectories))
-			for i, dir := range d.CreateDirectories {
-				if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path || seen[dir.Path] {
-					return fmt.Errorf("directory creation must name a clean absolute path once")
+			for _, entry := range d.CreateDirectories {
+				hasParent := strings.TrimSpace(entry.ParentIdentity) != "" || seen[filepath.Dir(entry.Path)]
+				if !filepath.IsAbs(entry.Path) || filepath.Clean(entry.Path) != entry.Path ||
+					!hasParent || !creationAuthorizedByRoots(entry, roots) || seen[entry.Path] {
+					return fmt.Errorf("creation entry must be covered by an approved write root and bound to a parent identity")
 				}
-				if i == 0 && strings.TrimSpace(dir.ParentIdentity) == "" {
-					return fmt.Errorf("directory creation must bind its shallowest entry to its parent identity")
-				}
-				if i > 0 && strings.TrimSpace(dir.ParentIdentity) == "" && !seen[filepath.Dir(dir.Path)] {
-					return fmt.Errorf("nested directory creation must follow its missing parent")
-				}
-				seen[dir.Path] = true
+				seen[entry.Path] = true
 			}
 		default:
-			return fmt.Errorf("authority %q cannot create a write-root directory", d.Kind)
+			return fmt.Errorf("authority %q cannot create filesystem entries", d.Kind)
 		}
 	}
 	if d.Kind != AuthorityLocalListenChat && len(d.ListenPorts) != 0 {
@@ -376,4 +373,16 @@ func (p *ApprovalPlan) validatePathSubjects() error {
 		}
 	}
 	return nil
+}
+
+func creationAuthorizedByRoots(entry ApprovedWriteRootCreation, roots []string) bool {
+	for _, root := range roots {
+		if confine.PathAtOrUnder(entry.Path, root) {
+			return true
+		}
+		if !entry.File && confine.PathAtOrUnder(root, entry.Path) {
+			return true
+		}
+	}
+	return false
 }

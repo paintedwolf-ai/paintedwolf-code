@@ -457,7 +457,7 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	for _, target := range req.ApprovalPlan.Subject.Targets {
 		targets[target.Kind] = target.Label
 	}
-	if len(req.ApprovalPlan.Subject.Targets) != 2 || targets["read_path"] != pathgrant.Canonical(read) || targets["write_root"] != pathgrant.Canonical(filepath.Dir(write)) {
+	if len(req.ApprovalPlan.Subject.Targets) != 2 || targets["read_path"] != pathgrant.Canonical(read) || targets["write_root"] != pathgrant.Canonical(write) {
 		t.Fatalf("review targets = %+v", req.ApprovalPlan.Subject.Targets)
 	}
 	in.ActionID = "detached-job"
@@ -514,10 +514,7 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 				t.Fatalf("reviews = %d, executions = %d", len(f.checkpoints.requests), f.invocations)
 			}
 			plan := f.checkpoints.requests[0].ApprovalPlan
-			wantRoot := parent
-			if tc.directory {
-				wantRoot = target
-			}
+			wantRoot := target
 			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != wantRoot ||
 				(plan.Subject.Targets[0].Details["creates_folder"] == true) != tc.directory {
 				t.Fatalf("unexpected folder review: %+v", plan.Subject.Targets)
@@ -530,8 +527,8 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 				t.Fatalf("unexpected proposed write authority: %+v", option)
 			}
 			creation := option.Authority[0].CreateDirectories
-			if tc.directory && (len(creation) != 1 || creation[0].Path != target) || !tc.directory && len(creation) != 0 {
-				t.Fatalf("unexpected proposed directory creation: %+v", creation)
+			if len(creation) != 1 || creation[0].Path != target || creation[0].File != !tc.directory {
+				t.Fatalf("unexpected proposed creation: %+v", creation)
 			}
 			if _, err := os.Lstat(target); !os.IsNotExist(err) {
 				t.Fatalf("pending approval created the directory: %v", err)
@@ -617,10 +614,7 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 				t.Fatalf("refused creation succeeded unexpectedly\noutput: %s", out)
 			}
 
-			wantRoot := tc.parent
-			if tc.directory {
-				wantRoot = target
-			}
+			wantRoot := target
 			matched := false
 			for _, r := range refusals.Refusals {
 				if r.Operation == "file-write-create" && r.Target == target &&
@@ -671,8 +665,8 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 				t.Fatalf("unexpected proposed write authority: %+v", opt)
 			}
 			creation := opt.Authority[0].CreateDirectories
-			if tc.directory && (len(creation) != 1 || creation[0].Path != target) || !tc.directory && len(creation) != 0 {
-				t.Fatalf("unexpected proposed directory creation: %+v", creation)
+			if len(creation) != 1 || creation[0].Path != target || creation[0].File != !tc.directory {
+				t.Fatalf("unexpected proposed creation: %+v", creation)
 			}
 		})
 	}
@@ -784,7 +778,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)
@@ -827,7 +821,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)
@@ -893,12 +887,13 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 
 	t.Run("review_skips_when_authorize_already_pending", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
 		done := make(chan command.SandboxWriteRootResult, 1)
 		go func() {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)
@@ -934,6 +929,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 
 	t.Run("stale_expired_review_is_replaced_by_fresh_ask", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
@@ -954,7 +950,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)
@@ -978,6 +974,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 	t.Run("overlapping_publication_publishes_once", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
 		entered := make(chan struct{}, 1)
 		release := make(chan struct{})
 		cp.onRequest = func(_ hitl.CheckpointRequest) {
@@ -1013,7 +1010,7 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)
@@ -1038,6 +1035,7 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 
 	t.Run("transient_poll_error_preserves_live_ownership", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
@@ -1060,7 +1058,7 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)

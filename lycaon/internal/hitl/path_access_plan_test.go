@@ -43,7 +43,7 @@ func testPathAction(sessionID, projectDir string) hitl.ProposedAction {
 func TestPathAccessPlanInvariantI9RefusesInvalidRungsAndTemplates(t *testing.T) {
 	base := pathgrant.Canonical(t.TempDir())
 	filePath := filepath.Join(base, "dir", "notes.txt")
-	subj, err := pathgrant.FileToolSubject(filePath, pathgrant.AccessWrite, false)
+	subj, err := pathgrant.FileToolSubject("write", filePath, pathgrant.AccessWrite, nil)
 	testutil.FailErr(t, "build file subject", err)
 
 	exactSubj := subj
@@ -161,10 +161,12 @@ func TestPathAccessPlanMaterializesExactAndAncestorRungs(t *testing.T) {
 			mgr.Authority.SetApprovalAuthorityInstaller(installer)
 
 			target := filePath
+			tool := "write"
 			if tc.folder {
 				target = filepath.Join(base, "dir")
+				tool = "mkdir"
 			}
-			subj, err := pathgrant.FileToolSubject(target, pathgrant.AccessWrite, tc.folder)
+			subj, err := pathgrant.FileToolSubject(tool, target, pathgrant.AccessWrite, nil)
 			testutil.FailErr(t, "FileToolSubject", err)
 			action := testPathAction(sessionID, t.TempDir())
 			plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action)
@@ -242,9 +244,9 @@ func TestPathAccessPlanSizeIndependentOfDepth(t *testing.T) {
 	depth2 := "/a/b"
 	depth300 := strings.Repeat("/a", 300) // 600 bytes <= 1023 MaxCanonicalPathBytes
 
-	subj2, err := pathgrant.FileToolSubject(depth2, pathgrant.AccessRead, false)
+	subj2, err := pathgrant.FileToolSubject("read", depth2, pathgrant.AccessRead, nil)
 	testutil.FailErr(t, "subject depth 2", err)
-	subj300, err := pathgrant.FileToolSubject(depth300, pathgrant.AccessRead, false)
+	subj300, err := pathgrant.FileToolSubject("read", depth300, pathgrant.AccessRead, nil)
 	testutil.FailErr(t, "subject depth 300", err)
 
 	action := testPathAction("chat-size", t.TempDir())

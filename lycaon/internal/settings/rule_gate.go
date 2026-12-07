@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -437,6 +438,17 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 		path := strings.TrimSpace(f)
 		if !filepath.IsAbs(path) {
 			continue
+		}
+		access := pathgrant.AccessRead
+		if pathWrite {
+			access = pathgrant.AccessWrite
+		}
+		if _, subErr := pathgrant.FileToolSubject(action.Invocation.Tool, path, access, nil); pathgrant.IsPathTooLong(subErr) {
+			return &hitl.ApprovalResult{
+				Denied:      true,
+				DenyCode:    isolation.CodePathTooLong,
+				DenySubject: path,
+			}
 		}
 		if !pathWrite && exactControlPlaneRead(ctx, path) {
 			continue

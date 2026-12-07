@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -36,8 +35,7 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	if target.Mode == gate.ModeWrite {
 		access = pathgrant.AccessWrite
 	}
-	folder := isFolderFileTool(action.Invocation.Tool, target)
-	subject, err := pathgrant.FileToolSubject(target.Path, access, folder)
+	subject, err := pathgrant.FileToolSubject(action.Invocation.Tool, target.Path, access, target.Exists)
 	if err != nil {
 		return nil
 	}
@@ -70,20 +68,4 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 		offers = append(offers, offer)
 	}
 	return offers
-}
-
-func isFolderFileTool(tool string, target gate.FileTarget) bool {
-	switch strings.TrimSpace(tool) {
-	case "mkdir", "list_dir":
-		return true
-	}
-	if target.Exists != nil && !*target.Exists {
-		return false
-	}
-	canonical := pathgrant.Canonical(target.Path)
-	if canonical == "" {
-		return false
-	}
-	info, err := os.Lstat(canonical)
-	return err == nil && info.IsDir()
 }

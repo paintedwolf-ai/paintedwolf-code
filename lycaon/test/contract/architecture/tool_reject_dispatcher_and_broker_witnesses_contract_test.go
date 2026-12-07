@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -42,7 +43,7 @@ func batch4AuthorityScope(site rejectinventory.Site) bool {
 		"internal/toolexecution/approval_refusal.go":
 		return true
 	case "internal/toolexecution/write_root_capability.go":
-		return site.Line == 73 || site.Line == 84 || site.Line == 124
+		return site.Line == 82 || site.Line == 93 || site.Line == 138
 	default:
 		return false
 	}
@@ -231,9 +232,10 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"param github.com/lycaon/lycaon/internal/toolexecution.approvalRefusalReject.cause",
 	)
 
-	// 4g. write_root_capability.go:73 — writeRootPreflight == nil -> SANDBOX_APPROVAL_UNAVAILABLE.
+	// 4g. write_root_capability.go:82 — writeRootPreflight == nil -> SANDBOX_APPROVAL_UNAVAILABLE.
+	outsideWriteSubject := pathgrant.Subject{Path: outsideWrite, Access: pathgrant.AccessWrite}
 	execNoWritePreflight := toolexecution.NewExecutor(nil, nil, "implement")
-	_, err = execNoWritePreflight.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-1", ">", outsideWrite, outsideDir)
+	_, err = execNoWritePreflight.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-1", ">", outsideWriteSubject)
 	recordReject(
 		"redirect write root without writeRootPreflight",
 		err,
@@ -241,7 +243,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/toolexecution.Boundary.writeRootPreflight",
 	)
 
-	// 4h. write_root_capability.go:84 — writeRootPreflight user-declined -> SANDBOX_WRITE_ROOT_DENIED.
+	// 4h. write_root_capability.go:92 — writeRootPreflight user-declined -> SANDBOX_WRITE_ROOT_DENIED.
 	execWriteDeclined := toolexecution.NewExecutor(nil, nil, "implement")
 	execWriteDeclined.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (toolexecution.PathPreflightResult, error) {
 		return toolexecution.PathPreflightResult{
@@ -249,7 +251,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			DenialCause: isolation.PathDenialUserDeclined,
 		}, nil
 	})
-	_, err = execWriteDeclined.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-2", ">", outsideWrite, outsideDir)
+	_, err = execWriteDeclined.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-2", ">", outsideWriteSubject)
 	recordReject(
 		"redirect write root preflight declined by user",
 		err,

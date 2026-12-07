@@ -386,6 +386,37 @@ func TestSubjectFileCreationModeAndIsFile(t *testing.T) {
 	}
 }
 
+func TestFileToolSubjectDecidesFolderFromToolIdentityAndDisk(t *testing.T) {
+	dir := pathgrant.Canonical(t.TempDir())
+	existingFile := filepath.Join(dir, "file.txt")
+	testutil.FailErr(t, "seed file", os.WriteFile(existingFile, []byte("x"), 0o644))
+	missingDir := filepath.Join(dir, "newdir")
+	missingFile := filepath.Join(dir, "new.txt")
+	notExists := false
+
+	for _, tc := range []struct {
+		name       string
+		tool, path string
+		access     pathgrant.Access
+		exists     *bool
+		wantFolder bool
+	}{
+		{"mkdir missing folder", "mkdir", missingDir, pathgrant.AccessWrite, &notExists, true},
+		{"list_dir existing dir", "list_dir", dir, pathgrant.AccessRead, nil, true},
+		{"grep existing dir", "grep", dir, pathgrant.AccessRead, nil, true},
+		{"read existing file", "read", existingFile, pathgrant.AccessRead, nil, false},
+		{"write missing file", "write", missingFile, pathgrant.AccessWrite, &notExists, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := pathgrant.FileToolSubject(tc.tool, tc.path, tc.access, tc.exists)
+			testutil.FailErr(t, "FileToolSubject", err)
+			if s.Folder != tc.wantFolder {
+				t.Fatalf("Folder = %v, want %v", s.Folder, tc.wantFolder)
+			}
+		})
+	}
+}
+
 // TestSixMockupScenarioFixtures exercises the six UA02/UA05 mockup scenarios
 // through pathgrant.BuildSubject with bundled floor packs installed.
 func TestSixMockupScenarioFixtures(t *testing.T) {

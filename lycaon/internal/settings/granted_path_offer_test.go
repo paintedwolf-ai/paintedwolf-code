@@ -470,7 +470,7 @@ func TestDirectoryHierarchyMintsDistinctOptionsAndDefaultsToContainingFolder(t *
 		Invocation: hitl.ActionInvocation{Tool: "read", Files: []string{file}},
 		Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: t.TempDir(), SessionID: "chat"},
 	}
-	subj, err := pathgrant.FileToolSubject(file, pathgrant.AccessRead, false)
+	subj, err := pathgrant.FileToolSubject("read", file, pathgrant.AccessRead, nil)
 	testutil.FailErr(t, "FileToolSubject", err)
 	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action, hitl.WithPathDecision(&gate.Decision{Primary: api.GateOutsideRootsRead}))
 	testutil.FailErr(t, "compile path_access plan", err)

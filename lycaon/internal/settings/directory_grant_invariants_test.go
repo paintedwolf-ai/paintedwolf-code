@@ -25,7 +25,7 @@ func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 		Invocation: hitl.ActionInvocation{Tool: "read", Files: []string{file}},
 		Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: t.TempDir(), SessionID: "chat"},
 	}
-	subj, err := pathgrant.FileToolSubject(file, pathgrant.AccessRead, false)
+	subj, err := pathgrant.FileToolSubject("read", file, pathgrant.AccessRead, nil)
 	testutil.FailErr(t, "FileToolSubject", err)
 	for _, mutation := range []string{"write template on read subject", "non-canonical subject", "missing lease path"} {
 		t.Run(mutation, func(t *testing.T) {

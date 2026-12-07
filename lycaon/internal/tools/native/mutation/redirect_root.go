@@ -6,14 +6,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// RedirectRootReview asks for a write root covering an output redirect.
-type RedirectRootReview func(ctx context.Context, tc tools.ToolContext, executionID, operator, path, root string) (tools.ToolContext, error)
+// RedirectRootReview asks for write authority covering an output redirect subject.
+type RedirectRootReview func(ctx context.Context, tc tools.ToolContext, executionID, operator string, subject pathgrant.Subject) (tools.ToolContext, error)
 
 // RedirectReadReview asks for read access to an input redirect or sourced script.
 type RedirectReadReview func(ctx context.Context, tc tools.ToolContext, operator, path string) (tools.ToolContext, error)
@@ -23,36 +24,48 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 	path := destination.Target.Value
 	tc := p.Tools
 	bound, err := p.Program.Paths.Bind(ctx, path, true)
-	if p.ReviewRoot == nil || !p.reviewable(err, path, true) {
-		return bound, tc, err
+	if err != nil && filepath.IsAbs(path) {
+		subject, subErr := pathgrant.OutputRedirectSubject(path)
+		if pathgrant.IsPathTooLong(subErr) {
+			return bound, tc, &toolrejection.ToolReject{
+				Code: isolation.CodePathTooLong,
+				Data: map[string]any{"path": path, "operator": destination.Redirect.Operator},
+			}
+		}
+		if p.ReviewRoot == nil || !p.reviewable(err, path, true) || subErr != nil {
+			return bound, tc, err
+		}
+		tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, subject)
+		if err != nil {
+			return bound, tc, err
+		}
+		return p.rebind(ctx, tc, subject.Path, true)
 	}
-	subject, subErr := pathgrant.OutputRedirectSubject(path)
-	if subErr != nil {
-		return bound, tc, err
-	}
-	tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, subject.Path, subject.Path)
-	if err != nil {
-		return bound, tc, err
-	}
-	return p.rebind(ctx, tc, subject.Path, true)
+	return bound, tc, err
 }
 
 // bindInput carries reviewed read access into both the binding and the stream open.
 func (p *Publication) bindInput(ctx context.Context, operator, path string) (projectpaths.BoundPath, tools.ToolContext, error) {
 	tc := p.Tools
 	bound, err := p.Program.Paths.Bind(ctx, path, false)
-	if p.ReviewRead == nil || !p.reviewable(err, path, false) {
-		return bound, tc, err
+	if err != nil && filepath.IsAbs(path) {
+		subject, subErr := pathgrant.InputRedirectSubject(path)
+		if pathgrant.IsPathTooLong(subErr) {
+			return bound, tc, &toolrejection.ToolReject{
+				Code: isolation.CodePathTooLong,
+				Data: map[string]any{"path": path, "operator": operator},
+			}
+		}
+		if p.ReviewRead == nil || !p.reviewable(err, path, false) || subErr != nil {
+			return bound, tc, err
+		}
+		tc, err = p.ReviewRead(ctx, tc, operator, subject.Path)
+		if err != nil {
+			return bound, tc, err
+		}
+		return p.rebind(ctx, tc, subject.Path, false)
 	}
-	subject, subErr := pathgrant.InputRedirectSubject(path)
-	if subErr != nil {
-		return bound, tc, err
-	}
-	tc, err = p.ReviewRead(ctx, tc, operator, subject.Path)
-	if err != nil {
-		return bound, tc, err
-	}
-	return p.rebind(ctx, tc, subject.Path, false)
+	return bound, tc, err
 }
 
 // reviewable reports a refused absolute path outside the attached folders that
