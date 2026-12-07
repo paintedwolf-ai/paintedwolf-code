@@ -46,7 +46,10 @@ def rendered_facts(ui, record, channel):
         'candidate': f"Cached package candidate: {version} ({arch}). It is not newer than the database version.",
         'repository': f"Source: Painted Wolf Code; suite: {channel}. Its release channel is independent of your upstream feed preference.",
     }
-    actions, found = [], set()
+    actions, found, related = [], set(), set()
+    prefixes = ('Package database ', 'Cached package candidate:', 'Source: ', 'Installed from the ',
+                'This copy was not installed', 'Package ownership', 'This installation', 'The package-source ',
+                'The selected candidate ', 'Running Nix build', 'No candidate from', 'The package manager returned')
     deadline = time.monotonic() + 55
     controls = {ui.api.ROLE_PUSH_BUTTON, ui.api.ROLE_PAGE_TAB, ui.api.ROLE_TOGGLE_BUTTON}
     while ui.app.process.poll() is None and time.monotonic() < deadline:
@@ -72,12 +75,19 @@ def rendered_facts(ui, record, channel):
                                 labels.add(text.getText(0, text.characterCount))
                         except NotImplementedError:
                             pass
+                    if showing:
+                        related.update(value[:210] for value in labels
+                                       if len(related) < 12 and value.startswith(prefixes))
                     for field, label in expected.items():
                         if field not in found and label in labels:
                             if showing:
                                 found.add(field)
                             elif scroll_target is None:
                                 scroll_target = node
+        except CaseUnavailable:
+            if time.monotonic() < deadline:
+                raise
+            break
         except Exception as error:
             if not retry_inventory(ui.app, error):
                 raise
@@ -99,7 +109,7 @@ def rendered_facts(ui, record, channel):
                 actions.append(next_action)
         time.sleep(.12)
     raise CaseFailed('installed Updates panel did not show ' + ', '.join(sorted(set(expected) - found))
-                     + ' after ' + ', '.join(actions))
+                     + ' after ' + ', '.join(actions) + '; visible package text: ' + json.dumps(sorted(related)))
 
 
 def observe(binding, channel):
