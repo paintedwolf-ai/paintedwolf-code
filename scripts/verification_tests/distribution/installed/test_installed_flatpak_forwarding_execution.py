@@ -1,6 +1,8 @@
 """Unit and negative-control tests for external-files/flatpak-file-forwarding driver."""
 from __future__ import annotations
 
+from linux_release.installed_cases import flatpak_editor_ui
+
 import json
 from pathlib import Path
 import subprocess
@@ -62,7 +64,7 @@ class FlatpakFileForwardingTests(unittest.TestCase):
         ui.visible.side_effect = [False, True, True]
         selected.queryAction.return_value.nActions = 1
         selected.queryAction.return_value.doAction.return_value = True
-        label = desktop_flatpak._wait_and_activate(
+        label = flatpak_editor_ui._wait_and_activate(
             ui, {1}, lambda name: name == "External editor", description="External editor"
         )
         self.assertEqual(label, "External editor")
