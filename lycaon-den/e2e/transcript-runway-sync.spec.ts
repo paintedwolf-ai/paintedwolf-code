@@ -201,7 +201,7 @@ for (const reducedMotion of ["reduce", "no-preference"] as const) {
       await page.mouse.move(cx, cy);
       for (const deltaY of [-900, -900, 900, 900]) {
         await page.mouse.wheel(0, deltaY);
-        await directInputSettled(page);
+        await directInputSettled(stream);
         await waitFrames(page, 6);
       }
       await settleTranscriptLayout(page);
@@ -214,7 +214,7 @@ for (const reducedMotion of ["reduce", "no-preference"] as const) {
       for (const deltaY of [-900, 900, -1200, 1200]) {
         await startFrameSampler(page);
         await page.mouse.wheel(0, deltaY);
-        await directInputSettled(page);
+        await directInputSettled(stream);
         await waitFrames(page, 8);
         const samples = await stopFrameSampler(page);
 
@@ -253,7 +253,7 @@ for (const reducedMotion of ["reduce", "no-preference"] as const) {
       await expect(activity).not.toHaveAttribute("data-animating", "true");
       await page.mouse.move(cx, cy);
       await page.mouse.wheel(0, 600);
-      await directInputSettled(page);
+      await directInputSettled(stream);
       await waitFrames(page, 8);
       await settleTranscriptLayout(page);
 
