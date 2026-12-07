@@ -48,9 +48,34 @@ impl External {
 
     /// Capture a short external operation under the protected Linux launch.
     #[cfg(target_os = "linux")]
-    pub(crate) fn broker_output(self, timeout: std::time::Duration, limit: usize) -> Option<io::Result<std::process::Output>> {
-        crate::protected_launch::broker().map(|broker|
-            brokered::bounded::output(broker, &self.environment(), &self.argv(), timeout, limit))
+    pub(crate) fn broker_output(
+        self,
+        timeout: std::time::Duration,
+        limit: usize,
+    ) -> Option<io::Result<std::process::Output>> {
+        crate::protected_launch::broker()
+            .map(|broker| self.output_with_broker(broker, timeout, limit))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn output_with_broker(
+        self,
+        broker: std::os::fd::RawFd,
+        timeout: std::time::Duration,
+        limit: usize,
+    ) -> io::Result<std::process::Output> {
+        let argv = std::iter::once(&self.program)
+            .chain(&self.args)
+            .map(|value| {
+                value.to_str().map(str::to_owned).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "the desktop launch broker requires UTF-8 command arguments",
+                    )
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        brokered::bounded::output(broker, &self.environment(), &argv, timeout, limit)
     }
 
     /// Run to completion with no captured output.
@@ -275,6 +300,10 @@ pub(crate) mod brokered {
 
     /// Send one request with its call channel and standard streams.
     pub(super) fn send(broker: RawFd, payload: &[u8], fds: &[RawFd]) -> io::Result<()> {
+        send_with_flags(broker, payload, fds, 0)
+    }
+
+    fn send_with_flags(broker: RawFd, payload: &[u8], fds: &[RawFd], flags: i32) -> io::Result<()> {
         let rights = std::mem::size_of_val(fds);
         // SAFETY: CMSG_SPACE only computes a size.
         let space = unsafe { libc::CMSG_SPACE(rights as u32) } as usize;
@@ -293,7 +322,7 @@ pub(crate) mod brokered {
             (*header).cmsg_type = libc::SCM_RIGHTS;
             (*header).cmsg_len = libc::CMSG_LEN(rights as u32) as _;
             std::ptr::copy_nonoverlapping(fds.as_ptr(), libc::CMSG_DATA(header).cast::<RawFd>(), fds.len());
-            if libc::sendmsg(broker, &message, libc::MSG_NOSIGNAL) != payload.len() as isize {
+            if libc::sendmsg(broker, &message, libc::MSG_NOSIGNAL | flags) != payload.len() as isize {
                 return Err(io::Error::last_os_error());
             }
         }
@@ -361,6 +390,31 @@ mod tests {
 
     fn event(json: &str) -> brokered::Event {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn exact_broker_operation_rejects_unsupported_paths_before_sending() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::ffi::OsStringExt;
+        use std::os::unix::net::UnixDatagram;
+        use std::time::Duration;
+
+        let (client, peer) = UnixDatagram::pair().unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let invalid = OsString::from_vec(b"/fixture/\xff/document".to_vec());
+        for command in [
+            External::new("/usr/bin/flatpak").args([invalid.clone()]),
+            External::new(invalid),
+        ] {
+            let error = command
+                .output_with_broker(client.as_raw_fd(), Duration::from_secs(1), 8192)
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(
+                peer.recv(&mut [0; 1]).unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+        }
     }
 
     #[test]

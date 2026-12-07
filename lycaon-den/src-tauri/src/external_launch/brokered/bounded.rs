@@ -7,7 +7,7 @@ use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::process::Output;
 use std::time::{Duration, Instant};
 
-use super::{outcome, pair, send, Event, Request};
+use super::{outcome, pair, send_with_flags, Event, Request};
 
 fn remaining(deadline: Instant) -> io::Result<Duration> {
     deadline
@@ -59,7 +59,9 @@ pub(in crate::external_launch) fn output(
         extra_files: 0,
     };
     let payload = serde_json::to_vec(&request).map_err(io::Error::other)?;
-    send(
+    remaining(deadline)?;
+    // A saturated request socket cannot delay the caller past its deadline.
+    send_with_flags(
         broker,
         &payload,
         &[
@@ -68,6 +70,7 @@ pub(in crate::external_launch) fn output(
             out_write.as_raw_fd(),
             err_write.as_raw_fd(),
         ],
+        libc::MSG_DONTWAIT,
     )?;
     drop((remote, out_write, err_write));
     finish(channel, out, err, deadline, limit)
@@ -161,5 +164,33 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn a_busy_broker_does_not_block_the_bounded_request() {
+        let (client, _server) = pair().unwrap();
+        let client = UnixDatagram::from(client);
+        client.set_nonblocking(true).unwrap();
+        let filled = (0..512).any(|_| match client.send(&[0; 16384]) {
+            Ok(_) => false,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => true,
+            Err(error) => panic!("failed to fill the broker fixture socket: {error}"),
+        });
+        assert!(filled);
+        client.set_nonblocking(false).unwrap();
+        client
+            .set_write_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let started = Instant::now();
+        let error = output(
+            client.as_raw_fd(),
+            &[],
+            &["fixture".into()],
+            Duration::from_millis(150),
+            8192,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }
