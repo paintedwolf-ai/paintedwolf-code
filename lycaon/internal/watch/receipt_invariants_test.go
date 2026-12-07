@@ -261,45 +261,52 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 					verifyLedgerWatchMatch(t, repos, sessID, handles[0], report.Matches[0])
 
 				case watch.DestinationAmbientWake:
-					_, inserted, err := ws.RecordMatch(t.Context(), reg.WatchID, matchInput, nil)
-					testutil.FailErr(t, "record wake match", err)
-					if !inserted {
-						t.Fatal("wake match was not inserted")
-					}
-					var dispatchedText string
-					ok, err := watch.TryScheduleAmbientWake(t.Context(), ws, sessID, watch.AmbientWakeGate{
-						DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
-							dispatchedText = text
-							return onAdmitted()
-						},
-					})
-					testutil.FailErr(t, "schedule ambient wake", err)
-					if !ok {
-						t.Fatal("expected ambient wake to dispatch")
-					}
-					handles, err := ws.CommittedWatchMatchHandles(t.Context(), sessID, time.Time{})
-					testutil.FailErr(t, "list committed wake handles", err)
-					if len(handles) != 1 {
-						t.Fatalf("expected 1 committed wake handle, got %v", handles)
-					}
-					var deliveryID string
-					err = ws.Database().QueryRowContext(t.Context(),
-						`SELECT delivery_id FROM watch_deliveries WHERE session_id = ? AND destination_kind = 'ambient_wake' AND state = 'committed'`,
-						sessID).Scan(&deliveryID)
-					testutil.FailErr(t, "load wake delivery id", err)
-					ledger, err := repos.Evidence.LoadLedger(t.Context(), sessID)
-					testutil.FailErr(t, "load wake ledger", err)
-					rec, exists := ledger.Handles[handles[0]]
-					if !exists {
-						t.Fatalf("wake handle %q missing from ledger", handles[0])
-					}
-					wantBlock := fmt.Sprintf("Watch observations (receipt %s):\n- [%s] %s", deliveryID, handles[0], strings.Join(rec.Body, "\n"))
-					if dispatchedText != wantBlock {
-						t.Fatalf("dispatched wake text mismatch:\n got:\n%s\nwant:\n%s", dispatchedText, wantBlock)
-					}
+					verifyAmbientWakeReceipt(t, ws, repos, sessID, reg.WatchID, matchInput)
+				case watch.DestinationFinalReceipt:
+					t.Fatal("final receipts are not a model delivery destination")
 				}
 			})
 		}
+	}
+}
+
+func verifyAmbientWakeReceipt(t *testing.T, ws *watch.Store, repos *store.Repositories, sessID, watchID string, matchInput watch.MatchInput) {
+	t.Helper()
+	_, inserted, err := ws.RecordMatch(t.Context(), watchID, matchInput, nil)
+	testutil.FailErr(t, "record wake match", err)
+	if !inserted {
+		t.Fatal("wake match was not inserted")
+	}
+	var dispatchedText string
+	ok, err := watch.TryScheduleAmbientWake(t.Context(), ws, sessID, watch.AmbientWakeGate{
+		DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
+			dispatchedText = text
+			return onAdmitted()
+		},
+	})
+	testutil.FailErr(t, "schedule ambient wake", err)
+	if !ok {
+		t.Fatal("expected ambient wake to dispatch")
+	}
+	handles, err := ws.CommittedWatchMatchHandles(t.Context(), sessID, time.Time{})
+	testutil.FailErr(t, "list committed wake handles", err)
+	if len(handles) != 1 {
+		t.Fatalf("expected 1 committed wake handle, got %v", handles)
+	}
+	var deliveryID string
+	err = ws.Database().QueryRowContext(t.Context(),
+		`SELECT delivery_id FROM watch_deliveries WHERE session_id = ? AND destination_kind = 'ambient_wake' AND state = 'committed'`,
+		sessID).Scan(&deliveryID)
+	testutil.FailErr(t, "load wake delivery id", err)
+	ledger, err := repos.Evidence.LoadLedger(t.Context(), sessID)
+	testutil.FailErr(t, "load wake ledger", err)
+	rec, exists := ledger.Handles[handles[0]]
+	if !exists {
+		t.Fatalf("wake handle %q missing from ledger", handles[0])
+	}
+	wantBlock := fmt.Sprintf("Watch observations (receipt %s):\n- [%s] %s", deliveryID, handles[0], strings.Join(rec.Body, "\n"))
+	if dispatchedText != wantBlock {
+		t.Fatalf("dispatched wake text mismatch:\n got:\n%s\nwant:\n%s", dispatchedText, wantBlock)
 	}
 }
 
