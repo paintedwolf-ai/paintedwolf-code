@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"io"
 	"net"
 	"os"
@@ -14,13 +13,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/githelper"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // SocketEnv carries the per-invocation service socket to the helper Git runs.
 const SocketEnv = "LYCAON_GIT_CREDENTIAL_SOCKET"
 
-const maxOperation = 16
+const (
+	maxOperation   = 16
+	protectedHello = "protect\n"
+	protectedReady = "\x01"
+)
 
 // ServeOptions bind one service to the Git invocation it serves.
 type ServeOptions struct {
@@ -132,7 +137,16 @@ func (s *Service) handle(conn *net.UnixConn) error {
 	if err != nil {
 		return err
 	}
-	reader := bufio.NewReader(io.LimitReader(io.MultiReader(bytes.NewReader(first), conn), maxCredentialInputBytes+maxOperation+2))
+	var input io.Reader = io.MultiReader(bytes.NewReader(first), conn)
+	if string(first) == protectedHello {
+		// Confirm identity before the installed helper disables dumps. The
+		// acknowledgment carries no request data or stored credentials.
+		if _, err := io.WriteString(conn, protectedReady); err != nil {
+			return err
+		}
+		input = conn
+	}
+	reader := bufio.NewReader(io.LimitReader(input, maxCredentialInputBytes+maxOperation+2))
 	operation, err := reader.ReadString('\n')
 	if err != nil {
 		return err
@@ -146,6 +160,17 @@ func (s *Service) handle(conn *net.UnixConn) error {
 
 // Forward runs one helper operation against the service Git's environment names.
 func Forward(operation, socketPath string, in io.Reader, out io.Writer) error {
+	return forward(operation, socketPath, in, out, nil)
+}
+
+// ForwardProtected lets the installed Linux broker identify the helper before
+// making it non-dumpable. The request and response are handled only after that
+// protection is in place.
+func ForwardProtected(operation, socketPath string, in io.Reader, out io.Writer) error {
+	return forward(operation, socketPath, in, out, osprocess.DisableDumps)
+}
+
+func forward(operation, socketPath string, in io.Reader, out io.Writer, protect func() error) error {
 	switch operation {
 	case "get", "store", "erase":
 	default:
@@ -159,6 +184,11 @@ func Forward(operation, socketPath string, in io.Reader, out io.Writer) error {
 	if err := conn.SetDeadline(time.Now().Add(githelper.SetupDeadline)); err != nil {
 		return err
 	}
+	if protect != nil {
+		if err := protectForwarding(conn, protect); err != nil {
+			return err
+		}
+	}
 	request, err := io.ReadAll(io.LimitReader(in, maxCredentialInputBytes+1))
 	if err != nil {
 		return fmt.Errorf("read credential request: %w", err)
@@ -166,7 +196,11 @@ func Forward(operation, socketPath string, in io.Reader, out io.Writer) error {
 	if len(request) > maxCredentialInputBytes {
 		return errors.New("credential request exceeds its limit")
 	}
-	if err := githelper.WriteIdentified(conn, []byte(operation+"\n")); err != nil {
+	if protect == nil {
+		if err := githelper.WriteIdentified(conn, []byte(operation+"\n")); err != nil {
+			return err
+		}
+	} else if _, err := io.WriteString(conn, operation+"\n"); err != nil {
 		return err
 	}
 	if _, err := conn.Write(request); err != nil {
@@ -182,4 +216,21 @@ func Forward(operation, socketPath string, in io.Reader, out io.Writer) error {
 	}
 	_, err = io.Copy(out, io.LimitReader(conn, maxCredentialInputBytes+1))
 	return err
+}
+
+func protectForwarding(conn *net.UnixConn, protect func() error) error {
+	if err := githelper.WriteIdentified(conn, []byte(protectedHello)); err != nil {
+		return err
+	}
+	var ack [len(protectedReady)]byte
+	if _, err := io.ReadFull(conn, ack[:]); err != nil {
+		return fmt.Errorf("confirm git credential helper identity: %w", err)
+	}
+	if string(ack[:]) != protectedReady {
+		return errors.New("git credential service returned an invalid identity acknowledgment")
+	}
+	if err := protect(); err != nil {
+		return fmt.Errorf("protect git credential helper memory: %w", err)
+	}
+	return nil
 }

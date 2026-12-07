@@ -90,12 +90,12 @@ func ControlSpace() int {
 
 // Request asks the broker to start one program or answer one narrow peer query.
 type Request struct {
-	Version     int        `json:"version"`
-	Kind        string     `json:"kind,omitempty"`
-	Argv        []string   `json:"argv,omitempty"`
-	Environment []string   `json:"environment,omitempty"`
-	Dir         string     `json:"dir,omitempty"`
-	PeerQuery   *PeerQuery `json:"peer_query,omitempty"`
+	Version        int             `json:"version"`
+	Kind           string          `json:"kind,omitempty"`
+	Argv           []string        `json:"argv,omitempty"`
+	Environment    []string        `json:"environment,omitempty"`
+	Dir            string          `json:"dir,omitempty"`
+	PeerQuery      *PeerQuery      `json:"peer_query,omitempty"`
 	GitHelperQuery *GitHelperQuery `json:"git_helper_query,omitempty"`
 	// Terminal makes the program a session leader whose controlling terminal
 	// is its standard input.
@@ -112,12 +112,12 @@ type Request struct {
 
 // Event is one report on a call channel.
 type Event struct {
-	Started int        `json:"started,omitempty"`
-	Exited  bool       `json:"exited,omitempty"`
-	Code    int        `json:"code,omitempty"`
-	Signal  int        `json:"signal,omitempty"`
-	Error   string     `json:"error,omitempty"`
-	Peer    *PeerMatch `json:"peer,omitempty"`
+	Started   int             `json:"started,omitempty"`
+	Exited    bool            `json:"exited,omitempty"`
+	Code      int             `json:"code,omitempty"`
+	Signal    int             `json:"signal,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	Peer      *PeerMatch      `json:"peer,omitempty"`
 	GitHelper *GitHelperMatch `json:"git_helper,omitempty"`
 }
 
@@ -346,8 +346,8 @@ func InspectPeer(socket *os.File, local, remote netip.AddrPort, handles []uint64
 // and ancestry in the initial user namespace.
 func VerifyGitHelper(socket *os.File, query GitHelperQuery) (bool, error) {
 	event, err := peerQuery(socket, Request{
-		Version: Version,
-		Kind: KindVerifyGitHelper,
+		Version:        Version,
+		Kind:           KindVerifyGitHelper,
 		GitHelperQuery: &query,
 	})
 	if err != nil || event.GitHelper == nil {

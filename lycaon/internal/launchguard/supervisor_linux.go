@@ -29,12 +29,12 @@ const maxConcurrentHelperVerifications = 32
 // brokerAgent starts brokered programs and is their parent: one reaper
 // collects them and reports each exit on its call channel.
 type brokerAgent struct {
-	mu            sync.Mutex
-	closing       bool
-	calls         map[int]*brokerCall
-	peerQueries   int
+	mu                  sync.Mutex
+	closing             bool
+	calls               map[int]*brokerCall
+	peerQueries         int
 	helperVerifications int
-	inspectPeerFn func(local, remote netip.AddrPort, handles []uint64) (int, uint64, bool)
+	inspectPeerFn       func(local, remote netip.AddrPort, handles []uint64) (int, uint64, bool)
 }
 
 // serve answers the broker until every protected holder of the socket has
