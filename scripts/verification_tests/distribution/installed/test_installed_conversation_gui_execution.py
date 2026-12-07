@@ -125,21 +125,14 @@ class ProtectedGuiConversationTests(unittest.TestCase):
         self.assertEqual(st_lost, 'failed')
         self.assertFalse(obs_lost['pre_restart_session_retained'])
 
-    def test_approvals_and_mcp_protected_gui_unverified_and_negative_control(self):
-        with patch.object(conversation_gui, 'InstalledApp', return_value=_fake_app()), \
-                patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
+    def test_approvals_and_mcp_routes_the_actual_installed_case(self):
+        from linux_release.installed_cases import mcp_fixture
+        receipt = ('unverified', {'sub_assertions': {}}, {})
+        with patch.object(mcp_fixture, 'qualify', return_value=receipt) as verify, \
                 patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
             conversation.execute({}, 'conversation', 'approvals-and-mcp', None)
-        self.assertEqual(retained.call_args.args[4], 'unverified')
-        self.assertEqual(retained.call_args.args[5]['sub_assertions'], {
-            'protected_gui_launch_observed': True,
-            'tool_approval_prompt_observed': False,
-            'disposable_mcp_server_tool_observed': False,
-        })
-
-        with patch.object(conversation_gui, 'InstalledApp', return_value=_fake_app(health_status=503)), \
-                patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}):
-            self.assertEqual(conversation_gui.approvals_and_mcp_protected_gui({})[0], 'failed')
+        verify.assert_called_once_with({})
+        self.assertEqual(retained.call_args.args[4:], receipt)
 
     def test_select_discovered_model_via_ui_and_default_model_policy_negative_controls(self):
         from contextlib import ExitStack

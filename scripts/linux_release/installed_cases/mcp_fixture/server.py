@@ -37,7 +37,10 @@ class Fixture:
         if body.get("jsonrpc") != "2.0" or not isinstance(method, str):
             raise ValueError("invalid fixture request")
         params = body.get("params", {})
-        if method == "initialize":
+        if method == "server/discover":
+            # This fixture speaks the initialized-session protocol still supported by the published SDK.
+            result = {"supportedVersions": ["2025-11-25"], "capabilities": {"tools": {}}, "resultType": "complete"}
+        elif method == "initialize":
             version = params.get("protocolVersion")
             if version not in {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}:
                 raise ValueError("unsupported MCP protocol version")
@@ -70,7 +73,11 @@ class Fixture:
 
             def do_POST(self):
                 self.connection.settimeout(5)
-                if self.path != "/mcp" or self.headers.get("Authorization") or self.headers.get("Cookie"):
+                if self.headers.get("Authorization") or self.headers.get("Cookie"):
+                    fixture.record("credential-refused")
+                    self.respond(403)
+                    return
+                if self.path != "/mcp":
                     self.respond(403)
                     return
                 try:
@@ -84,9 +91,12 @@ class Fixture:
                 self.respond(202 if answer is None else 200, b"" if answer is None else json.dumps(answer).encode())
 
             def do_GET(self):
-                if self.path == "/mcp":
+                if self.headers.get("Authorization") or self.headers.get("Cookie"):
+                    fixture.record("credential-refused")
+                    self.respond(403)
+                elif self.path == "/mcp":
                     self.respond(405)
-                elif self.path == "/public" and not self.headers.get("Authorization") and not self.headers.get("Cookie"):
+                elif self.path == "/public":
                     fixture.record("public-read")
                     self.respond(200, fixture.http_marker.encode(), "text/plain")
                 else:
