@@ -307,7 +307,7 @@ class InstalledPerformanceTests(unittest.TestCase):
             self.assertEqual(sess['session_type'], 'x11')
 
         # _probe_graphics_renderer: glxinfo llvmpipe overrides nvidia-smi
-        def fake_probe_sw(cmd, timeout=10):
+        def fake_probe_sw(cmd, timeout=10, env=None):
             if cmd[0] == 'glxinfo':
                 return 'OpenGL renderer string: llvmpipe (LLVM 19.1.0, 256 bits)'
             if cmd[0] == 'nvidia-smi':
@@ -320,7 +320,7 @@ class InstalledPerformanceTests(unittest.TestCase):
             self.assertIn('llvmpipe', r_sw['software_renderer_matches'])
 
         # _probe_graphics_renderer: vulkaninfo hardware + llvmpipe coexistence without glxinfo
-        def fake_probe_vk(cmd, timeout=10):
+        def fake_probe_vk(cmd, timeout=10, env=None):
             if cmd[0] == 'vulkaninfo':
                 return 'deviceName = NVIDIA RTX 4090\ndeviceName = llvmpipe (LLVM 19.1.0)'
             return None
@@ -336,10 +336,36 @@ class InstalledPerformanceTests(unittest.TestCase):
         with patch.dict(os.environ, {'PW_REQUIRE_HARDWARE_GPU': '1'}, clear=False):
             self.assertTrue(performance._require_hardware_gpu({}))
 
+    def test_installed_gpu_probe_uses_the_launched_session_and_checks_it_is_active(self):
+        captured = {'id': '3', 'Type': 'x11'}
+        environment = {'XDG_SESSION_ID': '3', 'XDG_SESSION_TYPE': 'x11', 'DISPLAY': ':77', 'PATH': '/usr/bin'}
+
+        def probe(command, *, timeout, env):
+            self.assertEqual(env, environment)
+            if command[0] == 'loginctl':
+                self.assertEqual(command[2], '3')
+                return 'Type=x11\nState=active\nRemote=no'
+            if command[0] == 'glxinfo':
+                return 'OpenGL renderer string: llvmpipe'
+            return None
+
+        with patch.dict(os.environ, {'DISPLAY': ':0', 'LIBGL_ALWAYS_SOFTWARE': '1'}), \
+                patch.object(performance, 'session_environment', return_value=environment) as launch_environment, \
+                patch.object(performance, '_run_probe_command', side_effect=probe), \
+                patch.object(performance, '_inspect_process_tree_gpu_fds', return_value={'hardware_gpu_fd_open': False}):
+            result = performance.probe_gpu_and_session(100, app_session=captured)
+        launch_environment.assert_called_once_with(captured)
+        self.assertTrue(result['graphical_session_active'])
+        self.assertEqual(result['session']['display'], ':77')
+        self.assertEqual(result['graphics_mode'], 'software-rendered')
+        self.assertEqual(result['app_software_env_matches'], [])
+        with patch.object(performance, '_run_probe_command', return_value=None):
+            self.assertFalse(performance._probe_graphical_session(environment)['graphical_session_active'])
+
     def test_resource_samples_attaches_streams_on_gpu_probe_case_failed(self):
         class _FakeApp:
             def __init__(self, binding):
-                self.observations = {'engine_identity': {'pid': 200}, 'launch_identity': {'pid': 100}}
+                self.observations = {'engine_identity': {'pid': 200}, 'launch_identity': {'pid': 100}, 'session': {'id': '3'}}
                 self.stopped = False
 
             def __enter__(self):
