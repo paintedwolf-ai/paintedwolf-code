@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -38,7 +38,7 @@ func TestOrdinaryOutsideReadGrantsTheContainingFolder(t *testing.T) {
 	_, offers := filesystemCard(t, action)
 	for _, offer := range offers {
 		gp := offer.Grant.GrantedPath
-		if gp == nil || !gp.Tree || !grantedpath.CoversPath(gp.Path, true, file) || gp.Write {
+		if gp == nil || !gp.Tree || !pathgrant.Covers(pathgrant.Path{Path: gp.Path, Access: pathgrant.AccessRead, Tree: true}, file, pathgrant.AccessRead) || gp.Write {
 			t.Fatalf("%s: ordinary outside read must grant the folder tree, got %+v", offer.Scope, gp)
 		}
 		if offer.Coverage != hitl.CoverageReadsOfTree(gp.Path) &&
@@ -94,7 +94,7 @@ func TestHomeFileReadOffersHomeAndAncestors(t *testing.T) {
 	}
 	for _, offer := range offers {
 		gp := offer.Grant.GrantedPath
-		if gp == nil || !gp.Tree || !grantedpath.CoversPath(gp.Path, true, file) {
+		if gp == nil || !gp.Tree || !pathgrant.Covers(pathgrant.Path{Path: gp.Path, Access: pathgrant.AccessRead, Tree: true}, file, pathgrant.AccessRead) {
 			t.Fatalf("%s: home scope must cover the file as a tree, got %+v", offer.Scope, gp)
 		}
 	}

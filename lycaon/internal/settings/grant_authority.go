@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -335,6 +336,7 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 		grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP {
 		return false, nil
 	}
+	grant = canonicalizePathGrant(grant)
 	grant.ExpiresAt = grant.ResolveExpiry(time.Now())
 	if grant.Scope == hitl.ApprovalGrantScopeChat {
 		return g.grants.put(grant), nil
@@ -357,6 +359,23 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 		ElevatedEffects:     slices.Clone(grant.ElevatedEffects),
 	}
 	return g.store.UpsertGlobalGrant(persisted)
+}
+
+func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
+	if grant.GrantedPath != nil && strings.TrimSpace(grant.GrantedPath.Path) != "" {
+		cp := *grant.GrantedPath
+		if canonical := pathgrant.Canonical(cp.Path); canonical != "" {
+			cp.Path = canonical
+		}
+		grant.GrantedPath = &cp
+	}
+	switch ApprovalCategory(grant.Predicate.Category) {
+	case ApprovalCategoryWriteRoot, ApprovalCategoryPath:
+		if canonical := resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir); canonical != "" {
+			grant.Predicate.Pattern = canonical
+		}
+	}
+	return grant
 }
 
 // approvalScopeRef resolves the settings layer an action is evaluated against.

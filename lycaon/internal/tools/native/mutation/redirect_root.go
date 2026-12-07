@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -25,15 +26,19 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 	if p.ReviewRoot == nil || !p.reviewable(err, path, true) {
 		return bound, tc, err
 	}
-	root, ok := redirectWriteRoot(path, destination.RequestedWriteRoots...)
+	canonical := pathgrant.Canonical(path)
+	if canonical == "" {
+		return bound, tc, err
+	}
+	root, ok := redirectWriteRoot(canonical, destination.RequestedWriteRoots...)
 	if !ok {
 		return bound, tc, err
 	}
-	tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, path, root)
+	tc, err = p.ReviewRoot(ctx, tc, destination.Invocation.Identity.ExecutionID, destination.Redirect.Operator, canonical, root)
 	if err != nil {
 		return bound, tc, err
 	}
-	return p.rebind(ctx, tc, path, true)
+	return p.rebind(ctx, tc, canonical, true)
 }
 
 // bindInput carries reviewed read access into both the binding and the stream open.
@@ -43,11 +48,15 @@ func (p *Publication) bindInput(ctx context.Context, operator, path string) (pro
 	if p.ReviewRead == nil || !p.reviewable(err, path, false) {
 		return bound, tc, err
 	}
-	tc, err = p.ReviewRead(ctx, tc, operator, path)
+	canonical := pathgrant.Canonical(path)
+	if canonical == "" {
+		return bound, tc, err
+	}
+	tc, err = p.ReviewRead(ctx, tc, operator, canonical)
 	if err != nil {
 		return bound, tc, err
 	}
-	return p.rebind(ctx, tc, path, false)
+	return p.rebind(ctx, tc, canonical, false)
 }
 
 // reviewable reports a refused absolute path outside the attached folders that

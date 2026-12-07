@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,7 +31,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	if b == nil || b.Checkpoints == nil || b.ReadRuntime == nil {
 		return out, nil
 	}
-	proposed := confine.NormalizeWriteRootKey(in.ProposedReadPath)
+	proposed := pathgrant.Canonical(in.ProposedReadPath)
 	if proposed == "" {
 		return out, nil
 	}
@@ -76,8 +77,10 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	if sessionOverlayHasExact(b.ReadRuntime, rootSessionID, proposed) {
-		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
+	for _, root := range b.ReadRuntime.SessionWriteRoots(rootSessionID) {
+		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessRead, Tree: false}, proposed, pathgrant.AccessRead) {
+			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
+		}
 	}
 	target := &gate.FileTarget{
 		Path: proposed, Mode: gate.ModeRead,
@@ -238,7 +241,7 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 }
 
 func readPathChatGrant(action hitl.ProposedAction, path string) hitl.ApprovalGrant {
-	path = confine.NormalizeWriteRootKey(path)
+	path = pathgrant.Canonical(path)
 	raw := strings.Join([]string{
 		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryReadPath,
 		path, action.Scope.ChatSession(),
