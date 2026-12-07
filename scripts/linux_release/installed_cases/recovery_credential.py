@@ -47,6 +47,17 @@ def run(binding):
     original_revision, original_name = recovery_corpus.stored(directory, manifest)
     if original_revision != manifest["schema_identity"]["revision"]:
         raise CaseFailed("invalid initial schema identity for released recovery history")
+    progress = {"phase": "first installed launch", "released_revision": original_revision}
+    try:
+        return observe(binding, directory, manifest, original_revision, original_name, progress)
+    except (CaseUnavailable, CaseFailed) as error:
+        # Keep recovery diagnostics bounded even when the nested GUI adapter captured streams.
+        error.observations = {"recovery_progress": progress}
+        error.streams = {}
+        raise
+
+
+def observe(binding, directory, manifest, original_revision, original_name, progress):
     calls = [{"name":"command","arguments":{"command":"/usr/bin/true"}}]
     with ProviderFixture.gui(calls) as provider:
         with InstalledApp(binding) as first:
@@ -54,21 +65,28 @@ def run(binding):
             migrated, name = recovery_corpus.stored(directory, manifest)
             if migrated <= original_revision or name != original_name or first.request("GET", "/health")["status"] != 200:
                 raise CaseFailed("first launch did not migrate the released history")
+            progress.update(phase="snapshot publication", migrated_revision=migrated)
             point = published(directory / "upgrade-recovery", None, manifest["schema_identity"], migrated)
+            progress["phase"] = "first authenticated turn"
             credential = first_credential_turn(first, provider)
             before = vault_custody(directory)
+        progress["phase"] = "isolated historical control"
         engine_stopped(first)
         recovery_corpus.incompatible_copy(directory, manifest, migrated, original_name, "fixture-" + uuid4().hex)
         recovery = InstalledApp(binding)
         try:
+            progress["phase"] = "public restore control"
             recovery.launch()
             with DesktopUI(recovery) as ui:
                 ui.click("Restore snapshot")
+            progress["phase"] = "restored history"
             restored(directory, manifest, (migrated, original_name))
         finally:
             recovery.stop()
-        after_turn, _ = reconnect_credential_turn(binding, provider, credential)
+        progress["phase"] = "post-restore credential custody"
         after = vault_custody(directory)
+        progress["phase"] = "post-restore authenticated turn"
+        after_turn, _ = reconnect_credential_turn(binding, provider, credential)
         if (recovery_corpus.stored(directory, manifest) != (migrated, original_name)
                 or after_turn["default_model"]["provider_id"] != credential["provider_id"]
                 or after_turn["turn"]["tool_call_id"] == credential["turn"]["tool_call_id"]):
