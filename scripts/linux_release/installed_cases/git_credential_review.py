@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-import tempfile
 import time
 import uuid
 
@@ -180,22 +179,21 @@ def operation(turn, provider, remote, decision, ref):
             "reviews": list(reviews.values()), "requests": counts, "ref": ref if decision != "decline" else None}
 
 
-def verify(binding, bare, ref):
+def verify(binding, bare, ref, project):
     if not isinstance(binding.get("launcher"), dict):
         raise CaseUnavailable("installed Git credential witness needs a graphical launcher")
     if any((Path.home() / name).exists() for name in (".git-credentials", ".netrc")):
         raise CaseUnavailable("installed Git credential fixture requires a clean disposable user")
-    with tempfile.TemporaryDirectory(prefix="pw-credential-project-") as directory:
-        with CommandProvider.gui([{"name": "command", "arguments": {}}]) as provider, InstalledApp(binding) as app:
-            with GuiToolTurn(app, provider, Path(directory)) as turn:
-                receipts = []
-                for decision in ("decline", "clean", "allow"):
-                    with CredentialRemote(bare, protected=decision != "clean") as remote:
-                        if decision == "clean":
+    with CommandProvider.gui([{"name": "command", "arguments": {}}]) as provider, InstalledApp(binding) as app:
+        with GuiToolTurn(app, provider, project) as turn:
+            receipts = []
+            for decision in ("decline", "clean", "allow"):
+                with CredentialRemote(bare, protected=decision != "clean") as remote:
+                    if decision == "clean":
+                        receipts.append(operation(turn, provider, remote, decision, ref))
+                    else:
+                        with saved_credential(Path.home(), remote):
                             receipts.append(operation(turn, provider, remote, decision, ref))
-                        else:
-                            with saved_credential(Path.home(), remote):
-                                receipts.append(operation(turn, provider, remote, decision, ref))
-                if any((Path.home() / name).exists() for name in (".git-credentials", ".netrc")):
-                    raise CaseFailed("installed Git operation persisted a plaintext credential file")
-                return {"passed": True, "session_id": turn.session_id, "operations": receipts}
+            if any((Path.home() / name).exists() for name in (".git-credentials", ".netrc")):
+                raise CaseFailed("installed Git operation persisted a plaintext credential file")
+            return {"passed": True, "session_id": turn.session_id, "operations": receipts}
