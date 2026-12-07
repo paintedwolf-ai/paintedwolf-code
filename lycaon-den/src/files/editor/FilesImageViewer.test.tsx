@@ -2,7 +2,8 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
-import { setFilesStore } from "../documents/files-buffer-state.ts";
+import { setFilesStore, projectFilesState } from "../documents/files-buffer-state.ts";
+import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { FilesImageViewer } from "./FilesImageViewer.tsx";
 import { createSignal } from "solid-js";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
@@ -126,6 +127,44 @@ describe("FilesImageViewer workspace binding", () => {
       rootId: "r1", worktreeId: "image-checkout",
     }));
     expect(document.activeElement).toBe(viewport);
+  });
+
+  it("renders the read-only worker document banner for worker images", async () => {
+    const key = openFilesBuffer("p1", {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "logo.png",
+      intent: "permanent",
+      kind: "image",
+      workspaceKey: "ws-1",
+      incarnation: "inc-1",
+      workerLabel: "Audit imports",
+      jobId: "job-1",
+    });
+    const buffer = projectFilesState("p1").byKey[key];
+    expect(buffer).toBeDefined();
+    if (!buffer) return;
+    const onOpenProjectFile = vi.fn();
+    const onOpenWorker = vi.fn();
+    render(() => (
+      <FilesImageViewer
+        projectId="p1"
+        sessionId="chat-1"
+        buffer={buffer}
+        roots={ROOTS}
+        client={stubClient({ getProjectSourceRaw: async () => new Blob(["png"]) })}
+        onInnerLayerChange={vi.fn()}
+        onRevealSegment={vi.fn()}
+        onOpenProjectFile={onOpenProjectFile}
+        onOpenWorker={onOpenWorker}
+        onReload={vi.fn()}
+      />
+    ));
+    expect(screen.getByTestId("files-editor-worker-banner")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("files-editor-worker-open-worker"));
+    expect(onOpenWorker).toHaveBeenCalledWith("job-1");
+    fireEvent.click(screen.getByTestId("files-editor-worker-open-project"));
+    expect(onOpenProjectFile).toHaveBeenCalledOnce();
   });
 
 });

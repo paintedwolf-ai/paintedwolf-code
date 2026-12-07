@@ -2,7 +2,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { loadSharedAppState, resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
-import { mergePeerTreeIntents, parseFilesTreeIntentState, restoredFilesTreeDisclosures, saveFilesTreeIntent } from "./files-tree-intent-state.ts";
+import {
+  mergePeerTreeIntents,
+  parseFilesTreeIntentState,
+  restoredFilesTreeDisclosures,
+  restoredWorkerTreeDisclosures,
+  saveFilesTreeIntent,
+  saveWorkerTreeDisclosures,
+} from "./files-tree-intent-state.ts";
 
 
 beforeEach(() => {
@@ -65,4 +72,34 @@ it("keeps this window's pending configuration when a peer publishes an older cop
   const merged = mergePeerTreeIntents({ byWindow: { main: local } }, incoming, "main");
   expect(merged?.byWindow.main).toBe(local);
   expect(merged?.byWindow.peer).toEqual(peer);
+});
+
+it("persists, restores, filters, and clears per-chat worker tree disclosures safely", () => {
+  expect(restoredWorkerTreeDisclosures("", "chat-1")).toEqual([]);
+  expect(restoredWorkerTreeDisclosures("ws", undefined)).toEqual([]);
+  expect(restoredWorkerTreeDisclosures("ws", "chat-1")).toEqual([]);
+
+  const valid = [
+    { address: { workspace_key: "wk-1", root_id: "wk-1", path: "." }, open: true, recursive: false },
+  ];
+  saveWorkerTreeDisclosures("ws", "chat-1", valid);
+  expect(restoredWorkerTreeDisclosures("ws", "chat-1")).toEqual(valid);
+
+  // Filters malformed entries and handles corrupt JSON without throwing.
+  localStorage.setItem(
+    "den:files-tree-worker-disclosures:ws:chat-1",
+    JSON.stringify([...valid, { address: { root_id: "r1", path: "." }, open: true, recursive: false }, null]),
+  );
+  expect(restoredWorkerTreeDisclosures("ws", "chat-1")).toEqual(valid);
+
+  localStorage.setItem("den:files-tree-worker-disclosures:ws:chat-1", "{bad json");
+  expect(restoredWorkerTreeDisclosures("ws", "chat-1")).toEqual([]);
+
+  // Saving empty disclosures removes the key; storage errors are swallowed.
+  saveWorkerTreeDisclosures("ws", "chat-1", []);
+  expect(localStorage.getItem("den:files-tree-worker-disclosures:ws:chat-1")).toBeNull();
+  vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Quota exceeded", "QuotaExceededError");
+  });
+  expect(() => saveWorkerTreeDisclosures("ws", "chat-1", valid)).not.toThrow();
 });

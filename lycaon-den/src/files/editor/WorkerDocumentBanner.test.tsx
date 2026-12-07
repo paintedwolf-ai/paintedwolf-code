@@ -1,9 +1,14 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import { createRoot, createSignal } from "solid-js";
 import { render, fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import { LycaonApiError } from "../../api/http.ts";
 import type { ProjectRoot, RestoreWorkerWorkspaceResponse } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { WorkerDocumentBanner } from "./WorkerDocumentBanner.tsx";
+import { createEditorToolbarMenus } from "./FilesEditorChrome.tsx";
+import { FilesPaneDeck } from "../components/FilesPaneDeck.tsx";
+import { filesPaneKey } from "../components/files-pane-key.ts";
+import { createPreparation } from "../../ui/presentation.ts";
 import {
   clearFilesStoresForTests,
   projectFilesState,
@@ -254,6 +259,21 @@ describe("WorkerDocumentBanner & read-only worker chrome (D12, D15, D21, D22)", 
       "files-ctx-worker-open-project",
       "files-ctx-worker-add-project",
     ]);
+    // Invoke each worker tree-row menu action callback.
+    treeItems.find((item) => item.testId === "files-ctx-worker-copy-path")?.onSelect?.();
+    expect(actions.copyWorkerPath).toHaveBeenCalledWith("ws-1", "r1", "src/config.ts");
+    treeItems.find((item) => item.testId === "files-ctx-worker-open-project")?.onSelect?.();
+    expect(actions.openFile).toHaveBeenCalledWith("r1", "src/config.ts");
+    treeItems.find((item) => item.testId === "files-ctx-worker-add-project")?.onSelect?.();
+    expect(actions.addToChat).toHaveBeenCalledWith("r1", "src/config.ts", false);
+
+    // Fallback to copyPath when copyWorkerPath is omitted.
+    const fallbackItems = filesContextMenuItems(
+      { surface: "tree-row", rootId: "r1", path: "src/config.ts", name: "config.ts", isDir: false, isRoot: false, workspaceKey: "ws-1" },
+      { ...actions, copyWorkerPath: undefined },
+    )!;
+    fallbackItems.find((item) => item.testId === "files-ctx-worker-copy-path")?.onSelect?.();
+    expect(actions.copyPath).toHaveBeenCalledWith("r1", "src/config.ts");
 
     const tabItems = filesContextMenuItems(
       { surface: "tab", bufferKey: buf.key, rootId: "r1", path: "src/config.ts", name: "config.ts" },
@@ -265,5 +285,197 @@ describe("WorkerDocumentBanner & read-only worker chrome (D12, D15, D21, D22)", 
     expect(tabTestIds).not.toContain("files-ctx-tab-show-changes");
     expect(tabTestIds).toContain("files-ctx-tab-open-project");
     expect(tabTestIds).toContain("files-ctx-tab-add-project-to-chat");
+    tabItems.find((item) => item.testId === "files-ctx-tab-open-project")?.onSelect?.();
+    tabItems.find((item) => item.testId === "files-ctx-tab-add-project-to-chat")?.onSelect?.();
+    expect(actions.openFile).toHaveBeenCalledTimes(2);
+    expect(actions.addToChat).toHaveBeenCalledTimes(2);
+
+    // Non-worker tab retains rename, trash, copyRelativePath, addToChat, showChanges, openInNewWindow.
+    const projectActions = {
+      ...actions,
+      isWorkerTab: () => false,
+      showTabChanges: vi.fn(),
+      openInNewWindow: vi.fn(),
+    };
+    const projectTabItems = filesContextMenuItems(
+      { surface: "tab", bufferKey: "proj-key", rootId: "r1", path: "src/config.ts", name: "config.ts" },
+      projectActions,
+    )!;
+    projectTabItems.find((item) => item.testId === "files-ctx-tab-rename")?.onSelect?.();
+    projectTabItems.find((item) => item.testId === "files-ctx-tab-trash")?.onSelect?.();
+    projectTabItems.find((item) => item.testId === "files-ctx-tab-copy-relative-path")?.onSelect?.();
+    projectTabItems.find((item) => item.testId === "files-ctx-tab-add-to-chat")?.onSelect?.();
+    projectTabItems.find((item) => item.testId === "files-ctx-tab-show-changes")?.onSelect?.();
+    projectTabItems.find((item) => item.testId === "files-ctx-tab-open-window")?.onSelect?.();
+    expect(projectActions.renameTab).toHaveBeenCalledWith("proj-key");
+    expect(projectActions.trashTab).toHaveBeenCalledWith("proj-key");
+    expect(projectActions.copyTabRelativePath).toHaveBeenCalledWith("proj-key");
+    expect(projectActions.addTabToChat).toHaveBeenCalledWith("proj-key");
+    expect(projectActions.showTabChanges).toHaveBeenCalledWith("proj-key");
+    expect(projectActions.openInNewWindow).toHaveBeenCalledWith("proj-key");
+  });
+
+  it("formats worker Copy path and omits Replace in file in createEditorToolbarMenus", () => {
+    const buf = openWorkerBuffer({ workerLabel: "Audit imports", workerDisplayPrefix: "@R2/" });
+    createRoot((dispose) => {
+      const menus = createEditorToolbarMenus({
+        setToolbarMenu: vi.fn(),
+        roots: () => ROOTS,
+        buffer: () => buf,
+        activeReaderHandle: () => undefined,
+        activeEditorView: () => undefined,
+      });
+      menus.onCopy();
+      expect(copyTextToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
+      const findItems = menus.toolbarMenuItems("find");
+      expect(findItems.map((i) => i.testId)).not.toContain("files-editor-find-replace");
+      dispose();
+    });
+  });
+
+  it("wires worker image and info callbacks through FilesPaneDeck", () => {
+    const imgBuf = openWorkerBuffer({ kind: "image", path: "logo.png" });
+    applyFilesBufferLoad("p1", imgBuf.key, {
+      file_id: "",
+      version_id: "",
+      workspace_id: "ws-1",
+      workspace_kind: "worker",
+      root_id: "r1",
+      path: "logo.png",
+      content: "",
+      over_limit: false,
+      binary: true,
+      mime: "image/png",
+      size_bytes: 12,
+      writable: false,
+    });
+    applyProjectSourceLoadFailure(
+      "p1",
+      imgBuf.key,
+      new LycaonApiError("replaced", 409, "worker_workspace_replaced"),
+    );
+
+    const infoBuf = openWorkerBuffer({ kind: "info", path: "data.bin" });
+    applyFilesBufferLoad("p1", infoBuf.key, {
+      file_id: "",
+      version_id: "",
+      workspace_id: "ws-1",
+      workspace_kind: "worker",
+      root_id: "r1",
+      path: "data.bin",
+      content: "",
+      over_limit: false,
+      binary: true,
+      mime: "application/octet-stream",
+      size_bytes: 12,
+      writable: false,
+    });
+
+    const openCurrentProjectFile = vi.fn();
+    const reloadBuffer = vi.fn();
+    const onOpenWorker = vi.fn();
+    const [activePane, setActivePane] = createSignal<string | null>(filesPaneKey(imgBuf.key, "image"));
+
+    render(() => (
+      <FilesPaneDeck
+        projectId="p1"
+        sessionId="chat-1"
+        client={stubClient({ getProjectSourceRaw: async () => new Blob(["png"]) })}
+        roots={ROOTS}
+        scanUpdate={undefined}
+        activePane={activePane()}
+        onDisplayedChange={vi.fn()}
+        onPublishingChange={vi.fn()}
+        pending={false}
+        retainedWait={false}
+        preparation={createPreparation()}
+        walking={false}
+        walkReady={true}
+        readerHandles={new Map()}
+        onDockMount={vi.fn()}
+        saveError={null}
+        updatedNote={false}
+        restoringVersion={false}
+        cursor={{ line: 1, col: 1 }}
+        onCursor={vi.fn()}
+        onInnerLayerChange={vi.fn()}
+        observationNoticeFor={() => null}
+        revealInTree={vi.fn()}
+        retryEditorOpening={vi.fn()}
+        scrollActiveTabIntoView={vi.fn()}
+        openWalkStepFile={vi.fn()}
+        reopenBufferAs={vi.fn()}
+        confirmations={{ requestDiscard: vi.fn(), requestReload: vi.fn() } as unknown as Parameters<typeof FilesPaneDeck>[0]["confirmations"]}
+        documents={{
+          saving: () => false,
+          savedFlash: () => false,
+          changingEditorState: () => false,
+          editable: () => false,
+          reloadBuffer,
+          openCurrentProjectFile,
+          makeBufferEditable: vi.fn(),
+          chooseLineEndings: vi.fn(),
+          performSave: vi.fn(async () => false),
+          saveToActiveCheckout: vi.fn(async () => null),
+        } as unknown as Parameters<typeof FilesPaneDeck>[0]["documents"]}
+        versions={{
+          versionForBuffer: () => null,
+          selectStoredVersion: vi.fn(),
+          selectCommitPreview: vi.fn(),
+          returnToCurrent: vi.fn(),
+        } as unknown as Parameters<typeof FilesPaneDeck>[0]["versions"]}
+        history={{
+          versionHistoryForBuffer: () => ({ loading: false, versions: [], commits: [], hasMore: false }),
+          loadVersionHistory: vi.fn(),
+          loadEarlierVersions: vi.fn(),
+        } as unknown as Parameters<typeof FilesPaneDeck>[0]["history"]}
+        restoration={{
+          runSelectedVersionRestore: vi.fn(async () => undefined),
+          runListedRestore: vi.fn(async () => undefined),
+          runEditorHunkReject: vi.fn(async () => undefined),
+          runFileRevert: vi.fn(async () => undefined),
+          runDeletedFileRestore: vi.fn(async () => undefined),
+        } as unknown as Parameters<typeof FilesPaneDeck>[0]["restoration"]}
+        definitions={{
+          definitionNotice: () => null,
+          definitionPicker: () => null,
+          setDefinitionPicker: vi.fn(),
+          runGoToDefinition: vi.fn(async () => undefined),
+          jumpToDefinitionCandidate: vi.fn(),
+        } as unknown as Parameters<typeof FilesPaneDeck>[0]["definitions"]}
+        merge={{
+          mergeModel: () => null,
+          mergeApplying: () => false,
+          mergeNote: () => null,
+          openMergeForBuffer: vi.fn(async () => undefined),
+          applyMerge: vi.fn(async () => undefined),
+          setMergeModel: vi.fn(),
+          setMergeNote: vi.fn(),
+        } as unknown as Parameters<typeof FilesPaneDeck>[0]["merge"]}
+        editorActions={{
+          buildEditorActionContext: () => null,
+        } as unknown as Parameters<typeof FilesPaneDeck>[0]["editorActions"]}
+        onOpenWorker={onOpenWorker}
+      />
+    ));
+
+    // Image pane callbacks: openCurrentProjectFile, onOpenWorker, reloadBuffer.
+    fireEvent.click(screen.getByTestId("files-editor-worker-open-project"));
+    fireEvent.click(screen.getByTestId("files-editor-worker-open-worker"));
+    fireEvent.click(screen.getByTestId("files-editor-worker-reopen"));
+    expect(openCurrentProjectFile).toHaveBeenCalledTimes(1);
+    expect(onOpenWorker).toHaveBeenCalledTimes(1);
+    expect(reloadBuffer).toHaveBeenCalledWith(imgBuf.key);
+
+    // Switch to info pane and trigger its callbacks.
+    setActivePane(filesPaneKey(infoBuf.key, "info"));
+    const infoProject = screen.getAllByTestId("files-editor-worker-open-project").at(-1);
+    const infoWorker = screen.getAllByTestId("files-editor-worker-open-worker").at(-1);
+    expect(infoProject).toBeDefined();
+    expect(infoWorker).toBeDefined();
+    if (infoProject) fireEvent.click(infoProject);
+    if (infoWorker) fireEvent.click(infoWorker);
+    expect(openCurrentProjectFile).toHaveBeenCalledTimes(2);
+    expect(onOpenWorker).toHaveBeenCalledTimes(2);
   });
 });

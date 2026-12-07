@@ -19,8 +19,10 @@ import { required } from "../../test/at.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { copyTextToClipboard } from "../../utils/clipboard.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
+import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { chatLocationsEpoch } from "../source/chat-locations.ts";
 import { recordOutsideRoot } from "../source/outside-namespace.ts";
+import { clearWorkerWorkspacesForTests, recordWorkerWorkspaces } from "../source/worker-workspaces.ts";
 import { createFileContextActions, createFilePathIntents } from "./file-context-actions.ts";
 import { filesContextMenuItems } from "./project-files-context-menu.ts";
 
@@ -181,4 +183,66 @@ it("stages a repo PPTX document and reference without submitting, surfaces failu
     project,
   ));
   expect(pendingAttachmentsForSession("chat-2")).toEqual([]);
+});
+
+it("formats worker paths, refuses external open/mutations on worker targets, and copies worker tab paths", () => {
+  const project = "worker-actions-project";
+  clearWorkerWorkspacesForTests();
+  recordWorkerWorkspaces(project, [{
+    workspace_key: "ws-1",
+    binding_job_id: "job-1",
+    worker_name: "Audit imports",
+    state: "ready",
+    incarnation: "inc-1",
+    roots: [{ captured_root_id: "attached", label: "project", is_primary: false, display_prefix: "@R2/" }],
+  }]);
+  const workerKey = openFilesBuffer(project, {
+    rootId: "attached",
+    rootLabel: "project",
+    path: "src/config.ts",
+    intent: "permanent",
+    workspaceKey: "ws-1",
+    incarnation: "inc-1",
+    workerLabel: "Audit imports",
+    workerDisplayPrefix: "@R2/",
+  });
+  const setRenaming = vi.fn();
+  const setTrashConfirm = vi.fn();
+  const projectId = () => project;
+  const activeBuffer = () => null;
+  const paths = createFilePathIntents({
+    projectId, filesRoots, activeBuffer, rootLabelFor: () => "project", openReviewRowFile: vi.fn(),
+  });
+  const actions = createFileContextActions({
+    projectId, client: () => null, filesRoots, activeBuffer, state: () => projectFilesState(project),
+    sourceSessionId: () => "chat", resolveRootId: id => id, startTreeCreate: () => undefined,
+    ...paths,
+    setMoveError: vi.fn(), setMoveSource: vi.fn(), duplicateEntry: vi.fn(), setTrashConfirm,
+    setRenaming, collapseTreeAll: () => undefined, expandTreeAll: () => undefined,
+    requestCloseTab: vi.fn(), requestCloseFamily: vi.fn(), openFilesList: vi.fn(),
+    onOpenInNewWindow: () => undefined, onOpenFileInNewWindow: () => undefined,
+    openFile: vi.fn(), runFileRevert: vi.fn(async () => undefined), revealInTree: vi.fn(),
+    treeReveal: { action: vi.fn() }, editorContextActions: vi.fn(), setCtxMenu: vi.fn(),
+  }).ctxActions();
+
+  expect(actions.hasProjectRoot?.("attached")).toBe(true);
+  expect(actions.hasProjectRoot?.("unknown")).toBe(false);
+  expect(actions.isWorkerTab?.(workerKey)).toBe(true);
+  expect(actions.openInTarget?.({
+    surface: "tree-row", rootId: "attached", path: "src/config.ts", name: "config.ts",
+    isDir: false, isRoot: false, workspaceKey: "ws-1",
+  })).toBeNull();
+
+  actions.copyWorkerPath?.("ws-1", "attached", "src/config.ts");
+  expect(copyTextToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
+
+  vi.mocked(copyTextToClipboard).mockClear();
+  actions.copyTabPath(workerKey);
+  expect(copyTextToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
+
+  actions.renameTab(workerKey);
+  actions.trashTab(workerKey);
+  expect(setRenaming).not.toHaveBeenCalled();
+  expect(setTrashConfirm).not.toHaveBeenCalled();
+  clearWorkerWorkspacesForTests();
 });
