@@ -4,8 +4,7 @@ import { seedStockFrame } from "../contributions/stock-frame-test.ts";
 import { resetContributionStoreForTest } from "../contributions/contribution-store.ts";
 
 const publish = vi.hoisted(() => vi.fn());
-vi.mock("../platform/connection/app-connection.ts", async (original) => ({
-  ...await original<typeof import("../platform/connection/app-connection.ts")>(),
+vi.mock("../platform/connection/app-connection.ts", () => ({
   appNoticeReporter: () => ({ publish }),
 }));
 beforeEach(() => publish.mockClear());
