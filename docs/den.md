@@ -237,7 +237,7 @@ Persisted app state contains preferences, recents, and a bounded last-view snaps
 | `shell/` | Layout store, pane-visibility intent, stage placement and scope, window claims, resize models, and the client-state invariant audit |
 | `store/` | One store per domain: app state, projects, project sessions, recents, projection store, attention, cost, settings |
 | `chat/` | Session switch and caches (`session/`), transcript projection and layout (`transcript/`), stream scroll and debug (`stream/`), visual artifacts (`visual/`) |
-| `files/` | The Files stage, one directory per concern ([layout](files-stage.md#code-layout)) |
+| `files/` | The Files stage, one directory per concern ([Files stage](files-stage.md)) |
 | `ui/` | Presentation and publication, surface queries, minimum visible hold, height-toggle motion |
 | `notices/`, `shortcuts/`, `settings/`, `contributions/` | Notice stack, keybinding resolution, the settings registry, and the generated contribution frame |
 | `platform/connection/` | Boot, backend and sidecar status, health, host identity, and request connectivity |

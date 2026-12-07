@@ -1,6 +1,6 @@
 # Live source and history
 
-The host owns every file a project shows: its bytes, its history, and what is changing it now. This page covers how changes are observed and recorded, what history guarantees, and why an open document is the one truth for the person and the agent. The [Files stage](files-stage.md) presents it.
+The host owns every file a project shows: its bytes, its history, and what is changing it now. This page covers how changes are observed and recorded, and why an open document is the one truth for person and agent. The [Files stage](files-stage.md) presents it.
 
 **Machine sources:** [`internal/projectsource`](../lycaon/internal/projectsource) (ledger, lifecycle, walk), [`internal/editordoc`](../lycaon/internal/editordoc) (shared documents), [`internal/repochange`](../lycaon/internal/repochange) (watching), [`internal/sourcecatalog`](../lycaon/internal/sourcecatalog) and [`internal/sourcescope`](../lycaon/internal/sourcescope) (inventory and admission), [`internal/agentpresence`](../lycaon/internal/agentpresence) · `/v1/projects/{id}/source/**` in [`docs/openapi/paths/projects`](openapi/paths/projects) · `source_changed` in [host-contract.md](host-contract.md#topics)
 
@@ -39,11 +39,11 @@ History records work; it is not a backup. Recovering whole entries belongs to [l
 
 ### What a version belongs to
 
-A project has one trunk, a branch per registered worktree, and a branch per write worker. Versions name their branch by identity, never by the physical workspace id. A worker branch inherits the trunk's identity for paths it has not touched, and a promotion lands the worker's bytes on the trunk still naming the worker.
+A project has one trunk, a branch per registered worktree, and a branch per write worker. Versions and editor documents name their branch by identity, never by the physical workspace id, so moving an attached root never forks a draft. A worker branch inherits the trunk's identity for paths it has not touched, and a promotion lands the worker's bytes on the trunk still naming the worker.
 
 ### Command observation windows
 
-A host-mediated write records itself; an external program's writes can only be observed. Every `verify` call and every `command` program that launches an external process opens a **window**. While one of its processes is live, plus a short settle period, observed drift is attributed to that command, including untracked files its start inventory did not hold, such as a regenerated lockfile. A detached job that outlives the program is not observed, and when windows from more than one session are active the drift is attributed to nobody. The window also compares the folders outside the project the command may write, before and after, and records each folder's coverage as complete, partial or not observed; results carry it as `source_window`.
+A host-mediated write records itself; an external program's writes can only be observed. Every `verify` call and every program that launches an external process opens a **window**. While one of its processes is live, plus a short settle period, observed drift is attributed to that command, including untracked files its start inventory did not hold, such as a regenerated lockfile. A detached job that outlives the program is not observed, and when windows from more than one session are active the drift is attributed to nobody. The window also compares the folders outside the project the command may write, before and after, and records each folder's coverage as complete, partial or not observed; results carry it as `source_window`.
 
 A window is provenance, not authorship: its effects stay `external`. They still stage with the session's commit, because an edit without the lockfile its build regenerated is a broken commit ([Git](git.md#commit-scope-is-authorship-not-dirtiness)).
 
@@ -62,7 +62,7 @@ Create, rename, move, duplicate and move to Trash form a bounded lifecycle histo
 
 ## Files outside the project
 
-Every project has an **outside namespace**, a root with no folder that addresses host files beyond the attached folders. It is never a project root, so watching, search and the tree do not see it, and it records only on the trunk because a worker's outside write lands on the real file. Native writes outside the attached folders go through the same ledger commit as project files. Scratch folders and approved shared temp are recorded; program temp, caches and host state are not. Each recorded file carries a reference from the chat that touched it, which places the chat in a location the stage lists ([Outside the project](files-stage.md#outside-the-project)). Attaching a folder adopts the outside files beneath it with their history.
+Every project has an **outside namespace**, a root with no folder that addresses host files beyond the attached folders. It is never a project root, so watching, search and the tree do not see it, and it records only on the trunk because a worker's outside write lands on the real file. Native writes there go through the same ledger commit as project files. Scratch folders and approved shared temp are recorded; program temp, caches and host state are not. Each recorded file carries a reference from the chat that touched it, which places the chat in a location the stage lists ([Outside the project](files-stage.md#outside-the-project)). Attaching a folder adopts the outside files beneath it with their history.
 
 ## Watching and the change feed
 
@@ -70,18 +70,18 @@ Every project has an **outside namespace**, a root with no folder that addresses
 
 **Observation never waits on a walk.** The watcher binds to each root when the project opens, and each root reports coverage as `live`, `partial`, `faulted` or `unwatched`. On macOS a recursive FSEvents stream covers a root at once. On Linux inotify registers each directory, so a tree past the system's watch limit reports partial coverage and its unwatched directories are revalidated periodically.
 
-**Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch. Echo suppression for the host's own writes compares bytes, never elapsed time.
+**Git and files land together.** Ref surfaces are watched, and the watcher waits while Git holds the index lock, so a checkout's files and its ref movement arrive in one batch.
 
 Worker workspaces refresh only on typed triggers: disclosure, a worker change event, a finished round or a new incarnation. Reading a worker's files never renews its retention or rebuilds it.
 
 ## Source catalog
 
-The catalog is the structural inventory behind Files, quick open, code search and agent discovery. It is a rebuildable cache, never history.
+The catalog is the structural inventory behind Files, quick open, code search and agent discovery. It is a rebuildable cache, never history. Structural analysis (outlines, symbols, summaries) is likewise cached by content identity, so equal bytes are analyzed once and changed bytes need no invalidation.
 
 - **People see everything.** Browsing includes VCS metadata, ignored directories and overlays. Search, scans and agents apply their exclusions at their own boundary, and visibility grants no write authority.
 - **Order is attention, never admission.** The [directory-priority catalog](../lycaon/config/runtime/source/directory-priority.yaml) makes build output, dependencies, caches, VCS metadata and nested checkouts lazy boundaries: listed, opened on request, never read as empty. Ignore files only order directories here.
 - **No repository-size ceiling.** Readers pin a generation, so a new listing cannot move retained rows, and a walk overtaken by writes is published as moving, never as a point-in-time claim.
-- **Freshness is stated, not awaited.** Agent discovery answers from the last complete generation and marks the answer stale when the tree has moved, or refuses with `SURVEY_INVENTORY_WARMING` before one exists. A bounded count never proves a folder empty.
+- **Freshness is stated, not awaited.** Agent discovery answers from the last complete generation and marks the answer stale when the tree has moved, or refuses with `SURVEY_INVENTORY_WARMING` before one exists.
 
 ## Source scope
 
@@ -91,7 +91,7 @@ Nothing the host reads on its own initiative may cost more than the tree it admi
 
 ## Presence
 
-Presence shows what each chat read this turn and what it is about to change, from structured facts only: a tool's catalog identity, the text a read returned, the lines a write resolved, approval checkpoints and worker drafts. It is ephemeral, bounded per chat and cleared when the turn ends; only worker drafts awaiting promotion survive a restart. Ranges carry CRDT anchors, so marks follow later edits. A pending change is matched to its landing by tool call or worker job, never by path.
+Presence shows what each chat read this turn and what it is about to change, from structured facts only: a tool's catalog identity, the text a read returned, the lines a write resolved, approval checkpoints and worker drafts. It is ephemeral, bounded per chat and cleared when the turn ends; only worker drafts awaiting promotion survive a restart. A pending change is matched to the write that lands it by tool call or worker job, never by path.
 
 ## The open document is the file
 

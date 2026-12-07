@@ -10,7 +10,7 @@ The Files stage presents the [live source layer](files-live.md): a tree of every
 
 ## Tree
 
-The tree is a paged view of one immutable host structure generation. The host computes the ordered rows and their extent; Den turns them into pixels and reads bounded frames. A presentation, its frame, its extent and its scroll position publish together, so later discovery can never move rows under the reader, a renamed path stays readable, and scrolling never shows loading rows. Dot-entries, VCS metadata, overlays and ignored directories stay visible. Lazy boundaries such as installed dependencies open on request and are never shown as empty. The tree and open documents change only after the host confirms a lifecycle operation; deletion never falls back to unlinking ([lifecycle](files-live.md#file-and-folder-lifecycle)).
+The tree is a paged view of one immutable host structure generation. The host computes the ordered rows and their extent; Den turns them into pixels and reads bounded frames. A presentation, its frame, its extent and its scroll position publish together, so later discovery can never move rows under the reader, a renamed path stays readable, and scrolling never shows loading rows. Dot-entries, VCS metadata, overlays and ignored directories stay visible. The tree and open documents change only after the host confirms a lifecycle operation; deletion never falls back to unlinking ([lifecycle](files-live.md#file-and-folder-lifecycle)).
 
 The tree has three sections: the project's roots, **Outside project**, and **Workers**.
 
@@ -24,13 +24,14 @@ Each worker's private workspace is a row under **Workers**, labeled with the wor
 
 - **Worker files are read-only everywhere.** The host refuses every change addressed to a worker workspace, not only Den. Reading a worker's files leaves no trace in its evidence and does not renew its retention.
 - **A cleared workspace says so.** Retention may clear a finished workspace; its row reads "Cleared to save space" with **Restore**. Restore is always the person's action, never a side effect of expanding the row, and rebuilds only the missing tree. When it cannot rebuild everything, the row reports how many files it could not restore and how many use the project's current copy, so the stage never claims bytes are what the worker saw.
+- **A worker file never turns into the project file.** It opens as a read-only document labeled with its worker and its change status. A replaced, cleared or disconnected workspace keeps the last bytes on screen with a way to reopen, restore or retry, never a silent switch to the project checkout.
 - **The agent is told what the person is looking at.** When a worker file is in view, the message's view context says it is a read-only copy in that worker's workspace, not the project file.
 
 ## Editors and documents
 
 Each editable path has one canonical document per branch, owned by the host ([the open document is the file](files-live.md#the-open-document-is-the-file)). A window binds its editor to a local replica; the host commits each update and its receipt before acknowledging, and synchronizes every replica. A `source_changed` event invalidates a buffer but never decides that it diverged: the host reconciles, and a banner appears only when it cannot import or publish the file.
 
-A buffer is editable only when the full file loaded with its hash and exact encoding, the file is writable, and the window joined its document. Anything else (a historical version, a worker file, an oversized or read-only file, a deleted path) is labeled as such, and a failed join keeps the readable bytes on screen rather than becoming an unexplained view-only mode. Saves carry an operation id and the document revision; a disk change since the saved base marks the document diverged and keeps the draft. Keyboard undo belongs to the window and preserves other contributors' text.
+A buffer is editable only when the full file loaded with its hash and exact encoding, the file is writable, and the window joined its document. Anything else (a historical version, a worker file, an oversized or read-only file, a deleted path) is labeled as such, and a failed join keeps the readable bytes on screen rather than becoming an unexplained view-only mode. A disk change since the saved base marks the document diverged and keeps the draft. Keyboard undo belongs to the window and preserves other contributors' text.
 
 Encoding is preserved exactly: only self-identifying encodings open automatically, and a file saves only with the encoding it opened with ([editor encoding](source-navigation.md#editor-encoding)).
 
@@ -57,7 +58,7 @@ Walk steps through the selected chat's timeline in turn chapters. A step is one 
 
 ## Version history and restore
 
-A file's version list is its whole history: retained versions and its Git commits in one list, joined by the host. A commit whose blob equals a retained version is one row. Rows are ordered by the observation clock, never author dates, and commits from before tracking began sit below a seam that names where the record starts. An empty commit list is a fact only when the host reports the Git history as available; a timeout or failure says so.
+A file's version list is its whole history: retained versions and its Git commits in one list, joined by the host. A commit whose blob equals a retained version is one row. Rows are ordered by the observation clock, never author dates, and commits from before tracking began sit below a seam that names where the record starts.
 
 Restoring makes the selected state current at the file's present path. The host writes the retained version's exact bytes, or for a Git-caused version the blob from Git's object store verified against the recorded hash, through the ledger's write door as an ordinary attributed restore with Undo. A disk race or unavailable bytes refuses without touching the file.
 
