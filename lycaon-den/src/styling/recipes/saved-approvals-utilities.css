@@ -411,6 +411,14 @@
     margin-left: 0;
     text-align: right;
   }
+  .den-saved-approvals-recent .den-saved-approvals-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .den-saved-approvals-recent .den-saved-approvals-row > button {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+  }
 }
 
 @utility den-settings-model-policy {
