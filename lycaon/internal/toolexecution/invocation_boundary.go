@@ -175,6 +175,10 @@ func (e *Executor) applyPreInvokeBoundary(
 		approveSecretPermission(tc.Effects.Secrets, permission)
 	}
 	// Policy, native path resolution, and execution share one request.
+	if provider := e.Boundary.pathGrantsProvider(); provider != nil {
+		tc.Files.PathGrantsSource = provider
+	}
+	tc.Files.PathGrants = e.Boundary.mergePathGrants(tc)
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
 	if socketPreflight != nil && socketPreflight.ReviewedApproval != nil {
@@ -268,6 +272,9 @@ func (e *Executor) applyPreInvokePolicy(
 			break
 		}
 		tc.Files.ApprovedFileAccess = append([]hitl.GrantedPathDelta(nil), reviewedApproval.FileAccess...)
+		if fresh := e.Boundary.pathGrants(*tc); len(fresh) > 0 {
+			tc.Files.PathGrants = fresh
+		}
 		policyEval = e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), reviewedApproval)
 		policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)

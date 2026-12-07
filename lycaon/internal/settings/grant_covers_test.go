@@ -118,8 +118,8 @@ func TestDeviceWriteRootLeaseCoversOtherProject(t *testing.T) {
 	if !approvalGate.GrantCovers(other) {
 		t.Fatal("device write-root lease must cover the same path on another project")
 	}
-	if got := store.WriteRootsForProject("proj-b"); len(got) != 1 || got[0] != "/Users/me/go" {
-		t.Fatalf("device write-root missing from other project profile: %v", got)
+	if got := approvalGate.(*settings.RuleApprovalGate).PathGrants("", "proj-b"); len(got) != 1 || got[0].Path != "/Users/me/go" {
+		t.Fatalf("device write-root missing from other project profile: %+v", got)
 	}
 
 	toolAsk := hitl.ProposedAction{

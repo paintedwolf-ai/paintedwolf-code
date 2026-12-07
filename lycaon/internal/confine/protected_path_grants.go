@@ -78,6 +78,21 @@ func NewProtectedPathGrant(approvedPath string) ProtectedPathGrant {
 	}
 }
 
+// NewProtectedPathGrantWithScope canonicalizes an approved path with an explicit
+// literal (subtree=false) or subtree (subtree=true) scope.
+func NewProtectedPathGrantWithScope(approvedPath string, subtree bool) ProtectedPathGrant {
+	approved := filepath.Clean(strings.TrimSpace(approvedPath))
+	dir := fspath.CanonicalPath(filepath.Dir(approved))
+	if dir == "" {
+		return ProtectedPathGrant{ApprovedPath: approved, Subtree: subtree}
+	}
+	return ProtectedPathGrant{
+		ApprovedPath: approved,
+		ResolvedPath: filepath.Join(dir, filepath.Base(approved)),
+		Subtree:      subtree,
+	}
+}
+
 // validateProtectedPathGrants rejects stale or redirected authority.
 func validateProtectedPathGrants(grants []ProtectedPathGrant) ([]ProtectedPathGrant, []ProtectedPathDrop, error) {
 	if len(grants) == 0 {

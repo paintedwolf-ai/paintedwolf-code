@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -36,7 +35,7 @@ func TestWorktreeDirectoryReuseFourDirectoryFixtureAndMutations(t *testing.T) {
 	}
 	seed(t, wt, files)
 
-	installTreeGrants(t, wt)
+	installTreeGrants(t, h, wt)
 	catalog := discoveryCatalog(t)
 	h.owners.Catalog = catalog
 	h.cwd = wt
@@ -110,16 +109,7 @@ func TestWorktreeDirectoryLiveParityAndRevocation(t *testing.T) {
 	symlink(t, "sub", filepath.Join(wt, "link-sub"))
 	symlink(t, "missing-target", filepath.Join(wt, "dangling"))
 
-	runtime := grantedpath.NewRuntime()
-	_, err := runtime.Grant(h.tc.Identity.SessionID, grantedpath.Grant{ID: "g1", Path: wt, Mode: grantedpath.ModeRead, Tree: true})
-	testutil.FailErr(t, "grant wt", err)
-	t.Cleanup(projectpaths.SetGrantedAccessSource(func(session, project, path string, write bool) (projectpaths.Access, bool) {
-		if write {
-			return projectpaths.Access{}, false
-		}
-		g, ok := runtime.Covers(session, project, path, grantedpath.ModeRead)
-		return projectpaths.Access{Path: g.Path, Tree: g.Tree}, ok
-	}))
+	installTreeGrants(t, h, wt)
 
 	catalog := discoveryCatalog(t)
 	h.cwd = wt

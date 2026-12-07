@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostpower"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -33,8 +32,6 @@ func (b *Runtime) Load(cfg Config, resources ResourceLifetime) error {
 			store := b.Service.Approvals
 			resources.Track("approval-socket-references", 26, func(context.Context) error { store.Close(); return nil })
 		}
-		// Confinement reads durable write-root grants live.
-		confine.SetGrantedWriteRootsSource(b.Service.Approvals.WriteRootsForProject)
 	}
 
 	return nil

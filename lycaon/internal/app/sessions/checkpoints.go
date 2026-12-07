@@ -30,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -83,11 +82,14 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	r.Manager.SetSandboxPathGrantRuntime(writeRootRT)
 	readPathRT := approvalstate.NewSandboxPathGrantRuntime()
 	r.SandboxReadPath = readPathRT
+	grantedRT := grantedpath.NewRuntime()
+	r.GrantedPath = grantedRT
 	if pathSource, ok := deps.Execution.Host.Authority.ApprovalGate().(interface {
 		PathGrants(session, project string) []pathgrant.Path
 	}); ok {
 		writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
 		readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
+		grantedRT.SetPathGrantsSource(pathSource.PathGrants)
 	}
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	r.SandboxListen = listenRT
@@ -100,7 +102,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	releaseOwnedLoopback := confine.SetOwnedLoopbackResolver(ownedLoopbackResolver(loopbackProv, deps.Execution.Host.Authority.ApprovalPosture))
 	deps.Resources.Track("owned-loopback-observation", 22, releaseOwnedLoopback)
 
-	if err := wireGrantedAccess(r, deps); err != nil {
+	if err := registerSessionGrantLifecycle(r, deps, grantedRT); err != nil {
 		return err
 	}
 	if err := r.wireCredentialFiles(ctx, deps); err != nil {
@@ -265,34 +267,7 @@ func wireToolApprovalCheckpointHooks(ctx context.Context, mgr *hitl.Checkpoints,
 	return nil
 }
 
-func wireGrantedAccess(r *Runtime, deps CheckpointDependencies) error {
-	grantedRT := grantedpath.NewRuntime()
-	r.GrantedPath = grantedRT
-	approvalGate := deps.Execution.Host.Authority.ApprovalGate()
-	if pathSource, ok := approvalGate.(interface {
-		PathGrants(session, project string) []pathgrant.Path
-	}); ok {
-		grantedRT.SetPathGrantsSource(pathSource.PathGrants)
-	} else {
-		grantedRT.SetDurableSource(func(projectID string) []grantedpath.Grant {
-			if approvalGate == nil {
-				return nil
-			}
-			return durableGrantedPaths(approvalGate.ListGrants(""), projectID)
-		})
-	}
-	releaseGrantedAccess := projectpaths.SetGrantedAccessSource(func(rootSession, projectID, abs string, write bool) (projectpaths.Access, bool) {
-		mode := grantedpath.ModeRead
-		if write {
-			mode = grantedpath.ModeWrite
-		}
-		g, ok := grantedRT.Covers(rootSession, projectID, abs, mode)
-		if !ok {
-			return projectpaths.Access{}, false
-		}
-		return projectpaths.Access{Path: g.Path, Tree: g.Tree}, true
-	})
-	deps.Resources.Track("granted-access-source", 22, func(context.Context) error { releaseGrantedAccess(); return nil })
+func registerSessionGrantLifecycle(r *Runtime, deps CheckpointDependencies, grantedRT *grantedpath.Runtime) error {
 	if err := r.Manager.Resources.RegisterCleanup("approval-run", 50, func(_ context.Context, sessionID string) error {
 		deps.Execution.Host.Authority.ReleaseSessionRun(sessionID)
 		r.SandboxReadPath.ReleaseRun(sessionID)
@@ -314,33 +289,6 @@ func wireGrantedAccess(r *Runtime, deps CheckpointDependencies) error {
 		}
 		return nil
 	})
-}
-
-func durableGrantedPaths(leases []hitl.ApprovalGrant, projectID string) []grantedpath.Grant {
-	var out []grantedpath.Grant
-	for _, lease := range leases {
-		if lease.Predicate.Path == nil || strings.TrimSpace(lease.Predicate.Path.Path) == "" {
-			continue
-		}
-		switch lease.Scope {
-		case hitl.ApprovalGrantScopeProject:
-			if strings.TrimSpace(lease.ProjectID) == "" || strings.TrimSpace(lease.ProjectID) != strings.TrimSpace(projectID) {
-				continue
-			}
-		case hitl.ApprovalGrantScopeDevice:
-		default:
-			continue
-		}
-		mode := grantedpath.ModeRead
-		if lease.Predicate.Path.Access == pathgrant.AccessWrite {
-			mode = grantedpath.ModeWrite
-		}
-		out = append(out, grantedpath.Grant{
-			ID: lease.ID, Path: lease.Predicate.Path.Path, Mode: mode,
-			Tree: lease.Predicate.Path.Tree, ExpiresAt: lease.ExpiresAt,
-		})
-	}
-	return out
 }
 
 type checkpointConsequenceDeriver struct {

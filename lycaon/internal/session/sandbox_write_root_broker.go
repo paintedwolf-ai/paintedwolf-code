@@ -114,9 +114,25 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return out, err
 	}
 	inRoots := confine.PathWithinRoots(proposed, writeRoots)
+	if provider, ok := b.Authority.(interface {
+		PathGrants(session, project string) []pathgrant.Path
+	}); ok {
+		for _, g := range provider.PathGrants(rootSessionID, in.ProjectID) {
+			if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessWrite) {
+				continue
+			}
+			if subject.Kind != confine.WriteSubjectOrdinary && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
+				continue
+			}
+			return command.SandboxWriteRootResult{
+				Authorized:        true,
+				ProposedWriteRoot: g.Path,
+			}, nil
+		}
+	}
 	if subject.Kind == confine.WriteSubjectOrdinary {
 		// Ordinary paths can use a covering chat grant.
-		for _, root := range b.Runtime.SessionWriteRoots(rootSessionID) {
+		for _, root := range grants {
 			if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}, proposed, pathgrant.AccessWrite) {
 				return command.SandboxWriteRootResult{
 					Authorized:        true,
@@ -128,7 +144,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 			return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 		}
 	} else {
-		for _, root := range b.Runtime.SessionWriteRoots(rootSessionID) {
+		for _, root := range grants {
 			if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: false}, proposed, pathgrant.AccessWrite) {
 				return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 			}

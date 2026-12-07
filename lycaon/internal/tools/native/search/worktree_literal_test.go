@@ -133,7 +133,7 @@ func TestWorktreeLiteralLearningPrunesNegativesAndPreservesSemantics(t *testing.
 	wt2 := filepath.Join(extBase, "wt-2")
 	gitCmd(t, h.root, "worktree", "add", "-q", "-b", "feat/lit-1", wt1)
 	gitCmd(t, h.root, "worktree", "add", "-q", "-b", "feat/lit-2", wt2)
-	installTreeGrants(t, wt1, wt2)
+	installTreeGrants(t, h, wt1, wt2)
 
 	corpus := map[string]string{
 		"src/match_a.go":      "package src\n// AlphaUniqueNeedle\n// SharedSecondQuery\n",
@@ -220,7 +220,7 @@ func TestWorktreeLiteralRevisionCorrectnessAndEditorDrafts(t *testing.T) {
 	extBase := externalNonTempDir(t)
 	wt := filepath.Join(extBase, "wt-rev")
 	gitCmd(t, h.root, "worktree", "add", "-q", "-b", "feat/lit-rev", wt)
-	installTreeGrants(t, wt)
+	installTreeGrants(t, h, wt)
 
 	origText := "package src\n// ZZZZ_PLACEHOLDER_TOKEN_HERE\n"
 	editText := "package src\n// AlphaMatchTokenInsertedHere\n"

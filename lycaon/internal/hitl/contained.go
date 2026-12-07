@@ -3,11 +3,13 @@ package hitl
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // Egress labels on Contained — locked vocabulary.
@@ -95,7 +97,9 @@ type ActionConfineInputs struct {
 	SessionScratchRoot string
 	SessionOutputRoot  string
 	// OverlayWriteRoots contains chat-scoped write grants.
-	OverlayWriteRoots   []string
+	OverlayWriteRoots []string
+	// PathGrants contains active session and project path grants from the gate.
+	PathGrants          []pathgrant.Path
 	PolicyWriteGrants   []confine.ProtectedPathGrant
 	ControlPlanePermits []*confine.ControlPlanePermit
 	// OverlayReadPaths contains chat-scoped protected read grants.
@@ -156,7 +160,50 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 		req.LoopbackConnect = true
 		req.LoopbackConnectPorts = append([]uint16(nil), in.LoopbackConnectPorts...)
 	}
+	applyPathGrantsToRequest(&req, in.PathGrants)
 	return req
+}
+
+func applyPathGrantsToRequest(req *confine.Request, grants []pathgrant.Path) {
+	for _, g := range grants {
+		p := pathgrant.Canonical(g.Path)
+		if p == "" || !filepath.IsAbs(p) {
+			continue
+		}
+		if g.Access == pathgrant.AccessWrite {
+			if confine.ControlPlaneWriteDenied(p) {
+				continue
+			}
+			if confine.ClassifyBlockedWrite(p).Kind != confine.WriteSubjectOrdinary {
+				pg := confine.NewProtectedPathGrantWithScope(p, g.Tree)
+				req.ProtectedWriteGrants = append(req.ProtectedWriteGrants, pg)
+				req.ProtectedReadGrants = append(req.ProtectedReadGrants, pg)
+				continue
+			}
+			if g.Tree {
+				req.GrantedWriteRoots = append(req.GrantedWriteRoots, p)
+				req.GrantedReadRoots = append(req.GrantedReadRoots, p)
+			} else {
+				req.GrantedWriteFiles = append(req.GrantedWriteFiles, p)
+				req.GrantedReadFiles = append(req.GrantedReadFiles, p)
+			}
+			continue
+		}
+		if g.Access == pathgrant.AccessRead {
+			if confine.ControlPlaneReadDenied(p) {
+				continue
+			}
+			if confine.ClassifyBlockedWrite(p).Kind != confine.WriteSubjectOrdinary {
+				req.ProtectedReadGrants = append(req.ProtectedReadGrants, confine.NewProtectedPathGrantWithScope(p, g.Tree))
+				continue
+			}
+			if g.Tree {
+				req.GrantedReadRoots = append(req.GrantedReadRoots, p)
+			} else {
+				req.GrantedReadFiles = append(req.GrantedReadFiles, p)
+			}
+		}
+	}
 }
 
 // ContainedForAction projects the action's one confine.Request onto Contained.
@@ -188,7 +235,7 @@ func ContainedFromConfinement(c *confine.Confinement, ok bool) Contained {
 		Egress:            ContainedEgressLabel(c.Network),
 		Roots:             append([]string(nil), c.Roots...),
 		WriteRoots:        writeRoots,
-		ReadRoots:         append([]string(nil), c.ReadRoots...),
+		ReadRoots:         mergeContainedReadRoots(c.ReadRoots, c.GrantedReadRoots),
 		SocketPathsDigest: confine.SocketPathsDigest(c.SocketGrants),
 		SocketCount:       len(c.SocketGrants),
 		DirectIP:          c.Network == confine.NetworkDirectIP,
@@ -262,6 +309,29 @@ func (c Contained) EffectiveBoundaryPermits() []BoundaryPermit {
 		})
 	}
 	return permits
+}
+
+func mergeContainedReadRoots(readRoots, grantedReadRoots []string) []string {
+	if len(grantedReadRoots) == 0 {
+		return append([]string(nil), readRoots...)
+	}
+	seen := make(map[string]struct{}, len(readRoots)+len(grantedReadRoots))
+	out := make([]string, 0, len(readRoots)+len(grantedReadRoots))
+	for _, r := range readRoots {
+		if _, ok := seen[r]; ok {
+			continue
+		}
+		seen[r] = struct{}{}
+		out = append(out, r)
+	}
+	for _, r := range grantedReadRoots {
+		if _, ok := seen[r]; ok {
+			continue
+		}
+		seen[r] = struct{}{}
+		out = append(out, r)
+	}
+	return out
 }
 
 func portSetDigest(ports []uint16) string {

@@ -2,10 +2,12 @@ package toolexecution
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -113,11 +115,67 @@ func (e *Boundary) overlayWriteRoots(ctx context.Context, tctx tools.ToolContext
 	return tools.UniqueRoots(roots)
 }
 
+// PathGrantsSource returns active path grants for a chat session and project.
+type PathGrantsSource func(session, project string) []pathgrant.Path
+
+// SetPathGrantsSource supplies unified path grants to review and execution.
+func (e *Boundary) SetPathGrantsSource(fn PathGrantsSource) {
+	if e != nil {
+		e.pathGrantsSource = fn
+	}
+}
+
+func (e *Boundary) pathGrantsProvider() func(session, project string) []pathgrant.Path {
+	if e == nil {
+		return nil
+	}
+	if e.pathGrantsSource != nil {
+		return e.pathGrantsSource
+	}
+	if e.Approvals != nil && e.Approvals.approvalGate != nil {
+		if provider, ok := e.Approvals.approvalGate.(interface {
+			PathGrants(session, project string) []pathgrant.Path
+		}); ok {
+			return provider.PathGrants
+		}
+	}
+	return nil
+}
+
+func (e *Boundary) pathGrants(tctx tools.ToolContext) []pathgrant.Path {
+	provider := e.pathGrantsProvider()
+	if provider == nil {
+		return nil
+	}
+	rootSession := strings.TrimSpace(tctx.Identity.ParentSessionID)
+	if rootSession == "" {
+		rootSession = strings.TrimSpace(tctx.Identity.SessionID)
+	}
+	return provider(rootSession, strings.TrimSpace(tctx.Identity.ProjectID))
+}
+
+func (e *Boundary) mergePathGrants(tctx tools.ToolContext) []pathgrant.Path {
+	fromGate := e.pathGrants(tctx)
+	if len(fromGate) == 0 {
+		return append([]pathgrant.Path(nil), tctx.Files.PathGrants...)
+	}
+	if len(tctx.Files.PathGrants) == 0 {
+		return fromGate
+	}
+	out := make([]pathgrant.Path, 0, len(tctx.Files.PathGrants)+len(fromGate))
+	out = append(out, tctx.Files.PathGrants...)
+	out = append(out, fromGate...)
+	return out
+}
+
 // ActionConfineInputsForContext maps an invocation context onto the one
 // per-action confine construction input (hitl.ActionConfineRequest).
 
 // actionConfineRequest is the executor's gate-side view of the request the
 // spawn path will apply for this action.
 func (e *Boundary) actionConfineRequest(ctx context.Context, tctx tools.ToolContext) confine.Request {
+	if len(tctx.Files.PathGrants) == 0 {
+		tctx.Files.PathGrants = e.pathGrants(tctx)
+	}
 	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tctx, e.overlayWriteRoots(ctx, tctx)))
 }
