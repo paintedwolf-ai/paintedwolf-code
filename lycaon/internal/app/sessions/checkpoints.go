@@ -83,12 +83,13 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	r.Manager.SetSandboxPathGrantRuntime(writeRootRT)
 	readPathRT := approvalstate.NewSandboxPathGrantRuntime()
 	r.SandboxReadPath = readPathRT
-	if pathSource, ok := deps.Execution.Host.Authority.ApprovalGate().(interface {
-		PathGrants(session, project string) []pathgrant.Path
-	}); ok {
-		writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
-		readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
+	pathSource, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.PathGrantReader)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement PathGrantReader", deps.Execution.Host.Authority.ApprovalGate())
 	}
+	r.ApprovalGate = deps.Execution.Host.Authority.ApprovalGate()
+	writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
+	readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	r.SandboxListen = listenRT
 	r.Manager.SetSandboxListenRuntime(listenRT)
@@ -100,7 +101,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	releaseOwnedLoopback := confine.SetOwnedLoopbackResolver(ownedLoopbackResolver(loopbackProv, deps.Execution.Host.Authority.ApprovalPosture))
 	deps.Resources.Track("owned-loopback-observation", 22, releaseOwnedLoopback)
 
-	if err := wireGrantedAccess(r, deps); err != nil {
+	if err := wireGrantedAccess(r, deps, pathSource); err != nil {
 		return err
 	}
 	if err := r.wireCredentialFiles(ctx, deps); err != nil {
@@ -265,15 +266,10 @@ func wireToolApprovalCheckpointHooks(ctx context.Context, mgr *hitl.Checkpoints,
 	return nil
 }
 
-func wireGrantedAccess(r *Runtime, deps CheckpointDependencies) error {
+func wireGrantedAccess(r *Runtime, deps CheckpointDependencies, pathSource hitl.PathGrantReader) error {
 	grantedRT := grantedpath.NewRuntime()
 	r.GrantedPath = grantedRT
-	approvalGate := deps.Execution.Host.Authority.ApprovalGate()
-	if pathSource, ok := approvalGate.(interface {
-		PathGrants(session, project string) []pathgrant.Path
-	}); ok {
-		grantedRT.SetPathGrantsSource(pathSource.PathGrants)
-	}
+	grantedRT.SetPathGrantsSource(pathSource.PathGrants)
 	releaseGrantedAccess := projectpaths.SetGrantedAccessSource(func(rootSession, projectID, abs string, write bool) (projectpaths.Access, bool) {
 		mode := grantedpath.ModeRead
 		if write {

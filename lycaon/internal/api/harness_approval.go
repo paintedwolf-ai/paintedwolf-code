@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/socketref"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -36,6 +37,10 @@ type harnessToolApprovalReq struct {
 	DeclaredHosts []string `json:"declared_hosts"`
 	// Secret seeds an outbound secret-screen card.
 	Secret *harnessSecretReq `json:"secret"`
+	// PathSubjects seeds a unified path_access card via hitl.PathAccessPlan.
+	PathSubjects []hitl.ApprovalPathSubject `json:"path_subjects"`
+	// ReuseCeiling optionally caps durations for harness rendering (e.g. "none" to make "once" primary).
+	ReuseCeiling string `json:"reuse_ceiling"`
 }
 
 // harnessSecretReq seeds one outbound secret card. Surface supplies the closed
@@ -155,6 +160,10 @@ func (s *HarnessControl) handleHarnessToolApprovalCheckpoint(w http.ResponseWrit
 	applyHarnessDeclaredEndpoints(&cpReq, req)
 	applyHarnessSecretScreen(&cpReq, req, band, code)
 	applyHarnessFileChanges(&cpReq, req.FileChanges)
+	if err := applyHarnessPathSubjects(&cpReq, req, command, band, code); err != nil {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, err.Error())
+		return
+	}
 	dec, err := s.checkpoints.RequestCheckpoint(ctx, cpReq)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
@@ -168,6 +177,44 @@ func (s *HarnessControl) handleHarnessToolApprovalCheckpoint(w http.ResponseWrit
 		"command":       command,
 		"note":          fmt.Sprintf("pending tool_approval for %q", command),
 	})
+}
+
+// applyHarnessPathSubjects seeds a unified path_access approval plan.
+func applyHarnessPathSubjects(
+	cpReq *hitl.CheckpointRequest,
+	req harnessToolApprovalReq,
+	command string,
+	band wire.ConsequenceBand,
+	code wire.ConsequenceCode,
+) error {
+	if cpReq == nil || len(req.PathSubjects) == 0 || cpReq.ProposedAction == nil {
+		return nil
+	}
+	subjects := make([]pathgrant.Subject, 0, len(req.PathSubjects))
+	for _, s := range req.PathSubjects {
+		subjects = append(subjects, pathgrant.Subject{
+			Requested: s.Requested,
+			Path:      s.Path,
+			Access:    s.Access,
+			Folder:    s.Folder,
+			Exact:     s.Exact,
+			Create:    append([]string(nil), s.Create...),
+		})
+	}
+	opts := []hitl.PathAccessPlanOption{
+		hitl.WithPathDecision(cpReq.Decision),
+		hitl.WithPathPresentation(cpReq.ProposedAction.Invocation.Tool, command, band, code, nil),
+	}
+	if strings.EqualFold(strings.TrimSpace(req.ReuseCeiling), "none") {
+		opts = append(opts, hitl.WithPathReuseCeiling(gate.ScopeNone))
+	}
+	plan, err := hitl.PathAccessPlan(subjects, *cpReq.ProposedAction, opts...)
+	if err != nil {
+		return err
+	}
+	cpReq.Title = plan.Subject.Title
+	cpReq.ApprovalPlan = plan
+	return nil
 }
 
 // applyHarnessDeclaredEndpoints seeds a provider destination set.
