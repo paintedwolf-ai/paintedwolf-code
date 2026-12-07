@@ -57,6 +57,37 @@ webE2e.describe("nav single selection", () => {
     await expect(searchSurface).toHaveAttribute("inert", "");
   });
 
+  webE2e("loaded default query dismisses completion before the active stage", async ({ page }) => {
+    await bootstrapChatSession(page);
+
+    const config = page.getByTestId("project-configuration-entry");
+    const search = page.getByTestId("project-search-entry");
+
+    await config.click();
+    await expect(config).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("project-context-view")).toBeVisible();
+
+    await search.click();
+    // Search opens as a full stage.
+    await expect(page.getByTestId("global-search-view")).toBeVisible();
+    // Only the active destination stays selected.
+    const searchSurface = page.locator('[data-resident-key$=":search"]');
+    await expect(searchSurface).toHaveAttribute("data-resident", "active");
+    await expect(config).not.toHaveAttribute("aria-pressed", "true");
+
+    const query = searchSurface.getByRole("combobox", { name: "Search query" });
+    await expect(query).toHaveValue("kind:code");
+    await expect(query).toBeFocused();
+    await expect(query).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(query).toHaveAttribute("aria-expanded", "false");
+    await expect(searchSurface).toHaveAttribute("data-resident", "active");
+
+    await page.keyboard.press("Escape");
+    await expect(searchSurface).toHaveAttribute("data-resident", "idle");
+    await expect(searchSurface).toHaveAttribute("inert", "");
+  });
+
   for (const started of [false, true]) {
     webE2e(`New chat leaves configuration with a ${started ? "started" : "empty"} session`, async ({
       page, request,
