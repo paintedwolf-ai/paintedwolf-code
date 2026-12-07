@@ -189,8 +189,8 @@ export function FilesTree(props: FilesTreeProps) {
     props.onOpenWorkerDetail?.(workerId, section);
   };
   const workerWorkspace = (workspaceKey: string) => {
-    const fromState = state()?.worker_workspaces?.find((ws) => ws.workspace_key === workspaceKey);
-    return fromState ?? workerWorkspaceDescriptor(props.projectId, workspaceKey);
+    return workerWorkspaceDescriptor(props.projectId, workspaceKey)
+      ?? state()?.worker_workspaces?.find((ws) => ws.workspace_key === workspaceKey);
   };
   const collapseAll = (scope?: FilesTreeFolderScope) => {
     const targets = scope ? [scope] : props.roots.map(root => ({ rootId: root.id, dir: "." }));
