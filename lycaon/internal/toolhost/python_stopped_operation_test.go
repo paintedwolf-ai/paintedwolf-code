@@ -124,6 +124,9 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 	})
 	testutil.FailErr(t, "construct toolhost runtime", err)
 
+	surfCatalog, err := surfacecatalog.Load()
+	testutil.FailErr(t, "load surface catalog", err)
+
 	surfaces := []struct {
 		id              string
 		workersInFlight int
@@ -145,12 +148,11 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 
 	for _, sc := range surfaces {
 		t.Run(sc.id, func(t *testing.T) {
-			spec, ok := surfacecatalog.SurfaceByID(sc.id)
-			if !ok {
-				t.Fatalf("surface %q not found in catalog", sc.id)
-			}
-			if !slices.Contains(spec.Floor, "command") || !slices.Contains(spec.Floor, "python") {
-				t.Fatalf("%s floor = %v, want both command and python", sc.id, spec.Floor)
+			spec, err := surfCatalog.Surface(sc.id)
+			testutil.FailErr(t, "load surface "+sc.id, err)
+			floor := spec.FloorTools()
+			if !slices.Contains(floor, "command") || !slices.Contains(floor, "python") {
+				t.Fatalf("%s floor = %v, want both command and python", sc.id, floor)
 			}
 
 			ps, err := rt.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
@@ -185,7 +187,7 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 				},
 				Turn: tools.InvocationTurn{
 					TurnSurfaceID:        sc.id,
-					TurnOfferedToolNames: append([]string(nil), spec.Floor...),
+					TurnOfferedToolNames: append([]string(nil), floor...),
 					WorkersInFlight:      sc.workersInFlight,
 					ResultsPending:       sc.resultsPending,
 					DirectWorkReturns:    sc.directReturns,
@@ -217,21 +219,25 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 			}
 
 			// Verify AdmissionObserver admits filesystem read and stops write, HTTP, and subprocess.
-			obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
-				ExecutionID:    "exec-" + sc.id,
-				CallID:         baseTC.Identity.ToolCallID,
-				Actor:          baseTC.Identity.Agent,
-				Surface:        sc.id,
-				ReadOnly:       req.ReadOnly,
-				AllowedEffects: req.AllowedEffects,
-				AllowedRoots:   []string{"root-main"},
-				Policy:         req.Policy,
-			})
-			if dec := obs.Observe(ctx, pythonruntime.ReachedOperation{
+			newObs := func() *pythonadmission.AdmissionObserver {
+				return pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
+					ExecutionID:    "exec-" + sc.id,
+					CallID:         baseTC.Identity.ToolCallID,
+					Actor:          baseTC.Identity.Agent,
+					Surface:        sc.id,
+					ReadOnly:       req.ReadOnly,
+					AllowedEffects: req.AllowedEffects,
+					AllowedRoots:   []string{"root-main"},
+					Policy:         req.Policy,
+				})
+			}
+			dec, err := newObs().Admit(ctx, pythonruntime.ReachedOperation{
 				Family:    pythonruntime.EffectFilesystemRead,
 				Operation: "open",
 				Target:    pythonruntime.CanonicalTarget{RootID: "root-main", RelPath: "input.txt"},
-			}); dec.Kind != pythonruntime.DecisionAllow {
+			})
+			testutil.FailErr(t, sc.id+" read admit", err)
+			if dec.Kind != pythonruntime.DecisionAllow {
 				t.Fatalf("%s read admission = %+v, want DecisionAllow", sc.id, dec)
 			}
 			for _, op := range []pythonruntime.ReachedOperation{
@@ -239,7 +245,8 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 				{Family: pythonruntime.EffectHTTP, Operation: "http.request"},
 				{Family: pythonruntime.EffectSubprocess, Operation: "subprocess"},
 			} {
-				dec := obs.Observe(ctx, op)
+				dec, err := newObs().Admit(ctx, op)
+				testutil.FailErr(t, sc.id+" "+string(op.Family)+" admit", err)
 				if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != pythonruntime.StopEffectNotAllowed {
 					t.Fatalf("%s %s admission = %+v, want StopEffectNotAllowed", sc.id, op.Family, dec)
 				}
@@ -256,7 +263,7 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 			}
 
 			fmt.Fprintf(&receipt, "## Surface `%s`\n\n", sc.id)
-			fmt.Fprintf(&receipt, "- **Floor tools:** `%s`\n", strings.Join(spec.Floor, "`, `"))
+			fmt.Fprintf(&receipt, "- **Floor tools:** `%s`\n", strings.Join(floor, "`, `"))
 			fmt.Fprintf(&receipt, "- **Command effects:** `%v`\n", spec.CommandEffects)
 			fmt.Fprintf(&receipt, "- **Live facts:** `workers_in_flight=%d`, `results_pending=%d`, `direct_work_returns=%v`\n\n",
 				sc.workersInFlight, sc.resultsPending, sc.directReturns)
