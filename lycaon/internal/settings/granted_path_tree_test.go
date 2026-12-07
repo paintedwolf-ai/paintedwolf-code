@@ -220,7 +220,7 @@ func TestOutsideReadAsksWithFileAccessAtEveryPosture(t *testing.T) {
 			if !res.Required() || res.Decision == nil || res.Decision.Primary != api.GateOutsideRootsRead {
 				t.Fatalf("%s: %s outside the roots must ask outside_roots_read, got %+v", posture, tool, res)
 			}
-			if len(res.FileAccess) != 1 || res.FileAccess[0].Path != grantedpath.Normalize(dir) || res.FileAccess[0].Write {
+			if len(res.FileAccess) != 1 || res.FileAccess[0].Path != grantedpath.Normalize(dir) || res.FileAccess[0].Access != pathgrant.AccessRead {
 				t.Fatalf("%s: %s must carry read access for %s, got %+v", posture, tool, dir, res.FileAccess)
 			}
 		}

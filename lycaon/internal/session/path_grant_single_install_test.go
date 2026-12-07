@@ -2,12 +2,12 @@ package session_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/api/capabilityadmin"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -25,11 +25,11 @@ type captureApproveCheckpoints struct {
 	hitl.CheckpointManager
 	mu         sync.Mutex
 	plans      []*hitl.ApprovalPlan
-	installer  *capabilityadmin.Installation
+	gate       *settings.RuleApprovalGate
 	selectRung hitl.ApprovalOptionRung
 }
 
-func (c *captureApproveCheckpoints) RequestCheckpoint(ctx context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointDecision, error) {
+func (c *captureApproveCheckpoints) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	c.mu.Lock()
 	c.plans = append(c.plans, req.ApprovalPlan)
 	c.mu.Unlock()
@@ -46,27 +46,39 @@ func (c *captureApproveCheckpoints) RequestCheckpoint(ctx context.Context, req h
 	if chosen.ID == "" {
 		chosen = req.ApprovalPlan.Options[0]
 	}
-	for i := range chosen.Authority {
-		if chosen.Authority[i].Grant != nil && !chosen.Authority[i].Grant.Granted() {
-			g := *chosen.Authority[i].Grant
+	for _, delta := range chosen.Authority {
+		if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil {
+			return nil, fmt.Errorf("unexpected non-generic_grant delta %q", delta.Kind)
+		}
+		g := *delta.Grant
+		if !g.Granted() {
 			g.GrantedByPersonID = testutil.HostOwner().ID
-			chosen.Authority[i].Grant = &g
+		}
+		if _, err := c.gate.ApplyGrant(g); err != nil {
+			return nil, err
 		}
 	}
-	if _, err := c.installer.InstallApprovalOption(ctx, "cp-i8-"+chosen.ID, chosen); err != nil {
-		return nil, err
-	}
-	return &hitl.CheckpointDecision{
+	return &hitl.CheckpointResponse{
 		CheckpointID: "cp-i8-" + chosen.ID,
 		Status:       hitl.DecisionStatusApproved,
+		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }
 
-func (c *captureApproveCheckpoints) WaitForDecision(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
+func (c *captureApproveCheckpoints) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{
-		ID:     id,
-		Status: hitl.DecisionStatusApproved,
+		CheckpointID: id,
+		Status:       hitl.DecisionStatusApproved,
+		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
+}
+
+func (c *captureApproveCheckpoints) ApprovalReviewSuppressed(_ context.Context, _, _ string) (bool, error) {
+	return false, nil
+}
+
+func (c *captureApproveCheckpoints) SessionApprovalDenied(_ context.Context, _ string) (bool, error) {
+	return false, nil
 }
 
 // TestI8EachBrokerInstallsExactlyOneGrantPerApproval verifies invariant I8:
@@ -86,20 +98,13 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 	readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 	grantedRT.SetPathGrantsSource(ruleGate.PathGrants)
 
-	installer := &capabilityadmin.Installation{
-		Gate:         ruleGate,
-		WriteRoots:   writeRT,
-		ReadPaths:    readRT,
-		GrantedPaths: grantedRT,
-	}
-
 	t.Run("write_root_broker_chat_and_durable", func(t *testing.T) {
 		for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungChat, hitl.ApprovalRungDevice} {
 			t.Run(string(rung), func(t *testing.T) {
 				targetDir := pathgrant.Canonical(filepath.Join(t.TempDir(), "wr-"+string(rung)))
 				testutil.FailErr(t, "mkdir target", os.MkdirAll(targetDir, 0o755))
 				chatID := "chat-wr-" + string(rung)
-				chks := &captureApproveCheckpoints{installer: installer, selectRung: rung}
+				chks := &captureApproveCheckpoints{gate: ruleGate, selectRung: rung}
 				broker := &session.WriteRootCheckpointBroker{
 					Checkpoints: chks,
 					Runtime:     writeRT,
@@ -166,7 +171,7 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 		protected := pathgrant.Canonical(filepath.Join(t.TempDir(), "protected.key"))
 		testutil.FailErr(t, "write protected", os.WriteFile(protected, []byte("secret"), 0o600))
 		chatID := "chat-rp"
-		chks := &captureApproveCheckpoints{installer: installer, selectRung: hitl.ApprovalRungChat}
+		chks := &captureApproveCheckpoints{gate: ruleGate, selectRung: hitl.ApprovalRungChat}
 		broker := &session.WriteRootCheckpointBroker{
 			Checkpoints: chks,
 			Runtime:     writeRT,
@@ -238,7 +243,7 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 				break
 			}
 		}
-		_, err := installer.InstallApprovalOption(t.Context(), "cp-gp", hitl.GrantOption(chatOffer))
+		_, err := ruleGate.ApplyGrant(*chatOffer.Authority[0].Grant)
 		testutil.FailErr(t, "install native path grant", err)
 		if _, ok := grantedRT.Covers(chatID, "proj-i8", outsideFile, grantedpath.ModeWrite); !ok {
 			t.Fatal("grantedpath.Runtime did not observe gate path grant")

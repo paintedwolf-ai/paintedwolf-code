@@ -78,7 +78,7 @@ func TestPathGrantRecordUpgradeFromRevision4AndPreviousHead(t *testing.T) {
 	root := pathgrant.Canonical(t.TempDir())
 
 	t.Run("revision_4_store", func(t *testing.T) {
-		dbPath := copyCorpusStore(t, "v1.0.3-rc1")
+		dbPath := copyCorpusStore(t, "1.0.3-rc1")
 		before := seedLegacyChatGrantRows(t, dbPath, root)
 		t.Logf("rev4 before chat_grants kinds: %v", before)
 
@@ -87,7 +87,7 @@ func TestPathGrantRecordUpgradeFromRevision4AndPreviousHead(t *testing.T) {
 	})
 
 	t.Run("previous_head_session_delete_reclamations", func(t *testing.T) {
-		dbPath := copyCorpusStore(t, "v1.0.3-rc1")
+		dbPath := copyCorpusStore(t, "1.0.3-rc1")
 
 		// First upgrade the rev4 store to the previous head shape (session-delete-reclamations).
 		var released []migrations.Baseline
