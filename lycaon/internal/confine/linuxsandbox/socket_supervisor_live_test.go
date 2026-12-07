@@ -183,7 +183,7 @@ func approveSupervisorSocket(t *testing.T, ctx context.Context, workspace, path 
 	store, err := settings.NewApprovalStoreAt(filepath.Join(filepath.Dir(path), "approvals.yaml"))
 	testutil.FailErr(t, "supervisor approval store", err)
 	t.Cleanup(store.Close)
-	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	runtime := approvalstate.NewSocketCapabilityRuntime(approvalGate)
 	t.Cleanup(runtime.Close)
 	deps := apitestdeps.Deps{Database: database, Checkpoints: checkpoints, ApprovalGate: approvalGate, Settings: &settings.Service{Approvals: store}}

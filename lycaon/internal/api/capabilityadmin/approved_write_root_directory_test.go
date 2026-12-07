@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -20,7 +21,7 @@ func TestApprovedWriteRootDirectoryCreatesBeforeInstallingGrant(t *testing.T) {
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve parent", err)
 	path := filepath.Join(parent, "new")
-	gate := settings.NewRuleApprovalGate(nil)
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	writeRT := approvalstate.NewSandboxPathGrantRuntime()
 	writeRT.SetPathGrantsSource(gate.PathGrants, pathgrant.AccessWrite)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
@@ -56,7 +57,7 @@ func TestApprovedWriteRootDirectoryFailureLeavesNoGrant(t *testing.T) {
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve parent", err)
 	first, occupied := filepath.Join(parent, "new"), filepath.Join(parent, "occupied")
-	gate := settings.NewRuleApprovalGate(nil)
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	writeRT := approvalstate.NewSandboxPathGrantRuntime()
 	writeRT.SetPathGrantsSource(gate.PathGrants, pathgrant.AccessWrite)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}

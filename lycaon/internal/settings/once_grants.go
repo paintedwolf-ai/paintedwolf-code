@@ -10,6 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
+// NewMemoryCapabilityGrantStore constructs an in-memory RuleApprovalGate
+// implementing hitl.CapabilityGrantStore for isolated runtime views and tests.
+func NewMemoryCapabilityGrantStore() hitl.CapabilityGrantStore {
+	return &RuleApprovalGate{grants: newSessionGrants()}
+}
+
 type onceGrantSlot struct {
 	grant              hitl.ApprovalGrant
 	rootSessionID      string

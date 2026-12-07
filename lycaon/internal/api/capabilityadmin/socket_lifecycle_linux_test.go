@@ -45,7 +45,7 @@ func socketLifecycleFixture(t *testing.T) (*Handler, *approvalstate.SocketCapabi
 	resolved.Binding = owner.Binding()
 	saved, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
-	gate := settings.NewRuleApprovalGate(saved, settingstest.EmptySources())
+	gate := settings.NewRuleApprovalGate(saved, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	runtime := approvalstate.NewSocketCapabilityRuntime(gate)
 	t.Cleanup(runtime.Close)
 	handler := New(&httpio.Responder{Logger: slog.Default()}, withHost(t, Deps{Settings: &settings.Service{Approvals: saved}, Gate: gate}))

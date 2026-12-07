@@ -45,7 +45,7 @@ func NewDirectIPCapabilityRuntime(stores ...hitl.CapabilityGrantStore) *DirectIP
 		}
 	}
 	if store == nil {
-		store = settings.NewRuleApprovalGate(nil)
+		store = settings.NewMemoryCapabilityGrantStore()
 	}
 	return &DirectIPCapabilityRuntime{store: store}
 }

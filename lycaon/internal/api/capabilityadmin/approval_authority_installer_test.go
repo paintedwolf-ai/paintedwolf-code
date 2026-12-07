@@ -94,7 +94,7 @@ func TestApprovalRecoveryRevokesOnlyItsInstalledAskQuiet(t *testing.T) {
 }
 
 func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
-	gate := settings.NewRuleApprovalGate(nil)
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	listenRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionListen)
 	past := time.Now().UTC().Add(-time.Minute)
@@ -130,7 +130,7 @@ func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
 }
 
 func TestInstallGrantedPathWidensAccess(t *testing.T) {
-	gate := settings.NewRuleApprovalGate(nil)
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	rt := grantedpath.NewRuntime()
 	rt.SetPathGrantsSource(gate.PathGrants)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
@@ -149,7 +149,7 @@ func TestInstallGrantedPathWidensAccess(t *testing.T) {
 }
 
 func TestInstallGrantedPathKeepsDirection(t *testing.T) {
-	gate := settings.NewRuleApprovalGate(nil)
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	rt := grantedpath.NewRuntime()
 	rt.SetPathGrantsSource(gate.PathGrants)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
@@ -166,7 +166,7 @@ func TestInstallGrantedPathKeepsDirection(t *testing.T) {
 }
 
 func TestGrantedPathRollbackPreservesIndependentApproval(t *testing.T) {
-	gate := settings.NewRuleApprovalGate(nil)
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	rt := grantedpath.NewRuntime()
 	rt.SetPathGrantsSource(gate.PathGrants)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
@@ -188,7 +188,7 @@ func TestGrantedPathRollbackPreservesIndependentApproval(t *testing.T) {
 }
 
 func TestInstallGrantedPathTreeCoversDescendants(t *testing.T) {
-	gate := settings.NewRuleApprovalGate(nil)
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	rt := grantedpath.NewRuntime()
 	rt.SetPathGrantsSource(gate.PathGrants)
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
@@ -216,7 +216,7 @@ func TestControlPlanePermitInstallationKeepsReadAndWriteSeparate(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", state)
 	target := filepath.Join(state, "authority")
 	testutil.FailErr(t, "seed state", os.WriteFile(target, []byte("fixture"), 0o600))
-	gate := settings.NewRuleApprovalGate(nil)
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	readRT := approvalstate.NewSandboxPathGrantRuntime()
 	readRT.SetGrantStore(gate)
 	writeRT := approvalstate.NewSandboxPathGrantRuntime()
