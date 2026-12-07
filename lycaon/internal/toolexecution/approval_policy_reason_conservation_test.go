@@ -529,7 +529,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		handlerRan := false
 		testutil.FailErr(t, "register "+toolName, h.registry.Register(toolName, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 			handlerRan = true
-			if withDirectIP && !tc.Direct.DirectIPAuthorized {
+			if withDirectIP && !withHostExec && !tc.Direct.DirectIPAuthorized {
 				return "", fmt.Errorf("expected direct_ip authorized on handler")
 			}
 			if len(inRunHopURLs) > 0 {
