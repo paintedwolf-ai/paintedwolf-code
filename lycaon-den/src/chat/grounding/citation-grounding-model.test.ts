@@ -67,6 +67,22 @@ describe("citation-grounding-model", () => {
     ]);
   });
 
+  it("carries tool_call_id to cited evidence rows and omits blank values", () => {
+    const view = buildCitationGroundingView({
+      traced: true,
+      cited_evidence: [
+        { handle: "command#1", tool_call_id: " call-1 ", verdict: "traced" },
+        { handle: "page#2", tool_call_id: "   ", verdict: "traced" },
+        { handle: "read#3", path: "a.go", verdict: "matched" },
+      ],
+    });
+    expect(view.citedEvidence.map((row) => row.toolCallId)).toEqual([
+      "call-1",
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("hides chicklets when every check was vacuous", () => {
     const grounding = {
       traced: true,

@@ -104,7 +104,9 @@ func TestCanceledWorkerProjectionPreservesProofOnRetry(t *testing.T) {
 		t.Fatalf("cancellation identity=%+v", meta)
 	}
 	envelope, ok := workercompletion.ParseWorkerCompletionEnvelope(meta.Envelope)
-	if !ok || envelope.State != "canceled" || envelope.Summary != result.Summary || !reflect.DeepEqual(envelope.Proof.ChangedPaths, result.ChangeReport.ChangedPaths) {
+	if !ok || envelope.State != "canceled" || envelope.Summary != result.Summary ||
+		envelope.Proof.Changed == nil || envelope.Proof.Changed.Files != 1 ||
+		!reflect.DeepEqual(envelope.Proof.Changed.Sample, result.ChangeReport.ChangedPaths) {
 		t.Fatalf("cancellation proof=%+v parsed=%v", envelope, ok)
 	}
 }

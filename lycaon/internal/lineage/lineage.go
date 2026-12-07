@@ -449,17 +449,89 @@ func holderOf(pid int) (*Lineage, bool) {
 	return nil, false
 }
 
+// PeerResolver attributes a loopback connection to one of the given lineage
+// pipe handles when local /proc inspection cannot cross a protected launch
+// user-namespace boundary. Implementations must fail closed (ok == false)
+// whenever the peer cannot be positively verified to hold both the loopback
+// client socket and a writable end of one of the requested handles.
+type PeerResolver func(local, remote netip.AddrPort, handles []uint64) (pid int, handle uint64, ok bool)
+
+var (
+	peerResolverMu sync.RWMutex
+	peerResolver   PeerResolver
+)
+
+// SetPeerResolver installs or clears the fallback loopback peer resolver used
+// under protected launch when the engine runs in a nested user namespace and
+// brokered descendants run in the initial user namespace.
+func SetPeerResolver(fn PeerResolver) {
+	peerResolverMu.Lock()
+	peerResolver = fn
+	peerResolverMu.Unlock()
+}
+
 // OfPeer returns the lineage owning the process on the far end of a loopback
 // connection, given the listener's own address and the client address.
 func OfPeer(local, remote netip.AddrPort) (*Lineage, bool) {
 	if !supported {
 		return nil, false
 	}
-	pid, ok := peerPID(local, remote)
-	if !ok {
+	if pid, ok := peerPID(local, remote); ok {
+		if l, found := Of(pid); found {
+			return l, true
+		}
+	}
+	return resolvePeerExternally(local, remote)
+}
+
+func resolvePeerExternally(local, remote netip.AddrPort) (*Lineage, bool) {
+	peerResolverMu.RLock()
+	resolver := peerResolver
+	peerResolverMu.RUnlock()
+	if resolver == nil {
 		return nil, false
 	}
-	return Of(pid)
+	registry.mu.Lock()
+	candidates := make([]*Lineage, 0, len(registry.live)+len(registry.retired))
+	for _, l := range registry.live {
+		candidates = append(candidates, l)
+	}
+	candidates = append(candidates, registry.retired...)
+	registry.mu.Unlock()
+
+	handles := make([]uint64, 0, len(candidates))
+	byHandle := make(map[uint64]*Lineage, len(candidates))
+	for _, l := range candidates {
+		l.mu.Lock()
+		released := l.released
+		l.mu.Unlock()
+		if released || l.peer == 0 {
+			continue
+		}
+		if _, seen := byHandle[l.peer]; seen {
+			continue
+		}
+		byHandle[l.peer] = l
+		handles = append(handles, l.peer)
+	}
+	if len(handles) == 0 {
+		return nil, false
+	}
+	pid, handle, ok := resolver(local, remote, handles)
+	if !ok || pid <= 0 || handle == 0 {
+		return nil, false
+	}
+	l, exists := byHandle[handle]
+	if !exists {
+		return nil, false
+	}
+	l.mu.Lock()
+	released := l.released
+	l.mu.Unlock()
+	if released {
+		return nil, false
+	}
+	return l, true
 }
 
 // Supported reports whether this platform can observe descendants. A platform

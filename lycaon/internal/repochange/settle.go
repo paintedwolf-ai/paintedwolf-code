@@ -20,21 +20,26 @@ func checkSentinelDevice(a, b string, fallback func(a, b string) bool) bool {
 	return true
 }
 
-// SettleRootStatus flushes the root's platform watcher barrier and waits until
-// the debouncer reaches quiet, distinguishing SettleQuiet, SettleUnproven (no
-// sentinel barrier available), and SettleUnsettled (timed out or canceled).
-func SettleRootStatus(ctx context.Context, root string, grace, maxWait time.Duration) SettleStatus {
-	return processWatchers().SettleStatus(ctx, root, grace, maxWait)
+// SettleRootStatus flushes the root's platform watcher barrier, expedites any
+// pending debounced burst, and waits for delivery under one maxWait deadline.
+func SettleRootStatus(ctx context.Context, root string, maxWait time.Duration) SettleStatus {
+	return processWatchers().SettleStatus(ctx, root, maxWait)
 }
 
-// SettleStatus flushes any live watcher for root into the debouncer, then waits
-// for the debouncer to reach quiet.
-func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, grace, maxWait time.Duration) SettleStatus {
-	if r == nil {
-		return SettleQuiet
-	}
+// SettleStatus flushes any live watcher for root into the debouncer, expedites
+// pending bursts, and waits for every pending or running delivery for root to
+// finish under one maxWait deadline.
+func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait time.Duration) SettleStatus {
 	if maxWait <= 0 {
 		return SettleUnsettled
+	}
+	settleCtx, cancel := context.WithTimeout(ctx, maxWait)
+	defer cancel()
+	if settleCtx.Err() != nil {
+		return SettleUnsettled
+	}
+	if r == nil {
+		return SettleUnwatched
 	}
 	key, err := filepath.Abs(root)
 	if err != nil || key == "" {
@@ -44,15 +49,19 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, grace, 
 	w := r.byDir[key]
 	r.mu.Unlock()
 	if w != nil {
-		flushCtx, cancel := context.WithTimeout(ctx, maxWait)
-		status := w.flushStatus(flushCtx)
-		cancel()
-		if status != SettleQuiet {
+		if status := w.flushStatus(settleCtx); status != SettleQuiet {
 			return status
 		}
 	}
-	if !r.debounce.WaitQuiet(ctx, key, grace, maxWait) {
-		return SettleUnsettled
+	for _, done := range r.debounce.expedite(key) {
+		select {
+		case <-done:
+		case <-settleCtx.Done():
+			return SettleUnsettled
+		}
+	}
+	if w == nil {
+		return SettleUnwatched
 	}
 	return SettleQuiet
 }

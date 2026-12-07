@@ -254,7 +254,14 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 				_ = file.Close()
 			}
 		}()
-		code, sig, ended, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, lineageMarkerFile(), helperRefusalFile(), inherited)
+		marker, err := dupLineageMarkerForChild()
+		if err != nil {
+			return err
+		}
+		if marker != nil {
+			defer func() { _ = marker.Close() }()
+		}
+		code, sig, ended, err := linuxsandbox.Relaunch(self, args, profile, plan.Network, marker, helperRefusalFile(), inherited)
 		if err != nil {
 			return err
 		}
@@ -287,7 +294,7 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 	// Only the target's tree should hold the marker once it runs.
 	releaseMarker := func() {
 		closePinnedHelperInputs()
-		if lineageMarkerFile() != nil {
+		if hasLineageMarker() {
 			_ = syscall.Close(lineage.ChildFD)
 		}
 	}
@@ -307,13 +314,25 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 	return nil
 }
 
-// lineageMarkerFile is the descendant marker at its documented descriptor,
-// when this helper was given one.
-func lineageMarkerFile() *os.File {
-	if _, err := unix.FcntlInt(uintptr(lineage.ChildFD), unix.F_GETFD, 0); err != nil {
-		return nil
+// hasLineageMarker reports whether this helper holds the descendant marker at
+// its documented descriptor, without wrapping it in an *os.File finalizer.
+func hasLineageMarker() bool {
+	_, err := unix.FcntlInt(uintptr(lineage.ChildFD), unix.F_GETFD, 0)
+	return err == nil
+}
+
+// dupLineageMarkerForChild returns a private cloexec duplicate of the lineage
+// marker for cmd.ExtraFiles so no *os.File GC finalizer can ever close
+// lineage.ChildFD in the outer helper while its forwarder dials the broker.
+func dupLineageMarkerForChild() (*os.File, error) {
+	if !hasLineageMarker() {
+		return nil, nil
 	}
-	return os.NewFile(uintptr(lineage.ChildFD), "lineage-marker")
+	dupFD, err := unix.FcntlInt(uintptr(lineage.ChildFD), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(dupFD), "lineage-marker-child"), nil
 }
 
 // planCompiler expresses the ordered filesystem rules as Landlock grants and

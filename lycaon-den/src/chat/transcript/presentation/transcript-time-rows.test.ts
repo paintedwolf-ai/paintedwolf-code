@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { Message, TurnClock } from "../../../api/types.ts";
 import { createCalendarTimeFormat } from "../../../time/calendar-time.ts";
 import type { DisplayTranscriptItem } from "../projection/transcript-item-model.ts";
-import { withTranscriptTimeRows, type TranscriptTimeRowContext } from "./transcript-time-rows.ts";
+import { buildTranscriptTimeRows, type TranscriptTimeRowContext } from "./transcript-time-rows.ts";
+
+const withTranscriptTimeRows = (
+  items: readonly DisplayTranscriptItem[],
+  ctx: TranscriptTimeRowContext,
+): DisplayTranscriptItem[] => buildTranscriptTimeRows(items, ctx).items;
 
 const calendar = createCalendarTimeFormat({ locale: "en-US", timeZone: "America/Los_Angeles" });
 

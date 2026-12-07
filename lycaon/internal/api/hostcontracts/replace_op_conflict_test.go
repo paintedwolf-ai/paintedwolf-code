@@ -41,6 +41,14 @@ func TestApplySearchReplacementBusyPathReturnsSourcePathBusyAndRecovers(t *testi
 		t.Fatalf("expected dirty draft before replace, got %+v", updatedDoc)
 	}
 
+	// Opening the document can schedule degraded-watch recovery (#3252), which
+	// binds the watch, resyncs uncovered roots, and refreshes the source catalog.
+	// Drain admitted server background work and await the refreshed index before
+	// requesting the replace preview or reserving content.txt.
+	testutil.FailErr(t, "drain background after draft open", f.Server.WaitForBackground(t.Context()))
+	testutil.FailErr(t, "settle source inventory after watch bind",
+		catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), f.Project.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
+
 	previewW := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, "/v1/search/replace/preview", wire.SearchReplacePreviewRequest{
 		Query:           "alpha",
 		Replacement:     "beta",
@@ -53,7 +61,7 @@ func TestApplySearchReplacementBusyPathReturnsSourcePathBusyAndRecovers(t *testi
 	var preview wire.SearchReplacePreviewResponse
 	testutil.FailErr(t, "decode preview", json.Unmarshal(previewW.Body.Bytes(), &preview))
 	if len(preview.Files) != 1 || preview.Files[0].Path != "content.txt" {
-		t.Fatalf("unexpected preview files: %+v", preview.Files)
+		t.Fatalf("unexpected preview: state=%q issues=%+v files=%+v", preview.State, preview.Issues, preview.Files)
 	}
 
 	// Deterministically hold an overlapping file operation reservation on content.txt.
