@@ -733,24 +733,14 @@ func TestCrossGatePathAgreement(t *testing.T) {
 			testutil.FailErr(t, "grantedpath.Runtime.Grant", err)
 			_, gpVerdict := gpRT.Covers(sessionID, projectID, tc.target, grantedpath.ModeWrite)
 
-			release := projectpaths.SetGrantedAccessSource(func(rootSession, projID, abs string, write bool) (projectpaths.Access, bool) {
-				mode := grantedpath.ModeRead
-				if write {
-					mode = grantedpath.ModeWrite
-				}
-				g, ok := gpRT.Covers(rootSession, projID, abs, mode)
-				if !ok {
-					return projectpaths.Access{}, false
-				}
-				return projectpaths.Access{Path: g.Path, Tree: g.Tree}, true
-			})
-			defer release()
-
 			tctx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: projectID},
 				Source: tools.InvocationSource{
 					Roots:        []projectroot.RootRef{{ID: "root", Path: projectDir, IsPrimary: true}},
 					ActiveRootID: "root",
+				},
+				Files: tools.InvocationFiles{
+					PathGrants: []pathgrant.Path{{Path: pathgrant.Canonical(tc.grantPath), Access: pathgrant.AccessWrite, Tree: tc.tree}},
 				},
 			}
 			_, ppErr := projectpaths.ResolveWrite(t.Context(), nil, tctx, tc.target)

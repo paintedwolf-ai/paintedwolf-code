@@ -149,7 +149,13 @@ type Confinement struct {
 	Roots []string
 	// GrantedWriteRoots are per-action reviewed write-root leases.
 	GrantedWriteRoots []string
-	Workspaces        WorkspaceRoots
+	// GrantedWriteFiles are per-action reviewed ordinary literal file write grants.
+	GrantedWriteFiles []string
+	// GrantedReadRoots are per-action reviewed tree read grants.
+	GrantedReadRoots []string
+	// GrantedReadFiles are per-action reviewed ordinary literal file read grants.
+	GrantedReadFiles []string
+	Workspaces       WorkspaceRoots
 	// ReadRoots are read-only carve-outs.
 	ReadRoots []string
 	// ReadDenyPaths are per-action read exclusions.
@@ -261,6 +267,9 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		ProjectID:                   req.ProjectID,
 		Roots:                       prepared.Roots,
 		GrantedWriteRoots:           append([]string(nil), prepared.GrantedWriteRoots...),
+		GrantedWriteFiles:           append([]string(nil), prepared.GrantedWriteFiles...),
+		GrantedReadRoots:            append([]string(nil), prepared.GrantedReadRoots...),
+		GrantedReadFiles:            append([]string(nil), prepared.GrantedReadFiles...),
 		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, Action: req.ActionWorkspace},
 		ReadRoots:                   prepared.ReadRoots,
 		ReadDenyPaths:               prepared.ReadDenyPaths,
@@ -477,6 +486,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		rules.add(fsRule{op: opRead, matches: deny})
 		allow := workspaceReadAllowBacks(c)
 		allow = append(allow, resolveEach(c.ReadRoots)...)
+		allow = append(allow, ordinaryGrantedReadRoots(c)...)
 		allow = append(allow, c.privateWorkRoots()...)
 		addManagedReadRoots(&rules, deny, allow)
 		// An approved read grant also lifts the denials beneath it.
@@ -487,6 +497,9 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 			} else {
 				literals = append(literals, g.ResolvedPath)
 			}
+		}
+		if reopenedFiles := reopenedOrdinaryReadFiles(deny, c.GrantedReadFiles); len(reopenedFiles) > 0 {
+			literals = append(literals, reopenedFiles...)
 		}
 		rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(subtrees, ""), literalMatches(literals, "")...)})
 		allow = append(allow, subtrees...)
@@ -526,6 +539,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	}
 	rules.add(denySpecRule(specs, FloorBaseline, FloorProtected))
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(resolveEach(c.GrantedWriteRoots), "")})
+	rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches(darwinAliasedPaths(resolveEach(c.GrantedWriteFiles)), "")})
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(workspaceAllowBacks(c), "")})
 	// The view floor precedes the protected floors, so reopening a worker's own roots never lifts them.
 	addViewStorageFloor(&rules, c.View)

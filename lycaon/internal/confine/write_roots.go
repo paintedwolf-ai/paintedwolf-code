@@ -105,8 +105,8 @@ func filesystemRoots(projectID string, projectRoots, granted []string, sessionSc
 			add(root)
 		}
 	}
-	// Durable grants are resolved for each execution.
-	reviewed := append(slices.Clone(granted), grantedWriteRoots(projectID)...)
+	// Reviewed grants arrive explicitly on the confinement request.
+	reviewed := slices.Clone(granted)
 	for _, r := range reviewed {
 		add(r)
 	}
@@ -151,9 +151,44 @@ func PathWithinRoots(path string, roots []string) bool {
 	return false
 }
 
+// darwinAliasedPaths adds /tmp and /var aliases for /private/tmp and /private/var
+// paths on macOS, where Seatbelt checks paths before symlink traversal.
+func darwinAliasedPaths(paths []string) []string {
+	if runtime.GOOS != "darwin" || len(paths) == 0 {
+		return paths
+	}
+	out := make([]string, 0, len(paths)*2)
+	for _, p := range paths {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		out = append(out, p)
+		for _, alias := range []string{"/var", "/tmp"} {
+			if rest, ok := pathUnder(p, "/private"+alias); ok {
+				out = append(out, alias+rest)
+			}
+		}
+	}
+	return out
+}
+
 // NativeFilesystemRootForPath preserves default read scope while limiting writes to reviewed and session roots.
 func NativeFilesystemRootForPath(projectID string, roots, granted []string, sessionScratch, path string, write bool) (string, error) {
 	if !filepath.IsAbs(path) {
+		return "", nil
+	}
+	abs := fspath.CanonicalPath(path)
+	if abs == "" {
+		return "", nil
+	}
+	// Floors stay closed under ordinary roots; only an explicit protected grant opens them.
+	if ControlPlanePathDenied(abs, write, sessionScratch, "") {
+		return "", nil
+	}
+	if write && ClassifyBlockedWrite(abs).Kind != WriteSubjectOrdinary {
+		return "", nil
+	}
+	if !write && ClassifyBlockedWrite(abs).Kind == WriteSubjectKeyMaterial {
 		return "", nil
 	}
 	var defaults []string
@@ -164,7 +199,6 @@ func NativeFilesystemRootForPath(projectID string, roots, granted []string, sess
 	if err != nil {
 		return "", err
 	}
-	abs := fspath.CanonicalPath(path)
 	var best string
 	for _, root := range allowed {
 		rel, err := filepath.Rel(root, abs)

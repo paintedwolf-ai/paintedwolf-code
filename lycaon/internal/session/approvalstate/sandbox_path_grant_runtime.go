@@ -241,7 +241,7 @@ func (r *SandboxPathGrantRuntime) SessionWriteRoots(rootSessionID string) []stri
 		for _, grant := range source(rootSessionID, "") {
 			switch access {
 			case pathgrant.AccessWrite:
-				if grant.Access == pathgrant.AccessWrite {
+				if grant.Access == pathgrant.AccessWrite && grant.Tree {
 					addRoot(grant.Path)
 				}
 			case pathgrant.AccessRead:

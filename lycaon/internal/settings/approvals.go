@@ -586,26 +586,6 @@ func (s *ApprovalStore) GlobalGrants() []ApprovalGrant {
 	return out
 }
 
-// WriteRootsForProject returns active write-tree path grants for a project.
-func (s *ApprovalStore) WriteRootsForProject(projectID string) []string {
-	grants := s.GlobalGrants()
-	out := make([]string, 0, len(grants))
-	for _, grant := range grants {
-		if grant.Category != ApprovalCategoryPath || grant.Path == nil || grant.Path.Access != pathgrant.AccessWrite || !grant.Path.Tree {
-			continue
-		}
-		if grant.Scope == hitl.ApprovalGrantScopeDevice {
-			out = append(out, grant.Path.Path)
-			continue
-		}
-		if grant.ProjectID != projectID {
-			continue
-		}
-		out = append(out, grant.Path.Path)
-	}
-	return out
-}
-
 // SocketPathsForProject returns active, revalidated socket grants.
 func (s *ApprovalStore) SocketPathsForProject(projectID string) []confine.SocketGrant {
 	grants := s.GlobalGrants()

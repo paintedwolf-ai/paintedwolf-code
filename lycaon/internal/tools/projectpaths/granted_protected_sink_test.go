@@ -3,26 +3,23 @@ package projectpaths_test
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
-	"weak"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// canon mirrors the canonical form resolveGranted hands the access source.
+// canon mirrors the canonical form resolveGranted uses.
 func canon(t *testing.T, path string) string {
 	t.Helper()
 	resolved, err := filepath.EvalSymlinks(path)
@@ -32,28 +29,20 @@ func canon(t *testing.T, path string) string {
 	return resolved
 }
 
-// grantEverything returns exact authority for each requested path.
-func grantEverything(t *testing.T, root string) {
+func treeWriteGrants(t *testing.T, root string) []pathgrant.Path {
 	t.Helper()
-	canonRoot := canon(t, root)
-	projectpaths.SetGrantedAccessSource(func(_, _, abs string, _ bool) (projectpaths.Access, bool) {
-		if abs != canonRoot && !strings.HasPrefix(abs, canonRoot+string(filepath.Separator)) {
-			return projectpaths.Access{}, false
-		}
-		return projectpaths.Access{Path: abs}, true
-	})
-	t.Cleanup(func() { projectpaths.SetGrantedAccessSource(nil) })
+	return []pathgrant.Path{{Path: canon(t, root), Access: pathgrant.AccessWrite, Tree: true}}
 }
 
 func TestGrantedAccessCannotReachProtectedSinks(t *testing.T) {
 	outside := t.TempDir()
 	proj := t.TempDir()
-	grantEverything(t, outside)
 
 	tctx := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Label: "proj", Path: proj, IsPrimary: true}},
 			ActiveRootID: "p"},
 		Identity: tools.InvocationIdentity{SessionID: "chat-1"},
+		Files:    tools.InvocationFiles{PathGrants: treeWriteGrants(t, outside)},
 	}
 
 	for name, path := range map[string]string{
@@ -71,12 +60,12 @@ func TestGrantedAccessCannotReachProtectedSinks(t *testing.T) {
 func TestGrantedAccessStillResolvesOrdinaryPaths(t *testing.T) {
 	outside := t.TempDir()
 	proj := t.TempDir()
-	grantEverything(t, outside)
 
 	tctx := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Label: "proj", Path: proj, IsPrimary: true}},
 			ActiveRootID: "p"},
 		Identity: tools.InvocationIdentity{SessionID: "chat-1"},
+		Files:    tools.InvocationFiles{PathGrants: treeWriteGrants(t, outside)},
 	}
 	target := filepath.Join(outside, "notes", "todo.md")
 	want := filepath.Join(canon(t, outside), "notes", "todo.md")
@@ -101,21 +90,11 @@ func TestTreeGrantResolvesDescendantsAndExactDoesNot(t *testing.T) {
 	sibling := filepath.Join(filepath.Dir(folder), "other.go")
 
 	canonFolder := canon(t, folder)
-	projectpaths.SetGrantedAccessSource(func(_, _, abs string, write bool) (projectpaths.Access, bool) {
-		if write {
-			return projectpaths.Access{}, false
-		}
-		if abs == canonFolder || strings.HasPrefix(abs, canonFolder+string(filepath.Separator)) {
-			return projectpaths.Access{Path: canonFolder, Tree: true}, true
-		}
-		return projectpaths.Access{}, false
-	})
-	t.Cleanup(func() { projectpaths.SetGrantedAccessSource(nil) })
-
 	tctx := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Label: "proj", Path: proj, IsPrimary: true}},
 			ActiveRootID: "p"},
 		Identity: tools.InvocationIdentity{SessionID: "chat-1"},
+		Files:    tools.InvocationFiles{PathGrants: []pathgrant.Path{{Path: canonFolder, Access: pathgrant.AccessRead, Tree: true}}},
 	}
 	for _, path := range []string{folder, child, nested} {
 		res, err := projectpaths.ResolveRead(context.Background(), nil, tctx, path)
@@ -129,12 +108,7 @@ func TestTreeGrantResolvesDescendantsAndExactDoesNot(t *testing.T) {
 	}
 
 	canonChild := canon(t, child)
-	projectpaths.SetGrantedAccessSource(func(_, _, abs string, _ bool) (projectpaths.Access, bool) {
-		if abs != canonChild {
-			return projectpaths.Access{}, false
-		}
-		return projectpaths.Access{Path: canonChild}, true
-	})
+	tctx.Files.PathGrants = []pathgrant.Path{{Path: canonChild, Access: pathgrant.AccessRead, Tree: false}}
 	if _, err := projectpaths.ResolveRead(context.Background(), nil, tctx, nested); err == nil {
 		t.Fatal("an exact file grant must not resolve a descendant")
 	}
@@ -148,11 +122,11 @@ func TestTreeGrantResolvesDescendantsAndExactDoesNot(t *testing.T) {
 func TestGrantedAccessKeepsGovernanceReadable(t *testing.T) {
 	outside := t.TempDir()
 	proj := t.TempDir()
-	grantEverything(t, outside)
 	tctx := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Label: "proj", Path: proj, IsPrimary: true}},
 			ActiveRootID: "p"},
 		Identity: tools.InvocationIdentity{SessionID: "chat-1"},
+		Files:    tools.InvocationFiles{PathGrants: treeWriteGrants(t, outside)},
 	}
 	// Policy files remain readable.
 	if _, err := projectpaths.ResolveRead(context.Background(), nil, tctx,
@@ -168,12 +142,12 @@ func TestControlPlanePathsRefuseGrantsWithTheGateCode(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", cfg)
 	proj := t.TempDir()
-	grantEverything(t, cfg)
 
 	tctx := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Label: "proj", Path: proj, IsPrimary: true}},
 			ActiveRootID: "p"},
 		Identity: tools.InvocationIdentity{SessionID: "chat-1"},
+		Files:    tools.InvocationFiles{PathGrants: treeWriteGrants(t, cfg)},
 	}
 	expectCode := func(t *testing.T, err error, code string) {
 		t.Helper()
@@ -210,50 +184,31 @@ func TestControlPlanePathsRefuseGrantsWithTheGateCode(t *testing.T) {
 	}
 }
 
-func ownedPathGrant(path string) (func(), weak.Pointer[projectpaths.Access]) {
-	owner := &projectpaths.Access{Path: path}
-	release := projectpaths.SetGrantedAccessSource(func(_, _, abs string, write bool) (projectpaths.Access, bool) {
-		if write || abs != owner.Path {
-			return projectpaths.Access{}, false
-		}
-		return *owner, true
-	})
-	return release, weak.Make(owner)
-}
-
-func TestReleasedGrantOwnerDoesNotReplaceCurrentPathAuthority(t *testing.T) {
+func TestPathGrantsAreSessionScopedWithoutGlobalState(t *testing.T) {
 	project := t.TempDir()
 	outside := filepath.Join(filepath.VolumeName(os.TempDir())+string(filepath.Separator), "unattached", t.Name())
-	oldPath, currentPath := filepath.Join(outside, "old.txt"), filepath.Join(outside, "current.txt")
-	tctx := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Path: project, IsPrimary: true}}}, Identity: tools.InvocationIdentity{SessionID: "chat"}}
-	oldRelease, oldOwner := ownedPathGrant(oldPath)
-	t.Cleanup(oldRelease)
-	currentRelease, currentOwner := ownedPathGrant(currentPath)
-	t.Cleanup(currentRelease)
-	oldRelease()
-	oldRelease()
-	runtime.GC()
-	if oldOwner.Value() != nil {
-		t.Fatal("released registration handle retained its path authority owner")
+	target := filepath.Join(outside, "shared.txt")
+
+	sessionWithGrant := tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Path: project, IsPrimary: true}}},
+		Identity: tools.InvocationIdentity{SessionID: "chat-a"},
+		Files:    tools.InvocationFiles{PathGrants: []pathgrant.Path{{Path: target, Access: pathgrant.AccessRead, Tree: false}}},
 	}
-	if _, err := projectpaths.ResolveRead(t.Context(), nil, tctx, oldPath); err == nil {
-		t.Fatal("replacement retained the previous owner's grant")
+	sessionWithoutGrant := tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Path: project, IsPrimary: true}}},
+		Identity: tools.InvocationIdentity{SessionID: "chat-b"},
 	}
-	resolved, err := projectpaths.ResolveRead(t.Context(), nil, tctx, currentPath)
-	testutil.FailErr(t, "resolve current owner's grant after old owner release", err)
+
+	resolved, err := projectpaths.ResolveRead(t.Context(), nil, sessionWithGrant, target)
+	testutil.FailErr(t, "resolve granted session", err)
 	if !resolved.External {
-		t.Fatal("current grant did not resolve as external authority")
+		t.Fatal("granted session did not resolve as external authority")
 	}
-	if _, err := projectpaths.ResolveWrite(t.Context(), nil, tctx, currentPath); err == nil {
-		t.Fatal("read-only registration widened write authority")
+	if _, err := projectpaths.ResolveWrite(t.Context(), nil, sessionWithGrant, target); err == nil {
+		t.Fatal("read-only grant widened write authority")
 	}
-	currentRelease()
-	runtime.GC()
-	if currentOwner.Value() != nil {
-		t.Fatal("current release handle retained its owner")
-	}
-	if _, err := projectpaths.ResolveRead(t.Context(), nil, tctx, currentPath); err == nil {
-		t.Fatal("closed owner still supplied external path authority")
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, sessionWithoutGrant, target); err == nil {
+		t.Fatal("ungranted session inherited another session's grant")
 	}
 }
 

@@ -26,6 +26,7 @@ func addControlPlaneReadFloor(rules *FilesystemRules, c Confinement) {
 	}
 	rules.add(fsRule{op: opRead, matches: subpathMatches(denied, FloorReadControlPlane)})
 	allowed := append(workspaceReadAllowBacks(c), resolveEach(c.ReadRoots)...)
+	allowed = append(allowed, ordinaryGrantedReadRoots(c)...)
 	allowed = append(allowed, c.privateWorkRoots()...)
 	addManagedReadRoots(rules, append(subpathMatches(denied, FloorReadControlPlane), readDenyMatches(c)...), allowed)
 	var matches []fsMatch
@@ -78,6 +79,55 @@ func addManagedReadRoots(rules *FilesystemRules, denied []fsMatch, managed []str
 		}
 	}
 	rules.add(fsRule{op: opRead, allow: true, matches: subpathMatches(inner, "")})
+}
+
+// ordinaryGrantedReadRoots returns canonical tree read grants that lie outside
+// the control-plane and key-material read floors.
+func ordinaryGrantedReadRoots(c Confinement) []string {
+	if len(c.GrantedReadRoots) == 0 {
+		return nil
+	}
+	var out []string
+	for _, p := range resolveEach(c.GrantedReadRoots) {
+		if ControlPlaneReadDenied(p) || ClassifyBlockedWrite(p).Kind == WriteSubjectKeyMaterial {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// reopenedOrdinaryReadFiles returns canonical literal read files that reopen
+// beneath configured read denials without lifting protected or control-plane floors.
+func reopenedOrdinaryReadFiles(deny []fsMatch, files []string) []string {
+	if len(files) == 0 || len(deny) == 0 {
+		return nil
+	}
+	var configured, floors []string
+	for _, m := range deny {
+		p := matchPath(m)
+		if p == "" {
+			continue
+		}
+		if m.layer == FloorReadConfigured {
+			configured = append(configured, p)
+		} else {
+			floors = append(floors, p)
+		}
+	}
+	if len(configured) == 0 {
+		return nil
+	}
+	var out []string
+	for _, p := range resolveEach(files) {
+		if ControlPlaneReadDenied(p) || ClassifyBlockedWrite(p).Kind == WriteSubjectKeyMaterial {
+			continue
+		}
+		if underAny(p, configured) && !underAny(p, floors) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func matchPath(m fsMatch) string {

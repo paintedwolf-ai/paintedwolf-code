@@ -137,6 +137,7 @@ type Boundary struct {
 	packageExecution     *packageexec.Service
 	packageExecutionErr  error
 	sessionReadOverlay   SessionReadPathOverlay
+	pathGrantsSource     PathGrantsSource
 }
 
 // Secrets owns screening, resolution and held-value release.

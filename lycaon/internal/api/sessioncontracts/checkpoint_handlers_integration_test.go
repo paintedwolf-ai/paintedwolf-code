@@ -407,8 +407,9 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 		t.Fatalf("resolve status = %d body = %s", w.Code, w.Body.String())
 	}
 
-	if roots := svc.Approvals.WriteRootsForProject(p.ID); len(roots) != 1 || roots[0] != proposed {
-		t.Fatalf("WriteRootsForProject = %v want [%s]", roots, proposed)
+	ruleGate := approvals.(*settings.RuleApprovalGate)
+	if grants := ruleGate.PathGrants("", p.ID); len(grants) != 1 || grants[0].Path != proposed {
+		t.Fatalf("PathGrants = %+v want [%s]", grants, proposed)
 	}
 
 	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/approval-grants", nil)
@@ -444,8 +445,8 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 	if roots := writeRootRT.SessionWriteRoots(sess.ID); len(roots) != 0 {
 		t.Fatalf("task write roots after revoke = %v", roots)
 	}
-	if roots := svc.Approvals.WriteRootsForProject(p.ID); len(roots) != 0 {
-		t.Fatalf("durable write roots after revoke = %v", roots)
+	if grants := ruleGate.PathGrants("", p.ID); len(grants) != 0 {
+		t.Fatalf("durable path grants after revoke = %+v", grants)
 	}
 }
 

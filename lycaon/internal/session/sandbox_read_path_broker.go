@@ -77,6 +77,20 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
+	if provider, ok := b.Authority.(interface {
+		PathGrants(session, project string) []pathgrant.Path
+	}); ok {
+		protectedTarget := confine.ClassifyBlockedWrite(proposed).Kind == confine.WriteSubjectKeyMaterial
+		for _, g := range provider.PathGrants(rootSessionID, in.ProjectID) {
+			if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessRead) {
+				continue
+			}
+			if protectedTarget && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
+				continue
+			}
+			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
+		}
+	}
 	for _, root := range b.ReadRuntime.SessionWriteRoots(rootSessionID) {
 		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessRead, Tree: false}, proposed, pathgrant.AccessRead) {
 			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil

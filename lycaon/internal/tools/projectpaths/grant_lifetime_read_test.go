@@ -39,17 +39,22 @@ func TestBoundReadRechecksReusableGrantWithoutRevokingCurrentAction(t *testing.T
 			grant := grantedpath.Grant{ID: "grant_read", Path: target, Mode: grantedpath.ModeRead}
 			_, err = runtime.Grant("chat", grant)
 			testutil.FailErr(t, "install reusable authority", err)
-			t.Cleanup(projectpaths.SetGrantedAccessSource(func(session, project, path string, write bool) (projectpaths.Access, bool) {
-				mode := grantedpath.ModeRead
-				if write {
-					mode = grantedpath.ModeWrite
-				}
-				g, ok := runtime.Covers(session, project, path, mode)
-				return projectpaths.Access{Path: g.Path, Tree: g.Tree}, ok
-			}))
 			tc := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: "chat"},
 				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "root"},
+				Files: tools.InvocationFiles{
+					PathGrantsSource: func(session, _ string) []pathgrant.Path {
+						var out []pathgrant.Path
+						for _, g := range runtime.List(session) {
+							access := pathgrant.AccessRead
+							if g.Mode == grantedpath.ModeWrite {
+								access = pathgrant.AccessWrite
+							}
+							out = append(out, pathgrant.Path{Path: g.Path, Access: access, Tree: g.Tree})
+						}
+						return out
+					},
+				},
 			}
 			if currentAction {
 				tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: grantedpath.Normalize(target), Access: pathgrant.AccessRead}}

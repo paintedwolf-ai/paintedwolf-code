@@ -3,8 +3,8 @@ package projectpaths
 import (
 	"path/filepath"
 	"strings"
-	"sync"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -12,38 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// GrantedAccessSource resolves project-scoped path authority.
-type GrantedAccessSource func(rootSessionID, projectID, abs string, write bool) (Access, bool)
-
 // Access is the approved filesystem subject a grant installed.
 type Access struct {
 	Path string
 	Tree bool
-}
-
-type accessRegistration struct {
-	source GrantedAccessSource
-}
-
-var (
-	grantedAccessMu sync.RWMutex
-	grantedAccess   *accessRegistration
-)
-
-// SetGrantedAccessSource installs path authority and returns its owner's release.
-func SetGrantedAccessSource(fn GrantedAccessSource) func() {
-	registration := &accessRegistration{source: fn}
-	grantedAccessMu.Lock()
-	grantedAccess = registration
-	grantedAccessMu.Unlock()
-	return func() {
-		grantedAccessMu.Lock()
-		defer grantedAccessMu.Unlock()
-		if grantedAccess == registration {
-			grantedAccess = nil
-		}
-		registration.source = nil
-	}
 }
 
 // resolveGranted anchors scope on the approved path.
@@ -58,11 +30,7 @@ func resolveGranted(tctx tools.ToolContext, modelPath string, op sandbox.PathOp)
 	if abs == "" {
 		return Resolved{}, false
 	}
-	rootSession := strings.TrimSpace(tctx.Identity.ParentSessionID)
-	if rootSession == "" {
-		rootSession = strings.TrimSpace(tctx.Identity.SessionID)
-	}
-	access, ok := lookupGrantedAccess(tctx, rootSession, abs, op != sandbox.PathOpRead)
+	access, ok := lookupGrantedAccess(tctx, abs, op != sandbox.PathOpRead)
 	if !ok {
 		return Resolved{}, false
 	}
@@ -90,7 +58,7 @@ func resolveGranted(tctx tools.ToolContext, modelPath string, op sandbox.PathOp)
 	}, true
 }
 
-func lookupGrantedAccess(tctx tools.ToolContext, rootSession, abs string, write bool) (Access, bool) {
+func lookupGrantedAccess(tctx tools.ToolContext, abs string, write bool) (Access, bool) {
 	accesses := append([]hitl.GrantedPathDelta(nil), tctx.Files.ApprovedFileAccess...)
 	if tctx.Files.FileChangeReview != nil {
 		accesses = append(accesses, tctx.Files.PreparedFileAccess...)
@@ -99,21 +67,53 @@ func lookupGrantedAccess(tctx tools.ToolContext, rootSession, abs string, write 
 	if write {
 		reqAccess = pathgrant.AccessWrite
 	}
+	protectedTarget := targetProtectedForAccess(abs, write)
 	for _, access := range accesses {
-		if pathgrant.CoversCanonicalTarget(access, abs, reqAccess) {
-			return Access{Path: pathgrant.Canonical(access.Path), Tree: access.Tree}, true
+		if !grantPermitsTarget(access, abs, reqAccess, protectedTarget) {
+			continue
 		}
+		return Access{Path: pathgrant.Canonical(access.Path), Tree: access.Tree}, true
 	}
-	grantedAccessMu.RLock()
-	var source GrantedAccessSource
-	if grantedAccess != nil {
-		source = grantedAccess.source
+	if tctx.Files.PathGrantsSource != nil {
+		rootSession := strings.TrimSpace(tctx.Identity.ParentSessionID)
+		if rootSession == "" {
+			rootSession = strings.TrimSpace(tctx.Identity.SessionID)
+		}
+		for _, grant := range tctx.Files.PathGrantsSource(rootSession, strings.TrimSpace(tctx.Identity.ProjectID)) {
+			if !grantPermitsTarget(grant, abs, reqAccess, protectedTarget) {
+				continue
+			}
+			return Access{Path: pathgrant.Canonical(grant.Path), Tree: grant.Tree}, true
+		}
+		return Access{}, false
 	}
-	grantedAccessMu.RUnlock()
-	if source != nil {
-		return source(rootSession, tctx.Identity.ProjectID, abs, write)
+	for _, grant := range tctx.Files.PathGrants {
+		if !grantPermitsTarget(grant, abs, reqAccess, protectedTarget) {
+			continue
+		}
+		return Access{Path: pathgrant.Canonical(grant.Path), Tree: grant.Tree}, true
 	}
 	return Access{}, false
+}
+
+func targetProtectedForAccess(abs string, write bool) bool {
+	kind := confine.ClassifyBlockedWrite(abs).Kind
+	if write {
+		return kind != confine.WriteSubjectOrdinary
+	}
+	return kind == confine.WriteSubjectKeyMaterial
+}
+
+func grantPermitsTarget(grant pathgrant.Path, abs string, reqAccess pathgrant.Access, protectedTarget bool) bool {
+	if !pathgrant.CoversCanonicalTarget(grant, abs, reqAccess) {
+		return false
+	}
+	if !protectedTarget {
+		return true
+	}
+	// Floors stay closed under ordinary ancestor grants; only a grant naming a
+	// protected path itself opens a protected target.
+	return confine.ClassifyBlockedWrite(pathgrant.Canonical(grant.Path)).Kind != confine.WriteSubjectOrdinary
 }
 
 // ReliesOnPreparedAccess reports that write access to abs exists only as access
@@ -134,11 +134,7 @@ func ReliesOnPreparedAccess(tctx tools.ToolContext, abs string) bool {
 	if !prepared {
 		return false
 	}
-	rootSession := strings.TrimSpace(tctx.Identity.ParentSessionID)
-	if rootSession == "" {
-		rootSession = strings.TrimSpace(tctx.Identity.SessionID)
-	}
 	tctx.Files.FileChangeReview = nil
-	_, held := lookupGrantedAccess(tctx, rootSession, abs, true)
+	_, held := lookupGrantedAccess(tctx, abs, true)
 	return !held
 }
