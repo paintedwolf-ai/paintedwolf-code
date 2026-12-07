@@ -90,7 +90,7 @@ func TestTaskPresenterBeforeAndAfterCompletionEveryStatus(t *testing.T) {
 	// After completion: test every WorkerSummaryStatus value.
 	for _, status := range api.AllWorkerSummaryStatusValues() {
 		t.Run(string(status), func(t *testing.T) {
-			longLine := strings.Repeat("x", maxWorkerPreviewLineRunes+30)
+			longLine := strings.Repeat("x", maxPreviewLineGraphemes+30)
 			summaryText := strings.Join([]string{
 				"Line one summary",
 				longLine,
@@ -131,11 +131,11 @@ func TestTaskPresenterBeforeAndAfterCompletionEveryStatus(t *testing.T) {
 			if !reflect.DeepEqual(after.Row, []api.ActionFactKind{api.ActionFactWorker}) {
 				t.Fatalf("after row = %v", after.Row)
 			}
-			if after.Preview == nil || after.Preview.Kind != "output" || len(after.Preview.Lines) != maxWorkerPreviewLines || after.Preview.LinesOmitted != 2 {
+			if after.Preview == nil || after.Preview.Kind != "output" || len(after.Preview.Lines) != maxPreviewLines || after.Preview.LinesOmitted != 2 {
 				t.Fatalf("after preview = %+v", after.Preview)
 			}
-			if gotRunes := len([]rune(after.Preview.Lines[1].Text)); gotRunes != maxWorkerPreviewLineRunes || !strings.HasSuffix(after.Preview.Lines[1].Text, "…") {
-				t.Fatalf("preview line bound = %d (%q)", gotRunes, after.Preview.Lines[1].Text)
+			if gotRunes := len([]rune(after.Preview.Lines[1].Text)); gotRunes != maxPreviewLineGraphemes || len(after.Preview.Lines[1].Text) > maxPreviewLineBytes {
+				t.Fatalf("preview line bound = %d runes / %d bytes (%q)", gotRunes, len(after.Preview.Lines[1].Text), after.Preview.Lines[1].Text)
 			}
 		})
 	}
