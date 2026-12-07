@@ -179,6 +179,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             call('Scope: New since you looked', role=ui.api.ROLE_COMBO_BOX)), 2)
         self.assertEqual(observations['search']['matches'], 1)
         self.assertEqual(observations['review'], {'file': path.name, 'open_diffs': True, 'marked_seen': True})
+        ui.click.assert_any_call('Open all diffs · new since you looked', role=ui.api.ROLE_TOGGLE_BUTTON)
         ui.find.assert_called_with(ui.api.ROLE_PUSH_BUTTON, 'Mark fixture.txt unseen')
         checkbox.queryAction.return_value.doAction.assert_called_once_with(0)
 
