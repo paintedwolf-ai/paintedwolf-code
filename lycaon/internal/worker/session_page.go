@@ -20,6 +20,7 @@ var ErrInvalidPageLimit = errors.New("worker page limit must be between 1 and 50
 type SessionPageQuery struct {
 	ProjectID, SessionID, Cursor string
 	Status                       api.WorkerStatus
+	Family                       bool
 	Limit                        int
 }
 
@@ -37,7 +38,11 @@ type sessionWorkerPosition struct {
 var sessionWorkerPages = pagecursor.For[sessionWorkerPosition]("session_workers")
 
 func (q SessionPageQuery) scope() string {
-	return pagecursor.Scope(q.ProjectID, q.SessionID, string(q.Status))
+	mode := "direct"
+	if q.Family {
+		mode = "family"
+	}
+	return pagecursor.Scope(q.ProjectID, q.SessionID, string(q.Status), mode)
 }
 
 func (q SessionPageQuery) position() (sessionWorkerPosition, error) {
@@ -78,24 +83,80 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 	if err != nil {
 		return SessionPage{}, err
 	}
-	rows, err := q.store.queries.ListSessionWorkerPage(ctx, db.ListSessionWorkerPageParams{
-		ProjectID: query.ProjectID, ParentSessionID: db.NullString(query.SessionID),
-		Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
-		AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
-	})
+	var (
+		rows          []db.WorkerJobs
+		rootSessionID string
+	)
+	if query.Family {
+		rootSessionID, err = q.resolveRootSessionID(ctx, query.SessionID)
+		if err != nil {
+			return SessionPage{}, err
+		}
+		rows, err = q.store.queries.ListSessionFamilyWorkerPage(ctx, db.ListSessionFamilyWorkerPageParams{
+			ProjectID: query.ProjectID, RootSessionID: rootSessionID,
+			Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
+			AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
+		})
+	} else {
+		rows, err = q.store.queries.ListSessionWorkerPage(ctx, db.ListSessionWorkerPageParams{
+			ProjectID: query.ProjectID, ParentSessionID: db.NullString(query.SessionID),
+			Status: string(query.Status), BeforeCreatedAt: timelayout.Format(p.Before),
+			AfterCreatedAt: timelayout.Format(p.CreatedAt), AfterID: p.ID, PageLimit: int64(query.Limit + 1),
+		})
+	}
 	if err != nil {
 		return SessionPage{}, err
 	}
 	tasks := make([]api.WorkerTask, 0, len(rows))
+	var parentNames map[string]string
 	for _, row := range rows {
 		task, err := q.store.jobs.FromRow(ctx, q.store.db, row)
 		if err != nil {
 			return SessionPage{}, err
 		}
+		if query.Family && task.ParentSessionID != "" && task.ParentSessionID != rootSessionID {
+			if parentNames == nil {
+				parentNames = make(map[string]string)
+			}
+			name, ok := parentNames[task.ParentSessionID]
+			if !ok {
+				name, err = q.lookupParentWorkerName(ctx, task.ParentSessionID)
+				if err != nil {
+					return SessionPage{}, err
+				}
+				parentNames[task.ParentSessionID] = name
+			}
+			task.ParentWorkerName = name
+		}
 		tasks = append(tasks, *task)
 	}
 	q.Branches.decorateWorkspacePreparations(tasks)
 	return query.page(tasks, p)
+}
+
+func (q *SQLQueue) resolveRootSessionID(ctx context.Context, sessionID string) (string, error) {
+	rootID, err := q.store.queries.GetRootSessionID(ctx, sessionID)
+	if db.IsNoRows(err) {
+		return sessionID, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(rootID) == "" {
+		return sessionID, nil
+	}
+	return rootID, nil
+}
+
+func (q *SQLQueue) lookupParentWorkerName(ctx context.Context, parentSessionID string) (string, error) {
+	rec, err := q.store.queries.GetWorkerByChildSession(ctx, db.NullString(parentSessionID))
+	if err == nil {
+		return rec.Name, nil
+	}
+	if !db.IsNoRows(err) {
+		return "", err
+	}
+	return "", nil
 }
 
 const MaxWorkerPrerequisites = 32

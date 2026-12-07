@@ -25,6 +25,19 @@ paths:
         required: false
         schema:
           $ref: ../components/schemas/worker.yaml#/components/schemas/WorkerStatus
+      - name: scope
+        in: query
+        required: false
+        description: >-
+          Direct returns jobs whose parent_session_id equals session_id;
+          family resolves the session's root coordinator and returns every
+          descendant worker job.
+        schema:
+          type: string
+          enum:
+          - direct
+          - family
+          default: direct
       responses:
         '200':
           description: Worker tasks

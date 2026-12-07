@@ -284,19 +284,44 @@ func (q *Queries) ListChatGrants(ctx context.Context) ([]ListChatGrantsRow, erro
 }
 
 const listParentPendingCheckpoints = `-- name: ListParentPendingCheckpoints :many
+WITH RECURSIVE
+ancestors(id, parent_session_id, project_id) AS (
+    SELECT s.id, s.parent_session_id, s.project_id FROM sessions s WHERE s.id = ?2
+    UNION ALL
+    SELECT s.id, s.parent_session_id, s.project_id FROM sessions s JOIN ancestors a ON s.id = a.parent_session_id AND s.project_id = a.project_id
+),
+root(id, project_id) AS (
+    SELECT id, project_id FROM ancestors WHERE parent_session_id IS NULL
+),
+family(id, project_id) AS (
+    SELECT id, project_id FROM root
+    UNION
+    SELECT s.id, s.project_id
+    FROM sessions s
+    JOIN family f ON (
+        s.parent_session_id = f.id
+        OR EXISTS (
+            SELECT 1 FROM worker_jobs w
+            WHERE w.parent_session_id = f.id
+              AND w.child_session_id = s.id
+              AND w.project_id = f.project_id
+        )
+    )
+    WHERE s.project_id = f.project_id
+)
 SELECT c.id, c.session_id, c.project_dir, c.kind, c.status, c.type, c.title, c.description,
        c.tool_name, c.path, c.args_json, c.files_json, c.payload_json, c.result_json, c.created_at, c.resolved_at, c.resolved_by, c.resolved_by_person_id,
        c.project_id, c.authority_format
 FROM checkpoints c
-JOIN pending_checkpoint_scopes scope ON scope.checkpoint_id = c.id
-WHERE scope.session_id = ?1
-  AND (?2 IS NULL OR c.kind = ?2)
+JOIN family f ON f.id = c.session_id AND f.project_id = c.project_id
+WHERE c.status = 'pending'
+  AND (?1 IS NULL OR c.kind = ?1)
 ORDER BY c.created_at, c.id
 `
 
 type ListParentPendingCheckpointsParams struct {
-	ParentSessionID string      `json:"parent_session_id"`
 	Kind            interface{} `json:"kind"`
+	ParentSessionID string      `json:"parent_session_id"`
 }
 
 type ListParentPendingCheckpointsRow struct {
@@ -323,7 +348,7 @@ type ListParentPendingCheckpointsRow struct {
 }
 
 func (q *Queries) ListParentPendingCheckpoints(ctx context.Context, arg ListParentPendingCheckpointsParams) ([]ListParentPendingCheckpointsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listParentPendingCheckpoints, arg.ParentSessionID, arg.Kind)
+	rows, err := q.db.QueryContext(ctx, listParentPendingCheckpoints, arg.Kind, arg.ParentSessionID)
 	if err != nil {
 		return nil, err
 	}

@@ -321,3 +321,151 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		t.Fatalf("GET /v1/workers/history advanced coordinator delivery watermark to %d", delivered)
 	}
 }
+
+func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
+	env := newWorkerHistoryTestEnv(t)
+	ctx := t.Context()
+
+	childSess, err := env.store.Sessions.Get(ctx, env.childID)
+	testutil.FailErr(t, "get child session", err)
+	grandchildSess, err := env.store.Sessions.CreateChild(ctx, childSess, wire.SpawnChildRequest{AgentType: "reviewer"})
+	testutil.FailErr(t, "create grandchild session", err)
+	otherSess, err := env.store.Sessions.Create(ctx, wire.CreateSessionRequest{}, env.projectID)
+	testutil.FailErr(t, "create other session", err)
+
+	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
+	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-audit"}, workerrecords.CreateSpec{
+		ProjectID:      env.projectID,
+		Name:           "audit",
+		AgentType:      "implementer",
+		ScopeMode:      "write",
+		Brief:          "Audit imports",
+		ChildSessionID: env.childID,
+	})
+	testutil.FailErr(t, "create parent worker record", err)
+
+	job1 := uuid.NewString()
+	job2 := uuid.NewString()
+	grandchildJob := uuid.NewString()
+	otherJob := uuid.NewString()
+
+	base := time.Now().UTC().Add(-time.Minute)
+	for _, task := range []wire.WorkerTask{
+		{
+			ID: job1, ProjectID: env.projectID, ParentSessionID: env.sessionID, ChildSessionID: env.childID,
+			SourceToolCallID: "call-r1", AgentType: "implementer", Status: wire.WorkerStatusComplete,
+			Prompt: "round 1", Brief: "Audit imports", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: base,
+		},
+		{
+			ID: job2, ProjectID: env.projectID, ParentSessionID: env.sessionID, ChildSessionID: env.childID,
+			AgentType: "implementer", Status: wire.WorkerStatusComplete,
+			Prompt: "round 2", Brief: "Audit imports", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: base.Add(time.Second),
+		},
+		{
+			ID: grandchildJob, ProjectID: env.projectID, ParentSessionID: env.childID, ChildSessionID: grandchildSess.ID,
+			AgentType: "reviewer", Status: wire.WorkerStatusRunning,
+			Prompt: "nested check", Brief: "Check nested imports", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: base.Add(2 * time.Second),
+		},
+		{
+			ID: otherJob, ProjectID: env.projectID, ParentSessionID: otherSess.ID,
+			AgentType: "implementer", Status: wire.WorkerStatusRunning,
+			Prompt: "unrelated", Brief: "Other chat", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: base.Add(3 * time.Second),
+		},
+	} {
+		_, err := env.queue.Enqueue(ctx, task)
+		testutil.FailErr(t, "enqueue "+task.ID, err)
+	}
+
+	_, err = env.records.StartRound(ctx, coord, workerrecords.Op{ID: "r1"}, created.WorkerID, workerrecords.RoundStart{
+		JobID: job1, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "start round 1", err)
+	_, err = env.records.SettleRound(ctx, coord, workerrecords.Op{ID: "s1"}, created.WorkerID, workerrecords.RoundSettlement{
+		JobID: job1, ResultID: uuid.NewString(), SettledAt: timelayout.Now(),
+	})
+	testutil.FailErr(t, "settle round 1", err)
+	_, err = env.records.StartRound(ctx, coord, workerrecords.Op{ID: "r2"}, created.WorkerID, workerrecords.RoundStart{
+		JobID: job2, ExecutionTarget: "local", Instruction: "Second pass",
+	})
+	testutil.FailErr(t, "start round 2", err)
+	_, err = env.records.SettleRound(ctx, coord, workerrecords.Op{ID: "s2"}, created.WorkerID, workerrecords.RoundSettlement{
+		JobID: job2, ResultID: uuid.NewString(), SettledAt: timelayout.Now(),
+	})
+	testutil.FailErr(t, "settle round 2", err)
+
+	// Persist round 1 (by SourceToolCallID) and round 2 (by host "task:" call ID) worker summaries.
+	testutil.FailErr(t, "append round summaries", env.store.Transcript.Append(ctx, env.sessionID,
+		wire.Message{
+			ID: uuid.NewString(), Role: wire.MessageRoleTool, Content: "round 1 envelope",
+			ToolResult: &wire.ToolResult{Tool: "task", ToolCallID: "call-r1", Content: "round 1 envelope"},
+			WorkerSummary: &wire.WorkerSummaryMeta{
+				WorkerID: job1, ChildSessionID: env.childID, AgentType: "implementer",
+				Status: wire.WorkerSummaryStatusComplete, Envelope: "Round 1 completed cleanly.",
+				Grounding: &wire.CitationGrounding{Verified: 2, Total: 2},
+			},
+			CreatedAt: base.Add(10 * time.Second),
+		},
+		wire.Message{
+			ID: uuid.NewString(), Role: wire.MessageRoleTool, Content: "round 2 envelope",
+			ToolResult: &wire.ToolResult{Tool: "task", ToolCallID: "task:" + job2, Content: "round 2 envelope"},
+			WorkerSummary: &wire.WorkerSummaryMeta{
+				WorkerID: job2, ChildSessionID: env.childID, AgentType: "implementer",
+				Status: wire.WorkerSummaryStatusPartial, Envelope: "Round 2 host-pair summary.",
+			},
+			CreatedAt: base.Add(20 * time.Second),
+		},
+	))
+
+	// Invalid scope rejected.
+	reqBad := newAuthedRequest(http.MethodGet, "/v1/workers?project_id="+env.projectID+"&session_id="+env.sessionID+"&scope=bogus", nil)
+	recBad := httptest.NewRecorder()
+	env.srv.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid scope code = %d, want 400", recBad.Code)
+	}
+
+	// Family scope returns direct + grandchild (with parent_worker_name) and excludes unrelated chat.
+	reqFam := newAuthedRequest(http.MethodGet, "/v1/workers?project_id="+env.projectID+"&session_id="+env.childID+"&scope=family", nil)
+	recFam := httptest.NewRecorder()
+	env.srv.ServeHTTP(recFam, reqFam)
+	if recFam.Code != http.StatusOK {
+		t.Fatalf("family list status = %d: %s", recFam.Code, recFam.Body.String())
+	}
+	var listResp wire.WorkerListResponse
+	testutil.FailErr(t, "decode family list", json.Unmarshal(recFam.Body.Bytes(), &listResp))
+	if len(listResp.Workers) != 3 {
+		t.Fatalf("family workers count = %d, want 3: %+v", len(listResp.Workers), listResp.Workers)
+	}
+	byID := map[string]wire.WorkerTask{}
+	for _, w := range listResp.Workers {
+		byID[w.ID] = w
+	}
+	if byID[job1].ParentWorkerName != "" {
+		t.Fatalf("direct worker parent_worker_name = %q, want empty", byID[job1].ParentWorkerName)
+	}
+	if byID[grandchildJob].ParentWorkerName != "audit" {
+		t.Fatalf("grandchild parent_worker_name = %q, want audit", byID[grandchildJob].ParentWorkerName)
+	}
+	if _, leaked := byID[otherJob]; leaked {
+		t.Fatalf("family list leaked unrelated session job %s", otherJob)
+	}
+
+	// Worker detail returns per-round worker_summary from persisted messages.
+	recHist, hist := env.getHistory(t, url.Values{
+		"project_id": {env.projectID},
+		"session_id": {env.sessionID},
+		"worker":     {"audit"},
+	})
+	if recHist.Code != http.StatusOK {
+		t.Fatalf("history status = %d: %s", recHist.Code, recHist.Body.String())
+	}
+	if len(hist.Rounds) != 2 {
+		t.Fatalf("rounds = %d, want 2", len(hist.Rounds))
+	}
+	if hist.Rounds[0].WorkerSummary == nil || hist.Rounds[0].WorkerSummary.Envelope != "Round 1 completed cleanly." || hist.Rounds[0].WorkerSummary.Grounding == nil || hist.Rounds[0].WorkerSummary.Grounding.Verified != 2 {
+		t.Fatalf("round 1 worker_summary = %+v", hist.Rounds[0].WorkerSummary)
+	}
+	if hist.Rounds[1].WorkerSummary == nil || hist.Rounds[1].WorkerSummary.Envelope != "Round 2 host-pair summary." || hist.Rounds[1].WorkerSummary.Status != wire.WorkerSummaryStatusPartial {
+		t.Fatalf("round 2 worker_summary = %+v", hist.Rounds[1].WorkerSummary)
+	}
+}
