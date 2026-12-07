@@ -144,7 +144,7 @@ class ResourceSampleTests(unittest.TestCase):
 
 
 class MixedSoakTests(unittest.TestCase):
-    def soak(self, invoked=True):
+    def soak(self, invoked=True, via_gui=False):
         app = installed_app()
         turns = []
 
@@ -154,7 +154,7 @@ class MixedSoakTests(unittest.TestCase):
             turn.wait.return_value = [{'tool': 'command'}]
             turn.__enter__.return_value = turn
             turns.append((turn, project))
-            return turn
+            return turn, via_gui
         provider = MagicMock()
         provider.__enter__.return_value = provider
         import tempfile
@@ -163,9 +163,9 @@ class MixedSoakTests(unittest.TestCase):
                 patch.object(performance, 'SOAK_SECONDS', 10), \
                 patch.object(performance, 'tree_resources', return_value={'rss_bytes': 1}) as sample, \
                 patch.object(performance, 'ProviderFixture', return_value=provider) as fixtures, \
-                patch.object(performance, 'ToolTurn', side_effect=tool_turn), \
+                patch.object(performance, '_open_turn', side_effect=tool_turn), \
                 patch.object(performance, 'wait_settled') as settled, \
-                patch.object(performance, 'successful_invocation', return_value=invoked), \
+                patch.object(performance, '_invocation_succeeded', return_value=invoked), \
                 patch.object(performance.time, 'monotonic', Clock(1.0)):
             facts = performance._mixed_soak(app, 7, IDENTITY, Path(directory))
             remaining = sorted(path.name for path in (Path(directory) / 'soak-0').iterdir())
@@ -181,6 +181,11 @@ class MixedSoakTests(unittest.TestCase):
         self.assertEqual(commands[:2], list(performance.SOAK_COMMANDS[:2]))
         self.assertEqual(len(remaining), 1 + performance.SOAK_CHURN_FILES // 2)
         self.assertEqual(facts['measurements_ms']['prompt.settle']['samples'], facts['turns'])
+
+    def test_gui_turns_settle_through_the_gui_without_the_private_api(self):
+        facts, turns, _, settled, _, _ = self.soak(via_gui=True)
+        self.assertEqual(settled.call_count, 0)
+        self.assertTrue(all(witness['via_gui'] for witness in facts['witnesses']))
 
     def test_a_soak_turn_whose_command_did_not_run_is_refused(self):
         with self.assertRaises(ValueError):

@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from .app import InstalledApp, process_identity, session_environment
-from .desktop_workflow_latency_gui import workflow_samples_gui
+from .desktop_workflow_latency_gui import _invocation_succeeded, _open_turn, workflow_samples_gui
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
 from .security_boundary import successful_invocation
@@ -556,15 +556,18 @@ def _mixed_soak(app, root_pid: int, identity: dict, project: Path) -> dict:
             (turn_project / f'churn-{churn}.txt').write_text(f'fixture {index} {churn}\n' * 32)
         command = SOAK_COMMANDS[index % len(SOAK_COMMANDS)]
         with ProviderFixture([{'name': 'command', 'arguments': {'command': command}}]) as provider:
-            with ToolTurn(app, provider, turn_project) as turn:
+            turn, via_gui = _open_turn(app, provider, turn_project)
+            with turn:
                 turn_started = time.monotonic()
                 turn.submit()
                 results = turn.wait(timeout=60)
-                wait_settled(app, turn.session_id)
+                if not via_gui:
+                    wait_settled(app, turn.session_id)
                 settle_ms.append((time.monotonic() - turn_started) * 1000)
-                if not successful_invocation(results):
+                if not _invocation_succeeded(results, via_gui=via_gui):
                     raise ValueError('performance soak command did not actually complete')
-                witnesses.append({'index': index, 'command': command, 'session': turn.session_id})
+                witnesses.append({'index': index, 'command': command, 'via_gui': via_gui,
+                                  'session': getattr(turn, 'session_id', None)})
         for churn in range(0, SOAK_CHURN_FILES, 2):
             (turn_project / f'churn-{churn}.txt').unlink()
         rows.append(tree_resources(root_pid, identity))
