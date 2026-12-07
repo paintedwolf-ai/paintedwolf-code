@@ -118,7 +118,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 		t.Fatalf("promoted witness must name the job controls directly:\n%s", promotedBlock)
 	}
 
-	// Paired witness 3: closed surface without command_output, request_tools, or process_done wait.
+	// The park floor offers command job controls even when wait cannot observe process completion.
 	parkCoord, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
@@ -130,11 +130,26 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 		Offered:   (plans["implement_park"]).ImmediateNames(),
 	})
 	testutil.FailErr(t, "parkCoord reader", err)
-	parkNoProcessWait := inject.RenderCommandJobsBlock(
+	parkBlock := inject.RenderCommandJobsBlock(
 		context.Background(), renderer, parkCoord, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
 	)
-	if strings.Contains(parkNoProcessWait, "command_output") || strings.Contains(parkNoProcessWait, "command_stop") || strings.Contains(parkNoProcessWait, "request_tools") || strings.Contains(parkNoProcessWait, "process_done") {
-		t.Fatalf("unoffered/no-process_done witness leaked unavailable controls:\n%s", parkNoProcessWait)
+	if !strings.Contains(parkBlock, "handle=command-1") || !strings.Contains(parkBlock, "command_output(handle=") || !strings.Contains(parkBlock, "command_stop(handle=") {
+		t.Fatalf("park ledger missing offered job controls:\n%s", parkBlock)
+	}
+	if strings.Contains(parkBlock, "request_tools") || strings.Contains(parkBlock, "process_done") {
+		t.Fatalf("park ledger leaked unavailable controls:\n%s", parkBlock)
+	}
+
+	waitOnly, err := parkCoord.Restricted([]string{"wait"})
+	testutil.FailErr(t, "wait-only park reader", err)
+	waitOnlyBlock := inject.RenderCommandJobsBlock(
+		context.Background(), renderer, waitOnly, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
+	)
+	if !strings.Contains(waitOnlyBlock, "handle=command-1") {
+		t.Fatalf("wait-only park ledger lost the live job:\n%s", waitOnlyBlock)
+	}
+	if strings.Contains(waitOnlyBlock, "command_output") || strings.Contains(waitOnlyBlock, "command_stop") || strings.Contains(waitOnlyBlock, "request_tools") || strings.Contains(waitOnlyBlock, "process_done") {
+		t.Fatalf("wait-only park ledger leaked unavailable controls:\n%s", waitOnlyBlock)
 	}
 }
 
