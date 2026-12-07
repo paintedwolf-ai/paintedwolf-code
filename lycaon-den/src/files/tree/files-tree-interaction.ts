@@ -283,6 +283,7 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
         workerChange: selection.workerChange,
         workerRenamedFrom: selection.renamedFrom,
         workerChangesUnavailable: selection.changesUnavailable,
+        workerChangeKnown: true,
         ...(selection.workerId ? { jobId: selection.workerId } : {}),
       } : {}),
     });

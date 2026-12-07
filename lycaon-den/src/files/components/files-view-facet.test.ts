@@ -12,6 +12,8 @@ import {
   type FileBuffer,
 } from "../documents/files-buffer-state.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
+import { applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
+import { clearWorkerWorkspacesForTests, recordWorkerWorkspaces } from "../source/worker-workspaces.ts";
 import {
   completeFilesEditorAttach,
   notifyFilesEditorViewChanged,
@@ -130,7 +132,17 @@ describe("offerFilesViewFacet", () => {
     }
   });
 
-  it("resolves preview incarnation from the workspace descriptor when the worker buffer omits it", () => {
+  it("omits preview when a worker buffer has no incarnation and uses the read response incarnation once loaded", () => {
+    clearWorkerWorkspacesForTests();
+    recordWorkerWorkspaces("p1", [
+      {
+        workspace_key: "ws-1",
+        state: "ready",
+        incarnation: "inc-2",
+        worker_name: "worker-a",
+        roots: [{ captured_root_id: "r1", display_prefix: "" }],
+      },
+    ]);
     const bufferKey = openFilesBuffer("p1", {
       rootId: "r1",
       rootLabel: "app",
@@ -138,17 +150,113 @@ describe("offerFilesViewFacet", () => {
       intent: "permanent",
       workspaceKey: "ws-1",
     });
-    const buf = projectFilesState("p1").byKey[bufferKey];
-    const facet = filesViewFacet(buf, false, null, {
-      previewIncarnation: "inc-from-descriptor",
-      selection: { start_line: 2, end_line: 3, cursor: false },
-    });
-    expect(facet.preview).toEqual({
+    const unloaded = projectFilesState("p1").byKey[bufferKey];
+    expect(filesViewFacet(unloaded, false, null, { selection: { start_line: 2, end_line: 3, cursor: false } }).preview).toBeUndefined();
+
+    // Load at incarnation 1 while the workspace is later replaced by incarnation 2.
+    applyFilesBufferLoad("p1", bufferKey, {
+      file_id: "",
+      version_id: "",
+      workspace_id: "ws_00000000000000000000000000000001",
+      workspace_kind: "worker",
       workspace_key: "ws-1",
-      incarnation: "inc-from-descriptor",
+      incarnation: "inc-1",
+      root_id: "r1",
+      path: "src/config.ts",
+      content: "export const a = 1;\n",
+      over_limit: false,
+      binary: false,
+      size_bytes: 20,
+      encoding: "utf-8",
+      sha256: "abc",
+      writable: false,
+    });
+    const loaded = projectFilesState("p1").byKey[bufferKey]!;
+    expect(loaded.incarnation).toBe("inc-1");
+    // While current, preview reports the buffer's loaded incarnation.
+    expect(filesViewFacet(loaded, false, null, { selection: { start_line: 2, end_line: 3, cursor: false } }).preview).toEqual({
+      workspace_key: "ws-1",
+      incarnation: "inc-1",
       root_id: "r1",
       path: "src/config.ts",
       selection: { start_line: 2, end_line: 3, cursor: false },
     });
+    // After replacement (stale incarnation), no preview is reported.
+    expect(filesViewFacet(loaded, false, null, { previewStale: true, selection: { start_line: 2, end_line: 3, cursor: false } }).preview).toBeUndefined();
+  });
+
+  it("drops preview in offerFilesViewFacet after the workspace is replaced to a newer incarnation", async () => {
+    clearWorkerWorkspacesForTests();
+    recordWorkerWorkspaces("p1", [
+      {
+        workspace_key: "ws-1",
+        state: "ready",
+        incarnation: "inc-1",
+        worker_name: "worker-a",
+        roots: [{ captured_root_id: "r1", display_prefix: "" }],
+      },
+    ]);
+    const calls: Array<[string, ReplaceProjectViewRequest]> = [];
+    const client = stubClient({
+      replaceProjectView: vi.fn(async (projectId: string, body: ReplaceProjectViewRequest) => {
+        calls.push([projectId, body]);
+        return { ok: true };
+      }),
+    });
+    const stop = startViewReporting(() => client);
+    const bufferKey = openFilesBuffer("p1", {
+      rootId: "r1",
+      rootLabel: "app",
+      path: "src/config.ts",
+      intent: "permanent",
+      workspaceKey: "ws-1",
+    });
+    applyFilesBufferLoad("p1", bufferKey, {
+      file_id: "",
+      version_id: "",
+      workspace_id: "ws_00000000000000000000000000000001",
+      workspace_kind: "worker",
+      workspace_key: "ws-1",
+      incarnation: "inc-1",
+      root_id: "r1",
+      path: "src/config.ts",
+      content: "export const a = 1;\n",
+      over_limit: false,
+      binary: false,
+      size_bytes: 20,
+      encoding: "utf-8",
+      sha256: "abc",
+      writable: false,
+    });
+    const [displayedBuffer] = createSignal<FileBuffer | null>(projectFilesState("p1").byKey[bufferKey] ?? null);
+    const dispose = createRoot((disposeRoot) => {
+      offerFilesViewFacet({
+        projectId: () => "p1",
+        displayedBuffer,
+        treeShown: () => false,
+        selectedEntry: () => null,
+      });
+      return disposeRoot;
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(200);
+      expect(calls.at(-1)?.[1].preview?.incarnation).toBe("inc-1");
+
+      // Workspace is replaced by incarnation 2 while the open document still holds incarnation 1 bytes.
+      recordWorkerWorkspaces("p1", [
+        {
+          workspace_key: "ws-1",
+          state: "ready",
+          incarnation: "inc-2",
+          worker_name: "worker-a",
+          roots: [{ captured_root_id: "r1", display_prefix: "" }],
+        },
+      ]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(calls.at(-1)?.[1].preview).toBeNull();
+    } finally {
+      dispose();
+      stop();
+    }
   });
 });

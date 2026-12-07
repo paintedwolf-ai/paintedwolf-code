@@ -104,6 +104,10 @@ export function setFilesBufferWorkerIncarnation(
     buf.incarnation = incarnation?.trim() || undefined;
     buf.workerFault = null;
     buf.loadError = null;
+    buf.workerChange = undefined;
+    buf.workerRenamedFrom = undefined;
+    buf.workerChangesUnavailable = undefined;
+    buf.workerChangeKnown = undefined;
   });
 }
 
@@ -205,6 +209,9 @@ export function applyFilesBufferLoad(
     buf.overLimit = res.over_limit;
     buf.encoding = res.encoding ?? null;
     buf.writable = buf.workspaceKey ? false : res.writable;
+    if (buf.workspaceKey && res.incarnation?.trim()) {
+      buf.incarnation = res.incarnation.trim();
+    }
     buf.workerFault = null;
     buf.editorOpening = kind === "text" && !res.over_limit && res.encoding && res.writable !== false && !buf.workspaceKey && !buf.jobId && !res.deleted
       ? { status: "opening" } : undefined;
