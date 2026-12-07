@@ -204,9 +204,9 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         for row_index, row in enumerate(rows):
             cases = []
             for case_index, case in enumerate(row["cases"]):
-                if (row["capability"], case) != ("conversation", "provider-onboarding"):
+                if (row["capability"], case) != ("conversation", "restart-and-reconnect"):
                     cases.append(retain(binding, row["capability"], case, retained, "unverified",
-                                        {"reason": "outside-provider-onboarding-rehearsal"}))
+                                        {"reason": "outside-live-reconnect-rehearsal"}))
                     continue
                 try:
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
