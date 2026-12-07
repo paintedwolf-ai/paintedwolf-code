@@ -4,7 +4,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      required: [client_id, focused, editor, diff, folder, search, findings]
+      required: [client_id, focused, editor, preview, diff, folder, search, findings]
       description: >-
         What one window of this person shows of the project right now. Every
         surface is present; one the window does not show is null, and a
@@ -23,6 +23,11 @@ components:
           x-go-type: "*ViewReportEditor"
           oneOf:
           - $ref: '#/components/schemas/ViewReportEditor'
+          - type: "null"
+        preview:
+          x-go-type: "*ViewReportPreview"
+          oneOf:
+          - $ref: '#/components/schemas/ViewReportPreview'
           - type: "null"
         diff:
           x-go-type: "*ViewReportPath"
@@ -52,6 +57,27 @@ components:
       description: The document a visible editor shows; its selection is the window's editor presence.
       properties:
         document_id: {type: string, format: uuid}
+    ViewReportPreview:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [workspace_key, incarnation, root_id, path]
+      description: A read-only worker workspace document shown in a visible viewer, which has no editor document identity.
+      properties:
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key addressing the private worker working lane (D16).
+        incarnation:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Opaque incarnation token of the worker workspace when the report was produced.
+        root_id: {type: string, format: uuid}
+        path: {type: string, minLength: 1, maxLength: 4096}
+        selection:
+          x-go-pointer: true
+          $ref: ../session/messages.yaml#/components/schemas/ViewSelection
     ViewReportPath:
       x-go-generate: true
       type: object
@@ -60,6 +86,15 @@ components:
       properties:
         root_id: {type: string, format: uuid}
         path: {type: string, minLength: 1, maxLength: 4096}
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when the path belongs to a private worker working lane (D16).
+        incarnation:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Opaque incarnation token of the worker workspace when the report was produced.
     ViewReportLocation:
       x-go-generate: true
       type: object

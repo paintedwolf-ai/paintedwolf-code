@@ -121,12 +121,12 @@ describe("source-events.ts worker routing (D29)", () => {
   });
 });
 
-describe("filesViewFacet interim D16 guard (WW06)", () => {
+describe("filesViewFacet worker workspace facets (WW07 / D16)", () => {
   beforeEach(() => {
     clearFilesStoresForTests();
   });
 
-  it("omits editor, diff, and folder facets for worker targets while preserving project targets", () => {
+  it("reports typed preview and folder facets for worker targets with incarnation, and preserves project targets", () => {
     const workerKey = openFilesBuffer("p1", {
       rootId: "r1",
       rootLabel: "app",
@@ -137,7 +137,34 @@ describe("filesViewFacet interim D16 guard (WW06)", () => {
     });
     const workerBuf = projectFilesState("p1").byKey[workerKey]!;
     expect(
-      filesViewFacet(workerBuf, true, { rootId: "r1", path: "src", kind: "folder", workspaceKey: "ws-1" }),
+      filesViewFacet(
+        workerBuf,
+        true,
+        { rootId: "r1", path: "src", kind: "folder", workspaceKey: "ws-1" },
+        {
+          selection: { start_line: 4, end_line: 9, cursor: false },
+          folderIncarnation: "inc-1",
+        },
+      ),
+    ).toEqual({
+      preview: {
+        workspace_key: "ws-1",
+        incarnation: "inc-1",
+        root_id: "r1",
+        path: "src/config.ts",
+        selection: { start_line: 4, end_line: 9, cursor: false },
+      },
+      folder: {
+        root_id: "r1",
+        path: "src",
+        workspace_key: "ws-1",
+        incarnation: "inc-1",
+      },
+    });
+
+    // Without incarnation, a worker folder is omitted rather than reported as a project folder.
+    expect(
+      filesViewFacet(null, true, { rootId: "r1", path: "src", kind: "folder", workspaceKey: "ws-1" }),
     ).toEqual({});
 
     const projectKey = openFilesBuffer("p1", {

@@ -8239,6 +8239,8 @@ export interface components {
         ViewContext: {
             /** @description Files shown in a visible editor, with that editor's selection. */
             editors: components["schemas"]["ViewEditor"][];
+            /** @description Read-only files from private worker workspaces shown in a visible viewer, most recently focused first. */
+            worker_files?: components["schemas"]["ViewWorkerFile"][];
             /** @description Files shown in a visible diff. */
             diffs: components["schemas"]["ViewPath"][];
             folder?: components["schemas"]["ViewPath"];
@@ -8253,6 +8255,13 @@ export interface components {
             path: string;
             /** @description The path as the agent was shown it, @label-qualified off the primary root. */
             display_path: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace key when the path belongs to a private worker working lane (D16).
+             */
+            workspace_key?: string;
+            /** @description Worker session name when the path belongs to a private worker working lane (D16). */
+            worker_name?: string;
         };
         ViewLocation: {
             /** Format: uuid */
@@ -8297,6 +8306,7 @@ export interface components {
             /** @description The window has keyboard focus. */
             focused: boolean;
             editor: components["schemas"]["ViewReportEditor"] | null;
+            preview: components["schemas"]["ViewReportPreview"] | null;
             diff: components["schemas"]["ViewReportPath"] | null;
             folder: components["schemas"]["ViewReportPath"] | null;
             search: components["schemas"]["ViewReportSearch"] | null;
@@ -8306,6 +8316,13 @@ export interface components {
             /** Format: uuid */
             root_id: string;
             path: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace key when the path belongs to a private worker working lane (D16).
+             */
+            workspace_key?: string;
+            /** @description Opaque incarnation token of the worker workspace when the report was produced. */
+            incarnation?: string;
         };
         ViewReportLocation: {
             /** Format: uuid */
@@ -12982,6 +12999,23 @@ export interface components {
             /** @description Captured revision or immutable Git object identifier for historical navigation. */
             revision?: string;
         };
+        /** @description A read-only file from a private worker workspace shown in a visible viewer (D16). */
+        ViewWorkerFile: {
+            /**
+             * Format: uuid
+             * @description Worker workspace key addressing the private worker working lane.
+             */
+            workspace_key: string;
+            /** @description Worker session name (the board name, matching instruct_worker). */
+            worker_name: string;
+            /** Format: uuid */
+            root_id: string;
+            /** @description Root-relative slash path. */
+            path: string;
+            /** @description The path as the agent was shown it, @label-qualified off the primary captured root. */
+            display_path: string;
+            selection?: components["schemas"]["ViewSelection"];
+        };
         /** @description Host-recorded source context supplied with this message; independent of evidence and filesystem inventory. */
         SourceContext: {
             locations: components["schemas"]["NavigationTarget"][];
@@ -15062,6 +15096,20 @@ export interface components {
             /** @description Live client identities from the native window inventory or browser window locks. Must include client_id. Only orphan references in the calling client’s window or browser namespace are swept; send null until the inventory is ready. */
             retained_clients: string[] | null;
             document_ids: string[];
+        };
+        /** @description A read-only worker workspace document shown in a visible viewer, which has no editor document identity. */
+        ViewReportPreview: {
+            /**
+             * Format: uuid
+             * @description Worker workspace key addressing the private worker working lane (D16).
+             */
+            workspace_key: string;
+            /** @description Opaque incarnation token of the worker workspace when the report was produced. */
+            incarnation: string;
+            /** Format: uuid */
+            root_id: string;
+            path: string;
+            selection?: components["schemas"]["ViewSelection"];
         };
         EditorDocumentStatusesRequest: {
             document_ids: string[];
@@ -34382,6 +34430,7 @@ export type LoopbackPublishedContainer = components["schemas"]["LoopbackPublishe
 export type LoopbackListenerFact = components["schemas"]["LoopbackListenerFact"];
 export type NavigationEntryKind = components["schemas"]["NavigationEntryKind"];
 export type NavigationTarget = components["schemas"]["NavigationTarget"];
+export type ViewWorkerFile = components["schemas"]["ViewWorkerFile"];
 export type SourceContext = components["schemas"]["SourceContext"];
 export type NavigationStatus = components["schemas"]["NavigationStatus"];
 export type NavigationUnavailableReason = components["schemas"]["NavigationUnavailableReason"];
@@ -34562,6 +34611,7 @@ export type SecretIgnoreEntry = components["schemas"]["SecretIgnoreEntry"];
 export type AddSecretIgnoreRequest = components["schemas"]["AddSecretIgnoreRequest"];
 export type SecretIgnoreCandidate = components["schemas"]["SecretIgnoreCandidate"];
 export type ReplaceEditorDocumentRetentionRequest = components["schemas"]["ReplaceEditorDocumentRetentionRequest"];
+export type ViewReportPreview = components["schemas"]["ViewReportPreview"];
 export type EditorDocumentStatusesRequest = components["schemas"]["EditorDocumentStatusesRequest"];
 export type EditorDocumentStatus = components["schemas"]["EditorDocumentStatus"];
 export type EditorDocumentStatuses = components["schemas"]["EditorDocumentStatuses"];

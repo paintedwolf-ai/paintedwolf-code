@@ -45,7 +45,57 @@ func TestViewContextMapTextVisitsEveryTextFieldOnly(t *testing.T) {
 
 func TestViewContextMapTextKeepsAnEmptyView(t *testing.T) {
 	mapped := ViewContext{}.MapText(func(_, value string) string { return value })
-	if mapped.Folder != nil || mapped.Search != nil || len(mapped.Editors)+len(mapped.Diffs)+len(mapped.Findings) != 0 {
+	if mapped.Folder != nil || mapped.Search != nil || len(mapped.Editors)+len(mapped.WorkerFiles)+len(mapped.Diffs)+len(mapped.Findings) != 0 {
 		t.Fatalf("empty view mapped to %+v", mapped)
+	}
+}
+
+func TestViewContextMapTextVisitsWorkerFields(t *testing.T) {
+	view := ViewContext{
+		Editors: []ViewEditor{},
+		WorkerFiles: []ViewWorkerFile{{
+			WorkspaceKey: "ws-1",
+			WorkerName:   "worker-secret-name",
+			RootID:       "r1",
+			Path:         "secrets/token.env",
+			DisplayPath:  "@R2/secrets/token.env",
+			Selection:    &ViewSelection{StartLine: 2, EndLine: 4},
+		}},
+		Diffs: []ViewPath{},
+		Folder: &ViewPath{
+			RootID:       "r1",
+			Path:         "secrets",
+			DisplayPath:  "@R2/secrets",
+			WorkspaceKey: "ws-1",
+			WorkerName:   "worker-secret-name",
+		},
+		Findings: []ViewFinding{},
+	}
+	var fields []string
+	mapped := view.MapText(func(field, value string) string {
+		fields = append(fields, field)
+		return "<" + value + ">"
+	})
+	want := []string{
+		"source_context.view.worker_files[0].worker_name",
+		"source_context.view.worker_files[0].path",
+		"source_context.view.worker_files[0].display_path",
+		"source_context.view.folder.path",
+		"source_context.view.folder.display_path",
+		"source_context.view.folder.worker_name",
+	}
+	if !reflect.DeepEqual(fields, want) {
+		t.Fatalf("visited %v\nwant %v", fields, want)
+	}
+	if mapped.WorkerFiles[0].WorkerName != "<worker-secret-name>" ||
+		mapped.WorkerFiles[0].Path != "<secrets/token.env>" ||
+		mapped.WorkerFiles[0].DisplayPath != "<@R2/secrets/token.env>" ||
+		mapped.WorkerFiles[0].WorkspaceKey != "ws-1" ||
+		mapped.Folder.WorkerName != "<worker-secret-name>" ||
+		mapped.Folder.WorkspaceKey != "ws-1" {
+		t.Fatalf("mapped = %+v", mapped)
+	}
+	if strings.HasPrefix(view.WorkerFiles[0].DisplayPath, "<") || strings.HasPrefix(view.Folder.WorkerName, "<") {
+		t.Fatal("MapText mutated original worker fields")
 	}
 }

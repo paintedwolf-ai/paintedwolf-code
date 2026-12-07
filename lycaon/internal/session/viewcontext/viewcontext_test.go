@@ -246,3 +246,123 @@ func TestRecordSkipsTurnsWithoutASenderView(t *testing.T) {
 		})
 	}
 }
+
+type fakeWorkerWorkspaces struct {
+	descs []WorkerDescriptor
+	calls int
+}
+
+func (f *fakeWorkerWorkspaces) Descriptors(_ context.Context, _, _, _ string) ([]WorkerDescriptor, error) {
+	f.calls++
+	return f.descs, nil
+}
+
+func TestRecordIncludesValidWorkerFilesAndFolderWithMultiRootDisplayPath(t *testing.T) {
+	const wsA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	const wsB = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	const capR1 = "11111111-1111-1111-1111-111111111111"
+	const capR2 = "22222222-2222-2222-2222-222222222222"
+
+	selA := &api.ViewSelection{StartLine: 10, EndLine: 20}
+	selB := &api.ViewSelection{StartLine: 5, EndLine: 5, Cursor: true}
+	f := newFixture(
+		report("w:recent", api.ReplaceProjectViewRequest{
+			Preview: &api.ViewReportPreview{WorkspaceKey: wsA, Incarnation: "inc-a", RootID: capR2, Path: "src/config.ts", Selection: selA},
+			Folder:  &api.ViewReportPath{RootID: capR1, Path: "src/api", WorkspaceKey: wsA, Incarnation: "inc-a"},
+		}),
+		report("w:older", api.ReplaceProjectViewRequest{
+			Preview: &api.ViewReportPreview{WorkspaceKey: wsB, Incarnation: "inc-b", RootID: capR1, Path: "src/main.ts", Selection: selB},
+		}),
+	)
+	ww := &fakeWorkerWorkspaces{
+		descs: []WorkerDescriptor{
+			{
+				WorkspaceKey: wsA,
+				WorkerName:   "worker-a",
+				Ready:        true,
+				Incarnation:  "inc-a",
+				Roots: []projectroot.RootRef{
+					{ID: capR1, Label: "R1", IsPrimary: true},
+					{ID: capR2, Label: "R2"},
+				},
+			},
+			{
+				WorkspaceKey: wsB,
+				WorkerName:   "worker-b",
+				Ready:        true,
+				Incarnation:  "inc-b",
+				Roots:        []projectroot.RootRef{{ID: capR1, Label: "R1", IsPrimary: true}},
+			},
+		},
+	}
+	f.m.SetWorkerWorkspaces(ww)
+
+	f.m.Record(t.Context(), coordinator(), scope, "u1", []api.Message{prompt("u1", "alex", nil)})
+
+	if ww.calls != 1 {
+		t.Fatalf("Descriptors calls = %d; want 1", ww.calls)
+	}
+	got, ok := f.store.patched["u1"]
+	if !ok {
+		t.Fatal("preview-only view context was not recorded")
+	}
+	wantFiles := []api.ViewWorkerFile{
+		{WorkspaceKey: wsA, WorkerName: "worker-a", RootID: capR2, Path: "src/config.ts", DisplayPath: "@R2/src/config.ts", Selection: selA},
+		{WorkspaceKey: wsB, WorkerName: "worker-b", RootID: capR1, Path: "src/main.ts", DisplayPath: "src/main.ts", Selection: selB},
+	}
+	if !reflect.DeepEqual(got.WorkerFiles, wantFiles) {
+		t.Fatalf("worker_files = %+v\nwant         %+v", got.WorkerFiles, wantFiles)
+	}
+	wantFolder := &api.ViewPath{RootID: capR1, Path: "src/api", DisplayPath: "src/api", WorkspaceKey: wsA, WorkerName: "worker-a"}
+	if !reflect.DeepEqual(got.Folder, wantFolder) {
+		t.Fatalf("folder = %+v\nwant   %+v", got.Folder, wantFolder)
+	}
+}
+
+func TestRecordDropsForeignStaleClearedUnownedAndWorkerDiffPlaces(t *testing.T) {
+	const wsMember = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	const wsCleared = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	const wsForeign = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+	const unownedRoot = "99999999-9999-9999-9999-999999999999"
+
+	workerScope := scope
+	workerScope.WorkerWorkspaces = []WorkerDescriptor{
+		{
+			WorkspaceKey: wsMember,
+			WorkerName:   "worker-a",
+			Ready:        true,
+			Incarnation:  "inc-current",
+			Roots:        []projectroot.RootRef{{ID: primary, Label: "R1", IsPrimary: true}},
+		},
+		{
+			WorkspaceKey: wsCleared,
+			WorkerName:   "worker-cleared",
+			Ready:        false,
+			Incarnation:  "",
+			Roots:        []projectroot.RootRef{{ID: primary, Label: "R1", IsPrimary: true}},
+		},
+	}
+
+	f := newFixture(
+		report("w:foreign", api.ReplaceProjectViewRequest{
+			Preview: &api.ViewReportPreview{WorkspaceKey: wsForeign, Incarnation: "inc-x", RootID: primary, Path: "src/secret.ts"},
+			Folder:  &api.ViewReportPath{RootID: primary, Path: "src", WorkspaceKey: wsForeign, Incarnation: "inc-x"},
+			Diff:    &api.ViewReportPath{RootID: primary, Path: "src/a.ts", WorkspaceKey: wsMember, Incarnation: "inc-current"},
+		}),
+		report("w:stale", api.ReplaceProjectViewRequest{
+			Preview: &api.ViewReportPreview{WorkspaceKey: wsMember, Incarnation: "inc-stale", RootID: primary, Path: "src/old.ts"},
+			Folder:  &api.ViewReportPath{RootID: primary, Path: "src", WorkspaceKey: wsMember, Incarnation: "inc-stale"},
+		}),
+		report("w:cleared", api.ReplaceProjectViewRequest{
+			Preview: &api.ViewReportPreview{WorkspaceKey: wsCleared, Incarnation: "inc-old", RootID: primary, Path: "src/evicted.ts"},
+		}),
+		report("w:unowned-root", api.ReplaceProjectViewRequest{
+			Preview: &api.ViewReportPreview{WorkspaceKey: wsMember, Incarnation: "inc-current", RootID: unownedRoot, Path: "src/escape.ts"},
+		}),
+	)
+
+	f.m.Record(t.Context(), coordinator(), workerScope, "u1", []api.Message{prompt("u1", "alex", nil)})
+	if len(f.store.patched) != 0 {
+		t.Fatalf("all invalid worker places should be dropped, recorded %+v", f.store.patched["u1"])
+	}
+}

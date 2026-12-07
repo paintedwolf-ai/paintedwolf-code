@@ -67,7 +67,7 @@ export type OpenSourceRequest = {
   focus?: boolean;
 };
 
-export type RevealSourceRequest = Pick<OpenSourceRequest, "projectId" | "rootId" | "path" | "absolutePath" | "repoId" | "worktreeId" | "selectCheckout"> & {
+export type RevealSourceRequest = Pick<OpenSourceRequest, "projectId" | "rootId" | "path" | "absolutePath" | "workspaceKey" | "repoId" | "worktreeId" | "selectCheckout"> & {
   action: "reveal";
   entryKind: "file" | "folder";
 };
@@ -184,19 +184,29 @@ export function resolveSourceRequest(
 ):
   | { status: "resolved"; request: OpenSourceRequest }
   | { status: "noop"; reason: "no_path" | "no_project" | "resolve_failed" } {
+  const workspaceKey = args.workspaceKey?.trim();
   const resolved = resolveProjectPath(args, lookup);
-  if (resolved.status === "noop") return resolved;
+  let target: Pick<OpenSourceRequest, "projectId" | "path" | "absolutePath" | "rootId">;
+  if (resolved.status === "noop") {
+    const projectId = args.projectId.trim();
+    const rootId = args.rootId?.trim();
+    const path = (args.path ?? "").trim();
+    if (!workspaceKey || !projectId || !rootId || !path) return resolved;
+    target = { projectId, rootId, path, absolutePath: path };
+  } else {
+    target = resolved.target;
+  }
   return {
     status: "resolved",
     request: {
-      ...resolved.target,
+      ...target,
       intent: args.intent,
       ...(args.fileId ? { fileId: args.fileId } : {}),
       ...(args.line != null ? { line: args.line } : {}),
       ...(args.column != null ? { column: args.column } : {}),
       ...(args.endLine != null ? { endLine: args.endLine } : {}),
       ...(args.jobId?.trim() ? { jobId: args.jobId.trim() } : {}),
-      ...(args.workspaceKey?.trim() ? { workspaceKey: args.workspaceKey.trim() } : {}),
+      ...(workspaceKey ? { workspaceKey } : {}),
       ...(args.expectedIncarnation?.trim() ? { expectedIncarnation: args.expectedIncarnation.trim() } : {}),
       ...(args.repoId?.trim() ? { repoId: args.repoId.trim() } : {}),
       ...(args.worktreeId?.trim() ? { worktreeId: args.worktreeId.trim() } : {}),
@@ -276,6 +286,7 @@ export async function openSourceLocation(
       path: req.path,
       absolutePath: req.absolutePath,
       entryKind: entryKind === "folder" ? "folder" : "file",
+      ...(req.workspaceKey ? { workspaceKey: req.workspaceKey } : {}),
       ...(req.repoId ? { repoId: req.repoId } : {}),
       ...(req.worktreeId ? { worktreeId: req.worktreeId } : {}),
       ...(req.selectCheckout ? { selectCheckout: true } : {}),

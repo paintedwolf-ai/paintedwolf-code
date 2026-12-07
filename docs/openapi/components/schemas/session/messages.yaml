@@ -53,6 +53,12 @@ components:
           description: Files shown in a visible editor, with that editor's selection.
           items:
             $ref: "#/components/schemas/ViewEditor"
+        worker_files:
+          type: array
+          maxItems: 8
+          description: Read-only files from private worker workspaces shown in a visible viewer, most recently focused first.
+          items:
+            $ref: "#/components/schemas/ViewWorkerFile"
         diffs:
           type: array
           maxItems: 8
@@ -71,6 +77,40 @@ components:
           description: Security findings open or selected in a visible security view.
           items:
             $ref: "#/components/schemas/ViewFinding"
+    ViewWorkerFile:
+      x-go-generate: true
+      type: object
+      required:
+      - workspace_key
+      - worker_name
+      - root_id
+      - path
+      - display_path
+      additionalProperties: false
+      description: A read-only file from a private worker workspace shown in a visible viewer (D16).
+      properties:
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key addressing the private worker working lane.
+        worker_name:
+          type: string
+          minLength: 1
+          description: Worker session name (the board name, matching instruct_worker).
+        root_id:
+          type: string
+          format: uuid
+        path:
+          type: string
+          minLength: 1
+          description: Root-relative slash path.
+        display_path:
+          type: string
+          minLength: 1
+          description: The path as the agent was shown it, @label-qualified off the primary captured root.
+        selection:
+          x-go-pointer: true
+          $ref: "#/components/schemas/ViewSelection"
     ViewPath:
       x-go-generate: true
       type: object
@@ -91,6 +131,14 @@ components:
           type: string
           minLength: 1
           description: The path as the agent was shown it, @label-qualified off the primary root.
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when the path belongs to a private worker working lane (D16).
+        worker_name:
+          type: string
+          minLength: 1
+          description: Worker session name when the path belongs to a private worker working lane (D16).
     ViewLocation:
       x-go-generate: true
       type: object

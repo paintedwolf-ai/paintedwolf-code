@@ -20,14 +20,29 @@ func (v ViewContext) MapText(f func(field, value string) string) ViewContext {
 		e.Path, e.DisplayPath = f(at("editors", i)+".path", e.Path), f(at("editors", i)+".display_path", e.DisplayPath)
 		out.Editors[i] = e
 	}
+	if len(v.WorkerFiles) > 0 {
+		out.WorkerFiles = make([]ViewWorkerFile, len(v.WorkerFiles))
+		for i, w := range v.WorkerFiles {
+			w.WorkerName = f(at("worker_files", i)+".worker_name", w.WorkerName)
+			w.Path = f(at("worker_files", i)+".path", w.Path)
+			w.DisplayPath = f(at("worker_files", i)+".display_path", w.DisplayPath)
+			out.WorkerFiles[i] = w
+		}
+	}
 	out.Diffs = make([]ViewPath, len(v.Diffs))
 	for i, d := range v.Diffs {
 		d.Path, d.DisplayPath = f(at("diffs", i)+".path", d.Path), f(at("diffs", i)+".display_path", d.DisplayPath)
+		if d.WorkerName != "" {
+			d.WorkerName = f(at("diffs", i)+".worker_name", d.WorkerName)
+		}
 		out.Diffs[i] = d
 	}
 	if v.Folder != nil {
 		folder := *v.Folder
 		folder.Path, folder.DisplayPath = f("source_context.view.folder.path", folder.Path), f("source_context.view.folder.display_path", folder.DisplayPath)
+		if folder.WorkerName != "" {
+			folder.WorkerName = f("source_context.view.folder.worker_name", folder.WorkerName)
+		}
 		out.Folder = &folder
 	}
 	if v.Search != nil {

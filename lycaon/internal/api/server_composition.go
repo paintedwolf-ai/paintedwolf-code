@@ -30,7 +30,10 @@ import (
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/homestart"
+	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/session/viewcontext"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,6 +80,9 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Projects:     deps.Core.Projects,
 		Incarnations: deps.Workflow.BranchIncarnations,
 	})
+	if deps.Core.Sessions != nil && deps.Core.Sessions.ViewContexts != nil {
+		deps.Core.Sessions.ViewContexts.SetWorkerWorkspaces(workerWorkspaceViewAdapter{service: workerWorkspaces})
+	}
 	var attachmentStore func(context.Context, string) (blobstore.Store, bool)
 	var tryRunPromotion func(context.Context, string)
 	s.Sources = sourceapi.New(&s.responses, &s.background, sourceOperations, sourceapi.Deps{Branches: deps.Workflow.Branches,
@@ -212,4 +218,37 @@ func (s *Server) observeDependencies(deps Dependencies) {
 			events.PublishKey{Project: d.ProjectID, Facet: d.ID},
 			s.Sources.Editor.EditorDocumentEventDTO(ctx, d, change.ContentChanged))
 	})
+}
+
+type workerWorkspaceViewAdapter struct {
+	service *workerworkspace.Service
+}
+
+func (a workerWorkspaceViewAdapter) Descriptors(ctx context.Context, personID, projectID, sessionID string) ([]viewcontext.WorkerDescriptor, error) {
+	if a.service == nil {
+		return nil, nil
+	}
+	descs, err := a.service.Descriptors(ctx, people.Person{ID: personID}, projectID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]viewcontext.WorkerDescriptor, 0, len(descs))
+	for _, d := range descs {
+		roots := make([]projectroot.RootRef, 0, len(d.Roots))
+		for _, r := range d.Roots {
+			roots = append(roots, projectroot.RootRef{
+				ID:        r.CapturedRootID,
+				Label:     r.Label,
+				IsPrimary: r.IsPrimary,
+			})
+		}
+		out = append(out, viewcontext.WorkerDescriptor{
+			WorkspaceKey: d.WorkspaceKey,
+			WorkerName:   d.WorkerName,
+			Ready:        d.State == workerworkspace.StateReady,
+			Incarnation:  d.Incarnation,
+			Roots:        roots,
+		})
+	}
+	return out, nil
 }

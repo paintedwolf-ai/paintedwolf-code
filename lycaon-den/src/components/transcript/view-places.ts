@@ -7,6 +7,10 @@ export type ViewPlaceTarget = {
   path: string;
   /** Opens a file beyond every attached folder. */
   fileId?: string;
+  /** Worker workspace key when the place belongs to a private worker working lane (D16). */
+  workspaceKey?: string;
+  /** Worker session name captured in the view snapshot. */
+  workerName?: string;
   entryKind: "file" | "folder";
   startLine?: number;
   endLine?: number;
@@ -100,8 +104,48 @@ export function viewPlaces(view: ViewContext): ViewPlace[] {
       target: targetOf(editor, "file", selection?.start_line, selection?.cursor ? undefined : selection?.end_line),
     });
   });
+  for (const workerFile of view.worker_files ?? []) {
+    const { selection } = workerFile;
+    const label = `${workerFile.worker_name} · ${workerFile.display_path}`;
+    const sel = selectionText(selection);
+    places.push({
+      icon: "file",
+      name: label,
+      lines: selectedLines(selection),
+      detail: join("Worker copy", sel),
+      tip: join(label, "read-only worker copy", sel),
+      target: {
+        rootId: workerFile.root_id,
+        path: workerFile.path,
+        workspaceKey: workerFile.workspace_key,
+        workerName: workerFile.worker_name,
+        entryKind: "file",
+        startLine: selection?.start_line,
+        endLine: selection?.cursor ? undefined : selection?.end_line,
+      },
+    });
+  }
   for (const diff of view.diffs) places.push(pathPlace(diff, "file", ["diff"], { icon: "diff" }));
-  if (view.folder) places.push(pathPlace(view.folder, "folder", ["folder"]));
+  if (view.folder) {
+    if (view.folder.workspace_key && view.folder.worker_name) {
+      const label = `${view.folder.worker_name} · ${view.folder.display_path}`;
+      places.push({
+        icon: "folder",
+        name: label,
+        detail: "Worker folder",
+        tip: join(label, "worker folder"),
+        target: {
+          rootId: view.folder.root_id,
+          path: view.folder.path,
+          workspaceKey: view.folder.workspace_key,
+          workerName: view.folder.worker_name,
+          entryKind: "folder",
+        },
+      });
+    } else {
+      places.push(pathPlace(view.folder, "folder", ["folder"]));
+    }
+  }
   if (view.search) {
     const name = `“${view.search.query}”`;
     const where = locationDetail("Search", view.search.hit);

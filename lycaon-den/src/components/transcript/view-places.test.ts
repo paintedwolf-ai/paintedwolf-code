@@ -58,6 +58,72 @@ describe("viewPlaces", () => {
   it("has no places for an empty view", () => {
     expect(viewPlaces(nothing)).toEqual([]);
   });
+
+  it("inserts worker files after editors and qualifies worker folders (WW07 / D16)", () => {
+    const places = viewPlaces({
+      editors: [{ root_id: "r1", path: "src/config.ts", display_path: "src/config.ts", unsaved: false }],
+      worker_files: [
+        {
+          workspace_key: "ws-a",
+          worker_name: "worker-a",
+          root_id: "r1",
+          path: "src/config.ts",
+          display_path: "src/config.ts",
+          selection: { start_line: 4, end_line: 9, cursor: false },
+        },
+        {
+          workspace_key: "ws-b",
+          worker_name: "worker-b",
+          root_id: "r2",
+          path: "src/config.ts",
+          display_path: "@R2/src/config.ts",
+          selection: { start_line: 13, end_line: 13, cursor: true },
+        },
+      ],
+      diffs: [{ root_id: "r1", path: "src/diff.ts", display_path: "src/diff.ts" }],
+      folder: {
+        root_id: "r1",
+        path: "src/api",
+        display_path: "src/api",
+        workspace_key: "ws-a",
+        worker_name: "worker-a",
+      },
+      findings: [],
+    });
+
+    expect(places.map(({ icon, name, lines }) => [icon, name, lines])).toEqual([
+      ["file", "config.ts", undefined],
+      ["file", "worker-a · src/config.ts", ":4–9"],
+      ["file", "worker-b · @R2/src/config.ts", undefined],
+      ["diff", "diff.ts", undefined],
+      ["folder", "worker-a · src/api", undefined],
+    ]);
+    expect(places[1]!.target).toEqual({
+      rootId: "r1",
+      path: "src/config.ts",
+      workspaceKey: "ws-a",
+      workerName: "worker-a",
+      entryKind: "file",
+      startLine: 4,
+      endLine: 9,
+    });
+    expect(places[2]!.target).toEqual({
+      rootId: "r2",
+      path: "src/config.ts",
+      workspaceKey: "ws-b",
+      workerName: "worker-b",
+      entryKind: "file",
+      startLine: 13,
+      endLine: undefined,
+    });
+    expect(places[4]!.target).toEqual({
+      rootId: "r1",
+      path: "src/api",
+      workspaceKey: "ws-a",
+      workerName: "worker-a",
+      entryKind: "folder",
+    });
+  });
 });
 
 describe("fitName", () => {

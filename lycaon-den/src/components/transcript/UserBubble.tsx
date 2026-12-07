@@ -11,6 +11,7 @@ import {
   type TranscriptAttachmentChip,
 } from "../../chat/transcript/content/user-message-parts.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import { workerWorkspaceDescriptor, workerWorkspaceStateCopy } from "../../files/source/worker-workspaces.ts";
 import { markdownProjectPathLinkContextMenu } from "../../chat/markdown/markdown-project-path-link.ts";
 import { ContextMenu } from "../ContextMenu.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
@@ -87,6 +88,19 @@ export function UserBubble(props: {
   const openPath = (target: Partial<ViewPlaceTarget> & { path: string }) => {
     const projectId = props.projectId?.trim();
     if (!projectId) return;
+    let expectedIncarnation: string | undefined;
+    if (target.workspaceKey) {
+      const descriptor = workerWorkspaceDescriptor(projectId, target.workspaceKey);
+      if (descriptor && descriptor.state !== "ready") {
+        chipNotices?.publish({
+          severity: "warning",
+          title: `${target.workerName ?? descriptor.worker_name ?? "Worker"} workspace unavailable`,
+          message: workerWorkspaceStateCopy(descriptor.state) || "This worker workspace is no longer available.",
+        });
+        return;
+      }
+      expectedIncarnation = descriptor?.incarnation;
+    }
     void openSourceLocation({
       intent: "permanent",
       projectId,
@@ -94,6 +108,8 @@ export function UserBubble(props: {
       activeRootId: props.activeRootId,
       path: target.path,
       fileId: target.fileId,
+      workspaceKey: target.workspaceKey,
+      expectedIncarnation,
       entryKind: target.entryKind,
       line: target.startLine,
       endLine: target.endLine,

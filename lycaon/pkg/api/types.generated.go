@@ -6383,6 +6383,7 @@ type ReplaceProjectViewRequest struct {
 	// The window has keyboard focus.
 	Focused  bool                `json:"focused"`
 	Editor   *ViewReportEditor   `json:"editor"`
+	Preview  *ViewReportPreview  `json:"preview"`
 	Diff     *ViewReportPath     `json:"diff"`
 	Folder   *ViewReportPath     `json:"folder"`
 	Search   *ViewReportSearch   `json:"search"`
@@ -9968,6 +9969,8 @@ type VersionComparisonSource struct {
 type ViewContext struct {
 	// Files shown in a visible editor, with that editor's selection.
 	Editors []ViewEditor `json:"editors"`
+	// Read-only files from private worker workspaces shown in a visible viewer, most recently focused first.
+	WorkerFiles []ViewWorkerFile `json:"worker_files,omitempty"`
 	// Files shown in a visible diff.
 	Diffs  []ViewPath  `json:"diffs"`
 	Folder *ViewPath   `json:"folder,omitempty"`
@@ -10010,6 +10013,10 @@ type ViewPath struct {
 	Path string `json:"path"`
 	// The path as the agent was shown it, @label-qualified off the primary root.
 	DisplayPath string `json:"display_path"`
+	// Worker workspace key when the path belongs to a private worker working lane (D16).
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Worker session name when the path belongs to a private worker working lane (D16).
+	WorkerName string `json:"worker_name,omitempty"`
 }
 
 // ViewReportEditor The document a visible editor shows; its selection is the window's editor presence.
@@ -10036,6 +10043,21 @@ type ViewReportLocation struct {
 type ViewReportPath struct {
 	RootID string `json:"root_id"`
 	Path   string `json:"path"`
+	// Worker workspace key when the path belongs to a private worker working lane (D16).
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace when the report was produced.
+	Incarnation string `json:"incarnation,omitempty"`
+}
+
+// ViewReportPreview A read-only worker workspace document shown in a visible viewer, which has no editor document identity.
+type ViewReportPreview struct {
+	// Worker workspace key addressing the private worker working lane (D16).
+	WorkspaceKey string `json:"workspace_key"`
+	// Opaque incarnation token of the worker workspace when the report was produced.
+	Incarnation string         `json:"incarnation"`
+	RootID      string         `json:"root_id"`
+	Path        string         `json:"path"`
+	Selection   *ViewSelection `json:"selection,omitempty"`
 }
 
 // ViewReportSearch
@@ -10056,6 +10078,20 @@ type ViewSelection struct {
 	EndLine   int `json:"end_line"`
 	// No text is selected; start_line is the cursor's line.
 	Cursor bool `json:"cursor"`
+}
+
+// ViewWorkerFile A read-only file from a private worker workspace shown in a visible viewer (D16).
+type ViewWorkerFile struct {
+	// Worker workspace key addressing the private worker working lane.
+	WorkspaceKey string `json:"workspace_key"`
+	// Worker session name (the board name, matching instruct_worker).
+	WorkerName string `json:"worker_name"`
+	RootID     string `json:"root_id"`
+	// Root-relative slash path.
+	Path string `json:"path"`
+	// The path as the agent was shown it, @label-qualified off the primary captured root.
+	DisplayPath string         `json:"display_path"`
+	Selection   *ViewSelection `json:"selection,omitempty"`
 }
 
 // VisualArtifact
