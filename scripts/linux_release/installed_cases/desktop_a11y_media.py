@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -174,6 +175,15 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
     return observations, app.streams()
 
 
+_GDK_SCREENSHOT_SCRIPT = (
+    "import gi, sys; gi.require_version('Gdk', '3.0'); from gi.repository import Gdk; "
+    "w = Gdk.get_default_root_window(); "
+    "assert w is not None; "
+    "pb = Gdk.pixbuf_get_from_window(w, 0, 0, w.get_width(), w.get_height()); "
+    "assert pb is not None; pb.savev(sys.argv[1], 'png', [], [])"
+)
+
+
 def _screenshot_command(session: dict, output_path: Path) -> list[str] | None:
     """Select an available display screenshot tool matching the active session."""
     if session.get("WAYLAND_DISPLAY") and shutil.which("grim"):
@@ -182,6 +192,10 @@ def _screenshot_command(session: dict, output_path: Path) -> list[str] | None:
         return ["import", "-window", "root", str(output_path)]
     if shutil.which("scrot"):
         return ["scrot", "-o", str(output_path)]
+    if shutil.which("gnome-screenshot"):
+        return ["gnome-screenshot", "-f", str(output_path)]
+    if session.get("DISPLAY") or session.get("Display") or session.get("Type") == "x11":
+        return [sys.executable, "-c", _GDK_SCREENSHOT_SCRIPT, str(output_path)]
     return None
 
 
