@@ -14,7 +14,7 @@ from ..desktop_ui import DesktopUI, interactive_window, retry_inventory
 from ..records import CaseFailed, CaseUnavailable
 
 PORTAL = "org.freedesktop.portal.Desktop"
-_UNAVAILABLE = "The desktop file chooser portal is unavailable"
+_UNAVAILABLE = "Desktop file chooser unavailable"
 
 # This user-owned bus has no activation directories or systemd activation.
 _CONFIG = """<busconfig>
@@ -117,7 +117,7 @@ def open_folder_without_portal(binding: dict) -> dict:
             with refusing_portal(address, atspi, absent) as trace:
                 _click_open_folder(ui)
                 try:
-                    denied = _error_notice(ui, "Desktop file chooser portal denied access")
+                    denied = _error_notice(ui, "File chooser access denied")
                 except (CaseFailed, CaseUnavailable) as error:
                     error.observations = {**getattr(error, "observations", {}),
                                           "chooser_calls": trace.read_text().splitlines()[:4] if trace.exists() else []}
