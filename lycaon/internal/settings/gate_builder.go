@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // DeferredGate requires approval until Seal attaches the policy producers.
@@ -175,6 +176,20 @@ func (d *DeferredGate) ForgetSession(chatSessionID string) {
 	if inner := d.inner(); inner != nil {
 		inner.ForgetSession(chatSessionID)
 	}
+}
+
+// PathGrants returns active path grants once the gate is sealed.
+func (d *DeferredGate) PathGrants(session, project string) []pathgrant.Path {
+	inner := d.inner()
+	if inner == nil {
+		return nil
+	}
+	if provider, ok := inner.(interface {
+		PathGrants(session, project string) []pathgrant.Path
+	}); ok {
+		return provider.PathGrants(session, project)
+	}
+	return nil
 }
 
 // GateBuilder collects startup producers before constructing the gate once.

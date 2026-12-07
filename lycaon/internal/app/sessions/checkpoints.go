@@ -90,6 +90,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
 		readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
 		grantedRT.SetPathGrantsSource(pathSource.PathGrants)
+		deps.Execution.Host.Executor.Boundary.SetPathGrantsSource(pathSource.PathGrants)
 	}
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	r.SandboxListen = listenRT
