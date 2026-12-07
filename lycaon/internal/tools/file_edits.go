@@ -1,6 +1,9 @@
 package tools
 
-import "github.com/lycaon/lycaon/pkg/api"
+import (
+	"github.com/lycaon/lycaon/internal/fileedit"
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // RecordFileEdit records a landed text change on o.
 func (o *ToolInvocationOut) RecordFileEdit(edit api.FileEditSnapshot) {
@@ -8,9 +11,9 @@ func (o *ToolInvocationOut) RecordFileEdit(edit api.FileEditSnapshot) {
 }
 
 // OmittedFileEdits returns the tracked omitted-file identities currently on o.
-func (o *ToolInvocationOut) OmittedFileEdits() api.OmittedFileEdits {
+func (o *ToolInvocationOut) OmittedFileEdits() fileedit.Omitted {
 	if o == nil {
-		return api.OmittedFileEdits{}
+		return fileedit.Omitted{}
 	}
 	return o.omittedFileEdits
 }

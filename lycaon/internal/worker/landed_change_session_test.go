@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
@@ -138,12 +139,12 @@ func TestPromotionSourceFactsInvariantI5Property(t *testing.T) {
 
 	for trial := range 20 {
 		var facts promotionSourceFacts
-		history := make(map[api.FileEditKey]*fileHistory)
+		history := make(map[fileedit.Key]*fileHistory)
 
 		for step := range 100 {
 			root := roots[rng.IntN(len(roots))]
 			path := fmt.Sprintf("p%d.txt", rng.IntN(numPaths))
-			key := api.FileEditKey{RootID: root, Path: path}
+			key := fileedit.Key{RootID: root, Path: path}
 
 			h, exists := history[key]
 			if !exists {

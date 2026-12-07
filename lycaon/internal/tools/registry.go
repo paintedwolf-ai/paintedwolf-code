@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
@@ -88,7 +89,7 @@ type ToolInvocationOut struct {
 	FileEdits []api.FileEditSnapshot
 	// FileEditsOmitted counts text changes past the bounds of FileEdits.
 	FileEditsOmitted int
-	omittedFileEdits api.OmittedFileEdits
+	omittedFileEdits fileedit.Omitted
 	Visual           *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
