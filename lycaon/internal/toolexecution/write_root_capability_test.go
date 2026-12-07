@@ -3,8 +3,10 @@ package toolexecution
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -86,5 +88,32 @@ func TestRedirectReviewRefreshesAnExistingNarrowGrant(t *testing.T) {
 	testutil.FailErr(t, "refresh grant", err)
 	if len(tc.Files.GrantedWriteRoots) != 1 || tc.Files.GrantedWriteRoots[0] != target {
 		t.Fatalf("refreshed grants = %v", tc.Files.GrantedWriteRoots)
+	}
+}
+
+func TestRedirectReviewKeepsExactWriteGrantThroughSpawn(t *testing.T) {
+	parent := t.TempDir()
+	grant := confine.NewProtectedPathGrant(filepath.Join(parent, "result"))
+	e := NewExecutor(nil, nil, "")
+	e.Boundary.SetSessionExactWriteOverlay(func(context.Context, string, string) []confine.ProtectedPathGrant {
+		return []confine.ProtectedPathGrant{grant}
+	})
+	calls := 0
+	e.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
+		calls++
+		return PathPreflightResult{}, nil
+	})
+	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", grant.ResolvedPath, parent)
+	testutil.FailErr(t, "refresh exact grant", err)
+	req, reject := tools.ConfineRequestForSpawn(t.Context(), tc, nil)
+	if reject != nil || len(req.GrantedWriteRoots) != 0 || !slices.Equal(req.ProtectedWriteGrants, []confine.ProtectedPathGrant{grant}) {
+		t.Fatalf("spawn scope roots=%v exact=%+v reject=%+v", req.GrantedWriteRoots, req.ProtectedWriteGrants, reject)
+	}
+	if calls != 0 {
+		t.Fatal("exact target unexpectedly asked for broader authority")
+	}
+	_, _ = e.Boundary.ReviewRedirectRoot(t.Context(), tc, "other-effect", ">", filepath.Join(parent, "sibling"), parent)
+	if calls != 1 {
+		t.Fatal("sibling must request independent authority")
 	}
 }

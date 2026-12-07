@@ -119,6 +119,9 @@ func (s *denialInvariantStores) authority() []string {
 			held = append(held, fmt.Sprintf("%s session lease %v", path.name, roots))
 		}
 	}
+	if exact := s.write.SessionExactWriteGrants(denialInvariantChat, ""); len(exact) > 0 {
+		held = append(held, fmt.Sprintf("%d exact write grant(s)", len(exact)))
+	}
 	return held
 }
 

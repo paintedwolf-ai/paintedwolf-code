@@ -6,6 +6,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
 	"context"
+
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/presence"
@@ -130,6 +132,7 @@ type Boundary struct {
 	Metadata             *Metadata
 	Rejections           *Rejections
 	sessionOverlay       SessionWriteRootOverlay
+	sessionExactWrites   func(context.Context, string, string) []confine.ProtectedPathGrant
 	sessionListenGrant   tools.SessionListenGrant
 	sessionLoopbackGrant tools.SessionLoopbackGrant
 	writeRootPreflight   WriteRootPreflight

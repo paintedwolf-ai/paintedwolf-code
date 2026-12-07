@@ -41,7 +41,7 @@ type directIPApprovalReview struct {
 }
 
 func (e *Capabilities) buildDirectIPApprovalReview(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, declared []string) directIPApprovalReview {
-	action, lease := DirectIPReview(tool, args, tc, declared, e.Boundary.overlayWriteRoots(ctx, tc))
+	action, lease := DirectIPReview(tool, args, e.Boundary.withExactWriteOverlay(ctx, tc), declared, e.Boundary.overlayWriteRoots(ctx, tc))
 	return directIPApprovalReview{Action: action, Lease: lease}
 }
 

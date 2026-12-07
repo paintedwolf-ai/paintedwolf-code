@@ -55,16 +55,23 @@ func RedirectReviewExecution(ctx context.Context) string {
 
 // ReviewRedirectRoot reviews the destination before its producer starts.
 func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext, executionID, operator, path, root string) (tools.ToolContext, error) {
-	tc.Files.GrantedWriteRoots = e.actionConfineRequest(ctx, tc).GrantedWriteRoots
+	req := e.actionConfineRequest(ctx, tc)
+	tc.Files.GrantedWriteRoots, tc.Files.ProtectedWriteGrants = req.GrantedWriteRoots, req.ProtectedWriteGrants
 	if confine.PathWithinRoots(path, tc.Files.GrantedWriteRoots) {
 		return tc, nil
+	}
+	for _, grant := range tc.Files.ProtectedWriteGrants {
+		if !grant.Subtree && confine.PathEqual(path, grant.ResolvedPath) {
+			return tc, nil
+		}
 	}
 	ctx = context.WithValue(ctx, redirectReviewExecutionKey{}, executionID)
 	args := map[string]any{"command": operator + " " + path}
 	if err := e.reviewWriteRoot(ctx, "command", args, &tc, root); err != nil {
 		return tc, err
 	}
-	tc.Files.GrantedWriteRoots = e.actionConfineRequest(ctx, tc).GrantedWriteRoots
+	req = e.actionConfineRequest(ctx, tc)
+	tc.Files.GrantedWriteRoots, tc.Files.ProtectedWriteGrants = req.GrantedWriteRoots, req.ProtectedWriteGrants
 	return tc, nil
 }
 

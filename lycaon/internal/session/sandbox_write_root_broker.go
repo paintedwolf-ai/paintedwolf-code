@@ -114,6 +114,11 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return out, err
 	}
 	inRoots := confine.PathWithinRoots(proposed, writeRoots)
+	for _, grant := range b.Runtime.SessionExactWriteGrants(rootSessionID, in.ProjectID) {
+		if confine.PathEqual(grant.ResolvedPath, proposed) {
+			return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
+		}
+	}
 	if subject.Kind == confine.WriteSubjectOrdinary {
 		// Ordinary paths can use a covering chat grant.
 		for _, root := range grants {
@@ -126,12 +131,6 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}
 		if inRoots {
 			return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
-		}
-	} else {
-		for _, root := range grants {
-			if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: false}, proposed, pathgrant.AccessWrite) {
-				return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
-			}
 		}
 	}
 	var userRule *gate.UserRule
@@ -335,9 +334,10 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 		},
 		Execution: hitl.ActionExecution{
 			Contained: hitl.ContainedForAction(hitl.ActionConfineInputs{
-				ProjectID:         in.ProjectID,
-				Roots:             projectRoots(projectDir),
-				OverlayWriteRoots: b.Runtime.SessionWriteRoots(rootSessionID, in.ProjectID),
+				ProjectID:            in.ProjectID,
+				Roots:                projectRoots(projectDir),
+				OverlayWriteRoots:    b.Runtime.SessionWriteRoots(rootSessionID, in.ProjectID),
+				ProtectedWriteGrants: b.Runtime.SessionExactWriteGrants(rootSessionID, in.ProjectID),
 			}),
 		},
 	}
@@ -518,6 +518,15 @@ func (b *WriteRootCheckpointBroker) SessionWriteRoots(ctx context.Context, sessi
 	}
 	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
 	return b.Runtime.SessionWriteRoots(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
+}
+
+// SessionExactWriteGrants returns exact write targets for the chat's project.
+func (b *WriteRootCheckpointBroker) SessionExactWriteGrants(ctx context.Context, sessionID, parentSessionID string) []confine.ProtectedPathGrant {
+	if b == nil || b.Runtime == nil {
+		return nil
+	}
+	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	return b.Runtime.SessionExactWriteGrants(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 
 // SessionWriteRootsForProject returns live write grants for the chat session and explicit project.

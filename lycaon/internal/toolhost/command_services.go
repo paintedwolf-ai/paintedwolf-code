@@ -142,6 +142,7 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 	}
 	if r.paths != nil {
 		r.paths.SetSessionWriteRootOverlay(writeRoot.SessionWriteRoots)
+		r.paths.SetSessionExactWriteOverlay(writeRoot.SessionExactWriteGrants)
 		r.paths.SetWriteRootPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, root string) (toolexecution.PathPreflightResult, error) {
 			declared, _ := capabilityrequest.ParseCapabilityRequest(args)
 			inputs := tools.ActionConfineInputsForContext(tc, nil)

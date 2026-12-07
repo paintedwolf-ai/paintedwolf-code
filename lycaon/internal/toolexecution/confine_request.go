@@ -58,6 +58,20 @@ func (e *Boundary) SetSessionWriteRootOverlay(fn SessionWriteRootOverlay) {
 	}
 }
 
+// SetSessionExactWriteOverlay supplies file-scoped grants to review and execution.
+func (e *Boundary) SetSessionExactWriteOverlay(fn func(context.Context, string, string) []confine.ProtectedPathGrant) {
+	if e != nil {
+		e.sessionExactWrites = fn
+	}
+}
+
+func (e *Boundary) withExactWriteOverlay(ctx context.Context, tc tools.ToolContext) tools.ToolContext {
+	if e != nil && e.sessionExactWrites != nil {
+		tc.Files.ProtectedWriteGrants = e.sessionExactWrites(ctx, tc.Identity.SessionID, tc.Identity.ParentSessionID)
+	}
+	return tc
+}
+
 // SessionListenGrant reports the session tree's live local-listener lease.
 
 // SessionLoopbackGrant reports chat authority for outbound local connections.
@@ -119,5 +133,5 @@ func (e *Boundary) overlayWriteRoots(ctx context.Context, tctx tools.ToolContext
 // actionConfineRequest is the executor's gate-side view of the request the
 // spawn path will apply for this action.
 func (e *Boundary) actionConfineRequest(ctx context.Context, tctx tools.ToolContext) confine.Request {
-	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tctx, e.overlayWriteRoots(ctx, tctx)))
+	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(e.withExactWriteOverlay(ctx, tctx), e.overlayWriteRoots(ctx, tctx)))
 }

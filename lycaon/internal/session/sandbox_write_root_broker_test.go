@@ -1179,7 +1179,8 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 // through ActionConfineRequest + ConfinementFor on both Linux and macOS:
 // (a) a read under a chat read folder grant is allowed (sibling denied);
 // (b) a project-duration path grant from approvals.yaml reaches the sandbox
-// for that project, and not for another project.
+// for that project, and not for another project;
+// (c) an exact write grant reaches only its protected file.
 func TestSandboxPathGrantsReachConfinementLive(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("live confinement requires darwin or linux")
@@ -1263,14 +1264,32 @@ func TestSandboxPathGrantsReachConfinementLive(t *testing.T) {
 	})
 	testutil.FailErr(t, "ApplyGrant chat read folder", err)
 
+	protectedDir := filepath.Join(outsideBase, "protected-writes")
+	exactOrdinaryDir := filepath.Join(outsideBase, "exact-ordinary")
+	testutil.FailErr(t, "create protected write fixture", os.Mkdir(protectedDir, 0o700))
+	testutil.FailErr(t, "create ordinary exact fixture", os.Mkdir(exactOrdinaryDir, 0o700))
+	confine.SetKeyMaterialPathsSource(func() []string { return []string{protectedDir} })
+	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(nil) })
+	approvedExact := filepath.Join(protectedDir, "approved.txt")
+	siblingExact := filepath.Join(protectedDir, "sibling.txt")
+	for _, path := range []string{approvedExact, siblingExact} {
+		testutil.FailErr(t, "create protected write target", os.WriteFile(path, []byte("fixture"), 0o600))
+	}
+	grantAction := hitl.ProposedAction{Scope: hitl.ActionScope{SessionID: "chat-live", ProjectID: "proj-A", ProjectDir: projectDir}}
+	for _, path := range []string{approvedExact, exactOrdinaryDir} {
+		_, err := ruleGate.ApplyGrant(writeRootChatGrant(grantAction, path, false))
+		testutil.FailErr(t, "install exact write grant", err)
+	}
+
 	runProbe := func(t *testing.T, sessionID, projectID, script, target string) ([]byte, error) {
 		t.Helper()
 		req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
-			ProjectID:         projectID,
-			Roots:             []string{projectDir},
-			OverlayWriteRoots: writeRT.SessionWriteRoots(sessionID, projectID),
-			OverlayReadPaths:  readRT.SessionWriteRoots(sessionID, projectID),
-			ReadDenyPaths:     []string{denyRoot},
+			ProjectID:            projectID,
+			Roots:                []string{projectDir},
+			OverlayWriteRoots:    writeRT.SessionWriteRoots(sessionID, projectID),
+			ProtectedWriteGrants: writeRT.SessionExactWriteGrants(sessionID, projectID),
+			OverlayReadPaths:     readRT.SessionWriteRoots(sessionID, projectID),
+			ReadDenyPaths:        []string{denyRoot},
 		})
 		c, ok := confine.ConfinementFor(req, "launch")
 		if !ok || c == nil {
@@ -1307,6 +1326,15 @@ func TestSandboxPathGrantsReachConfinementLive(t *testing.T) {
 	if out, err := runProbe(t, "chat-live", "proj-B", writeScript, targetB); err == nil {
 		t.Fatalf("proj-A durable path grant leaked to proj-B sandbox: out=%q", out)
 	}
+	if out, err := runProbe(t, "chat-live", "proj-A", writeScript, approvedExact); err != nil {
+		t.Fatalf("exact protected write grant did not reach sandbox: err=%v out=%q", err, out)
+	}
+	for _, path := range []string{siblingExact, filepath.Join(exactOrdinaryDir, "outside-exact-target.txt")} {
+		if out, err := runProbe(t, "chat-live", "proj-A", writeScript, path); err == nil {
+			t.Fatalf("exact write grant crossed its target at %q: out=%q", path, out)
+		}
+	}
+
 }
 
 func TestCapabilityRequestPreservesSpellingAndBrokerMatchesCanonical(t *testing.T) {

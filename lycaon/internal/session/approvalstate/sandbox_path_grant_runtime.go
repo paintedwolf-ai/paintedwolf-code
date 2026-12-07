@@ -3,6 +3,7 @@ package approvalstate
 import (
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
@@ -92,26 +93,13 @@ func (r *SandboxPathGrantRuntime) FinishCheckpoint(rootSessionID, proposedRoot, 
 	r.guard.finishCheckpoint(rootSessionID, proposedRoot, checkpointID)
 }
 
-// SessionWriteRoots reads live path grants from the gate's unified store for
-// the chat session and project.
+// SessionWriteRoots returns tree writes or protected reads from the unified store.
 func (r *SandboxPathGrantRuntime) SessionWriteRoots(rootSessionID, projectID string) []string {
-	if r == nil {
-		return nil
-	}
-	r.pathGrantsMu.RLock()
-	source := r.pathGrants
-	access := r.pathAccess
-	r.pathGrantsMu.RUnlock()
-	if source == nil {
-		return nil
-	}
+	grants, access := r.sessionPathGrants(rootSessionID, projectID)
 	seen := map[string]struct{}{}
 	var roots []string
-	for _, grant := range source(rootSessionID, projectID) {
-		if grant.Path == "" {
-			continue
-		}
-		if grant.Access != access {
+	for _, grant := range grants {
+		if grant.Path == "" || grant.Access != access || (access == pathgrant.AccessWrite && !grant.Tree) {
 			continue
 		}
 		if _, exists := seen[grant.Path]; exists {
@@ -121,6 +109,37 @@ func (r *SandboxPathGrantRuntime) SessionWriteRoots(rootSessionID, projectID str
 		roots = append(roots, grant.Path)
 	}
 	return roots
+}
+
+// SessionExactWriteGrants preserves file scope through boundary preparation.
+func (r *SandboxPathGrantRuntime) SessionExactWriteGrants(rootSessionID, projectID string) []confine.ProtectedPathGrant {
+	grants, access := r.sessionPathGrants(rootSessionID, projectID)
+	if access != pathgrant.AccessWrite {
+		return nil
+	}
+	var exact []confine.ProtectedPathGrant
+	for _, grant := range grants {
+		if grant.Access == access && !grant.Tree && grant.Path != "" {
+			file := confine.NewProtectedPathGrant(grant.Path)
+			file.Subtree = false
+			exact = append(exact, file)
+		}
+	}
+	return exact
+}
+
+func (r *SandboxPathGrantRuntime) sessionPathGrants(rootSessionID, projectID string) ([]pathgrant.Path, pathgrant.Access) {
+	if r == nil {
+		return nil, ""
+	}
+	r.pathGrantsMu.RLock()
+	source := r.pathGrants
+	access := r.pathAccess
+	r.pathGrantsMu.RUnlock()
+	if source == nil {
+		return nil, access
+	}
+	return source(rootSessionID, projectID), access
 }
 
 // ReleaseRun clears one run's pending reviews.

@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/confine"
-
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 )
@@ -100,6 +99,7 @@ type SandboxWriteRootGate interface {
 	PathRefusalReviewer
 	Authorize(ctx context.Context, in SandboxWriteRootAsk) (SandboxWriteRootResult, error)
 	SessionWriteRoots(ctx context.Context, sessionID, parentSessionID string) []string
+	SessionExactWriteGrants(ctx context.Context, sessionID, parentSessionID string) []confine.ProtectedPathGrant
 	AuthorizeRead(ctx context.Context, in SandboxReadPathAsk) (SandboxReadPathResult, error)
 	SessionReadPaths(ctx context.Context, sessionID, parentSessionID string) []string
 }

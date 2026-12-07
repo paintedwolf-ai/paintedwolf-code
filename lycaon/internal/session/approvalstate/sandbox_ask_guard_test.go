@@ -62,6 +62,7 @@ func TestPathRuntimeReadsWriteAndReadGrantsFromGateSource(t *testing.T) {
 		{Path: pathgrant.Canonical("/tmp/write-dir"), Access: pathgrant.AccessWrite, Tree: true},
 		{Path: pathgrant.Canonical("/tmp/read-dir"), Access: pathgrant.AccessRead, Tree: true},
 		{Path: pathgrant.Canonical("/tmp/read-file"), Access: pathgrant.AccessRead, Tree: false},
+		{Path: pathgrant.Canonical("/tmp/exact-write-file"), Access: pathgrant.AccessWrite, Tree: false},
 	}
 	source := func(session, project string) []pathgrant.Path {
 		if session == "root" && project == "proj-1" {
@@ -76,6 +77,9 @@ func TestPathRuntimeReadsWriteAndReadGrantsFromGateSource(t *testing.T) {
 
 	if got := writeRT.SessionWriteRoots("root", "proj-1"); len(got) != 1 || got[0] != grants[0].Path {
 		t.Fatalf("write roots = %v, want [%s]", got, grants[0].Path)
+	}
+	if got := writeRT.SessionExactWriteGrants("root", "proj-1"); len(got) != 1 || got[0].ResolvedPath != grants[3].Path || got[0].Subtree {
+		t.Fatalf("exact write grants = %v, want only the file %q", got, grants[3].Path)
 	}
 	if got := readRT.SessionWriteRoots("root", "proj-1"); len(got) != 2 {
 		t.Fatalf("read roots = %v, want both folder and file read grants", got)
