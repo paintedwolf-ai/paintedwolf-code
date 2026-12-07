@@ -237,7 +237,7 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
         fake_turn = MagicMock()
         fake_turn.__enter__.return_value = fake_turn
         fake_turn.__exit__.return_value = False
-        with patch.object(provider.ProviderFixture, "gui", return_value=fake_provider) as gui_mock, \
+        with patch("linux_release.installed_cases.desktop_activity_region.HeldGuiCompletion.gui", return_value=fake_provider) as gui_mock, \
                 patch.object(ui_adapter, "GuiToolTurn", return_value=fake_turn), \
                 patch("linux_release.installed_cases.desktop_activity_region.spinner_bounds", return_value=(10, 20, 29, 36)):
             with contrast._repeatable_turn_animator(MagicMock()) as entered:
