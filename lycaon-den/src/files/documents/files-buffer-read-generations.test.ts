@@ -56,10 +56,10 @@ describe("worker document read generations (D22)", () => {
   it("drops an older overlapping worker read when a newer reopen resolves first", async () => {
     const first = deferred<ProjectSourceReadResponse>();
     const second = deferred<ProjectSourceReadResponse>();
-    let call = 0;
-    const client = stubClient({
-      getProjectSource: vi.fn(() => (++call === 1 ? first.promise : second.promise)),
-    });
+    const getProjectSource = vi.fn((_projectId: string, _path: string, opts?: { decodeAs?: string }) =>
+      opts?.decodeAs === "utf-16le" ? second.promise : first.promise,
+    );
+    const client = stubClient({ getProjectSource });
 
     const key = openFilesBuffer("p1", {
       rootId: "r1",
@@ -92,13 +92,17 @@ describe("worker document read generations (D22)", () => {
       expect(initial).toBeDefined();
       if (!initial) return;
 
-      // Issue generation 1 load.
+      // Issue generation 1 load and wait until its source read is in flight.
       loader.loadBuffer(initial);
-      await Promise.resolve();
+      await vi.waitFor(() => {
+        expect(getProjectSource).toHaveBeenCalledTimes(1);
+      });
 
       // Issue generation 2 reopen (explicit encoding / reopen) while generation 1 is still in flight.
       loader.reopenBufferAs(initial, "utf-16le");
-      await Promise.resolve();
+      await vi.waitFor(() => {
+        expect(getProjectSource).toHaveBeenCalledTimes(2);
+      });
 
       // Newer generation 2 resolves first with v2 bytes.
       second.resolve(workerSource("v2-newest\n", "sha-2"));
