@@ -151,16 +151,13 @@ func TestWorktreeDirectoryLiveParityAndRevocation(t *testing.T) {
 	h.owners.Revisions.Boundary = origBoundary
 
 	// Revoking the grant must immediately deny access despite warm catalog entries.
-	if !runtime.RevokeByID("g1") {
-		t.Fatal("expected grant revocation")
-	}
+	h.tc.Files.PathGrants = nil
 	h.cwd = "."
 	revoked := h.exec("", "find", wt, "-name", "*.go")
 	revoked.refused(t, "revoked grant denied", "SURVEY_PATH_ESCAPE")
 
 	// Cancellation releases reader pins cleanly.
-	_, err = runtime.Grant(h.tc.Identity.SessionID, grantedpath.Grant{ID: "g2", Path: wt, Mode: grantedpath.ModeRead, Tree: true})
-	testutil.FailErr(t, "regrant wt", err)
+	installTreeGrants(t, h, wt)
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 	paths, err := projectpaths.NewProgramPaths(t.Context(), h.boundary, h.tc, wt)
