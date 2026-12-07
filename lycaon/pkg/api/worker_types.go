@@ -248,6 +248,8 @@ type WorkerMergeResult struct {
 	SuggestedPaths []string              `json:"-"`
 	FilterFolder   string                `json:"-"`
 	SpillHostDir   string                `json:"-"`
+	SpillID        string                `json:"-"`
+	SpillMaxBytes  int                   `json:"-"`
 	// JobID is host identity; the coordinator addresses the result by handle.
 	JobID        string                    `json:"-"`
 	ResultHandle string                    `json:"result_handle"`

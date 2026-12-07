@@ -138,7 +138,11 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 			tctx.Effects.Out.OwnerRef = strings.TrimSpace(out.JobID)
 			tctx.Effects.Out.Completion = overlayCompletion("overlay_preview", out, "previewed")
 		}
-		raw, err := json.Marshal(ProjectOverlayToolResult(out))
+		projected, projErr := ProjectOverlayToolResult(out)
+		if projErr != nil {
+			return "", projErr
+		}
+		raw, err := json.Marshal(projected)
 		if err != nil {
 			return "", err
 		}
@@ -277,7 +281,13 @@ func formatOverlayPromoteHostContent(ctx context.Context, overlayID string, out 
 	if err != nil {
 		return "", err
 	}
-	projected := ProjectOverlayToolResult(out)
+	projected, projErr := ProjectOverlayToolResult(out)
+	if projErr != nil {
+		if runErr != nil {
+			return "", runErr
+		}
+		return "", projErr
+	}
 	content, err := projectcontrol.FormatOverlayHostToolContent(hostmarker.OverlayPromoteEventPrefix, projected, banners)
 	if err != nil {
 		return "", err
