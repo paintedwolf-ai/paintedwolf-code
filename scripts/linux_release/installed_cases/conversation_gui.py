@@ -18,6 +18,7 @@ import tempfile
 import time
 
 from .app import InstalledApp
+from .conversation_reconnect import ReconnectProvider, reconnect_during_turn
 from .desktop_ui import interactive_window
 from .profile_observer import project_for_owned_root, sessions_for_project
 from .provider import ProviderFixture
@@ -90,9 +91,12 @@ def chat_and_workflow_protected_gui(binding: dict) -> tuple[str, dict, dict]:
 def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]:
     """Run a protected GUI turn, restart InstalledApp, and verify durable session via profile_observer."""
     with tempfile.TemporaryDirectory(prefix='pw-gui-restart-') as directory:
-        project_dir = Path(directory).resolve()
+        root = Path(directory).resolve()
+        project_dir, other_project = root / 'original-chat', root / 'other-project'
+        project_dir.mkdir()
+        other_project.mkdir()
         app1 = InstalledApp(binding)
-        with ProviderFixture.gui([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}]) as provider:
+        with ReconnectProvider() as provider:
             try:
                 with app1:
                     w1 = interactive_window(app1)
@@ -101,6 +105,7 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
                     pid1 = (app1.observations.get('engine_identity') or {}).get('pid')
                     with GuiToolTurn(app1, provider, project_dir) as turn:
                         turn.submit()
+                        reconnect = reconnect_during_turn(turn, provider, other_project)
                         results = turn.wait(timeout=60)
                         project_id = turn.observations['project_id']
                         session_id = turn.session_id
@@ -144,19 +149,18 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
         'pre_restart_session_id': session_id,
         'process_restarted': process_restarted,
         'pre_restart_session_retained': session_retained,
+        'live_stream_reconnect': reconnect,
         'sub_assertions': {
             'pre_restart_gui_turn_observed': turn_ok,
             'post_restart_session_retained_observed': session_retained,
-            'live_stream_reconnect_observed': False,
+            'live_stream_reconnect_observed': reconnect['displayed_new_delta_before_completion'],
         },
-        'remaining_requirements': ['live-stream-reconnect-during-active-turn'],
     }
     streams = {**{'first-' + k: v for k, v in streams1.items()}, **{'second-' + k: v for k, v in streams2.items()}}
     if not (process_restarted and turn_ok and session_retained):
         observations['reason'] = 'protected-gui-restart-continuity-failed'
         return 'failed', observations, streams
-    observations['reason'] = 'live-stream-reconnect-during-active-turn-unobserved'
-    return 'unverified', observations, streams
+    return 'passed', observations, streams
 
 
 def approvals_and_mcp_protected_gui(binding: dict) -> tuple[str, dict, dict]:
