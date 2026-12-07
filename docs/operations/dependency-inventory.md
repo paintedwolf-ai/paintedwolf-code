@@ -13,7 +13,7 @@ engineering cost and verification surface. Review both before choosing an update
 **See also:** [Dependencies policy](../dependencies.md) ·
 [Licensing](../licensing.md) · [Compatibility](../compatibility.md) · [Dev tasks](../dev-tasks.md)
 
-Pinned values are read from the tree when this page is generated. Upstream values come from `dependencies/upstream.json`, last refreshed on **2026-12-06**. The dependency inventory workflow regenerates this page after dependency changes land on main and refreshes upstream weekly. This page highlights priority updates and upgrade constraints; the complete policy and pin sources are linked below.
+Pinned values are read from the tree when this page is generated. Upstream values come from `dependencies/upstream.json`, last refreshed on **2026-12-07**. The dependency inventory workflow regenerates this page after dependency changes land on main and refreshes upstream weekly. This page highlights priority updates and upgrade constraints; the complete policy and pin sources are linked below.
 
 ---
 
@@ -21,17 +21,14 @@ Pinned values are read from the tree when this page is generated. Upstream value
 
 Critical- and high-urgency entries whose pinned version trails the upstream snapshot.
 
-* **`isomorphic-dompurify`** (critical): `4.9.0` → `4.10.0`
-* **`dompurify` · via `isomorphic-dompurify`** (critical): `3.5.0` → `3.5.1`
 * **`filippo.io/age`** (critical): `v1.3.2` → `v1.4.0`
+* **`github.com/modelcontextprotocol/go-sdk`** (critical): `v1.9.0` → `v1.9.1`
 * **`tauri`** (critical): `2.12.7` → `2.13.0`
 * **`tauri-build` · build** (critical): `2.7.6` → `2.8.0`
 * **Opengrep** (high): `1.30.0+paintedwolf.40` → `2.1.0`
-* **Tesseract OCR engine (Linux)** (high): `5.5.3+paintedwolf.1` → `5.5.5`
 * **Document core** (high): `0.27.4` → `0.28.2`
 * **`third_party/go-nfs`** (high): `v0.0.4` → `v0.1.0`
 * **`marked`** (high): `18.3.0` → `18.4.0`
-* **`undici` · override** (high): `8.13.1` → `8.14.1`
 * **`yjs`** (high): `13.6.32` → `13.6.33`
 * **`github.com/aws/aws-sdk-go-v2`** (high): `v1.48.1` → `v1.49.0`
 * **`github.com/aws/aws-sdk-go-v2/config`** (high): `v1.33.22` → `v1.33.26`
@@ -43,6 +40,7 @@ Critical- and high-urgency entries whose pinned version trails the upstream snap
 * **`github.com/ulikunitz/xz`** (high): `v0.5.17` → `v0.5.18`
 * **`modernc.org/sqlite`** (high): `v1.63.0` → `v1.64.0`
 * **`rustls`** (high): `0.23.46` → `0.23.48`
+* **`serde_json`** (high): `1.0.154` → `1.0.157`
 * **`yrs`** (high): `0.27.4` → `0.28.2`
 
 ---
