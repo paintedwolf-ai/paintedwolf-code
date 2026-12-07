@@ -2,6 +2,9 @@ package capabilityadmin
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -9,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -16,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	_ "modernc.org/sqlite"
 )
 
 func grantedPathOption(t *testing.T, path string, write bool) hitl.ApprovalOption {
@@ -38,7 +43,7 @@ func grantedPathOptionAccess(t *testing.T, access pathgrant.Path) hitl.ApprovalO
 	return hitl.ApprovalOption{
 		ID: grant.ID, Kind: hitl.ApprovalOptionLease, Scope: grant.Scope,
 		DecisionAction: hitl.ApprovalOptionApprove,
-		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &grant}},
+		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}},
 	}
 }
 
@@ -54,7 +59,7 @@ func TestApprovalRecoveryRevokesOnlyItsOwnedGrant(t *testing.T) {
 		ExpiresWhen: "when revoked", ReaskWhen: "host changes",
 		GrantedByPersonID: "person-1",
 	}
-	option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &grant}}}
+	option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}}}
 
 	_, err = s.InstallApprovalOption(t.Context(), "checkpoint-new", option)
 	testutil.FailErr(t, "InstallApprovalOption", err)
@@ -118,7 +123,7 @@ func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
 		TTLSeconds: 60,
 	}
 	option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{
-		Kind: hitl.AuthorityGenericGrant, Grant: &grant, TTLSeconds: 60,
+		Kind: hitl.AuthorityGrant, Grant: &grant, TTLSeconds: 60,
 	}}}
 
 	_, err = s.InstallApprovalOption(t.Context(), "checkpoint-new", option)
@@ -244,5 +249,155 @@ func TestControlPlanePermitInstallationKeepsReadAndWriteSeparate(t *testing.T) {
 	rollback()
 	if readRT.ControlPlaneAccess(identity, read, "read-digest") != nil {
 		t.Fatal("rollback left the permit live")
+	}
+}
+
+func TestAllFourAuthorityKindsInstallAndRollback(t *testing.T) {
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
+
+	// 1. current_action
+	curOpt := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityCurrentAction}}}
+	rbCur, err := s.InstallApprovalOption(t.Context(), "cp-cur", curOpt)
+	testutil.FailErr(t, "install current_action", err)
+	rbCur()
+	testutil.FailErr(t, "rollback current_action", s.RollbackApprovalOption(t.Context(), "cp-cur", curOpt))
+
+	// 2. grant
+	grant := hitl.ApprovalGrant{
+		ID: "g-four-kinds", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "example.com", Host: &hitl.HostSubject{Pattern: "example.com"}},
+	}
+	grantOpt := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}}}
+	_, err = s.InstallApprovalOption(t.Context(), "cp-grant", grantOpt)
+	testutil.FailErr(t, "install grant", err)
+	if len(gate.ListGrants("chat-1")) != 1 {
+		t.Fatalf("installed grants = %d, want 1", len(gate.ListGrants("chat-1")))
+	}
+	testutil.FailErr(t, "rollback grant", s.RollbackApprovalOption(t.Context(), "cp-grant", grantOpt))
+	if len(gate.ListGrants("chat-1")) != 0 {
+		t.Fatalf("grants after rollback = %d, want 0", len(gate.ListGrants("chat-1")))
+	}
+
+	// 3. ask_quiet
+	quietOpt := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{
+		Kind: hitl.AuthorityAskQuiet, ChatSessionID: "chat-1",
+		AskQuiet: &hitl.AskQuietDelta{ID: "q-four-kinds", Key: "reason:k", Label: "Quiet"},
+	}}}
+	_, err = s.InstallApprovalOption(t.Context(), "cp-quiet", quietOpt)
+	testutil.FailErr(t, "install ask_quiet", err)
+	if len(gate.ListAskQuiets("chat-1")) != 1 {
+		t.Fatalf("installed quiets = %d, want 1", len(gate.ListAskQuiets("chat-1")))
+	}
+	testutil.FailErr(t, "rollback ask_quiet", s.RollbackApprovalOption(t.Context(), "cp-quiet", quietOpt))
+	if len(gate.ListAskQuiets("chat-1")) != 0 {
+		t.Fatalf("quiets after rollback = %d, want 0", len(gate.ListAskQuiets("chat-1")))
+	}
+
+	// 4. trust_destination (rollback with nil LLMService is a safe no-op; install requires LLMService)
+	trustOpt := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{
+		Kind: hitl.AuthorityTrustDestination,
+		TrustDestination: &hitl.TrustDestinationDelta{
+			ProviderID: "prov-1", DestinationID: "dest-1", Label: "Provider",
+		},
+	}}}
+	if _, err := s.InstallApprovalOption(t.Context(), "cp-trust", trustOpt); err == nil {
+		t.Fatal("expected trust_destination without LLMService to fail")
+	}
+	testutil.FailErr(t, "rollback trust_destination", s.RollbackApprovalOption(t.Context(), "cp-trust", trustOpt))
+}
+
+func TestMigratedOldShapeApprovalsReplaySameAuthority(t *testing.T) {
+	root := pathgrant.Canonical(t.TempDir())
+	readFile := filepath.Join(root, "secret.pem")
+	database, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "replay.db"))
+	testutil.FailErr(t, "open replay db", err)
+	t.Cleanup(func() { _ = database.Close() })
+
+	_, err = database.Exec(`
+CREATE TABLE sessions (id TEXT PRIMARY KEY) STRICT;
+INSERT INTO sessions VALUES ('chat-1');
+CREATE TABLE chat_grants (
+    chat_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    id TEXT NOT NULL, checkpoint_id TEXT NOT NULL, delta_json TEXT NOT NULL,
+    created_at TEXT NOT NULL, expires_at TEXT,
+    authority_format TEXT NOT NULL DEFAULT '', authority_digest TEXT NOT NULL DEFAULT '', authority_body TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (chat_session_id, id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE checkpoints (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload_json TEXT,
+    authority_format TEXT NOT NULL DEFAULT '', authority_digest TEXT NOT NULL DEFAULT '', authority_body TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE TABLE approval_operations (
+    checkpoint_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, option_id TEXT NOT NULL,
+    option_json TEXT NOT NULL, status TEXT NOT NULL, committed_at TEXT,
+    authority_format TEXT NOT NULL DEFAULT '', authority_digest TEXT NOT NULL DEFAULT '', authority_body TEXT NOT NULL DEFAULT ''
+) STRICT;
+`)
+	testutil.FailErr(t, "create replay schema", err)
+
+	oldOps := []struct {
+		cpID, optJSON string
+	}{
+		{"op-wr", fmt.Sprintf(`{"id":"wr","authority":[{"kind":"write_root_chat","chat_session_id":"chat-1","write_roots":[%q],"grant":{"id":"g-wr","scope":"chat","predicate":{"category":"write_root","pattern":%q}}}]}`, root, root)},
+		{"op-rp", fmt.Sprintf(`{"id":"rp","authority":[{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":"g-rp","scope":"chat","predicate":{"category":"read_path","pattern":%q}}}]}`, readFile, readFile)},
+		{"op-gp", fmt.Sprintf(`{"id":"gp","authority":[{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":false,"tree":true},"grant":{"id":"g-gp","scope":"chat","predicate":{"category":"path","pattern":%q}}}]}`, root, root)},
+		{"op-listen", `{"id":"listen","authority":[{"kind":"local_listen_chat","chat_session_id":"chat-1","listen_ports":[8080],"grant":{"id":"g-listen","scope":"chat","predicate":{"category":"local_listen","pattern":"8080"}}}]}`},
+		{"op-conn", `{"id":"conn","authority":[{"kind":"loopback_connect_chat","chat_session_id":"chat-1","connect_ports":[9090],"grant":{"id":"g-conn","scope":"chat","predicate":{"category":"loopback_connect","pattern":"9090"}}}]}`},
+		{"op-dip", `{"id":"dip","authority":[{"kind":"direct_ip_chat","chat_session_id":"chat-1","grant":{"id":"g-dip","scope":"chat","predicate":{"category":"direct_ip","pattern":"roots:direct"}},"direct_ip_lease":{"ActionDigest":"a1","RequestDigest":"r1","ConfinementDigest":"c1","ChatConfinementDigest":"roots:direct"}}]}`},
+		{"op-dip-once", `{"id":"dip-once","authority":[{"kind":"direct_ip_permit","session_id":"chat-1","tool_call_id":"call-1","action_digest":"a2","direct_ip_lease":{"ActionDigest":"a2","RequestDigest":"r2","ConfinementDigest":"c2"}}]}`},
+		{"op-gen", `{"id":"gen","authority":[{"kind":"generic_grant","grant":{"id":"g-gen","scope":"chat","chat_session_id":"chat-1","predicate":{"category":"host","pattern":"api.example.com"}}}]}`},
+	}
+	for _, op := range oldOps {
+		_, err := database.Exec(`INSERT INTO approval_operations (checkpoint_id, session_id, option_id, option_json, status) VALUES (?, 'chat-1', ?, ?, 'committed')`,
+			op.cpID, op.cpID, op.optJSON)
+		testutil.FailErr(t, "seed "+op.cpID, err)
+	}
+
+	tx, err := database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin migration", err)
+	testutil.FailErr(t, "apply authority-kinds", migrations.AuthorityKinds().Apply(t.Context(), tx))
+	testutil.FailErr(t, "commit migration", tx.Commit())
+
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	pathRT := grantedpath.NewRuntime()
+	pathRT.SetPathGrantsSource(gate.PathGrants)
+	listenRT := approvalstate.NewLocalListenRuntime()
+	listenRT.SetGrantStore(gate)
+	connRT := approvalstate.NewLoopbackConnectRuntime()
+	connRT.SetGrantStore(gate)
+	dipRT := approvalstate.NewDirectIPCapabilityRuntime()
+	dipRT.SetGrantStore(gate)
+	installer := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
+
+	for _, op := range oldOps {
+		var rewritten string
+		testutil.FailErr(t, "read "+op.cpID, database.QueryRow(`SELECT option_json FROM approval_operations WHERE checkpoint_id = ?`, op.cpID).Scan(&rewritten))
+		var opt hitl.ApprovalOption
+		testutil.FailErr(t, "decode "+op.cpID, json.Unmarshal([]byte(rewritten), &opt))
+		if len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGrant {
+			t.Fatalf("%s: rewritten authority = %+v, want single grant", op.cpID, opt.Authority)
+		}
+		_, err := installer.InstallApprovalOption(t.Context(), op.cpID, opt)
+		testutil.FailErr(t, "replay "+op.cpID, err)
+	}
+
+	if _, ok := pathRT.Covers("chat-1", "", filepath.Join(root, "a.txt"), grantedpath.ModeWrite); !ok {
+		t.Fatal("replayed write_root_chat did not grant write coverage")
+	}
+	if _, ok := pathRT.Covers("chat-1", "", readFile, grantedpath.ModeRead); !ok {
+		t.Fatal("replayed read_path_chat did not grant read coverage")
+	}
+	if ok, ports := listenRT.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 8080 {
+		t.Fatalf("replayed local_listen_chat ports = (%v, %v), want [8080]", ok, ports)
+	}
+	if ok, ports := connRT.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 9090 {
+		t.Fatalf("replayed loopback_connect_chat ports = (%v, %v), want [9090]", ok, ports)
+	}
+	if !dipRT.LeaseCovers("chat-1", hitl.DirectIPLease{ActionDigest: "a1", RequestDigest: "r1", ConfinementDigest: "c1", ChatConfinementDigest: "roots:direct"}) {
+		t.Fatal("replayed direct_ip_chat did not cover its lease")
+	}
+	if !dipRT.Authorized(hitl.EffectPermitIdentity{SessionID: "chat-1", ToolCallID: "call-1"}, "a2") {
+		t.Fatal("replayed direct_ip_permit did not authorize its once permit")
 	}
 }

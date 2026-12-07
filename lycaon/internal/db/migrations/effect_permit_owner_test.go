@@ -17,33 +17,28 @@ import (
 func TestEffectPermitMigrationPreservesDeclaredAuthorityVocabulary(t *testing.T) {
 	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "fixture"}}, Scope: hitl.ActionScope{SessionID: "fixture-session", ProjectID: "fixture-project", ProjectDir: "/fixture"}}
 	once := hitl.CurrentActionOption()
-	socket := once
-	sockets := []hitl.ApprovalSocketTarget{{ApprovedPath: "/fixture/service.sock", ResolvedPath: "/fixture/service.sock"}}
-	socket.Authority = []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthoritySocketPermit, SessionID: "fixture-session", ToolCallID: "actual-model-call", ActionDigest: hitl.GrantKey(action), Sockets: sockets}}
-	lease := hitl.DirectIPLease{ActionDigest: hitl.GrantKey(action), RequestDigest: "requested", ConfinementDigest: "confined", DeclaredDestinations: []string{"fixture.invalid"}, CommandSummary: "fixture"}
-	direct := once
-	direct.Authority = []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityDirectIPPermit, SessionID: "fixture-session", ToolCallID: "actual-model-call", ActionDigest: lease.ActionDigest, DirectIPLease: &lease}}
 	grant := hitl.ApprovalGrant{ID: "fixture-grant", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "fixture-session", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryActionSet, Pattern: "fixture"}, Title: hitl.TitleAllowForThisChat, Coverage: "fixture action", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "the action changes"}
 	offer := hitl.ApprovalGrantOffer{ID: grant.ID, Rung: hitl.ApprovalRungChat, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage, ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Grant: grant}
-	chatOption := func(delta hitl.ApprovalAuthorityDelta, day bool) hitl.ApprovalOption {
-		chat := offer
-		if day {
-			chat = hitl.DayRung(chat)
-		}
-		retainedGrant := chat.Grant
-		delta.Grant, delta.ChatSessionID = &retainedGrant, "fixture-session"
-		delta.TTLSeconds = chat.TTLSeconds
-		if delta.Kind == hitl.AuthorityTrustDestination {
-			chat.Scope, chat.Rung = hitl.ApprovalGrantScopeDevice, hitl.ApprovalRungDevice
-			retainedGrant.Scope, retainedGrant.ChatSessionID = chat.Scope, ""
-			delta.ChatSessionID = ""
-		}
-		chat.Authority = []hitl.ApprovalAuthorityDelta{delta}
-		if delta.Kind == hitl.AuthorityTrustDestination {
-			chat.Authority = append([]hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityCurrentAction}}, chat.Authority...)
-		}
-		return hitl.GrantOption(chat)
+	trustGrant := hitl.ApprovalGrant{ID: "fixture-trust", Scope: hitl.ApprovalGrantScopeDevice, Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryTrustDestination, Pattern: "fixture-destination"}, Title: "Trust destination", Coverage: "fixture destination", ExpiresWhen: hitl.ExpiresWhenRevoked, ReaskWhen: "the destination changes"}
+	trustOpt := hitl.GrantOption(hitl.ApprovalGrantOffer{
+		ID: trustGrant.ID, Rung: hitl.ApprovalRungDevice, Scope: hitl.ApprovalGrantScopeDevice,
+		Title: trustGrant.Title, Coverage: trustGrant.Coverage, ExpiresWhen: trustGrant.ExpiresWhen, ReaskWhen: trustGrant.ReaskWhen,
+		Grant: trustGrant,
+		Authority: []hitl.ApprovalAuthorityDelta{
+			{Kind: hitl.AuthorityCurrentAction},
+			{Kind: hitl.AuthorityTrustDestination, Grant: &trustGrant, TrustDestination: &hitl.TrustDestinationDelta{ProviderID: "fixture-provider", DestinationID: "fixture-destination", Label: "Fixture"}},
+		},
+	})
+	pathGrant := hitl.ApprovalGrant{
+		ID: "fixture-path", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "fixture-session",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: "/fixture/data", Path: &pathgrant.Path{Path: "/fixture/data", Access: pathgrant.AccessWrite, Tree: true}},
+		Title: hitl.TitleAllowForThisChat, Coverage: "/fixture/data", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different path",
 	}
+	pathOpt := hitl.GrantOption(hitl.ApprovalGrantOffer{
+		ID: pathGrant.ID, Rung: hitl.ApprovalRungChat, Scope: pathGrant.Scope,
+		Title: pathGrant.Title, Coverage: pathGrant.Coverage, ExpiresWhen: pathGrant.ExpiresWhen, ReaskWhen: pathGrant.ReaskWhen,
+		Grant: pathGrant,
+	})
 	quietDecision := &gate.Decision{Primary: api.GateAuthorityMisuse, ReasonKey: "authority_misuse:fixture/command", Cited: []gate.Fact{{Gate: api.GateAuthorityMisuse, Key: "detection.rule", Value: "fixture", Source: "detection_pack"}}}
 	quietOptions := append([]hitl.ApprovalOption{once}, hitl.QuietOptions(action, quietDecision, nil, nil)...)
 	covered := map[hitl.AuthorityDeltaKind]bool{}
@@ -54,18 +49,10 @@ func TestEffectPermitMigrationPreservesDeclaredAuthorityVocabulary(t *testing.T)
 		decision *gate.Decision
 	}{
 		{"current action", hitl.ApprovalSubjectAction, []hitl.ApprovalOption{once}, nil},
-		{"generic grant", hitl.ApprovalSubjectAction, []hitl.ApprovalOption{once, hitl.GrantOption(offer)}, nil},
-		{"generic day grant", hitl.ApprovalSubjectAction, []hitl.ApprovalOption{once, hitl.GrantOption(hitl.DayRung(offer))}, nil},
-		{"socket once", hitl.ApprovalSubjectSocketSet, []hitl.ApprovalOption{socket}, nil},
-		{"socket chat", hitl.ApprovalSubjectSocketSet, []hitl.ApprovalOption{socket, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthoritySocketChat, ActionDigest: hitl.GrantKey(action), Sockets: sockets}, false)}, nil},
-		{"direct IP chat", hitl.ApprovalSubjectDirectIP, []hitl.ApprovalOption{direct, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityDirectIPChat, DirectIPLease: &lease}, false)}, nil},
-		{"direct IP day chat", hitl.ApprovalSubjectDirectIP, []hitl.ApprovalOption{direct, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityDirectIPChat, DirectIPLease: &lease}, true)}, nil},
-		{"write root day chat", hitl.ApprovalSubjectWriteRootSet, []hitl.ApprovalOption{chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityWriteRootChat, WriteRoots: []string{"/fixture"}}, true)}, nil},
-		{"read path chat", hitl.ApprovalSubjectReadPathSet, []hitl.ApprovalOption{chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityReadPathChat, ReadPaths: []string{"/fixture/data"}}, false)}, nil},
-		{"granted path", hitl.ApprovalSubjectWriteRootSet, []hitl.ApprovalOption{chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrantedPath, GrantedPath: &hitl.GrantedPathDelta{Path: "/fixture/data", Access: pathgrant.AccessWrite, Tree: true}}, false)}, nil},
-		{"trust destination", hitl.ApprovalSubjectDestinationSet, []hitl.ApprovalOption{chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityTrustDestination, TrustDestination: &hitl.TrustDestinationDelta{ProviderID: "fixture-provider", DestinationID: "fixture-destination", Label: "Fixture"}}, false)}, nil},
-		{"local listener", hitl.ApprovalSubjectLocalPort, []hitl.ApprovalOption{once, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityLocalListenChat, ListenPorts: []uint16{8080}}, false)}, nil},
-		{"loopback connection", hitl.ApprovalSubjectLocalPort, []hitl.ApprovalOption{once, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityLoopbackConnectChat, ConnectPorts: []uint16{8080}}, false)}, nil},
+		{"grant", hitl.ApprovalSubjectAction, []hitl.ApprovalOption{once, hitl.GrantOption(offer)}, nil},
+		{"day grant", hitl.ApprovalSubjectAction, []hitl.ApprovalOption{once, hitl.GrantOption(hitl.DayRung(offer))}, nil},
+		{"path grant", hitl.ApprovalSubjectWriteRootSet, []hitl.ApprovalOption{pathOpt}, nil},
+		{"trust destination", hitl.ApprovalSubjectDestinationSet, []hitl.ApprovalOption{trustOpt}, nil},
 		{"quiet", hitl.ApprovalSubjectAction, quietOptions, quietDecision},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
@@ -86,14 +73,13 @@ func TestEffectPermitMigrationPreservesDeclaredAuthorityVocabulary(t *testing.T)
 					covered[delta.Kind] = true
 				}
 			}
-			assertRetainedApprovalPlan(t, plan)
-			assertUnrecognizedAuthorityRefused(t, plan)
+			assertRetainedAuthorityKindsPlan(t, plan)
 		})
 	}
 	requireAuthorityVocabularyCoverage(t, covered)
 }
 
-func assertRetainedApprovalPlan(t *testing.T, plan *hitl.ApprovalPlan) {
+func assertRetainedAuthorityKindsPlan(t *testing.T, plan *hitl.ApprovalPlan) {
 	t.Helper()
 	original, err := json.Marshal(plan)
 	testutil.FailErr(t, "encode original owner plan", err)
@@ -104,12 +90,16 @@ func assertRetainedApprovalPlan(t *testing.T, plan *hitl.ApprovalPlan) {
 	defer database.Close()
 	tx, err := database.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin format conversion", err)
-	_, err = tx.Exec(`CREATE TABLE checkpoints(id TEXT PRIMARY KEY,kind TEXT,payload_json TEXT); CREATE TABLE approval_operations(checkpoint_id TEXT PRIMARY KEY); CREATE TABLE chat_grants(id TEXT PRIMARY KEY)`)
-	testutil.FailErr(t, "create checkpoint table", err)
-	_, err = tx.Exec(`INSERT INTO checkpoints VALUES('fixture','tool_approval',?)`, string(payload))
+	_, err = tx.Exec(`
+CREATE TABLE sessions (id TEXT PRIMARY KEY) STRICT;
+CREATE TABLE checkpoints(id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload_json TEXT, authority_format TEXT NOT NULL DEFAULT '', authority_digest TEXT NOT NULL DEFAULT '', authority_body TEXT NOT NULL DEFAULT '') STRICT;
+CREATE TABLE approval_operations(checkpoint_id TEXT PRIMARY KEY, option_json TEXT NOT NULL, authority_format TEXT NOT NULL DEFAULT '', authority_digest TEXT NOT NULL DEFAULT '', authority_body TEXT NOT NULL DEFAULT '') STRICT;
+CREATE TABLE chat_grants(chat_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, id TEXT NOT NULL, checkpoint_id TEXT NOT NULL, delta_json TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT, authority_format TEXT NOT NULL DEFAULT '', authority_digest TEXT NOT NULL DEFAULT '', authority_body TEXT NOT NULL DEFAULT '', PRIMARY KEY(chat_session_id, id)) STRICT, WITHOUT ROWID;`)
+	testutil.FailErr(t, "create tables", err)
+	_, err = tx.Exec(`INSERT INTO checkpoints (id, kind, payload_json) VALUES ('fixture', 'tool_approval', ?)`, string(payload))
 	testutil.FailErr(t, "persist actual owner plan", err)
-	step := migrations.EffectPermitIdentity()
-	testutil.FailErr(t, "apply actual format migration", step.Apply(t.Context(), tx))
+	step := migrations.AuthorityKinds()
+	testutil.FailErr(t, "apply authority-kinds migration", step.Apply(t.Context(), tx))
 	testutil.FailErr(t, "commit fixture conversion", tx.Commit())
 	var raw, format, digest, body string
 	testutil.FailErr(t, "read migrated checkpoint", database.QueryRow(`SELECT payload_json,authority_format,authority_digest,authority_body FROM checkpoints WHERE id='fixture'`).Scan(&raw, &format, &digest, &body))
@@ -123,20 +113,7 @@ func assertRetainedApprovalPlan(t *testing.T, plan *hitl.ApprovalPlan) {
 	if string(original) != string(encoded) || format != "" || digest != "" || body != "" {
 		t.Fatal("migration changed the canonical plan or minted native authority")
 	}
-	convertedOnce := false
-	for _, option := range plan.Options {
-		for _, delta := range option.Authority {
-			convertedOnce = convertedOnce || delta.Kind == hitl.AuthoritySocketPermit || delta.Kind == hitl.AuthorityDirectIPPermit
-		}
-	}
-	if !convertedOnce && raw != string(payload) {
-		t.Fatal("migration rewrote an unchanged retained authority payload")
-	}
-	for _, option := range restored.Plan.Options {
-		for _, delta := range option.Authority {
-			if delta.ExecutionID != "" {
-				t.Fatal("migration minted a native child identity")
-			}
-		}
+	if raw != string(payload) {
+		t.Fatal("migration rewrote an already-canonical authority payload")
 	}
 }

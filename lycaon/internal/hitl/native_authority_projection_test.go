@@ -35,7 +35,7 @@ func TestNativeAuthorityProjectionPreservesExactRawPaths(t *testing.T) {
 	for _, path := range []string{"/fixture/socket\xff ", "/fixture/socket\xfe ", "/fixture/socket\ufffd "} {
 		memory := &nativeReviewMemory{}
 		once := hitl.CurrentActionOption()
-		once.Authority = []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthoritySocketPermit, SessionID: "session", ToolCallID: "model-call", ExecutionID: "actual-child", ActionDigest: "actual-reviewed-action", Sockets: []hitl.ApprovalSocketTarget{{ApprovedPath: path, ResolvedPath: path}}}}
+		once.Authority = []hitl.ApprovalAuthorityDelta{hitl.SocketOnceGrantDelta("session", hitl.EffectPermitIdentity{SessionID: "session", ToolCallID: "model-call", ExecutionID: "actual-child"}, "actual-reviewed-action", []hitl.ApprovalSocketTarget{{ApprovedPath: path, ResolvedPath: path}})}
 		original := []hitl.ApprovalOption{once}
 		projection, release, err := hitl.NewNativeAuthorityProjection(t.Context(), memory, original)
 		if err != nil {
@@ -55,7 +55,7 @@ func TestNativeAuthorityProjectionPreservesExactRawPaths(t *testing.T) {
 		if err != nil {
 			testutil.FailErr(t, "recover original approval options", err)
 		}
-		if !reflect.DeepEqual(options, original) || options[0].Authority[0].Sockets[0].ApprovedPath != path {
+		if !reflect.DeepEqual(options, original) || options[0].Authority[0].Grant.Predicate.Socket.Targets[0].ApprovedPath != path {
 			t.Fatal("native authority path bytes/whitespace or typed metadata changed")
 		}
 		releaseOptions()
@@ -212,9 +212,6 @@ func (r *nativeInstallRecorder) RestoreUnavailableSocketIntent(_ context.Context
 func socketPaths(option hitl.ApprovalOption) []string {
 	var paths []string
 	for _, delta := range option.Authority {
-		for _, socket := range delta.Sockets {
-			paths = append(paths, socket.ApprovedPath, socket.ResolvedPath)
-		}
 		if delta.Grant != nil {
 			for _, socket := range delta.Grant.SocketTargets() {
 				paths = append(paths, socket.ApprovedPath, socket.ResolvedPath)
@@ -233,8 +230,7 @@ func chatOptionID(t *testing.T, row *hitl.StoredCheckpoint) string {
 	for _, option := range plan.Options {
 		for _, delta := range option.Authority {
 			if option.Rung == hitl.ApprovalRungChat &&
-				(delta.Kind == hitl.AuthoritySocketChat ||
-					(delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && delta.Grant.Predicate.Socket != nil)) {
+				delta.Kind == hitl.AuthorityGrant && delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && delta.Grant.Predicate.Socket != nil {
 				return option.ID
 			}
 		}
@@ -333,7 +329,7 @@ func assertNativeSocketRoundTrip(t *testing.T, path string) {
 	replayed := &nativeInstallRecorder{}
 	replaying.manager.Authority.SetApprovalAuthorityInstaller(replayed)
 	testutil.FailErr(t, "replay chat grants", replaying.manager.Authority.RestoreChatGrants(ctx))
-	if len(replayed.installed) != 0 || len(replayed.unavailable) != 1 || replayed.unavailable[0].Delta.Kind != hitl.AuthorityGenericGrant {
+	if len(replayed.installed) != 0 || len(replayed.unavailable) != 1 || replayed.unavailable[0].Delta.Kind != hitl.AuthorityGrant {
 		t.Fatalf("replayed %d active grants and %d unavailable intents", len(replayed.installed), len(replayed.unavailable))
 	}
 	for _, installed := range socketPaths(hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{replayed.unavailable[0].Delta}}) {
@@ -489,7 +485,7 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 		[]hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
 			ID: grant.ID, Rung: hitl.ApprovalRungChat, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage,
 			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Grant: grant,
-			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &grant}},
+			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}},
 		})}, hitl.FaceContext{})
 	testutil.FailErr(t, "build native read review", err)
 	readRequest := socketRequest
@@ -512,9 +508,6 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 	}
 	var sockets, reads []string
 	for _, delta := range installer.installed[0].Authority {
-		for _, target := range delta.Sockets {
-			sockets = append(sockets, target.ApprovedPath, target.ResolvedPath)
-		}
 		if delta.Grant != nil {
 			for _, target := range delta.Grant.SocketTargets() {
 				sockets = append(sockets, target.ApprovedPath, target.ResolvedPath)
@@ -523,7 +516,6 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 				reads = append(reads, delta.Grant.Predicate.Path.Path)
 			}
 		}
-		reads = append(reads, delta.ReadPaths...)
 	}
 	if len(sockets) == 0 || len(reads) != 1 || reads[0] != protected {
 		t.Fatalf("composed authority lost a contribution: sockets %q, reads %q", sockets, reads)

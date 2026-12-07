@@ -155,10 +155,10 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 		testutil.FailErr(t, "scan rewritten row", rows.Scan(&chatID, &id, &cpID, &deltaJSON))
 		var delta hitl.ApprovalAuthorityDelta
 		testutil.FailErr(t, "unmarshal rewritten delta", json.Unmarshal([]byte(deltaJSON), &delta))
-		if delta.Kind == hitl.AuthorityLocalListenChat || delta.Kind == hitl.AuthorityLoopbackConnectChat {
+		if string(delta.Kind) == "local_listen_chat" || string(delta.Kind) == "loopback_connect_chat" {
 			t.Fatalf("retired kind %q survived in chat_grants row %s", delta.Kind, id)
 		}
-		if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
+		if string(delta.Kind) != "generic_grant" || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
 			continue
 		}
 		lp := delta.Grant.Predicate.LocalPort
@@ -256,19 +256,10 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 
 	// Verify requireAuthorityVocabularyCoverage covers every declared AuthorityDeltaKind.
 	covered := map[hitl.AuthorityDeltaKind]bool{
-		hitl.AuthorityCurrentAction:       true,
-		hitl.AuthorityGenericGrant:        true,
-		hitl.AuthoritySocketPermit:        true,
-		hitl.AuthoritySocketChat:          true,
-		hitl.AuthorityDirectIPPermit:      true,
-		hitl.AuthorityDirectIPChat:        true,
-		hitl.AuthorityWriteRootChat:       true,
-		hitl.AuthorityReadPathChat:        true,
-		hitl.AuthorityLocalListenChat:     true,
-		hitl.AuthorityLoopbackConnectChat: true,
-		hitl.AuthorityGrantedPath:         true,
-		hitl.AuthorityAskQuiet:            true,
-		hitl.AuthorityTrustDestination:    true,
+		hitl.AuthorityCurrentAction:    true,
+		hitl.AuthorityGrant:            true,
+		hitl.AuthorityAskQuiet:         true,
+		hitl.AuthorityTrustDestination: true,
 	}
 	requireAuthorityVocabularyCoverage(t, covered)
 }

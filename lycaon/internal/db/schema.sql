@@ -2487,7 +2487,7 @@ CREATE TABLE IF NOT EXISTS chat_grants (
     delta_json TEXT NOT NULL CHECK (
         json_valid(delta_json) AND
         json_extract(delta_json, '$.kind') IN (
-            'generic_grant',
+            'grant',
             'ask_quiet'
         )
     ),

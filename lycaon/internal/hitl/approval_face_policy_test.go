@@ -17,13 +17,13 @@ func facePolicyOptions(disableProject bool) []hitl.ApprovalOption {
 			ID: "chat", Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
 			Title: hitl.TitleAllowForThisChat, Coverage: "c", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "r",
 			DecisionAction: hitl.ApprovalOptionApprove,
-			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &task}},
+			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &task}},
 		},
 		{
 			ID: "project", Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungProject, Scope: hitl.ApprovalGrantScopeProject,
 			Title: hitl.TitleAllowForThisProject, Coverage: "c", ExpiresWhen: hitl.ExpiresIn7DaysOrRevoked, ReaskWhen: "r",
 			DecisionAction: hitl.ApprovalOptionApprove, Disabled: disableProject,
-			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &project}},
+			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &project}},
 		},
 	}
 	if disableProject {
@@ -93,7 +93,7 @@ func TestSecretFaceUsesTaskReleaseFromFirstReview(t *testing.T) {
 			ID: "release_chat", Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
 			Title: hitl.TitleSendUnchangedForThisChat, Coverage: "c", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "r",
 			DecisionAction: hitl.ApprovalOptionApprove,
-			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &chatRelease}},
+			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &chatRelease}},
 		},
 	}
 	build := func(face hitl.FaceContext) *hitl.ApprovalPlan {

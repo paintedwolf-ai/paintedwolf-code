@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,7 +20,7 @@ func capabilityPathReview(t *testing.T, read bool) *PreparedApproval {
 func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRung) *PreparedApproval {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "state")
-	kind, target, subject := AuthorityWriteRootChat, "write_root", ApprovalSubjectWriteRootSet
+	target, subject, access := "write_root", ApprovalSubjectWriteRootSet, pathgrant.AccessWrite
 	category := ApprovalGrantCategoryPath
 	scope := ApprovalGrantScopeChat
 	title := TitleAllowForThisChat
@@ -29,7 +30,7 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 		expires = ExpiresIn1DayOrChatDeleted
 	}
 	if read {
-		kind, target, subject, category = AuthorityReadPathChat, "read_path", ApprovalSubjectReadPathSet, ApprovalGrantCategoryPath
+		target, subject, access = "read_path", ApprovalSubjectReadPathSet, pathgrant.AccessRead
 	}
 	action := ProposedAction{
 		Invocation: ActionInvocation{
@@ -44,16 +45,14 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 	}
 	grant := ApprovalGrant{
 		ID: "grant_" + target, Scope: scope, ChatSessionID: "session", ProjectID: "project",
-		Predicate: ApprovalGrantPredicate{Category: category, Pattern: path},
-		Title:     title, Coverage: path, GrantedAt: time.Now().UTC(),
+		Predicate: ApprovalGrantPredicate{
+			Category: category, Pattern: path,
+			Path: &pathgrant.Path{Path: path, Access: access, Tree: true},
+		},
+		Title: title, Coverage: path, GrantedAt: time.Now().UTC(),
 		ExpiresWhen: expires, ReaskWhen: "a different path is requested",
 	}
-	delta := ApprovalAuthorityDelta{Kind: kind, Grant: &grant, ChatSessionID: "session"}
-	if read {
-		delta.ReadPaths = []string{path}
-	} else {
-		delta.WriteRoots = []string{path}
-	}
+	delta := ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: &grant}
 	decision := &gate.Decision{Primary: api.GateCapabilityWidening, Posture: gate.PostureBalanced,
 		Cited: []gate.Fact{{Gate: api.GateCapabilityWidening, Key: "path", Value: path, Source: "host"}}}
 	primary, cited, reasons := PresentDecision(decision)

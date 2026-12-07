@@ -515,7 +515,7 @@ func (r *cookieGrantReview) RequestCheckpoint(_ context.Context, req hitl.Checkp
 			r.t.Fatal("cookie secret review missing recommended option")
 		}
 		for _, delta := range option.Authority {
-			if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil {
+			if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil {
 				_, err := r.authority.ApplyGrant(*delta.Grant)
 				testutil.FailErr(r.t, "apply cookie secret grant", err)
 				if delta.Grant.Predicate.Category == hitl.ApprovalGrantCategorySecret {

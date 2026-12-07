@@ -50,9 +50,9 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 	switch delta.Kind {
 	case hitl.AuthorityCurrentAction:
 		return nil, nil
-	case hitl.AuthorityGenericGrant:
+	case hitl.AuthorityGrant:
 		if delta.Grant == nil {
-			return nil, fmt.Errorf("generic approval grant is missing")
+			return nil, fmt.Errorf("approval grant is missing")
 		}
 		grant := *delta.Grant
 		grant.OwnerOperationID = checkpointID
@@ -159,7 +159,7 @@ func (s *Installation) RollbackApprovalOption(ctx context.Context, checkpointID 
 		delta := option.Authority[i]
 		switch delta.Kind {
 		case hitl.AuthorityCurrentAction:
-		case hitl.AuthorityGenericGrant:
+		case hitl.AuthorityGrant:
 			if delta.Grant != nil {
 				_, _ = s.Gate.RevokeGrantInstalledBy(delta.Grant.ID, checkpointID)
 			}

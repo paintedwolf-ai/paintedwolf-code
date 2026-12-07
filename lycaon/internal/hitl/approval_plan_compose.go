@@ -192,39 +192,32 @@ func (p ApprovalPlan) OptionContinues(option ApprovalOption) bool {
 	for _, delta := range option.Authority {
 		switch p.Subject.Kind {
 		case ApprovalSubjectAction, ApprovalSubjectDestinationSet, ApprovalSubjectSecret, ApprovalSubjectPackageSet, ApprovalSubjectProcessControl, ApprovalSubjectCredentialStore, ApprovalSubjectHostExecution:
-			if delta.Kind == AuthorityCurrentAction || delta.Kind == AuthorityGenericGrant {
+			if delta.Kind == AuthorityCurrentAction || delta.Kind == AuthorityGrant {
 				return true
 			}
 		case ApprovalSubjectSocketSet:
-			if delta.Kind == AuthoritySocketPermit || delta.Kind == AuthoritySocketChat ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil &&
-					(delta.Grant.Scope == ApprovalGrantScopeOnce || delta.Grant.Scope == ApprovalGrantScopeChat) &&
-					delta.Grant.Predicate.Socket != nil && delta.Grant.Predicate.Socket.Valid()) {
+			if delta.Kind == AuthorityGrant && delta.Grant != nil &&
+				(delta.Grant.Scope == ApprovalGrantScopeOnce || delta.Grant.Scope == ApprovalGrantScopeChat) &&
+				delta.Grant.Predicate.Socket != nil && delta.Grant.Predicate.Socket.Valid() {
 				return true
 			}
 		case ApprovalSubjectDirectIP:
-			if delta.Kind == AuthorityDirectIPPermit || delta.Kind == AuthorityDirectIPChat ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.DirectIP != nil && delta.Grant.Predicate.DirectIP.Valid()) {
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.DirectIP != nil && delta.Grant.Predicate.DirectIP.Valid() {
 				return true
 			}
 		case ApprovalSubjectLocalPort:
 			if delta.Kind == AuthorityCurrentAction ||
-				delta.Kind == AuthorityLocalListenChat || delta.Kind == AuthorityLoopbackConnectChat ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategoryLocalPort && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Valid()) {
+				(delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategoryLocalPort && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Valid()) {
 				return true
 			}
 		case ApprovalSubjectWriteRootSet:
-			if delta.Kind == AuthorityWriteRootChat || delta.Kind == AuthorityGrantedPath ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessWrite) ||
-				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessWrite) ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.ControlPlane != nil && delta.Grant.Predicate.ControlPlane.Binding.Access == confine.AccessWrite) {
+			if (delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessWrite) ||
+				(delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.ControlPlane != nil && delta.Grant.Predicate.ControlPlane.Binding.Access == confine.AccessWrite) {
 				return true
 			}
 		case ApprovalSubjectReadPathSet:
-			if delta.Kind == AuthorityReadPathChat ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access.Permits(pathgrant.AccessRead)) ||
-				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessRead) ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.ControlPlane != nil && delta.Grant.Predicate.ControlPlane.Binding.Access == confine.AccessRead) {
+			if (delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access.Permits(pathgrant.AccessRead)) ||
+				(delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.ControlPlane != nil && delta.Grant.Predicate.ControlPlane.Binding.Access == confine.AccessRead) {
 				return true
 			}
 		case ApprovalSubjectActionSet:
@@ -262,12 +255,12 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 	covered := map[string]bool{}
 	for _, delta := range authority {
 		switch delta.Kind {
-		case AuthorityCurrentAction, AuthorityGenericGrant:
-			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategorySecret {
+		case AuthorityCurrentAction, AuthorityGrant:
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategorySecret {
 				covered["secret"] = true
 				continue
 			}
-			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
 				if delta.Grant.Predicate.Path.Access == pathgrant.AccessWrite {
 					covered["write_path"] = true
 				}
@@ -275,7 +268,7 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 					covered["read_path"] = true
 				}
 			}
-			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Valid() {
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Valid() {
 				covered["local_port"] = true
 				if delta.Grant.Predicate.LocalPort.Listen {
 					covered["local_listen"] = true
@@ -284,13 +277,13 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 					covered["loopback_connect"] = true
 				}
 			}
-			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Socket != nil && delta.Grant.Predicate.Socket.Valid() {
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Socket != nil && delta.Grant.Predicate.Socket.Valid() {
 				covered["socket"] = true
 			}
-			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.DirectIP != nil && delta.Grant.Predicate.DirectIP.Valid() {
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.DirectIP != nil && delta.Grant.Predicate.DirectIP.Valid() {
 				covered["direct_ip"] = true
 			}
-			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.ControlPlane != nil && delta.Grant.Predicate.ControlPlane.Valid() {
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.ControlPlane != nil && delta.Grant.Predicate.ControlPlane.Valid() {
 				covered["control_plane_"+string(delta.Grant.Predicate.ControlPlane.Binding.Access)] = true
 			}
 			if delta.Kind == AuthorityCurrentAction {
@@ -301,20 +294,6 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 				covered["loopback_connect"] = true
 			}
 			covered["action"] = true
-		case AuthoritySocketPermit, AuthoritySocketChat:
-			covered["socket"] = true
-		case AuthorityDirectIPPermit, AuthorityDirectIPChat:
-			covered["direct_ip"] = true
-		case AuthorityLocalListenChat:
-			covered["local_listen"] = true
-		case AuthorityLoopbackConnectChat:
-			covered["loopback_connect"] = true
-		case AuthorityWriteRootChat, AuthorityGrantedPath:
-			covered["write_path"] = true
-		case AuthorityReadPathChat:
-			covered["read_path"] = true
-		case AuthorityControlPlanePermit:
-			covered["control_plane_"+string(delta.ControlPlaneAccess.Binding.Access)] = true
 		case AuthorityAskQuiet, AuthorityTrustDestination:
 		}
 	}

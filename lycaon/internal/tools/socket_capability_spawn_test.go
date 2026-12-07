@@ -49,7 +49,7 @@ func TestSocketDayGrantOfferIdentity(t *testing.T) {
 		t.Fatalf("task-capped day rung expiry copy = %q", day.ExpiresWhen)
 	}
 	for _, offer := range []hitl.ApprovalGrantOffer{day, task} {
-		if len(offer.Authority) != 1 || offer.Authority[0].Kind != hitl.AuthoritySocketChat {
+		if len(offer.Authority) != 1 || offer.Authority[0].Kind != hitl.AuthorityGrant {
 			t.Fatalf("%s authority = %+v, want typed socket task authority", offer.Rung, offer.Authority)
 		}
 		if offer.Authority[0].Grant == nil || offer.Authority[0].Grant.ID != offer.ID {
@@ -101,7 +101,7 @@ func TestSocketDayRungRidesProjectWhileDurableRungStaysTask(t *testing.T) {
 	if day.Grant.Witness != task.Grant.Witness {
 		t.Fatal("day rung dropped the boundary witness the task rung was reviewed under")
 	}
-	if len(day.Authority) != 1 || day.Authority[0].Kind != hitl.AuthorityGenericGrant {
+	if len(day.Authority) != 1 || day.Authority[0].Kind != hitl.AuthorityGrant {
 		t.Fatalf("project day authority = %+v, want durable socket grant", day.Authority)
 	}
 	durable := day.Authority[0].Grant
@@ -113,7 +113,7 @@ func TestSocketDayRungRidesProjectWhileDurableRungStaysTask(t *testing.T) {
 		day.Authority[0].TTLSeconds != hitl.DayRungTTLSeconds {
 		t.Fatalf("project day durable scope = %+v", day.Authority[0])
 	}
-	if len(task.Authority) != 1 || task.Authority[0].Kind != hitl.AuthoritySocketChat {
+	if len(task.Authority) != 1 || task.Authority[0].Kind != hitl.AuthorityGrant {
 		t.Fatalf("task authority = %+v, want task runtime", task.Authority)
 	}
 }

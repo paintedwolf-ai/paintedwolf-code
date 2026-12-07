@@ -89,7 +89,7 @@ func approvedDirectoryOption(t *testing.T, parent string, roots ...string) hitl.
 			id = "grant-dir-2"
 		}
 		deltas = append(deltas, hitl.ApprovalAuthorityDelta{
-			Kind: hitl.AuthorityGenericGrant,
+			Kind: hitl.AuthorityGrant,
 			Grant: &hitl.ApprovalGrant{
 				ID: id, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
 				Predicate: hitl.ApprovalGrantPredicate{

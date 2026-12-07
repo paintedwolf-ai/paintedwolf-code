@@ -74,14 +74,14 @@ func TestSocketProjectDayPlanContinuesHeldSubject(t *testing.T) {
 	if !plan.OptionContinues(day) {
 		t.Fatalf("project-day option does not continue socket_set: %+v", day.Authority)
 	}
-	if len(day.Authority) < 2 || day.Authority[0].Kind != hitl.AuthorityGenericGrant ||
+	if len(day.Authority) < 2 || day.Authority[0].Kind != hitl.AuthorityGrant ||
 		day.Authority[0].Grant == nil || day.Authority[0].Grant.Scope != hitl.ApprovalGrantScopeOnce ||
 		day.Authority[0].Grant.Predicate.Socket == nil {
 		t.Fatalf("project-day authority = %+v, want current-call once grant then durable grant", day.Authority)
 	}
 	sawGrant := false
 	for _, delta := range day.Authority {
-		if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Scope != hitl.ApprovalGrantScopeOnce {
+		if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil && delta.Grant.Scope != hitl.ApprovalGrantScopeOnce {
 			sawGrant = true
 		}
 	}
@@ -96,7 +96,7 @@ func TestSocketGenericGrantOnlyDoesNotContinue(t *testing.T) {
 		ApprovedPath: "/var/run/docker.sock", ResolvedPath: "/var/run/docker.sock",
 	}})
 	day := offers[0]
-	if len(day.Authority) != 1 || day.Authority[0].Kind != hitl.AuthorityGenericGrant {
+	if len(day.Authority) != 1 || day.Authority[0].Kind != hitl.AuthorityGrant {
 		t.Fatalf("fixture changed: project-day offer authority = %+v", day.Authority)
 	}
 	presentation, reasons := socketPlanPresentation()
@@ -155,9 +155,9 @@ func assertDirectAuthorityScopes(t *testing.T, deltas []hitl.ApprovalAuthorityDe
 		t.Fatalf("authority len = %d, want %d: %+v", len(deltas), len(want), deltas)
 	}
 	for i, scope := range want {
-		if deltas[i].Kind != hitl.AuthorityGenericGrant || deltas[i].Grant == nil ||
+		if deltas[i].Kind != hitl.AuthorityGrant || deltas[i].Grant == nil ||
 			deltas[i].Grant.Scope != scope || deltas[i].Grant.Predicate.DirectIP == nil {
-			t.Fatalf("authority[%d] = %+v, want generic_grant direct_ip scope %q", i, deltas[i], scope)
+			t.Fatalf("authority[%d] = %+v, want grant direct_ip scope %q", i, deltas[i], scope)
 		}
 	}
 }
@@ -177,7 +177,7 @@ func TestAttachRealizationWriteRootsSkipsOnce(t *testing.T) {
 	for _, option := range options {
 		hasWriteRoot := false
 		for _, delta := range option.Authority {
-			if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+			if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
 				hasWriteRoot = true
 				if delta.Grant.Predicate.Path.Path != "/Users/me/.docker/buildx" {
 					t.Fatalf("write root = %q", delta.Grant.Predicate.Path.Path)

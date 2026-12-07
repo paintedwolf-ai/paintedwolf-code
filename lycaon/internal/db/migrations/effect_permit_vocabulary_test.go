@@ -71,8 +71,6 @@ func requireAuthorityVocabularyCoverage(t *testing.T, covered map[hitl.Authority
 	if len(declared) == 0 {
 		t.Fatal("authority owner vocabulary was not found")
 	}
-	// Control-plane permits were introduced after revision 4.
-	delete(declared, hitl.AuthorityControlPlanePermit)
 	for kind := range declared {
 		if !covered[kind] {
 			t.Errorf("declared authority %q has no validated migration fixture", kind)
@@ -95,12 +93,6 @@ func assertUnrecognizedAuthorityRefused(t *testing.T, plan *hitl.ApprovalPlan) {
 				"unknown kind":   func(d map[string]any) { d["kind"] = "future_authority" },
 				"unknown field":  func(d map[string]any) { d["future_grant"] = true },
 				"child identity": func(d map[string]any) { d["execution_id"] = "invented-child" },
-			}
-			if len(delta.Sockets) > 0 {
-				mutations["missing socket boundary"] = func(d map[string]any) { delete(d, "sockets") }
-			}
-			if delta.DirectIPLease != nil {
-				mutations["missing IP boundary"] = func(d map[string]any) { delete(d, "direct_ip_lease") }
 			}
 			for name, mutate := range mutations {
 				t.Run(string(delta.Kind)+"/"+name, func(t *testing.T) {

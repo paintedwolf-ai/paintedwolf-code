@@ -48,12 +48,12 @@ func TestChatLifetimeCoversOnlyChatScopedAuthority(t *testing.T) {
 		delta hitl.ApprovalAuthorityDelta
 		want  string
 	}{
-		{"chat generic grant", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGenericGrant, Grant: chatGrant}, "grant_chat"},
-		{"project generic grant", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGenericGrant, Grant: projectGrant}, ""},
-		{"write root", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityWriteRootChat, Grant: &hitl.ApprovalGrant{ID: "grant_root"}, ChatSessionID: "chat-1"}, "grant_root"},
+		{"chat grant", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: chatGrant}, "grant_chat"},
+		{"project grant", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: projectGrant}, ""},
 		{"quiet", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityAskQuiet, ChatSessionID: "chat-1", AskQuiet: &hitl.AskQuietDelta{ID: "quiet_1"}}, "quiet_1"},
 		{"current action", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityCurrentAction}, ""},
-		{"chat grant without a chat", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGenericGrant, Grant: &hitl.ApprovalGrant{ID: "grant_orphan", Scope: hitl.ApprovalGrantScopeChat}}, ""},
+		{"trust destination", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityTrustDestination, Grant: &hitl.ApprovalGrant{ID: "grant_trust"}}, ""},
+		{"chat grant without a chat", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "grant_orphan", Scope: hitl.ApprovalGrantScopeChat}}, ""},
 	}
 	for _, tc := range cases {
 		chat, id, ok := tc.delta.ChatLifetime()
@@ -93,13 +93,13 @@ func TestChatGrantSurvivesRestartAndRevoke(t *testing.T) {
 			ID: "chat", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat, Rung: hitl.ApprovalRungChat,
 			Title: hitl.TitleAllowForThisChat, Coverage: "make", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "the command changes",
 			DecisionAction: hitl.ApprovalOptionApprove,
-			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &chat}},
+			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &chat}},
 		},
 		{
 			ID: "day", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat, Rung: hitl.ApprovalRungDay,
 			Title: hitl.TitleAllowFor1Day, Coverage: "make", ExpiresWhen: hitl.ExpiresIn1DayOrChatDeleted, ReaskWhen: "the command changes",
 			DecisionAction: hitl.ApprovalOptionApprove,
-			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &day}},
+			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &day}},
 		},
 	}, hitl.FaceContext{})
 	testutil.FailErr(t, "NewApprovalPlan", err)
@@ -163,7 +163,7 @@ func TestDayRungKeepsItsDeadlineAcrossRestart(t *testing.T) {
 		ID: "day", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat, Rung: hitl.ApprovalRungDay,
 		Title: hitl.TitleAllowFor1Day, Coverage: "make", ExpiresWhen: hitl.ExpiresIn1DayOrChatDeleted, ReaskWhen: "the command changes",
 		DecisionAction: hitl.ApprovalOptionApprove,
-		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &day}},
+		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &day}},
 	}}, hitl.FaceContext{})
 	testutil.FailErr(t, "NewApprovalPlan", err)
 	resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{

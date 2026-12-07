@@ -2,6 +2,9 @@ package hitl_test
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -173,7 +177,7 @@ func TestApprovalPlanRejectsProjectGrantWithoutProjectID(t *testing.T) {
 		ID: "day", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeProject,
 		Title: hitl.TitleAllowFor1Day, Coverage: "pwd", ExpiresWhen: hitl.ExpiresIn1DayOrRevoked,
 		ReaskWhen: "action changes", Rung: hitl.ApprovalRungDay, DecisionAction: hitl.ApprovalOptionApprove,
-		Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &grant}},
+		Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}},
 	}}, hitl.FaceContext{})
 	if err == nil {
 		t.Fatal("project grant without project_id unexpectedly validated")
@@ -359,5 +363,122 @@ func TestCompileSecretPlanNamesTheReceiverForACommand(t *testing.T) {
 	}
 	if _, ok := plan.Option("send_unchanged"); !ok {
 		t.Fatal("send_unchanged missing")
+	}
+}
+
+func TestValidateRejectsMismatchedGrantSubject(t *testing.T) {
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "test"}},
+		Scope:      hitl.ActionScope{SessionID: "s1", ProjectID: "p1"},
+	}
+	presentation, reasons := approvalPlanPresentation()
+	validSocket := hitl.ApprovalGrant{
+		ID: "g-sock", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategorySocketPath, Pattern: "/run/a.sock",
+			Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{ApprovedPath: "/run/a.sock", ResolvedPath: "/run/a.sock"}}},
+		},
+	}
+	validPort := hitl.ApprovalGrant{
+		ID: "g-port", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8080 (listen)",
+			LocalPort: &hitl.LocalPort{Port: 8080, Listen: true},
+		},
+	}
+	readPath := hitl.ApprovalGrant{
+		ID: "g-read", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath, Pattern: "/tmp/a",
+			Path: &pathgrant.Path{Path: "/tmp/a", Access: pathgrant.AccessRead, Tree: true},
+		},
+	}
+	cases := []struct {
+		name    string
+		subject hitl.ApprovalSubject
+		deltas  []hitl.ApprovalAuthorityDelta
+	}{
+		{
+			name:    "port grant smuggled onto socket_set",
+			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectSocketSet, Title: "Socket", Targets: []hitl.ApprovalTarget{{Kind: "socket", Label: "/run/a.sock"}}},
+			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &validSocket}, {Kind: hitl.AuthorityGrant, Grant: &validPort}},
+		},
+		{
+			name:    "socket grant on action subject",
+			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectAction, Title: "Action", Targets: []hitl.ApprovalTarget{{Kind: "action", Label: "cmd"}}},
+			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &validSocket}},
+		},
+		{
+			name:    "read path grant on write_root_set",
+			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectWriteRootSet, Title: "Write", Targets: []hitl.ApprovalTarget{{Kind: "write_root", Label: "/tmp/a"}}},
+			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &readPath}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opt := hitl.ApprovalOption{
+				ID: "chat", Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
+				Title: hitl.TitleAllowForThisChat, Coverage: "c", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "r",
+				DecisionAction: hitl.ApprovalOptionApprove, Authority: tc.deltas,
+			}
+			if _, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, tc.subject, presentation, reasons, []hitl.ApprovalOption{opt}, hitl.FaceContext{}); err == nil {
+				t.Fatalf("%s: expected validation error for mismatched grant subject", tc.name)
+			}
+		})
+	}
+}
+
+func TestNoRetiredAuthorityKindReferencesRemain(t *testing.T) {
+	root := testutil.CheckoutRoot(t)
+	retired := []string{
+		"AuthorityGenericGrant", "AuthoritySocketPermit", "AuthoritySocketChat",
+		"AuthorityDirectIPPermit", "AuthorityDirectIPChat", "AuthorityControlPlanePermit",
+		"AuthorityWriteRootChat", "AuthorityReadPathChat", "AuthorityLocalListenChat",
+		"AuthorityLoopbackConnectChat", "AuthorityGrantedPath",
+		"socket_chat", "direct_ip_chat", "control_plane_permit",
+		"write_root_chat", "read_path_chat", "local_listen_chat", "loopback_connect_chat",
+	}
+	roots := []string{
+		filepath.Join(root, "lycaon"),
+		filepath.Join(root, "lycaon-den", "src"),
+		filepath.Join(root, "docs", "openapi"),
+	}
+	for _, dir := range roots {
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				rel, _ := filepath.Rel(root, path)
+				if filepath.ToSlash(rel) == "lycaon/internal/db/migrations" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			ext := filepath.Ext(path)
+			if ext != ".go" && ext != ".ts" && ext != ".tsx" && ext != ".yaml" && ext != ".yml" {
+				return nil
+			}
+			rel, _ := filepath.Rel(root, path)
+			slash := filepath.ToSlash(rel)
+			if strings.HasPrefix(slash, "lycaon/internal/db/") && strings.HasSuffix(slash, "_upgrade_test.go") {
+				return nil
+			}
+			if slash == "lycaon/internal/hitl/approval_plan_test.go" || slash == "lycaon/internal/api/capabilityadmin/approval_authority_installer_test.go" {
+				return nil
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			content := string(raw)
+			for _, token := range retired {
+				if strings.Contains(content, token) {
+					t.Errorf("%s still references retired authority kind %q", slash, token)
+				}
+			}
+			return nil
+		})
+		testutil.FailErr(t, "walk "+dir, err)
 	}
 }

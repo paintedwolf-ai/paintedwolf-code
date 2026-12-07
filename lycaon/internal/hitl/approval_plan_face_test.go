@@ -66,14 +66,14 @@ func TestPlanFaceIsComputedNotSupplied(t *testing.T) {
 		ID: "task", Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
 		Title: hitl.TitleAllowForThisChat, Coverage: "c", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "r",
 		DecisionAction: hitl.ApprovalOptionApprove,
-		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &hitl.ApprovalGrant{ID: "g1"}}},
+		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "g1"}}},
 	}
 	day := hitl.ApprovalOption{
 		ID: "day", Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungDay, Scope: hitl.ApprovalGrantScopeProject,
 		Title: hitl.TitleAllowFor1Day, Coverage: "c", ExpiresWhen: hitl.ExpiresIn1DayOrRevoked, ReaskWhen: "r",
 		DecisionAction: hitl.ApprovalOptionApprove,
 		Authority: []hitl.ApprovalAuthorityDelta{{
-			Kind: hitl.AuthorityGenericGrant,
+			Kind: hitl.AuthorityGrant,
 			Grant: &hitl.ApprovalGrant{
 				ID: "g2", Scope: hitl.ApprovalGrantScopeProject, ProjectID: "proj-1",
 			},
@@ -176,8 +176,8 @@ func TestCapabilityWideningActionSetFacesTask(t *testing.T) {
 		Title: hitl.TitleAllowForThisChat, Coverage: "c", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "r",
 		DecisionAction: hitl.ApprovalOptionApprove,
 		Authority: []hitl.ApprovalAuthorityDelta{
-			{Kind: hitl.AuthorityLocalListenChat, Grant: &hitl.ApprovalGrant{ID: "listen"}, ChatSessionID: "s1"},
-			{Kind: hitl.AuthorityLoopbackConnectChat, Grant: &hitl.ApprovalGrant{ID: "connect"}, ChatSessionID: "s1"},
+			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "listen", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "listen", LocalPort: &hitl.LocalPort{Listen: true}}}},
+			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "connect", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "connect", LocalPort: &hitl.LocalPort{Connect: true}}}},
 		},
 	}
 	day := hitl.ApprovalOption{
@@ -185,8 +185,8 @@ func TestCapabilityWideningActionSetFacesTask(t *testing.T) {
 		Title: hitl.TitleAllowFor1Day, Coverage: "c", ExpiresWhen: hitl.ExpiresIn1DayOrRevoked, ReaskWhen: "r",
 		DecisionAction: hitl.ApprovalOptionApprove,
 		Authority: []hitl.ApprovalAuthorityDelta{
-			{Kind: hitl.AuthorityLocalListenChat, Grant: &hitl.ApprovalGrant{ID: "listen-day"}, ChatSessionID: "s1", TTLSeconds: hitl.DayRungTTLSeconds},
-			{Kind: hitl.AuthorityLoopbackConnectChat, Grant: &hitl.ApprovalGrant{ID: "connect-day"}, ChatSessionID: "s1", TTLSeconds: hitl.DayRungTTLSeconds},
+			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "listen-day", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "listen", LocalPort: &hitl.LocalPort{Listen: true}}}, TTLSeconds: hitl.DayRungTTLSeconds},
+			{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "connect-day", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "connect", LocalPort: &hitl.LocalPort{Connect: true}}}, TTLSeconds: hitl.DayRungTTLSeconds},
 		},
 	}
 	plan, err := hitl.NewApprovalPlan(
@@ -305,9 +305,12 @@ func TestDirectIPPlanAllowedAfterFailure(t *testing.T) {
 		DeclaredDestinations: []string{"docker-01:22"}, CommandSummary: "ssh host true",
 	}
 	grant := hitl.ApprovalGrant{
-		ID: "grant_task", Scope: hitl.ApprovalGrantScopeChat,
-		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: lease.IdentityKey()},
-		Title:     hitl.TitleAllowForThisChat, Coverage: "this exact command",
+		ID: "grant_task", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: lease.IdentityKey(),
+			DirectIP: &hitl.DirectIPSubject{Lease: lease},
+		},
+		Title:       hitl.TitleAllowForThisChat, Coverage: "this exact command",
 		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "the command changes",
 	}
 	option := hitl.GrantOption(hitl.ApprovalGrantOffer{
@@ -315,7 +318,7 @@ func TestDirectIPPlanAllowedAfterFailure(t *testing.T) {
 		Title: grant.Title, Coverage: grant.Coverage, ExpiresWhen: grant.ExpiresWhen,
 		ReaskWhen: grant.ReaskWhen, Grant: grant,
 		Authority: []hitl.ApprovalAuthorityDelta{{
-			Kind: hitl.AuthorityDirectIPChat, Grant: &grant, ChatSessionID: "s1", DirectIPLease: &lease,
+			Kind: hitl.AuthorityGrant, Grant: &grant,
 		}},
 	})
 	_, err := hitl.NewApprovalPlan(

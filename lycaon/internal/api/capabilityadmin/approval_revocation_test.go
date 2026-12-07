@@ -122,7 +122,7 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 			}
 
 			option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
-				{Kind: hitl.AuthorityGenericGrant, Grant: &grant},
+				{Kind: hitl.AuthorityGrant, Grant: &grant},
 			}}
 			_, err = s.Installation.InstallApprovalOption(t.Context(), "checkpoint-a", option)
 			testutil.FailErr(t, "install grant", err)

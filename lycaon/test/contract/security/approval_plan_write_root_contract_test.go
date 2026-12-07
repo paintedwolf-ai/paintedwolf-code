@@ -45,13 +45,11 @@ type writeRootPlanInstaller struct {
 func (i writeRootPlanInstaller) InstallApprovalOption(_ context.Context, checkpointID string, option hitl.ApprovalOption) (func(), error) {
 	var installed []string
 	for _, delta := range option.Authority {
-		if delta.Kind != hitl.AuthorityWriteRootChat {
+		if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil || delta.Grant.Predicate.Path == nil {
 			continue
 		}
-		for _, root := range delta.WriteRoots {
-			if i.runtime.GrantChat(delta.ChatSession(), root, delta.Grant.ID, checkpointID, nil) {
-				installed = append(installed, delta.Grant.ID)
-			}
+		if i.runtime.GrantChat(delta.Grant.ChatSessionID, delta.Grant.Predicate.Path.Path, delta.Grant.ID, checkpointID, nil) {
+			installed = append(installed, delta.Grant.ID)
 		}
 	}
 	return func() {

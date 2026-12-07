@@ -103,8 +103,8 @@ func verifyUpgradedLocalPortStore(t *testing.T, dbPath string) {
 			t.Fatalf("retired kind %q survived upgrade: %v", retired, after)
 		}
 	}
-	if after["generic_grant"] < 3 {
-		t.Fatalf("expected rewritten generic_grant rows, got %v", after)
+	if after["grant"] < 3 {
+		t.Fatalf("expected rewritten grant rows, got %v", after)
 	}
 	// Listen+connect on port 8765 from cp-port-both must merge into 1 row.
 	var bothCount int

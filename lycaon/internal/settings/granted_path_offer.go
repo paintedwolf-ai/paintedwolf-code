@@ -114,7 +114,7 @@ func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarg
 		}
 		grantCopy := grant
 		authority := []hitl.ApprovalAuthorityDelta{{
-			Kind: hitl.AuthorityGenericGrant, Grant: &grantCopy,
+			Kind: hitl.AuthorityGrant, Grant: &grantCopy,
 		}}
 		offer := hitl.ApprovalGrantOffer{
 			ID: grant.ID, Rung: rung.rung, Scope: rung.scope, Title: rung.title, Coverage: rungCoverage,
