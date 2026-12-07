@@ -189,7 +189,7 @@ export function SessionWorkersDrawer(props: Props) {
 
   const rootRefs = createMemo(() => {
     const project = props.projects.find((p) =>
-      p.roots?.some((r) => r.path === props.projectDir) || p.primary_root?.path === props.projectDir,
+      p.roots?.some((r) => r.path === props.projectDir),
     );
     return (project?.roots ?? []).map((r) => ({
       id: r.id,
