@@ -14,6 +14,7 @@ import { presentOpenedDocument, receiveOpenedEditorDocument, releaseUnclaimedEdi
 import { openFileBufferSource } from "../source/files-source-read.ts";
 import { setSelectedFileVersion } from "../history/files-version-selection.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { fileBufferKey } from "../components/project-files-model.ts";
 import { applyFilesBufferEditorDocument, applyFilesBufferLoad, applyFilesBufferLoadError, setFilesBufferCapacityError, finishFilesBufferLoad, markFilesBufferLoading } from "../documents/project-files-buffer-io.ts";
 import { closeFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "../documents/files-buffer-state.ts";
@@ -103,8 +104,14 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         const presented = presentOpenedDocument(opened.document, opened.retained);
         adoption = opened.document ? receiveOpenedEditorDocument(projectId(), c, opened.document, presented?.confirmed, reservation, opened.offline) : undefined;
         const previousDocumentId = beforeLoad.documentId;
+        const stableFileId = res.file_id?.trim() ?? "";
+        const targetKey = stableFileId
+          ? fileBufferKey(beforeLoad.rootId, res.path, beforeLoad.jobId, stableFileId)
+          : bufferKey;
+        const mergedIntoExisting = targetKey !== bufferKey && Boolean(projectFilesState(projectId()).byKey[targetKey]);
         settledKey = applyFilesBufferLoad(projectId(), bufferKey, res, presented?.loaded);
-        if (settledKey !== bufferKey) setSelectedFileVersion(projectId(), settledKey, null);
+        // Merging a duplicate provisional load must not wipe a historical version already selected on the existing tab.
+        if (settledKey !== bufferKey && !mergedIntoExisting) setSelectedFileVersion(projectId(), settledKey, null);
         sourceLoaded = true;
         const painted = projectFilesState(projectId()).byKey[settledKey];
         if (reservation && painted) retainFileDocument(projectId(), painted, reservation);
