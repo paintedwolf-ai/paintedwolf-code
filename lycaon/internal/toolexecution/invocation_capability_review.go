@@ -421,12 +421,9 @@ func collectPreInvokeApprovals(
 					evalConfReq.HostExecution = false
 					evalConfReq.ProcessControl = false
 					evalConfReq.CredentialStore = false
-					if evalConfReq.Egress == confine.EgressDirectIP {
-						evalConfReq.Egress = confine.EgressDeny
+					if directPrepared {
+						evalTC.Direct.DirectIPAuthorized = true
 					}
-					evalTC.Direct.DirectIPRequested = false
-					evalTC.Direct.DirectIPAuthorized = false
-					evalTC.Direct.DirectIPDeclared = nil
 					evalArgs = map[string]any{}
 				}
 				var capturedApproval *hitl.ApprovalResult
