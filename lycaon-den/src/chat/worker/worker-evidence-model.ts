@@ -58,16 +58,14 @@ function workerStillRunning(worker?: WorkerTask): boolean {
 export function resolveCitationGrounding(
   meta?: WorkerSummaryMeta,
   worker?: WorkerTask,
+  selectedJobId?: string,
 ): CitationGrounding | undefined {
-  if (
-    meta &&
-    worker &&
-    meta.worker_id?.trim() &&
-    meta.worker_id.trim() !== worker.id.trim()
-  ) {
-    return worker.result?.grounding;
+  if (meta?.grounding) return meta.grounding;
+  const targetId = selectedJobId?.trim() || meta?.worker_id?.trim();
+  if (targetId && worker?.id?.trim() && targetId !== worker.id.trim()) {
+    return undefined;
   }
-  return meta?.grounding ?? worker?.result?.grounding;
+  return worker?.result?.grounding;
 }
 
 function pendingView(
@@ -92,7 +90,7 @@ export function buildWorkerEvidenceFallbackView(
   const jobId = workerEvidenceJobId(meta, worker, jobIdFallback);
   if (!jobId) return undefined;
 
-  const grounding = resolveCitationGrounding(meta, worker);
+  const grounding = resolveCitationGrounding(meta, worker, jobId);
   if (citationGroundingPresent(grounding)) return undefined;
 
   if (worker?.status === "failed" || worker?.status === "canceled") {

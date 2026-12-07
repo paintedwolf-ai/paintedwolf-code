@@ -64,7 +64,7 @@ export function WorkerEvidenceSection(props: Props) {
     return (query: string) => openInSearch(origin, query);
   };
   const grounding = () =>
-    resolveCitationGrounding(props.summaryMeta, props.worker);
+    resolveCitationGrounding(props.summaryMeta, props.worker, jobId());
   const groundingView = () => {
     const g = grounding();
     return g && citationGroundingPresent(g)

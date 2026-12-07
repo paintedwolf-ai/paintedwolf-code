@@ -218,6 +218,8 @@ describe("WorkerTranscript selected-round detail (WW01)", () => {
     const toggle = screen.getByTestId("worker-open-reviewed-checkpoint");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await waitFor(() => {
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    });
   });
 });
