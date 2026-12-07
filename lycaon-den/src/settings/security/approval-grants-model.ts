@@ -4,7 +4,7 @@ import type {
   AskQuiet,
 } from "../../api/types.ts";
 import { pathScopeLabel } from "./approvals-copy.ts";
-import { GRANT_KIND_LABELS, SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
+import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
 
@@ -67,6 +67,7 @@ function subjectDetailsTokens(
 export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView {
   const targets = grant.subject?.targets ?? [];
   const primary = targets[0];
+  const secondary = detailString(primary?.details, "command_summary");
   const scope = SAVED_APPROVALS_COPY.scopeLabel(
     grant.scope,
     !!grant.project_id && grant.scope === "device",
@@ -92,6 +93,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     const reach = pathScopeLabel(path, tree);
     return {
       subject: path,
+      secondary,
       chips: [],
       allows: withDeviceScope(`${access} · ${reach}`),
       scope,
@@ -116,6 +118,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     }
     return {
       subject: approvedPath,
+      secondary,
       chips: [],
       allows,
       scope,
@@ -127,9 +130,10 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
   if (grant.category === "action_set") {
     const count = detailNumber(primary?.details, "action_count") ?? 1;
     return {
-      subject: SAVED_APPROVALS_COPY.actionSetSummary(count),
+      subject: grant.subject.title || SAVED_APPROVALS_COPY.actionSetSummary(count),
+      secondary,
       chips: [],
-      allows: withDeviceScope(grant.coverage),
+      allows: withDeviceScope(grant.coverage || grant.subject.summary || ""),
       scope,
       recipients: [],
       isActionSet: true,
@@ -139,6 +143,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
   if (grant.category === "host_resource") {
     return {
       subject: grant.subject.title,
+      secondary,
       chips: targets.map((t) => t.label),
       allows: withDeviceScope(SAVED_APPROVALS_COPY.resourceIdsHint),
       scope,
@@ -156,8 +161,9 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
       .map((t) => t.label);
     return {
       subject: names.join(", ") || grant.subject.title,
+      secondary,
       chips: [],
-      allows: withDeviceScope(grant.coverage),
+      allows: withDeviceScope(grant.coverage || grant.subject.summary || ""),
       scope,
       recipients,
       isActionSet: false,
@@ -165,13 +171,9 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
   }
 
   if (grant.category === "direct_ip") {
-    const title = grant.subject.title || GRANT_KIND_LABELS.direct_ip;
-    const command =
-      detailString(primary?.details, "command_summary") ??
-      (primary?.label && primary.label !== title ? primary.label : undefined);
     return {
-      subject: title,
-      secondary: command,
+      subject: grant.subject.title,
+      secondary,
       chips: [],
       allows: withDeviceScope(SAVED_APPROVALS_COPY.directIPDetail),
       scope,
@@ -189,6 +191,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
       : `Outbound requests to ${pattern}`;
     return {
       subject,
+      secondary,
       chips: [],
       allows: withDeviceScope(grant.coverage || grant.subject.summary || fallback),
       scope,
@@ -218,6 +221,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     const fallback = `${actions} ${where}`;
     return {
       subject,
+      secondary,
       chips: [],
       allows: withDeviceScope(grant.coverage || grant.subject.summary || fallback),
       scope,
@@ -228,6 +232,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
 
   return {
     subject: grant.subject.title || primary?.label || "",
+    secondary,
     chips: [],
     allows: withDeviceScope(grant.coverage || grant.subject.summary || ""),
     scope,

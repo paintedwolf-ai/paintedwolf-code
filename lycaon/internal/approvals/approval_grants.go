@@ -187,11 +187,10 @@ func populateDirectIPSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) 
 		}
 		details["command_summary"] = commandSummary
 	}
-	const title = "Direct network access"
-	targetLabel := fallbackLabel(commandSummary, title)
+	targetLabel := fallbackLabel(commandSummary, hitl.DirectNetworkTitle)
 	row.Subject = wire.ApprovalSubject{
 		Kind:    wire.ApprovalSubjectKindDirectIP,
-		Title:   title,
+		Title:   hitl.DirectNetworkTitle,
 		Targets: []wire.ApprovalTarget{{Kind: "direct_ip", Label: targetLabel, Details: details}},
 	}
 }
