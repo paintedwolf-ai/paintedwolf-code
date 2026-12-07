@@ -230,21 +230,23 @@ def _set_high_contrast(session: dict, binding: dict, value: str, recoveries: lis
 @contextlib.contextmanager
 def _repeatable_turn_animator(app):
     """Trigger the same live running-tool spinner/pulse interaction for reduced-motion comparison."""
-    from .desktop_activity_region import spinner_bounds
-    from .provider import ProviderFixture
+    from .desktop_activity_region import HeldGuiCompletion, spinner_bounds
     from .ui_adapter import GuiToolTurn
 
     with tempfile.TemporaryDirectory(prefix="pw-rm-project-") as tmpdir:
         project_dir = Path(tmpdir).resolve()
-        with ProviderFixture.gui([{"name": "command", "arguments": {"command": "sleep 20"}}]) as provider:
+        with HeldGuiCompletion.gui([{"name": "command", "arguments": {"command": "pwd"}}]) as provider:
             with GuiToolTurn(app, provider, project_dir) as turn:
                 turn.submit()
                 try:
+                    if not provider.received.wait(timeout=20):
+                        raise CaseUnavailable("installed-activity-request-not-observed")
                     bounds = spinner_bounds(app)
                     yield bounds
                     if spinner_bounds(app) != bounds:
                         raise CaseUnavailable("installed-activity-spinner-moved-during-capture")
                 finally:
+                    provider.release.set()
                     try:
                         turn.wait(timeout=30.0)
                     except Exception:
