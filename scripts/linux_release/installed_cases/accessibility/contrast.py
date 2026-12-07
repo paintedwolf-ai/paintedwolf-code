@@ -9,7 +9,7 @@ import re
 import statistics
 import tempfile
 
-from .records import CaseFailed, CaseUnavailable
+from ..records import CaseFailed, CaseUnavailable
 
 _RGB_TRIPLET_RE = re.compile(r"^\s*(?:rgb\s*\(\s*)?(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)?\s*$", re.IGNORECASE)
 _HEX_COLOR_RE = re.compile(r"^\s*#([0-9a-fA-F]{6})\s*$")
@@ -53,7 +53,7 @@ def wcag_contrast_ratio(fg: tuple[int, int, int], bg: tuple[int, int, int]) -> f
 
 
 def _is_large_text(attrs: dict[str, str]) -> bool:
-    from . import desktop_a11y as a11y
+    from .. import desktop_a11y as a11y
 
     size = a11y.parse_pt_size(attrs.get("size"))
     if size is None:
@@ -130,8 +130,8 @@ def _sample_box_background_rgb(png_bytes: bytes, extents: dict[str, int] | None)
 
 def _capture_single_frame(session: dict, *, diag_out: dict | None = None) -> bytes | None:
     """Capture a single root screenshot PNG for actual rendered background sampling."""
-    from . import desktop_a11y as a11y
-    from . import desktop_a11y_media as media
+    from .. import desktop_a11y as a11y
+    from .. import desktop_a11y_media as media
 
     with tempfile.TemporaryDirectory(prefix="pw-contrast-frame-") as tmpdir:
         out_path = Path(tmpdir) / "surface.png"
@@ -156,7 +156,7 @@ def measure_surface_contrast(
     screenshot_bytes: bytes | None = None,
 ) -> dict:
     """Measure paired foreground + actual background WCAG contrast across visible text nodes."""
-    from . import desktop_a11y as a11y
+    from .. import desktop_a11y as a11y
 
     metrics = a11y._collect_surface_metrics(ui)
     text_samples = metrics["text_samples"]
@@ -216,7 +216,7 @@ def measure_surface_contrast(
 
 
 def _set_high_contrast(session: dict, binding: dict, value: str, recoveries: list[dict]) -> None:
-    from . import desktop_a11y as a11y
+    from .. import desktop_a11y as a11y
 
     recovery: dict = {}
     a11y._gsettings_set(
@@ -230,8 +230,8 @@ def _set_high_contrast(session: dict, binding: dict, value: str, recoveries: lis
 @contextlib.contextmanager
 def _repeatable_turn_animator(app):
     """Trigger the same live running-tool spinner/pulse interaction for reduced-motion comparison."""
-    from .desktop_activity_region import HeldGuiCompletion, settled_spinner_bounds, spinner_bounds
-    from .ui_adapter import GuiToolTurn
+    from .activity import HeldGuiCompletion, settled_spinner
+    from ..ui_adapter import GuiToolTurn
 
     with tempfile.TemporaryDirectory(prefix="pw-rm-project-") as tmpdir:
         project_dir = Path(tmpdir).resolve()
@@ -241,13 +241,8 @@ def _repeatable_turn_animator(app):
                 try:
                     if not provider.received.wait(timeout=20):
                         raise CaseUnavailable("installed-activity-request-not-observed")
-                    bounds = settled_spinner_bounds(app)
-                    yield bounds
-                    final_bounds = spinner_bounds(app)
-                    if final_bounds != bounds:
-                        error = CaseUnavailable("installed-activity-spinner-moved-during-capture")
-                        error.observations = {"initial_bounds": bounds, "final_bounds": final_bounds}
-                        raise error
+                    with settled_spinner(app) as bounds:
+                        yield bounds
                 finally:
                     provider.release.set()
                     try:
@@ -257,9 +252,9 @@ def _repeatable_turn_animator(app):
 
 
 def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) -> dict:
-    from . import desktop_a11y as a11y
+    from .. import desktop_a11y as a11y
 
-    from .desktop_a11y_media import wait_for_portal_boolean
+    from ..desktop_a11y_media import wait_for_portal_boolean
 
     original_hc = a11y._gsettings_get(session, "org.gnome.desktop.a11y.interface", "high-contrast")
     try:
@@ -322,8 +317,8 @@ def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) ->
 
 def _run_contrast_and_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
     """Verify paired fg+bg WCAG contrast (default vs high-contrast) and reduced-motion OFF vs ON."""
-    from . import desktop_a11y as a11y
-    from . import desktop_a11y_media as media
+    from .. import desktop_a11y as a11y
+    from .. import desktop_a11y_media as media
 
     a11y.require_owned_guest(binding)
     session = a11y.graphical_session()

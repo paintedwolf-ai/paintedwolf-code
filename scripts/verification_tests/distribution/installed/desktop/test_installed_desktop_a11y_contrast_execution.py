@@ -11,10 +11,10 @@ from unittest.mock import MagicMock, patch
 from linux_release.installed_cases import (
     desktop,
     desktop_a11y as a11y,
-    desktop_a11y_contrast as contrast,
     desktop_a11y_media as media,
     ui_adapter,
 )
+from linux_release.installed_cases.accessibility import contrast
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 BINDING = {
@@ -236,10 +236,9 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
         fake_turn = MagicMock()
         fake_turn.__enter__.return_value = fake_turn
         fake_turn.__exit__.return_value = False
-        with patch("linux_release.installed_cases.desktop_activity_region.HeldGuiCompletion.gui", return_value=fake_provider) as gui_mock, \
+        with patch("linux_release.installed_cases.accessibility.activity.HeldGuiCompletion.gui", return_value=fake_provider) as gui_mock, \
                 patch.object(ui_adapter, "GuiToolTurn", return_value=fake_turn), \
-                patch("linux_release.installed_cases.desktop_activity_region.settled_spinner_bounds", return_value=(10, 20, 29, 36)), \
-                patch("linux_release.installed_cases.desktop_activity_region.spinner_bounds", return_value=(10, 20, 29, 36)):
+                patch("linux_release.installed_cases.accessibility.activity.settled_spinner", return_value=nullcontext((10, 20, 29, 36))):
             with contrast._repeatable_turn_animator(MagicMock()) as entered:
                 self.assertEqual(entered, (10, 20, 29, 36))
                 fake_turn.submit.assert_called_once()

@@ -238,7 +238,7 @@ def _capture_frame_diffs(session: dict, *, region=None, frames: int = 4, interva
     """Capture consecutive root frames and compute pairwise changed-pixel counts."""
     from . import desktop_a11y as a11y
 
-    from .desktop_activity_region import crop_frame
+    from .accessibility.activity import crop_frame
 
     captured = []
     with tempfile.TemporaryDirectory(prefix="pw-rm-frames-") as tmpdir:
