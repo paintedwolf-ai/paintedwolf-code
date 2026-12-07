@@ -52,21 +52,20 @@ class LiveStreamReconnectTests(unittest.TestCase):
             reconnect.current_project(ui, Path('project'))
         ui.windows.return_value = [('owned', window)]
     def test_exact_body_free_stream_route_must_span_the_native_switch(self):
-        record = {'kind': 'operation','operation':'http.request','outcome':'canceled',
-                  'dimensions':{'method':'GET','route':'/v1/sessions/{id}/stream','status':'200'},
-                  'time':'1970-01-01T00:00:12Z','duration_us':4_000_000}
+        record = {'method': 'GET', 'path': '/v1/sessions/example/stream', 'stream': True, 'status': 200,
+                  'started_at': '1970-01-01T00:00:08Z', 'ts': '1970-01-01T00:00:12Z'}
         with tempfile.TemporaryDirectory() as directory:
-            path=Path(directory)/'performance.jsonl'
-            self.assertEqual(reconnect.canceled_streams(path,7,10),[])
-            rows = [record, {**record, 'outcome':'ok'}, {**record, 'dimensions':{**record['dimensions'], 'route':'/bootstrap'}}]
+            path = Path(directory) / 'http-requests.jsonl'
+            self.assertEqual(reconnect.closed_streams(path, 'example', 7, 10),[])
+            rows = [record, {**record, 'stream': False}, {**record, 'path': '/v1/sessions/other/stream'}]
             path.write_text(''.join(json.dumps(row)+'\n' for row in rows)+'{')
-            self.assertEqual(reconnect.wait_canceled_stream(path,7,10),
+            self.assertEqual(reconnect.wait_closed_stream(path, 'example', 7, 10),
                              {'started_at':8.0,'finished_at':12.0,'duration_us':4_000_000})
-            self.assertEqual(reconnect.canceled_streams(path,9,10),[])
-            self.assertEqual(reconnect.canceled_streams(path,7,13),[])
+            self.assertEqual(reconnect.closed_streams(path, 'example', 9, 10),[])
+            self.assertEqual(reconnect.closed_streams(path, 'example', 7, 13),[])
             path.write_text((json.dumps(record)+'\n')*2)
             with self.assertRaises(reconnect.CaseUnavailable):
-                reconnect.wait_canceled_stream(path,7,10)
+                reconnect.wait_closed_stream(path, 'example', 7, 10)
 
     def test_only_a_verified_transient_invalidates_an_accessibility_sample(self):
         ui = MagicMock()
@@ -98,7 +97,7 @@ class LiveStreamReconnectTests(unittest.TestCase):
                 provider.first_flushed.set()
                 provider.second_flushed.set()
                 with patch.object(reconnect, 'DesktopUI'), patch.object(reconnect, 'current_project'), \
-                        patch.object(reconnect, 'wait_canceled_stream', return_value={'duration_us': 1000}) as span, patch.object(reconnect, 'GuiToolTurn') as adapter, \
+                        patch.object(reconnect, 'wait_closed_stream', return_value={'duration_us': 1000}) as span, patch.object(reconnect, 'GuiToolTurn') as adapter, \
                         patch.object(reconnect, 'sessions_for_project', return_value=[{'id': 's', 'status': status}]):
                     adapter.return_value.open_project.return_value = other
                     if passes:
