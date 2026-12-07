@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -807,4 +809,60 @@ func TestCrossGatePathAgreement(t *testing.T) {
 			t.Fatalf("legacy non-canonical durable write_root grant %q failed to cover canonical target %q", exchangeAlias, fileInsideCanon)
 		}
 	})
+}
+
+func TestCapabilityRequestPreservesSpellingAndBrokerMatchesCanonical(t *testing.T) {
+	base := t.TempDir()
+	linkParent := t.TempDir()
+	aliasDir := filepath.Join(linkParent, "alias")
+	testutil.FailErr(t, "create alias symlink", os.Symlink(base, aliasDir))
+
+	cases := []struct {
+		name      string
+		requested string
+	}{
+		{name: "symlinked prefix", requested: filepath.Join(aliasDir, "work")},
+	}
+	if runtime.GOOS == "darwin" {
+		cases = append(cases, struct {
+			name      string
+			requested string
+		}{name: "macOS /tmp spelling", requested: "/tmp/pw-ua01-spelling-check"})
+	}
+
+	projectDir := t.TempDir()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{
+				"capability_request": map[string]any{"write_root": tc.requested},
+			})
+			if reject != nil {
+				t.Fatalf("ParseCapabilityRequest(%q) rejected: %+v", tc.requested, reject)
+			}
+			if len(parsed.WriteRoots) != 1 || parsed.WriteRoots[0] != filepath.Clean(tc.requested) {
+				t.Fatalf("ParseCapabilityRequest altered requested spelling: got %v, want [%q]", parsed.WriteRoots, filepath.Clean(tc.requested))
+			}
+
+			canonical := pathgrant.Canonical(tc.requested)
+			if canonical == "" {
+				t.Fatalf("Canonical(%q) returned empty", tc.requested)
+			}
+			rt := approvalstate.NewSandboxPathGrantRuntime()
+			rt.GrantSessionWriteRoot("sess-spell", canonical)
+			broker := &WriteRootCheckpointBroker{
+				Checkpoints: unusedWriteRootCheckpoints{t: t},
+				Runtime:     rt,
+			}
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID:         "sess-spell",
+				ProjectID:         "proj-spell",
+				ProjectDir:        projectDir,
+				ProposedWriteRoot: parsed.WriteRoots[0],
+			})
+			testutil.FailErr(t, "Authorize with requested spelling", err)
+			if !res.Authorized || res.ProposedWriteRoot != canonical {
+				t.Fatalf("Authorize(%q) = %+v, want Authorized=true ProposedWriteRoot=%q", parsed.WriteRoots[0], res, canonical)
+			}
+		})
+	}
 }
