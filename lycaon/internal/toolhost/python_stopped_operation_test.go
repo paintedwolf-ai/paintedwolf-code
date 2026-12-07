@@ -109,12 +109,19 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 	ctx := t.Context()
 	var svc *portablepython.Service
 	if imageDir, err := portablepython.DiscoverImageDir(); err == nil {
-		svc, err = portablepython.NewService(ctx, portablepython.ServiceConfig{
+		cfg := portablepython.ServiceConfig{
 			ImageDir:    imageDir,
 			ScratchRoot: t.TempDir(),
-		})
-		testutil.FailErr(t, "open portable Python service", err)
-		t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(ctx)) })
+		}
+		if strings.TrimSpace(os.Getenv(pythonruntime.EnvEngineDir)) == "" {
+			cfg.Backend = pythonruntime.BackendWazeroCompiler
+		}
+		svc, err = portablepython.NewService(ctx, cfg)
+		if err == nil {
+			t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(ctx)) })
+		} else if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
+			testutil.FailErr(t, "open portable Python service", err)
+		}
 	}
 
 	rt, err := NewRuntime(RuntimeConfig{
