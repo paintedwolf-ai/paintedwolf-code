@@ -1,4 +1,4 @@
-"""Expose only AT-SPI bus discovery inside a disposable session."""
+"""Serve graphical accessibility discovery or a deny-only chooser on the private test bus."""
 import sys
 from pathlib import Path
 import json
