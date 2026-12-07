@@ -280,9 +280,10 @@ func TestAllFourAuthorityKindsInstallAndRollback(t *testing.T) {
 	}
 
 	// 3. ask_quiet
+	quietID := hitl.QuietRecordID("chat-1", "reason:k", 0)
 	quietOpt := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{
 		Kind: hitl.AuthorityAskQuiet, ChatSessionID: "chat-1",
-		AskQuiet: &hitl.AskQuietDelta{ID: "q-four-kinds", Key: "reason:k", Label: "Quiet"},
+		AskQuiet: &hitl.AskQuietDelta{ID: quietID, Key: "reason:k", Label: "Quiet"},
 	}}}
 	_, err = s.InstallApprovalOption(t.Context(), "cp-quiet", quietOpt)
 	testutil.FailErr(t, "install ask_quiet", err)
