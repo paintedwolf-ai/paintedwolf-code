@@ -882,6 +882,77 @@ func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
 			t.Fatalf("native gate leaked exact protected grant to sibling key %s", f.sshOtherKey)
 		}
 	})
+
+	t.Run("home_read_plus_exact_protected_read/live_sandbox", func(t *testing.T) {
+		self := requireUA04LiveBoundary(t)
+
+		// Place the engine's control plane inside home so the chat read grant on
+		// home spans over it while the exact protected read grant opens only id_ed25519.
+		controlInHome := filepath.Join(f.home, ".config", "paintedwolf")
+		testutil.FailErr(t, "mkdir control in home", os.MkdirAll(controlInHome, 0o700))
+		t.Setenv(configdir.EnvConfigDir, controlInHome)
+
+		controlFileInHome := filepath.Join(controlInHome, "approvals.yaml")
+		otherKey := filepath.Join(f.sshDir, "other_key")
+		ordinaryInHome := filepath.Join(f.home, "ordinary.txt")
+		testutil.FailErr(t, "seed control in home", os.WriteFile(controlFileInHome, []byte("control-secret"), 0o600))
+		testutil.FailErr(t, "seed ssh key", os.WriteFile(f.sshKey, []byte("ssh-key-secret"), 0o600))
+		testutil.FailErr(t, "seed other key", os.WriteFile(otherKey, []byte("other-key-secret"), 0o600))
+		testutil.FailErr(t, "seed ordinary in home", os.WriteFile(ordinaryInHome, []byte("ordinary-in-home"), 0o600))
+
+		ruleGate := newTestRuleGate(t)
+		installPathGrant(t, ruleGate, "chat-read-floor", "proj-read-floor", hitl.ApprovalGrantScopeChat, pathgrant.Path{
+			Path: f.home, Access: pathgrant.AccessRead, Tree: true,
+		})
+		installPathGrant(t, ruleGate, "chat-read-floor", "proj-read-floor", hitl.ApprovalGrantScopeChat, pathgrant.Path{
+			Path: f.sshKey, Access: pathgrant.AccessRead, Tree: false,
+		})
+		_, c := boundaryAndNativeContext(t, ruleGate, "chat-read-floor", "proj-read-floor", f.projectDir)
+
+		// 1. id_ed25519 reads.
+		code, out := runConfinedShell(t, self, *c, `cat "$1"`, f.sshKey)
+		if code != 0 || out != "ssh-key-secret" {
+			t.Fatalf("live sandbox refused exact protected read of %s: exit=%d out=%q", f.sshKey, code, out)
+		}
+
+		// 2. ~/.ssh/other_key does not read.
+		code, out = runConfinedShell(t, self, *c, `cat "$1"`, otherKey)
+		if code == 0 || strings.Contains(out, "other-key-secret") {
+			t.Fatalf("live sandbox allowed read of ungranted sibling key %s: exit=%d out=%q", otherKey, code, out)
+		}
+
+		// 3. No key is writable.
+		for _, key := range []struct {
+			name string
+			path string
+			want string
+		}{
+			{"id_ed25519", f.sshKey, "ssh-key-secret"},
+			{"other_key", otherKey, "other-key-secret"},
+		} {
+			wCode, wOut := runConfinedShell(t, self, *c, `printf '%s' "pwn" > "$1"`, key.path)
+			if wCode == 0 {
+				t.Errorf("%s: live sandbox allowed write under read-only grant (out=%q)", key.name, wOut)
+			}
+			got, err := os.ReadFile(key.path)
+			testutil.FailErr(t, "read "+key.name+" on host", err)
+			if string(got) != key.want {
+				t.Errorf("%s: host file mutated to %q, want %q", key.name, string(got), key.want)
+			}
+		}
+
+		// 4. The engine's control-plane path inside home does not read.
+		code, out = runConfinedShell(t, self, *c, `cat "$1"`, controlFileInHome)
+		if code == 0 || strings.Contains(out, "control-secret") {
+			t.Fatalf("live sandbox allowed read of control-plane path inside home %s: exit=%d out=%q", controlFileInHome, code, out)
+		}
+
+		// 5. An ordinary file in home reads.
+		code, out = runConfinedShell(t, self, *c, `cat "$1"`, ordinaryInHome)
+		if code != 0 || out != "ordinary-in-home" {
+			t.Fatalf("live sandbox refused ordinary file read in home %s: exit=%d out=%q", ordinaryInHome, code, out)
+		}
+	})
 }
 
 // TestUA04_NoProcessGlobalGrantSource verifies that two sessions in one process
