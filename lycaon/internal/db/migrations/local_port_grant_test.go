@@ -6,7 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db/migrations"
@@ -271,4 +275,192 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 		hitl.AuthorityTrustDestination:    true,
 	}
 	requireAuthorityVocabularyCoverage(t, covered)
+}
+
+type legacyPortRow struct {
+	chatID       string
+	id           string
+	checkpointID string
+	kind         string
+	ports        []int
+}
+
+func (r legacyPortRow) deltaJSON() string {
+	var pattern string
+	if len(r.ports) == 0 {
+		pattern = "any"
+	} else {
+		parts := make([]string, len(r.ports))
+		for i, p := range r.ports {
+			parts[i] = strconv.Itoa(p)
+		}
+		pattern = strings.Join(parts, ",")
+	}
+	payload := map[string]any{
+		"kind":            r.kind,
+		"chat_session_id": r.chatID,
+		"grant": map[string]any{
+			"id":    r.id,
+			"scope": "chat",
+			"predicate": map[string]any{
+				"category": strings.TrimSuffix(r.kind, "_chat"),
+				"pattern":  pattern,
+			},
+		},
+	}
+	if len(r.ports) > 0 {
+		if r.kind == "local_listen_chat" {
+			payload["listen_ports"] = r.ports
+		} else {
+			payload["connect_ports"] = r.ports
+		}
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
+func legacyOracleAllows(rows []legacyPortRow, chatID string, port int, wantListen, wantConnect bool) bool {
+	var listenOK, connectOK bool
+	for _, r := range rows {
+		if r.chatID != chatID {
+			continue
+		}
+		matchesPort := len(r.ports) == 0 || slices.Contains(r.ports, port)
+		if !matchesPort {
+			continue
+		}
+		switch r.kind {
+		case "local_listen_chat":
+			listenOK = true
+		case "loopback_connect_chat":
+			connectOK = true
+		}
+	}
+	return (!wantListen || listenOK) && (!wantConnect || connectOK)
+}
+
+func TestLocalPortGrantMigrationRandomizedI7Property(t *testing.T) {
+	rng := rand.New(rand.NewPCG(0x55413037, 0x00000017))
+	chats := []string{"chat-1", "chat-2"}
+	checkpoints := []string{"cp-a", "cp-b", "cp-c", "cp-d"}
+	portPool := []int{80, 3000, 3001, 5173, 8080, 8765, 9090}
+	probePorts := append(slices.Clone(portPool), 443, 6379, 9999)
+	directions := []struct {
+		name            string
+		listen, connect bool
+	}{
+		{"listen", true, false},
+		{"connect", false, true},
+		{"both", true, true},
+	}
+
+	for trial := range 50 {
+		db := openLocalPortMigrationFixture(t)
+
+		rowCount := 1 + rng.IntN(12)
+		seedRows := make([]legacyPortRow, 0, rowCount)
+		for i := range rowCount {
+			kind := "local_listen_chat"
+			if rng.IntN(2) == 1 {
+				kind = "loopback_connect_chat"
+			}
+			var ports []int
+			switch rng.IntN(5) {
+			case 0:
+				// Empty / "any" port list.
+				ports = nil
+			case 1, 2:
+				// Single port.
+				ports = []int{portPool[rng.IntN(len(portPool))]}
+			default:
+				// Multi-port list (2..4 entries, duplicates allowed).
+				n := 2 + rng.IntN(3)
+				ports = make([]int, n)
+				for j := range n {
+					ports[j] = portPool[rng.IntN(len(portPool))]
+				}
+			}
+			row := legacyPortRow{
+				chatID:       chats[rng.IntN(len(chats))],
+				id:           fmt.Sprintf("grant_%d_%d", trial, i),
+				checkpointID: checkpoints[rng.IntN(len(checkpoints))],
+				kind:         kind,
+				ports:        ports,
+			}
+			seedRows = append(seedRows, row)
+			_, err := db.Exec(
+				`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES (?, ?, ?, ?, '2026-10-01T00:00:00Z')`,
+				row.chatID, row.id, row.checkpointID, row.deltaJSON(),
+			)
+			testutil.FailErr(t, "insert trial row", err)
+		}
+
+		tx, err := db.BeginTx(t.Context(), nil)
+		testutil.FailErr(t, "begin trial migration tx", err)
+		testutil.FailErr(t, "apply LocalPortGrant", migrations.LocalPortGrant().Apply(t.Context(), tx))
+		testutil.FailErr(t, "commit trial migration tx", tx.Commit())
+
+		type mergeKey struct {
+			chatID, cpID string
+			port         int
+		}
+		seenMerge := map[mergeKey]bool{}
+		rewritten := map[string][]hitl.LocalPort{}
+
+		qRows, err := db.Query(`SELECT chat_session_id, id, checkpoint_id, delta_json FROM chat_grants`)
+		testutil.FailErr(t, "query trial rewritten rows", err)
+		for qRows.Next() {
+			var chatID, id, cpID, deltaJSON string
+			testutil.FailErr(t, "scan trial row", qRows.Scan(&chatID, &id, &cpID, &deltaJSON))
+			var delta hitl.ApprovalAuthorityDelta
+			testutil.FailErr(t, "unmarshal trial delta", json.Unmarshal([]byte(deltaJSON), &delta))
+			if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
+				t.Fatalf("trial %d: unexpected rewritten row %s: %s", trial, id, deltaJSON)
+			}
+			lp := *delta.Grant.Predicate.LocalPort
+			if !lp.Valid() || delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryLocalPort {
+				t.Fatalf("trial %d: invalid rewritten local_port %+v (category=%q)", trial, lp, delta.Grant.Predicate.Category)
+			}
+			mk := mergeKey{chatID: chatID, cpID: cpID, port: lp.Port}
+			if seenMerge[mk] {
+				t.Fatalf("trial %d: duplicate rewritten row for %+v (listen+connect did not merge)", trial, mk)
+			}
+			seenMerge[mk] = true
+			rewritten[chatID] = append(rewritten[chatID], lp)
+		}
+		testutil.FailErr(t, "iterate trial rows", qRows.Err())
+		_ = qRows.Close()
+		_ = db.Close()
+
+		for _, chatID := range chats {
+			for _, port := range probePorts {
+				for _, dir := range directions {
+					oldOK := legacyOracleAllows(seedRows, chatID, port, dir.listen, dir.connect)
+					var newListen, newConnect bool
+					for _, lp := range rewritten[chatID] {
+						if lp.Port == 0 || lp.Port == port {
+							if lp.Listen {
+								newListen = true
+							}
+							if lp.Connect {
+								newConnect = true
+							}
+						}
+					}
+					newOK := (!dir.listen || newListen) && (!dir.connect || newConnect)
+					if newOK && !oldOK {
+						t.Fatalf("trial %d I7 violation for %s port %d (%s): new allowed=%v, old allowed=%v; seed=%+v rewritten=%+v",
+							trial, chatID, port, dir.name, newOK, oldOK, seedRows, rewritten[chatID])
+					}
+					if oldOK && !newOK {
+						t.Fatalf("trial %d coverage lost for %s port %d (%s): new allowed=%v, old allowed=%v; seed=%+v rewritten=%+v",
+							trial, chatID, port, dir.name, newOK, oldOK, seedRows, rewritten[chatID])
+					}
+				}
+			}
+		}
+	}
 }

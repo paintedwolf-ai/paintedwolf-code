@@ -29,7 +29,6 @@ import (
 func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 	for _, kind := range []hitl.AuthorityDeltaKind{
 		hitl.AuthorityGenericGrant,
-		hitl.AuthorityLocalListenChat, hitl.AuthorityLoopbackConnectChat,
 		hitl.AuthoritySocketChat, hitl.AuthorityDirectIPChat,
 	} {
 		t.Run(string(kind), func(t *testing.T) {
@@ -42,6 +41,10 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 			readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 			writeRT := approvalstate.NewSandboxPathGrantRuntime()
 			writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+			listenRT := approvalstate.NewSandboxPortGrantRuntime()
+			listenRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionListen)
+			loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
+			loopbackRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
 			gate := hitl.ApprovalGate(ruleGate)
 			handler := New(&httpio.Responder{}, withHost(t, Deps{
 				Settings: &settings.Service{Approvals: store}, Gate: gate,
@@ -49,8 +52,8 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 					GrantedPaths: grantedRT,
 					ReadPaths:    readRT,
 					WriteRoots:   writeRT,
-					Listen:       approvalstate.NewSandboxPortGrantRuntime(),
-					Loopback:     approvalstate.NewSandboxPortGrantRuntime(),
+					Listen:       listenRT,
+					Loopback:     loopbackRT,
 					Sockets:      approvalstate.NewSocketCapabilityRuntime(),
 					DirectIP:     approvalstate.NewDirectIPCapabilityRuntime(),
 				},
@@ -183,8 +186,17 @@ func withHost(t *testing.T, deps Deps) Deps {
 }
 
 func approvalRuntimeCount(s *Handler) int {
+	listenOK, _ := s.Installation.Listen.SessionPorts("chat-a")
+	loopbackOK, _ := s.Installation.Loopback.SessionPorts("chat-a")
+	portCount := 0
+	if listenOK {
+		portCount++
+	}
+	if loopbackOK {
+		portCount++
+	}
 	return len(s.Installation.ReadPaths.SessionWriteRoots("chat-a", "")) +
-		len(s.Installation.WriteRoots.SessionWriteRoots("chat-a", "")) + len(s.Installation.Listen.ListChatGrants("chat-a")) +
-		len(s.Installation.Loopback.ListChatGrants("chat-a")) + len(s.Installation.Sockets.ListChatGrants("chat-a")) +
+		len(s.Installation.WriteRoots.SessionWriteRoots("chat-a", "")) + portCount +
+		len(s.Installation.Sockets.ListChatGrants("chat-a")) +
 		len(s.Installation.DirectIP.ListChatGrants("chat-a"))
 }
