@@ -239,16 +239,23 @@ func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	}
 	plan := f.checkpoints.requests[0].ApprovalPlan
 	var reviewedWriteRoots []string
-	for _, target := range plan.Subject.Targets {
-		if target.Kind == "write_root" {
-			reviewedWriteRoots = append(reviewedWriteRoots, target.Label)
+	hasReadPath := false
+	for _, subj := range plan.PathSubjects {
+		switch subj.Access {
+		case pathgrant.AccessWrite:
+			reviewedWriteRoots = append(reviewedWriteRoots, subj.Path)
+		case pathgrant.AccessRead:
+			hasReadPath = true
 		}
 	}
 	slices.Sort(reviewedWriteRoots)
 	if !slices.Equal(reviewedWriteRoots, f.writeRoots) {
 		t.Fatalf("reviewed roots = %v, want %v", reviewedWriteRoots, f.writeRoots)
 	}
-	for _, kind := range []string{"read_path", "socket", "local_listen", "loopback_connect"} {
+	if !hasReadPath {
+		t.Errorf("combined review omitted read path subject")
+	}
+	for _, kind := range []string{"path", "socket", "local_listen", "loopback_connect"} {
 		if !slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == kind }) {
 			t.Errorf("combined review omitted %s", kind)
 		}
