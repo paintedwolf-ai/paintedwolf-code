@@ -399,7 +399,9 @@ func TestDropIsHonestNamedExamples(t *testing.T) {
 			t.Fatalf("output/x = %q, want new-x", after["output/x"].Bytes)
 		}
 	})
+}
 
+func TestDropIsHonestDirectoryAndAncestorExamples(t *testing.T) {
 	t.Run("empty directory created by worker and not dropped is created", func(t *testing.T) {
 		h := newDropTestHarness(t, func(src string) {
 			writeFile(t, src, "base.txt", "ok\n", 0o644)
@@ -581,7 +583,6 @@ func TestDropIsHonestI4Property(t *testing.T) {
 	// worker changes (creations, edits, deletions, mode changes, new & removed dirs),
 	// and drop sets (individual files, folders, nested folders).
 	for seed := int64(1); seed <= 25; seed++ {
-		seed := seed
 		t.Run(fmt.Sprintf("seed_%02d", seed), func(t *testing.T) {
 			rng := rand.New(rand.NewSource(seed * 7919))
 			var initialFiles []string
