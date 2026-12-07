@@ -625,6 +625,8 @@ export class SourceViewSession<K extends Kind> {
     ) {
       this.dirty = false;
       this.pendingComparisonEvent = undefined;
+      clearTimeout(this.timer);
+      this.timer = undefined;
     }
     traceSourceViewState(checked, "installed");
     this.errorValue = undefined;
