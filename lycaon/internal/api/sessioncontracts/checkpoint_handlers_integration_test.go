@@ -496,25 +496,26 @@ func TestCheckpointRejectsClientAuthoredGrantPredicate(t *testing.T) {
 }
 
 func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T) {
-	dir := t.TempDir()
-	sqlDB := testdbfixture.Open(t, "grandchild-checkpoint-resolve.db")
-	store := sessionstore.NewSQL(sqlDB)
+	tmp := t.TempDir()
+	t.Setenv(configdir.EnvConfigDir, tmp)
+	svc, err := settings.NewService()
+	testutil.FailErr(t, "new settings service", err)
+
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(tmp, "grandchild-checkpoint-resolve.db"))
+	sessionStore := store.NewSQL(sqlDB)
 	reg := project.NewSQLRegistry(sqlDB)
+	dir := t.TempDir()
 	p, err := projecttest.CreateWithRoot(t.Context(), reg, dir)
 	testutil.FailErr(t, "create project", err)
 
-	svc, err := settings.NewService(t.TempDir())
-	testutil.FailErr(t, "new settings service", err)
-	t.Cleanup(func() { _ = svc.Close() })
-
-	root, err := store.Sessions.Create(t.Context(), wire.CreateSessionRequest{
+	root, err := sessionStore.Sessions.Create(t.Context(), wire.CreateSessionRequest{
 		Posture:   wire.SessionPostureBuild,
 		ProjectID: p.ID,
 	}, p.ID)
 	testutil.FailErr(t, "create root session", err)
-	child, err := store.Sessions.CreateChild(t.Context(), root, wire.SpawnChildRequest{AgentType: "implementer"})
+	child, err := sessionStore.Sessions.CreateChild(t.Context(), root, wire.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child session", err)
-	grandchild, err := store.Sessions.CreateChild(t.Context(), child, wire.SpawnChildRequest{AgentType: "reviewer"})
+	grandchild, err := sessionStore.Sessions.CreateChild(t.Context(), child, wire.SpawnChildRequest{AgentType: "reviewer"})
 	testutil.FailErr(t, "create grandchild session", err)
 
 	hub := events.NewMemoryHub()
@@ -523,8 +524,8 @@ func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T
 	approvals := settings.NewRuleApprovalGate(svc.Approvals, settingstest.EmptySources())
 	srv := api.NewServer(apitest.Dependencies(t, api.Dependencies{
 		Core: api.CoreDependencies{
-			Store: store, Projects: reg,
-			Sessions: session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil),
+			Store: sessionStore, Projects: reg,
+			Sessions: session.NewHost(sessionStore, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil),
 			Settings: svc,
 		},
 		Host:      api.HostDependencies{Events: hub},
@@ -542,7 +543,7 @@ func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T
 	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
 	var selected hitl.ApprovalGrantOffer
 	for _, offer := range offers {
-		if offer.Scope == hitl.ApprovalGrantScopeOnce {
+		if offer.Scope == hitl.ApprovalGrantScopeProject {
 			selected = offer
 			break
 		}
@@ -573,13 +574,13 @@ func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T
 	}
 	var listed wire.CheckpointListResponse
 	testutil.FailErr(t, "decode listed checkpoints", json.Unmarshal(listW.Body.Bytes(), &listed))
-	if len(listed.Checkpoints) != 1 || listed.Checkpoints[0].CheckpointID != dec.CheckpointID || listed.Checkpoints[0].SessionID != grandchild.ID {
+	if len(listed.Checkpoints) != 1 || listed.Checkpoints[0].ID != dec.CheckpointID || listed.Checkpoints[0].SessionID != grandchild.ID {
 		t.Fatalf("listed checkpoints = %+v, want grandchild checkpoint %s on %s", listed.Checkpoints, dec.CheckpointID, grandchild.ID)
 	}
 
 	// 2. Resolve via the returned checkpoint.session_id as the root chat's person.
 	body := `{"kind":"tool_approval","action":"approve","option_id":"` + selected.ID + `"}`
-	resReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sessions/"+listed.Checkpoints[0].SessionID+"/checkpoints/"+listed.Checkpoints[0].CheckpointID, strings.NewReader(body))
+	resReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sessions/"+listed.Checkpoints[0].SessionID+"/checkpoints/"+listed.Checkpoints[0].ID, strings.NewReader(body))
 	resReq.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
 	resReq.Header.Set("Content-Type", "application/json")
 	resW := httptest.NewRecorder()
