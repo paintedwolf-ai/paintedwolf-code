@@ -88,7 +88,7 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 		rootSessionID string
 	)
 	if query.Family {
-		rootSessionID, err = q.resolveRootSessionID(ctx, query.SessionID)
+		rootSessionID, err = resolveRootSessionID(ctx, q.store.queries, query.SessionID)
 		if err != nil {
 			return SessionPage{}, err
 		}
@@ -120,7 +120,7 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 			}
 			name, ok := parentNames[task.ParentSessionID]
 			if !ok {
-				name, err = q.lookupParentWorkerName(ctx, task.ParentSessionID)
+				name, err = lookupParentWorkerName(ctx, q.store.queries, task.ParentSessionID)
 				if err != nil {
 					return SessionPage{}, err
 				}
@@ -134,8 +134,8 @@ func (q *SQLQueue) ListSessionPage(ctx context.Context, query SessionPageQuery) 
 	return query.page(tasks, p)
 }
 
-func (q *SQLQueue) resolveRootSessionID(ctx context.Context, sessionID string) (string, error) {
-	rootID, err := q.store.queries.GetRootSessionID(ctx, sessionID)
+func resolveRootSessionID(ctx context.Context, queries *db.Queries, sessionID string) (string, error) {
+	rootID, err := queries.GetRootSessionID(ctx, sessionID)
 	if db.IsNoRows(err) {
 		return sessionID, nil
 	}
@@ -148,8 +148,8 @@ func (q *SQLQueue) resolveRootSessionID(ctx context.Context, sessionID string) (
 	return rootID, nil
 }
 
-func (q *SQLQueue) lookupParentWorkerName(ctx context.Context, parentSessionID string) (string, error) {
-	rec, err := q.store.queries.GetWorkerByChildSession(ctx, db.NullString(parentSessionID))
+func lookupParentWorkerName(ctx context.Context, queries *db.Queries, parentSessionID string) (string, error) {
+	rec, err := queries.GetWorkerByChildSession(ctx, db.NullString(parentSessionID))
 	if err == nil {
 		return rec.Name, nil
 	}

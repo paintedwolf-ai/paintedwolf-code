@@ -44,6 +44,7 @@ function evidenceSectionStatus(
 
 type Props = {
   worker: WorkerTask;
+  jobId?: string;
   summaryMeta?: WorkerSummaryMeta;
   highlight?: boolean;
   onSelect: () => void;
@@ -51,7 +52,7 @@ type Props = {
 
 export function WorkerEvidenceSection(props: Props) {
   const jobId = () =>
-    workerEvidenceJobId(props.summaryMeta, props.worker, props.worker.id);
+    workerEvidenceJobId(props.summaryMeta, props.worker, props.jobId ?? props.worker.id);
   const projectId = () => props.worker.project_id?.trim() || "";
   const exploreContext = (): CitationExploreContext => ({
     sessionId: props.worker.child_session_id?.trim() || undefined,
@@ -74,7 +75,7 @@ export function WorkerEvidenceSection(props: Props) {
     buildWorkerEvidenceFallbackView(
       props.summaryMeta,
       props.worker,
-      props.worker.id,
+      props.jobId ?? props.worker.id,
     );
   const reviewedHandle = () =>
     workerReviewedResultHandle(props.summaryMeta, props.worker);

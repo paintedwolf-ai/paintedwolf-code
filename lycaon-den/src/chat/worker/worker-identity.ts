@@ -1,21 +1,13 @@
 import type { WorkerTask } from "../../api/types.ts";
 
+function workerIdentityKey(worker: WorkerTask): string {
+  const rec = worker.worker_record_id?.trim();
+  if (rec) return `rec:${rec}`;
+  return `job:${worker.id.trim()}`;
+}
+
 function sameWorkerIdentity(a: WorkerTask, b: WorkerTask): boolean {
-  if (a.id === b.id) return true;
-  const aRec = a.worker_record_id?.trim();
-  const bRec = b.worker_record_id?.trim();
-  if (aRec && bRec && aRec === bRec) return true;
-  const aChild = a.child_session_id?.trim();
-  const bChild = b.child_session_id?.trim();
-  if (aChild && bChild && aChild === bChild) return true;
-  const aName = a.worker_name?.trim();
-  const bName = b.worker_name?.trim();
-  if (aName && bName && aName === bName) {
-    const aParent = a.parent_session_id?.trim() ?? "";
-    const bParent = b.parent_session_id?.trim() ?? "";
-    return !aParent || !bParent || aParent === bParent;
-  }
-  return false;
+  return workerIdentityKey(a) === workerIdentityKey(b);
 }
 
 function compareWorkerRounds(a: WorkerTask, b: WorkerTask): number {
@@ -34,6 +26,7 @@ function mergeWorkerRoundGroup(group: WorkerTask[]): WorkerTask {
   const latest = ordered[ordered.length - 1]!;
   let recordId = latest.worker_record_id?.trim() || undefined;
   let workerName = latest.worker_name?.trim() || undefined;
+  let parentWorkerName = latest.parent_worker_name?.trim() || undefined;
   let childSessionId = latest.child_session_id?.trim() || undefined;
   let parentSessionId = latest.parent_session_id?.trim() || undefined;
   let projectId = latest.project_id?.trim() || undefined;
@@ -45,6 +38,7 @@ function mergeWorkerRoundGroup(group: WorkerTask[]): WorkerTask {
     const row = ordered[i]!;
     if (!recordId && row.worker_record_id?.trim()) recordId = row.worker_record_id.trim();
     if (!workerName && row.worker_name?.trim()) workerName = row.worker_name.trim();
+    if (!parentWorkerName && row.parent_worker_name?.trim()) parentWorkerName = row.parent_worker_name.trim();
     if (!childSessionId && row.child_session_id?.trim()) childSessionId = row.child_session_id.trim();
     if (!parentSessionId && row.parent_session_id?.trim()) parentSessionId = row.parent_session_id.trim();
     if (!projectId && row.project_id?.trim()) projectId = row.project_id.trim();
@@ -61,6 +55,7 @@ function mergeWorkerRoundGroup(group: WorkerTask[]): WorkerTask {
     ...latest,
     worker_record_id: recordId,
     worker_name: workerName,
+    parent_worker_name: parentWorkerName,
     child_session_id: childSessionId,
     parent_session_id: parentSessionId,
     project_id: projectId,
@@ -70,31 +65,19 @@ function mergeWorkerRoundGroup(group: WorkerTask[]): WorkerTask {
   };
 }
 
-/** Collapse multi-round job rows into one canonical row per worker. */
+/** Collapse multi-round job rows into one canonical row per worker_record_id (or job ID). */
 export function collapseWorkersByIdentity(
   workers: readonly WorkerTask[],
 ): WorkerTask[] {
   if (workers.length <= 1) return [...workers];
-  const groups: WorkerTask[][] = [];
+  const groups = new Map<string, WorkerTask[]>();
   for (const row of workers) {
-    let matchedIndex = -1;
-    for (let i = 0; i < groups.length; i++) {
-      if (groups[i]!.some((member) => sameWorkerIdentity(member, row))) {
-        if (matchedIndex === -1) {
-          groups[i]!.push(row);
-          matchedIndex = i;
-        } else {
-          groups[matchedIndex]!.push(...groups[i]!);
-          groups.splice(i, 1);
-          i -= 1;
-        }
-      }
-    }
-    if (matchedIndex === -1) {
-      groups.push([row]);
-    }
+    const key = workerIdentityKey(row);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
   }
-  return groups.map(mergeWorkerRoundGroup);
+  return [...groups.values()].map(mergeWorkerRoundGroup);
 }
 
 /** Resolve a canonical worker row by job id, worker record id, name, or child session id. */
