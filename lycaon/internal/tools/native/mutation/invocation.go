@@ -197,7 +197,7 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 	}
 	err = tools.CommandResourceRejection(err)
 	if inv.owners != nil {
-		err = native.ProgramWriteScopeReject(inv.ctx, inv.owners.Revisions.Boundary, inv.tc.ProfileID(), inv.name(), err)
+		err = native.ProgramWriteScopeReject(inv.ctx, inv.owners.Revisions.Boundary, inv.tc, inv.tc.ProfileID(), inv.name(), err)
 	}
 	certainty := toolcontract.NoEffect
 	if inv.effects > 0 {

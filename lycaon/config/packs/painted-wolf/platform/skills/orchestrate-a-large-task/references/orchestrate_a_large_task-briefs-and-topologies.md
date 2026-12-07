@@ -40,7 +40,7 @@ Use this order so a worker can act without the parent transcript:
 1. **Goal:** one observable outcome.
 2. **Known facts:** repository receipts or external evidence that the worker may trust as the coordinator's synthesis.
 3. **Decisions:** interfaces, formats, naming, compatibility bounds, and choices already settled.
-4. **Assigned output:** paths or external state assigned only to this worker.
+4. **Assigned output:** paths or external state assigned only to this worker. Say what the result should contain. Build output and caches a worker produces can be left out when landing with `drop`.
 5. **Constraints:** project policy, generated-file rules, non-goals, and irreversible-action boundaries.
 6. **Recommended procedure:** at most one clearly applicable skill, stated as advice.
 7. **Done criteria:** edits, checks, evidence, and completion-report expectations.

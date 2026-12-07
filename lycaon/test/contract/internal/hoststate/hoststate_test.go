@@ -80,8 +80,8 @@ func TestHostStateEnumeratesAllPosturesSurfacesAndAgents(t *testing.T) {
 			hasDualNeitherGit = true
 		}
 	}
-	if len(reachedSurfaces) != 22 {
-		t.Fatalf("CoordinatorStates reached %d surfaces, want all 22: %v", len(reachedSurfaces), reachedSurfaces)
+	if len(reachedSurfaces) != 23 {
+		t.Fatalf("CoordinatorStates reached %d surfaces, want all 23: %v", len(reachedSurfaces), reachedSurfaces)
 	}
 	if !hasMixedGitFirst || !hasMixedNonGitFirst || !hasDualNeitherGit {
 		t.Fatalf("2-root Git pairs missing: gitFirst=%t nonGitFirst=%t neitherGit=%t",

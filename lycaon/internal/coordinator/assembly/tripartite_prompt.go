@@ -58,6 +58,7 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 	if err != nil {
 		return "", err
 	}
+	directWorkReturns := surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess)
 	in := standingPromptInputs{
 		PromptRevision: promptRevision,
 		Profile: standingProfileInputs{
@@ -65,14 +66,16 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 			SurfaceTemplate: profile.SurfaceTemplate,
 			ModeRefs:        profile.ModeRefs,
 		},
-		Vars:             vars,
-		RootCount:        reader.RootCount(),
-		EffectiveAgents:  roster.Effective,
-		WebSearchEnabled: webSearchEnabled,
-		LoadedTools:      sortedLoadedSet(e.loadedTools(sess)),
-		ExecutionMode:    transition.ExecutionMode,
-		VerifyCommand:    strings.TrimSpace(implState.VerifyCommand),
-		CustomTemplates:  hasCustomStandingTemplates(pe),
+		Vars:              vars,
+		RootCount:         reader.RootCount(),
+		EffectiveAgents:   roster.Effective,
+		WebSearchEnabled:  webSearchEnabled,
+		LoadedTools:       sortedLoadedSet(e.loadedTools(sess)),
+		ExecutionMode:     transition.ExecutionMode,
+		VerifyCommand:     strings.TrimSpace(implState.VerifyCommand),
+		DirectWorkReturns: directWorkReturns,
+		SiblingsInFlight:  implState.WorkersInFlight,
+		CustomTemplates:   hasCustomStandingTemplates(pe),
 	}.withReader(reader)
 	stableKey, err := in.cacheKey()
 	if err != nil {

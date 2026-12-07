@@ -191,6 +191,14 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 		data = map[string]any{}
 	}
 	data["tool"], data["profile"], data["turn_surface"] = tc.Name, toolCtx.Identity.Agent, toolCtx.Turn.TurnSurfaceID
+	if code == "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+		data["workers_in_flight"] = toolCtx.Turn.WorkersInFlight
+		data["results_pending"] = toolCtx.Turn.ResultsPending
+		data["direct_work_returns"] = toolCtx.Turn.DirectWorkReturns
+		if _, exists := data["can_task"]; !exists {
+			data["can_task"] = reach.Status("task") == toolreach.Callable
+		}
+	}
 	if code == "TOOL_NOT_OFFERED" {
 		route := oar.RouteTool(reach, tc.Name)
 		data["tool_loadable"] = route.Status == toolreach.Loadable

@@ -57,7 +57,7 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 	}
 
 	if err := assertProfileWriteScope(ctx, t.Boundary, tctx, path, "restore_version"); err != nil {
-		return "", writeScopeReject(ctx, t.Boundary, path, tctx.ProfileID(), "restore_version", err)
+		return "", writeScopeReject(ctx, t.Boundary, tctx, path, tctx.ProfileID(), "restore_version", err)
 	}
 	if err := beforeWorkerMutation(ctx, tctx, path); err != nil {
 		return "", err

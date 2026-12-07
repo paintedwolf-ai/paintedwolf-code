@@ -91,6 +91,9 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				}
 				rejection = &copy
 			}
+			if mapped := mapOrchestrateCommandEffectReject(run.tc, rejection); mapped != nil {
+				rejection = mapped
+			}
 			enrichProgramReject(rejection, evaluationRefusal.Command, span)
 			annotateOtherResolvingReferences(rejection, run.source, span, run.commands)
 			annotateLiveSecretVariables(ctx, rejection, run)
@@ -98,6 +101,9 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				writeLimitRefusal(stderr, run.tool, "", rejection)
 			}
 		} else if rejection = toolrejection.AsToolReject(evalErr); rejection != nil {
+			if mapped := mapOrchestrateCommandEffectReject(run.tc, rejection); mapped != nil {
+				rejection = mapped
+			}
 			enrichProgramReject(rejection, "", run.root.Span)
 		} else {
 			return nil, nil, evalErr
@@ -114,27 +120,32 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 	}
 
 	reject := toolrejection.AsToolReject(rejection.cause)
+	cause := rejection.cause
+	if mapped := mapOrchestrateCommandEffectReject(run.tc, reject); mapped != nil {
+		reject = mapped
+		cause = mapped
+	}
 	annotateAskModeReject(ctx, run, reject)
 	enrichProgramReject(reject, rejection.operation.Command(), rejection.operation.Invocation().Span)
 	annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span, run.commands)
 	annotateLiveSecretVariables(ctx, reject, run)
-	failedDelivery := func(cause error) (*ProgramRefusal, func(), error) {
+	failedDelivery := func(deliveryErr error) (*ProgramRefusal, func(), error) {
 		var capacity *toolcontract.ProgramMemoryLimitError
-		if !errors.As(cause, &capacity) && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
-			return nil, nil, errors.Join(rejection.cause, cause)
+		if !errors.As(deliveryErr, &capacity) && !errors.Is(deliveryErr, context.Canceled) && !errors.Is(deliveryErr, context.DeadlineExceeded) {
+			return nil, nil, errors.Join(cause, deliveryErr)
 		}
-		delivery, err := run.executor.Rejections.RenderProgramRefusal(ctx, run.frame, run.memory, run.capture, run.tc, rejection.cause, cause, run.recorder)
+		delivery, err := run.executor.Rejections.RenderProgramRefusal(ctx, run.frame, run.memory, run.capture, run.tc, cause, deliveryErr, run.recorder)
 		if err != nil {
-			return nil, nil, errors.Join(rejection.cause, err)
+			return nil, nil, errors.Join(cause, err)
 		}
 		return &ProgramRefusal{Code: delivery.Code, DeliveryFailure: delivery.Failure}, delivery.Close, nil
 	}
-	prepared, err := toolexecution.PrepareProgramFailure(ctx, run.frame, run.recorder, run.memory, run.capture, run.tc, rejection.operation, rejection.cause)
+	prepared, err := toolexecution.PrepareProgramFailure(ctx, run.frame, run.recorder, run.memory, run.capture, run.tc, rejection.operation, cause)
 	if err != nil {
 		return failedDelivery(err)
 	}
 	if prepared == nil {
-		return nil, nil, rejection.cause
+		return nil, nil, cause
 	}
 	release = prepared.Close
 	rendered := run.executor.Rejections.RenderProgramFailure(ctx, run.frame, run.tc, prepared)

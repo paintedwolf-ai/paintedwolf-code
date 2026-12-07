@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -132,6 +133,9 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 		return tools.ToolContext{}, err
 	}
 	refreshed.Turn.TurnSurfaceID = base.Turn.TurnSurfaceID
+	refreshed.Turn.WorkersInFlight = base.Turn.WorkersInFlight
+	refreshed.Turn.ResultsPending = base.Turn.ResultsPending
+	refreshed.Turn.DirectWorkReturns = base.Turn.DirectWorkReturns
 	refreshed.Turn.UserIntentID = base.Turn.UserIntentID
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
@@ -203,6 +207,10 @@ func (l *toolBatch) executeToolCallsInTurn(
 		frame = st.coordinatorFrame
 		machine = st.machine
 	}
+	implState := l.Context.implementSessionState(ctx, sess)
+	baseToolCtx.Turn.WorkersInFlight = implState.WorkersInFlight
+	baseToolCtx.Turn.ResultsPending = surface.ResultsPending(implState)
+	baseToolCtx.Turn.DirectWorkReturns = surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess)
 	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
 	if st != nil {
 		baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan

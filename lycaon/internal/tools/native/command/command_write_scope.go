@@ -4,14 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"maps"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -75,7 +77,53 @@ func workerWriteScopeDir(tctx tools.ToolContext, resolved projectpaths.Resolved)
 	return resolved.Root.Path, resolved.ScopeRel
 }
 
-func redirectWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, path, profileID, tool string, err error) error {
+func isOrchestrateCoordinatorTurn(profileID, turnSurfaceID string) bool {
+	return profileID == coordinatorProfileID && surface.ExecutionModeFamily(turnSurfaceID) == surface.ExecutionModeFamilyOrchestrate
+}
+
+func orchestrateCommandWriteDenied(turn tools.InvocationTurn, path, profileID, tool, kind string) *toolrejection.ToolReject {
+	data := map[string]any{
+		"tool":                tool,
+		"profile":             profileID,
+		"turn_surface":        strings.TrimSpace(turn.TurnSurfaceID),
+		"workers_in_flight":   turn.WorkersInFlight,
+		"results_pending":     turn.ResultsPending,
+		"direct_work_returns": turn.DirectWorkReturns,
+	}
+	if path != "" {
+		data["path"] = path
+	}
+	if kind != "" {
+		data["kind"] = kind
+	}
+	return &toolrejection.ToolReject{
+		Code: "COORDINATOR_ORCHESTRATE_WRITE_DENIED",
+		Data: data,
+	}
+}
+
+func mapOrchestrateCommandEffectReject(tctx tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	if reject == nil || reject.Code != "COMMAND_EFFECT_NOT_ALLOWED" {
+		return nil
+	}
+	if !isOrchestrateCoordinatorTurn(tctx.ProfileID(), tctx.Turn.TurnSurfaceID) {
+		return nil
+	}
+	clone := *reject
+	clone.Code = "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
+	clone.Data = maps.Clone(reject.Data)
+	if clone.Data == nil {
+		clone.Data = map[string]any{}
+	}
+	clone.Data["profile"] = tctx.ProfileID()
+	clone.Data["turn_surface"] = strings.TrimSpace(tctx.Turn.TurnSurfaceID)
+	clone.Data["workers_in_flight"] = tctx.Turn.WorkersInFlight
+	clone.Data["results_pending"] = tctx.Turn.ResultsPending
+	clone.Data["direct_work_returns"] = tctx.Turn.DirectWorkReturns
+	return &clone
+}
+
+func redirectWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, path, profileID, tool string, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -85,6 +133,9 @@ func redirectWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, p
 	}
 	if path == "" {
 		path = scopeErr.Path
+	}
+	if isOrchestrateCoordinatorTurn(profileID, tctx.Turn.TurnSurfaceID) {
+		return orchestrateCommandWriteDenied(tctx.Turn, path, profileID, tool, "redirect")
 	}
 	var globs []string
 	if boundary != nil {

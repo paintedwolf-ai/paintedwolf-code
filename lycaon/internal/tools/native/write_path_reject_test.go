@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestWritePathRejectRequiresTypedRefusal(t *testing.T) {
@@ -40,7 +41,7 @@ func TestWritePathRejectRequiresTypedRefusal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			denied := errors.New("fixture write denial")
 			calls := 0
-			got := writePathReject(t.Context(), nil, "file.txt", "implement", "write", tc.err, func(path string) error {
+			got := writePathReject(t.Context(), nil, tools.ToolContext{}, "file.txt", "implement", "write", tc.err, func(path string) error {
 				calls++
 				if path != "file.txt" {
 					t.Fatalf("denied path = %q, want file.txt", path)

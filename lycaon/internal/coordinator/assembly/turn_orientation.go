@@ -147,12 +147,15 @@ func (e *turnContextAssembler) prependTransitionInject(
 	if roots, _, activePath, omitted, ok := e.surface.workspaceRootsForTurn(ctx, sess, turn); ok {
 		mergeWorkspaceRootTurnVars(occ, roots, activePath, omitted)
 	}
+	directWorkReturns := surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess)
 	if err := prompts.MergeCoordinatorPromptVars(
 		profile.SurfaceID,
 		prompts.ExecutionModePromptTransition{
 			ExecutionModePrevious: transition.ExecutionModePrevious,
 			ExecutionModeEntered:  transition.ExecutionModeEntered,
 			ExecutionModeLeft:     transition.ExecutionModeLeft,
+			DirectWorkReturns:     directWorkReturns,
+			SiblingsInFlight:      implState.WorkersInFlight,
 		},
 		implState.VerifyCommand,
 		occ,
