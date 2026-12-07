@@ -343,9 +343,7 @@ func TestScreenCacheRetainedHeapAfterMassEviction(t *testing.T) {
 						}
 					}
 					targetBytes := tc.budget * mode.targetFrac / 100
-					largeHits := makeSpanHeavyHits(tc.budget, targetBytes)
-					c.put(screenCacheKeyFor("large-entry"), largeHits)
-					largeHits = nil
+					c.put(screenCacheKeyFor("large-entry"), makeSpanHeavyHits(tc.budget, targetBytes))
 
 					runtime.GC()
 					runtime.GC()
