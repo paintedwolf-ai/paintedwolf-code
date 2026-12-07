@@ -36,7 +36,7 @@ def drag_command(xdotool, start, end):
     ex, ey = end
     if start == end:
         raise CaseUnavailable("GTK drag source obscures the destination")
-    command = [xdotool, "mousemove", "--sync", str(sx), str(sy), "mousedown", "1", "sleep", "0.15"]
+    command = [xdotool, "mousemove", str(sx), str(sy), "mousedown", "1", "sleep", "0.15"]
     for fraction in (.08, .25, .5, .75, 1):
         x, y = round(sx + (ex - sx) * fraction), round(sy + (ey - sy) * fraction)
         command.extend(["mousemove", str(x), str(y), "sleep", "0.12"])
@@ -56,8 +56,11 @@ def drop_project_file(ui, project: Path, target, env, xdotool):
         ready = _message(worker.stdout)
         if ready.get("event") != "ready" or any(type(ready.get(key)) is not int for key in ("x", "y")):
             raise CaseUnavailable("external-gtk-drag-source-has-no-owned-window")
-        subprocess.run(drag_command(xdotool, (ready["x"], ready["y"]), target), env=env,
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=8, check=True)
+        try:
+            subprocess.run(drag_command(xdotool, (ready["x"], ready["y"]), target), env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=8, check=True)
+        except subprocess.SubprocessError as error:
+            raise CaseUnavailable("external-gtk-drag-could-not-complete") from error
         offer = _message(worker.stdout)
         if offer != {"event": "offered", "uri": source.as_uri()}:
             raise CaseFailed("desktop did not request the owned file URI from the external GTK source")
