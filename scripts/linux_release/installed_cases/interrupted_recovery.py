@@ -27,6 +27,9 @@ def published(recovery: Path, partial: Path, source, target_revision):
     if (descriptors[0].stem != snapshot or not payload.is_file() or not record.get('ready_at')
             or record['source'] != source or record['target']['revision'] != target_revision):
         raise CaseFailed('published retry does not describe the released source and migrated target')
+    inner = json.loads(payload.read_text())
+    if any(inner.get(field) != record[field] for field in ('snapshot', 'source', 'target')):
+        raise CaseFailed('published recovery descriptor and its snapshot payload disagree')
     return {'id': snapshot, 'source': record['source'], 'target': record['target']}
 
 

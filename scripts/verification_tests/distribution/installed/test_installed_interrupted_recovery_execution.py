@@ -57,6 +57,9 @@ class InterruptedRecoveryTests(unittest.TestCase):
             record = {'snapshot':ident,'source':{'revision':4},'target':{'revision':5},'ready_at':'now'}
             descriptor = recovery / (ident + '.json')
             descriptor.write_text(json.dumps(record))
+            with self.assertRaisesRegex(CaseFailed, 'payload disagree'):
+                case.published(recovery, partial, record['source'], 5)
+            (recovery / ident / 'recovery.json').write_text(json.dumps(record))
             self.assertEqual(case.published(recovery, partial, record['source'], 5)['id'], ident)
             for key, value in [('ready_at',''),('source',{}),('target',{'revision':6})]:
                 descriptor.write_text(json.dumps({**record,key:value}))
