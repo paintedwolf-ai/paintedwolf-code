@@ -115,8 +115,15 @@ const RENDER_MATRIX: MatrixRow[] = [
   },
   {
     id: "09-read-file-rung0-chat",
-    command: "cat /harness/pw-ua/secret.conf",
-    subjects: [{ path: "/harness/pw-ua/secret.conf", access: "read", folder: false }],
+    command: "cat /harness/home/.ssh/id_ed25519",
+    subjects: [
+      {
+        path: "/harness/home/.ssh/id_ed25519",
+        access: "read",
+        folder: false,
+        exact: true,
+      },
+    ],
   },
   {
     id: "10-read-file-rung1-project",
