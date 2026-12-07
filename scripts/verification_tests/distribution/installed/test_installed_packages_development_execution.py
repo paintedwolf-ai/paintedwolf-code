@@ -4,6 +4,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -600,27 +601,59 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
         self.assertTrue(observations['background_process']['process_reaped'])
         self.assertEqual(observations['engine_health_after_cancel'], {'status': 200})
 
-    def test_gui_cancellation_refuses_to_credit_a_process_that_survives_stop(self):
+    def test_gui_confinement_probe_requires_a_fresh_distinct_namespace(self):
+        turn = MagicMock()
+        turn.observations = {'project_id': 'test-project'}
+        turn.session_id = 'owned-session'
+        with tempfile.TemporaryDirectory() as temporary:
+            turn.workspace = Path(temporary)
+            (turn.workspace / 'dev-probe.json').write_text('stale')
+            for namespace in (51, 50):
+                with self.subTest(namespace=namespace):
+                    witness = {'nonce': 'fresh', 'uid': os.getuid(), 'pid_namespace': namespace}
+                    with patch.object(cancellation.uuid, 'uuid4', return_value=MagicMock(hex='fresh')), \
+                            patch.object(cancellation, 'submit_command', return_value='new-message') as submit, \
+                            patch.object(cancellation, '_wait_for_json_witness', return_value=witness), \
+                            patch.object(cancellation, 'sessions_for_project', return_value=[
+                                {'id': 'owned-session', 'status': 'idle'},
+                            ]):
+                        if namespace == 51:
+                            result = cancellation._probe(turn, MagicMock(), 'before', 'print("fixture")', 50)
+                            self.assertEqual(result, {**witness, 'message_id': 'new-message'})
+                            self.assertFalse((turn.workspace / 'dev-probe.json').exists())
+                            self.assertIn('development-probe-before.py fresh', submit.call_args.args[2]['command'])
+                        else:
+                            with self.assertRaisesRegex(CaseFailed, 'outside its expected confinement'):
+                                cancellation._probe(turn, MagicMock(), 'after', 'print("fixture")', 50)
+
+    def test_gui_cancellation_requires_the_exact_process_to_exit(self):
         turn, ui = MagicMock(), MagicMock()
         ui.__enter__.return_value = ui
         ui.find.return_value.queryAction.return_value.nActions = 1
         ui.find.return_value.queryAction.return_value.doAction.return_value = True
         members = [{'pid': 7}]
-        with tempfile.TemporaryDirectory() as temporary:
-            workspace = Path(temporary)
-            turn.workspace = workspace
-            with patch.object(cancellation, 'submit_command', return_value='receipt'), \
-                    patch.object(cancellation, 'DesktopUI', return_value=ui), \
-                    patch.object(cancellation, '_idle'), \
-                    patch.object(cancellation, '_wait_for_json_witness', return_value={'namespace': 42}), \
-                    patch.object(cancellation, 'capture', return_value=members), \
-                    patch.object(cancellation, 'state', return_value='S'), \
-                    patch.object(cancellation, '_wait_processes_gone', return_value=members), \
-                    patch.object(cancellation, 'cleanup') as cleanup:
-                with self.assertRaisesRegex(CaseFailed, 'left its exact background process running'):
-                    cancellation._cancel(turn, MagicMock())
-                cleanup.assert_called_once_with(members)
-                self.assertFalse((workspace / 'qualification-release').exists())
+        for surviving in (False, True):
+            with self.subTest(surviving=surviving), tempfile.TemporaryDirectory() as temporary:
+                workspace = Path(temporary)
+                turn.workspace = workspace
+                with patch.object(cancellation, 'submit_command', return_value='receipt'), \
+                        patch.object(cancellation, 'DesktopUI', return_value=ui), \
+                        patch.object(cancellation, '_idle'), \
+                        patch.object(cancellation, '_wait_for_json_witness', return_value={'namespace': 42}), \
+                        patch.object(cancellation, 'capture', return_value=members), \
+                        patch.object(cancellation, 'state', return_value='S'), \
+                        patch.object(cancellation, '_wait_processes_gone', return_value=members if surviving else []), \
+                        patch.object(cancellation, 'cleanup') as cleanup:
+                    if surviving:
+                        with self.assertRaisesRegex(CaseFailed, 'left its exact background process running'):
+                            cancellation._cancel(turn, MagicMock())
+                        self.assertFalse((workspace / 'qualification-release').exists())
+                    else:
+                        result = cancellation._cancel(turn, MagicMock())
+                        self.assertEqual(result['message_id'], 'receipt')
+                        self.assertTrue(result['process_reaped'])
+                        self.assertTrue((workspace / 'qualification-release').exists())
+                    cleanup.assert_called_once_with(members)
 
     def test_unavailable_gui_stays_unverified_and_remote_builder_negative_control_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
