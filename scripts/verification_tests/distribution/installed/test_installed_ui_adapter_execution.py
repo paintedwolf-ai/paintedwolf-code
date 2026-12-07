@@ -411,6 +411,21 @@ class InstalledUiAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'sealed candidate image'):
                 profile_observer._expected_engine_image(app)
 
+    def test_provider_form_failure_retains_only_fixed_route_controls(self):
+        ui = Mock(spec=ui_adapter.DesktopUI)
+        missing = CaseUnavailable('normal-native-control-observation-deadline')
+        missing.observations = {'desktop_control': {'inventory_complete': False}}
+        ui.click.side_effect = missing
+        with patch.object(ui_adapter, 'dismiss_first_run_gate', return_value=['Skip']), \
+             patch.object(ui_adapter, 'open_ai_providers_settings', return_value=['Settings']), \
+             patch.object(ui_adapter, '_visible_controls', return_value=({'Files': 1, 'private project': 2}, {})), \
+             self.assertRaises(CaseUnavailable) as caught:
+            ui_adapter._open_provider_form(ui)
+        self.assertEqual(caught.exception.observations['desktop_control'], {
+            'inventory_complete': False, 'onboarding_actions': ['Skip'],
+            'settings_navigation': ['Settings'], 'visible_route_controls': ['Files'],
+        })
+
     def test_single_pass_desktop_ui_onboarding_and_settings_navigation(self):
         class FakeAction:
             def __init__(self, on_click):
