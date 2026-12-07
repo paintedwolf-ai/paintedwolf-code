@@ -202,7 +202,7 @@ _DCONF_DB_ERROR_MARKERS = (
     "failed to commit changes to dconf",
 )
 _DCONF_ERROR_PATH_PATTERN = re.compile(
-    r"""(?:open|create)\s+(?:file|directory)\s+["'](/[^"']+)["']""",
+    r"""(?:open|create)\s+(?:file|directory)\s+["'\u201c\u2018](/[^"'\u201c\u201d\u2018\u2019]+)["'\u201d\u2019]""",
     re.IGNORECASE,
 )
 
@@ -234,13 +234,21 @@ def _stale_dconf_activation_path(text: str | None, home: Path) -> str | None:
     return reported_raw
 
 
+_PORTAL_SERVICES = (
+    "xdg-desktop-portal-gnome.service",
+    "xdg-desktop-portal-gtk.service",
+    "xdg-desktop-portal.service",
+)
+
+
 def _ensure_dconf_session_environment(
     session: dict,
     *,
     binding: dict | None = None,
     restart_service: bool = False,
+    restart_portal: bool = False,
 ) -> dict:
-    """Propagate the disposable rehearsal account's HOME/XDG_CONFIG_HOME to D-Bus/systemd and optionally restart dconf-service."""
+    """Propagate disposable rehearsal HOME/XDG_CONFIG_HOME to D-Bus/systemd and restart services."""
     uid, home = _require_disposable_rehearsal_session(session, binding)
     xdg_config = home / ".config"
     try:
@@ -278,6 +286,13 @@ def _ensure_dconf_session_environment(
             if pkill is not None:
                 res = _run_session_command(session, [pkill, "-u", str(uid), "-x", "dconf-service"])
                 actions["pkill_dconf_rc"] = res.returncode
+
+    if restart_portal and systemctl is not None:
+        portal_rcs: dict[str, int] = {}
+        for unit in _PORTAL_SERVICES:
+            res = _run_session_command(session, [systemctl, "--user", "restart", unit])
+            portal_rcs[unit] = res.returncode
+        actions["portal_restart_rcs"] = portal_rcs
     return actions
 
 
@@ -430,6 +445,7 @@ def _wait_for_text_scale_propagation(
     expected: float,
     *,
     timeout: float = _SCALE_PROPAGATION_TIMEOUT_S,
+    require_portal: bool = False,
 ) -> dict:
     """Confirm gsettings and org.freedesktop.portal.Settings reflect the target text-scaling-factor."""
     deadline = time.monotonic() + max(0.0, timeout)
@@ -449,8 +465,9 @@ def _wait_for_text_scale_propagation(
             try:
                 last_portal = _portal_read(session, "org.gnome.desktop.interface", "text-scaling-factor")
             except CaseUnavailable:
-                portal_available = False
                 last_portal = None
+                if not require_portal:
+                    portal_available = False
             else:
                 portal_val = _parse_scale_value(last_portal)
                 portal_ok = portal_val is not None and abs(portal_val - expected) < 1e-3
@@ -517,6 +534,31 @@ def _set_and_verify_text_scale(
             if recovery:
                 probe["dconf_env_recovery"] = recovery
         probe["dconf_fallback"] = dconf_res
+    if (
+        probe.get("gsettings_matched")
+        and probe.get("portal_available")
+        and not probe.get("portal_matched")
+        and binding is not None
+    ):
+        portal_actions = _ensure_dconf_session_environment(
+            session,
+            binding=binding,
+            restart_service=True,
+            restart_portal=True,
+        )
+        prior_dconf = probe.get("dconf_fallback")
+        probe = _wait_for_text_scale_propagation(
+            session,
+            expected,
+            timeout=min(_SCALE_PROPAGATION_TIMEOUT_S, 3.0),
+            require_portal=True,
+        )
+        probe["gsettings_set_stderr"] = gsettings_stderr
+        if recovery:
+            probe["dconf_env_recovery"] = recovery
+        if prior_dconf is not None:
+            probe["dconf_fallback"] = prior_dconf
+        probe["portal_env_recovery"] = {**portal_actions, "recovered": _scale_probe_matched(probe)}
     return probe
 
 

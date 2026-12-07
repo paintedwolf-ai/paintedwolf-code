@@ -121,7 +121,11 @@ export function FocusedProjectNav(props: Props) {
   const hasFolder = () => props.roots.length > 0;
 
   return (
-    <div class="focused-project-nav" data-testid="focused-project-nav">
+    <div
+      class="focused-project-nav"
+      data-testid="focused-project-nav"
+      data-project-id={props.activeProject?.id ?? undefined}
+    >
       <Show when={props.identityLoaded} fallback={<p class="focused-project-nav__empty">Loading…</p>}>
         {/* Project identity keeps the rail mounted across summary refreshes. */}
         <Show

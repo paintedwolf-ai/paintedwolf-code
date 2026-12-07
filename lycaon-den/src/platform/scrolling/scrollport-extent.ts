@@ -1,16 +1,34 @@
-import { cancelScrollportFrame, scheduleScrollportFrame } from "./scrollport-frame.ts";
-import { denScrollDebugLog } from "../../chat/stream/den-scroll-debug.ts";
-import { SCROLL_EPSILON_PX, TAIL_BOUND_CONFIRM_FRAMES, SCROLLPORT_EXTENT_HOLD_ATTR, scrollportClientHeight } from "./scrollport-motion-types.ts";
+import { denScrollDebugLog, isStreamScrollTraceVerbose } from "../../chat/stream/den-scroll-debug.ts";
+import { SCROLL_EPSILON_PX, SCROLLPORT_EXTENT_HOLD_ATTR, scrollportClientHeight } from "./scrollport-motion-types.ts";
+import { scrollportHostLabel } from "./scrollport-trace.ts";
+
+export type ExtentLeaseOwner =
+  | "direct_input"
+  | "pending_correction"
+  | "undeclared_contraction";
+
+export interface ExtentLease {
+  readonly owner: ExtentLeaseOwner;
+  /** Raises the lease floor to at least `offset` and republishes retained extent. */
+  raise(offset: number, caller?: string): void;
+  /** Lowers the lease floor to at most `offset` and republishes retained extent. */
+  lower(offset: number, caller?: string): void;
+  /** Releases this lease and republishes retained extent. */
+  release(caller?: string): void;
+}
+
+type LiveLease = {
+  readonly owner: ExtentLeaseOwner;
+  floorOffset: number;
+};
 
 type ExtentPorts = {
   isDirectInputActive(): boolean;
-  isThumbGestureActive(): boolean;
   isTailPinned(): boolean;
-  pressActive(): boolean;
   lastObservedOffset(): number;
   resolveTail(natural: number): number | null | undefined;
-  scheduleTailBoundReconcile(attempts: number): void;
   claimsInput(event: Event): boolean;
+  observeNaturalHeight?(natural: number): void;
 };
 
 export class ScrollportExtent {
@@ -21,9 +39,8 @@ export class ScrollportExtent {
   private geometryCache: Partial<Record<"scrollHeight" | "scrollWidth" | "clientHeight" | "clientWidth" | "exactClientHeight", number>> = {};
   private tailOffsetCache: number | undefined;
   private measureDepth = 0;
-  private extentReclaimRequest: object | undefined;
   private lastNaturalHeight = 0;
-  readonly reservedContractions = new Set<{ floor: number }>();
+  private readonly leases = new Set<LiveLease>();
   private readonly extentHandlers = new Set<() => void>();
   private disposed = false;
   constructor(readonly host: HTMLElement, readonly viewport: HTMLElement, readonly content: HTMLElement, private readonly ports: ExtentPorts) {}
@@ -35,14 +52,63 @@ export class ScrollportExtent {
     };
   }
 
+  acquire(
+    owner: ExtentLeaseOwner,
+    floorOffset: number,
+    opts?: { caller?: string; publish?: boolean },
+  ): ExtentLease {
+    const initialFloor = Number.isFinite(floorOffset) ? Math.max(0, floorOffset) : 0;
+    const entry: LiveLease = { owner, floorOffset: initialFloor };
+    if (!this.disposed) {
+      this.leases.add(entry);
+      if (opts?.publish !== false) {
+        this.measureGeometry(() => this.publishRetainedExtent(opts?.caller ?? `${owner}:acquire`));
+      }
+    }
+    return {
+      owner,
+      raise: (offset: number, caller = `${owner}:raise`) => {
+        if (!this.leases.has(entry) || !Number.isFinite(offset)) return;
+        const next = Math.max(0, offset);
+        if (next <= entry.floorOffset) return;
+        entry.floorOffset = next;
+        this.measureGeometry(() => this.publishRetainedExtent(caller));
+      },
+      lower: (offset: number, caller = `${owner}:lower`) => {
+        if (!this.leases.has(entry) || !Number.isFinite(offset)) return;
+        const next = Math.max(0, offset);
+        if (next >= entry.floorOffset) return;
+        entry.floorOffset = next;
+        if (this.extentHoldAppliedPx > 0) {
+          this.measureGeometry(() => this.publishRetainedExtent(caller));
+        }
+      },
+      release: (caller = `${owner}:release`) => {
+        if (!this.leases.delete(entry)) return;
+        if (this.extentHoldAppliedPx > 0) {
+          this.measureGeometry(() => this.publishRetainedExtent(caller));
+        }
+      },
+    };
+  }
+
+  hasActiveLease(owner: ExtentLeaseOwner): boolean {
+    for (const lease of this.leases) {
+      if (lease.owner === owner) return true;
+    }
+    return false;
+  }
+
+  private maxLeaseFloor(): number {
+    let max = 0;
+    for (const lease of this.leases) {
+      if (lease.floorOffset > max) max = lease.floorOffset;
+    }
+    return max;
+  }
+
   private hasRetentionClaim(): boolean {
-    return (
-      this.ports.isTailPinned() ||
-      this.ports.pressActive() ||
-      this.reservedContractions.size > 0 ||
-      this.extentHoldAppliedPx > 0 ||
-      this.ports.isDirectInputActive()
-    );
+    return this.leases.size > 0 || this.extentHoldAppliedPx > 0;
   }
 
   canRetainExtent(): boolean {
@@ -50,24 +116,25 @@ export class ScrollportExtent {
   }
 
   private hostLabel(): string {
-    return (
-      this.host.dataset.testid ??
-      `${this.host.tagName.toLowerCase()}.${this.host.classList[0] ?? ""}`
-    );
+    return scrollportHostLabel(this.host);
   }
 
-  refreshRetainedExtent(): void {
+  private leaseHoldersLabel(): string {
+    if (this.leases.size === 0) return "none";
+    const owners = new Set<ExtentLeaseOwner>();
+    for (const lease of this.leases) owners.add(lease.owner);
+    return [...owners].join(",");
+  }
+
+  refreshRetainedExtent(caller = "refreshRetainedExtent"): void {
     // Unclaimed range requires no layout measurement.
     if (!this.canRetainExtent() || !this.hasRetentionClaim()) return;
     this.measureGeometry(() => {
-      this.noteLayoutContraction(this.contentHeight());
-      this.publishRetainedExtent();
+      const natural = this.contentHeight();
+      this.noteLayoutContraction(natural);
+      this.ports.observeNaturalHeight?.(natural);
+      this.publishRetainedExtent(caller);
     });
-  }
-
-  resizeRetainedExtent(): void {
-    if (this.extentHoldAppliedPx === 0) return;
-    this.refreshRetainedExtent();
   }
 
   private noteLayoutContraction(natural: number): void {
@@ -92,7 +159,7 @@ export class ScrollportExtent {
 
   maxOffsetY(): number {
     return this.measureGeometry(() => {
-      return Math.max(this.tailOffsetY(), this.viewport.scrollTop);
+      return Math.max(this.tailOffsetY(), this.maxLeaseFloor(), this.viewport.scrollTop);
     });
   }
 
@@ -125,11 +192,6 @@ export class ScrollportExtent {
     return Math.max(0, this.geometry("scrollWidth") - this.geometry("clientWidth"));
   }
 
-  publishLayoutCompensationRange(offset: number): void {
-    if (!Number.isFinite(offset)) return;
-    this.measureGeometry(() => this.publishRetainedExtent(offset));
-  }
-
   geometry(key: "scrollHeight" | "scrollWidth" | "clientHeight" | "clientWidth"): number {
     if (this.measureDepth === 0) return this.viewport[key];
     return this.geometryCache[key] ??= this.viewport[key];
@@ -155,31 +217,31 @@ export class ScrollportExtent {
     }
   }
 
-  publishRetainedExtent(extraCeiling = 0): void {
+  publishRetainedExtent(caller = "publishRetainedExtent"): void {
     if (!this.canRetainExtent()) {
-      this.clearExtentHoldSpacer();
+      this.clearExtentHoldSpacer(caller);
       return;
     }
-    // A reserved contraction counts as landed, so its layout cannot clamp whenever it arrives.
-    let natural = this.contentHeight();
-    for (const reservation of this.reservedContractions) natural = Math.min(natural, reservation.floor);
-    const naturalMax = Math.max(
+    const natural = this.contentHeight();
+    this.ports.observeNaturalHeight?.(natural);
+    const maxFloor = this.maxLeaseFloor();
+    if (this.leases.size === 0 || maxFloor <= 0) {
+      this.clearExtentHoldSpacer(caller);
+      return;
+    }
+    const wanted = Math.max(
       0,
-      natural - this.geometry("clientHeight"),
+      Math.ceil(maxFloor + this.geometry("clientHeight") - natural),
     );
-    // Range past the tail is only ever an offset the reader occupies, or one a pending write targets.
-    const occupied = Math.max(this.viewport.scrollTop, extraCeiling);
-    let wanted = Math.max(0, Math.ceil(occupied - naturalMax));
-    // Held range does not shrink during direct input to prevent paint and hit-test offset divergence.
-    if (this.ports.isDirectInputActive()) wanted = Math.max(wanted, Math.round(this.extentHoldContributionPx));
     if (wanted <= 0) {
-      this.clearExtentHoldSpacer();
+      this.clearExtentHoldSpacer(caller);
       return;
     }
     if (this.extentHoldAppliedPx > 0 && Math.abs(this.extentHoldContributionPx - wanted) <= SCROLL_EPSILON_PX) return;
     // Range grows as max(0, B + h - clientHeight), so one write that adds range solves h exactly;
     // one that adds none sits in fill slack and retries a viewport taller.
     const clientHeight = this.geometry("clientHeight");
+    const holders = isStreamScrollTraceVerbose() ? this.leaseHoldersLabel() : "";
     let offsetPx = this.extentHoldAppliedPx > 0
       ? this.extentHoldAppliedPx - this.extentHoldContributionPx
       : 0;
@@ -187,11 +249,11 @@ export class ScrollportExtent {
     let height = 0;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       height = Math.max(1, Math.ceil(wanted + offsetPx));
-      contributed = this.writeExtentHold(height);
+      contributed = this.writeExtentHold(height, holders, caller);
       // A growing viewport cannot retain blank space without changing layout.
       if (Math.abs(this.viewport.clientHeight - clientHeight) > SCROLL_EPSILON_PX) {
         this.extentHoldUnsupported = true;
-        this.clearExtentHoldSpacer();
+        this.clearExtentHoldSpacer(`${caller}:viewport-grew`);
         return;
       }
       if (Math.abs(contributed - wanted) <= SCROLL_EPSILON_PX) break;
@@ -207,13 +269,14 @@ export class ScrollportExtent {
         required: wanted,
         added: contributed,
       });
-      this.clearExtentHoldSpacer();
+      this.clearExtentHoldSpacer(`${caller}:unsupported`);
       return;
     }
     this.notifyExtentChanged();
   }
 
-  private writeExtentHold(height: number): number {
+  private writeExtentHold(height: number, holders: string, caller: string): number {
+    const previousHeight = this.extentHoldAppliedPx;
     const natural = this.viewport.scrollHeight - this.extentHoldContributionPx;
     let hold = this.extentHoldEl;
     if (!hold) {
@@ -232,17 +295,46 @@ export class ScrollportExtent {
     this.extentHoldAppliedPx = height;
     this.invalidateGeometry();
     this.extentHoldContributionPx = Math.max(0, this.viewport.scrollHeight - natural);
+    if (isStreamScrollTraceVerbose()) {
+      denScrollDebugLog("scroll", "extent-hold", {
+        host: this.hostLabel(),
+        from: Math.round(previousHeight),
+        to: Math.round(height),
+        contribution: Math.round(this.extentHoldContributionPx),
+        natural: Math.round(natural),
+        clientHeight: this.viewport.clientHeight,
+        offset: Math.round(this.viewport.scrollTop),
+        holders,
+        caller,
+      });
+    }
     return this.extentHoldContributionPx;
   }
 
-  private clearExtentHoldSpacer(): void {
+  private clearExtentHoldSpacer(caller = "clearExtentHoldSpacer"): void {
     if (!this.extentHoldEl && this.extentHoldAppliedPx === 0) return;
+    const trace = isStreamScrollTraceVerbose()
+      ? {
+          host: this.hostLabel(),
+          from: Math.round(this.extentHoldAppliedPx),
+          to: 0,
+          contribution: 0,
+          natural: Math.round(Math.max(0, this.viewport.scrollHeight - this.extentHoldContributionPx)),
+          clientHeight: this.viewport.clientHeight,
+          offset: Math.round(this.viewport.scrollTop),
+          holders: this.leaseHoldersLabel(),
+          caller,
+        }
+      : null;
     this.host.removeEventListener("wheel", this.refuseInputPastTail);
     this.extentHoldEl?.remove();
     this.extentHoldEl = null;
     this.extentHoldAppliedPx = 0;
     this.extentHoldContributionPx = 0;
     this.invalidateGeometry();
+    if (trace) {
+      denScrollDebugLog("scroll", "extent-hold", trace);
+    }
     this.notifyExtentChanged();
   }
 
@@ -262,34 +354,10 @@ export class ScrollportExtent {
     for (const handler of [...this.extentHandlers]) handler();
   }
 
-  private reclaimExtent = (): void => {
-    this.extentReclaimRequest = undefined;
-    if (this.disposed || this.ports.isThumbGestureActive()) return;
-    this.resizeRetainedExtent();
-    this.ports.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
-  };
-
-  scheduleRetainedExtentReclaim(): void {
-    if (this.disposed || this.ports.isThumbGestureActive()) return;
-    this.resizeRetainedExtent();
-    if (this.extentReclaimRequest) return;
-    const request = this.extentReclaimRequest = {};
-    queueMicrotask(() => {
-      if (this.disposed || this.extentReclaimRequest !== request) return;
-      scheduleScrollportFrame(this.viewport, "measure", this.reclaimExtent);
-    });
-  }
-
-  private cancelRetainedExtentReclaim(): void {
-    this.extentReclaimRequest = undefined;
-    cancelScrollportFrame(this.viewport, this.reclaimExtent);
-  }
-
   dispose(): void {
     this.disposed = true;
+    this.leases.clear();
     this.extentHandlers.clear();
-    this.cancelRetainedExtentReclaim();
-    this.clearExtentHoldSpacer();
-    this.reservedContractions.clear();
+    this.clearExtentHoldSpacer("dispose");
   }
 }

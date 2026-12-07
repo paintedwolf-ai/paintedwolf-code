@@ -56,7 +56,7 @@ func BuildCloseoutCitationGrounding(
 		out.Checks = resolveCheckHandleTokens(ev.Ledger, closeoutChecks(roots, surfaceID, report, eval, ev.Ledger))
 	}
 	if len(report.CitedEvidence) > 0 {
-		out.CitedEvidence = ResolveCitedEvidenceForWire(roots, ev.Ledger, report.CitedEvidence)
+		out.CitedEvidence = ResolveCitedEvidenceForWire(roots, ev, report.CitedEvidence)
 	}
 	if len(report.CitedURLs) > 0 {
 		out.CitedURLs = append([]string(nil), report.CitedURLs...)
@@ -64,7 +64,6 @@ func BuildCloseoutCitationGrounding(
 	audit := ev.ledgerForReport(citedHandles(out))
 	FillObservedSamples(out, audit)
 	StampEvidenceRecords(out, audit)
-	ev.StampInspection(out)
 	if report.Verification != nil && report.Verification.Valid() {
 		out.Verification = &api.CitationVerification{Method: report.Verification.Method, Reason: report.Verification.Reason}
 	}

@@ -14,9 +14,8 @@ import { refreshModelPolicy, refreshProviders, refreshProviderKinds, refreshPric
 import { costTrackingEnabled } from "../../cost/cost-tracking.ts";
 import type { CostStore } from "../../store/cost-store.ts";
 import { refreshWorkflowState } from "../../chat/workflow/workflow-actions.ts";
-import { refreshProgress } from "../../chat/progress/progress-actions.ts";
+import { progressOwed, refreshProgress } from "../../chat/progress/progress-actions.ts";
 import { createSessionInvalidationSchedulers } from "../../chat/session/session-invalidation.ts";
-import { refreshCodeScanCache } from "../../chat/session/session-reconcile.ts";
 import type { EventSubscriptionOptions } from "../../api/events.ts";
 import type { EventScope } from "../../api/types.ts";
 type SettingsAreaEffect = {
@@ -98,11 +97,34 @@ export class ConnectionInvalidation {
     if (effect.slices) this.settingsInvalidation?.schedule(effect.slices);
     effect.apply?.(appStore, currentClient);
   }
+  scheduleProgress(appStore: AppStore, sessionId = appStore.state.currentSession?.id): void {
+    if (!sessionId || !this.ports.client() || !progressOwed(appStore)) return;
+    const epoch = appStore.state.sessionViewEpoch;
+    this.sessionInvalidation?.scheduleProgress(async () => {
+      const client = this.ports.client();
+      if (
+        !client ||
+        appStore.state.sessionViewEpoch !== epoch ||
+        appStore.state.currentSession?.id !== sessionId ||
+        !progressOwed(appStore)
+      ) {
+        return;
+      }
+      try {
+        await refreshProgress(appStore, client, sessionId);
+      } catch {
+        // A failed read leaves the revision owed for the next routed event.
+      }
+    });
+  }
   invalidate(appStore: AppStore, keys: readonly StoreInvalidation[], scope: EventScope): void {
     const sessionId = appStore.state.currentSession?.id;
     const projectDir = appStore.state.currentSession?.workspace_path;
     const currentClient = this.ports.client();
     if (!currentClient) return;
+    if (sessionId && progressOwed(appStore)) {
+      this.scheduleProgress(appStore, sessionId);
+    }
     if (
       this.settingsInvalidation &&
       (keys.includes("providers") || keys.includes("model_policy"))
@@ -137,25 +159,11 @@ export class ConnectionInvalidation {
         ).catch(() => undefined),
       );
     }
-    if (keys.includes("session") && sessionId) {
-      // Busy and idle transitions refresh the progress clock.
-      const client = currentClient;
-      this.sessionInvalidation?.scheduleProgress(async () => {
-        await refreshProgress(appStore, client, sessionId).catch(
-          () => undefined,
-        );
-      });
-    }
     if (keys.includes("board") && sessionId) {
       this.sessionInvalidation?.scheduleBoard(
         projectDir,
         sessionId,
         keys.includes("cost"),
-      );
-    }
-    if (keys.includes("scan")) {
-      void refreshCodeScanCache(appStore, currentClient).catch(
-        () => undefined,
       );
     }
   }

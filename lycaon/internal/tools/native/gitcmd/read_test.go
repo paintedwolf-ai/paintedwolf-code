@@ -148,6 +148,9 @@ func cloneTree(t *testing.T, src, dst string) {
 
 // fixtureEnv pins identities and dates so every repository is reproducible.
 var fixtureEnv = []string{
+	// Template copies start as soon as setup returns, so maintenance must finish with the command.
+	"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=maintenance.autoDetach", "GIT_CONFIG_VALUE_0=false",
+	"GIT_CONFIG_KEY_1=gc.autoDetach", "GIT_CONFIG_VALUE_1=false",
 	"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_PAGER=cat", "GIT_OPTIONAL_LOCKS=0",
 	"GIT_AUTHOR_NAME=Ann Author", "GIT_AUTHOR_EMAIL=ann@example.test", "GIT_AUTHOR_DATE=2026-01-02T03:04:05Z",
 	"GIT_COMMITTER_NAME=Ann Author", "GIT_COMMITTER_EMAIL=ann@example.test", "GIT_COMMITTER_DATE=2026-01-02T03:04:05Z",

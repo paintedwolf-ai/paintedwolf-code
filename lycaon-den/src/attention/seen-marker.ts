@@ -2,11 +2,11 @@ import { createEffect, createRoot, untrack } from "solid-js";
 
 /**
  * Marks a session read while its conversation is on screen in a focused
- * window, and again whenever its transcript advances there.
+ * window: a stamp is sent when reading starts and when the status changes
+ * while reading, never after reading stops.
  *
  * Each session has at most one stamp in flight. Changes during a post collapse
- * into one trailing post, sent only if the session is still readable: a busy
- * transcript must not queue a stamp per message and starve other requests.
+ * into one trailing post, sent only if the session is still readable.
  */
 type SeenMarkerDeps = {
   /** Session whose conversation is readable right now; null when none is. */

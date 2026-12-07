@@ -73,6 +73,13 @@
   margin-inline-start: auto;
   max-width: 100%;
 }
+.git-strip__sign {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: var(--text-den-micro);
+  color: var(--den-text-muted);
+}
 .git-strip--empty {
   flex-direction: row;
   flex-wrap: wrap;

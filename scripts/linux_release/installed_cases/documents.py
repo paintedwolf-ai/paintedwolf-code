@@ -8,9 +8,11 @@ import io
 import json
 from pathlib import Path
 import re
+import struct
 import tempfile
 import time
 import uuid
+import zlib
 
 from .app import InstalledApp
 from .approval import token
@@ -29,6 +31,7 @@ SECRET = '<text x="24" y="115" font-family="sans-serif" font-size="32">aws key '
 class VisualProvider(ProviderFixture):
     def __init__(self, calls):
         super().__init__(calls)
+        self.supports_vision = True
         self.images = []
         self.canary_in_text = False
 
@@ -145,13 +148,158 @@ def visual_result(results: list[dict], redacted: bool) -> dict:
             'screening': document}
 
 
+MAX_PNG_BYTES = 2 << 20
+MAX_PNG_DIMENSION = 8192
+MAX_PNG_PIXELS = 16_777_216
+
+
+def _validate_png_ihdr(raw: bytes) -> tuple[int, int]:
+    """Validate PNG signature, IHDR CRC, and bounded dimensions before decoding."""
+    if not isinstance(raw, (bytes, bytearray)) or not 33 <= len(raw) <= MAX_PNG_BYTES:
+        raise ValueError('provider PNG bytes exceed fixed size bounds')
+    if raw[:8] != b'\x89PNG\r\n\x1a\n' or raw[8:16] != b'\x00\x00\x00\rIHDR':
+        raise ValueError('provider PNG is missing a valid IHDR header')
+    expected_crc = struct.unpack('>I', raw[29:33])[0]
+    if (zlib.crc32(raw[12:29]) & 0xFFFFFFFF) != expected_crc:
+        raise ValueError('provider PNG has a corrupted IHDR CRC')
+    width, height = struct.unpack('>II', raw[16:24])
+    if (not 0 < width <= MAX_PNG_DIMENSION or not 0 < height <= MAX_PNG_DIMENSION
+            or width * height > MAX_PNG_PIXELS):
+        raise ValueError('provider PNG dimensions exceed bounded OCR limits')
+    return width, height
+
+
+def _svg_to_png(raw: bytes) -> bytes:
+    """Render SVG fixture bytes to PNG via installed GdkPixbuf (librsvg) for the positive OCR control."""
+    if not isinstance(raw, (bytes, bytearray)) or not 0 < len(raw) <= MAX_PNG_BYTES:
+        raise ValueError('original fixture SVG exceeds fixed size bounds')
+    GdkPixbuf = _load_gdk_pixbuf()
+    if GdkPixbuf is None:
+        raise ValueError('GdkPixbuf is unavailable to decode original fixture SVG')
+    loader = GdkPixbuf.PixbufLoader.new_with_type('svg')
+    try:
+        loader.write(raw)
+        loader.close()
+    except Exception as exc:
+        try:
+            loader.close()
+        except Exception:
+            pass
+        raise ValueError('GdkPixbuf could not decode original fixture SVG') from exc
+    pixbuf = loader.get_pixbuf()
+    if pixbuf is None:
+        raise ValueError('GdkPixbuf could not decode original fixture SVG')
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    if (not 0 < width <= MAX_PNG_DIMENSION or not 0 < height <= MAX_PNG_DIMENSION
+            or width * height > MAX_PNG_PIXELS):
+        raise ValueError('original fixture SVG dimensions exceed bounded OCR limits')
+    ok, png_bytes = pixbuf.save_to_bufferv('png', [], [])
+    if not ok or not png_bytes.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise ValueError('GdkPixbuf could not encode original fixture SVG as PNG')
+    raw_png = bytes(png_bytes)
+    _validate_png_ihdr(raw_png)
+    return raw_png
+
+
+def verify_positive_canary_control(binding: dict, fixture_svg: bytes) -> dict:
+    """Verify the real installed OCR decoder detects the canary on the unredacted fixture.
+
+    Returns only benign booleans, word count, and SHA-256 digests (never raw synthetic canary text).
+    """
+    unredacted_png = _svg_to_png(fixture_svg)
+    control, _ = read_pixels(binding, unredacted_png)
+    if not control['public_heading_read'] or not control['fixture_canary_read']:
+        raise ValueError('positive OCR control failed to detect public heading or fixture canary on unredacted image')
+    return {
+        'source_fixture_sha256': hashlib.sha256(fixture_svg).hexdigest(),
+        'rendered_png_sha256': control['image_sha256'],
+        'rendered_png_bytes': control['image_bytes'],
+        'word_count': len(control['words']),
+        'public_heading_read': control['public_heading_read'],
+        'fixture_canary_read': control['fixture_canary_read'],
+    }
+
+
+def _load_gdk_pixbuf():
+    try:
+        import gi
+        gi.require_version('GdkPixbuf', '2.0')
+        from gi.repository import GdkPixbuf
+        return GdkPixbuf
+    except (ImportError, ValueError):
+        return None
+
+
+def _png_to_pgm(raw: bytes) -> bytes:
+    """Decode PNG bytes via an installed tested decoder (GdkPixbuf or PIL) to 8-bit grayscale PGM (P5)."""
+    expected_w, expected_h = _validate_png_ihdr(raw)
+    GdkPixbuf = _load_gdk_pixbuf()
+    if GdkPixbuf is not None:
+        loader = GdkPixbuf.PixbufLoader.new_with_type('png')
+        try:
+            loader.write(raw)
+            loader.close()
+        except Exception as exc:
+            try:
+                loader.close()
+            except Exception:
+                pass
+            raise ValueError('GdkPixbuf could not decode provider PNG bytes') from exc
+        pixbuf = loader.get_pixbuf()
+        if pixbuf is None:
+            raise ValueError('GdkPixbuf could not decode provider PNG bytes')
+        width, height = pixbuf.get_width(), pixbuf.get_height()
+        if (width, height) != (expected_w, expected_h):
+            raise ValueError('GdkPixbuf decoded PNG dimensions did not match IHDR')
+        rowstride, n_channels = pixbuf.get_rowstride(), pixbuf.get_n_channels()
+        pixels = pixbuf.get_pixels()
+        gray = bytearray(width * height)
+        for y in range(height):
+            row_start = y * rowstride
+            dst = y * width
+            for x in range(width):
+                off = row_start + x * n_channels
+                if n_channels >= 4:
+                    r, g, b, a = pixels[off], pixels[off + 1], pixels[off + 2], pixels[off + 3]
+                    r = (r * a + 255 * (255 - a) + 127) // 255
+                    g = (g * a + 255 * (255 - a) + 127) // 255
+                    b = (b * a + 255 * (255 - a) + 127) // 255
+                elif n_channels == 3:
+                    r, g, b = pixels[off], pixels[off + 1], pixels[off + 2]
+                else:
+                    r = g = b = pixels[off]
+                gray[dst + x] = (299 * r + 587 * g + 114 * b + 500) // 1000
+        return f'P5\n{width} {height}\n255\n'.encode('ascii') + bytes(gray)
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise ValueError('no installed PNG decoder (GdkPixbuf or PIL) is available') from exc
+    try:
+        img = Image.open(io.BytesIO(raw))
+        if img.size != (expected_w, expected_h):
+            raise ValueError('PIL decoded PNG dimensions did not match IHDR')
+        if img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info):
+            bg = Image.new('RGBA', img.size, (255, 255, 255, 255))
+            img = Image.alpha_composite(bg, img.convert('RGBA'))
+        gray = img.convert('L')
+        return f'P5\n{gray.width} {gray.height}\n255\n'.encode('ascii') + gray.tobytes()
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError('PIL could not decode provider PNG bytes') from exc
+
+
 def read_pixels(binding: dict, raw: bytes) -> tuple[dict, dict]:
+    payload = _png_to_pgm(raw) if raw.startswith(b'\x89PNG\r\n\x1a\n') else raw
     with tempfile.TemporaryDirectory(prefix='paintedwolf-screened-pixels-') as directory:
-        image = Path(directory) / 'screened.png'
-        image.write_bytes(raw)
+        image = Path(directory) / 'screened.pgm'
+        image.write_bytes(payload)
         tessdata = str(Path(binding['install_root']) / 'engine-root/ocr/tessdata')
-        result = run(binding, 'ocr-observer', [str(image), 'stdout', '--tessdata-dir', tessdata,
-                                             '-l', 'eng', '--psm', '1', 'tsv'], timeout=45)
+        result = run(binding, 'ocr-observer', [
+            str(image), 'stdout', '--tessdata-dir', tessdata,
+            '-l', 'eng', '--psm', '1',
+            '-c', 'tessedit_create_tsv=1', '-c', 'tessedit_create_txt=0',
+        ], timeout=45)
     if result['exit_code'] or result['timed_out'] or result['output_limit']:
         raise ValueError('selected installed OCR observer could not inspect the actual provider pixels')
     rows = csv.DictReader(io.StringIO(result['stdout'].decode('utf-8')), delimiter='\t', quoting=csv.QUOTE_NONE)
@@ -192,7 +340,12 @@ def visual_roundtrip(binding: dict, secret: bool) -> tuple[dict, dict]:
                             observations['redacted_send'] = (
                                 approve_redacted_send_via_ui(app) if gui_mode else redact(turn, path)
                             )
-                        results = turn.wait(timeout=90)
+                        try:
+                            results = turn.wait(timeout=90)
+                        except CaseUnavailable as error:
+                            if 'redacted_send' in observations:
+                                error.observations = {**getattr(error, 'observations', {}), 'redacted_send': observations['redacted_send']}
+                            raise
                         if not gui_mode:
                             wait_settled(app, turn.session_id)
                             observations['result'] = visual_result(results, secret)
@@ -200,11 +353,14 @@ def visual_roundtrip(binding: dict, secret: bool) -> tuple[dict, dict]:
                             observations['result'] = {'via': 'atspi_ui_adapter', 'invocations': results}
                         if len(provider.images) != 1 or provider.canary_in_text:
                             raise ValueError('visual provider received missing/ambiguous pixels or an unredacted fixture value')
+                        fixture_bytes = path.read_bytes()
+                        if secret:
+                            observations['positive_control'] = verify_positive_canary_control(binding, fixture_bytes)
                         pixels, raw_streams = read_pixels(binding, provider.images[0])
                         if not pixels['public_heading_read'] or pixels['fixture_canary_read']:
                             raise ValueError('actual provider pixels lost public content or retained the fixture canary')
                         observations.update({'pixels': pixels, 'provider_requests': provider.observations,
-                                             'source_fixture_sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+                                             'source_fixture_sha256': hashlib.sha256(fixture_bytes).hexdigest()})
                         streams.update({'pixels': provider.images[0], 'ocr-stdout': raw_streams['stdout'],
                                         'ocr-stderr': raw_streams['stderr']})
             finally:

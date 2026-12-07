@@ -1,4 +1,3 @@
-import { SourceInspectionSummary } from "./SourceInspectionSummary.tsx";
 import { Show } from "solid-js";
 import type { CitationGrounding } from "../../api/types.ts";
 import {
@@ -30,6 +29,7 @@ type Props = {
   projectId?: string;
   rootRefs?: readonly import("../../api/project-path.ts").ResolveProjectRoot[];
   exploreContext?: CitationExploreContext;
+  revealSessionId?: string;
   onExplore?: (query: string) => void;
   sessionId?: string | null;
   /** The assistant row the evidence belongs to. */
@@ -53,44 +53,40 @@ export function CitationEvidenceChicklet(props: Props) {
   );
 
   return (
-    <>
-      <Show when={props.grounding?.inspection_basis} keyed>
-        {basis => <SourceInspectionSummary basis={basis} />}
-      </Show>
-      <Show when={view()} keyed>
-        {(detail) => (
-          <TranscriptDisclosureShell
+    <Show when={view()} keyed>
+      {(detail) => (
+        <TranscriptDisclosureShell
+          disclosure={disclosure}
+          ref={bindTranscriptEntry}
+          class="den-citation-evidence-chicklet den-transcript-card den-transcript-disclosure-card den-transcript-disclosure-link"
+          data-testid="citation-evidence-chicklet"
+          data-evidence-outcome={detail.outcome}
+        >
+          <TranscriptLinkSummary
             disclosure={disclosure}
-            ref={bindTranscriptEntry}
-            class="den-citation-evidence-chicklet den-transcript-card den-transcript-disclosure-card den-transcript-disclosure-link"
-            data-testid="citation-evidence-chicklet"
-            data-evidence-outcome={detail.outcome}
-          >
-            <TranscriptLinkSummary
-              disclosure={disclosure}
-              label={citationGroundingIsGrounded(detail) ? GROUNDING_STATUS_GROUNDED : GROUNDING_STATUS_PARTIAL}
-              attention={!citationGroundingIsGrounded(detail)}
+            label={citationGroundingIsGrounded(detail) ? GROUNDING_STATUS_GROUNDED : GROUNDING_STATUS_PARTIAL}
+            attention={!citationGroundingIsGrounded(detail)}
+          />
+          <TranscriptDisclosurePanel disclosure={disclosure} class="den-citation-evidence-chicklet-body">
+            <CitationEvidenceSection
+              view={detail}
+              sectionClass="den-worker-transcript-evidence"
+              sectionClassList={{
+                "den-worker-transcript-evidence--traced":
+                  detail.outcome === "traced" && detail.hadTraceableWork,
+                "den-worker-transcript-evidence--partial":
+                  detail.outcome === "partial" && detail.hadTraceableWork,
+              }}
+              testId="citation-evidence-chicklet-panel"
+              projectId={props.projectId}
+              rootRefs={props.rootRefs}
+              exploreContext={props.exploreContext}
+              revealSessionId={props.revealSessionId}
+              onExplore={props.onExplore}
             />
-            <TranscriptDisclosurePanel disclosure={disclosure} class="den-citation-evidence-chicklet-body">
-              <CitationEvidenceSection
-                view={detail}
-                sectionClass="den-worker-transcript-evidence"
-                sectionClassList={{
-                  "den-worker-transcript-evidence--traced":
-                    detail.outcome === "traced" && detail.hadTraceableWork,
-                  "den-worker-transcript-evidence--partial":
-                    detail.outcome === "partial" && detail.hadTraceableWork,
-                }}
-                testId="citation-evidence-chicklet-panel"
-                projectId={props.projectId}
-                rootRefs={props.rootRefs}
-                exploreContext={props.exploreContext}
-                onExplore={props.onExplore}
-              />
-            </TranscriptDisclosurePanel>
-          </TranscriptDisclosureShell>
-        )}
-      </Show>
-    </>
+          </TranscriptDisclosurePanel>
+        </TranscriptDisclosureShell>
+      )}
+    </Show>
   );
 }

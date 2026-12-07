@@ -161,7 +161,7 @@ class VerificationPythonInputsTest(unittest.TestCase):
 
     def test_missing_preparation_fails_before_discovery(self):
         with mock.patch.object(runner_tests.python_tools, "prepared", side_effect=ValueError("not prepared")), mock.patch.object(runner_tests.unittest, "main") as run:
-            with self.assertRaises(SystemExit):
+            with self.assertRaisesRegex(SystemExit, r"run \./task setup-dev -- --ci-inputs analysis"):
                 runner_tests.main([])
         run.assert_not_called()
 

@@ -257,8 +257,13 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 		Message:    req.Message,
 		Paths:      req.Paths,
 		StagedOnly: req.StagedOnly,
+		Sign:       req.Sign,
 	}); err != nil {
-		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitCommitFailed, "Git could not create the commit.", err)
+		msg := "Git could not create the commit."
+		if req.Sign {
+			msg = "Git could not sign the commit."
+		}
+		s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitCommitFailed, msg, err)
 		return
 	}
 	s.ScheduleWorktreeRefresh(r.Context(), target.BaseProject.ID)
