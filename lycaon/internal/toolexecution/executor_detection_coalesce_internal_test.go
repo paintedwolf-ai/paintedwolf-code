@@ -433,10 +433,11 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 	allowHost := "allowed-rule.example.test"
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	_, err = approvalGate.ApplyGrant(hitl.ApprovalGrant{
-		ID:       "grant-i11-allow-host",
-		Scope:    hitl.ApprovalGrantScopeDevice,
-		Title:    "Allow host",
-		Coverage: allowHost,
+		ID:                "grant-i11-allow-host",
+		Scope:             hitl.ApprovalGrantScopeDevice,
+		Title:             "Allow host",
+		Coverage:          allowHost,
+		GrantedByPersonID: "person-i11",
 		Predicate: hitl.ApprovalGrantPredicate{
 			Category: hitl.ApprovalGrantCategoryHost,
 			Pattern:  allowHost,
