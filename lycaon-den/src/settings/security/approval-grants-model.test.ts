@@ -454,5 +454,20 @@ describe("savedApprovalRowView host and local_port detail lines", () => {
     );
     expect(portRow.subject).toBe("8765 (listen, connect)");
     expect(portRow.allows).toBe("Listen and connect on localhost:8765");
+
+    const directRow = savedApprovalRowView(
+      grant({
+        id: "d1",
+        category: "direct_ip",
+        scope: "chat",
+        subject: {
+          kind: "direct_ip",
+          title: "Direct network access",
+          targets: [{ kind: "direct_ip", label: "curl -o Books/1342.txt https://www.gutenberg.org/...", details: { command_summary: "curl -o Books/1342.txt https://www.gutenberg.org/..." } }],
+        },
+      }),
+    );
+    expect(directRow.subject).toBe("Direct network access");
+    expect(directRow.secondary).toBe("curl -o Books/1342.txt https://www.gutenberg.org/...");
   });
 });

@@ -169,11 +169,11 @@ func localPortSummary(lp *hitl.LocalPort, fallback string) string {
 }
 
 func populateDirectIPSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
-	label := strings.TrimSpace(grant.Predicate.Pattern)
+	commandSummary := strings.TrimSpace(grant.Predicate.Pattern)
 	var details map[string]any
 	if d := grant.Predicate.DirectIP; d != nil {
 		if s := strings.TrimSpace(d.Lease.CommandSummary); s != "" {
-			label = s
+			commandSummary = s
 		}
 		if len(d.Lease.DeclaredDestinations) > 0 {
 			details = map[string]any{
@@ -181,11 +181,18 @@ func populateDirectIPSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) 
 			}
 		}
 	}
-	label = fallbackLabel(label, "direct network")
+	if commandSummary != "" {
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["command_summary"] = commandSummary
+	}
+	const title = "Direct network access"
+	targetLabel := fallbackLabel(commandSummary, title)
 	row.Subject = wire.ApprovalSubject{
 		Kind:    wire.ApprovalSubjectKindDirectIP,
-		Title:   label,
-		Targets: []wire.ApprovalTarget{{Kind: "direct_ip", Label: label, Details: details}},
+		Title:   title,
+		Targets: []wire.ApprovalTarget{{Kind: "direct_ip", Label: targetLabel, Details: details}},
 	}
 }
 
