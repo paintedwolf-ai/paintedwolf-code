@@ -18,6 +18,8 @@ class ReconnectProvider(ProviderFixture):
         nonce = uuid.uuid4().hex
         self.before = 'First stream marker ' + nonce
         self.after = ' Second stream marker ' + nonce
+        self.first_flushed = threading.Event()
+        self.second_flushed = threading.Event()
         self.reconnected = threading.Event()
         self.observed = threading.Event()
 
@@ -26,9 +28,12 @@ class ReconnectProvider(ProviderFixture):
             yield from super().stream_choices(choice)
             return
         yield {'index': 0, 'delta': {'role': 'assistant', 'content': self.before}, 'finish_reason': None}
+        # The HTTP handler resumes iteration after flushing each chunk.
+        self.first_flushed.set()
         if not self.reconnected.wait(90):
             return
         yield {'index': 0, 'delta': {'content': self.after}, 'finish_reason': None}
+        self.second_flushed.set()
         if self.observed.wait(60):
             yield {'index': 0, 'delta': {}, 'finish_reason': 'stop'}
 
@@ -107,7 +112,12 @@ def reconnect_during_turn(turn, provider, other_project: Path):
             return {'via': 'native_project_switch', 'other_project_id': other.observations['project_id'],
                     'same_busy_session': True, 'displayed_new_delta_before_completion': True}
     except CaseUnavailable as error:
-        raise CaseUnavailable(f'installed reconnect at {stage}: {error}') from error
+        with provider.lock:
+            requests = len(provider.observations)
+            completed_tool = any(row['completed'] for row in provider.observations)
+        raise CaseUnavailable(f'installed reconnect at {stage}: {error}; requests={requests}, '
+                              f'tool_result_received={completed_tool}, first_delta_flushed={provider.first_flushed.is_set()}, '
+                              f'second_delta_flushed={provider.second_flushed.is_set()}') from error
     finally:
         provider.reconnected.set()
         provider.observed.set()
