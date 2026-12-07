@@ -584,7 +584,8 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
         app.request.return_value = {'status': 200}
         turn.__enter__.return_value = turn
         provider.__enter__.return_value = provider
-        provider.errors = []
+        provider.errors = ['AuxiliaryRequestRefused']
+        provider.turn_errors.return_value = []
         observations = {}
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -601,6 +602,7 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
         self.assertTrue(observations['no_silent_escalation_after'])
         self.assertTrue(observations['background_process']['process_reaped'])
         self.assertEqual(observations['engine_health_after_cancel'], {'status': 200})
+        self.assertEqual(observations['provider_errors'], ['AuxiliaryRequestRefused'])
 
     def test_gui_confinement_probe_requires_a_fresh_distinct_namespace(self):
         turn = MagicMock()

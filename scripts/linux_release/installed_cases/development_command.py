@@ -8,6 +8,10 @@ from .provider import ProviderFixture
 from .records import CaseFailed
 
 
+class AuxiliaryRequestRefused(ValueError):
+    """A host request that offers no tools, such as a title or summary, is not the planned turn."""
+
+
 class PlannedCommandFixture(ProviderFixture):
     """Serve one selected command at a time through the installed desktop provider."""
 
@@ -21,8 +25,15 @@ class PlannedCommandFixture(ProviderFixture):
             self.calls = [{'name': 'command', 'arguments': arguments}]
 
     def completion(self, request: dict) -> dict:
+        if isinstance(request, dict) and not request.get('tools'):
+            raise AuxiliaryRequestRefused('fixture serves only tool-offering turns')
         with self._plan_lock:
             return super().completion(request)
+
+    def turn_errors(self) -> list[str]:
+        """Fixture errors on the planned turns, excluding refused auxiliary requests."""
+        with self.lock:
+            return [name for name in self.errors if name != AuxiliaryRequestRefused.__name__]
 
 
 def submit_command(turn, provider: PlannedCommandFixture, arguments: dict) -> str:
