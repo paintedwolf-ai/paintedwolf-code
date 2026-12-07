@@ -19,7 +19,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func br09MatrixReader(t *testing.T, profiles []sandbox.ToolProfile, surf string) (*prompts.Reader, []string) {
+func br09MatrixReader(t *testing.T, profiles []sandbox.ToolProfile, surf string) (prompts.Reader, []string) {
 	t.Helper()
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surf}, 1)
 	testutil.FailErr(t, "CompileToolPlan "+surf, err)
