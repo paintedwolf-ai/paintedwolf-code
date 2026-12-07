@@ -179,16 +179,13 @@ def observe(binding):
                     marker = token + "-saved"
                     save = document_script("docx", marker) + """
 from pathlib import Path
-import os
-destination = Path(os.environ["scratch"]) / "installed-fixture.docx"
+destination = Path("installed-fixture.docx")
 destination.write_bytes(buf.getvalue())
 """
                     observations["cases"].append(one_turn(turn, provider, "save-document", save, marker=marker))
                     reopen = """
-from pathlib import Path
 from docx import Document
-import os
-print(Document(str(Path(os.environ["scratch"]) / "installed-fixture.docx")).paragraphs[0].text)
+print(Document("installed-fixture.docx").paragraphs[0].text)
 """
                     observations["cases"].append(one_turn(turn, provider, "reopen-document", reopen, marker=marker))
                     observations["final_health"] = app.request("GET", "/health")["status"]
