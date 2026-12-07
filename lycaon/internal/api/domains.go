@@ -167,7 +167,7 @@ type Watches struct {
 type Workers struct {
 	Git             *gitadmin.Handler
 	board           *board.SnapshotBuilder
-	database        *db.Store
+	database        db.Handle
 	projectRegistry project.Registry
 	responses       *httpio.Responder
 	sessionStore    sessionstore.SessionRepository
