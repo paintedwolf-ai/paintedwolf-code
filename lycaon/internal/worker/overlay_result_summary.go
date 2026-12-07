@@ -2,6 +2,8 @@ package worker
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -40,11 +43,12 @@ type OverlayToolResult struct {
 	PromoteAfterOmitted      int                                  `json:"promote_after_omitted,omitempty"`
 	BlockedBy                []string                             `json:"blocked_by,omitempty"`
 	BlockedByOmitted         int                                  `json:"blocked_by_omitted,omitempty"`
-	OverlapOverlayIDs        []string                             `json:"overlap_overlay_ids,omitempty"`
-	OverlapOverlayIDsOmitted int                                  `json:"overlap_overlay_ids_omitted,omitempty"`
-	SourceEvidence           *api.WorkerSourceEvidence            `json:"source_evidence,omitempty"`
-	SpillPath                string                               `json:"spill_path,omitempty"`
-	Error                    string                               `json:"error,omitempty"`
+	OverlapOverlayIDs         []string                  `json:"overlap_overlay_ids,omitempty"`
+	OverlapOverlayIDsOmitted  int                       `json:"overlap_overlay_ids_omitted,omitempty"`
+	SourceEvidence            *api.WorkerSourceEvidence `json:"source_evidence,omitempty"`
+	SourceEvidenceRefsOmitted int                       `json:"source_evidence_refs_omitted,omitempty"`
+	SpillPath                 string                    `json:"spill_path,omitempty"`
+	Error                     string                    `json:"error,omitempty"`
 
 	Changed *workercompletion.ChangedPathSummary `json:"changed,omitempty"`
 
@@ -72,20 +76,36 @@ func isSettledOrCleanOutcome(status api.WorkerPromotePathOutcome) bool {
 		status == api.WorkerPromotePathOutcome("dropped")
 }
 
+func nextPromoteSpillID(base string) string {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		base = "spill"
+	}
+	var nonce [4]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return base
+	}
+	return base + "-" + hex.EncodeToString(nonce[:])
+}
+
 // ProjectOverlayToolResult projects an overlay merge result into the bounded
 // model-facing summary (<= MaxOverlayResultBytes) in priority order, writing
-// promote-spills/<id>.json and promote-spills/<id>.paths whenever anything is
-// omitted or a spill was already attached.
-func ProjectOverlayToolResult(out api.WorkerMergeResult) OverlayToolResult {
+// unique per-call promote-spills/<id>.json and promote-spills/<id>.paths
+// whenever anything is omitted or a spill was already attached.
+func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, error) {
 	spillKey := strings.TrimSpace(out.JobID)
 	if spillKey == "" {
 		spillKey = strings.TrimSpace(out.ResultHandle)
 	}
 	hostDataDir := strings.TrimSpace(out.SpillHostDir)
+	spillID := strings.TrimSpace(out.SpillID)
 	var spillRel, pathsRel string
-	if hostDataDir != "" && spillKey != "" {
-		spillRel = tooloutput.PromoteSpillRelPath(spillKey)
-		pathsRel = tooloutput.PromoteSpillPathsRelPath(spillKey)
+	if hostDataDir != "" && (spillID != "" || spillKey != "") {
+		if spillID == "" {
+			spillID = nextPromoteSpillID(spillKey)
+		}
+		spillRel = tooloutput.PromoteSpillRelPath(spillID)
+		pathsRel = tooloutput.PromoteSpillPathsRelPath(spillID)
 	}
 
 	pathStatuses := effectivePathStatuses(out)
@@ -129,9 +149,8 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) OverlayToolResult {
 			cand.SpillPath = spillRel
 		}
 		if cand.Changed != nil && pathsRel != "" {
-			cp := cand.Changed.Clone()
-			cp.PathsRef = pathsRel
-			cand.Changed = cp
+			fitted := cand.Changed.WithPathsRef(pathsRel)
+			cand.Changed = &fitted
 		}
 		return cand
 	}
@@ -215,30 +234,107 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) OverlayToolResult {
 	}
 
 	needSpill := strings.TrimSpace(out.SpillPath) != "" || hasOverlayOmission(proj)
-	if needSpill && hostDataDir != "" && spillKey != "" {
-		if strings.TrimSpace(proj.SpillPath) == "" {
-			if rel, err := WritePromoteSpill(hostDataDir, spillKey, out); err == nil && rel != "" {
-				proj.SpillPath = rel
-			}
-		}
-		manifestRows := buildPromotePathManifestRows(pathStatuses, changedEntries, out.SuggestedPaths)
-		if len(manifestRows) > 0 {
-			if rel, err := WritePromoteSpillPaths(hostDataDir, spillKey, manifestRows); err == nil && rel != "" && proj.Changed != nil {
-				cp := proj.Changed.Clone()
-				cp.PathsRef = rel
-				proj.Changed = cp
-			}
+	if !needSpill || hostDataDir == "" || spillID == "" {
+		return proj, nil
+	}
+
+	var wroteJSONHere bool
+	var jsonErr, pathsErr error
+	if strings.TrimSpace(proj.SpillPath) == "" {
+		rel, err := WritePromoteSpillWithCap(hostDataDir, spillID, out, out.SpillMaxBytes)
+		if err != nil {
+			jsonErr = err
+		} else if rel != "" {
+			proj.SpillPath = rel
+			wroteJSONHere = true
 		}
 	}
 
+	manifestRows := buildPromotePathManifestRows(pathStatuses, changedEntries, out.SuggestedPaths)
+	if len(manifestRows) > 0 && jsonErr == nil {
+		rel, err := WritePromoteSpillPathsWithCap(hostDataDir, spillID, manifestRows, out.SpillMaxBytes)
+		if err != nil {
+			pathsErr = err
+		} else if rel != "" && proj.Changed != nil {
+			fitted := proj.Changed.WithPathsRef(rel)
+			proj.Changed = &fitted
+		}
+	}
+
+	if jsonErr == nil && pathsErr == nil {
+		return proj, nil
+	}
+
+	// Spill detail could not be persisted completely.
+	cause := spillWriteFailureSummary(jsonErr, pathsErr)
+	if out.Mode == "merge" && out.Status == api.WorkerMergeStatusMerged {
+		// Post-mutation committed promotion: never return an ambiguous error that
+		// could cause a retry, and never advertise an unreadable spill path.
+		if jsonErr != nil {
+			proj.SpillPath = ""
+		}
+		if pathsErr != nil && proj.Changed != nil {
+			cp := proj.Changed.Clone()
+			cp.PathsRef = ""
+			proj.Changed = cp
+		}
+		note := fmt.Sprintf("promotion succeeded and changes are landed, but complete receipt spill could not be written (%s)", cause)
+		if proj.Error != "" {
+			proj.Error = runeclamp.Clamp(proj.Error+"; "+note, 300)
+		} else {
+			proj.Error = runeclamp.Clamp(note, 300)
+		}
+		proj = refitOverlayToolResult(proj)
+		return proj, nil
+	}
+
+	// Preview or uncommitted promote: remove any half-written file from this call
+	// and surface a bounded actionable error instead of an unreachable summary.
+	if wroteJSONHere && proj.SpillPath != "" {
+		_ = os.Remove(tooloutput.DiskPath(hostDataDir, proj.SpillPath))
+	}
+	return OverlayToolResult{}, fmt.Errorf("overlay assessment detail could not be written (%s); narrow the preview with path=\"<folder or file>\"", cause)
+}
+
+func spillWriteFailureSummary(jsonErr, pathsErr error) string {
+	switch {
+	case jsonErr != nil && pathsErr != nil:
+		return runeclamp.Clamp(fmt.Sprintf("json spill: %v; paths manifest: %v", jsonErr, pathsErr), 200)
+	case jsonErr != nil:
+		return runeclamp.Clamp(fmt.Sprintf("json spill: %v", jsonErr), 200)
+	default:
+		return runeclamp.Clamp(fmt.Sprintf("paths manifest: %v", pathsErr), 200)
+	}
+}
+
+func refitOverlayToolResult(proj OverlayToolResult) OverlayToolResult {
+	fits := func(p OverlayToolResult) bool {
+		raw, err := json.Marshal(p)
+		return err == nil && len(raw) <= MaxOverlayResultBytes
+	}
+	if fits(proj) {
+		return proj
+	}
+	for len(proj.ReadyResolutions) > 0 && !fits(proj) {
+		proj.ReadyResolutions = proj.ReadyResolutions[:len(proj.ReadyResolutions)-1]
+		proj.ReadyResolutionsOmitted++
+	}
+	for len(proj.ConflictDigest) > 0 && !fits(proj) {
+		proj.ConflictDigest = proj.ConflictDigest[:len(proj.ConflictDigest)-1]
+		proj.ConflictDigestOmitted++
+	}
+	for len(proj.NotClean) > 0 && !fits(proj) {
+		proj.NotClean = proj.NotClean[:len(proj.NotClean)-1]
+		proj.NotCleanOmitted++
+	}
 	return proj
 }
 
 func hasOverlayOmission(p OverlayToolResult) bool {
-	if p.PromoteAfterOmitted > 0 || p.BlockedByOmitted > 0 || p.OverlapOverlayIDsOmitted > 0 {
+	if p.PromoteAfterOmitted > 0 || p.BlockedByOmitted > 0 || p.OverlapOverlayIDsOmitted > 0 || p.SourceEvidenceRefsOmitted > 0 {
 		return true
 	}
-	if p.Changed != nil && p.Changed.Omitted > 0 {
+	if p.Changed != nil && (p.Changed.Omitted > 0 || p.Changed.GroupsOmitted > 0 || p.Changed.GroupsOmittedFiles > 0) {
 		return true
 	}
 	return p.NotCleanOmitted > 0 || p.ConflictDigestOmitted > 0 || p.ReadyResolutionsOmitted > 0
@@ -267,6 +363,7 @@ func shrinkPriority1ToFit(proj OverlayToolResult, applySpill func(OverlayToolRes
 	if proj.SourceEvidence != nil && !fits(proj) {
 		for len(proj.SourceEvidence.EvidenceRefs) > 0 && !fits(proj) {
 			proj.SourceEvidence.EvidenceRefs = proj.SourceEvidence.EvidenceRefs[:len(proj.SourceEvidence.EvidenceRefs)-1]
+			proj.SourceEvidenceRefsOmitted++
 		}
 	}
 	return proj
@@ -560,6 +657,11 @@ func ParsePromotePathsManifest(raw string) ([]PromotePathManifestRow, error) {
 
 // WritePromoteSpillPaths persists the line-per-path manifest beside the JSON spill.
 func WritePromoteSpillPaths(hostDataDir, overlayID string, rows []PromotePathManifestRow) (string, error) {
+	return WritePromoteSpillPathsWithCap(hostDataDir, overlayID, rows, 0)
+}
+
+// WritePromoteSpillPathsWithCap persists the line-per-path manifest with an optional byte cap override.
+func WritePromoteSpillPathsWithCap(hostDataDir, overlayID string, rows []PromotePathManifestRow, maxSpillBytes int) (string, error) {
 	hostDataDir = strings.TrimSpace(hostDataDir)
 	overlayID = strings.TrimSpace(overlayID)
 	if hostDataDir == "" || overlayID == "" {
@@ -567,8 +669,8 @@ func WritePromoteSpillPaths(hostDataDir, overlayID string, rows []PromotePathMan
 	}
 	rel := tooloutput.PromoteSpillPathsRelPath(overlayID)
 	raw := []byte(FormatPromotePathsManifest(rows))
-	if tooloutput.SpillFileTooLarge(len(raw), 0) {
-		return "", fmt.Errorf("promote paths manifest exceeds %d byte cap", tooloutput.EffectiveMaxSpillFileBytes(0))
+	if tooloutput.SpillFileTooLarge(len(raw), maxSpillBytes) {
+		return "", fmt.Errorf("promote paths manifest exceeds %d byte cap", tooloutput.EffectiveMaxSpillFileBytes(maxSpillBytes))
 	}
 	abs := filepath.Join(hostDataDir, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {

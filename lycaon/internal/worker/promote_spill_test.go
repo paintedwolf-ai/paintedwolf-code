@@ -51,11 +51,10 @@ func TestPreviewForSessionWritesSpillPathOnConflict(t *testing.T) {
 	}
 	out, err := svc.PreviewForSession(ctx, "parent-1", "job-spill", "hunks", []string{"d.go"})
 	testutil.FailErr(t, "PreviewForSession", err)
-	wantSpill := tooloutput.PromoteSpillRelPath("job-spill")
-	if out.SpillPath != wantSpill {
-		t.Fatalf("spill_path=%q want %q", out.SpillPath, wantSpill)
+	if !strings.HasPrefix(out.SpillPath, "promote-spills/job-spill-") || !strings.HasSuffix(out.SpillPath, ".json") {
+		t.Fatalf("spill_path=%q want promote-spills/job-spill-<nonce>.json", out.SpillPath)
 	}
-	data, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(dataDir, testdbseed.DefaultProjectID), wantSpill))
+	data, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(dataDir, testdbseed.DefaultProjectID), out.SpillPath))
 	testutil.FailErr(t, "read spill", err)
 	var spill api.WorkerMergeResult
 	testutil.FailErr(t, "unmarshal spill", json.Unmarshal(data, &spill))
@@ -281,8 +280,21 @@ func assertOverlayResultInvariants(t *testing.T, out api.WorkerMergeResult, proj
 		t.Fatalf("I3 violated: ready_resolutions(%d)+omitted(%d) != %d", len(proj.ReadyResolutions), proj.ReadyResolutionsOmitted, wantReady)
 	}
 
-	// I3: changed summary exactness.
+	// I3: source_evidence_refs_omitted accounts for dropped refs.
+	if out.SourceEvidence != nil && proj.SourceEvidence != nil {
+		if len(proj.SourceEvidence.EvidenceRefs)+proj.SourceEvidenceRefsOmitted != len(out.SourceEvidence.EvidenceRefs) {
+			t.Fatalf("I3 violated: source_evidence refs(%d)+omitted(%d) != %d",
+				len(proj.SourceEvidence.EvidenceRefs), proj.SourceEvidenceRefsOmitted, len(out.SourceEvidence.EvidenceRefs))
+		}
+	}
+
+	// I1 + I3: nested changed summary ceiling (4,096 bytes after paths_ref) and exactness.
 	if proj.Changed != nil {
+		changedRaw, err := json.Marshal(proj.Changed)
+		testutil.FailErr(t, "marshal nested changed", err)
+		if len(changedRaw) > workercompletion.MaxChangedPathSummaryBytes {
+			t.Fatalf("I1 violated on nested changed summary: len=%d > %d", len(changedRaw), workercompletion.MaxChangedPathSummaryBytes)
+		}
 		groupFiles := proj.Changed.GroupsOmittedFiles
 		for _, g := range proj.Changed.Groups {
 			groupFiles += g.Files
@@ -296,6 +308,13 @@ func assertOverlayResultInvariants(t *testing.T, out api.WorkerMergeResult, proj
 		}
 	}
 	return raw
+}
+
+func mustProjectOverlay(t *testing.T, out api.WorkerMergeResult) worker.OverlayToolResult {
+	t.Helper()
+	proj, err := worker.ProjectOverlayToolResult(out)
+	testutil.FailErr(t, "ProjectOverlayToolResult", err)
+	return proj
 }
 
 func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
@@ -334,7 +353,7 @@ func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
 					out.OverlapOverlayIDs = append(out.OverlapOverlayIDs, fmt.Sprintf("result-overlap-%02d", i))
 				}
 			}
-			proj := worker.ProjectOverlayToolResult(out)
+			proj := mustProjectOverlay(t, out)
 			assertOverlayResultInvariants(t, out, proj)
 			if tc.name == "many_handles" {
 				if len(proj.PromoteAfter) != worker.MaxOverlayHandleList || proj.PromoteAfterOmitted != 36 {
@@ -368,7 +387,7 @@ func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
 			conflicts = 0
 		}
 		out := makeSyntheticMergeResult(mode, st, clean, conflicts, dropped, pathLen, resBytes, "", fmt.Sprintf("rand-%d", i))
-		proj := worker.ProjectOverlayToolResult(out)
+		proj := mustProjectOverlay(t, out)
 		assertOverlayResultInvariants(t, out, proj)
 	}
 }
@@ -376,7 +395,7 @@ func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
 func TestConflictsNeverCrowdedOutByCleanPaths(t *testing.T) {
 	hostDir := t.TempDir()
 	out := makeSyntheticMergeResult("preview", api.WorkerMergeStatusPending, 3574, 3, 0, 32, 256, hostDir, "crowd-check")
-	proj := worker.ProjectOverlayToolResult(out)
+	proj := mustProjectOverlay(t, out)
 	assertOverlayResultInvariants(t, out, proj)
 	if len(proj.NotClean) != 3 || proj.NotCleanOmitted != 0 {
 		t.Fatalf("not_clean=%d omitted=%d want 3, 0", len(proj.NotClean), proj.NotCleanOmitted)
@@ -412,7 +431,7 @@ func TestOversizedResolutionOmittedWholeAndCounted(t *testing.T) {
 			Path: item.path, Status: api.WorkerPromotePathOutcomeConflict, Action: api.WorkerPromoteResolutionActionKeepBoth, ProposedContent: item.payload,
 		})
 	}
-	proj := worker.ProjectOverlayToolResult(out)
+	proj := mustProjectOverlay(t, out)
 	assertOverlayResultInvariants(t, out, proj)
 	if len(proj.NotClean) != 2 || len(proj.ConflictDigest) != 2 {
 		t.Fatalf("expected both conflicts in not_clean and conflict_digest: not_clean=%d digest=%d", len(proj.NotClean), len(proj.ConflictDigest))
@@ -459,19 +478,21 @@ func TestPromotePathsManifestReachabilityAndFlat25(t *testing.T) {
 		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean})
 		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
 	}
-	proj := worker.ProjectOverlayToolResult(out)
+	proj := mustProjectOverlay(t, out)
 	assertOverlayResultInvariants(t, out, proj)
 	if proj.Changed == nil || len(proj.Changed.Sample) != 24 || proj.Changed.Omitted != 1 {
 		t.Fatalf("expected 24 sampled and 1 omitted, got %+v", proj.Changed)
 	}
-	wantPathsRef := tooloutput.PromoteSpillPathsRelPath("flat25")
-	if proj.Changed.PathsRef != wantPathsRef {
-		t.Fatalf("paths_ref=%q want %q", proj.Changed.PathsRef, wantPathsRef)
+	if !strings.HasPrefix(proj.Changed.PathsRef, "promote-spills/flat25-") || !strings.HasSuffix(proj.Changed.PathsRef, ".paths") {
+		t.Fatalf("paths_ref=%q want promote-spills/flat25-<nonce>.paths", proj.Changed.PathsRef)
 	}
-	if proj.SpillPath != tooloutput.PromoteSpillRelPath("flat25") {
-		t.Fatalf("spill_path=%q", proj.SpillPath)
+	if !strings.HasPrefix(proj.SpillPath, "promote-spills/flat25-") || !strings.HasSuffix(proj.SpillPath, ".json") {
+		t.Fatalf("spill_path=%q want promote-spills/flat25-<nonce>.json", proj.SpillPath)
 	}
-	rawManifest, err := os.ReadFile(tooloutput.DiskPath(hostDir, wantPathsRef))
+	if strings.TrimSuffix(proj.SpillPath, ".json") != strings.TrimSuffix(proj.Changed.PathsRef, ".paths") {
+		t.Fatalf("mismatched paired spill keys: %q vs %q", proj.SpillPath, proj.Changed.PathsRef)
+	}
+	rawManifest, err := os.ReadFile(tooloutput.DiskPath(hostDir, proj.Changed.PathsRef))
 	testutil.FailErr(t, "read .paths manifest", err)
 	rows, err := worker.ParsePromotePathsManifest(string(rawManifest))
 	testutil.FailErr(t, "parse .paths manifest", err)
@@ -585,7 +606,7 @@ func TestPromotePathsManifestRealFilesystemBoundaryDecision001(t *testing.T) {
 	out, err := svc.PreviewForSession(ctx, "parent-1", "job-boundary", "hunks", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 	out.ResultHandle = "result-boundary"
-	proj := worker.ProjectOverlayToolResult(out)
+	proj := mustProjectOverlay(t, out)
 	assertOverlayResultInvariants(t, out, proj)
 	if proj.Changed == nil || proj.Changed.PathsRef == "" {
 		t.Fatalf("expected paths_ref on 27 changed files, got %+v", proj.Changed)
@@ -653,7 +674,7 @@ func TestPreviewOverlayDescendantSelectionAndPrefixNonMatch(t *testing.T) {
 	if len(outBuild.Paths) != 3 {
 		t.Fatalf(".build paths=%v want 3", outBuild.Paths)
 	}
-	projBuild := worker.ProjectOverlayToolResult(outBuild)
+	projBuild := mustProjectOverlay(t, outBuild)
 	if projBuild.Changed == nil || projBuild.Changed.Files != 3 {
 		t.Fatalf(".build changed=%+v", projBuild.Changed)
 	}
@@ -781,7 +802,7 @@ func TestBR02RenderReceipts(t *testing.T) {
 		{"receipt-3574-clean.json", "merge", api.WorkerMergeStatusMerged, 3574, 0},
 	} {
 		out := makeSyntheticMergeResult(spec.mode, spec.status, spec.clean, spec.conflicts, 0, 32, 120, hostDir, strings.TrimSuffix(spec.name, ".json"))
-		proj := worker.ProjectOverlayToolResult(out)
+		proj := mustProjectOverlay(t, out)
 		raw := assertOverlayResultInvariants(t, out, proj)
 		pretty, err := json.MarshalIndent(proj, "", "  ")
 		testutil.FailErr(t, "indent", err)
@@ -800,7 +821,7 @@ func TestBR02RenderReceipts(t *testing.T) {
 
 	// 2. Oversized 200 KB resolution.
 	outBig := makeSyntheticMergeResult("preview", api.WorkerMergeStatusPending, 100, 1, 0, 32, 200<<10, hostDir, "oversized-200kb")
-	projBig := worker.ProjectOverlayToolResult(outBig)
+	projBig := mustProjectOverlay(t, outBig)
 	rawBig := assertOverlayResultInvariants(t, outBig, projBig)
 	prettyBig, _ := json.MarshalIndent(projBig, "", "  ")
 	writeReceipt("preview-oversized-200kb.json", fmt.Sprintf("// serialized_bytes=%d\n%s\n", len(rawBig), string(prettyBig)))
@@ -828,5 +849,221 @@ func TestBR02RenderReceipts(t *testing.T) {
 			"remaining_overlay_paths": sample,
 		}, fmtReject)
 		writeReceipt(fmt.Sprintf("reject-no-paths-%d.txt", count), fmt.Sprintf("bytes=%d\n\n%s\n", len(errN.Error()), errN.Error()))
+	}
+}
+
+func TestTwoFilteredPreviewsOfSameOverlayDoNotOverwriteSpills(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	branch := filepath.Join(dir, settingsoverlay.DirName(), "overlays", "job-two-views")
+	for i := 0; i < 26; i++ {
+		for _, folder := range []string{"alpha", "beta"} {
+			abs := filepath.Join(branch, folder, fmt.Sprintf("f%02d.go", i))
+			testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(abs), 0o755))
+			testutil.FailErr(t, "write", os.WriteFile(abs, []byte(folder+"\n"), 0o644))
+		}
+	}
+	task := &api.WorkerTask{
+		ID:                    "job-two-views",
+		ParentSessionID:       "parent-1",
+		ProjectID:             testdbseed.DefaultProjectID,
+		WorkspacePath:         dir,
+		WorkspaceRoot:         branch,
+		MergeStatus:           api.WorkerMergeStatusPending,
+		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"alpha/**"}},
+		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{}),
+		Status:                api.WorkerStatusComplete,
+	}
+	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
+	dataDir := t.TempDir()
+	svc := &worker.MergeService{
+		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task},
+		Reject:  mergeRejectFmt(t),
+		DataDir: dataDir,
+	}
+
+	outAlpha, err := svc.PreviewForSession(ctx, "parent-1", "job-two-views", "hunks", []string{"alpha"})
+	testutil.FailErr(t, "PreviewForSession(alpha)", err)
+	projAlpha := mustProjectOverlay(t, outAlpha)
+	assertOverlayResultInvariants(t, outAlpha, projAlpha)
+
+	outBeta, err := svc.PreviewForSession(ctx, "parent-1", "job-two-views", "hunks", []string{"beta"})
+	testutil.FailErr(t, "PreviewForSession(beta)", err)
+	projBeta := mustProjectOverlay(t, outBeta)
+	assertOverlayResultInvariants(t, outBeta, projBeta)
+
+	if projAlpha.SpillPath == "" || projBeta.SpillPath == "" {
+		t.Fatalf("expected spill paths on both previews: alpha=%q beta=%q", projAlpha.SpillPath, projBeta.SpillPath)
+	}
+	if projAlpha.SpillPath == projBeta.SpillPath {
+		t.Fatalf("two previews of same overlay reused identical spill_path %q", projAlpha.SpillPath)
+	}
+	if projAlpha.Changed.PathsRef == projBeta.Changed.PathsRef {
+		t.Fatalf("two previews of same overlay reused identical paths_ref %q", projAlpha.Changed.PathsRef)
+	}
+
+	hostDir := project.HostDataDir(dataDir, testdbseed.DefaultProjectID)
+	for _, check := range []struct {
+		name   string
+		proj   worker.OverlayToolResult
+		prefix string
+		scope  bool
+	}{
+		{"alpha", projAlpha, "alpha/", true},
+		{"beta", projBeta, "beta/", false},
+	} {
+		rawPaths, err := os.ReadFile(tooloutput.DiskPath(hostDir, check.proj.Changed.PathsRef))
+		testutil.FailErr(t, "read .paths "+check.name, err)
+		rows, err := worker.ParsePromotePathsManifest(string(rawPaths))
+		testutil.FailErr(t, "parse .paths "+check.name, err)
+		if len(rows) != 26 {
+			t.Fatalf("%s manifest rows=%d want 26", check.name, len(rows))
+		}
+		for _, r := range rows {
+			if !strings.HasPrefix(r.Path, check.prefix) || r.Outcome != api.WorkerPromotePathOutcomeClean || r.InScope != check.scope {
+				t.Fatalf("%s manifest row mismatch: %+v", check.name, r)
+			}
+		}
+		rawJSON, err := os.ReadFile(tooloutput.DiskPath(hostDir, check.proj.SpillPath))
+		testutil.FailErr(t, "read .json "+check.name, err)
+		var spill api.WorkerMergeResult
+		testutil.FailErr(t, "unmarshal .json "+check.name, json.Unmarshal(rawJSON, &spill))
+		if len(spill.Paths) != 26 || !strings.HasPrefix(spill.Paths[0], check.prefix) {
+			t.Fatalf("%s spill JSON paths=%v", check.name, spill.Paths)
+		}
+	}
+}
+
+func TestSpillFailureOverCapPreviewAndCommittedPromote(t *testing.T) {
+	hostDir := t.TempDir()
+
+	// 1. Preview over configured spill cap: must return a bounded actionable error
+	// instead of an apparently successful shortened preview with no spill.
+	outPreview := makeSyntheticMergeResult("preview", api.WorkerMergeStatusPending, 40, 0, 0, 32, 0, hostDir, "overcap-preview")
+	outPreview.SpillMaxBytes = 64
+	_, err := worker.ProjectOverlayToolResult(outPreview)
+	if err == nil {
+		t.Fatal("expected error when preview spill exceeds cap")
+	}
+	if len(err.Error()) > 512 || !strings.Contains(err.Error(), "cap") {
+		t.Fatalf("expected bounded actionable cap error, got %q", err.Error())
+	}
+
+	// 2. Post-mutation committed promote over spill cap: must keep merge_status=merged,
+	// advertise no nonexistent spill_path/paths_ref, and explain clearly in error.
+	outMerge := makeSyntheticMergeResult("merge", api.WorkerMergeStatusMerged, 40, 0, 0, 32, 0, hostDir, "overcap-merge")
+	outMerge.SpillMaxBytes = 64
+	projMerge, err := worker.ProjectOverlayToolResult(outMerge)
+	testutil.FailErr(t, "committed promote should not return ambiguous error", err)
+	assertOverlayResultInvariants(t, outMerge, projMerge)
+	if projMerge.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("status=%q want merged", projMerge.Status)
+	}
+	if projMerge.SpillPath != "" {
+		t.Fatalf("spill_path=%q must be empty when spill write failed", projMerge.SpillPath)
+	}
+	if projMerge.Changed != nil && projMerge.Changed.PathsRef != "" {
+		t.Fatalf("paths_ref=%q must be empty when spill write failed", projMerge.Changed.PathsRef)
+	}
+	if !strings.Contains(projMerge.Error, "promotion succeeded") {
+		t.Fatalf("expected unambiguous post-mutation error note, got %q", projMerge.Error)
+	}
+}
+
+func TestSpillFailureSecondWritePreviewAndCommittedPromote(t *testing.T) {
+	hostDir := t.TempDir()
+
+	// Pre-create a directory at the .paths target so the first write (.json) succeeds
+	// and the second write (.paths) fails.
+	spillID := "second-write-fail"
+	pathsAbs := tooloutput.DiskPath(hostDir, tooloutput.PromoteSpillPathsRelPath(spillID))
+	testutil.FailErr(t, "mkdir blocking .paths target", os.MkdirAll(pathsAbs, 0o755))
+
+	// 1. Preview: must fail with bounded error and clean up the orphaned .json file.
+	outPreview := makeSyntheticMergeResult("preview", api.WorkerMergeStatusPending, 40, 0, 0, 32, 0, hostDir, "sw-preview")
+	outPreview.SpillID = spillID
+	_, err := worker.ProjectOverlayToolResult(outPreview)
+	if err == nil {
+		t.Fatal("expected error when second write (.paths) fails on preview")
+	}
+	jsonAbs := tooloutput.DiskPath(hostDir, tooloutput.PromoteSpillRelPath(spillID))
+	if _, statErr := os.Stat(jsonAbs); !os.IsNotExist(statErr) {
+		t.Fatalf("expected orphaned .json spill %q to be removed on .paths failure, statErr=%v", jsonAbs, statErr)
+	}
+
+	// 2. Committed promote: keeps merge_status=merged, clears unreadable paths_ref,
+	// and states unambiguously that promotion succeeded while manifest write failed.
+	outMerge := makeSyntheticMergeResult("merge", api.WorkerMergeStatusMerged, 40, 0, 0, 32, 0, hostDir, "sw-merge")
+	outMerge.SpillID = spillID
+	projMerge, err := worker.ProjectOverlayToolResult(outMerge)
+	testutil.FailErr(t, "committed promote should not return ambiguous error on .paths failure", err)
+	assertOverlayResultInvariants(t, outMerge, projMerge)
+	if projMerge.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("status=%q want merged", projMerge.Status)
+	}
+	if projMerge.Changed != nil && projMerge.Changed.PathsRef != "" {
+		t.Fatalf("paths_ref=%q must be empty when .paths write failed", projMerge.Changed.PathsRef)
+	}
+	if !strings.Contains(projMerge.Error, "promotion succeeded") {
+		t.Fatalf("expected unambiguous post-mutation note, got %q", projMerge.Error)
+	}
+}
+
+func TestGroupsOmittedTriggersSpillEvenWhenAllPathsFitInSample(t *testing.T) {
+	hostDir := t.TempDir()
+	// 13 distinct top-level folders, 1 file each: all 13 paths fit in Sample (cap 24,
+	// so changed.Omitted == 0), but 13 > MaxChangedPathGroups (12) so GroupsOmitted == 1.
+	out := api.WorkerMergeResult{
+		JobID:        "groups-omitted",
+		ResultHandle: "result-groups-omitted",
+		Mode:         "preview",
+		Status:       api.WorkerMergeStatusPending,
+		SpillHostDir: hostDir,
+	}
+	for i := 0; i < 13; i++ {
+		p := fmt.Sprintf("dir%02d/file.go", i)
+		out.Paths = append(out.Paths, p)
+		out.CleanPaths = append(out.CleanPaths, p)
+		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean})
+		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
+	}
+	proj := mustProjectOverlay(t, out)
+	assertOverlayResultInvariants(t, out, proj)
+	if proj.Changed == nil || proj.Changed.Omitted != 0 || proj.Changed.GroupsOmitted != 1 {
+		t.Fatalf("expected omitted=0 groups_omitted=1, got %+v", proj.Changed)
+	}
+	if proj.SpillPath == "" || proj.Changed.PathsRef == "" {
+		t.Fatalf("GroupsOmitted > 0 must trigger spill_path and paths_ref: spill=%q paths_ref=%q", proj.SpillPath, proj.Changed.PathsRef)
+	}
+}
+
+func TestShrinkPriority1AccountsForSourceEvidenceRefsAndNestedChangedCeiling(t *testing.T) {
+	hostDir := t.TempDir()
+
+	// 1. Huge SourceEvidence.EvidenceRefs forcing Priority 1 shrinking must account
+	// for every omitted ref in SourceEvidenceRefsOmitted.
+	out := makeSyntheticMergeResult("preview", api.WorkerMergeStatusPending, 30, 0, 0, 150, 0, hostDir, "ev-refs")
+	refs := make([]string, 40)
+	for i := range refs {
+		refs[i] = fmt.Sprintf("ref-%02d-%s", i, strings.Repeat("r", 600))
+	}
+	out.SourceEvidence = &api.WorkerSourceEvidence{
+		Kind:         "source_validation",
+		Status:       "satisfied",
+		EvidenceRefs: refs,
+	}
+	proj := mustProjectOverlay(t, out)
+	assertOverlayResultInvariants(t, out, proj)
+	if proj.SourceEvidenceRefsOmitted == 0 {
+		t.Fatalf("expected SourceEvidenceRefsOmitted > 0 when huge evidence refs shrink Priority 1")
+	}
+
+	// 2. Nested changed summary near 4,096 bytes before paths_ref must still be <= 4,096
+	// bytes AFTER paths_ref is attached, with I3 exactness preserved.
+	outNear := makeSyntheticMergeResult("preview", api.WorkerMergeStatusPending, 40, 0, 0, 190, 0, hostDir, "near-4096-changed")
+	projNear := mustProjectOverlay(t, outNear)
+	assertOverlayResultInvariants(t, outNear, projNear)
+	if projNear.Changed == nil || projNear.Changed.PathsRef == "" {
+		t.Fatalf("expected paths_ref on near-4096 changed summary")
 	}
 }
