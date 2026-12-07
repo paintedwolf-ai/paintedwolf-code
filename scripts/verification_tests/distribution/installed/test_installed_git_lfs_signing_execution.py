@@ -215,6 +215,22 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
             desktop_git_lfs_signing._git_region(ui, chip)
         ui.find.assert_not_called()
 
+    def test_missing_git_region_retains_exact_disclosure_state(self):
+        ui, chip = mock.MagicMock(), mock.MagicMock()
+        chip.getRelationSet.return_value = []
+        chip.getState.return_value.contains.return_value = True
+        unavailable = CaseUnavailable('installed Git landmark is unavailable')
+        unavailable.observations = {'desktop_control': {'inventory_complete': True}}
+        ui.find.side_effect = unavailable
+        with mock.patch.object(desktop_git_lfs_signing.time, 'monotonic', side_effect=[0, 0, 5]), \
+                mock.patch.object(desktop_git_lfs_signing.time, 'sleep'):
+            with self.assertRaises(CaseUnavailable) as failure:
+                desktop_git_lfs_signing._git_region(ui, chip)
+        self.assertEqual(failure.exception.observations, {
+            'desktop_control': {'inventory_complete': True},
+            'git_disclosure': {'expanded': True},
+        })
+
     def test_git_region_requires_a_unique_visible_signing_checkbox(self):
         ui = mock.MagicMock()
         ui.api.ROLE_CHECK_BOX = 7

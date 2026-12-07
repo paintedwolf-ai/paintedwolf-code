@@ -154,17 +154,17 @@ def _git_region(ui, chip):
                 raise CaseUnavailable('installed Git control does not identify a unique panel')
             node = relation.getTarget(0)
             state = node.getState()
-            same_window = node.get_application() == chip.get_application()
+            same_application = node.get_application() == chip.get_application()
             named_region = node.getRole() == ui.api.ROLE_LANDMARK and node.name == 'Git'
             showing = state.contains(ui.api.STATE_SHOWING)
             defunct = state.contains(ui.api.STATE_DEFUNCT)
             disclosure['controlled_region'] = {
-                'same_application': same_window, 'named_region': named_region,
+                'same_application': same_application, 'named_region': named_region,
                 'showing': showing, 'defunct': defunct,
             }
             # Non-interactive containers need not report enabled and sensitive.
             # The signing controls inside this region are checked independently.
-            if same_window and named_region and showing and not defunct:
+            if same_application and named_region and showing and not defunct:
                 return node
         time.sleep(0.05)
     try:
