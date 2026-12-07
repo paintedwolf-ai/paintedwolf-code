@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -156,7 +157,7 @@ func (d ApprovalAuthorityDelta) validate() error {
 			return fmt.Errorf("grant has unrelated fields")
 		}
 		if p := d.Grant.Predicate.Path; p != nil {
-			if d.Grant.Predicate.Category != ApprovalGrantCategoryPath || strings.TrimSpace(p.Path) == "" || !filepath.IsAbs(p.Path) || !p.Access.Valid() {
+			if d.Grant.Predicate.Category != ApprovalGrantCategoryPath || strings.TrimSpace(p.Path) == "" || !validGrantPath(p.Path) || !p.Access.Valid() {
 				return fmt.Errorf("grant path predicate is invalid")
 			}
 		}
@@ -229,6 +230,18 @@ func (d ApprovalAuthorityDelta) validate() error {
 
 func (d ApprovalAuthorityDelta) hasGrant() bool {
 	return d.Grant != nil && strings.TrimSpace(d.Grant.ID) != ""
+}
+
+func validGrantPath(path string) bool {
+	if filepath.IsAbs(path) {
+		return true
+	}
+	if quoted, ok := strings.CutPrefix(path, "Bytes "); ok {
+		if unquoted, err := strconv.Unquote(quoted); err == nil {
+			return filepath.IsAbs(unquoted)
+		}
+	}
+	return false
 }
 
 // approvalDirectoryScopes preserves host candidate order before ladder sorting.
