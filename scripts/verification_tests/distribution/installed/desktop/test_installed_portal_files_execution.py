@@ -596,8 +596,9 @@ class PortalFileDriverTests(unittest.TestCase):
         run_mock.assert_not_called()
 
     def test_default_unimplemented_hooks_and_unknown_case_fail_honestly(self):
-        with self.assertRaises(CaseUnavailable):
-            desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+        with mock.patch.object(desktop_portal_files.shutil, "which", return_value=None):
+            with self.assertRaises(CaseUnavailable):
+                desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
         with self.assertRaises(CaseUnavailable):
             desktop_portal_files._verify_portal_loss_fail_closed(BINDING)
         with tempfile.TemporaryDirectory() as tmp:
@@ -895,64 +896,409 @@ class PortalFileDriverTests(unittest.TestCase):
             '   array [\n'
             '      dict entry(\n'
             '         string "uris"\n'
-            '         variant array [ string "file:///home/paintedwolf-test/d253-pick-folder" ]\n'
+            '         variant array [ string "file:///home/paintedwolf-test/d253-pick-folder" '
+            'string "file:///home/paintedwolf-test/d253-pick-folder" ]\n'
+            '      )\n'
+            '   ]\n'
+            'signal time=2.1 sender=:1.8 -> destination=:1.4 serial=31 '
+            'path=/org/freedesktop/portal/desktop/request/1_4/other; '
+            'interface=org.freedesktop.portal.Request; member=Response\n'
+            '   uint32 0\n'
+            '   array [\n'
+            '      dict entry(\n'
+            '         string "uris"\n'
+            '         variant array [ string "file:///home/paintedwolf-test/wrong-folder" ]\n'
             '      )\n'
             '   ]\n'
         )
         self.assertEqual(
-            desktop_portal_files._parse_accepted_folder_uris(accepted_log),
+            desktop_portal_files._parse_accepted_folder_uris(
+                accepted_log, request_path="/org/freedesktop/portal/desktop/request/1_4/t2"
+            ),
             ["file:///home/paintedwolf-test/d253-pick-folder"],
+        )
+        self.assertEqual(
+            desktop_portal_files._parse_accepted_folder_uris(
+                accepted_log, request_path="/org/freedesktop/portal/desktop/request/1_4/missing"
+            ),
+            [],
         )
         self.assertEqual(desktop_portal_files._parse_accepted_folder_uris(_CANCEL_SIGNAL_LOG), [])
 
-        # Without xrandr/xdotool, _verify_small_screen_geometry_and_folder_return raises CaseUnavailable honestly
+        # Refusal for unsupported environments: missing tools, Wayland host, Wayland session, missing DISPLAY,
+        # xrandr --current without 800x600, and xrandr -s 800x600 failure (which must NOT restore orig_mode).
         with mock.patch.object(desktop_portal_files.shutil, "which", return_value=None):
             with self.assertRaises(CaseUnavailable):
                 desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
 
-        # With mocked xrandr (800x600) + xdotool + portal Response uint32 0, returns structured contract
-        fake_app = _FakeApp()
-        fake_app.observations["session"] = {"Display": ":0", "Type": "x11"}
-
-        class _FakeMonitor:
-            def __init__(self, _env):
-                pass
-            def __enter__(self):
-                return self
-            def __exit__(self, *args):
-                return False
-            def snapshot(self):
-                return accepted_log
-
-        def fake_run(cmd, **kwargs):
-            if cmd[0] == "/usr/bin/xrandr" and "--current" in cmd:
-                return SimpleNamespace(returncode=0, stdout="Screen 0: current 1280 x 900\n   800x600 60.00\n", stderr="")
-            if cmd[0] == "/usr/bin/xrandr" and "-s" in cmd:
-                return SimpleNamespace(returncode=0, stdout="", stderr="")
-            if cmd[0] == "/usr/bin/xdotool" and "search" in cmd:
-                return SimpleNamespace(returncode=0, stdout="23071331\n", stderr="")
-            if cmd[0] == "/usr/bin/xdotool" and "getwindowgeometry" in cmd:
-                return SimpleNamespace(returncode=0, stdout="WINDOW=23071331\nX=2\nY=40\nWIDTH=798\nHEIGHT=575\n", stderr="")
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
-
         with (
-            mock.patch.dict(desktop_portal_files.os.environ, {"DISPLAY": ":0"}, clear=False),
+            mock.patch.dict(
+                desktop_portal_files.os.environ,
+                {"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland"},
+                clear=False,
+            ),
             mock.patch.object(desktop_portal_files.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
-            mock.patch.object(desktop_portal_files, "InstalledApp", return_value=fake_app),
+        ):
+            with self.assertRaises(CaseUnavailable):
+                desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+
+        wl_app = _FakeApp()
+        wl_app.observations["session"] = {"Type": "wayland", "Display": ":0"}
+        with (
+            mock.patch.dict(
+                desktop_portal_files.os.environ,
+                {"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"},
+                clear=False,
+            ),
+            mock.patch.object(desktop_portal_files.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(desktop_portal_files, "InstalledApp", return_value=wl_app),
+            mock.patch.object(desktop_portal_files, "session_environment", return_value={"DISPLAY": ":0"}),
+        ):
+            with self.assertRaises(CaseUnavailable):
+                desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+        self.assertTrue(wl_app.stopped)
+
+        no_800_app = _FakeApp()
+        no_800_app.observations["session"] = {"Type": "x11", "Display": ":0"}
+        with (
+            mock.patch.dict(
+                desktop_portal_files.os.environ,
+                {"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"},
+                clear=False,
+            ),
+            mock.patch.object(desktop_portal_files.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(desktop_portal_files, "InstalledApp", return_value=no_800_app),
             mock.patch.object(desktop_portal_files, "session_environment", return_value={"DISPLAY": ":0"}),
             mock.patch.object(desktop_portal_files, "_check_portal_available", return_value=None),
-            mock.patch.object(desktop_portal_files, "_DbusPortalMonitor", _FakeMonitor),
-            mock.patch.object(desktop_portal_files, "DesktopUI", lambda _a: _FakeUI(_a, on_open_click=lambda: None)),
-            mock.patch.object(desktop_portal_files, "_dismiss_onboarding", return_value=[]),
-            mock.patch.object(desktop_portal_files, "_navigate_to_home_for_open_folder", return_value=[]),
-            mock.patch.object(desktop_portal_files, "_click_open_folder", return_value="Open a folder\u2026"),
-            mock.patch.object(desktop_portal_files, "_select_portal_folder_via_ui", return_value={"clicked_button": "Select"}),
-            mock.patch.object(desktop_portal_files, "_verify_app_alive_and_focused", return_value={"health": 200}),
-            mock.patch.object(desktop_portal_files.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(
+                desktop_portal_files.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=0, stdout="Screen 0: current 1280 x 900\n   1024x768 60.00\n", stderr=""),
+            ),
+        ):
+            with self.assertRaises(CaseUnavailable):
+                desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+
+        set_fail_cmds: list[list[str]] = []
+
+        def fake_set_fail(cmd, **kwargs):
+            set_fail_cmds.append(list(cmd))
+            if "--current" in cmd:
+                return SimpleNamespace(returncode=0, stdout="Screen 0: current 1280 x 900\n   800x600 60.00\n", stderr="")
+            return SimpleNamespace(returncode=1, stdout="", stderr="mode failed")
+
+        set_fail_app = _FakeApp()
+        set_fail_app.observations["session"] = {"Type": "x11", "Display": ":0"}
+        with (
+            mock.patch.dict(
+                desktop_portal_files.os.environ,
+                {"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"},
+                clear=False,
+            ),
+            mock.patch.object(desktop_portal_files.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(desktop_portal_files, "InstalledApp", return_value=set_fail_app),
+            mock.patch.object(desktop_portal_files, "session_environment", return_value={"DISPLAY": ":0"}),
+            mock.patch.object(desktop_portal_files, "_check_portal_available", return_value=None),
+            mock.patch.object(desktop_portal_files.subprocess, "run", side_effect=fake_set_fail),
+        ):
+            with self.assertRaises(CaseUnavailable):
+                desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+        self.assertEqual(set_fail_cmds, [["/usr/bin/xrandr", "--current"], ["/usr/bin/xrandr", "-s", "800x600"]])
+
+        # Happy path: mocked xrandr (800x600) + xdotool + portal OpenFile + Response uint32 0,
+        # verifies structured contract AND restoration of original display mode + cleanup of created fixture dir.
+        with tempfile.TemporaryDirectory() as fake_home:
+            home_path = Path(fake_home)
+            fake_app = _FakeApp()
+            fake_app.observations["session"] = {"Display": ":0", "Type": "x11"}
+            run_cmds: list[list[str]] = []
+
+            class _FakeSmallScreenMonitor:
+                def __init__(self, _env):
+                    self.calls = 0
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def snapshot(self):
+                    self.calls += 1
+                    if self.calls == 1:
+                        return _OPEN_FILE_LOG_TWO
+                    return _OPEN_FILE_LOG_TWO + accepted_log
+
+            search_polls = {"n": 0}
+
+            def fake_run(cmd, **kwargs):
+                run_cmds.append(list(cmd))
+                if cmd[0] == "/usr/bin/xrandr" and "--current" in cmd:
+                    return SimpleNamespace(returncode=0, stdout="Screen 0: current 1280 x 900\n   800x600 60.00\n", stderr="")
+                if cmd[0] == "/usr/bin/xrandr" and "-s" in cmd:
+                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+                if cmd[0] == "/usr/bin/xdotool" and "search" in cmd:
+                    search_polls["n"] += 1
+                    return SimpleNamespace(returncode=0, stdout="" if search_polls["n"] == 1 else "23071331\n", stderr="")
+                if cmd[0] == "/usr/bin/xdotool" and "getwindowgeometry" in cmd:
+                    return SimpleNamespace(returncode=0, stdout="WINDOW=23071331\nX=2\nY=40\nWIDTH=798\nHEIGHT=575\n", stderr="")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with (
+                mock.patch.dict(
+                    desktop_portal_files.os.environ,
+                    {"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"},
+                    clear=False,
+                ),
+                mock.patch.object(desktop_portal_files.Path, "home", return_value=home_path),
+                mock.patch.object(desktop_portal_files.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+                mock.patch.object(desktop_portal_files, "InstalledApp", return_value=fake_app),
+                mock.patch.object(desktop_portal_files, "session_environment", return_value={"DISPLAY": ":0"}),
+                mock.patch.object(desktop_portal_files, "_check_portal_available", return_value=None),
+                mock.patch.object(desktop_portal_files, "_DbusPortalMonitor", _FakeSmallScreenMonitor),
+                mock.patch.object(desktop_portal_files, "DesktopUI", lambda _a: _FakeUI(_a, on_open_click=lambda _n: None)),
+                mock.patch.object(desktop_portal_files, "_dismiss_onboarding", return_value=[]),
+                mock.patch.object(desktop_portal_files, "_navigate_to_home_for_open_folder", return_value=[]),
+                mock.patch.object(desktop_portal_files, "_click_open_folder", return_value="Open a folder\u2026"),
+                mock.patch.object(desktop_portal_files, "_select_portal_folder_via_ui", return_value={"clicked_button": "Select"}),
+                mock.patch.object(desktop_portal_files, "_verify_app_alive_and_focused", return_value={"health": 200}),
+                mock.patch.object(desktop_portal_files.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
+            ):
+                res = desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+            self.assertTrue(res["small_screen_constrained"])
+            self.assertEqual(res["viewport"], "800x600")
+            self.assertEqual(res["response_code"], 0)
+            self.assertEqual(res["returned_folder_path"], "/home/paintedwolf-test/d253-pick-folder")
+            self.assertIn(["/usr/bin/xrandr", "-s", "1280x900"], run_cmds)
+            self.assertFalse((home_path / "pw-small-screen-pick-fixture").exists())
+
+            # Failure paths (missing portal window AND missing Response uint32 0) MUST still restore original display mode!
+            for fail_mode in ("no_portal_window", "no_response"):
+                fail_cmds: list[list[str]] = []
+                clock = {"t": 0.0}
+
+                def tick():
+                    clock["t"] += 5.0
+                    return clock["t"]
+
+                class _EmptyMonitor:
+                    def __init__(self, _env):
+                        pass
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *args):
+                        return False
+
+                    def snapshot(self):
+                        return ""
+
+                def fake_fail_run(cmd, **kwargs):
+                    fail_cmds.append(list(cmd))
+                    if cmd[0] == "/usr/bin/xrandr" and "--current" in cmd:
+                        return SimpleNamespace(returncode=0, stdout="Screen 0: current 1280 x 900\n   800x600 60.00\n", stderr="")
+                    if cmd[0] == "/usr/bin/xrandr" and "-s" in cmd:
+                        return SimpleNamespace(returncode=0, stdout="", stderr="")
+                    if cmd[0] == "/usr/bin/xdotool" and "search" in cmd:
+                        out = "" if fail_mode == "no_portal_window" else "23071331\n"
+                        return SimpleNamespace(returncode=0, stdout=out, stderr="")
+                    return SimpleNamespace(returncode=0, stdout="WIDTH=798\nHEIGHT=575\n", stderr="")
+
+                preexisting = home_path / "pw-small-screen-pick-fixture"
+                if fail_mode == "no_response":
+                    preexisting.mkdir(parents=True, exist_ok=True)
+                fail_app = _FakeApp()
+                fail_app.observations["session"] = {"Display": ":0", "Type": "x11"}
+                with (
+                    mock.patch.dict(
+                        desktop_portal_files.os.environ,
+                        {"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"},
+                        clear=False,
+                    ),
+                    mock.patch.object(desktop_portal_files.Path, "home", return_value=home_path),
+                    mock.patch.object(desktop_portal_files.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+                    mock.patch.object(desktop_portal_files, "InstalledApp", return_value=fail_app),
+                    mock.patch.object(desktop_portal_files, "session_environment", return_value={"DISPLAY": ":0"}),
+                    mock.patch.object(desktop_portal_files, "_check_portal_available", return_value=None),
+                    mock.patch.object(desktop_portal_files, "_DbusPortalMonitor", _EmptyMonitor),
+                    mock.patch.object(desktop_portal_files, "DesktopUI", lambda _a: _FakeUI(_a, on_open_click=lambda _n: None)),
+                    mock.patch.object(desktop_portal_files, "_dismiss_onboarding", return_value=[]),
+                    mock.patch.object(desktop_portal_files, "_navigate_to_home_for_open_folder", return_value=[]),
+                    mock.patch.object(desktop_portal_files, "_click_open_folder", return_value="Open a folder\u2026"),
+                    mock.patch.object(desktop_portal_files, "_select_portal_folder_via_ui", return_value={"clicked_button": None}),
+                    mock.patch.object(desktop_portal_files.subprocess, "run", side_effect=fake_fail_run),
+                    mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
+                    mock.patch.object(desktop_portal_files.time, "monotonic", side_effect=tick),
+                ):
+                    with self.assertRaises(CaseFailed):
+                        desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+                self.assertIn(["/usr/bin/xrandr", "-s", "1280x900"], fail_cmds)
+                self.assertTrue(fail_app.stopped)
+                if fail_mode == "no_portal_window":
+                    self.assertFalse(preexisting.exists())
+                else:
+                    self.assertTrue(preexisting.exists())
+                    preexisting.rmdir()
+
+            # Non-empty created target_dir ignores OSError during rmdir cleanup without masking result.
+            nonempty_app = _FakeApp()
+            nonempty_app.observations["session"] = {"Display": ":0", "Type": "x11"}
+
+            def create_marker_during_select(_env, _wid, tdir):
+                (tdir / "keep.txt").write_text("x")
+                return {"clicked_button": "Select"}
+
+            with (
+                mock.patch.dict(
+                    desktop_portal_files.os.environ,
+                    {"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"},
+                    clear=False,
+                ),
+                mock.patch.object(desktop_portal_files.Path, "home", return_value=home_path),
+                mock.patch.object(desktop_portal_files.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+                mock.patch.object(desktop_portal_files, "InstalledApp", return_value=nonempty_app),
+                mock.patch.object(desktop_portal_files, "session_environment", return_value={"DISPLAY": ":0"}),
+                mock.patch.object(desktop_portal_files, "_check_portal_available", return_value=None),
+                mock.patch.object(desktop_portal_files, "_DbusPortalMonitor", _FakeSmallScreenMonitor),
+                mock.patch.object(desktop_portal_files, "DesktopUI", lambda _a: _FakeUI(_a, on_open_click=lambda _n: None)),
+                mock.patch.object(desktop_portal_files, "_dismiss_onboarding", return_value=[]),
+                mock.patch.object(desktop_portal_files, "_navigate_to_home_for_open_folder", return_value=[]),
+                mock.patch.object(desktop_portal_files, "_click_open_folder", return_value="Open a folder\u2026"),
+                mock.patch.object(desktop_portal_files, "_select_portal_folder_via_ui", side_effect=create_marker_during_select),
+                mock.patch.object(desktop_portal_files, "_verify_app_alive_and_focused", return_value={"health": 200}),
+                mock.patch.object(
+                    desktop_portal_files.subprocess,
+                    "run",
+                    side_effect=lambda cmd, **kw: SimpleNamespace(
+                        returncode=0,
+                        stdout=(
+                            "800x600 60.00\n"
+                            if "--current" in cmd
+                            else ("23071331\n" if "search" in cmd else "")
+                        ),
+                        stderr="",
+                    ),
+                ),
+                mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
+            ):
+                desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+
+    def test_select_portal_folder_via_ui_atspi_and_fallbacks(self):
+        class _ExtNode(_FakeNode):
+            def __init__(self, role: int, name: str, *, rect=(10, 20, 100, 40), comp_error=False, action_error=False, child_error=False, **kwargs):
+                super().__init__(role, name, **kwargs)
+                self._rect = rect
+                self._comp_error = comp_error
+                self._action_error = action_error
+                self._child_error = child_error
+
+            def getChildAtIndex(self, index: int):
+                if self._child_error:
+                    raise RuntimeError("child-error")
+                return super().getChildAtIndex(index)
+
+            def queryComponent(self):
+                if self._comp_error:
+                    raise RuntimeError("comp-error")
+                x, y, w, h = self._rect
+                return SimpleNamespace(getExtents=lambda _coords: SimpleNamespace(x=x, y=y, width=w, height=h))
+
+            def queryAction(self):
+                if self._action_error:
+                    raise RuntimeError("action-error")
+                return super().queryAction()
+
+        # Direct helper checks: _collect_atspi_nodes (None child + child error) & _click_atspi_extents (zero + error)
+        bad_child_node = _ExtNode(0, "broken", children=[_ExtNode(0, "c")], child_error=True)
+        root_node = _ExtNode(0, "root", children=[None, bad_child_node])
+        collected = desktop_portal_files._collect_atspi_nodes(root_node)
+        self.assertEqual(len(collected), 2)
+
+        fake_pyatspi_mod = SimpleNamespace(DESKTOP_COORDS=0, ROLE_PUSH_BUTTON=1)
+        self.assertFalse(
+            desktop_portal_files._click_atspi_extents({"DISPLAY": ":0"}, _ExtNode(1, "z", rect=(0, 0, 0, 0)), fake_pyatspi_mod)
+        )
+        self.assertFalse(
+            desktop_portal_files._click_atspi_extents({"DISPLAY": ":0"}, _ExtNode(1, "e", comp_error=True), fake_pyatspi_mod)
+        )
+
+        # Path 1: AT-SPI Home click + folder click + Select doAction(0) succeeds
+        invoked = {"select": False}
+        home_node = _ExtNode(0, "Home", rect=(10, 20, 40, 20))
+        folder_node = _ExtNode(0, "pw-small-screen-pick-fixture", rect=(100, 120, 80, 20))
+        select_btn = _ExtNode(1, "Select", on_action=lambda: invoked.__setitem__("select", True))
+        portal_app = _ExtNode(0, "xdg-desktop-portal-gtk", children=[home_node, folder_node, select_btn])
+        other_app = _ExtNode(0, "gnome-shell", children=[])
+        desktop_node = _ExtNode(0, "desktop", children=[other_app, portal_app])
+        fake_pyatspi = SimpleNamespace(
+            DESKTOP_COORDS=0,
+            ROLE_PUSH_BUTTON=1,
+            Registry=SimpleNamespace(getDesktop=lambda _idx: desktop_node),
+        )
+        cmds: list[list[str]] = []
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi}),
+            mock.patch.object(desktop_portal_files.subprocess, "run", side_effect=lambda cmd, **kw: cmds.append(list(cmd))),
             mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
         ):
-            res = desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
-        self.assertTrue(res["small_screen_constrained"])
-        self.assertEqual(res["viewport"], "800x600")
-        self.assertEqual(res["response_code"], 0)
-        self.assertEqual(res["returned_folder_path"], "/home/paintedwolf-test/d253-pick-folder")
+            obs = desktop_portal_files._select_portal_folder_via_ui(
+                {"DISPLAY": ":0"}, "12345", Path("/tmp/pw-small-screen-pick-fixture")
+            )
+        self.assertEqual(obs["clicked_button"], "Select")
+        self.assertTrue(invoked["select"])
+        self.assertTrue(any("mousemove" in c for c in cmds))
+
+        # Path 2: Select doAction raises -> falls back to clicking Select via extents
+        select_btn_fallback = _ExtNode(1, "_Open", action_error=True, rect=(200, 300, 60, 30))
+        portal_app2 = _ExtNode(0, "xdg-desktop-portal-gtk", children=[select_btn_fallback])
+        desktop_node2 = _ExtNode(0, "desktop", children=[portal_app2])
+        fake_pyatspi2 = SimpleNamespace(
+            DESKTOP_COORDS=0,
+            ROLE_PUSH_BUTTON=1,
+            Registry=SimpleNamespace(getDesktop=lambda _idx: desktop_node2),
+        )
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi2}),
+            mock.patch.object(desktop_portal_files.subprocess, "run", return_value=SimpleNamespace(returncode=0)),
+            mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
+        ):
+            obs2 = desktop_portal_files._select_portal_folder_via_ui(
+                {"DISPLAY": ":0"}, "12345", Path("/tmp/pw-small-screen-pick-fixture")
+            )
+        self.assertEqual(obs2["clicked_button"], "_Open")
+
+        # Path 3: pyatspi raises -> falls back to xdotool Return with clicked_button=None
+        broken_pyatspi = SimpleNamespace(
+            DESKTOP_COORDS=0,
+            ROLE_PUSH_BUTTON=1,
+            Registry=SimpleNamespace(getDesktop=mock.Mock(side_effect=RuntimeError("atspi down"))),
+        )
+        fallback_cmds: list[list[str]] = []
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": broken_pyatspi}),
+            mock.patch.object(desktop_portal_files.subprocess, "run", side_effect=lambda cmd, **kw: fallback_cmds.append(list(cmd))),
+            mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
+        ):
+            obs3 = desktop_portal_files._select_portal_folder_via_ui(
+                {"DISPLAY": ":0"}, "12345", Path("/tmp/pw-small-screen-pick-fixture")
+            )
+        self.assertIsNone(obs3["clicked_button"])
+        self.assertIn(["xdotool", "key", "--clearmodifiers", "Return"], fallback_cmds)
+
+        # Path 4: no portal app present -> falls back to xdotool Return
+        empty_pyatspi = SimpleNamespace(
+            DESKTOP_COORDS=0,
+            ROLE_PUSH_BUTTON=1,
+            Registry=SimpleNamespace(getDesktop=lambda _idx: _ExtNode(0, "desktop", children=[other_app])),
+        )
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": empty_pyatspi}),
+            mock.patch.object(desktop_portal_files.subprocess, "run", return_value=SimpleNamespace(returncode=0)),
+            mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
+        ):
+            obs4 = desktop_portal_files._select_portal_folder_via_ui(
+                {"DISPLAY": ":0"}, "12345", Path("/tmp/pw-small-screen-pick-fixture")
+            )
+        self.assertIsNone(obs4["clicked_button"])

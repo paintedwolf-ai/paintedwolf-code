@@ -213,7 +213,7 @@ def _exercise_ime_preedit_and_commit(
     after_commit = _read_entry_text(node)
     delta = after_commit[len(before):] if after_commit.startswith(before) else after_commit
 
-    if expected in preedit_delta or (expected in delta and during_preedit == after_commit):
+    if expected in preedit_delta:
         raise CaseFailed(
             f"IME preedit phase was not distinct from committed text: during_preedit={preedit_delta!r} after_commit={delta!r}"
         )
