@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -113,6 +114,9 @@ var sharedToolchainProbes = newToolchainProbes(defaultToolchainHost)
 
 // Toolchains returns cached toolchain versions and refreshes due candidates asynchronously.
 func Toolchains(ctx context.Context, languages []string) []string {
+	if os.Getenv("PW_REHEARSAL_ALL_TOOLCHAINS") == "1" {
+		return fixtureToolchains.toolchains(ctx, nil)
+	}
 	return sharedToolchainProbes.toolchains(ctx, languages)
 }
 
@@ -208,3 +212,13 @@ func pathHash(path string) string {
 	h := sha256.Sum256([]byte(path))
 	return hex.EncodeToString(h[:8])
 }
+
+// Rehearsal-only controlled unfocused workspace: every catalog entry resolves
+// to the same fixed, harmless version-command fixture. No model input enters it.
+var fixtureToolchains = newToolchainProbes(toolchainHost{
+	pathValue: func() string { return "fixed-toolchain-fixture" },
+	lookPath:  func(string, string) (string, error) { return "/usr/bin/python3", nil },
+	version: func(ctx context.Context, binary string, _ []string) (string, error) {
+		return defaultToolchainHost.version(ctx, binary, []string{"-c", "import time; time.sleep(0.45); print('1.2.3')"})
+	},
+})
