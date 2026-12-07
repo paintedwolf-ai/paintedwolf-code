@@ -153,7 +153,7 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 		data["spill_path"] = spillPath
 	}
 	if overlap := overlayHandles(ctx, s.Names, allOverlapJobIDs(assessment)); len(overlap) > 0 {
-		capped, _ := capHandleList(overlap, MaxOverlayHandleList)
+		capped, _ := capHandleList(overlap)
 		data["overlap_overlay_ids"] = capped
 	}
 	return s.reject(ctx, OverlayPromoteConflictCode, data)
