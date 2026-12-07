@@ -35,7 +35,7 @@ permissions:
 # Rehearsals are read-only on ephemeral hosted VMs; serialize per architecture so
 # amd64 and arm64 run concurrently and cannot displace scheduled maintenance jobs.
 concurrency:
-  group: installed-document-suite-rehearsal-${{ inputs.architecture }}
+  group: installed-browser-capture-rehearsal-${{ inputs.architecture }}
   cancel-in-progress: false
 jobs:
   observe:
