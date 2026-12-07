@@ -27,23 +27,24 @@ const (
 )
 
 // WorkerCompletionReport is structured worker finish metadata.
-// The host supplies changed files and resolved citations.
+// The host supplies resolved citations and bounds the worker's reported file list.
 type WorkerCompletionReport struct {
-	CoverageGaps        []api.WorkerCoverageGap        `json:"coverage_gaps,omitempty"`
-	CoverageReview      *api.CoverageReview            `json:"coverage_review,omitempty"`
-	Verification        *verification.Assessment       `json:"verification,omitempty"`
-	DeclaredLegStatus   string                         `json:"declared_leg_status,omitempty"`
-	LegStatus           string                         `json:"leg_status"`
-	FilesModified       []string                       `json:"files_modified,omitempty"`
-	ObjectivesMet       []string                       `json:"objectives_met,omitempty"`
-	RemainingRisk       []string                       `json:"remaining_risk,omitempty"`
-	SuggestedNextTask   string                         `json:"suggested_next_task,omitempty"`
-	Brief               string                         `json:"brief,omitempty"`
-	FindingDispositions []api.WorkerFindingDisposition `json:"finding_dispositions,omitempty"`
-	Findings            []WorkerFinding                `json:"findings,omitempty"`
-	CitedURLs           []string                       `json:"cited_urls,omitempty"`
-	CitedResults        []string                       `json:"cited_results,omitempty"`
-	EvidenceObligations []EvidenceObligation           `json:"evidence_obligations,omitempty"`
+	CoverageGaps         []api.WorkerCoverageGap        `json:"coverage_gaps,omitempty"`
+	CoverageReview       *api.CoverageReview            `json:"coverage_review,omitempty"`
+	Verification         *verification.Assessment       `json:"verification,omitempty"`
+	DeclaredLegStatus    string                         `json:"declared_leg_status,omitempty"`
+	LegStatus            string                         `json:"leg_status"`
+	FilesModified        []string                       `json:"files_modified,omitempty"`
+	FilesModifiedOmitted int                            `json:"files_modified_omitted,omitempty"`
+	ObjectivesMet        []string                       `json:"objectives_met,omitempty"`
+	RemainingRisk        []string                       `json:"remaining_risk,omitempty"`
+	SuggestedNextTask    string                         `json:"suggested_next_task,omitempty"`
+	Brief                string                         `json:"brief,omitempty"`
+	FindingDispositions  []api.WorkerFindingDisposition `json:"finding_dispositions,omitempty"`
+	Findings             []WorkerFinding                `json:"findings,omitempty"`
+	CitedURLs            []string                       `json:"cited_urls,omitempty"`
+	CitedResults         []string                       `json:"cited_results,omitempty"`
+	EvidenceObligations  []EvidenceObligation           `json:"evidence_obligations,omitempty"`
 }
 
 const (
@@ -157,7 +158,6 @@ func decodeWorkerCompletionReport(candidate string) (WorkerCompletionReport, boo
 	for i := range report.Findings {
 		report.Findings[i].Cite = ""
 	}
-	report.FilesModified = nil
 	report.EvidenceObligations = nil
 	report.Normalize()
 	if report.LegStatus == "" {
@@ -170,6 +170,7 @@ func (r WorkerCompletionReport) Empty() bool {
 	return strings.TrimSpace(r.LegStatus) == "" &&
 		strings.TrimSpace(r.DeclaredLegStatus) == "" &&
 		len(r.FilesModified) == 0 &&
+		r.FilesModifiedOmitted == 0 &&
 		len(r.ObjectivesMet) == 0 &&
 		len(r.RemainingRisk) == 0 &&
 		len(r.CoverageGaps) == 0 &&
@@ -356,9 +357,9 @@ func normalizeReportStringList(in []string, max int) []string {
 	return out
 }
 
-// EnrichWorkerCompletionReport sets FilesModified and evidence from host proof.
+// EnrichWorkerCompletionReport bounds worker-listed FilesModified and sets evidence from host proof.
 func EnrichWorkerCompletionReport(report WorkerCompletionReport, proof WorkerCompletionProof, hostStatus string) WorkerCompletionReport {
-	report.FilesModified = mergeChangedPaths(proof.ChangedPaths)
+	report.FilesModified, report.FilesModifiedOmitted = BoundReportFilesModified(report.FilesModified, report.FilesModifiedOmitted)
 	report.EvidenceObligations = compileEvidenceObligations(proof)
 	if report.LegStatus == "" {
 		report.LegStatus = workerStateLegStatus(hostStatus)
@@ -368,7 +369,7 @@ func EnrichWorkerCompletionReport(report WorkerCompletionReport, proof WorkerCom
 }
 
 func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligation {
-	if len(proof.ChangedPaths) == 0 {
+	if len(proof.ChangedPaths) == 0 && (proof.Changed == nil || proof.Changed.Empty()) {
 		return nil
 	}
 	obligation := EvidenceObligation{
@@ -449,32 +450,12 @@ func SourceEvidenceView(proof WorkerCompletionProof) (status, reason string, ref
 	return obligations[0].Status, obligations[0].Reason, append([]string(nil), obligations[0].EvidenceRefs...)
 }
 
-func mergeChangedPaths(groups ...[]string) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	for _, group := range groups {
-		for _, p := range group {
-			p = strings.TrimSpace(p)
-			if p == "" {
-				continue
-			}
-			if _, ok := seen[p]; ok {
-				continue
-			}
-			seen[p] = struct{}{}
-			out = append(out, p)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 // ParentReport bounds presentation after the original report has been evaluated and retained.
 func (r WorkerCompletionReport) ParentReport() WorkerCompletionReport {
 	r.Normalize()
 	r.Brief = runeclamp.Fit(r.Brief, maxReportBriefChars)
 	r.SuggestedNextTask = runeclamp.Fit(r.SuggestedNextTask, maxSuggestedNextTaskChars)
-	r.FilesModified = normalizeReportStringList(r.FilesModified, maxReportListItems)
+	r.FilesModified, r.FilesModifiedOmitted = BoundReportFilesModified(r.FilesModified, r.FilesModifiedOmitted)
 	r.ObjectivesMet = parentReportNarrativeList(r.ObjectivesMet)
 	r.RemainingRisk = parentReportNarrativeList(r.RemainingRisk)
 	r.CitedURLs = normalizeReportStringList(r.CitedURLs, maxReportListItems)

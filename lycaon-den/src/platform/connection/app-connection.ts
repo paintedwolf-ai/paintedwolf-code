@@ -132,7 +132,7 @@ export function getRegisteredNoticeStore(): NoticeStore | null {
 }
 
 /** Reports app-scoped connection and boot failures. */
-export function appNoticeReporter(): NoticeReporter {
+function appNoticeReporter(): NoticeReporter {
   return noticeReporterFor(APP_SCOPE);
 }
 

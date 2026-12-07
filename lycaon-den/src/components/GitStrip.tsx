@@ -1,5 +1,6 @@
 import { ChromeDragSurface } from "./shell/ChromeDragSurface.tsx";
 import { DenButton } from "./primitives/DenButton.tsx";
+import { DenCheckbox } from "./primitives/DenCheckbox.tsx";
 import { chromeProps } from "../styling/ui-chrome.ts";
 import {
   For,
@@ -58,7 +59,7 @@ type Props = GitCheckoutActions & {
   onSelectRepo: (repoId: string) => void;
   onInit: (rootId: string) => void;
   /** Reports failures and resolves true only after a successful commit. */
-  onCommit: (message: string) => Promise<boolean>;
+  onCommit: (message: string, options?: { sign?: boolean }) => Promise<boolean>;
   onStash: () => void;
   /** Resolves to a commit subject based on the current diff. */
   onDraftMessage: () => Promise<string>;
@@ -100,6 +101,7 @@ export function GitStrip(props: Props) {
     publishMessage(next);
   };
   const [committing, setCommitting] = createSignal(false);
+  const [signCommit, setSignCommit] = createSignal(false);
   let commitActive = false;
   const [filesOpen, setFilesOpen] = createSignal(false);
   const [branchesOpen, setBranchesOpen] = createSignal(false);
@@ -241,7 +243,9 @@ export function GitStrip(props: Props) {
     commitActive = true;
     setCommitting(true);
     try {
-      const committed = await props.onCommit(submitted.trim());
+      const committed = signCommit()
+        ? await props.onCommit(submitted.trim(), { sign: true })
+        : await props.onCommit(submitted.trim());
       if (committed && currentMessage === submitted && props.projectId === projectId &&
           props.sessionId === sessionId && status()?.repo_id === repoId &&
           status()?.worktree_id === worktreeId) {
@@ -690,6 +694,16 @@ export function GitStrip(props: Props) {
                     </span>
                   )}
                 </Show>
+                <DenCheckbox
+                  class="git-strip__sign"
+                  data-testid="git-sign"
+                  aria-label="Sign commit"
+                  checked={signCommit()}
+                  disabled={!canMutateCheckout()}
+                  onChange={(e) => setSignCommit(e.currentTarget.checked)}
+                >
+                  Sign commit
+                </DenCheckbox>
                 <button
                   type="button"
                   class="git-strip__commit"

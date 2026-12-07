@@ -1,4 +1,5 @@
 import type { LycaonClient } from "../../api/client.ts";
+import { captureBackendReadGuard } from "../../api/session-snapshot-refresh.ts";
 import type { Project, SessionTranscriptPage } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { reconcilePendingOnBaseline } from "../send/pending-sends.ts";
@@ -21,6 +22,7 @@ export async function applySessionTranscriptSnapshot(
 ): Promise<void> {
   const epoch = appStore.state.sessionViewEpoch;
   const workflowEpoch = appStore.state.workflowEventEpoch;
+  const isSameBackend = captureBackendReadGuard(appStore);
   const { snapshot: workflow, catalogLoaded, catalogRead } = await fetchWorkflowStateResult(
     appStore,
     client,
@@ -41,13 +43,14 @@ export async function applySessionTranscriptSnapshot(
     [...authoritativeRuns.values()],
   );
   if (
+    !isSameBackend() ||
     appStore.state.currentSession?.id?.trim() !== sessionId.trim() ||
     appStore.state.sessionViewEpoch !== epoch
   ) {
     return;
   }
+  const applyCatalog = catalogLoaded && !!catalogRead?.isFresh(epoch);
   if (appStore.state.workflowEventEpoch === workflowEpoch) {
-    const applyCatalog = catalogLoaded && !!catalogRead?.isFresh(epoch);
     const workflowCatalog = applyCatalog
       ? workflow.workflowCatalog
       : appStore.state.workflowCatalog;
@@ -58,6 +61,11 @@ export async function applySessionTranscriptSnapshot(
       workflowCatalog,
       blueprints: workflow.blueprints,
     });
+  } else if (applyCatalog && catalogRead) {
+    // Streamed run/board events bump workflowEventEpoch but never carry the
+    // workflow catalog; commit the fresh catalog so launcher/picker do not stall empty.
+    catalogRead.commit(epoch);
+    appStore.actions.setWorkflowCatalog(sessionId, epoch, workflow.workflowCatalog);
   }
   appStore.actions.installTranscriptBaseline(
     sessionId,

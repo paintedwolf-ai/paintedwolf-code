@@ -4,6 +4,7 @@ package launchguard
 
 import (
 	"errors"
+	"net/netip"
 	"os"
 	"os/signal"
 	"runtime"
@@ -13,14 +14,21 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/launchbroker"
+	"github.com/lycaon/lycaon/internal/lineage"
 )
+
+// maxConcurrentPeerQueries bounds simultaneous loopback peer inspections on
+// the broker agent.
+const maxConcurrentPeerQueries = 32
 
 // brokerAgent starts brokered programs and is their parent: one reaper
 // collects them and reports each exit on its call channel.
 type brokerAgent struct {
-	mu      sync.Mutex
-	closing bool
-	calls   map[int]*brokerCall
+	mu            sync.Mutex
+	closing       bool
+	calls         map[int]*brokerCall
+	peerQueries   int
+	inspectPeerFn func(local, remote netip.AddrPort, handles []uint64) (int, uint64, bool)
 }
 
 // serve answers the broker until every protected holder of the socket has
@@ -50,6 +58,7 @@ func (s *brokerAgent) serve(broker *os.File) {
 		select {
 		case <-sigchld:
 		case <-done:
+			done = nil
 			_, noChildren := s.reapAvailable()
 			if s.shouldExit(noChildren) {
 				return
@@ -81,7 +90,7 @@ func (s *brokerAgent) reapAvailable() (bool, bool) {
 func (s *brokerAgent) shouldExit(noChildren bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.closing {
+	if !s.closing || s.peerQueries > 0 {
 		return false
 	}
 	if noChildren {
@@ -151,8 +160,61 @@ func (s *brokerAgent) serveBroker(broker *os.File) {
 		if err != nil {
 			continue
 		}
+		if request.Kind == launchbroker.KindInspectPeer {
+			s.inspectPeer(request.PeerQuery, fds[0])
+			continue
+		}
 		s.start(request, fds)
 	}
+}
+
+func (s *brokerAgent) inspectPeer(query *launchbroker.PeerQuery, channel int) {
+	if query == nil {
+		launchbroker.SendEvent(channel, launchbroker.Event{Error: "missing peer query"})
+		_ = unix.Close(channel)
+		return
+	}
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		launchbroker.SendEvent(channel, launchbroker.Event{Error: "broker is closing"})
+		_ = unix.Close(channel)
+		return
+	}
+	if s.peerQueries >= maxConcurrentPeerQueries {
+		s.mu.Unlock()
+		launchbroker.SendEvent(channel, launchbroker.Event{Error: "broker peer inspection limit reached"})
+		_ = unix.Close(channel)
+		return
+	}
+	s.peerQueries++
+	s.mu.Unlock()
+
+	go func() {
+		defer func() {
+			_ = unix.Close(channel)
+			s.mu.Lock()
+			s.peerQueries--
+			s.mu.Unlock()
+		}()
+		local, remote, err := query.Endpoints()
+		if err != nil {
+			launchbroker.SendEvent(channel, launchbroker.Event{Error: err.Error()})
+			return
+		}
+		inspect := s.inspectPeerFn
+		if inspect == nil {
+			inspect = lineage.InspectLoopbackPeer
+		}
+		pid, handle, matched := inspect(local, remote, query.Handles)
+		launchbroker.SendEvent(channel, launchbroker.Event{
+			Peer: &launchbroker.PeerMatch{
+				Matched: matched,
+				PID:     pid,
+				Handle:  handle,
+			},
+		})
+	}()
 }
 
 func (s *brokerAgent) start(request launchbroker.Request, fds []int) {

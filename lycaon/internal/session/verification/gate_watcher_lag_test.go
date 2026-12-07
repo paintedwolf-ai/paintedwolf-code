@@ -83,16 +83,8 @@ func TestGateStateWatcherLag(t *testing.T) {
 		t.Fatalf("baseline WorkflowSourceVerifyPassed = (%v, %v), want (true, nil)", wfPassed, err)
 	}
 
-	// 2. Hold back watcher delivery past sourcesnapshot's quiet wait, then edit externally.
-	restoreDebounce := repochange.UseDebounce(ctx, 5*time.Second)
-	restored := false
-	restore := func() {
-		if !restored {
-			restored = true
-			restoreDebounce()
-		}
-	}
-	t.Cleanup(restore)
+	// 2. Hold back watcher delivery past sourcesnapshot's settle wait, then edit externally.
+	release := repochangetest.HoldDelivery(t, root)
 
 	testutil.FailErr(t, "external edit gate.go", os.WriteFile(gatePath, []byte("package gate\n\nfunc Verify() bool { return false }\n"), 0o600))
 
@@ -110,7 +102,7 @@ func TestGateStateWatcherLag(t *testing.T) {
 	}
 
 	// 4. Release the held-back watcher event: gate settles on the new digest and refuses stale receipt (repair).
-	restore()
+	release()
 	afterPassed, afterRepair, afterUnverified := m.GateState(ctx, sess, history)
 	if afterPassed || !afterRepair || afterUnverified {
 		t.Fatalf("GateState after watcher flush = (passed=%v repair=%v unverified=%v), want (false, true, false)", afterPassed, afterRepair, afterUnverified)
@@ -148,7 +140,7 @@ func TestGateStateNoSentinelFallbackVerifiesContentDirectly(t *testing.T) {
 	repochangetest.Watch(t, root)
 	repochangetest.Acquire(t)
 
-	if got := repochange.SettleRootStatus(ctx, root, 50*time.Millisecond, time.Second); got != repochange.SettleUnproven {
+	if got := repochange.SettleRootStatus(ctx, root, time.Second); got != repochange.SettleUnproven {
 		t.Fatalf("SettleRootStatus without sentinel = %v, want SettleUnproven", got)
 	}
 
