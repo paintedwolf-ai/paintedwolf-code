@@ -334,231 +334,233 @@ func TestBR07SameCompletionAndInvariantI8Property(t *testing.T) {
 	var seenOwedNoWait, seenSettledAfterWake, seenStaleSuppressed int
 
 	for seed := uint64(1); seed <= 60; seed++ {
-		rng := rand.New(rand.NewPCG(seed, seed*31+7))
-		f := newQueuedWaitFixture(t)
-		var mu sync.Mutex
+		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(seed, seed*31+7))
+			f := newQueuedWaitFixture(t)
+			var mu sync.Mutex
 
-		jobs := []*br07JobState{
-			{worker: "worker-0", disposition: "pending"},
-			{worker: "worker-1", disposition: "none"},
-			{worker: "worker-2", disposition: "pending"},
-		}
-		jobIDs := []string{"job-0", "job-1", "job-2"}
-		byID := map[string]*br07JobState{
-			"job-0": jobs[0],
-			"job-1": jobs[1],
-			"job-2": jobs[2],
-		}
-		byWorker := map[string]string{
-			"worker-0": "job-0",
-			"worker-1": "job-1",
-			"worker-2": "job-2",
-		}
-
-		kicks := &kick.KickEngine{}
-		bus := anchor.NewBus(kicks)
-		bus.SetRegistry(reg)
-
-		var completions int
-		var wakeRows []WaitDelivery
-		var wakeOwedAtAdmission []bool
-		queuedKicks := map[string]bool{}
-		waitParked := false
-		var pendingWakesByJob = map[string]bool{}
-
-		completionOwed := func(_ context.Context, _ string, jobID string) (bool, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			st, ok := byID[jobID]
-			return !ok || st.owed(), nil
-		}
-
-		f.deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, excludingJobID string) (bool, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			for _, id := range jobIDs {
-				if !byID[id].finished && id != excludingJobID {
-					return false, nil
-				}
+			jobs := []*br07JobState{
+				{worker: "worker-0", disposition: "pending"},
+				{worker: "worker-1", disposition: "none"},
+				{worker: "worker-2", disposition: "pending"},
 			}
-			return true, nil
-		}
-		f.deps.WorkerName = func(_ context.Context, jobID string) string {
-			mu.Lock()
-			defer mu.Unlock()
-			if st, ok := byID[jobID]; ok {
-				return st.worker
+			jobIDs := []string{"job-0", "job-1", "job-2"}
+			byID := map[string]*br07JobState{
+				"job-0": jobs[0],
+				"job-1": jobs[1],
+				"job-2": jobs[2],
 			}
-			return ""
-		}
-		f.deps.CompletionOwed = completionOwed
-		f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
-			bus.Emit(ctx, sessionID, inform, env)
-		}
-		f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
-			mu.Lock()
-			if delivery.Condition.Kind == string(WaitTriggerNextWorkerDone) && delivery.Condition.Outcome == "satisfied" {
-				wakeRows = append(wakeRows, delivery)
-				var jid string
-				if len(delivery.Condition.Handles) > 0 {
-					jid = byWorker[delivery.Condition.Handles[0]]
-					if jid == "" {
-						jid = delivery.Condition.Handles[0]
-					}
-				}
-				owedNow := false
-				if st, ok := byID[jid]; ok {
-					owedNow = st.owed()
-				}
-				wakeOwedAtAdmission = append(wakeOwedAtAdmission, owedNow)
-				pendingWakesByJob[jid] = true
+			byWorker := map[string]string{
+				"worker-0": "job-0",
+				"worker-1": "job-1",
+				"worker-2": "job-2",
 			}
-			waitParked = false
-			mu.Unlock()
-			return &promptresult.Result{}, delivery.Admitted()
-		}
-		f.loop.SetDeps(f.deps)
 
-		for step := range 18 {
-			op := rng.IntN(6)
-			idx := rng.IntN(len(jobIDs))
-			jid := jobIDs[idx]
+			kicks := &kick.KickEngine{}
+			bus := anchor.NewBus(kicks)
+			bus.SetRegistry(reg)
 
-			switch op {
-			case 0: // finish
+			var completions int
+			var wakeRows []WaitDelivery
+			var wakeOwedAtAdmission []bool
+			queuedKicks := map[string]bool{}
+			waitParked := false
+			var pendingWakesByJob = map[string]bool{}
+
+			completionOwed := func(_ context.Context, _ string, jobID string) (bool, error) {
 				mu.Lock()
-				alreadyFinished := byID[jid].finished
-				if !alreadyFinished {
-					byID[jid].finished = true
-					completions++
-					if !waitParked && byID[jid].owed() {
-						seenOwedNoWait++
+				defer mu.Unlock()
+				st, ok := byID[jobID]
+				return !ok || st.owed(), nil
+			}
+
+			f.deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, excludingJobID string) (bool, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				for _, id := range jobIDs {
+					if !byID[id].finished && id != excludingJobID {
+						return false, nil
 					}
 				}
+				return true, nil
+			}
+			f.deps.WorkerName = func(_ context.Context, jobID string) string {
+				mu.Lock()
+				defer mu.Unlock()
+				if st, ok := byID[jobID]; ok {
+					return st.worker
+				}
+				return ""
+			}
+			f.deps.CompletionOwed = completionOwed
+			f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
+				bus.Emit(ctx, sessionID, inform, env)
+			}
+			f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+				mu.Lock()
+				if delivery.Condition.Kind == string(WaitTriggerNextWorkerDone) && delivery.Condition.Outcome == "satisfied" {
+					wakeRows = append(wakeRows, delivery)
+					var jid string
+					if len(delivery.Condition.Handles) > 0 {
+						jid = byWorker[delivery.Condition.Handles[0]]
+						if jid == "" {
+							jid = delivery.Condition.Handles[0]
+						}
+					}
+					owedNow := false
+					if st, ok := byID[jid]; ok {
+						owedNow = st.owed()
+					}
+					wakeOwedAtAdmission = append(wakeOwedAtAdmission, owedNow)
+					pendingWakesByJob[jid] = true
+				}
+				waitParked = false
 				mu.Unlock()
-				if !alreadyFinished {
-					// Queue kick with job identity, then deliver wake.
+				return &promptresult.Result{}, delivery.Admitted()
+			}
+			f.loop.SetDeps(f.deps)
+
+			for step := range 18 {
+				op := rng.IntN(6)
+				idx := rng.IntN(len(jobIDs))
+				jid := jobIDs[idx]
+
+				switch op {
+				case 0: // finish
 					mu.Lock()
-					if byID[jid].owed() {
-						bus.Emit(t.Context(), "session", anchor.WorkerTaskFinished, anchor.Envelope{Subject: jid})
-						queuedKicks[jid] = true
+					alreadyFinished := byID[jid].finished
+					if !alreadyFinished {
+						byID[jid].finished = true
+						completions++
+						if !waitParked && byID[jid].owed() {
+							seenOwedNoWait++
+						}
 					}
 					mu.Unlock()
-					f.loop.Nudges.NudgeAfterWorkerJobTerminal(
-						t.Context(), "session", jid,
-						anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{Subject: jid},
-					)
-					f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "session", jid)
-					f.loop.Turns.WaitForAsyncTurns(t.Context())
-				}
-
-			case 1: // acknowledge
-				mu.Lock()
-				if byID[jid].finished {
-					byID[jid].acknowledged = true
-				}
-				mu.Unlock()
-
-			case 2: // land
-				mu.Lock()
-				if byID[jid].finished && byID[jid].disposition == "pending" {
-					byID[jid].disposition = "landed"
-				}
-				mu.Unlock()
-
-			case 3: // reject
-				mu.Lock()
-				if byID[jid].finished && byID[jid].disposition == "pending" {
-					byID[jid].disposition = "rejected"
-				}
-				mu.Unlock()
-
-			case 4: // park wait
-				mu.Lock()
-				alreadyParked := waitParked
-				mu.Unlock()
-				if !alreadyParked {
-					deadline := time.Now().Add(time.Hour)
-					_, armErr := f.store.Arm(t.Context(), awaitstore.Lease{
-						SessionID: "session", ProjectID: testdbseed.DefaultProjectID,
-						ToolCallID: fmt.Sprintf("wait-%d-%d", seed, step), ProfileID: "coordinator", Deadline: deadline,
-						Conditions: []awaitstore.Condition{{Kind: string(WaitTriggerNextWorkerDone)}},
-					})
-					if armErr == nil {
-						f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "wait",
-							[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+					if !alreadyFinished {
+						// Queue kick with job identity, then deliver wake.
 						mu.Lock()
-						waitParked = true
+						if byID[jid].owed() {
+							bus.Emit(t.Context(), "session", anchor.WorkerTaskFinished, anchor.Envelope{Subject: jid})
+							queuedKicks[jid] = true
+						}
 						mu.Unlock()
+						f.loop.Nudges.NudgeAfterWorkerJobTerminal(
+							t.Context(), "session", jid,
+							anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{Subject: jid},
+						)
+						f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "session", jid)
+						f.loop.Turns.WaitForAsyncTurns(t.Context())
 					}
-				}
 
-			case 5: // open turn (kick staging boundary)
-				skip := func(id, subject string) bool {
-					if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
-						owed, err := completionOwed(t.Context(), "session", subject)
-						return err == nil && !owed
+				case 1: // acknowledge
+					mu.Lock()
+					if byID[jid].finished {
+						byID[jid].acknowledged = true
 					}
-					return false
-				}
-				// Snapshot expected staged subjects before staging.
-				mu.Lock()
-				expectedStaged := map[string]bool{}
-				for qid, isQueued := range queuedKicks {
-					if !isQueued {
-						continue
+					mu.Unlock()
+
+				case 2: // land
+					mu.Lock()
+					if byID[jid].finished && byID[jid].disposition == "pending" {
+						byID[jid].disposition = "landed"
 					}
-					if byID[qid].owed() {
-						expectedStaged[qid] = true
-					} else {
-						seenStaleSuppressed++
-						if pendingWakesByJob[qid] {
-							seenSettledAfterWake++
+					mu.Unlock()
+
+				case 3: // reject
+					mu.Lock()
+					if byID[jid].finished && byID[jid].disposition == "pending" {
+						byID[jid].disposition = "rejected"
+					}
+					mu.Unlock()
+
+				case 4: // park wait
+					mu.Lock()
+					alreadyParked := waitParked
+					mu.Unlock()
+					if !alreadyParked {
+						deadline := time.Now().Add(time.Hour)
+						_, armErr := f.store.Arm(t.Context(), awaitstore.Lease{
+							SessionID: "session", ProjectID: testdbseed.DefaultProjectID,
+							ToolCallID: fmt.Sprintf("wait-%d-%d", seed, step), ProfileID: "coordinator", Deadline: deadline,
+							Conditions: []awaitstore.Condition{{Kind: string(WaitTriggerNextWorkerDone)}},
+						})
+						if armErr == nil {
+							f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "wait",
+								[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+							mu.Lock()
+							waitParked = true
+							mu.Unlock()
+						}
+					}
+
+				case 5: // open turn (kick staging boundary)
+					skip := func(id, subject string) bool {
+						if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
+							owed, err := completionOwed(t.Context(), "session", subject)
+							return err == nil && !owed
+						}
+						return false
+					}
+					// Snapshot expected staged subjects before staging.
+					mu.Lock()
+					expectedStaged := map[string]bool{}
+					for qid, isQueued := range queuedKicks {
+						if !isQueued {
+							continue
+						}
+						if byID[qid].owed() {
+							expectedStaged[qid] = true
+						} else {
+							seenStaleSuppressed++
+							if pendingWakesByJob[qid] {
+								seenSettledAfterWake++
+							}
+						}
+					}
+					mu.Unlock()
+
+					actualStaged := map[string]bool{}
+					for range kick.MaxQueuedGuidance + 1 {
+						id := kicks.TakePendingKickIDUnless("session", skip)
+						if id == "" {
+							break
+						}
+						subj := kicks.StagedSubject("session")
+						if anchor.SameInform(id, anchor.WorkerTaskFinished) && subj != "" {
+							actualStaged[subj] = true
+						}
+						kicks.DropKickSubject("session", id, subj)
+					}
+					for qid := range queuedKicks {
+						queuedKicks[qid] = false
+					}
+					for qid, want := range expectedStaged {
+						if want && !actualStaged[qid] {
+							t.Fatalf("seed=%d step=%d: owed queued kick %s was not staged", seed, step, qid)
+						}
+					}
+					for qid := range actualStaged {
+						if !expectedStaged[qid] {
+							t.Fatalf("seed=%d step=%d: non-owed kick %s was staged at turn opening", seed, step, qid)
 						}
 					}
 				}
-				mu.Unlock()
+			}
 
-				actualStaged := map[string]bool{}
-				for range kick.MaxQueuedGuidance + 1 {
-					id := kicks.TakePendingKickIDUnless("session", skip)
-					if id == "" {
-						break
-					}
-					subj := kicks.StagedSubject("session")
-					if anchor.SameInform(id, anchor.WorkerTaskFinished) && subj != "" {
-						actualStaged[subj] = true
-					}
-					kicks.DropKickSubject("session", id, subj)
-				}
-				for qid := range queuedKicks {
-					queuedKicks[qid] = false
-				}
-				for qid, want := range expectedStaged {
-					if want && !actualStaged[qid] {
-						t.Fatalf("seed=%d step=%d: owed queued kick %s was not staged", seed, step, qid)
-					}
-				}
-				for qid := range actualStaged {
-					if !expectedStaged[qid] {
-						t.Fatalf("seed=%d step=%d: non-owed kick %s was staged at turn opening", seed, step, qid)
-					}
+			// Assert I8 across the entire sequence.
+			mu.Lock()
+			if len(wakeRows) > completions {
+				t.Fatalf("seed=%d: next_worker_done (satisfied) wakes (%d) outnumbered completions (%d)", seed, len(wakeRows), completions)
+			}
+			for i, owedAtWake := range wakeOwedAtAdmission {
+				if !owedAtWake {
+					t.Fatalf("seed=%d wake[%d]: next_worker_done (satisfied) named a completion NOT owed at wake admission: %+v",
+						seed, i, wakeRows[i].Condition)
 				}
 			}
-		}
-
-		// Assert I8 across the entire sequence.
-		mu.Lock()
-		if len(wakeRows) > completions {
-			t.Fatalf("seed=%d: next_worker_done (satisfied) wakes (%d) outnumbered completions (%d)", seed, len(wakeRows), completions)
-		}
-		for i, owedAtWake := range wakeOwedAtAdmission {
-			if !owedAtWake {
-				t.Fatalf("seed=%d wake[%d]: next_worker_done (satisfied) named a completion NOT owed at wake admission: %+v",
-					seed, i, wakeRows[i].Condition)
-			}
-		}
-		mu.Unlock()
+			mu.Unlock()
+		})
 	}
 
 	if seenOwedNoWait == 0 {
