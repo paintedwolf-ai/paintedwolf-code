@@ -180,6 +180,18 @@ webE2e.describe("plan full lifecycle", () => {
         cited_evidence: [{ path: blueprintPath, line: 1 }],
       });
       await driver.completed(verdict);
+    } catch (error) {
+      const state = await apiJson<Record<string,unknown>>(request, "GET", `/v1/sessions/${sessionId}`);
+      const feed = await apiJson<{messages: Array<Record<string,unknown>>}>(request, "GET", `/v1/sessions/${sessionId}/messages`);
+      const ctl = await apiJson<Record<string,unknown>>(request, "GET", `/v1/sessions/${sessionId}/coordinator-context`);
+      const approvals = await apiJson<Record<string,unknown>>(request, "GET", `/v1/sessions/${sessionId}/elevated-access`);
+      const summary = feed.messages.slice(-30).map((m) => {
+        const tool = m.tool_result as Record<string,unknown>|undefined;
+        return {kind:m.kind,role:m.role,code:m.code,tool:tool?.tool,outcome:tool?.outcome,stage:m.stage};
+      });
+      console.log("CRITIQUE_DIAGNOSTIC",JSON.stringify({status:state.status,phase:ctl.current_phase,hold:ctl.host_obligation_held,
+        parent:state.parent_session_id,approvals:approvals.total,summary}));
+      throw error;
     } finally {
       await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Harness reply." });
     }
