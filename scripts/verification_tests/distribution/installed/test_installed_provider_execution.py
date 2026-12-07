@@ -53,6 +53,19 @@ class InstalledProviderTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 404)
         self.assertFalse(fixture.thread.is_alive())
 
+    def test_gui_text_only_naming_request_never_settles_a_tool_action(self):
+        fixture = ProviderFixture.gui([{'name':'command','arguments':{}}])
+        request = {'model':MODEL, 'messages':[{'role':'system','content':'Name the project.'},
+                                               {'role':'user','content':'A public test.'}]}
+        choice = fixture.completion(request)['choices'][0]
+        self.assertEqual(choice['finish_reason'], 'stop')
+        self.assertNotIn('tool_calls', choice['message'])
+        self.assertEqual(fixture.observations[-1]['matched_tool_call_ids'], [])
+        self.assertTrue(fixture.observations[-1]['text_only'])
+        self.assertFalse(fixture.observations[-1]['completed'])
+        with self.assertRaises(ValueError):
+            fixture.completion(dict(request, tools=[{'type':'function','function':{'name':'other'}}]))
+
     def test_foreign_model_shapes_and_request_flood_are_refused(self):
         fixture = ProviderFixture([{'name': 'command', 'arguments': {}}])
         for request in [{}, {'model': MODEL, 'messages': ['invalid']}, dict(self.request(), model='foreign')]:
