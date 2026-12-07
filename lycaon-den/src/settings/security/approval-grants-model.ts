@@ -4,12 +4,13 @@ import type {
   AskQuiet,
 } from "../../api/types.ts";
 import { pathScopeLabel } from "./approvals-copy.ts";
-import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
+import { GRANT_KIND_LABELS, SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
 
 export type SavedApprovalRowView = {
   subject: string;
+  secondary?: string;
   chips: readonly string[];
   allows: string;
   scope: string;
@@ -164,8 +165,13 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
   }
 
   if (grant.category === "direct_ip") {
+    const title = grant.subject.title || GRANT_KIND_LABELS.direct_ip;
+    const command =
+      detailString(primary?.details, "command_summary") ??
+      (primary?.label && primary.label !== title ? primary.label : undefined);
     return {
-      subject: grant.subject.title || primary?.label || "",
+      subject: title,
+      secondary: command,
       chips: [],
       allows: withDeviceScope(SAVED_APPROVALS_COPY.directIPDetail),
       scope,

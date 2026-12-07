@@ -27,6 +27,22 @@ import { DenSelect } from "../../primitives/DenSelect.tsx";
 
 type QuietScopeGroup = ReturnType<typeof groupAskQuiets>[number];
 
+export function BreakablePathText(props: { text: string }) {
+  const parts = () => props.text.split("/");
+  return (
+    <For each={parts()}>
+      {(part, idx) => (
+        <>
+          <Show when={idx() > 0}>
+            /<wbr />
+          </Show>
+          {part}
+        </>
+      )}
+    </For>
+  );
+}
+
 export function isSocketGrant(grant: ApprovalGrant): boolean {
   return grant.category === "socket_path";
 }
@@ -107,7 +123,7 @@ export function SavedApprovalGrantRow(props: {
                       data-tip={row().subject}
                       data-tip-when-clipped
                     >
-                      {row().subject}
+                      <BreakablePathText text={row().subject} />
                     </code>
                     {renderRowBadges(props.grant)}
                   </span>
@@ -195,6 +211,13 @@ export function SavedApprovalReviewGrantRow(props: {
         <span class="den-saved-approvals-priority-meta">
           {`${row().scope} · ${metaDetail()}`}
         </span>
+        <Show when={row().secondary}>
+          {(secondary) => (
+            <code class="den-saved-approvals-priority-pattern">
+              <BreakablePathText text={secondary()} />
+            </code>
+          )}
+        </Show>
         <Show when={row().chips.length > 0}>
           <span class="den-saved-approvals-what">
             <For each={row().chips}>

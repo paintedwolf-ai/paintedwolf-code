@@ -3,6 +3,11 @@
   flex-direction: column;
   gap: var(--spacing-den-6);
   min-width: 0;
+
+  & .den-browse-chrome__primary-slot input {
+    width: min(100%, 20rem);
+    min-width: 0;
+  }
 }
 
 @utility den-saved-approvals--project {
@@ -113,7 +118,8 @@
 
 @utility den-saved-approvals-priority-pattern {
   max-width: 100%;
-  overflow-wrap: anywhere;
+  word-break: normal;
+  overflow-wrap: break-word;
   color: var(--den-text-muted);
   font-size: var(--text-den-hint);
 }
@@ -393,10 +399,14 @@
   .den-saved-approvals-row > .den-saved-approvals-dates {
     grid-column: 1 / -1;
   }
-  .den-saved-approvals-what code,
+  .den-saved-approvals-what code {
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
   .den-saved-approvals-detail {
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
   .den-saved-approvals-session-head {
     flex-wrap: wrap;
