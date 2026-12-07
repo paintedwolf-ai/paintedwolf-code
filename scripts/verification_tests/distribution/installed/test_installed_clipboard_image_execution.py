@@ -985,6 +985,17 @@ class InstalledImageClipboardTests(unittest.TestCase):
             with mock.patch.object(dc.subprocess, "run", side_effect=_x11_run), mock.patch.object(dc, "_find_installed_composer", return_value=(proc_id, _mk_composer("", 10, 20, focus_ok=False))):
                 with self.assertRaisesRegex(CaseFailed, "refused AT-SPI grabFocus"):
                     dc._readback_pasted_via_app_copy(defunct_comp, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=ui_two, window_id="0x123", expected_identity=proc_id)
+            # 4d. Overlapping same-PID second AT-SPI window at identical coordinates (10,20):
+            # preserved top-level AT-SPI window (index 1) selects exact original window; without it, fails closed as ambiguous!
+            ui_overlap = _MultiWindowUI([(proc_id, [_mk_composer("wrong-overlap-window", 10, 20)]), win_target])
+            with mock.patch.object(dc.subprocess, "run", side_effect=_x11_run):
+                captured_win: list = []
+                dc._find_installed_composer(ui_overlap, timeout=1.0, allow_settings_nav=False, expected_window=1, window_out=captured_win)
+                self.assertEqual(captured_win, [1])
+                text_ov, ok_ov = dc._readback_pasted_via_app_copy(stale_ni, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=ui_overlap, window_id="0x123", expected_identity=proc_id, expected_window=1)
+                self.assertTrue(ok_ov and text_ov == marker)
+                with self.assertRaisesRegex(CaseFailed, "ambiguous installed app composer"):
+                    dc._readback_pasted_via_app_copy(stale_ni, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=ui_overlap, window_id="0x123", expected_identity=proc_id)
 
     def test_execute_clipboard_polling_refreshes_defunct_atspi_text_and_fails_closed_when_unrecoverable(self):
         dc = desktop_clipboard
@@ -998,13 +1009,8 @@ class InstalledImageClipboardTests(unittest.TestCase):
             def __exit__(self, *_a): return False
 
         def _mk_node(text_fn):
-            return types.SimpleNamespace(
-                name="What would you like to work on?", getRole=lambda: 79,
-                queryComponent=lambda: types.SimpleNamespace(
-                    grabFocus=lambda: True, getExtents=lambda _ct: types.SimpleNamespace(x=10, y=20, width=100, height=40)
-                ),
-                queryText=text_fn, getState=lambda: types.SimpleNamespace(contains=lambda _s: True),
-            )
+            comp = types.SimpleNamespace(grabFocus=lambda: True, getExtents=lambda _ct: types.SimpleNamespace(x=10, y=20, width=100, height=40))
+            return types.SimpleNamespace(name="What would you like to work on?", getRole=lambda: 79, queryComponent=lambda: comp, queryText=text_fn, getState=lambda: types.SimpleNamespace(contains=lambda _s: True))
 
         defunct_node = _mk_node(mock.Mock(side_effect=RuntimeError("GLib.Error: defunct")))
         fresh_node = _mk_node(lambda: _FakeText(staged["text"]))
