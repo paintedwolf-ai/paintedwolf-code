@@ -25,10 +25,22 @@ func TestRuntimeDescriptorsRemainObservableWhenNondumpable(t *testing.T) {
 		testutil.FailErr(t, "read nondumpable process runtime sample", err)
 	}
 	var record PerformanceRecord
-	if err := json.Unmarshal(data, &record); err != nil {
-		testutil.FailErr(t, "decode nondumpable process runtime sample", err)
+	var found bool
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var candidate PerformanceRecord
+		if err := json.Unmarshal([]byte(line), &candidate); err != nil {
+			testutil.FailErr(t, "decode nondumpable process performance record", err)
+		}
+		if candidate.Kind == "runtime" {
+			record = candidate
+			found = true
+			break
+		}
 	}
-	if record.Kind != "runtime" || record.Runtime == nil || record.Runtime.Gauges["process_fds"] <= 0 {
+	if !found || record.Runtime == nil || record.Runtime.Gauges["process_fds"] <= 0 {
 		t.Fatalf("nondumpable process omitted its positive descriptor measurement: %+v", record.Runtime)
 	}
 	allowed := make(map[string]bool)
