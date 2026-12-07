@@ -56,11 +56,11 @@ def release(path=Path("/etc/os-release")) -> dict:
     return result
 
 
-def graphical_session() -> dict:
+def listed_session_ids() -> list[str]:
     listing = query(["loginctl", "list-sessions", "--no-legend", "--no-pager"])
     if listing["exit_code"] != 0:
         raise ValueError("graphical qualification requires actual logind or elogind session facts")
-    sessions = []
+    session_ids = []
     for line in listing["stdout"].splitlines():
         fields = line.split()
         if not fields:
@@ -68,10 +68,21 @@ def graphical_session() -> dict:
         session_id = fields[0]
         if not session_id.isalnum():
             raise ValueError("login manager returned an invalid session identifier")
+        session_ids.append(session_id)
+    return session_ids
+
+
+def graphical_session() -> dict:
+    session_ids = listed_session_ids()
+    sessions = []
+    for session_id in session_ids:
         result = query(["loginctl", "show-session", session_id, "--no-pager",
                         "--property=User", "--property=Type", "--property=Desktop", "--property=Active",
                         "--property=Remote", "--property=Class", "--property=Display", "--property=Seat"])
         if result["exit_code"] != 0:
+            current = set(listed_session_ids())
+            if session_id not in current and current.issubset(session_ids):
+                continue
             raise ValueError("login manager could not describe a listed session")
         row = properties(result["stdout"])
         if (row.get("User") == str(os.getuid()) and row.get("Active") == "yes"
