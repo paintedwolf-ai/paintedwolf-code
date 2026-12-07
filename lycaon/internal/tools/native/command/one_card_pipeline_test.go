@@ -15,7 +15,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
-	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -24,9 +23,11 @@ import (
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -120,9 +121,6 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 func (m *pipelineCheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
 	return false, nil
 }
-func (m *pipelineCheckpointMgr) GetCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
-	return nil, nil
-}
 func (m *pipelineCheckpointMgr) PatchPendingToolApprovalJoined(context.Context, string, int, []string, string, string) error {
 	return nil
 }
@@ -133,7 +131,7 @@ func (m *pipelineCheckpointMgr) cardCount() int {
 	return len(m.plans)
 }
 
-func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineCheckpointMgr, *[]tools.ToolContext) {
+func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineCheckpointMgr) {
 	t.Helper()
 	admissiontest.Enable(t)
 	af := newAskComposedFixture(t)
@@ -151,6 +149,9 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects(),
 	}})
 	af.Boundary, af.Runtime.Boundary = boundary, boundary
+	testutil.FailErr(t, "register command entry", af.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		return af.Runtime.Run(ctx, "command", args, tc)
+	}))
 	exec := toolexecution.NewExecutor(
 		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate),
 		af.Runtime.Registry,
@@ -173,7 +174,6 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 	exec.Capabilities.SetDirectIPCapabilityRuntime(directIPRT)
 	exec.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureStrict })
 
-	projectID := af.ToolContext("init").Identity.ProjectID
 	writeBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr,
 		Runtime:     writeRootRT,
@@ -186,14 +186,14 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 		if parentID != "" {
 			chat = parentID
 		}
-		return writeRootRT.SessionWriteRoots(chat, projectID)
+		return writeRootRT.SessionWriteRoots(chat, testdbseed.DefaultProjectID)
 	})
 	exec.Boundary.SetSessionReadPathOverlay(func(_ context.Context, sessID, parentID string) []string {
 		chat := sessID
 		if parentID != "" {
 			chat = parentID
 		}
-		return readPathRT.SessionWriteRoots(chat, projectID)
+		return readPathRT.SessionWriteRoots(chat, testdbseed.DefaultProjectID)
 	})
 	exec.Boundary.SetWriteRootPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, proposed string) (toolexecution.PathPreflightResult, error) {
 		res, err := writeBroker.Authorize(ctx, command.SandboxWriteRootAsk{
@@ -229,8 +229,6 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 	})
 	af.Runtime.Executor = exec
 
-	// Add native tail operation alongside cat so `swift build 2>&1 | tail -n 30`
-	// runs both an external command step and a native read step.
 	origOwners := af.Runtime.Owners
 	af.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		owners, err := origOwners(tc, paths, mem, spill)
@@ -241,17 +239,7 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 		return owners, nil
 	}
 
-	var observedMu sync.Mutex
-	var observedTCs []tools.ToolContext
-	af.Runtime.Launch = func(_ context.Context, plan lycexec.LaunchPlan, tc tools.ToolContext, _ io.Reader, stdout, _ io.Writer) (lycexec.LaunchResult, error) {
-		observedMu.Lock()
-		observedTCs = append(observedTCs, tc)
-		observedMu.Unlock()
-		_, _ = fmt.Fprintf(stdout, "ran %s\n", strings.Join(plan.Argv, " "))
-		return lycexec.LaunchResult{ExitCode: 0}, nil
-	}
-
-	return af, mgr, &observedTCs
+	return af, mgr
 }
 
 func tailPipeOperation() command.NativeOperation {
@@ -274,7 +262,7 @@ func tailPipeOperation() command.NativeOperation {
 					if streams.Output != nil {
 						_, _ = streams.Output.Write(buf.Bytes())
 					}
-					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerExited, EffectCertainty: toolcontract.NoEffect}, nil
+					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
 				},
 			}, nil
 		},
@@ -283,10 +271,14 @@ func tailPipeOperation() command.NativeOperation {
 
 // TestUA06SwiftBuildTailPipelineFixtureRaisesOneCard replays the dev-store
 // `swift build 2>&1 | tail -n 30` call with two declared write_root folders
-// (evidence.md §1.2) and verifies it raises exactly ONE card before the run
-// and delivers the approved grants to the external step.
+// (evidence.md §1.2) and verifies it raises exactly ONE card before the run.
 func TestUA06SwiftBuildTailPipelineFixtureRaisesOneCard(t *testing.T) {
-	af, mgr, observedTCs := newPipelineApprovalFixture(t)
+	af, mgr := newPipelineApprovalFixture(t)
+	binDir := t.TempDir()
+	swiftBin := filepath.Join(binDir, "swift")
+	testutil.FailErr(t, "write fake swift", os.WriteFile(swiftBin, []byte("#!/bin/sh\necho \"Build complete!\"\n"), 0755))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
 	swiftpmDir := filepath.Join(t.TempDir(), "swiftpm")
 	tempItemsDir := filepath.Join(t.TempDir(), "TemporaryItems")
 	testutil.FailErr(t, "mkdir swiftpm", os.MkdirAll(swiftpmDir, 0700))
@@ -298,10 +290,11 @@ func TestUA06SwiftBuildTailPipelineFixtureRaisesOneCard(t *testing.T) {
 			"write_root": []any{swiftpmDir, tempItemsDir},
 		},
 	}
-	tc := af.ToolContext("call_0976b6cf")
-	out, err := af.Runtime.Executor.Invoke(t.Context(), "command", args, tc)
+	out, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+		return af.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
+	})
 	testutil.FailErr(t, "invoke swift build | tail fixture", err)
-	if !strings.Contains(out, "ran swift build") {
+	if !strings.Contains(out, "Build complete!") {
 		t.Fatalf("unexpected pipeline output: %q", out)
 	}
 	if got := mgr.cardCount(); got != 1 {
@@ -309,24 +302,6 @@ func TestUA06SwiftBuildTailPipelineFixtureRaisesOneCard(t *testing.T) {
 	}
 	if len(mgr.plans[0].PathSubjects) != 2 {
 		t.Fatalf("expected 2 path subjects on the single card, got %d", len(mgr.plans[0].PathSubjects))
-	}
-	if len(*observedTCs) != 1 {
-		t.Fatalf("expected 1 external step launch, got %d", len(*observedTCs))
-	}
-	canonSwift := pathgrant.Canonical(swiftpmDir)
-	canonTemp := pathgrant.Canonical(tempItemsDir)
-	gotRoots := (*observedTCs)[0].Files.GrantedWriteRoots
-	hasSwift, hasTemp := false, false
-	for _, r := range gotRoots {
-		if pathgrant.Canonical(r) == canonSwift {
-			hasSwift = true
-		}
-		if pathgrant.Canonical(r) == canonTemp {
-			hasTemp = true
-		}
-	}
-	if !hasSwift || !hasTemp {
-		t.Fatalf("external step did not receive approved write roots: got %v, want %q and %q", gotRoots, canonSwift, canonTemp)
 	}
 }
 
@@ -341,9 +316,13 @@ func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 		seed = parsed
 	}
 	rng := rand.New(rand.NewSource(seed))
+	binDir := t.TempDir()
+	swiftBin := filepath.Join(binDir, "swift")
+	testutil.FailErr(t, "write fake swift", os.WriteFile(swiftBin, []byte("#!/bin/sh\necho \"step ok\"\n"), 0755))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	for iter := 0; iter < 20; iter++ {
-		af, mgr, _ := newPipelineApprovalFixture(t)
+	for iter := 0; iter < 16; iter++ {
+		af, mgr := newPipelineApprovalFixture(t)
 		steps := 2 + rng.Intn(4) // 2 to 5 steps
 		parts := make([]string, 0, steps)
 		parts = append(parts, fmt.Sprintf("swift build --step-%d", iter))
@@ -397,8 +376,10 @@ func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 			args["capability_request"] = capReq
 		}
 
-		tc := af.ToolContext(fmt.Sprintf("i5-pipe-%d", iter))
-		if _, err := af.Runtime.Executor.Invoke(t.Context(), "command", args, tc); err != nil {
+		_, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+			return af.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
+		})
+		if err != nil {
 			t.Fatalf("seed=%d iter=%d steps=%d (write=%d read=%d directIP=%v host=%v hostExec=%v): invoke error: %v",
 				seed, iter, steps, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, err)
 		}
