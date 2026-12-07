@@ -189,7 +189,12 @@ def fixture_call_ids(app, session_id, tool, arguments):
             WHERE m.session_id=? AND m.role='assistant' AND json_extract(call.value,'$.name')=?
             AND NOT coalesce(json_extract(call.value,'$.args_truncated'), 0)
             AND NOT coalesce(json_extract(call.value,'$.args_malformed'), 0)
-            LIMIT 257""", (session_id, tool)))
+            UNION ALL
+            SELECT json_extract(m.tool_result_json,'$.tool_call_id'), json_extract(m.tool_result_json,'$.tool_args')
+            FROM messages AS m
+            WHERE m.session_id=? AND m.role='tool' AND length(CAST(m.tool_result_json AS BLOB)) <= 1048576
+            AND json_extract(m.tool_result_json,'$.tool')=?
+            LIMIT 257""", (session_id, tool, session_id, tool)))
     return {call_id for call_id, raw in found if isinstance(call_id, str) and
             re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", call_id) and raw and json.loads(raw) == arguments}
 
