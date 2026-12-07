@@ -11,7 +11,8 @@ import unittest
 from unittest import mock
 
 from linux_release.installed_cases import app as app_mod, desktop, desktop_notifications_extended as ne
-from linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases import notification_chat as chat
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 BINDING = {
     "source_commit": "0" * 40,
@@ -267,7 +268,8 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
 
 
 class ExtendedNotificationExecutionTests(unittest.TestCase):
-    def _exec(self, case: str, *, app: _FakeApp | None = None, bus: _FakeBus | None = None, window_ok: bool = True) -> dict:
+    def _exec(self, case: str, *, app: _FakeApp | None = None, bus: _FakeBus | None = None,
+              window_ok: bool = True, activation=None) -> dict:
         app = app or _FakeApp()
         bus = bus or _FakeBus()
         win = {"visible": window_ok, "defunct": not window_ok, "sensitive": window_ok}
@@ -277,6 +279,7 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 mock.patch.object(ne, "InstalledApp", return_value=app) as app_cls,
                 mock.patch.object(ne, "_IsolatedNotificationsBus", return_value=bus),
                 mock.patch.object(ne, "interactive_window", return_value=win),
+                mock.patch.object(ne, "notification_chat", side_effect=activation),
                 mock.patch.object(
                     ne,
                     "_open_notifications_settings_and_trigger",
@@ -410,28 +413,40 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         bus = _FakeBus(events=[{"method": "Notify", "id": 1}])
         self.assertEqual(len(ne._wait_for_notify_count(bus, 1, timeout=0.1)), 1)
 
-    def test_activation_token_and_chat_honest_unverified_and_negative_controls(self):
-        bus = _FakeBus()
-        partial = self._exec("activation-token-and-chat", bus=bus)
+    def test_activation_requires_observed_chat_routing_and_complete_capture(self):
+        case = "activation-token-and-chat"
+        partial = self._exec(case, activation=CaseUnavailable('no measured X11 desktop'))
         self.assertEqual(partial["status"], "unverified")
-        self.assertTrue(bus.emitted)
+        self.assertEqual(partial["observations"]["reason"], "no measured X11 desktop")
+        self.assertEqual(self._exec(case, activation=CaseFailed('no routed chat'))["status"], "failed")
+        self.assertEqual(self._exec(case, app=_FakeApp(crash_on_second_check=True))["status"], "failed")
+        self.assertEqual(self._exec(case, window_ok=False)["status"], "failed")
+        self.assertEqual(self._exec(case, app=_FakeApp(capture_complete=False))["status"], "failed")
+        accepted = self._exec(case)
+        self.assertEqual(accepted["status"], "passed")
         self.assertEqual(
-            partial["observations"]["sub_assertions"]["installed_app_handles_activation_and_action_signals"],
-            "passed",
+            accepted["observations"]["sub_assertions"]["installed_app_activation_and_chat_navigation"], "passed",
         )
 
-        # Observing Notify alone without focus/chat-routing proof MUST NOT falsely pass (Decisions 080/083/095)
-        still_unverified = self._exec("activation-token-and-chat", bus=_FakeBus(events=[{"method": "Notify", "id": 1}]))
-        self.assertEqual(still_unverified["status"], "unverified")
-        self.assertIn(
-            "unverified",
-            still_unverified["observations"]["sub_assertions"]["installed_app_activation_and_chat_navigation"],
-        )
+    def test_activation_never_minimizes_a_foreign_x11_window(self):
+        ui = mock.Mock()
+        ui._active_x11_window.return_value = '17'
+        ui._x11_window_is_owned_active.return_value = False
+        with mock.patch.object(chat.subprocess, 'run') as run:
+            with self.assertRaisesRegex(CaseUnavailable, 'not the measured active X11 window'):
+                chat._background_owned_window(ui, {}, 'xdotool', {'pid': 13})
+        run.assert_not_called()
 
-        # Broken-app negative controls: crash on signal / defunct window / incomplete capture -> failed
-        self.assertEqual(self._exec("activation-token-and-chat", app=_FakeApp(crash_on_second_check=True))["status"], "failed")
-        self.assertEqual(self._exec("activation-token-and-chat", window_ok=False)["status"], "failed")
-        self.assertEqual(self._exec("activation-token-and-chat", app=_FakeApp(capture_complete=False))["status"], "failed")
+    def test_finished_notice_requires_an_app_delivered_actionable_identity(self):
+        event = {'method': 'Notify', 'summary': 'Painted Wolf Code', 'body': 'Finished — Fixture',
+                 'id': 12, 'replaces_id': 0, 'actions': ['default', 'Open']}
+        with mock.patch.object(chat.time, 'monotonic', side_effect=[0, 20]):
+            self.assertEqual(chat._finished_notice(_FakeBus(events=[event]), 0, 0), event)
+        for events in ([{**event, 'actions': []}], [event, event], [{**event, 'summary': 'Foreign app'}]):
+            with self.subTest(events=events), mock.patch.object(chat.time, 'monotonic', side_effect=[0, 20]), \
+                    mock.patch.object(chat.time, 'sleep'):
+                with self.assertRaises(CaseFailed):
+                    chat._finished_notice(_FakeBus(events=events), 0, 0)
 
     def test_case_unavailable_before_app_launch_stays_unverified(self):
         class _FailingBus:

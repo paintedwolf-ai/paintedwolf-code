@@ -26,6 +26,7 @@ import time
 
 from .app import InstalledApp
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .notification_chat import notification_chat
 from .records import CaseFailed, CaseUnavailable, retain
 
 EXTENDED_NOTIFICATION_CASES = frozenset({
@@ -208,10 +209,11 @@ def poll_cmd():
         raw = cmd_path.read_text(encoding="utf-8").strip()
         cmd_path.unlink(missing_ok=True)
         if raw.startswith("emit_activation_and_action") and notif_conn is not None:
-            parts = raw.split(":", 1)
-            nid = int(parts[1]) if len(parts) == 2 and parts[1].isdigit() else max(1, next_id[0] - 1)
+            parts = raw.split(":", 2)
+            nid = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else max(1, next_id[0] - 1)
+            token = parts[2] if len(parts) == 3 else "pw-activation-token-test"
             notif_conn.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-                                   "ActivationToken", GLib.Variant("(us)", (nid, "pw-activation-token-test")))
+                                   "ActivationToken", GLib.Variant("(us)", (nid, token)))
             notif_conn.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
                                    "ActionInvoked", GLib.Variant("(us)", (nid, "default")))
             log({"event": "emitted_activation_and_action", "id": nid})
@@ -382,11 +384,11 @@ class _IsolatedNotificationsBus:
                 continue
         return rows
 
-    def emit_activation_and_action(self, notification_id: int = 1) -> None:
+    def emit_activation_and_action(self, notification_id: int = 1, *, token: str = "pw-activation-token-test") -> None:
         if self.cmd_path is None:
             raise CaseUnavailable("mock-notifications-bus-not-started")
         before = sum(1 for ev in self.events() if ev.get("event") == "emitted_activation_and_action")
-        self.cmd_path.write_text(f"emit_activation_and_action:{int(notification_id)}", encoding="utf-8")
+        self.cmd_path.write_text(f"emit_activation_and_action:{int(notification_id)}:{token}", encoding="utf-8")
         for _ in range(30):
             if sum(1 for ev in self.events() if ev.get("event") == "emitted_activation_and_action") > before:
                 return
@@ -642,22 +644,10 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
                         raise CaseUnavailable("installed-app-inhibition-trigger-and-recovery-incomplete")
 
                 elif case == "activation-token-and-chat":
-                    observations["trigger"] = _open_notifications_settings_and_trigger(app)
-                    notify_events = _wait_for_notify_count(bus, 1)
-                    observations["notify_events"] = notify_events
-                    nid = int(notify_events[-1]["id"]) if notify_events and isinstance(notify_events[-1].get("id"), int) else 1
-                    bus.emit_activation_and_action(notification_id=nid)
-                    time.sleep(0.2)
-                    observations["activation_and_action_emitted"] = True
-                    observations["activation_notification_id"] = nid
+                    notification_chat(app, bus, observations)
                     observations["after_activation_signal"] = _assert_app_healthy(app, "activation-signal")
-                    observations["sub_assertions"]["installed_app_handles_activation_and_action_signals"] = "passed"
-                    if notify_events:
-                        observations["sub_assertions"]["installed_app_real_notify_emitted"] = "passed"
-                    observations["sub_assertions"]["installed_app_activation_and_chat_navigation"] = (
-                        "unverified: installed-app-activation-token-chat-routing-requires-session-bound-turn"
-                    )
-                    raise CaseUnavailable("installed-app-activation-token-chat-routing-requires-session-bound-turn")
+                    observations["sub_assertions"]["installed_app_activation_and_chat_navigation"] = "passed"
+                    status = "passed"
 
     except CaseUnavailable as exc:
         observations["error_type"], observations["reason"] = type(exc).__name__, str(exc)
