@@ -237,6 +237,57 @@ esac
                             openpgp.verify_rpm(package, self.catalog.parent / "rehearsal-public.asc", fingerprint(self.catalog))
                         self.assertNotIn("--checksig", log.read_text())
 
+    def test_real_rpm6_openpgp_package_verifies_sha512_and_refuses_invalid_cases(self):
+        if not all(shutil.which(tool) for tool in ("rpm", "rpmbuild", "rpmsign", "rpmkeys")):
+            self.skipTest("native RPM signing tools are required")
+        querytags = subprocess.check_output(["rpm", "--querytags"], text=True).splitlines()
+        if "OPENPGP" not in querytags:
+            self.skipTest("RPM 6 OPENPGP tag support is required")
+        top = self.case / "rpm6-build"
+        for name in ["BUILD", "RPMS", "SOURCES", "SPECS", "SRPMS", "BUILDROOT"]:
+            (top / name).mkdir(parents=True)
+        spec = top / "SPECS/probe.spec"
+        spec.write_text(
+            "Name: pw-rpm6-probe\nVersion: 1.0.0\nRelease: 1\nSummary: Probe\n"
+            "License: Apache-2.0\nBuildArch: noarch\n%description\nProbe\n"
+            "%install\nmkdir -p %{buildroot}/etc\necho probe > %{buildroot}/etc/pw-rpm6-probe\n"
+            "%files\n/etc/pw-rpm6-probe\n")
+        subprocess.run(["rpmbuild", "--define", f"_topdir {top}", "--define", "_rpmformat 6", "-bb", str(spec)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        unsigned = self.case / "unsigned-v6.rpm"
+        shutil.copyfile(next((top / "RPMS").rglob("*.rpm")), unsigned)
+        signed = self.case / "signed-v6.rpm"
+        signing.sign("rpm", unsigned, signed, self.catalog, private_key(self.catalog), True)
+        legacy = subprocess.check_output(
+            ["rpm", "-qp", "--nomanifest", "--qf",
+             "%{RSAHEADER:base64}|%{DSAHEADER:base64}|%{SIGGPG:base64}|%{SIGPGP:base64}", str(signed)],
+            text=True).split("|")
+        self.assertEqual(legacy, ["(none)"] * 4)
+        signing.verify("rpm", signed, None, self.catalog, True)
+        with self.assertRaisesRegex(ValueError, "no OpenPGP signature"):
+            signing.verify("rpm", unsigned, None, self.catalog, True)
+        with self.assertRaisesRegex(ValueError, "rpmkeys failed"):
+            signing.verify("rpm", signed, None, self.wrong, True)
+        tampered = self.case / "tampered-v6.rpm"
+        mutated = bytearray(signed.read_bytes())
+        mutated[-1] ^= 0xFF
+        tampered.write_bytes(mutated)
+        with self.assertRaisesRegex(ValueError, "rpmkeys failed"):
+            signing.verify("rpm", tampered, None, self.catalog, True)
+        sha256_pkg = self.case / "sha256-v6.rpm"
+        shutil.copyfile(unsigned, sha256_pkg)
+        selected, public = openpgp.selection(self.catalog, True)
+        with openpgp.keyring(public, selected["fingerprint"], private_key(self.catalog).read_bytes()) as home:
+            options = {"_gpg_name": selected["fingerprint"], "_gpg_path": str(home),
+                       "_gpg_digest_algo": "sha256", "__gpg": shutil.which("gpg"),
+                       "_openpgp_sign": "gpg", "_openpgp_sign_id": selected["fingerprint"]}
+            arguments = ["rpmsign"]
+            for key, value in options.items():
+                arguments.extend(["--define", f"{key} {value}"])
+            openpgp.run([*arguments, "--resign", str(sha256_pkg.resolve())], home)
+        with self.assertRaisesRegex(ValueError, "SHA-512"):
+            signing.verify("rpm", sha256_pkg, None, self.catalog, True)
+
 
 class CatalogAndCredentialTests(unittest.TestCase):
     def test_fixture_catalog_cannot_enter_production_or_select_an_ambiguous_generation(self):

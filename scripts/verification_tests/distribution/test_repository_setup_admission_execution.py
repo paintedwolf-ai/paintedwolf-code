@@ -303,16 +303,34 @@ class RepositorySetupTests(unittest.TestCase):
         admitted = self.admit(receipt, output)
         self.assertEqual(admitted["package"], receipt["package"])
         self.assertEqual(admitted["installed_files"], receipt["installed_files"])
-        # Ensure setup RPM carries a v4-compatible RSAHEADER OpenPGP signature even when built on RPM 6+.
+        # Ensure setup RPM uses v4 format and carries a v4-compatible RSAHEADER signature on RPM 6+.
+        querytags = command(["rpm", "--querytags"]).decode().splitlines()
+        if "RPMFORMAT" in querytags:
+            rpm_format = command(["rpm", "-qp", "--nomanifest", "--qf", "%{RPMFORMAT}", str(artifact)]).decode().strip()
+            self.assertEqual(rpm_format, "4")
         rsa_header = command(["rpm", "-qp", "--nomanifest", "--qf", "%{RSAHEADER:base64}", str(artifact)]).decode().strip()
         self.assertNotEqual(rsa_header, "(none)")
-        # Negative control: strip OpenPGP signatures from the RPM while keeping valid SHA256SUMS + SHA256SUMS.asc.
+        # Negative control: strip OpenPGP signatures while keeping valid SHA256SUMS + SHA256SUMS.asc.
         unsigned_stage = self.signed_stage("unsigned-rpm")
         unsigned_package = unsigned_stage / artifact.name
         shutil.copyfile(artifact, unsigned_package)
         subprocess.run(["rpmsign", "--delsign", str(unsigned_package)], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.refuse_hostile(receipt, unsigned_stage, artifact.name, "RPM has no OpenPGP signature")
+        # Negative control: sign setup RPM with a foreign key while keeping valid SHA256SUMS + SHA256SUMS.asc.
+        wrong_stage = self.signed_stage("wrong-signer-rpm")
+        wrong_package = wrong_stage / artifact.name
+        shutil.copyfile(artifact, wrong_package)
+        other = ephemeral(self.work / "other-rpm-signer")
+        sign("rpm", wrong_package, wrong_package, other, other.parent / "rehearsal-secret.asc", True)
+        self.refuse_hostile(receipt, wrong_stage, artifact.name, "rpmkeys failed")
+        # Negative control: tamper with the signed setup RPM payload bytes.
+        tampered_stage = self.signed_stage("tampered-rpm")
+        tampered_package = tampered_stage / artifact.name
+        mutated = bytearray(artifact.read_bytes())
+        mutated[-1] ^= 0xFF
+        tampered_package.write_bytes(mutated)
+        self.refuse_hostile(receipt, tampered_stage, artifact.name, "rpmkeys failed")
 
     def signed_stage(self, kind):
         stage = self.work / ("signed-" + kind)
