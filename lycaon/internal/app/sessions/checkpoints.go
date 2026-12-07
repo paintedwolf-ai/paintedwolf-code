@@ -84,14 +84,14 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	r.SandboxReadPath = readPathRT
 	grantedRT := grantedpath.NewRuntime()
 	r.GrantedPath = grantedRT
-	if pathSource, ok := deps.Execution.Host.Authority.ApprovalGate().(interface {
-		PathGrants(session, project string) []pathgrant.Path
-	}); ok {
-		writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
-		readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
-		grantedRT.SetPathGrantsSource(pathSource.PathGrants)
-		deps.Execution.Host.Executor.Boundary.SetPathGrantsSource(pathSource.PathGrants)
+	pathSource, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.PathGrantReader)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement PathGrantReader", deps.Execution.Host.Authority.ApprovalGate())
 	}
+	writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
+	readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
+	grantedRT.SetPathGrantsSource(pathSource.PathGrants)
+	deps.Execution.Host.Executor.Boundary.SetPathGrantsSource(pathSource.PathGrants)
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	r.SandboxListen = listenRT
 	r.Manager.SetSandboxListenRuntime(listenRT)
