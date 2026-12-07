@@ -3,7 +3,10 @@
 
 package toolpresentation
 
-import "strings"
+import (
+	"maps"
+	"strings"
+)
 
 var longRunningSet = map[string]struct{}{
 	"command":         {},
@@ -254,6 +257,16 @@ var actionLabels = map[string]string{
 // Label is the action card name a tool declares, or empty.
 func Label(name string) string {
 	return actionLabels[strings.ToLower(strings.TrimSpace(name))]
+}
+
+var chatItems = map[string]string{
+	"message_coordinator": "note",
+	"request_decision":    "question",
+}
+
+// ChatItems is tool → chat item (note or question) for coordination tools that declare one.
+func ChatItems() map[string]string {
+	return maps.Clone(chatItems)
 }
 
 var titleFallbacks = map[string]string{

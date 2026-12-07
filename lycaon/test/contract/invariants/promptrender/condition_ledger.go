@@ -72,6 +72,8 @@ var conditionConstraints = []interactions.AtomConstraint{
 	{Atom: "profile_can_request.source_history", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "source_history")},
 	{Atom: "profile_can_request.terminal_open", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "terminal_open")},
 	{Atom: "visual_show_terminal_needs_request", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False, Source: fmt.Sprintf(srcCoordinatorFloors, "terminal_open")},
+	{Atom: "check_ins", Recipient: interactions.RecipientCoordinator, Fixed: true, Value: independence.False,
+		Source: "internal/prompts/reader_facts.go fills check_ins only in fillWorkerReaderFacts; a coordinator reaches no coordinator"},
 	// Every runner tool's schema accepts capability_request.
 	{Atom: "profile_has_command", Implies: "runner_capability_request_tools", Recipient: interactions.RecipientCoordinator, Source: srcRunnerCapability},
 	{Atom: "profile_has_command", Implies: "runner_capability_request_tools", Recipient: interactions.RecipientWorker, Source: srcRunnerCapability},

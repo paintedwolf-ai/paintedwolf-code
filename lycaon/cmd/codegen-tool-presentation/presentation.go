@@ -66,6 +66,20 @@ var validPathEntry = map[PathEntry]bool{
 	PathEntryFolder: true,
 }
 
+// ChatItem is how a coordination tool's call reads in the chat: a note keeps
+// the sender working, a question stops it until it is answered.
+type ChatItem string
+
+const (
+	ChatItemNote     ChatItem = "note"
+	ChatItemQuestion ChatItem = "question"
+)
+
+var validChatItem = map[ChatItem]bool{
+	ChatItemNote:     true,
+	ChatItemQuestion: true,
+}
+
 // ActivitySalience weights a tool's headline vote.
 type ActivitySalience string
 
@@ -152,6 +166,7 @@ type Entry struct {
 	RunningLabel  string               `yaml:"running_label"`
 	Visibility    Visibility           `yaml:"visibility"`
 	PathEntry     PathEntry            `yaml:"path_entry"`
+	ChatItem      ChatItem             `yaml:"chat_item"`
 	Activity      ActivityPresentation `yaml:"activity"`
 }
 
@@ -246,6 +261,15 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 		if _, known := activityRoleTiers[entry.Activity.Role]; entry.Activity.Role != "" && !known {
 			problems = append(problems, fmt.Sprintf(
 				"tool %q: unknown activity.role %q", name, entry.Activity.Role))
+		}
+
+		if entry.ChatItem != "" {
+			if !validChatItem[entry.ChatItem] {
+				problems = append(problems, fmt.Sprintf("tool %q: unknown chat_item %q", name, entry.ChatItem))
+			} else if entry.Activity.Role != RoleCoordination {
+				problems = append(problems, fmt.Sprintf(
+					"tool %q: chat_item is declared but activity.role is %q, not coordination", name, entry.Activity.Role))
+			}
 		}
 
 		args := argNames(schema)
@@ -444,6 +468,17 @@ func (c Config) PathEntries() map[string]PathEntry {
 	for name, entry := range c.Tools {
 		if entry.PathEntry != "" {
 			out[name] = entry.PathEntry
+		}
+	}
+	return out
+}
+
+// ChatItems is tool → chat item for coordination tools that declare one.
+func (c Config) ChatItems() map[string]ChatItem {
+	out := map[string]ChatItem{}
+	for name, entry := range c.Tools {
+		if entry.ChatItem != "" {
+			out[name] = entry.ChatItem
 		}
 	}
 	return out
