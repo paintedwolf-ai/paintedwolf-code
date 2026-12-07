@@ -7,19 +7,25 @@ inside `install_root` (never host `$PATH` `git`/`git-lfs`):
      `git lfs ls-files` + smudge/clean checkout roundtrip.
   3. Executes an ephemeral Ed25519 SSH-signed commit (`git commit -S`) and
      verifies it with `git verify-commit HEAD` against `allowed_signers`.
-  4. Honestly reports `status: "unverified"` while the installed GUI
-     commit-signing interaction flow is not yet wired, and fails closed
-     (`CaseFailed`) if `--exec-path` escapes `install_root`, LFS pointer or
-     smudge fails, or signature verification fails.
+  4. Drives the installed Git panel and verifies the exact commits created
+     with signing off and with its explicit signing action on.
 """
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
+from .app import InstalledApp
+from .desktop_git_recovery import _confirm_open_project_if_prompted, _poll_project_for_root
+from .desktop_ui import DesktopUI, interactive_window
+from .process import run
+from .products import require_owned_guest
 from .records import CaseFailed, CaseUnavailable, retain
+from .ui_adapter import dismiss_first_run_gate
 
 CAPABILITY = "git"
 CASE = "lfs-and-signing"
@@ -133,6 +139,91 @@ def _require_ok(result: dict, label: str) -> str:
     return result["stdout"]
 
 
+def _desktop_commit(ui, git, repo: Path, *, signed: bool) -> dict:
+    mode = 'signed' if signed else 'unsigned'
+    previous = git('rev-parse', 'HEAD')
+    message = f'Installed desktop {mode} qualification'
+    (repo / f'gui-{mode}.txt').write_text(message + '\n', encoding='utf-8')
+    checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Sign commit')
+    if checkbox.getState().contains(ui.api.STATE_CHECKED):
+        raise CaseFailed('installed Git signing control did not default off')
+    if signed:
+        action = checkbox.queryAction()
+        if action.nActions != 1 or action.doAction(0) is not True:
+            raise CaseUnavailable('installed Git signing checkbox refused its action')
+        checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Sign commit')
+        if not checkbox.getState().contains(ui.api.STATE_CHECKED):
+            raise CaseFailed('installed Git signing checkbox did not enter its checked state')
+    ui.fill(ui.api.ROLE_ENTRY, 'Commit message…', message,
+            prefer_keyboard=ui._x11_session_env() is not None)
+    ui.click('Stage & commit')
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        ui.app.require_running()
+        head = git('rev-parse', 'HEAD')
+        if head != previous:
+            break
+        time.sleep(0.1)
+    else:
+        raise CaseFailed(f'installed Git panel did not create its {mode} commit')
+    if git('show', '-s', '--format=%s', head) != message:
+        raise CaseFailed('installed Git panel committed a foreign HEAD')
+    headers = git('cat-file', 'commit', head).partition('\n\n')[0].splitlines()
+    ssh_signature = any(line.startswith('gpgsig -----BEGIN SSH SIGNATURE-----') for line in headers)
+    if signed:
+        if not ssh_signature:
+            raise CaseFailed('explicit installed Git signing did not produce an SSH signature')
+        git('verify-commit', head)
+    elif any(line.startswith('gpgsig ') for line in headers):
+        raise CaseFailed('repository configuration enabled signing without explicit consent')
+    return {'commit': head, 'signed': signed, 'signature_verified': signed}
+
+
+def _installed_gui_signing(binding: dict, git_bin: Path, repo: Path, env: dict, key_path: Path,
+                           allowed_signers: Path) -> dict:
+    require_owned_guest(binding)
+    def git(*args):
+        return _require_ok(_run_cmd([str(git_bin), *args], cwd=repo, env=env), 'gui-git-observer')
+    # The guest account has a disposable home. Never replace an existing config.
+    global_config = Path.home() / '.gitconfig'
+    try:
+        descriptor = os.open(global_config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise CaseUnavailable('installed signing fixture requires an unused guest Git configuration') from None
+    created = os.fstat(descriptor)
+    proof = {}
+    try:
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as config:
+            config.write(f'[gpg]\n\tformat = ssh\n[gpg "ssh"]\n\tprogram = {SSH_KEYGEN_BIN}\n'
+                         f'\tallowedSignersFile = {allowed_signers}\n[user]\n\tsigningkey = {key_path}\n')
+        git('config', '--local', 'commit.gpgsign', 'true')
+        with InstalledApp(binding) as app:
+            proof['native_window'] = interactive_window(app)
+            with DesktopUI(app) as ui:
+                dismiss_first_run_gate(ui)
+            opened = run(binding, 'pw', ['open', str(repo)], timeout=30)
+            if opened.get('exit_code') != 0 or opened.get('timed_out') or opened.get('output_limit'):
+                raise CaseFailed('installed Git panel refused its owned fixture project')
+            _confirm_open_project_if_prompted(app)
+            if _poll_project_for_root(app, repo) is None:
+                raise CaseUnavailable('installed Git signing fixture project is unavailable')
+            with DesktopUI(app) as ui:
+                ui.click('Git')
+                proof['unsigned_default_under_local_config'] = _desktop_commit(ui, git, repo, signed=False)
+                proof['explicit_signing'] = _desktop_commit(ui, git, repo, signed=True)
+        if app.observations.get('capture_complete') is not True or app.observations.get('output_limit'):
+            raise CaseFailed('installed Git signing proof failed to retain a clean desktop observation')
+        return proof
+    except (CaseFailed, CaseUnavailable) as error:
+        error.observations = {**getattr(error, 'observations', {}), **proof}
+        raise
+    finally:
+        if global_config.exists():
+            observed = global_config.lstat()
+            if (observed.st_dev, observed.st_ino) == (created.st_dev, created.st_ino):
+                global_config.unlink()
+
+
 def execute_git_lfs_and_signing(binding: dict, root: Path) -> dict:
     """Execute git/lfs-and-signing against the installed bundled git & git-lfs."""
     observations: dict = {"case": f"{CAPABILITY}/{CASE}", "sub_assertions": {}}
@@ -226,17 +317,17 @@ def execute_git_lfs_and_signing(binding: dict, root: Path) -> dict:
                 raise CaseFailed(f"git-verify-commit-failed: {verify_res!r}")
             observations["sub_assertions"]["ssh_commit_signing_and_verify"] = "passed"
 
-        # 4. Decision 080/083 honesty: bundled git+LFS+SSH signing succeeded, while
-        # installed GUI commit-signing interaction remains unverified until wired.
-        observations["sub_assertions"]["installed_app_gui_signing_flow"] = (
-            "unverified: installed-app-gui-commit-signing-interaction-not-wired"
-        )
-        raise CaseUnavailable("installed-app-gui-commit-signing-interaction-not-wired")
+            observations["installed_app_gui_signing"] = _installed_gui_signing(
+                binding, git_bin, repo, env, key_path, allowed_signers)
+            observations["sub_assertions"]["installed_app_gui_signing_flow"] = "passed"
+        status = "passed"
     except CaseUnavailable as exc:
         observations["error_type"], observations["reason"] = type(exc).__name__, str(exc)
+        observations["partial_gui_observation"] = getattr(exc, "observations", {})
         status = "unverified"
     except (CaseFailed, OSError, ValueError) as exc:
         observations["error_type"], observations["reason"] = type(exc).__name__, str(exc)
+        observations["partial_gui_observation"] = getattr(exc, "observations", {})
         status = "failed"
 
     return retain(binding, CAPABILITY, CASE, root, status, observations)

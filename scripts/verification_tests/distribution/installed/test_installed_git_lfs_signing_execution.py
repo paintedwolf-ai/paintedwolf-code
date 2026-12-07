@@ -139,19 +139,52 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                 return {"exit_code": 0, "stdout": "", "stderr": ""}
 
             with mock.patch.object(desktop_git_lfs_signing, "SSH_KEYGEN_BIN", str(fake_keygen)), \
-                 mock.patch.object(desktop_git_lfs_signing, "_run_cmd", side_effect=fake_run):
+                 mock.patch.object(desktop_git_lfs_signing, "_run_cmd", side_effect=fake_run), \
+                 mock.patch.object(desktop_git_lfs_signing, "_installed_gui_signing",
+                                   return_value={"explicit_signing": {"signature_verified": True}}):
                 result = desktop.execute(_binding(install_root), "git", "lfs-and-signing", evidence_root)
             doc = json.loads((evidence_root / "git/lfs-and-signing/execution.json").read_text())
             return result, doc
 
-    def test_bundled_lfs_and_ssh_signing_pass_with_honest_gui_unverified(self) -> None:
+    def test_bundled_lfs_and_ssh_signing_pass_after_desktop_proof(self) -> None:
         result, doc = self._run_simulated()
-        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["status"], "passed")
         subs = doc["observations"]["sub_assertions"]
         self.assertEqual(subs["bundled_git_exec_path"], "passed")
         self.assertEqual(subs["lfs_track_commit_smudge_clean"], "passed")
         self.assertEqual(subs["ssh_commit_signing_and_verify"], "passed")
-        self.assertIn("unverified", subs["installed_app_gui_signing_flow"])
+        self.assertEqual(subs["installed_app_gui_signing_flow"], "passed")
+        self.assertTrue(doc["observations"]["installed_app_gui_signing"]["explicit_signing"]["signature_verified"])
+
+    def test_desktop_signing_distinguishes_explicit_action_and_repository_default(self):
+        for signed, unexpected_signature in [(False, False), (False, True), (True, False)]:
+            with self.subTest(signed=signed, unexpected_signature=unexpected_signature):
+                ui, checkbox = mock.MagicMock(), mock.MagicMock()
+                ui.find.return_value = checkbox
+                ui._x11_session_env.return_value = None
+                checkbox.getState.return_value.contains.side_effect = [False, True]
+                checkbox.queryAction.return_value.nActions = 1
+                checkbox.queryAction.return_value.doAction.return_value = True
+                name = 'signed' if signed else 'unsigned'
+                word = f'Installed desktop {name} qualification'
+                headers = 'tree test'
+                if signed or unexpected_signature:
+                    headers += '\ngpgsig -----BEGIN SSH SIGNATURE-----'
+                git = mock.Mock(side_effect=['original', 'created', word, headers, ''])
+                with tempfile.TemporaryDirectory() as directory:
+                    repo = Path(directory)
+                    if unexpected_signature:
+                        with self.assertRaisesRegex(CaseFailed, 'without explicit consent'):
+                            desktop_git_lfs_signing._desktop_commit(ui, git, repo, signed=signed)
+                    else:
+                        evidence = desktop_git_lfs_signing._desktop_commit(ui, git, repo, signed=signed)
+                        self.assertEqual(evidence['signature_verified'], signed)
+                        if signed:
+                            git.assert_called_with('verify-commit', 'created')
+                            checkbox.queryAction.return_value.doAction.assert_called_once_with(0)
+                        else:
+                            checkbox.queryAction.assert_not_called()
+                        ui.click.assert_called_once_with('Stage & commit')
 
     def test_negative_control_fails_when_exec_path_escapes_install_root(self) -> None:
         result, doc = self._run_simulated(escape_exec_path=True)
