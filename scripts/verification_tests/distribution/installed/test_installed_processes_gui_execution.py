@@ -56,6 +56,10 @@ class _FakeApp:
 
 
 class _FakeProvider:
+    @classmethod
+    def gui(cls, calls):
+        return cls(calls)
+
     def __init__(self, calls=None, *args, **kwargs):
         self.calls = calls or []
 
@@ -323,20 +327,12 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             def on_submit(ws: Path):
                 (ws / "qualification-observation.json").write_text(json.dumps(witness), encoding="utf-8")
 
-            class _FakeUI:
-                def __init__(self, a):
-                    pass
-
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *args):
-                    return False
-
-                def click(self, label: str):
-                    if approve_ok and label == "Approve":
-                        return
+            def approve(_turn, arguments):
+                self.assertEqual(arguments.get("capability_request"), {"host_execution": True})
+                self.assertIn("-I -c", arguments.get("command", ""))
+                if not approve_ok:
                     raise CaseUnavailable("absent")
+                return {"status": "approved", "via": "atspi_ui"}
 
             clock = {"t": 0.0}
 
@@ -349,7 +345,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
                 mock.patch.object(dpg, "interactive_window", return_value={"visible": True}),
                 mock.patch.object(dpg, "ProviderFixture", _FakeProvider),
                 mock.patch.object(dpg, "GuiToolTurn", side_effect=lambda a, p, w: _FakeTurn(a, p, w, on_submit=on_submit)),
-                mock.patch.object(dpg, "DesktopUI", _FakeUI),
+                mock.patch.object(dpg, "approve_gui_host_once", side_effect=approve),
                 mock.patch.object(dpg, "capture_lifecycle", return_value=captured),
                 mock.patch.object(dpg, "cleanup_lifecycle"),
                 mock.patch.object(dpg, "kill_engine", return_value={"signal": "SIGKILL", "exit_observed": True}),
@@ -363,7 +359,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
 
         status, obs, _ = run_host(approve_ok=True, survivor=False)
         self.assertEqual(status, "passed")
-        self.assertEqual(obs["normal"]["approval_button_clicked"], "Approve")
+        self.assertEqual(obs["normal"]["host_execution_approval"], {"status": "approved", "via": "atspi_ui"})
         self.assertEqual(obs["sub_assertions"]["host_execution_reaped_normal"], "passed")
         self.assertEqual(obs["sub_assertions"]["host_execution_reaped_sigkill"], "passed")
 

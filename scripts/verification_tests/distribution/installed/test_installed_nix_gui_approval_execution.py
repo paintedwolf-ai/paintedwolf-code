@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from linux_release.installed_cases import nix_gui_approval as gui
+from linux_release.installed_cases import gui_host_approval as shared, nix_gui_approval as gui
 from verification_tests.distribution.installed.test_installed_approval_execution import ARGS, CALL, CHECKPOINT, PLAN, SESSION
 
 
@@ -26,7 +26,7 @@ class NixGuiApprovalTests(unittest.TestCase):
             CREATE TABLE people(id);
             INSERT INTO people VALUES('person-local');
         """)
-        self.enterContext(patch.object(gui, '_database', side_effect=lambda _: nullcontext(self.db)))
+        self.enterContext(patch.object(shared, '_database', side_effect=lambda _: nullcontext(self.db)))
         self.payload = copy.deepcopy(PLAN['tool_approval'])
         self.payload['approval_plan'] = self.payload.pop('plan')
         self.payload['approval_plan']['options'][0]['title'] = 'Allow once'
@@ -49,7 +49,7 @@ class NixGuiApprovalTests(unittest.TestCase):
             self.finish()
             return True
         action.doAction.side_effect = click
-        with patch.object(gui, 'fixed_nix_command'), patch.object(gui, 'DesktopUI', return_value=nullcontext(ui)):
+        with patch.object(gui, 'fixed_nix_command'), patch.object(shared, 'DesktopUI', return_value=nullcontext(ui)):
             result = gui.approve_nix_host_once(self.turn, ARGS)
         ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Allow once')
         self.assertEqual(result['checkpoint_id'], CHECKPOINT)
@@ -76,32 +76,32 @@ class NixGuiApprovalTests(unittest.TestCase):
             self.finish()
             return True
         item.queryAction.return_value.doAction.side_effect = select
-        with patch.object(gui, 'fixed_nix_command'), patch.object(gui, 'DesktopUI', return_value=nullcontext(ui)):
+        with patch.object(gui, 'fixed_nix_command'), patch.object(shared, 'DesktopUI', return_value=nullcontext(ui)):
             self.assertEqual(gui.approve_nix_host_once(self.turn, ARGS)['option_id'], 'opaque_once')
         menu.queryAction.return_value.doAction.assert_called_once_with(0)
         item.queryAction.return_value.doAction.assert_called_once_with(0)
 
     def test_pending_rejects_other_session_ambiguous_call_and_changed_arguments(self):
         with self.assertRaisesRegex(ValueError, 'exact fixed command'):
-            gui.pending(self.turn, {**ARGS, 'command': 'other'})
+            shared.pending(self.turn, {**ARGS, 'command': 'other'})
         self.db.execute("INSERT INTO messages SELECT * FROM messages")
         with self.assertRaisesRegex(ValueError, 'exact fixed command'):
-            gui.pending(self.turn, ARGS)
+            shared.pending(self.turn, ARGS)
         self.db.execute("UPDATE checkpoints SET session_id='other'")
         with self.assertRaisesRegex(ValueError, 'one pending desktop checkpoint'):
-            gui.pending(self.turn, ARGS)
+            shared.pending(self.turn, ARGS)
         self.db.execute('DELETE FROM checkpoints')
-        self.assertIsNone(gui.pending(self.turn, ARGS))
+        self.assertIsNone(shared.pending(self.turn, ARGS))
 
     def test_unresolved_wider_or_unattributed_decision_is_not_a_receipt(self):
-        self.assertFalse(gui.resolved(self.turn, CHECKPOINT, 'opaque_once'))
+        self.assertFalse(shared.resolved(self.turn, CHECKPOINT, 'opaque_once'))
         for args in ({'option': 'other'}, {'person': 'unknown'}, {'grants': ['persistent']}):
             self.finish(**args)
             with self.assertRaises(ValueError):
-                gui.resolved(self.turn, CHECKPOINT, 'opaque_once')
+                shared.resolved(self.turn, CHECKPOINT, 'opaque_once')
         self.db.execute('DELETE FROM checkpoints')
         with self.assertRaisesRegex(ValueError, 'vanished'):
-            gui.resolved(self.turn, CHECKPOINT, 'opaque_once')
+            shared.resolved(self.turn, CHECKPOINT, 'opaque_once')
 
     def test_fixed_command_checks_pinned_offline_probe_and_inputs(self):
         command = shlex.split(gui.offline_nix_command(Path('/usr/bin/nix'), 'a'*32, 'daemon', '', ''))
