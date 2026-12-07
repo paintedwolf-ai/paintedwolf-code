@@ -8,6 +8,7 @@ import (
 
 	"context"
 	"fmt"
+	"strings"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 
@@ -199,15 +200,26 @@ func (e *Executor) applyPreInvokeBoundary(
 	return args, tc, boundaryApproved, nil
 }
 
-// reviewProgramCallCapabilities reviews a command program call's declared
+// ReviewProgramCallCapabilities reviews a command program call's declared
 // capability_request once before the program starts, populating tc with the
 // approved grants so individual pipeline steps never re-ask for them.
-func (e *Executor) reviewProgramCallCapabilities(
+func (e *Executor) ReviewProgramCallCapabilities(
 	ctx context.Context,
 	tool, profileID string,
 	args map[string]any,
 	tc tools.ToolContext,
 ) (context.Context, map[string]any, tools.ToolContext, error) {
+	if e == nil {
+		return ctx, args, tc, nil
+	}
+	if strings.TrimSpace(tc.Invocation.Contract.Owner) == "" {
+		if def, ok := e.definitionFor(tool); ok {
+			tc.Invocation.Contract = def.Contract
+		} else if contract, ok := toolcontract.Lookup(tool); ok {
+			tc.Invocation.Contract = contract
+		}
+	}
+	ctx = egressgate.WithReviewedRecipients(ctx)
 	if socks, reject := capabilityrequest.ParseSocksProxyArg(args); reject != nil {
 		return ctx, nil, tc, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	} else if socks {
@@ -327,7 +339,14 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	ctx = withReviewedNativeControlPlaneReads(ctx, *tc)
+	if preApproved, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(preInvokeToolPolicyApproved); ok && hitl.CheckpointAuthorizes(preApproved.final) && preApproved.approval != nil {
+		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), preApproved.approval.FileAccess...)
+		priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
+		recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), preApproved.final)
+	}
 	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
 	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
 	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
 		tc.HasExecutionApproval() &&
@@ -360,15 +379,9 @@ func (e *Executor) applyPreInvokePolicy(
 	}
 	if decision.RequiresApproval {
 		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)), "")
-	}
-	if preApproved, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(*hitl.CheckpointResponse); ok && hitl.CheckpointAuthorizes(preApproved) && decision.RequiresApproval {
-		if reviewedApproval := decision.Approval; reviewedApproval != nil {
-			tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), reviewedApproval.FileAccess...)
-			policyEval = e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), reviewedApproval)
-			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(policyEval), preApproved)
+		if slot, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(**hitl.ApprovalResult); ok && slot != nil {
+			*slot = decision.Approval
 		}
-		return args, nil
 	}
 	for decision.RequiresApproval {
 		if e.Approvals.checkpointMgr == nil {

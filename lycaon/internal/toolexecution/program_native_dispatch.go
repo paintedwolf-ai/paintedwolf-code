@@ -121,6 +121,9 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err != nil {
 		return result, err
 	}
+	for _, grant := range tc.Socket.SocketGrants {
+		_ = socketref.RetainForInvocation(ctx, grant.Binding)
+	}
 	child := &tools.ToolInvocationOut{}
 	tc.Effects.Out = child
 	defer func() {

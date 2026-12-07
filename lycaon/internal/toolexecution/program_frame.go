@@ -206,6 +206,12 @@ func freshProgramOwnerContext(name string, contract toolcontract.Contract, execu
 	}
 	if contract.Supports(toolcontract.CapabilitySocket) || contract.SocketArg != "" {
 		tc.Socket = parent.Socket
+		if tc.Socket.SocketCapabilityRuntime != nil && tc.Socket.SocketActionDigest != "" && len(tc.Socket.SocketGrants) > 0 {
+			childPermit := hitl.EffectPermitIdentity{SessionID: sessionID, ToolCallID: tc.Identity.ToolCallID, ExecutionID: executionID}
+			for _, grant := range tc.Socket.SocketGrants {
+				tc.Socket.SocketCapabilityRuntime.IssuePermit(tc.ChatSessionID(), childPermit, tc.Socket.SocketActionDigest, grant)
+			}
+		}
 	}
 	if contract.Supports(toolcontract.CapabilityDirectIP) && parent.Direct.DirectIPAuthorized {
 		tc.Direct = parent.Direct

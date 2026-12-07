@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
+	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -204,14 +205,22 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
+	// Open a socket scope for the whole program call so sockets captured during
+	// the call-level capability review remain retained through every child step.
+	ctx, programSocketScope := socketref.WithScope(ctx)
 	// The plan and frame stay alive while & jobs still run under supervision;
 	// they are released when the program settles.
-	release := func() { _ = snapshot.Close(); _ = parsed.Close() }
+	release := func() { programSocketScope.Close(); _ = snapshot.Close(); _ = parsed.Close() }
 	defer func() {
 		if !handedOff {
 			release()
 		}
 	}()
+
+	ctx, args, tc, err = r.Executor.ReviewProgramCallCapabilities(ctx, tool, tc.ProfileID(), args, tc)
+	if err != nil {
+		return "", err
+	}
 
 	progressUpdate, err := extractProgramProgressUpdate(tool, args)
 	if err != nil {
