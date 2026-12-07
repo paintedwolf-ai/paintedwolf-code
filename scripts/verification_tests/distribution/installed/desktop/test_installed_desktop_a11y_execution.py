@@ -1244,3 +1244,113 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             )
             self.assertEqual(obs["restore_scale_probe"]["expected"], 1.25)
             self.assertTrue(obs["restore_scale_probe"]["gsettings_matched"])
+
+    def test_overflow_and_large_text_recovers_stale_portal_env_and_fails_closed_if_stuck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real_home = Path(tmp) / "paintedwolf-test"
+            real_home.mkdir()
+            session = {"id": "4", "User": "1002", "Type": "x11", "Desktop": "GNOME"}
+            default_api = _make_api([
+                FakeNode(API.ROLE_HEADING, "Chats", text="Chats", attrs={"size": "9pt"}, extents=(99, 347, 37, 17)),
+                FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(91, 291, 250, 34)),
+            ])
+            large_api = _make_api([
+                FakeNode(API.ROLE_HEADING, "Chats", text="Chats", attrs={"size": "12pt"}, extents=(99, 347, 45, 24)),
+                FakeNode(API.ROLE_PUSH_BUTTON, "New chat", extents=(91, 291, 250, 42)),
+            ])
+            state = {"scale": "1.0", "portal_stale": True, "allow_recover": True}
+
+            def stale_portal_run(argv, **_kwargs):
+                if argv[:2] == ["gsettings", "get"]:
+                    return subprocess.CompletedProcess(argv, 0, f"{state['scale']}\n", "")
+                if argv[:2] == ["gsettings", "set"]:
+                    state["scale"] = argv[-1]
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                if argv and argv[0].endswith("systemctl") and "restart" in argv:
+                    if state["allow_recover"] and any("xdg-desktop-portal" in a for a in argv):
+                        state["portal_stale"] = False
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                if argv and argv[0] == "gdbus":
+                    shown = "1.0" if state["portal_stale"] else state["scale"]
+                    return subprocess.CompletedProcess(argv, 0, f"(<<{shown}>>,)\n", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            out_ok = Path(tmp) / "out-ok"
+            with patch.object(a11y, "graphical_session", return_value=session), \
+                 patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=stale_portal_run), \
+                 patch.object(a11y, "_SCALE_PROPAGATION_TIMEOUT_S", 0.0), \
+                 patch.object(a11y, "_SCALE_SETTLE_TIMEOUT_S", 0.0), \
+                 patch.object(ui, "load_api", side_effect=[default_api, large_api]):
+                res_ok = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", out_ok)
+
+            self.assertEqual(res_ok["status"], "passed")
+            obs_ok = _read_execution(out_ok, "overflow-and-large-text")["observations"]
+            self.assertTrue(obs_ok["large_scale_probe"]["portal_env_recovery"]["recovered"])
+
+            # Negative control: if portal still stays stuck after restart, fail closed as unverified.
+            state.update({"scale": "1.0", "portal_stale": True, "allow_recover": False})
+            out_bad = Path(tmp) / "out-bad"
+            with patch.object(a11y, "graphical_session", return_value=session), \
+                 patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=stale_portal_run), \
+                 patch.object(a11y, "_SCALE_PROPAGATION_TIMEOUT_S", 0.0), \
+                 patch.object(a11y, "_SCALE_SETTLE_TIMEOUT_S", 0.0), \
+                 patch.object(ui, "load_api", side_effect=[default_api]):
+                res_bad = a11y.execute(BINDING, "accessibility", "overflow-and-large-text", out_bad)
+
+            self.assertEqual(res_bad["status"], "unverified")
+            obs_bad = _read_execution(out_bad, "overflow-and-large-text")["observations"]
+            self.assertEqual(obs_bad["reason"], "desktop-settings-did-not-persist-text-scale")
+            self.assertFalse(obs_bad["failure_observations"]["large_scale_probe"]["portal_env_recovery"]["recovered"])
+
+    def test_stale_dconf_activation_path_matches_glib_unicode_curly_quotes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real_home = Path(tmp) / "paintedwolf-test"
+            real_home.mkdir()
+            glib_stderr = (
+                "error: GDBus.Error:org.gtk.GDBus.UnmappedGError.Quark._g_2dfile_2derror_2dquark.Code2: "
+                "Cannot open dconf database: Failed to open file "
+                "\u201c/home/runner/.config/dconf/user\u201d: Permission denied"
+            )
+            self.assertEqual(
+                a11y._stale_dconf_activation_path(glib_stderr, real_home),
+                "/home/runner/.config/dconf/user",
+            )
+            # Also verify full _dconf_write recovery path triggers on GLib curly-quoted stderr.
+            session = {"id": "5", "Type": "x11", "Desktop": "GNOME", "User": "1002", "DISPLAY": ":0"}
+            state = {"stale": True}
+
+            def curly_quote_run(argv, **_kwargs):
+                if argv[:2] == ["dconf", "write"]:
+                    if state["stale"]:
+                        return subprocess.CompletedProcess(argv, 1, "", glib_stderr)
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                if argv and argv[0].endswith("systemctl") and "restart" in argv:
+                    state["stale"] = False
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with patch.object(a11y.os, "getuid", return_value=1002), \
+                 patch.object(a11y.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(real_home))), \
+                 patch.object(a11y, "session_environment", return_value={"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1002/bus"}), \
+                 patch.object(a11y.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"), \
+                 patch.object(a11y.subprocess, "run", side_effect=curly_quote_run):
+                recovered = a11y._dconf_write(
+                    session,
+                    "/org/gnome/desktop/interface/text-scaling-factor",
+                    "1.5",
+                    binding=BINDING,
+                )
+            self.assertEqual(recovered["returncode"], 0)
+            self.assertTrue(recovered["dconf_env_recovered"])
+            self.assertEqual(
+                recovered["dconf_env_recovery"]["stale_path"],
+                "/home/runner/.config/dconf/user",
+            )
