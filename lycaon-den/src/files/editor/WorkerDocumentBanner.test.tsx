@@ -465,6 +465,8 @@ describe("WorkerDocumentBanner & read-only worker chrome (D12, D15, D21, D22)", 
     ));
 
     // Image pane callbacks: openCurrentProjectFile, onOpenWorker, reloadBuffer.
+    // Breadcrumb prefixes the worker label ahead of @root / path.
+    expect(screen.getByTestId("files-editor-crumb-worker").textContent).toBe("Audit imports");
     fireEvent.click(screen.getByTestId("files-editor-worker-open-project"));
     fireEvent.click(screen.getByTestId("files-editor-worker-open-worker"));
     fireEvent.click(screen.getByTestId("files-editor-worker-reopen"));

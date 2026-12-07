@@ -15,7 +15,16 @@ export type DisplayRow =
     }
   | { kind: "create-error"; key: string; depth: number; message: string }
   | { kind: "empty"; key: string; depth: number }
-  | { kind: "section-gap" | "outside-section" | "workers-section"; key: string; depth: number }
+  | {
+      kind:
+        | "section-gap"
+        | "outside-section"
+        | "workers-section"
+        | "workers-unavailable"
+        | "workers-unavailable-action";
+      key: string;
+      depth: number;
+    }
   | { kind: "error"; key: string; depth: number; message: string };
 
 export type DisplayRowModel = StickyIndex & {

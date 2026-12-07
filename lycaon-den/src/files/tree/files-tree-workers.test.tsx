@@ -29,6 +29,7 @@ import {
   clearWorkerWorkspacesForTests,
   recordWorkerWorkspaces,
   restoreWorkerWorkspace,
+  unsearchedWorkspacesCopy,
 } from "../source/worker-workspaces.ts";
 import { WorkerDocumentBanner } from "../editor/WorkerDocumentBanner.tsx";
 import { clearFilesStoresForTests, projectFilesState } from "../documents/files-buffer-state.ts";
@@ -338,13 +339,13 @@ describe("FilesTree Workers section UI", () => {
     // Filter status line reports unsearched closed workspaces (D14).
     const unsearched = await screen.findByTestId("files-tree-unsearched-workspaces");
     expect(unsearched.textContent).toBe("1 closed workspace wasn't searched");
+    expect(unsearchedWorkspacesCopy(3)).toBe("3 closed workspaces weren't searched");
 
-    // Ready row shows change summary and deleted count link.
-    expect(screen.getByTestId("files-tree-workspace-changed-count").textContent).toBe("2 changed");
-    const deletedLink = screen.getByTestId("files-tree-workspace-deleted-count");
-    expect(deletedLink.textContent).toBe("1 deleted");
-    fireEvent.click(deletedLink);
-    expect(onOpenWorkerDetail).toHaveBeenCalledWith("job-ready", "changed-paths");
+    // Ready row shows single highest-priority change summary segment ("2 changed") with full summary in data-tip.
+    const changedEl = screen.getByTestId("files-tree-workspace-changed-count");
+    expect(changedEl.textContent).toBe("2 changed");
+    expect(changedEl.getAttribute("data-tip")).toBe("2 changed · 1 deleted");
+    expect(screen.queryByTestId("files-tree-workspace-deleted-count")).toBeNull();
 
     // Change marks on worker folder & renamed file with accessible label.
     expect(screen.getByTestId("files-tree-worker-contains-changes")).toBeTruthy();
@@ -368,13 +369,19 @@ describe("FilesTree Workers section UI", () => {
       "permanent",
     );
 
-    // Non-ready states render exact D9 copy.
-    expect(screen.getByText("Cleared to save space")).toBeTruthy();
-    expect(screen.getByText("Recovering workspace")).toBeTruthy();
-    expect(screen.getByText("Drive not connected")).toBeTruthy();
+    // Non-button states render compact visible copy with full D9 copy in data-tip;
+    // action-button states (cleared, volume_unavailable) drop the redundant state word and keep full copy in aria-label + data-tip.
+    const recoveringMeta = screen.getByText("Recovering");
+    expect(recoveringMeta.getAttribute("data-tip")).toBe("Recovering workspace");
+    expect(screen.queryByText("Cleared")).toBeNull();
+    expect(screen.queryByText("Not connected")).toBeNull();
+    const restoreBtn = screen.getByTestId("files-tree-workspace-restore");
+    expect(restoreBtn.getAttribute("data-tip")).toBe("Cleared to save space");
+    const retryBtn = screen.getByTestId("files-tree-workspace-retry");
+    expect(retryBtn.getAttribute("data-tip")).toBe("Drive not connected");
 
     // Clicking Restore calls the WW04 endpoint with chatId + workspaceKey.
-    fireEvent.click(screen.getByTestId("files-tree-workspace-restore"));
+    fireEvent.click(restoreBtn);
     await waitFor(() => expect(restoreSpy).toHaveBeenCalledWith("chat-1", "ws-cleared"));
   });
 
@@ -705,15 +712,15 @@ describe("FilesTree Workers section UI", () => {
     });
     await joinedPromise;
 
+    // Tree row shows only the highest-priority restore count in compact form (full copy in data-tip / aria-label).
     const treeUnavail = await screen.findByTestId("files-tree-workspace-restore-unavailable");
-    const treeSub = await screen.findByTestId("files-tree-workspace-restore-substituted");
-    expect(treeUnavail.textContent).toBe("1 file couldn't be restored");
-    expect(treeSub.textContent).toBe("2 files use the project's current copy");
+    expect(treeUnavail.textContent).toBe("1 not restored");
+    expect(treeUnavail.getAttribute("data-tip")).toBe("1 file couldn't be restored");
+    expect(screen.queryByTestId("files-tree-workspace-restore-substituted")).toBeNull();
     fireEvent.click(treeUnavail);
-    fireEvent.click(treeSub);
-    expect(onOpenWorkerDetail).toHaveBeenNthCalledWith(1, "job-sf", "restore-report");
-    expect(onOpenWorkerDetail).toHaveBeenNthCalledWith(2, "job-sf", "restore-report");
+    expect(onOpenWorkerDetail).toHaveBeenCalledWith("job-sf", "restore-report");
 
+    // Document banner shows full copy for both restore counts and links to worker detail.
     const bannerUnavail = await screen.findByTestId("files-editor-worker-restore-unavailable");
     const bannerSub = await screen.findByTestId("files-editor-worker-restore-substituted");
     expect(bannerUnavail.textContent).toBe("1 file couldn't be restored");
@@ -1016,7 +1023,11 @@ describe("FilesTree Workers section UI", () => {
       const wsButton = screen.getByTestId("files-tree-workspace-label");
       expect(document.activeElement).toBe(wsButton);
     });
-    expect(screen.getByText("Cleared to save space")).toBeTruthy();
+    expect(screen.getByTestId("files-tree-workspace-label").getAttribute("aria-label")).toBe(
+      "Cleared worker, Cleared to save space",
+    );
+    expect(screen.getByTestId("files-tree-workspace-restore").textContent).toBe("Restore");
+    expect(screen.queryByTestId("files-tree-workspace-state")).toBeNull();
     expect(fixture.client.applySourceViewIntent).not.toHaveBeenCalled();
     expect(restoreSpy).not.toHaveBeenCalled();
   });
@@ -1120,12 +1131,16 @@ describe("FilesTree Workers section UI", () => {
       />
     ));
 
-    const unavailableEl = await screen.findByTestId("files-tree-workers-unavailable");
+    const unavailableRow = await screen.findByTestId("files-tree-workers-unavailable-row");
+    const unavailableEl = screen.getByTestId("files-tree-workers-unavailable");
     expect(unavailableEl.textContent).toBe("Workers couldn't be loaded");
+    const actionRow = screen.getByTestId("files-tree-workers-unavailable-action-row");
     const retryBtn = screen.getByTestId("files-tree-workers-retry");
     expect(retryBtn.textContent).toBe("Try again");
+    expect(unavailableRow.contains(retryBtn)).toBe(false);
+    expect(actionRow.contains(retryBtn)).toBe(true);
 
-    // Clicking "Try again" refreshes the paged view and clears the unavailable notice on recovery.
+    // Clicking "Try again" refreshes the paged view and clears both unavailable rows on recovery.
     const getCallsBefore = getSourceView.mock.calls.length;
     recovered = true;
     fireEvent.click(retryBtn);
@@ -1133,8 +1148,103 @@ describe("FilesTree Workers section UI", () => {
     await waitFor(() => {
       expect(getSourceView.mock.calls.length).toBeGreaterThan(getCallsBefore);
       expect(screen.queryByTestId("files-tree-workers-unavailable")).toBeNull();
+      expect(screen.queryByTestId("files-tree-workers-unavailable-action-row")).toBeNull();
       expect(screen.queryByTestId("files-tree-workers-retry")).toBeNull();
       expect(screen.getByTestId("files-tree-workspace-label").textContent).toContain("Audit imports");
     });
+  });
+
+  it("at narrow width drops visible state words on cleared and volume-unavailable rows while keeping action buttons and full accessible names", async () => {
+    const clearedWs = workerDescriptor({
+      workspace_key: "ws-narrow-cleared",
+      binding_job_id: "job-narrow-cleared",
+      worker_name: "Migrate schema",
+      state: "cleared",
+    });
+    const volWs = workerDescriptor({
+      workspace_key: "ws-narrow-vol",
+      binding_job_id: "job-narrow-vol",
+      worker_name: "External drive",
+      state: "volume_unavailable",
+    });
+    const rows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      {
+        address: { workspace_key: "ws-narrow-cleared", root_id: "ws-narrow-cleared", path: "." },
+        name: "Migrate schema",
+        kind: "workspace",
+        depth: 0,
+        expanded: false,
+        workspace_key: "ws-narrow-cleared",
+        workspace_state: "cleared",
+      },
+      {
+        address: { workspace_key: "ws-narrow-vol", root_id: "ws-narrow-vol", path: "." },
+        name: "External drive",
+        kind: "workspace",
+        depth: 0,
+        expanded: false,
+        workspace_key: "ws-narrow-vol",
+        workspace_state: "volume_unavailable",
+      },
+    ];
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS,
+      rows,
+      sections: [
+        { kind: "project", start: 0 },
+        { kind: "workers", start: 1 },
+      ],
+      worker_workspaces: [clearedWs, volWs],
+    });
+
+    render(() => (
+      <div class="den-files-tree-scroll-frame" style={{ width: "168px" }}>
+        <div
+          class="den-files-tree-scroll"
+          style={{ width: "168px", height: "300px", overflow: "auto" }}
+          ref={(element) => {
+            Object.defineProperties(element, {
+              clientHeight: { configurable: true, value: 300 },
+              clientWidth: { configurable: true, value: 168 },
+              scrollHeight: { configurable: true, value: 300 },
+            });
+          }}
+        >
+          <FilesTree
+            projectId="p1"
+            workspaceId="w1"
+            roots={ROOTS}
+            client={fixture.client}
+            chatId="chat-1"
+            activeFile={null}
+            selectedEntry={null}
+            onSelectEntry={vi.fn()}
+            onOpenFile={vi.fn()}
+            createEntry={vi.fn(async () => "x")}
+          />
+        </div>
+        <div data-files-tree-sticky-host />
+      </div>
+    ));
+
+    await screen.findByTestId("files-tree-workers-section");
+
+    // Neither cleared nor volume-unavailable renders a visible state word beside its action button.
+    expect(screen.queryByTestId("files-tree-workspace-state")).toBeNull();
+
+    const restoreBtn = screen.getByTestId("files-tree-workspace-restore");
+    expect(restoreBtn.textContent).toBe("Restore");
+    expect(restoreBtn.getAttribute("data-tip")).toBe("Cleared to save space");
+
+    const retryBtn = screen.getByTestId("files-tree-workspace-retry");
+    expect(retryBtn.textContent).toBe("Try again");
+    expect(retryBtn.getAttribute("data-tip")).toBe("Drive not connected");
+
+    const labels = screen.getAllByTestId("files-tree-workspace-label");
+    const clearedLabel = labels.find((el) => el.dataset.workspaceKey === "ws-narrow-cleared");
+    const volLabel = labels.find((el) => el.dataset.workspaceKey === "ws-narrow-vol");
+    expect(clearedLabel?.getAttribute("aria-label")).toBe("Migrate schema, Cleared to save space");
+    expect(volLabel?.getAttribute("aria-label")).toBe("External drive, Drive not connected");
   });
 });

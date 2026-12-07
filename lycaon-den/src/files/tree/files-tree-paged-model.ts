@@ -80,7 +80,7 @@ export function buildPagedTreeModel(roots: readonly TreeRoot[], count: number,
   if (roots.length === 1 && source.get(0)?.address.path === "." && !source.get(0)?.address.workspace_key) {
     ends.set(0, firstExtraStart ?? count);
   }
-  return buildTreeRowsModel(roots, count, source, ends, drafts, outsideStart, workersStart);
+  return buildTreeRowsModel(roots, count, source, ends, drafts, outsideStart, workersStart, workersUnavailable);
 }
 
 /** Root metadata remains navigable before a host connection is available. */
@@ -95,7 +95,7 @@ function isNavigableRow(row: SourceTreeRow): boolean {
 }
 
 function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: Map<number, SourceTreeRow>,
-  ends: Map<number, number>, drafts: readonly TreeDraft[], outsideStart?: number, workersStart?: number): PagedTreeModel {
+  ends: Map<number, number>, drafts: readonly TreeDraft[], outsideStart?: number, workersStart?: number, workersUnavailable = false): PagedTreeModel {
   const labels = new Map(roots.map(root => [root.id, root.label]));
   const addresses = new Map<string, number>();
   for (const [index, row] of source) {
@@ -126,6 +126,10 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
     const rows: DisplayRow[] = [];
     if (workersStart > 0) rows.push({ kind: "section-gap", key: "workers-section-gap", depth: 0 });
     rows.push({ kind: "workers-section", key: "workers-section", depth: 0 });
+    if (workersUnavailable) {
+      rows.push({ kind: "workers-unavailable", key: "workers-unavailable", depth: 0 });
+      rows.push({ kind: "workers-unavailable-action", key: "workers-unavailable-action", depth: 0 });
+    }
     inserted.push({ at: workersStart, rows });
   }
   inserted.sort((a, b) => a.at - b.at);
@@ -183,7 +187,13 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
   const chains = new Map<string, StickyAncestor[]>();
   const chainAt = (index: number): StickyAncestor[] => {
     const kind = rows.get(index)?.kind;
-    if (kind === "section-gap" || kind === "outside-section" || kind === "workers-section") return [];
+    if (
+      kind === "section-gap" ||
+      kind === "outside-section" ||
+      kind === "workers-section" ||
+      kind === "workers-unavailable" ||
+      kind === "workers-unavailable-action"
+    ) return [];
     const sourceAt = sourceIndex(index);
     const sourceRow = source.get(sourceAt);
     if (!sourceRow) {

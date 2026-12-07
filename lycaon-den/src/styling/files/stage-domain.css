@@ -333,7 +333,7 @@
 }
 
 .den-files-tree__worker-meta {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -343,9 +343,18 @@
   white-space: nowrap;
 }
 
+.den-files-tree__worker-meta--full {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--den-text-muted);
+  font-size: var(--text-den-hint);
+  white-space: nowrap;
+}
+
 .den-files-tree__worker-link,
 .den-files-tree__worker-action {
-  flex: 0 0 auto;
   margin-left: 6px;
   padding: 1px 6px;
   border: 0;
@@ -357,6 +366,10 @@
 }
 
 .den-files-tree__worker-link {
+  flex: 0 999 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: none;
   color: var(--den-text-muted);
   text-decoration: underline;
@@ -368,6 +381,7 @@
 }
 
 .den-files-tree__worker-action {
+  flex: 0 0 auto;
   background: var(--den-tint-2);
   color: var(--den-text);
 }
@@ -377,7 +391,7 @@
 }
 
 .den-files-tree__worker-error {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -151,6 +151,7 @@ export function FilesInfoCard(props: Props) {
           rootId={props.buffer.rootId}
           rootLabel={props.buffer.rootLabel}
           path={props.buffer.path}
+          workerLabel={props.buffer.workspaceKey ? (props.buffer.workerLabel?.trim() || "Worker") : undefined}
           onRevealSegment={props.onRevealSegment}
         />
         <span class="den-files-editor__toolbar-actions">

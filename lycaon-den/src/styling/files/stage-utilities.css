@@ -69,6 +69,33 @@
   white-space: nowrap;
 }
 
+@utility den-files-tree__label--workspace {
+  overflow: hidden;
+}
+
+/* Worker names keep priority; inline status/count links yield first without overlap. */
+@utility den-files-tree__name--workspace {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@utility den-files-tree__workers-unavailable {
+  box-sizing: border-box;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+@utility den-files-tree__worker-action--flush {
+  margin-left: 0;
+}
+
 @utility den-files-tree__drag-ghost-title {
   overflow: hidden;
   text-overflow: ellipsis;

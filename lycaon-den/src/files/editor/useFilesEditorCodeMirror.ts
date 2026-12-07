@@ -208,26 +208,30 @@ export function useFilesEditorCodeMirror(options: {
       return historicalView ? sourceUsesSimplifiedDisplay(historicalView.state) : false;
     };
 
-    const editorIdentity = createMemo(() =>
-      resolveEditorIdentity({
-        historical: versionRestoreOffered(options.buffer(), options.version()),
-        workerDraft: Boolean(options.buffer().workspaceKey || options.buffer().jobId) && !features.comparisonPreview(),
+    const editorIdentity = createMemo(() => {
+      const buf = options.buffer();
+      const isWorkerWorkspace = Boolean(buf.workspaceKey);
+      return resolveEditorIdentity({
+        historical: versionRestoreOffered(buf, options.version()),
+        workerWorkspace: isWorkerWorkspace && !features.comparisonPreview(),
+        workerLabel: buf.workerLabel,
+        workerDraft: Boolean(!isWorkerWorkspace && buf.jobId) && !features.comparisonPreview(),
         deleted: features.currentAbsent(),
-        absentDraft: options.buffer().absent === true,
-        writable: options.buffer().writable,
+        absentDraft: buf.absent === true,
+        writable: buf.writable,
         preview: features.comparisonPreview() || features.previewActive(),
         editable: options.editable(),
-        loading: options.buffer().loading,
-        opening: options.buffer().editorOpening,
+        loading: buf.loading,
+        opening: buf.editorOpening,
         paused:
-          options.buffer().editorResolving || !!options.buffer().editorEditingBlock,
-        overLimit: options.buffer().overLimit,
+          buf.editorResolving || !!buf.editorEditingBlock,
+        overLimit: buf.overLimit,
         unsupported:
-          options.buffer().kind !== "text" || options.buffer().encoding === null,
+          buf.kind !== "text" || buf.encoding === null,
         documentPending:
-          !editorReplica(options.buffer().documentId) && !options.buffer().loadError,
-      }),
-    );
+          !editorReplica(buf.documentId) && !buf.loadError,
+      });
+    });
 
     const stateAction = createMemo(() => {
       const action = editorStateAction(editorIdentity());
