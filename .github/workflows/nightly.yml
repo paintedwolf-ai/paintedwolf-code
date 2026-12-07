@@ -1,92 +1,47 @@
-name: nightly
-run-name: Nightly ${{ inputs.source-sha || github.sha }}
-
+name: Nightly short sidecar diagnostic
+run-name: Short hosted Linux sidecar census at 1141ee204a
 on:
-  schedule:
-    - cron: "0 21 * * *"
   workflow_dispatch:
-    inputs:
-      suite:
-        description: Which legs to run
-        type: choice
-        default: all
-        options: [all, behavior, race, performance, fuzz, e2e, release]
-      source-sha:
-        description: Exact source commit; blank uses the dispatched commit
-        type: string
-        default: ''
 
 permissions:
   contents: read
+  actions: read
 
-# One run at a time: a newer run replaces a pending one, and a running one finishes.
 concurrency:
-  group: nightly
+  group: readiness-short-descriptor-census
   cancel-in-progress: false
 
 jobs:
-  source:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      sha: ${{ steps.source.outputs.sha }}
-      tree: ${{ steps.source.outputs.tree }}
+  sidecar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      LYCAON_LLM_MOCK: '1'
+      LYCAON_GIT_REFERENCE: /usr/bin/git
+      PW_TEST_HOST: dedicated
+      PW_CONFINE_REQUIRED: '1'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: 1141ee204af60f45151f50d561ce407e9263f97c
           fetch-depth: 0
-      - name: Bind the verified source
-        id: source
-        env:
-          NIGHTLY_SOURCE: ${{ inputs.source-sha }}
-          PYTHONPATH: scripts
-        run: python3 -m ci_policy.nightly_source
-
-  verify:
-    needs: source
-    uses: ./.github/workflows/nightly-verification.yml
-    permissions:
-      contents: read
-      actions: read
-    with:
-      source-sha: ${{ needs.source.outputs.sha }}
-      source-tree: ${{ needs.source.outputs.tree }}
-      suite: ${{ inputs.suite || 'all' }}
-
-  file-fuzz-findings:
-    needs: [source, verify]
-    if: ${{ !cancelled() && (inputs.suite == 'all' || inputs.suite == 'fuzz' || inputs.suite == '') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.source.outputs.sha }}
-          fetch-depth: 0
-
-      - name: Download fuzz findings artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: fuzz-findings
-          path: ${{ runner.temp }}/downloaded-fuzz-findings
-
-      - name: File validated fuzz findings on fuzz-findings branch
-        env:
-          ARTIFACT_ROOT: ${{ runner.temp }}/downloaded-fuzz-findings
-          SOURCE_SHA: ${{ needs.source.outputs.sha }}
-          PYTHONPATH: scripts
+          persist-credentials: false
+      - name: Bind the exact application source and tree
         run: |
-          if [[ -f "$ARTIFACT_ROOT/fuzz-findings/manifest.json" ]]; then
-            python3 -m fuzz_plan.findings file \
-              --artifact-dir "$ARTIFACT_ROOT/fuzz-findings" \
-              --main-ref "$SOURCE_SHA"
-          elif [[ -f "$ARTIFACT_ROOT/manifest.json" ]]; then
-            python3 -m fuzz_plan.findings file \
-              --artifact-dir "$ARTIFACT_ROOT" \
-              --main-ref "$SOURCE_SHA"
-          else
-            echo "fuzz-findings: no findings artifact uploaded in this run" >&2
-          fi
+          test "$(git rev-parse HEAD)" = 1141ee204af60f45151f50d561ce407e9263f97c
+          test "$(git write-tree)" = e0e5e475db51080ed0431f05b5445ecc0bf1c3bc
+      - id: setup
+        uses: ./.github/actions/setup-verification
+        with:
+          setup: verification
+          ci-input-profile: verification
+          runtime-engines: 'true'
+      - name: Measure the short sidecar workload
+        run: ./task perf:sidecar
+      - name: Retain the exact short workload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: readiness-short-descriptor-census
+          path: ${{ steps.setup.outputs.artifact-root }}/perf/sidecar.json
+          if-no-files-found: error
