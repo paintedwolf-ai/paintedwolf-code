@@ -14,12 +14,12 @@ fields:
   local_listen: {type: object, additionalProperties: false, description: Listen ports., properties: {ports: {type: array, minItems: 1, maxItems: 8, uniqueItems: true, description: Ports., items: {type: integer, minimum: 1, maximum: 65535}}}}
   loopback_connect: {type: object, additionalProperties: false, description: Client ports., properties: {ports: {type: array, minItems: 1, maxItems: 8, uniqueItems: true, description: Ports., items: {type: integer, minimum: 1, maximum: 65535}}}}
   write_root:
-    description: One absolute path or a list of up to 32 paths needing write authority. End an absent folder path with / to request its creation. Protected files need their exact paths.
+    description: Paths this call will write, each a file or a folder. Each is asked for as given; the person may approve it or a folder above it. End an absent folder with `/` to have it created.
     oneOf:
       - {type: string, maxLength: 1024}
       - {type: array, minItems: 1, maxItems: 32, items: {type: string, maxLength: 1024}}
   read_path:
-    description: One exact absolute protected path or a list of up to 32.
+    description: Paths outside the project this call will read, each a file or a folder, asked for as given.
     oneOf:
       - {type: string, maxLength: 1024}
       - {type: array, minItems: 1, maxItems: 32, items: {type: string, maxLength: 1024}}

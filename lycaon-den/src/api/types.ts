@@ -8821,6 +8821,8 @@ export interface components {
             action: "approve";
             /** @description Selects one exact opaque option from tool_approval.plan; authority is installed atomically before resolution. */
             option_id: string;
+            /** @description Required when tool_approval.plan carries path_subjects: one integer per subject naming how many folder levels above path to grant (0 for the requested path itself, 1 for its parent folder, up to the filesystem root). */
+            path_rungs?: number[];
             /** @description Required when the plan carries held_release and the option approves. Only the installed desktop shell can produce it. */
             presence?: components["schemas"]["PresenceProof"];
         };
@@ -13151,9 +13153,24 @@ export interface components {
             resolution?: string;
         };
         /** @enum {string} */
+        ApprovalPathAccess: "read" | "write";
+        ApprovalPathSubject: {
+            /** @description The agent's spelling when it differs from the canonical path. */
+            requested?: string;
+            /** @description Canonical requested path. */
+            path: string;
+            access: components["schemas"]["ApprovalPathAccess"];
+            /** @description True when the request names a folder; false or omitted for a file. */
+            folder?: boolean;
+            /** @description True for key material or credential store paths that cannot widen beyond rung 0. */
+            exact?: boolean;
+            /** @description Missing canonical paths that approving creates, shallowest first. */
+            create?: string[];
+        };
+        /** @enum {string} */
         ApprovalPlanStage: "pre_spawn" | "pre_dial" | "pre_send";
         /** @enum {string} */
-        ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_listen" | "loopback_connect" | "destination_set" | "write_root_set" | "read_path_set" | "secret" | "package_set";
+        ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_listen" | "loopback_connect" | "destination_set" | "path_access" | "secret" | "package_set";
         ApprovalTarget: {
             kind: string;
             label: string;
@@ -13294,8 +13311,6 @@ export interface components {
             scope?: components["schemas"]["ApprovalGrantScope"];
             /** @description Optional ladder heading when a card carries a second subject (absorbed predicate or host resources). Absent means the primary ladder. */
             group?: string;
-            /** @description Host-minted directory candidate covered by this option; absent for unscoped options. */
-            directory_scope?: string;
             title: string;
             coverage: string;
             expires_when: string;
@@ -13325,8 +13340,8 @@ export interface components {
             recipients: components["schemas"]["ApprovalSecretRecipient"][];
         };
         ApprovalPlan: {
-            /** @description Host-approved directory candidates, from the containing folder outward; the first is the default. */
-            directory_scopes?: string[];
+            /** @description Canonical filesystem subjects for a path_access card; the approval selects one rung per subject. */
+            path_subjects?: components["schemas"]["ApprovalPathSubject"][];
             id: string;
             action_digest: string;
             stage: components["schemas"]["ApprovalPlanStage"];
@@ -34137,6 +34152,8 @@ export type TaskScope = components["schemas"]["TaskScope"];
 export type WorkerDiffStat = components["schemas"]["WorkerDiffStat"];
 export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
+export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
+export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];
 export type ApprovalPlanStage = components["schemas"]["ApprovalPlanStage"];
 export type ApprovalSubjectKind = components["schemas"]["ApprovalSubjectKind"];
 export type ApprovalTarget = components["schemas"]["ApprovalTarget"];

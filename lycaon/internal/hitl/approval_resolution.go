@@ -47,6 +47,8 @@ type ApprovalResolver struct {
 	// proof is the deciding person's signed presence, required to release
 	// values they hold.
 	proof *presence.Proof
+	// pathRungs selects one rung per entry in plan.PathSubjects.
+	pathRungs []int
 }
 
 // HumanApproval resolves as the deciding person.
@@ -55,6 +57,12 @@ func HumanApproval() ApprovalResolver { return ApprovalResolver{} }
 // AttestedApproval resolves as the deciding person with their verified
 // presence, which a plan releasing held values requires.
 func AttestedApproval(proof presence.Proof) ApprovalResolver { return ApprovalResolver{proof: &proof} }
+
+// WithPathRungs attaches the chosen path_rungs for a path_access plan.
+func (r ApprovalResolver) WithPathRungs(rungs []int) ApprovalResolver {
+	r.pathRungs = append([]int(nil), rungs...)
+	return r
+}
 
 // grantedBy stamps each grant the option installs with its approver, so the
 // grant names them after the checkpoint's chat is gone.
@@ -131,6 +139,10 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 	if display.Disabled {
 		return nil, ErrApprovalOptionUnavailable
 	}
+	// Validate path_rungs (I9) before preparing or installing any authority.
+	if _, err := materializePathRungs(plan, display, resolver.pathRungs); err != nil {
+		return nil, err
+	}
 
 	if m.authorityInstaller == nil {
 		return nil, fmt.Errorf("approval authority installer is not configured")
@@ -144,6 +156,14 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 		return nil, err
 	}
 	defer releaseAuthority()
+	if len(plan.PathSubjects) > 0 {
+		if option, err = materializePathRungs(plan, option, resolver.pathRungs); err != nil {
+			return nil, err
+		}
+		if approved.display, err = materializePathRungs(plan, approved.display, resolver.pathRungs); err != nil {
+			return nil, err
+		}
+	}
 	// Restored approval history cannot reconstruct a lost live capability.
 	owners, err := acquireApprovalSocketOwners(&ApprovalPlan{Options: []ApprovalOption{option}})
 	if err != nil {

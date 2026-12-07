@@ -3,6 +3,7 @@ package capabilityadmin
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -74,17 +75,25 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 			if grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
 				return nil, fmt.Errorf("directory creation requires a write path predicate")
 			}
+			createdIDs := make(map[string]string, len(delta.CreateDirectories))
 			for _, dir := range delta.CreateDirectories {
-				if dir.Path != grant.Predicate.Path.Path {
+				if !confine.PathAtOrUnder(dir.Path, grant.Predicate.Path.Path) && !confine.PathAtOrUnder(grant.Predicate.Path.Path, dir.Path) {
 					undoDirectories()
-					return nil, fmt.Errorf("directory is not an exact write-root target")
+					return nil, fmt.Errorf("creation entry is unrelated to approved path")
 				}
-				id, undo, err := realizeApprovedDirectory(ctx, dir)
+				parentID := dir.ParentIdentity
+				if parentID == "" {
+					parentID = createdIDs[filepath.Dir(dir.Path)]
+				}
+				id, undo, err := realizeApprovedEntry(ctx, dir, parentID)
 				if err != nil {
 					undoDirectories()
 					return nil, err
 				}
-				grant.DirectoryIdentity = id
+				createdIDs[dir.Path] = id
+				if !dir.File && dir.Path == grant.Predicate.Path.Path {
+					grant.DirectoryIdentity = id
+				}
 				if undo != nil {
 					undos = append(undos, undo)
 				}

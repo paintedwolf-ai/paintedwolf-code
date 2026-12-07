@@ -2,10 +2,7 @@ package session
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -207,59 +204,31 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 			}),
 		},
 	}
-	chatGrant := readPathChatGrant(grantAction, proposed)
-	chatDelta := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityGenericGrant, Grant: &chatGrant,
+	inputKind := pathgrant.InputCapabilityRequest
+	if in.AfterRefusal {
+		inputKind = pathgrant.InputBoundaryRefusal
 	}
-	options := []hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
-		ID: chatGrant.ID, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
-		Title: chatGrant.Title, Coverage: chatGrant.Coverage, ExpiresWhen: chatGrant.ExpiresWhen,
-		ReaskWhen: chatGrant.ReaskWhen, Subject: gate.ReusePredicate, Grant: chatGrant,
-		Authority: []hitl.ApprovalAuthorityDelta{chatDelta},
-	})}
-	subjectTitle := "Allow reading a protected path"
-	target := hitl.ApprovalTarget{Kind: "read_path", Label: proposed}
+	pathSubject, err := pathgrant.BuildSubject(pathgrant.SubjectRequest{
+		Kind:   inputKind,
+		Path:   in.ProposedReadPath,
+		Access: pathgrant.AccessRead,
+	})
+	if err != nil {
+		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
+	}
 	var band api.ConsequenceBand
 	var code api.ConsequenceCode
 	if b.Consequence != nil {
 		band, code = b.Consequence.WriteRoot(proposed)
 	}
-	primaryGate, cited, reasons := hitl.PresentDecision(decision)
-	plan, err := hitl.NewApprovalPlan(grantAction, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
-		Kind: hitl.ApprovalSubjectReadPathSet, Title: subjectTitle, Targets: []hitl.ApprovalTarget{target},
-	}, hitl.ApprovalPresentation{
-		Action: "Sandbox read access", Tool: strings.TrimSpace(in.ToolName), Command: summary,
-		Impact:          "Allow this chat to read this protected path.",
-		Who:             "this chat and its workers",
-		IfWrong:         "Anything that reads this path can copy its contents.",
-		AllowLine:       "reading " + proposed,
-		Gate:            primaryGate,
-		Cited:           cited,
-		ConsequenceBand: string(band), ConsequenceCode: string(code),
-	}, reasons, options, hitl.FaceContext{})
+	plan, err := hitl.PathAccessPlan(
+		[]pathgrant.Subject{pathSubject},
+		grantAction,
+		hitl.WithPathDecision(decision),
+		hitl.WithPathPresentation(strings.TrimSpace(in.ToolName), summary, band, code, nil),
+	)
 	if err != nil {
 		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
 	}
-	return sandboxAskCard{Action: grantAction, Title: subjectTitle, Plan: plan, Decision: decision}, nil
-}
-
-func readPathChatGrant(action hitl.ProposedAction, path string) hitl.ApprovalGrant {
-	path = pathgrant.Canonical(path)
-	raw := strings.Join([]string{
-		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryPath,
-		path, string(pathgrant.AccessRead), "exact", action.Scope.ChatSession(),
-	}, "\x00")
-	sum := sha256.Sum256([]byte(raw))
-	return hitl.ApprovalGrant{
-		ID: "grant_" + hex.EncodeToString(sum[:8]), Scope: hitl.ApprovalGrantScopeChat,
-		Predicate: hitl.ApprovalGrantPredicate{
-			Category: hitl.ApprovalGrantCategoryPath,
-			Pattern:  path,
-			Path:     &pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: false},
-		},
-		ChatSessionID: action.Scope.ChatSession(), ProjectID: action.Scope.ProjectID, ProjectDir: action.Scope.ProjectDir,
-		Title: hitl.TitleAllowForThisChat, Coverage: "reading `" + path + "`",
-		GrantedAt: time.Now().UTC(), ExpiresWhen: hitl.ExpiresWhenChatDeleted,
-		ReaskWhen: "a different protected path is needed", Source: "checkpoint",
-	}
+	return sandboxAskCard{Action: grantAction, Title: plan.Subject.Title, Plan: plan, Decision: decision}, nil
 }

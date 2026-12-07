@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Rendering a read directory must not conceal different durable authority.
+// Rendering a path_access plan must not conceal different access authority (I9).
 func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 	folder := canonDir(t, t.TempDir())
 	file := filepath.Join(folder, "file.go")
@@ -25,40 +25,32 @@ func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 		Invocation: hitl.ActionInvocation{Tool: "read", Files: []string{file}},
 		Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: t.TempDir(), SessionID: "chat"},
 	}
-	for _, mutation := range []string{"broader lease", "exact lease", "missing lease path"} {
+	subj, err := pathgrant.FileToolSubject(file, pathgrant.AccessRead, false)
+	testutil.FailErr(t, "FileToolSubject", err)
+	for _, mutation := range []string{"write template on read subject", "non-canonical subject", "missing lease path"} {
 		t.Run(mutation, func(t *testing.T) {
-			offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: file, Mode: gate.ModeRead, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsRead}, nil)
-			var dirOffer hitl.ApprovalGrantOffer
-			for _, offer := range offers {
-				if offer.DirectoryScope == folder {
-					dirOffer = offer
-					break
+			plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action, hitl.WithPathDecision(&gate.Decision{Primary: api.GateOutsideRootsRead}))
+			testutil.FailErr(t, "PathAccessPlan", err)
+			switch mutation {
+			case "write template on read subject":
+				for i := range plan.Options {
+					if plan.Options[i].Kind == hitl.ApprovalOptionLease {
+						plan.Options[i].Authority[0].Grant.Predicate.Path.Access = pathgrant.AccessWrite
+						break
+					}
+				}
+			case "non-canonical subject":
+				plan.PathSubjects[0].Path = filepath.Join(folder, ".", "file.go")
+			case "missing lease path":
+				for i := range plan.Options {
+					if plan.Options[i].Kind == hitl.ApprovalOptionLease {
+						plan.Options[i].Authority[0].Grant.Predicate.Path = nil
+						break
+					}
 				}
 			}
-			if dirOffer.ID == "" {
-				t.Fatalf("missing directory-scope offer for %q", folder)
-			}
-			options := []hitl.ApprovalOption{hitl.GrantOption(dirOffer)}
-			compile := func() error {
-				_, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn,
-					hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectAction, Title: "Read file", Targets: []hitl.ApprovalTarget{{Kind: "file", Label: file}}},
-					hitl.ApprovalPresentation{Action: "Read file", Impact: "Read the selected directory", Gate: api.GateOutsideRootsRead, Cited: []hitl.PresentedFact{{Gate: api.GateOutsideRootsRead, Key: "path", Value: file, Source: "action"}}},
-					[]api.ApprovalGate{api.GateOutsideRootsRead}, options, hitl.FaceContext{})
-				return err
-			}
-			testutil.FailErr(t, "compile offered directory authority", compile())
-			switch mutation {
-			case "broader lease":
-				options[0].Authority[0].Grant.Predicate.Path.Path = filepath.Dir(folder)
-			case "write lease":
-				options[0].Authority[0].Grant.Predicate.Path.Access = pathgrant.AccessWrite
-			case "exact lease":
-				options[0].Authority[0].Grant.Predicate.Path.Tree = false
-			case "missing lease path":
-				options[0].Authority[0].Grant.Predicate.Path = nil
-			}
-			if compile() == nil {
-				t.Fatal("directory presentation concealed different authority")
+			if plan.Validate() == nil {
+				t.Fatal("path_access plan validation admitted mismatched authority")
 			}
 		})
 	}
@@ -95,7 +87,7 @@ func TestBroadAttachedRootsRetainSensitiveReadReview(t *testing.T) {
 			wantPath := pathgrant.Canonical(path)
 			for _, offer := range review.GrantOffers(action, result) {
 				access := offer.Grant.Predicate.Path
-				if access == nil || access.Tree || access.Access != pathgrant.AccessRead || access.Path != wantPath || offer.DirectoryScope != "" {
+				if access == nil || access.Tree || access.Access != pathgrant.AccessRead || access.Path != wantPath {
 					t.Fatalf("protected read authority widened: %+v", offer)
 				}
 			}

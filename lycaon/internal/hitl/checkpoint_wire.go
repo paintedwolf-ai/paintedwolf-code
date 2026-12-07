@@ -125,7 +125,7 @@ func wireApprovalPlan(plan *ApprovalPlan) api.ApprovalPlan {
 		},
 		Reasons:             append([]api.ApprovalGate(nil), plan.Reasons...),
 		RecommendedOptionID: plan.RecommendedOptionID,
-		DirectoryScopes:     append([]string(nil), plan.DirectoryScopes...),
+		PathSubjects:        wirePathSubjects(plan.PathSubjects),
 	}
 	out.ElevatedEffects = savedOptionElevatedEffects(plan.Options)
 	out.HeldRelease = wireHeldRelease(plan.Held)
@@ -153,10 +153,28 @@ func wireApprovalPlan(plan *ApprovalPlan) api.ApprovalPlan {
 	for _, option := range plan.Options {
 		out.Options = append(out.Options, api.ApprovalOption{
 			ID: option.ID, Kind: api.ApprovalOptionKind(option.Kind), Rung: api.ApprovalOptionRung(option.Rung),
-			Scope: api.ApprovalGrantScope(option.Scope), Group: option.Group, DirectoryScope: option.DirectoryScope,
+			Scope: api.ApprovalGrantScope(option.Scope), Group: option.Group,
 			Title: option.Title, Coverage: option.Coverage, ExpiresWhen: option.ExpiresWhen,
 			ReaskWhen: option.ReaskWhen, DecisionAction: api.ApprovalOptionDecision(option.DecisionAction),
 			Disabled: option.Disabled, Note: option.Note,
+		})
+	}
+	return out
+}
+
+func wirePathSubjects(in []ApprovalPathSubject) []api.ApprovalPathSubject {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]api.ApprovalPathSubject, 0, len(in))
+	for _, s := range in {
+		out = append(out, api.ApprovalPathSubject{
+			Requested: s.Requested,
+			Path:      s.Path,
+			Access:    api.ApprovalPathAccess(s.Access),
+			Folder:    s.Folder,
+			Exact:     s.Exact,
+			Create:    append([]string(nil), s.Create...),
 		})
 	}
 	return out

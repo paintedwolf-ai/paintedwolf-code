@@ -19,9 +19,9 @@ describe("approval display", () => {
       tool: "command",
       command: "go mod tidy",
       subject: {
-        kind: "write_root_set",
-        title: "Allow write access",
-        targets: [{ kind: "write_root", label: "/Users/example/go" }],
+        kind: "path_access",
+        title: "Write outside the project",
+        targets: [{ kind: "path", label: "/Users/example/go" }],
       },
     });
     expect(approvalCausingCommand(payload)).toBe("go mod tidy");

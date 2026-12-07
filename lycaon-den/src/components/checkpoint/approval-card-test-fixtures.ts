@@ -211,9 +211,9 @@ export function outsideWriteCheckpoint(locations: string[]): PendingCheckpoint {
       tool: "command",
       command: "build",
       subject: {
-        kind: "write_root_set",
+        kind: "path_access",
         title: `Allow writes to ${locations.join(", ")}`,
-        targets: locations.map((label) => ({ kind: "write_root", label })),
+        targets: locations.map((label) => ({ kind: "path", label })),
       },
       presentation: {
         action: "Sandbox write access",

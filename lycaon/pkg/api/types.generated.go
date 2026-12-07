@@ -595,9 +595,7 @@ type ApprovalOption struct {
 	Rung  ApprovalOptionRung `json:"rung"`
 	Scope ApprovalGrantScope `json:"scope,omitempty"`
 	// Optional ladder heading when a card carries a second subject (absorbed predicate or host resources). Absent means the primary ladder.
-	Group string `json:"group,omitempty"`
-	// Host-minted directory candidate covered by this option; absent for unscoped options.
-	DirectoryScope string                 `json:"directory_scope,omitempty"`
+	Group          string                 `json:"group,omitempty"`
 	Title          string                 `json:"title"`
 	Coverage       string                 `json:"coverage"`
 	ExpiresWhen    string                 `json:"expires_when"`
@@ -619,15 +617,30 @@ type ApprovalOverlayRejectedRow struct {
 	Detail string `json:"detail"`
 }
 
+// ApprovalPathSubject
+type ApprovalPathSubject struct {
+	// The agent's spelling when it differs from the canonical path.
+	Requested string `json:"requested,omitempty"`
+	// Canonical requested path.
+	Path   string             `json:"path"`
+	Access ApprovalPathAccess `json:"access"`
+	// True when the request names a folder; false or omitted for a file.
+	Folder bool `json:"folder,omitempty"`
+	// True for key material or credential store paths that cannot widen beyond rung 0.
+	Exact bool `json:"exact,omitempty"`
+	// Missing canonical paths that approving creates, shallowest first.
+	Create []string `json:"create,omitempty"`
+}
+
 // ApprovalPlan
 type ApprovalPlan struct {
-	// Host-approved directory candidates, from the containing folder outward; the first is the default.
-	DirectoryScopes []string                 `json:"directory_scopes,omitempty"`
-	ID              string                   `json:"id"`
-	ActionDigest    string                   `json:"action_digest"`
-	Stage           ApprovalPlanStage        `json:"stage"`
-	Subject         ApprovalSubject          `json:"subject"`
-	Presentation    ApprovalPlanPresentation `json:"presentation"`
+	// Canonical filesystem subjects for a path_access card; the approval selects one rung per subject.
+	PathSubjects []ApprovalPathSubject    `json:"path_subjects,omitempty"`
+	ID           string                   `json:"id"`
+	ActionDigest string                   `json:"action_digest"`
+	Stage        ApprovalPlanStage        `json:"stage"`
+	Subject      ApprovalSubject          `json:"subject"`
+	Presentation ApprovalPlanPresentation `json:"presentation"`
 	// Every gate that fired, in citation-priority order. The first is the primary reason and is repeated in presentation.gate.
 	Reasons []ApprovalGate   `json:"reasons"`
 	Options []ApprovalOption `json:"options"`

@@ -68,7 +68,7 @@ func TestApprovedSharedTempRecordsWhatWasTouched(t *testing.T) {
 	cards := runCommandWithApprovals(t, s, "recommended", "recommended")
 	for i, want := range []string{loose, output} {
 		plan := cards[i].ToolApproval.Plan
-		if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet ||
+		if plan.Subject.Kind != wire.ApprovalSubjectKindPathAccess ||
 			len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != want {
 			t.Fatalf("shared temp review for %q = %+v", want, plan)
 		}

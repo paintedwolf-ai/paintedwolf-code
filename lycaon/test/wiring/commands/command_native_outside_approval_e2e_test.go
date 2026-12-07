@@ -166,8 +166,8 @@ func TestNativeChildrenReceiveCommandPathCapabilityRequests(t *testing.T) {
 		subject                     wire.ApprovalSubjectKind
 		answers                     []string
 	}{
-		{name: "read_path", command: "cat '" + file + "'", field: "read_path", grant: file, want: "capability bytes\n", subject: wire.ApprovalSubjectKindReadPathSet, answers: []string{"recommended", "recommended"}},
-		{name: "write_root", command: "cp notes.txt '" + filepath.Join(outside, "output.txt") + "'", field: "write_root", grant: outside, subject: wire.ApprovalSubjectKindWriteRootSet, answers: []string{"recommended"}},
+		{name: "read_path", command: "cat '" + file + "'", field: "read_path", grant: file, want: "capability bytes\n", subject: wire.ApprovalSubjectKindPathAccess, answers: []string{"recommended", "recommended"}},
+		{name: "write_root", command: "cp notes.txt '" + filepath.Join(outside, "output.txt") + "'", field: "write_root", grant: outside, subject: wire.ApprovalSubjectKindPathAccess, answers: []string{"recommended"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := p.programWithArgs(t, map[string]any{
@@ -270,7 +270,7 @@ func TestNativeOutsideReadUsesFolderApprovalAndAdmittedPathFrame(t *testing.T) {
 				if face < 0 || plan.Options[face].Rung != "chat" || !slices.Contains(plan.Reasons, wire.GateOutsideRootsRead) {
 					t.Fatalf("outside read did not face the chat grant: %+v", cards[0].ToolApproval.Plan)
 				}
-				if len(cards[0].ToolApproval.Plan.DirectoryScopes) == 0 || cards[0].ToolApproval.Plan.DirectoryScopes[0] != outside {
+				if len(cards[0].ToolApproval.Plan.PathSubjects) == 0 || cards[0].ToolApproval.Plan.PathSubjects[0].Path != outside {
 					t.Fatalf("outside read was not scoped to its containing folder: %+v", cards[0].ToolApproval.Plan)
 				}
 				outcome := s.outcome(t, "program-1")
@@ -295,7 +295,7 @@ func TestNativePathBuiltinsUseAdmittedFolder(t *testing.T) {
 			s := p.program(t, tc.command, "")
 			cards := runCommandWithApprovals(t, s, "recommended")
 			plan := cards[0].ToolApproval.Plan
-			if !slices.Contains(plan.Reasons, wire.GateOutsideRootsRead) || len(plan.DirectoryScopes) == 0 || plan.DirectoryScopes[0] != outside {
+			if !slices.Contains(plan.Reasons, wire.GateOutsideRootsRead) || len(plan.PathSubjects) == 0 || plan.PathSubjects[0].Path != outside {
 				t.Fatalf("path builtin approved wrong scope: %+v", plan)
 			}
 			if got := s.outcome(t, "program-1"); got.Status != 0 || got.Stdout != tc.want {
@@ -466,7 +466,7 @@ func TestYqExpressionAndFileApprovalCounts(t *testing.T) {
 			fileCards := runCommandWithApprovals(t, fileOnly, "recommended")
 			plan := fileCards[0].ToolApproval.Plan
 			face := slices.IndexFunc(plan.Options, func(option wire.ApprovalOption) bool { return option.ID == plan.RecommendedOptionID })
-			if face < 0 || plan.Options[face].Rung != "chat" || !slices.Contains(plan.Reasons, wire.GateOutsideRootsRead) || len(plan.DirectoryScopes) == 0 || plan.DirectoryScopes[0] != outside {
+			if face < 0 || plan.Options[face].Rung != "chat" || !slices.Contains(plan.Reasons, wire.GateOutsideRootsRead) || len(plan.PathSubjects) == 0 || plan.PathSubjects[0].Path != outside {
 				t.Fatalf("file-only yq did not face a containing-folder Chat grant: %+v", plan)
 			}
 			if got := fileOnly.outcome(t, "program-1"); got.Status != 0 || got.Stdout != "x: 2\n" {

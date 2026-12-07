@@ -146,10 +146,15 @@ func (d ApprovalAuthorityDelta) validateFields() error {
 				return fmt.Errorf("generic grant directory creation requires a write path predicate")
 			}
 			seen := make(map[string]bool, len(d.CreateDirectories))
-			for _, dir := range d.CreateDirectories {
-				if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path ||
-					strings.TrimSpace(dir.ParentIdentity) == "" || dir.Path != d.Grant.Predicate.Path.Path || seen[dir.Path] {
-					return fmt.Errorf("directory creation must name an exact approved write root and its parent identity")
+			for i, dir := range d.CreateDirectories {
+				if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path || seen[dir.Path] {
+					return fmt.Errorf("directory creation must name a clean absolute path once")
+				}
+				if i == 0 && strings.TrimSpace(dir.ParentIdentity) == "" {
+					return fmt.Errorf("directory creation must bind its shallowest entry to its parent identity")
+				}
+				if i > 0 && strings.TrimSpace(dir.ParentIdentity) == "" && !seen[filepath.Dir(dir.Path)] {
+					return fmt.Errorf("nested directory creation must follow its missing parent")
 				}
 				seen[dir.Path] = true
 			}
@@ -313,62 +318,62 @@ func (d ApprovalAuthorityDelta) hasBoundaryFields() bool {
 		len(d.ListenPorts) != 0 || len(d.ConnectPorts) != 0
 }
 
-// approvalDirectoryScopes preserves host candidate order before ladder sorting.
-func approvalDirectoryScopes(options []ApprovalOption) []string {
-	var paths []string
-	for _, option := range options {
-		if option.DirectoryScope != "" && !slices.Contains(paths, option.DirectoryScope) {
-			paths = append(paths, option.DirectoryScope)
+// validatePathSubjects enforces I9 on path_access plans and any plan carrying path_subjects:
+// every subject path is canonical and <= 1023 bytes, every create entry stays within the
+// subject's own missing parents, and every option's path-grant templates match the subjects' access.
+func (p *ApprovalPlan) validatePathSubjects() error {
+	if len(p.PathSubjects) == 0 {
+		if p.Subject.Kind == ApprovalSubjectPathAccess {
+			return fmt.Errorf("path_access plan requires at least one path subject")
 		}
+		return nil
 	}
-	return paths
-}
-
-// validateDirectoryScopes binds every presentation candidate to its exact offered authority.
-func (p *ApprovalPlan) validateDirectoryScopes() error {
-	for index, path := range p.DirectoryScopes {
-		if !filepath.IsAbs(path) || filepath.Clean(path) != path || (index > 0 && !confine.PathStrictlyUnder(p.DirectoryScopes[index-1], path)) {
-			return fmt.Errorf("directory scopes must be canonical ancestors")
+	for i, subj := range p.PathSubjects {
+		canon := pathgrant.Canonical(subj.Path)
+		if canon == "" || canon != subj.Path || filepath.Clean(subj.Path) != subj.Path {
+			return fmt.Errorf("path subject %d %q is not canonical", i, subj.Path)
+		}
+		if len(subj.Path) > pathgrant.MaxCanonicalPathBytes {
+			return fmt.Errorf("path subject %d exceeds %d bytes", i, pathgrant.MaxCanonicalPathBytes)
+		}
+		if !subj.Access.Valid() {
+			return fmt.Errorf("path subject %d has invalid access %q", i, subj.Access)
+		}
+		for _, entry := range subj.Create {
+			entryCanon := pathgrant.Canonical(entry)
+			if entryCanon == "" || entryCanon != entry || len(entry) > pathgrant.MaxCanonicalPathBytes || !confine.PathAtOrUnder(subj.Path, entry) {
+				return fmt.Errorf("path subject %d create entry %q is outside requested path", i, entry)
+			}
 		}
 	}
 	for _, option := range p.Options {
-		if option.DirectoryScope == "" {
+		if option.Kind == ApprovalOptionCurrentAction || option.Kind == ApprovalOptionQuiet {
 			continue
 		}
-		if !slices.Contains(p.DirectoryScopes, option.DirectoryScope) {
-			return fmt.Errorf("option %q names an unoffered directory", option.ID)
-		}
-		var primary *GrantedPathDelta
+		subjIdx := 0
 		for _, delta := range option.Authority {
-			if delta.Kind == AuthorityGrantedPath && delta.GrantedPath != nil && delta.GrantedPath.Tree && delta.GrantedPath.Path == option.DirectoryScope {
-				primary = delta.GrantedPath
-				break
+			if delta.Kind != AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.Path == nil {
+				continue
 			}
-			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Tree && delta.Grant.Predicate.Path.Path == option.DirectoryScope {
-				primary = delta.Grant.Predicate.Path
-				break
+			if subjIdx >= len(p.PathSubjects) {
+				return fmt.Errorf("option %q has more path templates than path subjects", option.ID)
 			}
-		}
-		if primary == nil {
-			return fmt.Errorf("option %q directory differs from its authority", option.ID)
-		}
-		for _, delta := range option.Authority {
-			if delta.Grant != nil && delta.Grant.Predicate.Path == nil {
-				return fmt.Errorf("option %q directory lease has no path authority", option.ID)
+			subj := p.PathSubjects[subjIdx]
+			if delta.Grant.Predicate.Path.Access != subj.Access {
+				return fmt.Errorf("option %q path template access %q differs from subject %d access %q",
+					option.ID, delta.Grant.Predicate.Path.Access, subjIdx, subj.Access)
 			}
-			for _, access := range []*GrantedPathDelta{delta.GrantedPath, directoryLeasePath(delta.Grant)} {
-				if access != nil && (!access.Tree || access.Access != primary.Access || access.Path != option.DirectoryScope) {
-					return fmt.Errorf("option %q directory differs from its authority", option.ID)
+			for _, dir := range delta.CreateDirectories {
+				if !slices.Contains(subj.Create, dir.Path) || !confine.PathAtOrUnder(subj.Path, dir.Path) {
+					return fmt.Errorf("option %q creation entry %q is outside subject %d missing parents",
+						option.ID, dir.Path, subjIdx)
 				}
 			}
+			subjIdx++
+		}
+		if option.Kind == ApprovalOptionLease && subjIdx != len(p.PathSubjects) {
+			return fmt.Errorf("option %q has %d path templates, want %d", option.ID, subjIdx, len(p.PathSubjects))
 		}
 	}
 	return nil
-}
-
-func directoryLeasePath(grant *ApprovalGrant) *GrantedPathDelta {
-	if grant == nil {
-		return nil
-	}
-	return grant.Predicate.Path
 }

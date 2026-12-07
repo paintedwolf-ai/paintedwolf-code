@@ -206,7 +206,7 @@ func knownEffectAuthorityField(key string) bool {
 // payload annotations outside approval_plan remain untouched.
 func knownEffectPlanField(key string) bool {
 	switch key {
-	case "id", "action_digest", "stage", "subject", "presentation", "reasons", "options", "directory_scopes", "recommended_option_id", "held":
+	case "id", "action_digest", "stage", "subject", "presentation", "reasons", "options", "directory_scopes", "path_subjects", "recommended_option_id", "held":
 		return true
 	}
 	return false

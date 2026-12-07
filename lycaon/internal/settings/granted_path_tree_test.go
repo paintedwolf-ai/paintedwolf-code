@@ -39,22 +39,15 @@ func TestOrdinaryOutsideReadOffersFileThenAncestors(t *testing.T) {
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
-	// Rung 0 is the exact requested file (D2); later rungs widen to folders (D3).
+	// Rung 0 is the exact requested file (D2); widening happens via path_rungs at approval time (D9).
 	if gp := offers[0].Grant.Predicate.Path; gp == nil || gp.Tree || gp.Path != file || gp.Access != pathgrant.AccessRead {
 		t.Fatalf("first rung must be exact requested file %q, got %+v", file, gp)
 	}
-	sawFolder := false
 	for _, offer := range offers {
 		gp := offer.Grant.Predicate.Path
 		if gp == nil || gp.Access != pathgrant.AccessRead || !pathgrant.Covers(*gp, file, pathgrant.AccessRead) {
 			t.Fatalf("%s: offer must cover %q for read, got %+v", offer.Scope, file, gp)
 		}
-		if gp.Tree && gp.Path == dir {
-			sawFolder = true
-		}
-	}
-	if !sawFolder {
-		t.Fatalf("expected containing folder %q as a wider rung", dir)
 	}
 }
 
@@ -102,19 +95,11 @@ func TestHomeFileReadOffersHomeAndAncestors(t *testing.T) {
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
-	wantHome := pathgrant.Canonical(home(t))
-	sawHome := false
 	for _, offer := range offers {
 		gp := offer.Grant.Predicate.Path
 		if gp == nil || !pathgrant.Covers(*gp, file, pathgrant.AccessRead) {
 			t.Fatalf("%s: offer must cover the file, got %+v", offer.Scope, gp)
 		}
-		if gp.Tree && gp.Path == wantHome {
-			sawHome = true
-		}
-	}
-	if !sawHome {
-		t.Fatalf("expected home folder %q as a wider rung", wantHome)
 	}
 }
 
@@ -161,8 +146,11 @@ func TestTaskReadGrantSilencesLaterReadsInTheFolder(t *testing.T) {
 	offers := g.GrantOffers(firstAction, res)
 	var task hitl.ApprovalGrant
 	for _, offer := range offers {
-		if offer.Rung == hitl.ApprovalRungChat && offer.DirectoryScope == dir {
+		if offer.Rung == hitl.ApprovalRungChat {
 			task = offer.Grant
+			p := pathgrant.Path{Path: dir, Access: pathgrant.AccessRead, Tree: true}
+			task.Predicate.Pattern = dir
+			task.Predicate.Path = &p
 			break
 		}
 	}
@@ -280,8 +268,11 @@ func TestTreeGrantDoesNotCoverSensitiveChildren(t *testing.T) {
 	offers := g.GrantOffers(action, res)
 	var task hitl.ApprovalGrant
 	for _, offer := range offers {
-		if offer.Rung == hitl.ApprovalRungChat && offer.DirectoryScope == dir {
+		if offer.Rung == hitl.ApprovalRungChat {
 			task = offer.Grant
+			p := pathgrant.Path{Path: dir, Access: pathgrant.AccessRead, Tree: true}
+			task.Predicate.Pattern = dir
+			task.Predicate.Path = &p
 			break
 		}
 	}
@@ -326,22 +317,15 @@ func TestOrdinaryOutsideWriteStartsExactAndCanWiden(t *testing.T) {
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
-	// Rung 0 is exact (D2); later rungs widen to parent folders (D3).
+	// Rung 0 is exact (D2); widening happens via path_rungs at approval time (D9).
 	if gp := offers[0].Grant.Predicate.Path; gp == nil || gp.Tree || gp.Path != file || gp.Access != pathgrant.AccessWrite {
 		t.Fatalf("first rung must be exact write on %q, got %+v", file, gp)
 	}
-	sawParent := false
 	for _, offer := range offers {
 		gp := offer.Grant.Predicate.Path
 		if gp == nil || gp.Access != pathgrant.AccessWrite {
 			t.Fatalf("%s: write offer must grant write, got %+v", offer.Scope, gp)
 		}
-		if gp.Tree && gp.Path == dir {
-			sawParent = true
-		}
-	}
-	if !sawParent {
-		t.Fatalf("expected parent folder %q as a wider write rung", dir)
 	}
 }
 
@@ -382,8 +366,11 @@ func TestDurableTreeGrantSurvivesReloadAndSilencesReads(t *testing.T) {
 	var project hitl.ApprovalGrant
 	for _, offer := range offers {
 		// The durable slot is device-scoped for a filesystem crossing.
-		if offer.Rung == hitl.ApprovalRungDevice && !offer.Disabled && offer.DirectoryScope == dir {
+		if offer.Rung == hitl.ApprovalRungDevice && !offer.Disabled {
 			project = offer.Grant
+			p := pathgrant.Path{Path: dir, Access: pathgrant.AccessRead, Tree: true}
+			project.Predicate.Pattern = dir
+			project.Predicate.Path = &p
 			break
 		}
 	}
