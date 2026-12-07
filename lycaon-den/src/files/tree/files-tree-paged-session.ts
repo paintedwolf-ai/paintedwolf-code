@@ -3,7 +3,7 @@ import type { SourceTreeAddress, SourceTreeCommand, SourceTreeFrame, SourceTreeI
 import { treeViewportLeadingRows } from "./files-tree-viewport.ts";
 import { UNKNOWN_SUBTREE_END } from "./files-tree-paged-model.ts";
 import { treeLayoutRange } from "./files-tree-sticky.ts";
-import { saveFilesTreeIntent } from "./files-tree-intent-state.ts";
+import { saveFilesTreeIntent, saveWorkerTreeDisclosures } from "./files-tree-intent-state.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { SourceViewSession } from "../../ui/paged-view/source-view-session.ts";
 
@@ -20,7 +20,11 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
 
   protected override saveAcceptedIntent(state: SourceTreeView): Promise<void> {
     const projectRoots = new Set(state.roots.map(root => root.id));
-    const disclosures = state.intent.disclosures?.filter(rule => projectRoots.has(rule.address.root_id)) ?? [];
+    const disclosures = state.intent.disclosures?.filter(rule => !rule.address.workspace_key && projectRoots.has(rule.address.root_id)) ?? [];
+    if (state.intent.chat_id) {
+      const workerDisclosures = state.intent.disclosures?.filter(rule => Boolean(rule.address.workspace_key)) ?? [];
+      saveWorkerTreeDisclosures(state.workspace_id, state.intent.chat_id, workerDisclosures);
+    }
     return saveFilesTreeIntent(state.workspace_id, state.intent_revision, disclosures);
   }
 
@@ -37,7 +41,10 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
         projection_revision: next.projection_revision, extent: next.extent, retained_prefix: undefined,
         prefix: frame.prefix && frame.prefix.end <= retained.end ? frame.prefix : undefined,
         ancestors: frame.ancestors.map(ancestor => {
-          const current = next.ancestors.find(value => value.row.address.root_id === ancestor.row.address.root_id && value.row.address.path === ancestor.row.address.path);
+          const current = next.ancestors.find(value =>
+            (value.row.address.workspace_key ?? "") === (ancestor.row.address.workspace_key ?? "") &&
+            value.row.address.root_id === ancestor.row.address.root_id &&
+            value.row.address.path === ancestor.row.address.path);
           // A subtree reaching the proof boundary may extend beyond it.
           return current ?? (ancestor.end < retained.end ? ancestor : { ...ancestor, end: UNKNOWN_SUBTREE_END });
         }),

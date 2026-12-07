@@ -87,6 +87,11 @@ export function openFilesBuffer(
     jobId?: string;
     workspaceKey?: string;
     incarnation?: string;
+    workerLabel?: string;
+    workerDisplayPrefix?: string;
+    workerChange?: import("../../api/types.ts").WorkerWorkspaceChangeKind;
+    workerRenamedFrom?: string;
+    workerChangesUnavailable?: boolean;
     revealLine?: number;
     revealColumn?: number;
     revealEndLine?: number;
@@ -116,15 +121,17 @@ export function openFilesBuffer(
   },
 ): FileBufferKey {
   const jobId = args.jobId?.trim() || undefined;
+  const workspaceKey = args.workspaceKey?.trim() || undefined;
+  const isWorker = Boolean(workspaceKey || jobId);
   const origin = args.origin ?? "reader";
   ensureProject(projectId);
   const currentState = projectFilesState(projectId);
   const composed = isComposedBufferKind(args.kind ?? "text");
-  const rootMeta = !jobId && !composed ? workspaceRootCheckout(projectId, args.rootId) : undefined;
-  const resolvedBranchId = !jobId && !composed
+  const rootMeta = !isWorker && !composed ? workspaceRootCheckout(projectId, args.rootId) : undefined;
+  const resolvedBranchId = !isWorker && !composed
     ? args.branchId ?? (args.worktreeId ? branchIdForWorktree(projectId, args.rootId, args.worktreeId) : args.documentId ? undefined : currentState.rootBranches[args.rootId])
     : undefined;
-  const resolvedWorktreeId = !jobId && !composed
+  const resolvedWorktreeId = !isWorker && !composed
     ? args.worktreeId?.trim() || worktreeIdFromBranchId(resolvedBranchId) || (resolvedBranchId !== undefined && resolvedBranchId === rootMeta?.branchId ? rootMeta?.worktreeId : undefined)
     : undefined;
   const keyBranchTag = resolvedBranchId;
@@ -133,17 +140,22 @@ export function openFilesBuffer(
     : args.kind === "briefing" && args.briefingRecordId ? `briefing:${args.briefingRecordId}`
     : args.kind === "walk" && args.walkStep ? walkPageBufferKey(args.walkStep.key)
     : args.kind === "diffs" && args.diffs ? diffsBufferKey(diffsAddressKey(args.diffs))
-    : fileBufferKey(args.rootId, args.path, jobId, args.fileId, keyBranchTag);
+    : fileBufferKey(args.rootId, args.path, jobId, args.fileId, keyBranchTag, workspaceKey);
   setFilesStore(projectId, (state) => {
     if (!composed && !args.fileId && !args.documentId && !state.byKey[key]) {
-      const addressed = bufferKeyAtAddress(state, args.rootId, args.path, jobId, resolvedBranchId);
+      const addressed = bufferKeyAtAddress(state, args.rootId, args.path, jobId, resolvedBranchId, workspaceKey);
       if (addressed) key = addressed;
     }
     const existing = state.byKey[key];
     if (existing) {
       if (args.fileId && existing.fileId === args.fileId && existing.rootId === args.rootId) existing.rootLabel = args.rootLabel;
-      if (args.workspaceKey?.trim()) existing.workspaceKey = args.workspaceKey.trim();
+      if (workspaceKey) existing.workspaceKey = workspaceKey;
       if (args.incarnation?.trim()) existing.incarnation = args.incarnation.trim();
+      if (args.workerLabel?.trim()) existing.workerLabel = args.workerLabel.trim();
+      if (args.workerDisplayPrefix !== undefined) existing.workerDisplayPrefix = args.workerDisplayPrefix;
+      if (args.workerChange !== undefined) existing.workerChange = args.workerChange;
+      if (args.workerRenamedFrom !== undefined) existing.workerRenamedFrom = args.workerRenamedFrom;
+      if (args.workerChangesUnavailable !== undefined) existing.workerChangesUnavailable = args.workerChangesUnavailable;
       if (args.revealLine != null) existing.revealLine = args.revealLine;
       if (args.revealColumn != null) existing.revealColumn = args.revealColumn;
       else if (args.revealLine != null) existing.revealColumn = null;
@@ -209,8 +221,14 @@ export function openFilesBuffer(
       ...(resolvedWorktreeId ? { worktreeId: resolvedWorktreeId } : {}),
       ...(args.checkoutLabel ? { checkoutLabel: args.checkoutLabel } : {}),
       ...(jobId ? { jobId } : {}),
-      ...(args.workspaceKey?.trim() ? { workspaceKey: args.workspaceKey.trim() } : {}),
+      ...(workspaceKey ? { workspaceKey } : {}),
       ...(args.incarnation?.trim() ? { incarnation: args.incarnation.trim() } : {}),
+      ...(args.workerLabel?.trim() ? { workerLabel: args.workerLabel.trim() } : {}),
+      ...(args.workerDisplayPrefix !== undefined ? { workerDisplayPrefix: args.workerDisplayPrefix } : {}),
+      ...(args.workerChange !== undefined ? { workerChange: args.workerChange } : {}),
+      ...(args.workerRenamedFrom !== undefined ? { workerRenamedFrom: args.workerRenamedFrom } : {}),
+      ...(args.workerChangesUnavailable !== undefined ? { workerChangesUnavailable: args.workerChangesUnavailable } : {}),
+      ...(workspaceKey ? { workerFault: null } : {}),
       loading: true, sourcePresent: false, loadError: null,
       content: { state: "unloaded" }, payloadGeneration: nextBufferPayloadGeneration(),
       eol: defaultEol(), baseEol: defaultEol(), mixedEol: false, baseMixedEol: false,

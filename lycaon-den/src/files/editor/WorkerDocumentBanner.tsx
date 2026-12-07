@@ -1,0 +1,217 @@
+import { Show, createSignal } from "solid-js";
+import type { LycaonClient } from "../../api/client.ts";
+import type { ProjectRoot } from "../../api/types.ts";
+import { addToChat } from "../../chat/composer/add-to-chat.ts";
+import { DenButton } from "../../components/primitives/DenButton.tsx";
+import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import type { FileBuffer } from "../documents/files-buffer-state.ts";
+import {
+  markFilesBufferLoading,
+  setFilesBufferWorkerIncarnation,
+} from "../documents/project-files-buffer-io.ts";
+import {
+  formatWorkerCopyPath,
+  restoreWorkerWorkspace,
+  workerDocumentChangeStatusCopy,
+  workerWorkspaceDescriptor,
+  workerWorkspaceLabel,
+  workerWorkspaceRoot,
+} from "../source/worker-workspaces.ts";
+
+export type WorkerDocumentBannerProps = {
+  projectId: string;
+  sessionId?: string;
+  client?: LycaonClient | null;
+  buffer: FileBuffer;
+  roots: readonly ProjectRoot[];
+  onOpenProjectFile?: () => void;
+  onOpenWorker?: (workerId: string) => void;
+  onReload?: () => void;
+};
+
+/** Read-only document chrome for private worker workspace files (D12, D15, D21, D22). */
+export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
+  const [restoring, setRestoring] = createSignal(false);
+  const [restoreError, setRestoreError] = createSignal<string | null>(null);
+  const [copiedPath, setCopiedPath] = createSignal(false);
+
+  const wsKey = () => props.buffer?.workspaceKey?.trim() ?? "";
+  const descriptor = () => workerWorkspaceDescriptor(props.projectId, wsKey());
+  const wsRoot = () => workerWorkspaceRoot(props.projectId, wsKey(), props.buffer?.rootId);
+  const workerLabel = () =>
+    props.buffer?.workerLabel?.trim() || workerWorkspaceLabel(descriptor());
+  const displayPrefix = () =>
+    props.buffer?.workerDisplayPrefix ?? wsRoot()?.display_prefix ?? "";
+  const workerId = () =>
+    props.buffer?.jobId?.trim() || descriptor()?.binding_job_id?.trim() || "";
+  const projectHasRoot = () =>
+    props.roots.some((root) => root.id === props.buffer?.rootId);
+  const changeStatus = () =>
+    workerDocumentChangeStatusCopy({
+      workerChange: props.buffer?.workerChange,
+      renamedFrom: props.buffer?.workerRenamedFrom,
+      changesUnavailable: props.buffer?.workerChangesUnavailable ?? descriptor()?.changes_unavailable,
+    });
+  const fault = () => props.buffer?.workerFault ?? null;
+
+  const handleCopyPath = () => {
+    void copyTextToClipboard(formatWorkerCopyPath(workerLabel(), displayPrefix(), props.buffer.path));
+    setCopiedPath(true);
+    setTimeout(() => setCopiedPath(false), 1400);
+  };
+
+  const handleAddProjectFile = () => {
+    if (!projectHasRoot()) return;
+    void addToChat({
+      kind: "path-file",
+      projectId: props.projectId,
+      rootId: props.buffer.rootId,
+      path: props.buffer.path,
+      name: props.buffer.name,
+    });
+  };
+
+  const handleReopen = () => {
+    const nextIncarnation = descriptor()?.incarnation;
+    setFilesBufferWorkerIncarnation(props.projectId, props.buffer.key, nextIncarnation);
+    if (props.onReload) props.onReload();
+    else markFilesBufferLoading(props.projectId, props.buffer.key);
+  };
+
+  const handleRestore = async () => {
+    const client = props.client;
+    const sessionId = props.sessionId?.trim();
+    const key = wsKey();
+    if (!client || !sessionId || !key || restoring()) return;
+    setRestoring(true);
+    setRestoreError(null);
+    try {
+      const result = await restoreWorkerWorkspace(client, props.projectId, sessionId, key);
+      setFilesBufferWorkerIncarnation(props.projectId, props.buffer.key, result.incarnation);
+      if (props.onReload) props.onReload();
+      else markFilesBufferLoading(props.projectId, props.buffer.key);
+    } catch (error: unknown) {
+      setRestoreError(error instanceof Error && error.message.trim() ? error.message.trim() : "Couldn't restore workspace.");
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  return (
+    <Show when={Boolean(wsKey())}>
+      <div
+        class="den-files-editor__worker-banner"
+        data-testid="files-editor-worker-banner"
+        data-workspace-key={wsKey()}
+        data-worker-fault={fault() ?? undefined}
+      >
+        <div class="den-files-editor__worker-banner-info">
+          <span class="den-files-editor__worker-label" data-testid="files-editor-worker-label">
+            {workerLabel()} · read-only
+          </span>
+          <span class="den-files-editor__worker-status" data-testid="files-editor-worker-change-status">
+            {changeStatus()}
+          </span>
+        </div>
+        <div class="den-files-editor__worker-banner-actions">
+          <DenButton
+            variant="ghost"
+            compact
+            data-testid="files-editor-worker-copy-path"
+            onClick={handleCopyPath}
+          >
+            {copiedPath() ? "Copied" : "Copy path"}
+          </DenButton>
+          <Show when={workerId() && props.onOpenWorker}>
+            <DenButton
+              variant="ghost"
+              compact
+              data-testid="files-editor-worker-open-worker"
+              onClick={() => props.onOpenWorker?.(workerId())}
+            >
+              Open worker
+            </DenButton>
+          </Show>
+          <Show when={projectHasRoot() && props.onOpenProjectFile}>
+            <DenButton
+              variant="ghost"
+              compact
+              data-testid="files-editor-worker-open-project"
+              onClick={() => props.onOpenProjectFile?.()}
+            >
+              Open project file
+            </DenButton>
+          </Show>
+          <Show when={projectHasRoot()}>
+            <DenButton
+              variant="ghost"
+              compact
+              data-testid="files-editor-worker-add-project"
+              onClick={handleAddProjectFile}
+            >
+              Add project file to chat
+            </DenButton>
+          </Show>
+        </div>
+      </div>
+      <Show when={fault() === "replaced"}>
+        <div class="den-files-editor__conflict" role="status" data-testid="files-editor-worker-stale">
+          <span class="flex-1">Out of date</span>
+          <DenButton
+            variant="primary"
+            compact
+            data-testid="files-editor-worker-reopen"
+            onClick={handleReopen}
+          >
+            Reopen
+          </DenButton>
+        </div>
+      </Show>
+      <Show when={fault() === "cleared"}>
+        <div class="den-files-editor__conflict" role="status" data-testid="files-editor-worker-cleared">
+          <span class="flex-1">
+            {restoring() ? "Restoring…" : restoreError() ?? "Cleared to save space"}
+          </span>
+          <Show when={!restoring()}>
+            <DenButton
+              variant="primary"
+              compact
+              data-testid="files-editor-worker-restore"
+              onClick={() => void handleRestore()}
+            >
+              {restoreError() ? "Try again" : "Restore"}
+            </DenButton>
+          </Show>
+        </div>
+      </Show>
+      <Show when={fault() === "gone"}>
+        <div class="den-files-editor__conflict" role="status" data-testid="files-editor-worker-gone">
+          <span class="flex-1">No longer available</span>
+          <Show when={projectHasRoot() && props.onOpenProjectFile}>
+            <DenButton
+              variant="ghost"
+              compact
+              data-testid="files-editor-worker-gone-open-project"
+              onClick={() => props.onOpenProjectFile?.()}
+            >
+              Open project file
+            </DenButton>
+          </Show>
+        </div>
+      </Show>
+      <Show when={fault() === "volume_unavailable"}>
+        <div class="den-files-editor__conflict" role="status" data-testid="files-editor-worker-volume-unavailable">
+          <span class="flex-1">Drive not connected</span>
+          <DenButton
+            variant="primary"
+            compact
+            data-testid="files-editor-worker-retry"
+            onClick={handleReopen}
+          >
+            Try again
+          </DenButton>
+        </div>
+      </Show>
+    </Show>
+  );
+}

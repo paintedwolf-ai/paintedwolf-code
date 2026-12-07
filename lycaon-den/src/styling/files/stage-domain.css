@@ -332,6 +332,119 @@
   white-space: nowrap;
 }
 
+.den-files-tree__twisty-spacer {
+  flex: 0 0 16px;
+  height: 26px;
+}
+
+.den-files-tree__worker-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-left: 6px;
+  color: var(--den-text-muted);
+  font-size: var(--text-den-hint);
+  white-space: nowrap;
+}
+
+.den-files-tree__worker-link,
+.den-files-tree__worker-action {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--den-radius-sm);
+  font-size: var(--text-den-hint);
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.den-files-tree__worker-link {
+  background: none;
+  color: var(--den-text-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.den-files-tree__worker-link:hover {
+  color: var(--den-text);
+}
+
+.den-files-tree__worker-action {
+  background: var(--den-tint-2);
+  color: var(--den-text);
+}
+
+.den-files-tree__worker-action:hover {
+  background: var(--den-tint-3);
+}
+
+.den-files-tree__worker-error {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-left: 6px;
+  color: var(--den-danger);
+  font-size: var(--text-den-hint);
+  white-space: nowrap;
+}
+
+.den-files-tree__worker-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: var(--den-accent);
+}
+
+.den-files-tree__filter-status {
+  margin: 0;
+  padding: 4px 10px 6px;
+  color: var(--den-text-muted);
+  font-size: var(--text-den-hint);
+  border-bottom: 1px solid var(--den-line);
+}
+
+.den-files-editor__worker-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--den-line);
+  background: var(--den-tint-1);
+  font-size: var(--text-den-caption);
+}
+
+.den-files-editor__worker-banner-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.den-files-editor__worker-label {
+  font-weight: 600;
+  color: var(--den-text);
+}
+
+.den-files-editor__worker-status {
+  color: var(--den-text-muted);
+}
+
+.den-files-editor__worker-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
 .den-files-tree__twisty {
   flex: 0 0 16px;
   height: 26px;

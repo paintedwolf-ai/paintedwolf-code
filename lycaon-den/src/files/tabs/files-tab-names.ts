@@ -3,7 +3,7 @@ import { bufferCheckoutQualifier } from "../source/files-checkout-scope.ts";
 import { outsideHostPath } from "../source/outside-namespace.ts";
 
 type FileIdentity = Pick<FileBuffer, "key" | "name" | "path" | "rootId" | "rootLabel" | "jobId"> &
-  Partial<Pick<FileBuffer, "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable">>;
+  Partial<Pick<FileBuffer, "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable" | "workspaceKey" | "workerLabel">>;
 export type FileTabName = { name: string; qualifier: string; label: string; path: string };
 
 /**
@@ -33,12 +33,22 @@ export function filesTabNames(buffers: readonly FileIdentity[], isOutside: (root
         }
         if (parents.some((peer, at) => at !== index && peer.join("/") === parent.join("/"))) {
           const sameRoot = group.filter(peer => peer.rootId === buffer.rootId);
-          const distinctCheckouts = sameRoot.some(peer => !peer.jobId && !buffer.jobId && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
+          const isWorker = Boolean(buffer.workspaceKey || buffer.jobId);
+          const distinctCheckouts = sameRoot.some(peer => !peer.workspaceKey && !peer.jobId && !isWorker && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
           const checkoutLabel = distinctCheckouts ? bufferCheckoutQualifier(buffer) : "";
+          const workerTag = buffer.workerLabel?.trim()
+            ? buffer.workerLabel.trim()
+            : buffer.workspaceKey
+              ? `Worker ${buffer.workspaceKey.slice(0, 8)}`
+              : buffer.jobId?.startsWith("trust:")
+                ? "Trust"
+                : `Worker ${buffer.jobId}`;
           qualifier += sameRoot.length > 1
-            ? ` · ${buffer.jobId ? buffer.jobId.startsWith("trust:") ? "Trust" : `Worker ${buffer.jobId}` : checkoutLabel || "Working file"}`
+            ? ` · ${isWorker ? workerTag : checkoutLabel || "Working file"}`
             : ` · ${buffer.rootId}`;
         }
+      } else if (buffer.workspaceKey) {
+        qualifier = buffer.workerLabel?.trim() || `Worker ${buffer.workspaceKey.slice(0, 8)}`;
       } else if (buffer.checkoutUnavailable) {
         qualifier = bufferCheckoutQualifier(buffer);
       }

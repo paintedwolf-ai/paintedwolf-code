@@ -7,6 +7,7 @@ import type { DisplayRow } from "./files-tree-display-model.ts";
 import type { RenderedRow } from "./files-tree-virtual-scroll.ts";
 import { FilesTreeStickyOverlay } from "./FilesTreeStickyOverlay.tsx";
 import { StickySlotBox, SwitchDisplayRow } from "./FilesTreeRows.tsx";
+import { unsearchedWorkspacesCopy } from "../source/worker-workspaces.ts";
 type FilesTreeSurfaceProps = {
   ops: TreeOps;
   bindNavEl(element: HTMLElement): void;
@@ -24,6 +25,7 @@ type FilesTreeSurfaceProps = {
   paintOffset(): number;
   renderedRows(): ReadonlyMap<string, RenderedRow<DisplayRow>>;
   showFilterEmpty(): boolean;
+  unsearchedWorkspaces(): number;
   dragGhost(): { x: number; y: number; label: string } | null;
   dropAssessment(): DropAssessment | null;
   movePending(): PendingMove | null;
@@ -53,6 +55,15 @@ export function FilesTreeSurface(props: FilesTreeSurfaceProps) {
             }}
           />
         </div>
+        <Show when={(props.ops.props.filterQuery ?? "").trim() && props.unsearchedWorkspaces() > 0}>
+          <p
+            class="den-files-tree__filter-status"
+            data-testid="files-tree-unsearched-workspaces"
+            role="status"
+          >
+            {unsearchedWorkspacesCopy(props.unsearchedWorkspaces())}
+          </p>
+        </Show>
       </Show>
       <TreeContext value={props.ops}>
         <FilesTreeStickyOverlay

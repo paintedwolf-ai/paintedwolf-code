@@ -1,5 +1,10 @@
 import type { SourceViewsClient } from "../../api/source-views-client.ts";
-import type { SourceTreeReviewScope } from "../../api/types.ts";
+import type {
+  SourceTreeReviewScope,
+  WorkerWorkspaceChangeKind,
+  WorkerWorkspaceDescriptor,
+} from "../../api/types.ts";
+import type { LycaonClient } from "../../api/client.ts";
 import { createContext, useContext } from "solid-js";
 import type { ProjectRoot, SourceChange } from "../../api/types.ts";
 import { type ContextMenuAnchor } from "../../components/ContextMenu.tsx";
@@ -16,12 +21,21 @@ export type FilesTreeSelection = {
   fileId?: string;
   locationId?: string;
   deleted?: boolean;
+  workspaceKey?: string;
+  incarnation?: string;
+  workerLabel?: string;
+  workerId?: string;
+  displayPrefix?: string;
+  workerChange?: WorkerWorkspaceChangeKind;
+  renamedFrom?: string;
+  changesUnavailable?: boolean;
 };
 
 export type FilesTreeEntrySelection = {
   rootId: string;
   path: string;
   kind: "file" | "folder";
+  workspaceKey?: string;
 };
 
 export type FilesTreeFolderScope = {
@@ -30,7 +44,7 @@ export type FilesTreeFolderScope = {
   dir: string;
 };
 
-export type ActiveFile = { rootId: string; path: string; revision?: number } | null;
+export type ActiveFile = { rootId: string; path: string; revision?: number; workspaceKey?: string } | null;
 
 /** Creates one entry under a root; resolves with the created root-relative path. */
 export type CreateEntry = (
@@ -44,7 +58,7 @@ export type FilesTreeHandle = {
   startCreate: (kind: NewEntryKind, rootId: string, dir: string) => void;
   /** Applies one confirmed host mutation to the shared tree. */
   confirmChange: (change: SourceChange) => void;
-  revealPath: (rootId: string, path: string, isDir: boolean) => void;
+  revealPath: (rootId: string, path: string, isDir: boolean, workspaceKey?: string) => void;
   collapseAll: (scope?: FilesTreeFolderScope) => void;
   expandAll: (scope?: FilesTreeFolderScope) => void;
 };
@@ -56,7 +70,7 @@ export type FilesTreeProps = {
   /** Whether the Files pane itself is exposed inside its resident stage. */
   visible?: boolean;
   roots: ProjectRoot[];
-  client: SourceViewsClient | null;
+  client: (SourceViewsClient & Partial<Pick<LycaonClient, "restoreWorkerWorkspace">>) | null;
   sessionId?: string;
   worktreeIds?: readonly string[];
   /** The chat whose locations outside the project the tree lists after the roots. */
@@ -109,6 +123,8 @@ export type FilesTreeProps = {
   /** Signals when initial root listings settle. */
   workspaceReady?: () => boolean;
   onInitialLoadSettled?: (workspaceId: string) => void;
+  /** Opens the Workers tab detail for a worker job (from deleted count or restore report links). */
+  onOpenWorkerDetail?: (workerId: string, section?: "changed-paths" | "restore-report") => void;
 };
 
 export type DirState = {
@@ -140,17 +156,22 @@ export type TreeOps = {
   toggleDir: (
     rootId: string,
     dir: string,
-    opts?: { recursiveCollapse?: boolean },
+    opts?: { recursiveCollapse?: boolean; workspaceKey?: string },
   ) => Promise<void>;
   selectFolder: (
     rootId: string,
     dir: string,
     forceOpen?: boolean,
+    workspaceKey?: string,
   ) => Promise<void>;
   openFile: (
     selection: FilesTreeSelection,
     intent: "transient" | "permanent",
   ) => void;
+  restoreWorkspace: (workspaceKey: string) => Promise<void>;
+  retryWorkspace: (workspaceKey: string) => Promise<void>;
+  openWorkerDetail: (workerId: string, section?: "changed-paths" | "restore-report") => void;
+  workerWorkspace: (workspaceKey: string) => WorkerWorkspaceDescriptor | undefined;
   startNaming: (
     rootId: string,
     dir: string,
@@ -192,6 +213,7 @@ export type TreeOps = {
     displayIndex: number,
     rootId: string,
     dir: string,
+    workspaceKey?: string,
   ) => void;
 };
 

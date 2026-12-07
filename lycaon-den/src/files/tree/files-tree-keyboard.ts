@@ -84,13 +84,18 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
       // Destination context uses the displayed coordinates.
       await view.range(model.sourceIndex(first), model.sourceIndex(last), abort.signal);
       if (abort.signal.aborted || navigation !== ports.navigationGeneration() || view !== ports.sourceView() || nav !== ports.navElement() || !ports.surfaceLive()) return;
-      displayIndex = ports.displayModel().indexOfEntry(entry.rootId, entry.path);
+      displayIndex = ports.displayModel().indexOfEntry(entry.rootId, entry.path, undefined, entry.workspaceKey);
       if (displayIndex < 0) return;
     }
-    const selector = row.entry.isDir ? ".den-files-tree__label--dir" : ".den-files-tree__label--file";
+    const selector = row.entry.isWorkspace
+      ? ".den-files-tree__label--workspace"
+      : row.entry.isDir ? ".den-files-tree__label--dir" : ".den-files-tree__label--file";
     const focus = () => queueMicrotask(() => {
       const button = [...nav.querySelectorAll<HTMLButtonElement>(selector)].find(
-        (candidate) => candidate.dataset.root === entry.rootId && candidate.dataset.path === entry.path,
+        (candidate) =>
+          candidate.dataset.root === entry.rootId &&
+          candidate.dataset.path === entry.path &&
+          (candidate.dataset.workspaceKey ?? "") === (entry.workspaceKey ?? ""),
       );
       button?.focus({ preventScroll: true });
     });
@@ -101,8 +106,9 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
   const focusEntryOffset = (target: HTMLButtonElement, delta: number) => {
     const rootId = target.dataset.root ?? "";
     const path = target.dataset.path ?? ".";
+    const workspaceKey = target.dataset.workspaceKey || undefined;
     const model = ports.displayModel();
-    const displayIndex = model.indexOfEntry(rootId, path);
+    const displayIndex = model.indexOfEntry(rootId, path, undefined, workspaceKey);
     if (displayIndex < 0) return;
     const next = model.nextEntryIndex(displayIndex, delta < 0 ? -1 : 1);
     if (next < 0) return;
@@ -127,9 +133,11 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
         : null;
     if (!target) return;
     const isDir = target.classList.contains("den-files-tree__label--dir");
+    const isWorkspace = target.classList.contains("den-files-tree__label--workspace");
     const expanded = target.getAttribute("aria-expanded") === "true";
     const rootId = target.dataset.root ?? "";
     const path = target.dataset.path ?? ".";
+    const workspaceKey = target.dataset.workspaceKey || undefined;
     const model = ports.displayModel();
     typeaheadRequest?.abort();
     if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey && !isImeComposition(e)) {
@@ -148,7 +156,7 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
       const view = ports.sourceView();
       if (!view) return;
       const abort = new AbortController(); typeaheadRequest = abort;
-      const current = model.sourceIndex(model.indexOfEntry(rootId, path));
+      const current = model.sourceIndex(model.indexOfEntry(rootId, path, undefined, workspaceKey));
       void findTreePrefix({ prefix, from: current + (prefix.length === 1 ? 1 : 0),
         count: view.presentation().state?.extent.rows ?? 0, signal: abort.signal,
         frame: (offset, limit, signal) => view.frame(offset, limit, signal),
@@ -177,6 +185,7 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
           isDir,
           isRoot: row.dataset.isroot === "true",
           deleted: row.dataset.deleted === "true",
+          ...(workspaceKey ? { workspaceKey } : {}),
         },
       );
       return;
@@ -199,7 +208,10 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
         void focusEntryByDisplayIndex(model.lastEntryIndex(), "nearest", true).catch(ports.reportTreeError);
         break;
       case "Enter":
-        if (!isDir) {
+        if (isWorkspace && target.dataset.workspaceState === "cleared") {
+          e.preventDefault();
+          target.click();
+        } else if (!isDir && !isWorkspace) {
           e.preventDefault();
           target.click();
           focusRegion("files");
@@ -209,7 +221,7 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
         e.preventDefault();
         if (isDir && !expanded) target.click();
         else if (isDir) focusEntryOffset(target, 1);
-        else focusRegion("files");
+        else if (!isWorkspace) focusRegion("files");
         break;
       case "ArrowLeft":
         e.preventDefault();
@@ -220,7 +232,10 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
         if (rootId) {
           const parent = parentDir(path);
           const view = ports.sourceView();
-          if (view) void view.locate({ root_id: rootId, path: parent }).then(index => {
+          const parentAddr = workspaceKey && path === "." && rootId !== workspaceKey
+            ? { workspace_key: workspaceKey, root_id: workspaceKey, path: "." }
+            : { ...(workspaceKey ? { workspace_key: workspaceKey } : {}), root_id: rootId, path: parent };
+          if (view) void view.locate(parentAddr).then(index => {
             if (view === ports.sourceView() && ports.surfaceLive() && index >= 0) return focusEntryByDisplayIndex(index);
           }).catch(ports.reportTreeError);
         }

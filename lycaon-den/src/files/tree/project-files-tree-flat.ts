@@ -1,3 +1,9 @@
+import type {
+  WorkerWorkspaceChangeKind,
+  WorkerWorkspaceChangeSummary,
+  WorkerWorkspaceState,
+} from "../../api/types.ts";
+
 export const FILES_TREE_ROW_HEIGHT_PX = 26;
 
 export type FlatTreeRow = {
@@ -12,4 +18,22 @@ export type FlatTreeRow = {
   expanded?: boolean;
   /** Absent from the listing; drawn from the current comparison. */
   deleted?: boolean;
+  /** Worker workspace key for a workspace row or any descendant inside a worker workspace. */
+  workspaceKey?: string;
+  /** True when this row represents a worker workspace top-level node. */
+  isWorkspace?: boolean;
+  /** Lifecycle state of a worker workspace row (D9). */
+  workspaceState?: WorkerWorkspaceState;
+  /** Current opaque incarnation token for a ready worker workspace. */
+  incarnation?: string;
+  /** Change summary counts on a disclosed worker workspace row (D11). */
+  changeSummary?: WorkerWorkspaceChangeSummary;
+  /** True when structured change marks could not be computed for a disclosed worker workspace. */
+  changesUnavailable?: boolean;
+  /** Structured change kind for a file inside a worker workspace (D11). */
+  workerChange?: WorkerWorkspaceChangeKind;
+  /** Previous root-relative path when workerChange is renamed and known. */
+  renamedFrom?: string;
+  /** True on ancestor directories inside a worker workspace containing changed files. */
+  containsChanges?: boolean;
 };

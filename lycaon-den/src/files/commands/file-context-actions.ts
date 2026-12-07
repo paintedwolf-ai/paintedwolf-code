@@ -3,7 +3,13 @@ import { navigateFromStatusChip, statusChipNavigationAvailable } from "../../cha
 import { refreshChatLocations } from "../source/chat-locations.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { isOutsideRoot, outsideHostPath, outsideRootId } from "../source/outside-namespace.ts";
-import { fileOpenTarget } from "../source/file-open-target.ts";
+import { fileOpenTarget, isWorkerFileBuffer } from "../source/file-open-target.ts";
+import {
+  formatWorkerCopyPath,
+  workerWorkspaceDescriptor,
+  workerWorkspaceLabel,
+  workerWorkspaceRoot,
+} from "../source/worker-workspaces.ts";
 import type { createFilesEditorActions } from "../editor/files-editor-actions.ts";
 import type { createFileMutationCommands } from "../commands/file-mutation-commands.ts";
 import type { createFilesTreeReveal } from "../tree/files-tree-reveal.ts";
@@ -113,6 +119,15 @@ export function createFileContextActions(options: FileContextDependencies) {
     },
     copyPath: (rootId, path) => options.copyAbsolutePathRef(rootId, path),
     copyRelativePath: (rootId, path) => options.copyRelativePathRef(rootId, path),
+    copyWorkerPath: (workspaceKey, rootId, path) => {
+      const pid = options.projectId();
+      const desc = workerWorkspaceDescriptor(pid, workspaceKey);
+      const wsRoot = workerWorkspaceRoot(pid, workspaceKey, rootId);
+      const label = workerWorkspaceLabel(desc);
+      void copyTextToClipboard(formatWorkerCopyPath(label, wsRoot?.display_prefix, path));
+    },
+    hasProjectRoot: (rootId) => options.filesRoots().some((r) => r.id === rootId),
+    isWorkerTab: (bufferKey) => isWorkerFileBuffer(bufferForKey(bufferKey)),
     addToChat: (rootId, path, isDir) => void options.addPathToChat(rootId, path, isDir),
     explainFile: options.explainFileInReview,
     openInTarget: (target) => {
@@ -135,6 +150,7 @@ export function createFileContextActions(options: FileContextDependencies) {
         return root ? { absolutePath: root.path, projectRoots: roots.map((r) => r.path), entryKind: "folder" } : null;
       }
       if (target.surface !== "tree-row" && target.surface !== "breadcrumb" && target.surface !== "changed-file") return null;
+      if (target.surface === "tree-row" && target.workspaceKey) return null;
       if (outside && target.rootId === outside) {
         return { absolutePath: outsideHostPath(target.path), projectRoots: roots.map((r) => r.path),
           entryKind: "isDir" in target && target.isDir ? "folder" : "file",
@@ -180,18 +196,27 @@ export function createFileContextActions(options: FileContextDependencies) {
       : {}),
     renameTab: (bufferKey) => {
       const buf = bufferForKey(bufferKey);
-      if (buf) {
+      if (buf && !isWorkerFileBuffer(buf)) {
         options.setRenaming({ rootId: buf.rootId, path: buf.path, isDir: false });
       }
     },
     trashTab: (bufferKey) => {
       const buf = bufferForKey(bufferKey);
-      if (!buf) return;
+      if (!buf || isWorkerFileBuffer(buf)) return;
       moveToTrash(buf.rootId, buf.path, buf.name, false);
     },
     copyTabPath: (bufferKey) => {
       const buf = bufferForKey(bufferKey);
-      if (buf) options.copyAbsolutePathRef(buf.rootId, buf.path);
+      if (!buf) return;
+      if (buf.workspaceKey) {
+        const pid = options.projectId();
+        const desc = workerWorkspaceDescriptor(pid, buf.workspaceKey);
+        const wsRoot = workerWorkspaceRoot(pid, buf.workspaceKey, buf.rootId);
+        const label = buf.workerLabel?.trim() || workerWorkspaceLabel(desc);
+        void copyTextToClipboard(formatWorkerCopyPath(label, buf.workerDisplayPrefix ?? wsRoot?.display_prefix, buf.path));
+        return;
+      }
+      options.copyAbsolutePathRef(buf.rootId, buf.path);
     },
     copyTabRelativePath: (bufferKey) => {
       const buf = bufferForKey(bufferKey);

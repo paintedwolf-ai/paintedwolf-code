@@ -15,13 +15,15 @@ export type BufferTabMenuActions = {
   pin: () => void;
   pinned: boolean;
   copyPath: () => void;
-  copyRelativePath: () => void;
+  copyRelativePath?: () => void;
   openIn?: LocalPathTarget | null;
   revealInTree?: FileTreeRevealAction;
-  addToChat: () => void;
+  addToChat?: () => void;
+  openProjectFile?: () => void;
+  addProjectFileToChat?: () => void;
   showChanges?: () => void;
-  rename: () => void;
-  moveToTrash: () => void;
+  rename?: () => void;
+  moveToTrash?: () => void;
   openInNewWindow?: () => void;
 };
 
@@ -76,11 +78,25 @@ export function bufferTabMenuItems(
       revealInTree: actions.revealInTree ? { testId: "files-ctx-tab-reveal-tree", ...actions.revealInTree } : undefined,
       openIn: actions.openIn,
       copyAbsolute: actions.copyPath,
-      copyRelative: actions.copyRelativePath,
+      copyRelative: actions.copyRelativePath ?? null,
       absoluteTestId: "files-ctx-tab-copy-path",
       relativeTestId: "files-ctx-tab-copy-relative-path",
-      addToChat: { testId: "files-ctx-tab-add-to-chat", onSelect: actions.addToChat },
+      addToChat: actions.addToChat ? { testId: "files-ctx-tab-add-to-chat", onSelect: actions.addToChat } : undefined,
     }),
+    ...(actions.openProjectFile
+      ? [{
+          label: "Open project file",
+          testId: "files-ctx-tab-open-project",
+          onSelect: actions.openProjectFile,
+        } satisfies ContextMenuItem]
+      : []),
+    ...(actions.addProjectFileToChat
+      ? [{
+          label: "Add project file to chat",
+          testId: "files-ctx-tab-add-project-to-chat",
+          onSelect: actions.addProjectFileToChat,
+        } satisfies ContextMenuItem]
+      : []),
     ...(actions.showChanges
       ? [
           contextAction("showInReview", {
@@ -89,15 +105,18 @@ export function bufferTabMenuItems(
           }) satisfies ContextMenuItem,
         ]
       : []),
-    contextAction("rename", {
-      testId: "files-ctx-tab-rename",
-      onSelect: actions.rename,
-    }),
-    contextAction("moveToTrash", {
-      testId: "files-ctx-tab-trash",
-
-      onSelect: actions.moveToTrash,
-    }),
+    ...(actions.rename
+      ? [contextAction("rename", {
+          testId: "files-ctx-tab-rename",
+          onSelect: actions.rename,
+        }) satisfies ContextMenuItem]
+      : []),
+    ...(actions.moveToTrash
+      ? [contextAction("moveToTrash", {
+          testId: "files-ctx-tab-trash",
+          onSelect: actions.moveToTrash,
+        }) satisfies ContextMenuItem]
+      : []),
   );
   return items;
 }

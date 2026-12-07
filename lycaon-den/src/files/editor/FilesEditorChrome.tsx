@@ -26,6 +26,7 @@ import { CheckIcon, CopyIcon, FindIcon, GotoLineIcon } from "../../components/so
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import { prettyCopyAction } from "./files-pretty-copy.ts";
 import { FilesPathCrumbs } from "./FilesPathCrumbs.tsx";
+import { formatWorkerCopyPath } from "../source/worker-workspaces.ts";
 
 export function FilesEditorToolbar(props: { children: JSX.Element; actions: JSX.Element }) {
   return <div class="den-files-toolbar">
@@ -111,6 +112,18 @@ export function createEditorToolbarMenus(options: {
     copiedTimer = setTimeout(() => setCopiedPath(false), 1400);
   };
   const onCopy = () => {
+    const buffer = options.buffer();
+    if (buffer.workspaceKey) {
+      void copyTextToClipboard(
+        formatWorkerCopyPath(
+          buffer.workerLabel?.trim() || "Worker",
+          buffer.workerDisplayPrefix,
+          buffer.path,
+        ),
+      );
+      flashCopied();
+      return;
+    }
     const abs = absolutePath();
     if (!abs) return;
     void copyTextToClipboard(abs);
@@ -166,10 +179,12 @@ export function createEditorToolbarMenus(options: {
             if (active) openEditorFind(active);
             else { options.activeReaderHandle()?.focus(); openFind(); }
           },
-          replaceInFile: () => {
-            const active = options.activeEditorView();
-            if (active) openEditorReplace(active);
-          },
+          replaceInFile: options.buffer().workspaceKey
+            ? undefined
+            : () => {
+                const active = options.activeEditorView();
+                if (active) openEditorReplace(active);
+              },
           findNext: () => invokeCommand("find.next"),
           findPrev: () => invokeCommand("find.prev"),
           selectAllMatches: () => invokeCommand("find.selectAllMatches"),

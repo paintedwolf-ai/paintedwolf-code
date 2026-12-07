@@ -4,6 +4,7 @@ type ProjectFilesRevealRequest = {
   path: string;
   isDir: boolean;
   worktreeId?: string;
+  workspaceKey?: string;
 };
 
 let pending: { request: ProjectFilesRevealRequest; current: () => boolean } | null = null;

@@ -6,6 +6,54 @@ import { appStateUnwritten, flushAppState, getAppStateSnapshot, persistAppState 
 const WORKSPACE_CAP = 16;
 const WINDOW_CAP = 8;
 const DISCLOSURE_CAP = 2048;
+const WORKER_DISCLOSURE_STORAGE_PREFIX = "den:files-tree-worker-disclosures:";
+
+function workerDisclosureStorageKey(workspace: string, chatId: string): string {
+  return `${WORKER_DISCLOSURE_STORAGE_PREFIX}${workspace}:${chatId}`;
+}
+
+/** Restores per-chat worker workspace disclosures persisted across refreshes and engine restarts (D8). */
+export function restoredWorkerTreeDisclosures(workspace: string, chatId: string | undefined): SourceTreeDisclosure[] {
+  if (!workspace || !chatId || typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(workerDisclosureStorageKey(workspace, chatId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is SourceTreeDisclosure =>
+      Boolean(
+        item &&
+        typeof item === "object" &&
+        typeof item.open === "boolean" &&
+        typeof item.recursive === "boolean" &&
+        item.address &&
+        typeof item.address.workspace_key === "string" &&
+        item.address.workspace_key &&
+        typeof item.address.root_id === "string" &&
+        item.address.root_id &&
+        typeof item.address.path === "string" &&
+        item.address.path,
+      ),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveWorkerTreeDisclosures(
+  workspace: string,
+  chatId: string | undefined,
+  disclosures: readonly SourceTreeDisclosure[],
+): void {
+  if (!workspace || !chatId || typeof localStorage === "undefined") return;
+  try {
+    const key = workerDisclosureStorageKey(workspace, chatId);
+    if (disclosures.length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(disclosures.slice(0, DISCLOSURE_CAP)));
+  } catch {
+    // Ignore storage quota / private mode failures.
+  }
+}
 
 function prune<T extends { touchedAt: number }>(values: Record<string, T>, cap: number): Record<string, T> {
   return Object.fromEntries(Object.entries(values).sort((a, b) => b[1].touchedAt - a[1].touchedAt).slice(0, cap));

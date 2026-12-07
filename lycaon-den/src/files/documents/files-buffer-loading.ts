@@ -59,7 +59,8 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         current != null &&
         current.path === buf.path &&
         current.rootId === buf.rootId &&
-        (current.jobId ?? "") === (buf.jobId ?? "")
+        (current.jobId ?? "") === (buf.jobId ?? "") &&
+        (current.workspaceKey ?? "") === (buf.workspaceKey ?? "")
       );
     };
     void (async () => {
@@ -81,13 +82,14 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         const res = opened.source;
         const releaseOpened = () => { if (opened.document) void releaseUnclaimedEditorDocument(projectId(), opened.document).catch(() => undefined); };
         if (!isCurrent()) { releaseOpened(); return; }
-        const expectedKind = buf.jobId ? "worker" : "project";
+        const isWorker = Boolean(buf.workspaceKey || buf.jobId);
+        const expectedKind = isWorker ? "worker" : "project";
         if (res.workspace_kind !== expectedKind) {
           releaseOpened();
           throw new Error("Source read returned the wrong workspace kind.");
         }
         const linkedCheckout = Boolean(buf.worktreeId || (buf.branchId && buf.branchId !== ""));
-        if (!buf.jobId && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
+        if (!isWorker && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
           refreshProjectWorkspace(res.workspace_id);
           releaseOpened();
           return;
@@ -155,6 +157,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           !sourceLoaded &&
           err instanceof LycaonApiError &&
           err.code === "source_not_found" &&
+          !buf.workspaceKey &&
           !buf.jobId
         ) {
           const wt = bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));

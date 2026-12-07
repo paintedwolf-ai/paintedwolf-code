@@ -1,7 +1,7 @@
 import { type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import { $PROXY, createSignal, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
-import type { ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
+import type { ProjectSourceReadResponse, SourceEncoding, WorkerWorkspaceChangeKind } from "../../api/types.ts";
 import { type IndentInfo } from "../../components/source/editor/indent-detect.ts";
 import type { EditorConfigProps } from "../../components/source/editor/editorconfig.ts";
 import { type EolKind } from "../../components/source/editor/eol.ts";
@@ -71,6 +71,18 @@ export type FileBuffer = {
   workspaceKey?: string;
   /** Incarnation token of the worker workspace when resolved/loaded. */
   incarnation?: string;
+  /** Human label for the worker workspace (D12). */
+  workerLabel?: string;
+  /** Display prefix for Copy path ("", or "@label/" for non-primary roots) (D15). */
+  workerDisplayPrefix?: string;
+  /** Structured change kind in this worker workspace (D11/D12). */
+  workerChange?: WorkerWorkspaceChangeKind;
+  /** Previous path when workerChange is renamed (D11/D12). */
+  workerRenamedFrom?: string;
+  /** True when change status could not be computed for this worker workspace (D12). */
+  workerChangesUnavailable?: boolean;
+  /** Typed lifecycle fault on an open worker document (D21/D22). */
+  workerFault?: "replaced" | "cleared" | "gone" | "volume_unavailable" | null;
   /** Scroll and emphasis target, cleared after presentation. */
   revealLine?: number | null;
   /** 1-based column paired with revealLine (quick-open `:line:col`). */
@@ -344,13 +356,16 @@ export function filesBufferBase(buffer: Pick<FileBuffer, "content" | "documentId
 }
 
 export function bufferKeyAtAddress(
-  state: ProjectFilesState, rootId: string, path: string, jobId?: string, branchId?: string,
+  state: ProjectFilesState, rootId: string, path: string, jobId?: string, branchId?: string, workspaceKey?: string,
 ): FileBufferKey | null {
-  const wantedJob = jobId?.trim() ?? "";
-  const wantedBranch = wantedJob ? undefined : (branchId ?? state.rootBranches[rootId]);
+  const wantedWs = workspaceKey?.trim() ?? "";
+  const wantedJob = wantedWs ? "" : (jobId?.trim() ?? "");
+  const wantedBranch = wantedWs || wantedJob ? undefined : (branchId ?? state.rootBranches[rootId]);
   const matches = (candidate: FileBufferKey) => {
     const buffer = state.byKey[candidate];
-    if (!buffer || buffer.rootId !== rootId || buffer.path !== path || (buffer.jobId ?? "") !== wantedJob) return false;
+    if (!buffer || buffer.rootId !== rootId || buffer.path !== path) return false;
+    if (wantedWs) return (buffer.workspaceKey ?? "") === wantedWs;
+    if (buffer.workspaceKey || (buffer.jobId ?? "") !== wantedJob) return false;
     if (wantedBranch !== undefined && buffer.branchId !== undefined && buffer.branchId !== wantedBranch) return false;
     return true;
   };

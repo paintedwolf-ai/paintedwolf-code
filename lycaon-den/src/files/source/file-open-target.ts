@@ -42,6 +42,51 @@ type VerifiedLiveFileOpenTarget = {
   selectCheckout?: boolean;
 };
 
+/** Typed target for a read-only file inside a private worker working lane (D12, D15). */
+export type WorkerFileTarget = {
+  kind: "worker";
+  projectId: string;
+  sessionId?: string;
+  workspaceKey: string;
+  incarnation?: string;
+  capturedRootId: string;
+  path: string;
+  label: string;
+  displayPrefix?: string;
+  workerId?: string;
+};
+
+/** True when a buffer represents a private worker workspace file (distinct from trust pseudo-ID, outside, and project files). */
+export function isWorkerFileBuffer(
+  buffer: Pick<FileBuffer, "workspaceKey" | "jobId"> | null | undefined,
+): boolean {
+  if (!buffer) return false;
+  if (buffer.workspaceKey?.trim()) return true;
+  const jobId = buffer.jobId?.trim() ?? "";
+  return Boolean(jobId && !jobId.startsWith("trust:"));
+}
+
+export function workerFileTargetFromBuffer(
+  projectId: string,
+  buffer: Pick<FileBuffer, "workspaceKey" | "incarnation" | "rootId" | "path" | "workerLabel" | "workerDisplayPrefix" | "jobId">,
+  sessionId?: string,
+): WorkerFileTarget | null {
+  const workspaceKey = buffer.workspaceKey?.trim();
+  if (!workspaceKey) return null;
+  return {
+    kind: "worker",
+    projectId,
+    ...(sessionId ? { sessionId } : {}),
+    workspaceKey,
+    ...(buffer.incarnation ? { incarnation: buffer.incarnation } : {}),
+    capturedRootId: buffer.rootId,
+    path: buffer.path,
+    label: buffer.workerLabel?.trim() || "Worker",
+    ...(buffer.workerDisplayPrefix !== undefined ? { displayPrefix: buffer.workerDisplayPrefix } : {}),
+    ...(buffer.jobId ? { workerId: buffer.jobId } : {}),
+  };
+}
+
 type HistoricalRevisionBinding =
   | {
       kind: "git-blobs";
@@ -113,13 +158,13 @@ type VerifiedFileOpenTarget =
 
 export function fileOpenTarget(
   buffer: Pick<FileBuffer, "kind" | "rootId" | "path" | "jobId" | "sourcePresent"> &
-    Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable">>,
+    Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable" | "workspaceKey">>,
   roots: readonly Pick<ProjectRoot, "id" | "path">[],
   line?: number,
   outsideRootId?: string,
   projectId?: string,
 ): LocalPathTarget | null {
-  if (isComposedBufferKind(buffer.kind)) return null;
+  if (isComposedBufferKind(buffer.kind) || isWorkerFileBuffer(buffer)) return null;
   if (outsideRootId && buffer.rootId === outsideRootId) {
     return {
       absolutePath: outsideHostPath(buffer.path),

@@ -1,7 +1,7 @@
 import type { Setter } from "solid-js";
 import type { DirState } from "./files-tree-context.ts";
 import type { FilesTreeScrollRestoration } from "./files-tree-scrolling.ts";
-import { restoredFilesTreeDisclosures } from "./files-tree-intent-state.ts";
+import { restoredFilesTreeDisclosures, restoredWorkerTreeDisclosures } from "./files-tree-intent-state.ts";
 import type { SourceTreeCommand } from "../../api/types.ts";
 import { retainFilesTreeSession, type FilesTreeSession } from "./files-tree-paged-session.ts";
 import { FilesTreePathAbsentError, type TreePresentation } from "./files-tree-navigation.ts";
@@ -12,10 +12,11 @@ import { FILES_TREE_ROW_HEIGHT_PX } from "./project-files-tree-flat.ts";
 import { getFilesTreeScrollTop } from "./files-tree-view-state.ts";
 import { workspaceMismatchId } from "../source/source-workspace-identity.ts";
 import { chatLocationsEpoch, recordChatLocations, refreshChatLocations } from "../source/chat-locations.ts";
+import { onWorkerSourceChanges, recordWorkerWorkspaces, workerWorkspacesRefreshEpoch } from "../source/worker-workspaces.ts";
 import { type FilesTreeProps, type ActiveFile } from "./files-tree-context.ts";
 
 function activeFileRevealKey(file: ActiveFile): string | null {
-  return file ? `${file.rootId}\0${file.path}\0${file.revision ?? 0}` : null;
+  return file ? `${file.workspaceKey ?? ""}\0${file.rootId}\0${file.path}\0${file.revision ?? 0}` : null;
 }
 
 
@@ -41,7 +42,7 @@ export function createFilesTreeSource(props: SourceProps, deps: {
   navigationAim: () => unknown;
   hasNewReaderNavigation: () => boolean;
   cancelFocusNavigation: () => void;
-  revealTreePath: (rootId: string, path: string, isDir: boolean, align: "nearest" | "start", signal: AbortSignal, follow?: boolean) => Promise<boolean | undefined>;
+  revealTreePath: (rootId: string, path: string, isDir: boolean, align: "nearest" | "start", signal: AbortSignal, follow?: boolean, workspaceKey?: string) => Promise<boolean | undefined>;
 }) {
   let revealPathGeneration = 0;
   let seededWorkspaceKey = "";
@@ -101,9 +102,48 @@ export function createFilesTreeSource(props: SourceProps, deps: {
     createEffect(() => {
       const current = state();
       const chat = props.chatId;
-      return { project: props.projectId, locations: current?.intent.chat_id === chat ? current?.outside_locations ?? [] : [] };
-    }, ({ project, locations }) => {
-      untrack(() => recordChatLocations(project, locations));
+      return {
+        project: props.projectId,
+        locations: current?.intent.chat_id === chat ? current?.outside_locations ?? [] : [],
+        workers: current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [],
+      };
+    }, ({ project, locations, workers }) => {
+      untrack(() => {
+        recordChatLocations(project, locations);
+        recordWorkerWorkspaces(project, workers);
+      });
+    });
+    let replayedWorkerKey = "";
+    createEffect(() => {
+      const view = sourceView();
+      const current = state();
+      const chat = props.chatId;
+      const workspace = props.workspaceId;
+      const workers = current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [];
+      return { view, chat, workspace, workers, intentDisclosures: current?.intent.disclosures };
+    }, ({ view, chat, workspace, workers, intentDisclosures }) => {
+      if (!view || !chat || !workspace || workers.length === 0) return;
+      const replayKey = `${view.state()?.id ?? ""}:${workspace}:${chat}`;
+      if (replayedWorkerKey === replayKey) return;
+      replayedWorkerKey = replayKey;
+      const saved = restoredWorkerTreeDisclosures(workspace, chat);
+      if (!saved.length) return;
+      const readyRoots = new Map<string, Set<string>>();
+      for (const ws of workers) {
+        if (ws.state !== "ready") continue;
+        readyRoots.set(ws.workspace_key, new Set([ws.workspace_key, ...ws.roots.map(r => r.captured_root_id)]));
+      }
+      const existing = new Set((intentDisclosures ?? []).map(d => `${d.address.workspace_key ?? ""}\0${d.address.root_id}\0${d.address.path}`));
+      const toReplay = saved.filter(rule => {
+        const wsKey = rule.address.workspace_key;
+        if (!wsKey || !rule.open) return false;
+        const allowed = readyRoots.get(wsKey);
+        if (!allowed?.has(rule.address.root_id)) return false;
+        return !existing.has(`${wsKey}\0${rule.address.root_id}\0${rule.address.path}`);
+      });
+      if (toReplay.length) {
+        void view.command({ kind: "disclose", disclosures: toReplay }, undefined).catch(() => undefined);
+      }
     });
     createEffect(() => ({
       project: props.projectId,
@@ -115,9 +155,9 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       if (!project || !workspace || !client) { setSourceView(undefined); return; }
       const held = untrack(() => {
         const roots = new Set(props.roots.map(root => root.id));
-        const disclosures = restoredFilesTreeDisclosures(workspace)?.filter(rule => roots.has(rule.address.root_id));
+        const disclosures = restoredFilesTreeDisclosures(workspace)?.filter(rule => !rule.address.workspace_key && roots.has(rule.address.root_id));
         return retainFilesTreeSession(client, project, workspace, session, {
-          chat_id: props.chatId, disclosures, filter: props.filterQuery, review: props.reviewScope,
+          chat_id: props.chatId, include_workers: true, disclosures, filter: props.filterQuery, review: props.reviewScope,
         }, worktrees);
       });
       if (seededWorkspaceKey !== workspace) {
@@ -172,22 +212,23 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       const timeout = setTimeout(() => refreshChatLocations(project), Math.min(2_147_483_647, Math.max(25, expires - now + 25)));
       return () => clearTimeout(timeout);
     });
-    let previous: { view: FilesTreeSession; chat?: string; epoch: number } | undefined;
+    let previous: { view: FilesTreeSession; chat?: string; epoch: number; workerEpoch: number } | undefined;
     createEffect(() => ({
       view: sourceView(),
       live: deps.surfaceLive(),
       chat: props.chatId,
       epoch: chatLocationsEpoch(props.projectId),
-    }), ({ view, live, chat, epoch }) => {
+      workerEpoch: workerWorkspacesRefreshEpoch(),
+    }), ({ view, live, chat, epoch, workerEpoch }) => {
       if (!view || !live) return;
       const earlier = previous;
       const reopening = earlier?.view !== view && !!view.state();
-      previous = { view, chat, epoch };
+      previous = { view, chat, epoch, workerEpoch };
       const abort = new AbortController();
       untrack(() => {
         void view.open().then(current => {
           if (abort.signal.aborted) return;
-          const refresh = reopening || earlier?.view === view && earlier.epoch !== epoch;
+          const refresh = reopening || (earlier?.view === view && (earlier.epoch !== epoch || earlier.workerEpoch !== workerEpoch));
           if (current.intent.chat_id === chat && (!refresh || !chat)) return;
           return view.command({ kind: "select_chat", chat_id: chat }, undefined, abort.signal);
         }).catch(error => {
@@ -207,6 +248,30 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       return { workspace: props.workspaceId, settled: settled && props.workspaceReady?.() !== false };
     }, ({ workspace, settled }) => {
       if (settled) untrack(() => props.onInitialLoadSettled?.(workspace), false);
+    });
+    createEffect(() => ({
+      view: sourceView(),
+      project: props.projectId,
+      live: deps.surfaceLive(),
+    }), ({ view, project, live }) => {
+      if (!view || !project || !live) return;
+      return onWorkerSourceChanges(project, (event) => {
+        const current = view.state();
+        if (!current) return;
+        const disclosedKeys = new Set(
+          (current.intent.disclosures ?? [])
+            .filter((d) => d.open && d.address.workspace_key)
+            .map((d) => d.address.workspace_key!),
+        );
+        if (disclosedKeys.size === 0) return;
+        const changedWorkerIds = new Set(event.changes.map((c) => c.worker_id?.trim()).filter(Boolean));
+        const workspaceId = event.workspace_id?.trim();
+        const matchesDisclosed = (current.worker_workspaces ?? []).some((ws) =>
+          disclosedKeys.has(ws.workspace_key) &&
+          (ws.workspace_key === workspaceId || (ws.binding_job_id && changedWorkerIds.has(ws.binding_job_id)) || changedWorkerIds.size === 0),
+        );
+        if (matchesDisclosed) view.invalidate();
+      });
     });
     createEffect(() => ({ view: sourceView(), scope: props.reviewScope }), ({ view, scope }) => {
       if (!view) return;
@@ -261,7 +326,7 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       automaticReveal = abort;
       untrack(() => {
         const follow = deps.restoration.pendingScroll == null;
-        void deps.revealTreePath(target.rootId, target.path, false, "nearest", abort.signal, follow).then(completed => {
+        void deps.revealTreePath(target.rootId, target.path, false, "nearest", abort.signal, follow, target.workspaceKey).then(completed => {
           if (completed && !abort.signal.aborted) preparedTreePath = { view, key };
         }).catch(error => {
           if (abort.signal.aborted || error instanceof FilesTreePathAbsentError) return;
@@ -287,7 +352,7 @@ export function createFilesTreeSource(props: SourceProps, deps: {
     });
     return deferredFilterQuery;
   }
-  const scrollToPath = (rootId: string, path: string, isDir: boolean) => {
+  const scrollToPath = (rootId: string, path: string, isDir: boolean, workspaceKey?: string) => {
     deps.restoration.pendingScroll = undefined;
     deps.restoration.activeReveal = null;
     const generation = ++revealPathGeneration;
@@ -295,12 +360,12 @@ export function createFilesTreeSource(props: SourceProps, deps: {
     if (host) scrollportMotionForHost(host)?.cancelReveal();
     cancelTreeReveal();
     const abort = new AbortController(); explicitReveal = abort;
-    void deps.revealTreePath(rootId, path, isDir, "start", abort.signal).then(completed => {
+    void deps.revealTreePath(rootId, path, isDir, "start", abort.signal, true, workspaceKey).then(completed => {
       if (!completed || abort.signal.aborted || generation !== revealPathGeneration) return;
-      props.onSelectEntry({ rootId, path, kind: isDir ? "folder" : "file" });
+      props.onSelectEntry({ rootId, path, kind: isDir ? "folder" : "file", ...(workspaceKey ? { workspaceKey } : {}) });
       const selector = isDir ? ".den-files-tree__label--dir" : ".den-files-tree__label--file";
       const button = [...deps.navElement()?.querySelectorAll<HTMLButtonElement>(selector) ?? []]
-        .find(button => button.dataset.root === rootId && button.dataset.path === path);
+        .find(button => button.dataset.root === rootId && button.dataset.path === path && (button.dataset.workspaceKey ?? "") === (workspaceKey ?? ""));
       button?.focus({ preventScroll: true });
     }).catch(error => {
       if (abort.signal.aborted || generation !== revealPathGeneration) return;

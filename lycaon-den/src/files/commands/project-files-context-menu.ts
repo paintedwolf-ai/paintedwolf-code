@@ -33,6 +33,8 @@ export type FilesContextTarget =
       deleted?: boolean;
       /** The chat location holding the row; its addresses are outside-namespace paths. */
       outsideLocation?: string;
+      /** Worker workspace key when the row belongs to a private worker working lane. */
+      workspaceKey?: string;
     }
   | { surface: "tree-background" }
   | {
@@ -76,6 +78,9 @@ export type FilesContextMenuActions = {
   moveToTrash: (rootId: string, path: string, name: string, isDir: boolean) => void;
   copyPath: (rootId: string, path: string) => void;
   copyRelativePath: (rootId: string, path: string) => void;
+  copyWorkerPath?: (workspaceKey: string, rootId: string, path: string) => void;
+  hasProjectRoot?: (rootId: string) => boolean;
+  isWorkerTab?: (bufferKey: string) => boolean;
   addToChat: (rootId: string, path: string, isDir: boolean) => void;
   explainFile?: (rootId: string, path: string) => void;
   openInTarget?: (target: FilesContextTarget) => LocalPathTarget | null;
@@ -299,6 +304,7 @@ export function resolveFilesContextTarget(
     const name = row.dataset.name?.trim() || path;
     const isDir = row.dataset.isdir === "true";
     const isRoot = row.dataset.isroot === "true";
+    const workspaceKey = row.dataset.workspaceKey?.trim() || undefined;
     if (!rootId) return { surface: "fallback" };
     return {
       surface: "tree-row",
@@ -308,6 +314,7 @@ export function resolveFilesContextTarget(
       isDir,
       isRoot,
       deleted: row.dataset.deleted === "true",
+      ...(workspaceKey ? { workspaceKey } : {}),
     };
   }
   if (target.closest(BG_SEL)) return { surface: "tree-background" };
@@ -333,7 +340,8 @@ export function filesContextMenuItems(
         closeAll: () => actions.closeAllTabs(),
         openInNewWindow: actions.openInNewWindow,
       });
-    case "tab":
+    case "tab": {
+      const workerTab = Boolean(actions.isWorkerTab?.(target.bufferKey));
       return bufferTabMenuItems({
         close: () => actions.closeTab(target.bufferKey),
         closeOthers: () => actions.closeOtherTabs(target.bufferKey),
@@ -345,20 +353,26 @@ export function filesContextMenuItems(
         pin: () => actions.togglePinTab(target.bufferKey),
         pinned: actions.tabIsPinned(target.bufferKey),
         copyPath: () => actions.copyTabPath(target.bufferKey),
-        copyRelativePath: () =>
-          actions.copyTabRelativePath(target.bufferKey),
-        openIn,
+        copyRelativePath: workerTab ? undefined : () => actions.copyTabRelativePath(target.bufferKey),
+        openIn: workerTab ? null : openIn,
         revealInTree: actions.tabRevealInTree(target.bufferKey),
-        addToChat: () => actions.addTabToChat(target.bufferKey),
-        showChanges: showTabChanges
+        addToChat: workerTab ? undefined : () => actions.addTabToChat(target.bufferKey),
+        addProjectFileToChat: workerTab && actions.hasProjectRoot?.(target.rootId)
+          ? () => actions.addToChat(target.rootId, target.path, false)
+          : undefined,
+        openProjectFile: workerTab && actions.hasProjectRoot?.(target.rootId) && actions.openFile
+          ? () => actions.openFile?.(target.rootId, target.path)
+          : undefined,
+        showChanges: !workerTab && showTabChanges
           ? () => showTabChanges(target.bufferKey)
           : undefined,
-        openInNewWindow: openInNewWindow
+        openInNewWindow: !workerTab && openInNewWindow
           ? () => openInNewWindow(target.bufferKey)
           : undefined,
-        rename: () => actions.renameTab(target.bufferKey),
-        moveToTrash: () => actions.trashTab(target.bufferKey),
+        rename: workerTab ? undefined : () => actions.renameTab(target.bufferKey),
+        moveToTrash: workerTab ? undefined : () => actions.trashTab(target.bufferKey),
       });
+    }
     case "changed-file": {
       const open = actions.openFile;
       const items = pathMenuItems({
@@ -517,6 +531,7 @@ export function filesContextMenuItems(
         }),
       ];
     case "tree-row": {
+      if (target.workspaceKey) return workerRowMenuItems(target, actions);
       if (target.outsideLocation) return outsideRowMenuItems(target, actions, openIn);
       const dir = target.isDir ? target.path : parentDir(target.path);
       const items: ContextMenuItem[] = [];
@@ -651,6 +666,38 @@ function outsideRowMenuItems(
     items.push(contextAction("hideFromChat", {
       testId: "files-ctx-hide-location",
       onSelect: () => hideChatLocation(location),
+    }));
+  }
+  return items;
+}
+
+function workerRowMenuItems(
+  target: Extract<FilesContextTarget, { surface: "tree-row" }>,
+  actions: FilesContextMenuActions,
+): ContextMenuItem[] {
+  const wsKey = target.workspaceKey!;
+  const items: ContextMenuItem[] = [
+    bindContextAction({
+      label: "Copy path",
+      testId: "files-ctx-worker-copy-path",
+      onSelect: () => {
+        if (actions.copyWorkerPath) actions.copyWorkerPath(wsKey, target.rootId, target.path);
+        else actions.copyPath(target.rootId, target.path);
+      },
+    }),
+  ];
+  if (!target.isDir && actions.hasProjectRoot?.(target.rootId)) {
+    if (actions.openFile) {
+      items.push(bindContextAction({
+        label: "Open project file",
+        testId: "files-ctx-worker-open-project",
+        onSelect: () => actions.openFile?.(target.rootId, target.path),
+      }));
+    }
+    items.push(bindContextAction({
+      label: "Add project file to chat",
+      testId: "files-ctx-worker-add-project",
+      onSelect: () => actions.addToChat(target.rootId, target.path, false),
     }));
   }
   return items;

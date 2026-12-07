@@ -14,6 +14,10 @@ import { agentNameStyle, type FilesAgentChip as FilesAgentChipValue } from "../c
 import { type FlatTreeRow } from "./project-files-tree-flat.ts";
 import { foldedTreeDepth, type StickyAncestor, type StickyFold } from "./files-tree-sticky.ts";
 import { useTree } from "./files-tree-context.ts";
+import {
+  workerChangeAccessibleLabel,
+  workerWorkspaceLabel,
+} from "../source/worker-workspaces.ts";
 
 export { ShowLatest };
 
@@ -156,20 +160,26 @@ export function FileEntryRow(props: {
 }) {
   const ctx = useTree();
   const row = () => props.row;
+  const isWorker = () => Boolean(row().workspaceKey);
+  const workerDescriptor = () => {
+    const wsKey = row().workspaceKey;
+    return wsKey ? ctx.workerWorkspace(wsKey) : undefined;
+  };
   const isSelected = createMemo(
     () =>
       ctx.props.selectedEntry?.kind === "file" &&
       ctx.props.selectedEntry.rootId === row().rootId &&
-      ctx.props.selectedEntry.path === row().path,
+      ctx.props.selectedEntry.path === row().path &&
+      (ctx.props.selectedEntry.workspaceKey ?? "") === (row().workspaceKey ?? ""),
   );
   const isRenamingSelf = createMemo(
-    () => ctx.props.renaming?.rootId === row().rootId && ctx.props.renaming?.path === row().path,
+    () => !isWorker() && ctx.props.renaming?.rootId === row().rootId && ctx.props.renaming?.path === row().path,
   );
   const isDragSource = createMemo(
-    () => ctx.dragSource()?.rootId === row().rootId && ctx.dragSource()?.path === row().path,
+    () => !isWorker() && ctx.dragSource()?.rootId === row().rootId && ctx.dragSource()?.path === row().path,
   );
   const isPendingSource = createMemo(
-    () => ctx.movePending()?.source.rootId === row().rootId && ctx.movePending()?.source.path === row().path,
+    () => !isWorker() && ctx.movePending()?.source.rootId === row().rootId && ctx.movePending()?.source.path === row().path,
   );
   const rowPaddingLeft = () => treeIndent(row().depth, ctx.fold(), 16);
   const { engaged, engage, disengage } = useRowEngagement();
@@ -177,6 +187,7 @@ export function FileEntryRow(props: {
   /** Preserves memo identity when marks are unchanged. */
   const trailing = createMemo<RowTrailing>(
     () => {
+      if (isWorker()) return { kind: "none" };
       const changeKind = scopeChangeKindFromFlags({
         inScope: Boolean(ctx.props.inScope?.(row().rootId, row().path)),
         added: Boolean(ctx.props.addedInScope?.(row().rootId, row().path)),
@@ -199,18 +210,26 @@ export function FileEntryRow(props: {
     const t = trailing();
     return t.kind === "presence" ? t.chip : null;
   };
-  const agentName = () => ctx.props.agentPresenceForPath?.(row().rootId, row().path)?.name ?? null;
+  const agentName = () => isWorker() ? null : (ctx.props.agentPresenceForPath?.(row().rootId, row().path)?.name ?? null);
   const trailingScopeKind = () => {
     const t = trailing();
     return t.kind === "scope" ? t.changeKind : null;
   };
   /** Name tint follows scope even when presence outranks the trailing glyph. */
   const nameScopeKind = (): ScopeChangeKind | null =>
-    scopeChangeKindFromFlags({
-      inScope: Boolean(ctx.props.inScope?.(row().rootId, row().path)),
-      added: Boolean(ctx.props.addedInScope?.(row().rootId, row().path)),
-      deleted: Boolean(row().deleted),
-    });
+    isWorker()
+      ? null
+      : scopeChangeKindFromFlags({
+          inScope: Boolean(ctx.props.inScope?.(row().rootId, row().path)),
+          added: Boolean(ctx.props.addedInScope?.(row().rootId, row().path)),
+          deleted: Boolean(row().deleted),
+        });
+  const workerAccessibleSuffix = () =>
+    workerChangeAccessibleLabel(row().workerChange, row().renamedFrom, undefined);
+  const workerFileTip = () =>
+    row().workerChange === "renamed" && row().renamedFrom?.trim()
+      ? `Renamed from ${row().renamedFrom!.trim()}`
+      : undefined;
 
   return (
     <Show when={!isRenamingSelf()} fallback={props.renameFallback(rowPaddingLeft(), row)}>
@@ -224,6 +243,7 @@ export function FileEntryRow(props: {
         data-files-ctx="tree-row"
         data-root={row().rootId}
         data-path={row().path}
+        data-workspace-key={row().workspaceKey}
         data-name={row().name}
         data-isdir="false"
         data-isroot="false"
@@ -232,7 +252,11 @@ export function FileEntryRow(props: {
         onMouseOut={disengage}
         onFocusIn={engage}
         onFocusOut={disengage}
-        onPointerDown={(e) => { if (!chatLocation(ctx.props.projectId, row().rootId)) ctx.onRowPointerDown(row().rootId, row().path, row().name, false, e); }}
+        onPointerDown={(e) => {
+          if (!isWorker() && !chatLocation(ctx.props.projectId, row().rootId)) {
+            ctx.onRowPointerDown(row().rootId, row().path, row().name, false, e);
+          }
+        }}
       >
         <button
           type="button"
@@ -240,6 +264,8 @@ export function FileEntryRow(props: {
           data-testid="files-tree-file"
           data-root={row().rootId}
           data-path={row().path}
+          data-workspace-key={row().workspaceKey}
+          aria-label={workerAccessibleSuffix() ? `${row().name}, ${workerAccessibleSuffix()}` : undefined}
           aria-current={isSelected() ? "true" : undefined}
           aria-keyshortcuts="Shift+F10"
           tabindex={ctx.isTreeTabStop(row()) ? 0 : -1}
@@ -247,7 +273,25 @@ export function FileEntryRow(props: {
           onClick={(event) => {
             // Ignore the second click of a double-click gesture.
             if (event.detail > 1) return;
-            ctx.openFile({ rootId: row().rootId, rootLabel: row().rootLabel, path: row().path, deleted: row().deleted }, "permanent");
+            const wsKey = row().workspaceKey;
+            const desc = workerDescriptor();
+            const wsRoot = desc?.roots.find((r) => r.captured_root_id === row().rootId);
+            ctx.openFile({
+              rootId: row().rootId,
+              rootLabel: wsRoot?.label ?? row().rootLabel,
+              path: row().path,
+              deleted: row().deleted,
+              ...(wsKey ? {
+                workspaceKey: wsKey,
+                incarnation: row().incarnation ?? desc?.incarnation,
+                workerLabel: workerWorkspaceLabel(desc),
+                workerId: desc?.binding_job_id,
+                displayPrefix: wsRoot?.display_prefix ?? "",
+                workerChange: row().workerChange,
+                renamedFrom: row().renamedFrom,
+                changesUnavailable: desc?.changes_unavailable,
+              } : {}),
+            }, "permanent");
           }}
         >
           <FileIcon />
@@ -260,10 +304,21 @@ export function FileEntryRow(props: {
             })()}
             data-agent-session={agentName()?.chat.sessionId}
             data-agent-phase={agentName()?.phase}
-            data-tip={agentName()?.labels.join("; ")}
+            data-tip={workerFileTip() ?? agentName()?.labels.join("; ")}
           >
             {row().name}
           </span>
+          <Show when={row().workerChange}>
+            {(kind) => (
+              <span
+                class="den-files-tree__worker-dot"
+                data-testid="files-tree-worker-change"
+                data-worker-change={kind()}
+                data-tip={workerFileTip()}
+                aria-hidden="true"
+              />
+            )}
+          </Show>
           <Switch>
             <Match when={trailingChip()}>
               {(chip) => <FilesAgentChip chip={chip()} testId="files-tree-presence" />}
@@ -273,7 +328,7 @@ export function FileEntryRow(props: {
             </Match>
           </Switch>
         </button>
-        <Show when={Boolean(row().deleted && ctx.props.onRevertFile)}>
+        <Show when={!isWorker() && Boolean(row().deleted && ctx.props.onRevertFile)}>
           <button
             type="button"
             class="den-files-tree__revert"
@@ -306,6 +361,7 @@ export function FileEntryRow(props: {
                 isDir: false,
                 isRoot: false,
                 deleted: Boolean(row().deleted),
+                ...(row().workspaceKey ? { workspaceKey: row().workspaceKey } : {}),
               })
             }
             onContextMenu={(e) =>
@@ -317,6 +373,7 @@ export function FileEntryRow(props: {
                 isDir: false,
                 isRoot: false,
                 deleted: Boolean(row().deleted),
+                ...(row().workspaceKey ? { workspaceKey: row().workspaceKey } : {}),
               })
             }
           >

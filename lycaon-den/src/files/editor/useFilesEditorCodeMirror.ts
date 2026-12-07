@@ -211,7 +211,7 @@ export function useFilesEditorCodeMirror(options: {
     const editorIdentity = createMemo(() =>
       resolveEditorIdentity({
         historical: versionRestoreOffered(options.buffer(), options.version()),
-        workerDraft: Boolean(options.buffer().jobId) && !features.comparisonPreview(),
+        workerDraft: Boolean(options.buffer().workspaceKey || options.buffer().jobId) && !features.comparisonPreview(),
         deleted: features.currentAbsent(),
         absentDraft: options.buffer().absent === true,
         writable: options.buffer().writable,

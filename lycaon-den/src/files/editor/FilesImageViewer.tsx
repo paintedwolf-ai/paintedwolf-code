@@ -32,6 +32,7 @@ import { formatSourceBytes } from "../../components/source/editor/source-editor-
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import { FilesPathCrumbs } from "./FilesPathCrumbs.tsx";
+import { WorkerDocumentBanner } from "./WorkerDocumentBanner.tsx";
 
 type Props = {
   projectId: string;
@@ -41,6 +42,9 @@ type Props = {
   client?: LycaonClient | null;
   onInnerLayerChange: (open: boolean) => void;
   onRevealSegment: (rootId: string, path: string, isDir: boolean) => void;
+  onOpenProjectFile?: () => void;
+  onOpenWorker?: (workerId: string) => void;
+  onReload?: () => void;
 };
 
 type ZoomMode = "fit" | "actual";
@@ -354,6 +358,16 @@ export function FilesImageViewer(props: Props) {
           </button>
         </span>
       </div>
+      <WorkerDocumentBanner
+        projectId={props.projectId}
+        sessionId={props.sessionId}
+        client={props.client}
+        buffer={props.buffer}
+        roots={props.roots}
+        onOpenProjectFile={props.onOpenProjectFile}
+        onOpenWorker={props.onOpenWorker}
+        onReload={props.onReload}
+      />
       <Show when={showLoading()}>
         <p class="den-files-editor__notice" data-testid="files-image-loading">
           Loading…

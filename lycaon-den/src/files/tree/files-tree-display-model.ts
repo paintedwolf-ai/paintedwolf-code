@@ -15,13 +15,13 @@ export type DisplayRow =
     }
   | { kind: "create-error"; key: string; depth: number; message: string }
   | { kind: "empty"; key: string; depth: number }
-  | { kind: "section-gap" | "outside-section"; key: string; depth: number }
+  | { kind: "section-gap" | "outside-section" | "workers-section"; key: string; depth: number }
   | { kind: "error"; key: string; depth: number; message: string };
 
 export type DisplayRowModel = StickyIndex & {
   readonly length: number;
   rowAt(index: number): DisplayRow | undefined;
-  indexOfEntry(rootId: string, path: string, isDir?: boolean): number;
+  indexOfEntry(rootId: string, path: string, isDir?: boolean, workspaceKey?: string): number;
   indexOfKey(key: string): number;
   nextEntryIndex(from: number, delta: -1 | 1): number;
   firstEntryIndex(): number;
