@@ -263,8 +263,7 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
 				if delta.Grant.Predicate.Path.Access == pathgrant.AccessWrite {
 					covered["write_path"] = true
-				}
-				if delta.Grant.Predicate.Path.Access.Permits(pathgrant.AccessRead) {
+				} else if delta.Grant.Predicate.Path.Access == pathgrant.AccessRead {
 					covered["read_path"] = true
 				}
 			}

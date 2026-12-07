@@ -278,44 +278,24 @@ func (p *ApprovalPlan) validateDirectoryScopes() error {
 }
 
 // validateGrantSubject checks that a grant delta's subject matches the plan's subject.
-func (p ApprovalPlan) validateGrantSubject(delta ApprovalAuthorityDelta) error {
+func (p ApprovalPlan) validateGrantSubject(option ApprovalOption, delta ApprovalAuthorityDelta) error {
 	if delta.Kind != AuthorityGrant || delta.Grant == nil {
 		return nil
 	}
 	pred := delta.Grant.Predicate
+	if pred.Category == "" && pred.Path == nil && pred.LocalPort == nil && pred.Socket == nil && pred.DirectIP == nil && pred.ControlPlane == nil && pred.Host == nil {
+		return nil
+	}
+	// Typed subject predicates must always match a compatible plan subject.
+	if err := p.validateTypedGrantPredicate(pred); err != nil {
+		return err
+	}
+	// Absorbed secondary-group options (GroupAlsoAllow) may carry an absorbed
+	// non-typed grant alongside the primary permit.
+	if option.Group == GroupAlsoAllow {
+		return nil
+	}
 	switch p.Subject.Kind {
-	case ApprovalSubjectSocketSet:
-		switch pred.Category {
-		case ApprovalGrantCategorySocketPath, ApprovalGrantCategorySocketCapability:
-			if pred.Socket == nil || !pred.Socket.Valid() {
-				return fmt.Errorf("grant category %q has invalid socket predicate for socket_set subject", pred.Category)
-			}
-		case ApprovalGrantCategoryPath:
-			if pred.Path == nil || pred.Path.Access != pathgrant.AccessWrite {
-				return fmt.Errorf("grant category %q must be a write path on socket_set subject", pred.Category)
-			}
-		case ApprovalGrantCategoryDirectIP:
-			if pred.DirectIP == nil || !pred.DirectIP.Valid() {
-				return fmt.Errorf("grant category %q has invalid direct_ip predicate for socket_set subject", pred.Category)
-			}
-		case ApprovalGrantCategoryHost, ApprovalGrantCategoryEgressCommand, ApprovalGrantCategoryActionSet:
-		default:
-			return fmt.Errorf("grant category %q does not match socket_set subject", pred.Category)
-		}
-	case ApprovalSubjectDirectIP:
-		switch pred.Category {
-		case ApprovalGrantCategoryDirectIP:
-			if pred.DirectIP == nil || !pred.DirectIP.Valid() {
-				return fmt.Errorf("grant category %q has invalid direct_ip predicate for direct_ip subject", pred.Category)
-			}
-		case ApprovalGrantCategoryHost, ApprovalGrantCategoryEgressCommand, ApprovalGrantCategoryActionSet:
-		default:
-			return fmt.Errorf("grant category %q does not match direct_ip subject", pred.Category)
-		}
-	case ApprovalSubjectLocalPort:
-		if pred.Category != ApprovalGrantCategoryLocalPort || pred.LocalPort == nil || !pred.LocalPort.Valid() {
-			return fmt.Errorf("grant category %q does not match local_port subject", pred.Category)
-		}
 	case ApprovalSubjectWriteRootSet:
 		validPath := pred.Category == ApprovalGrantCategoryPath && pred.Path != nil && pred.Path.Access == pathgrant.AccessWrite
 		validCP := pred.Category == ApprovalGrantCategoryControlPlane && pred.ControlPlane != nil && pred.ControlPlane.Binding.Access == confine.AccessWrite
@@ -328,36 +308,15 @@ func (p ApprovalPlan) validateGrantSubject(delta ApprovalAuthorityDelta) error {
 		if !validPath && !validCP {
 			return fmt.Errorf("grant category %q does not match read_path_set subject", pred.Category)
 		}
-	case ApprovalSubjectDestinationSet:
-		if pred.Category != ApprovalGrantCategoryHost && pred.Category != ApprovalGrantCategoryEgressCommand && pred.Category != ApprovalGrantCategoryActionSet {
-			return fmt.Errorf("grant category %q does not match destination_set subject", pred.Category)
-		}
-	case ApprovalSubjectPackageSet:
-		if pred.Category != ApprovalGrantCategoryPackageCoordinate && pred.Category != ApprovalGrantCategoryActionSet {
-			return fmt.Errorf("grant category %q does not match package_set subject", pred.Category)
-		}
-	case ApprovalSubjectSecret:
-		if pred.Category != ApprovalGrantCategorySecret && pred.Category != ApprovalGrantCategorySecretRedact && pred.Category != ApprovalGrantCategoryLocalPort {
-			return fmt.Errorf("grant category %q does not match secret subject", pred.Category)
-		}
-	case ApprovalSubjectProcessControl, ApprovalSubjectCredentialStore, ApprovalSubjectHostExecution:
-		if pred.Category != ApprovalGrantCategoryExecutionCapability && pred.Category != ApprovalGrantCategoryActionSet {
-			return fmt.Errorf("grant category %q does not match %s subject", pred.Category, p.Subject.Kind)
-		}
-	case ApprovalSubjectActionSet:
-		return p.validateActionSetGrantSubject(pred)
-	case ApprovalSubjectAction:
-		switch pred.Category {
-		case ApprovalGrantCategorySocketPath, ApprovalGrantCategorySocketCapability,
-			ApprovalGrantCategoryDirectIP, ApprovalGrantCategoryControlPlane,
-			ApprovalGrantCategoryLocalPort, ApprovalGrantCategorySecret, ApprovalGrantCategorySecretRedact:
-			return fmt.Errorf("grant category %q does not match action subject", pred.Category)
+	case ApprovalSubjectLocalPort:
+		if pred.Category != ApprovalGrantCategoryLocalPort || pred.LocalPort == nil || !pred.LocalPort.Valid() {
+			return fmt.Errorf("grant category %q does not match local_port subject", pred.Category)
 		}
 	}
 	return nil
 }
 
-func (p ApprovalPlan) validateActionSetGrantSubject(pred ApprovalGrantPredicate) error {
+func (p ApprovalPlan) validateTypedGrantPredicate(pred ApprovalGrantPredicate) error {
 	hasTarget := func(kinds ...string) bool {
 		for _, target := range p.Subject.Targets {
 			if slices.Contains(kinds, target.Kind) {
@@ -368,25 +327,51 @@ func (p ApprovalPlan) validateActionSetGrantSubject(pred ApprovalGrantPredicate)
 	}
 	switch pred.Category {
 	case ApprovalGrantCategorySocketPath, ApprovalGrantCategorySocketCapability:
-		if !hasTarget("socket") {
-			return fmt.Errorf("socket grant has no socket target in action_set")
+		if p.Subject.Kind == ApprovalSubjectSocketSet {
+			return nil
 		}
+		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget("socket") {
+			return nil
+		}
+		return fmt.Errorf("socket grant does not match %s subject", p.Subject.Kind)
 	case ApprovalGrantCategoryDirectIP:
-		if !hasTarget("direct_ip") {
-			return fmt.Errorf("direct_ip grant has no direct_ip target in action_set")
+		if p.Subject.Kind == ApprovalSubjectDirectIP || p.Subject.Kind == ApprovalSubjectSocketSet {
+			return nil
 		}
+		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget("direct_ip") {
+			return nil
+		}
+		return fmt.Errorf("direct_ip grant does not match %s subject", p.Subject.Kind)
 	case ApprovalGrantCategoryLocalPort:
-		if !hasTarget("local_port", "local_listen", "loopback_connect") {
-			return fmt.Errorf("local_port grant has no local port target in action_set")
+		if p.Subject.Kind == ApprovalSubjectLocalPort || p.Subject.Kind == ApprovalSubjectSecret {
+			return nil
 		}
+		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget("local_port", "local_listen", "loopback_connect") {
+			return nil
+		}
+		return fmt.Errorf("local_port grant does not match %s subject", p.Subject.Kind)
 	case ApprovalGrantCategoryControlPlane:
-		if pred.ControlPlane == nil || !hasTarget("control_plane_"+string(pred.ControlPlane.Binding.Access)) {
-			return fmt.Errorf("control_plane grant has no matching target in action_set")
+		if pred.ControlPlane == nil {
+			return fmt.Errorf("control_plane grant is missing predicate")
 		}
+		if p.Subject.Kind == ApprovalSubjectWriteRootSet && pred.ControlPlane.Binding.Access == confine.AccessWrite {
+			return nil
+		}
+		if p.Subject.Kind == ApprovalSubjectReadPathSet && pred.ControlPlane.Binding.Access == confine.AccessRead {
+			return nil
+		}
+		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget("control_plane_"+string(pred.ControlPlane.Binding.Access)) {
+			return nil
+		}
+		return fmt.Errorf("control_plane grant does not match %s subject", p.Subject.Kind)
 	case ApprovalGrantCategorySecret, ApprovalGrantCategorySecretRedact:
-		if !hasTarget("secret") {
-			return fmt.Errorf("secret grant has no secret target in action_set")
+		if p.Subject.Kind == ApprovalSubjectSecret {
+			return nil
 		}
+		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget("secret") {
+			return nil
+		}
+		return fmt.Errorf("secret grant does not match %s subject", p.Subject.Kind)
 	}
 	return nil
 }
