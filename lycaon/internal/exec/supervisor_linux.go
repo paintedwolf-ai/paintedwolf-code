@@ -23,6 +23,7 @@ import (
 const supervisorCommand = "__command-supervisor"
 
 var supervisorStarts sync.Map // *exec.Cmd -> *os.File
+var supervisorPIDs sync.Map   // *exec.Cmd -> int
 
 // beforeSupervisorSignals runs while a signal would still kill the supervisor
 // before it reports launch; tests hold that window open.
@@ -30,6 +31,7 @@ var beforeSupervisorSignals = func() {}
 
 type supervisorLaunchResult struct {
 	Errno int `json:"errno"`
+	PID   int `json:"pid,omitempty"`
 }
 
 // supervisorStart is the parent's view of one supervisor's startup report.
@@ -53,7 +55,22 @@ func supervisorStartupError(cmd *exec.Cmd) error {
 	if result.Errno != 0 {
 		return &os.PathError{Op: "fork/exec", Path: start.target, Err: syscall.Errno(result.Errno)}
 	}
+	if result.PID > 0 {
+		supervisorPIDs.Store(cmd, result.PID)
+	}
 	return nil
+}
+
+func takeSupervisorPID(cmd *exec.Cmd) int {
+	if cmd == nil {
+		return 0
+	}
+	if value, ok := supervisorPIDs.LoadAndDelete(cmd); ok {
+		if pid, valid := value.(int); valid && pid > 0 {
+			return pid
+		}
+	}
+	return 0
 }
 
 func init() {
@@ -194,9 +211,10 @@ func launchFailure(err error) supervisorLaunchResult {
 	return supervisorLaunchResult{Errno: int(syscall.EIO)}
 }
 
-// reportLaunch answers supervisorStartupError with the target's launch errno.
+// reportLaunch answers supervisorStartupError with the target's launch errno
+// and the supervisor's own PID in its execution namespace.
 func reportLaunch(status io.WriteCloser, started error) error {
-	launch := supervisorLaunchResult{}
+	launch := supervisorLaunchResult{PID: os.Getpid()}
 	if started != nil {
 		launch = launchFailure(started)
 	}

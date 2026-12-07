@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/githelper/peerproc"
 	"github.com/lycaon/lycaon/internal/launchbroker"
 	"github.com/lycaon/lycaon/internal/lineage"
 )
@@ -20,13 +21,18 @@ import (
 // the broker agent.
 const maxConcurrentPeerQueries = 32
 
+// maxConcurrentHelperVerifications bounds simultaneous Git helper peer
+// verifications on the broker agent.
+const maxConcurrentHelperVerifications = 32
+
 // brokerAgent starts brokered programs and is their parent: one reaper
 // collects them and reports each exit on its call channel.
 type brokerAgent struct {
-	mu          sync.Mutex
-	closing     bool
-	calls       map[int]*brokerCall
-	peerQueries int
+	mu                  sync.Mutex
+	closing             bool
+	calls               map[int]*brokerCall
+	peerQueries         int
+	helperVerifications int
 }
 
 // serve answers the broker until every protected holder of the socket has
@@ -87,7 +93,7 @@ func (s *brokerAgent) reapAvailable() (bool, bool) {
 func (s *brokerAgent) shouldExit(noChildren bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.closing || s.peerQueries > 0 {
+	if !s.closing || s.peerQueries > 0 || s.helperVerifications > 0 {
 		return false
 	}
 	if noChildren {
@@ -161,6 +167,10 @@ func (s *brokerAgent) serveBroker(broker *os.File) {
 			s.inspectPeer(request.PeerQuery, fds[0])
 			continue
 		}
+		if request.Kind == launchbroker.KindVerifyGitHelper {
+			s.verifyGitHelper(request.GitHelperQuery, fds[0])
+			continue
+		}
 		s.start(request, fds)
 	}
 }
@@ -206,6 +216,42 @@ func (s *brokerAgent) inspectPeer(query *launchbroker.PeerQuery, channel int) {
 				PID:     pid,
 				Handle:  handle,
 			},
+		})
+	}()
+}
+
+func (s *brokerAgent) verifyGitHelper(query *launchbroker.GitHelperQuery, channel int) {
+	if query == nil {
+		launchbroker.SendEvent(channel, launchbroker.Event{Error: "missing git helper query"})
+		_ = unix.Close(channel)
+		return
+	}
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		launchbroker.SendEvent(channel, launchbroker.Event{Error: "broker is closing"})
+		_ = unix.Close(channel)
+		return
+	}
+	if s.helperVerifications >= maxConcurrentHelperVerifications {
+		s.mu.Unlock()
+		launchbroker.SendEvent(channel, launchbroker.Event{Error: "broker git helper verification limit reached"})
+		_ = unix.Close(channel)
+		return
+	}
+	s.helperVerifications++
+	s.mu.Unlock()
+
+	go func() {
+		defer func() {
+			_ = unix.Close(channel)
+			s.mu.Lock()
+			s.helperVerifications--
+			s.mu.Unlock()
+		}()
+		err := peerproc.Verify(query.PeerPID, query.ServedPID, query.ServedStart, query.HelperPath, query.GitBinary)
+		launchbroker.SendEvent(channel, launchbroker.Event{
+			GitHelper: &launchbroker.GitHelperMatch{Verified: err == nil},
 		})
 	}()
 }
