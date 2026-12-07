@@ -137,32 +137,26 @@ func notifyMergeWorktreeChanged(ctx context.Context, task *api.WorkerTask, roots
 	}
 }
 
-func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessment PromoteAssessment) error {
+func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessment PromoteAssessment, spillPath string) error {
 	conflictPaths := make([]string, 0, len(assessment.Conflicts))
 	for _, c := range assessment.Conflicts {
 		conflictPaths = append(conflictPaths, c.Path)
 	}
+	sample, omitted := BoundRejectPathList(conflictPaths)
 	data := map[string]any{
-		"job_id":            jobID,
-		"conflict_count":    len(assessment.Conflicts),
-		"paths":             conflictPaths,
-		"path_status":       buildPathStatus(assessment, nil, nil),
-		"ready_resolutions": promoteRecoveryChoices(assessment),
+		"job_id":         jobID,
+		"conflict_count": len(assessment.Conflicts),
+		"paths":          sample,
+		"paths_omitted":  omitted,
+	}
+	if spillPath = strings.TrimSpace(spillPath); spillPath != "" {
+		data["spill_path"] = spillPath
 	}
 	if overlap := overlayHandles(ctx, s.Names, allOverlapJobIDs(assessment)); len(overlap) > 0 {
-		data["overlap_overlay_ids"] = overlap
+		capped, _ := capHandleList(overlap, MaxOverlayHandleList)
+		data["overlap_overlay_ids"] = capped
 	}
 	return s.reject(ctx, OverlayPromoteConflictCode, data)
-}
-
-// Rejection recovery identifies choices without copying proposed source bodies.
-func promoteRecoveryChoices(assessment PromoteAssessment) []map[string]any {
-	ready := buildReadyResolutions(assessment)
-	choices := make([]map[string]any, 0, len(ready))
-	for _, item := range ready {
-		choices = append(choices, map[string]any{"path": item.Path, "action": item.Action, "needs_review": item.NeedsReview, "conflict_tier": item.ConflictTier})
-	}
-	return choices
 }
 
 type promoteFinishInput struct {

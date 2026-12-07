@@ -89,7 +89,13 @@ func ChangedEntriesFromPaths(paths []string) []ChangedEntry {
 // SummarizeChangedEntries computes the bounded summary of changed manifest entries.
 // It is a pure function of entries (path, kind, deletion) and the job's suggested paths.
 func SummarizeChangedEntries(entries []ChangedEntry, suggested []string) ChangedPathSummary {
-	return summarizeEntries(entries, suggested, 0)
+	return summarizeEntries(entries, suggested, 0, "")
+}
+
+// SummarizeChangedEntriesUnder computes the bounded summary of changed manifest entries,
+// grouping files beneath folderPrefix by their next path segment.
+func SummarizeChangedEntriesUnder(entries []ChangedEntry, suggested []string, folderPrefix string) ChangedPathSummary {
+	return summarizeEntries(entries, suggested, 0, folderPrefix)
 }
 
 // SummarizePartialChangedPaths summarizes a truncated path list alongside the
@@ -100,10 +106,11 @@ func SummarizePartialChangedPaths(shown []string, omitted int) ChangedPathSummar
 	if omitted < 0 {
 		omitted = 0
 	}
-	return summarizeEntries(ChangedEntriesFromPaths(shown), nil, omitted)
+	return summarizeEntries(ChangedEntriesFromPaths(shown), nil, omitted, "")
 }
 
-func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmittedFiles int) ChangedPathSummary {
+func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmittedFiles int, folderPrefix string) ChangedPathSummary {
+	folderPrefix = cleanChangedPath(folderPrefix)
 	cleaned := cleanChangedEntries(entries)
 	if len(cleaned) == 0 && unknownOmittedFiles == 0 {
 		return ChangedPathSummary{}
@@ -166,7 +173,7 @@ func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmitted
 		if e.Deleted {
 			deleted++
 		}
-		seg := firstPathSegment(e.Path)
+		seg := firstPathSegmentUnder(e.Path, folderPrefix)
 		acc, ok := groupBySeg[seg]
 		if !ok {
 			acc = &groupAcc{segment: seg, firstIdx: idx}
@@ -315,6 +322,18 @@ func firstPathSegment(p string) string {
 		return p[:i]
 	}
 	return "."
+}
+
+func firstPathSegmentUnder(p, folderPrefix string) string {
+	if folderPrefix != "" && strings.HasPrefix(p, folderPrefix+"/") {
+		return firstPathSegment(strings.TrimPrefix(p, folderPrefix+"/"))
+	}
+	return firstPathSegment(p)
+}
+
+// MatchesSuggestedPath reports whether p is covered by any suggested path pattern.
+func MatchesSuggestedPath(p string, suggested []string) bool {
+	return matchesSuggested(p, suggested)
 }
 
 func matchesSuggested(p string, suggested []string) bool {

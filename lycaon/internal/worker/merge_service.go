@@ -192,12 +192,18 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		return api.WorkerMergeResult{}, err
 	}
 	out.Paths = mergePaths
+	out.SpillHostDir = s.hostDataDirFor(task)
+	out.SuggestedPaths = taskSuggestedPaths(task)
+	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
+	if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, task, s.taskRootRefs(ctx, task), checkpointID); entriesErr == nil {
+		out.ChangedEntries = overlayChangedEntriesFromCompletion(entries, mergePaths)
+	}
 	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
 	fillMergeResult(&out, assessment, opts)
-	s.attachPromoteSpill(s.hostDataDirFor(task), jobID, &out, assessment)
+	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	s.registerReconcilePaths(sessionID, assessment)
 	enrichMergeChangedPaths(&out, *task, s.reports(), ctx)
 	EnrichOverlayIntent(&out, task)
@@ -223,7 +229,8 @@ func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID strin
 		mergePaths = validated
 	}
 	if len(mergePaths) == 0 {
-		return nil, s.reject(ctx, OverlayPromoteNoPathsCode, map[string]any{"job_id": jobID, "remaining_overlay_paths": changed})
+		sample, _ := BoundRejectPathList(changed)
+		return nil, s.reject(ctx, OverlayPromoteNoPathsCode, map[string]any{"job_id": jobID, "remaining_overlay_paths": sample})
 	}
 	return mergePaths, nil
 }

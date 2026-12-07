@@ -1,5 +1,5 @@
 description: >-
-  Atomically land the changes a worker result holds, addressed by its result handle. Conflicts return a menu without writes; resolve all via resolutions/drop.
+  Atomically land the changes a worker result holds, addressed by its result handle. Conflicts return a menu without writes; resolve all via resolutions/drop. Returns counts per outcome and the paths that are not clean.
 schema:
   type: object
   properties:

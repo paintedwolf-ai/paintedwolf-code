@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -133,6 +134,8 @@ func normalizeAllowedPromotePath(promote PromoteRoots, raw string) string {
 }
 
 // validatePromotePaths keeps requested paths present in the overlay change set.
+// A requested path naming a folder selects every changed entry below it by
+// path-segment prefix, whether or not the folder itself is an entry.
 func validatePromotePaths(task *api.WorkerTask, roots []projectroot.RootRef, allowedRoots []string, requested []string) (paths []string, err error) {
 	if task == nil {
 		return nil, nil
@@ -141,20 +144,41 @@ func validatePromotePaths(task *api.WorkerTask, roots []projectroot.RootRef, all
 	if err != nil {
 		return nil, err
 	}
+	for _, raw := range allowedRoots {
+		if p := normalizeOverlayFilterPath(raw); p != "" {
+			if allowed == nil {
+				allowed = make(map[string]struct{}, len(allowedRoots))
+			}
+			allowed[p] = struct{}{}
+		}
+	}
+	sortedAllowed := make([]string, 0, len(allowed))
+	for p := range allowed {
+		sortedAllowed = append(sortedAllowed, p)
+	}
+	sort.Strings(sortedAllowed)
 	seen := map[string]struct{}{}
+	add := func(p string) {
+		if _, dup := seen[p]; dup {
+			return
+		}
+		seen[p] = struct{}{}
+		paths = append(paths, p)
+	}
 	for _, raw := range requested {
-		p := strings.TrimSpace(raw)
+		p := normalizeOverlayFilterPath(raw)
 		if p == "" {
 			continue
 		}
-		if _, dup := seen[p]; dup {
-			continue
+		if _, ok := allowed[p]; ok {
+			add(p)
 		}
-		seen[p] = struct{}{}
-		if _, ok := allowed[p]; !ok {
-			continue
+		prefix := p + "/"
+		for _, candidate := range sortedAllowed {
+			if strings.HasPrefix(candidate, prefix) {
+				add(candidate)
+			}
 		}
-		paths = append(paths, p)
 	}
 	return paths, nil
 }
