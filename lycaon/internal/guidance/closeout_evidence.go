@@ -17,6 +17,9 @@ type CloseoutEvidence struct {
 	LegObservations bool
 	// currentHandles contains host-minted tool observations since the triggering user message.
 	currentHandles map[string]bool
+	// handleToolCalls maps each session-local handle listed on a tool result in
+	// history to that tool result's ToolCallID.
+	handleToolCalls map[string]string
 }
 
 // EvidenceLeg is one worker leg whose ledger a closeout may cite. LegID
@@ -72,6 +75,7 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 			}
 		}
 	}
+	out.handleToolCalls = handleToolCallMap(history)
 	coordEv, err := reader.LoadLedger(ctx, parentSessionID)
 	if err != nil {
 		return CloseoutEvidence{}, err
@@ -117,4 +121,71 @@ func UnionLegEvidence(ctx context.Context, reader EvidenceLedgerReader, legs []E
 		evidence.MergeLedger(&out.Ledger, evidence.NamespaceLedger(childEv, leg.Namespace()))
 	}
 	return out, nil
+}
+
+// Unscoped worker-leg ledgers contain only their supplied legs. Once a
+// coordinator intent is known, earlier observations require a resolved citation.
+func (ev CloseoutEvidence) ledgerForReport(cited map[string]bool) evidence.Ledger {
+	if ev.currentHandles == nil {
+		return ev.Ledger
+	}
+	var rows []evidence.Record
+	unavailable := map[string]struct{}{}
+	for _, handle := range evidence.HandlesSorted(ev.Ledger) {
+		if !ev.currentHandles[handle] && !cited[handle] {
+			continue
+		}
+		rows = append(rows, ev.Handles[handle])
+		if ev.BodyUnavailable(handle) {
+			unavailable[handle] = struct{}{}
+		}
+	}
+	return evidence.AssembleLedgerWithUnavailable(rows, unavailable)
+}
+
+func (ev CloseoutEvidence) BindCurrentSample(report CoordinatorCompletionReport, roots evidence.CitationRoots) (CoordinatorCompletionReport, *api.CitationGrounding) {
+	fresh := ev.ledgerForReport(nil)
+	report = BindObservedSample(report, fresh, roots)
+	grounding := BuildObservedAutobindGrounding(roots, fresh, report)
+	if grounding != nil {
+		for i := range grounding.CitedEvidence {
+			grounding.CitedEvidence[i].ToolCallID = ev.toolCallIDForHandle(grounding.CitedEvidence[i].Handle)
+		}
+	}
+	return report, grounding
+}
+
+func handleToolCallMap(history []api.Message) map[string]string {
+	var out map[string]string
+	for _, msg := range history {
+		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
+			continue
+		}
+		callID := strings.TrimSpace(msg.ToolResult.ToolCallID)
+		if callID == "" {
+			continue
+		}
+		for _, handle := range msg.EvidenceHandles {
+			handle = strings.TrimSpace(handle)
+			if handle == "" || evidence.IsLegNamespacedHandle(handle) {
+				continue
+			}
+			if out == nil {
+				out = make(map[string]string)
+			}
+			if _, seen := out[handle]; seen {
+				continue
+			}
+			out[handle] = callID
+		}
+	}
+	return out
+}
+
+func (ev CloseoutEvidence) toolCallIDForHandle(handle string) string {
+	handle = strings.TrimSpace(handle)
+	if handle == "" || evidence.IsLegNamespacedHandle(handle) {
+		return ""
+	}
+	return ev.handleToolCalls[handle]
 }

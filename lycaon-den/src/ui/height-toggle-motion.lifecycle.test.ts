@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const declared = vi.hoisted(() => ({ started: 0, ended: 0, endedTwice: 0, contractions: [] as number[] }));
+const declared = vi.hoisted(() => ({ started: 0, ended: 0, endedTwice: 0, calls: [] as unknown[][] }));
 vi.mock("../platform/scrolling/scrollport-motion.ts", () => ({
   scrollportMotionContaining: () => ({
-    declareHeightChange: (_shell: HTMLElement, opts?: { contraction?: number }) => {
+    declareHeightChange: (...args: unknown[]) => {
       declared.started += 1;
-      declared.contractions.push(opts?.contraction ?? 0);
+      declared.calls.push(args);
       let ended = false;
       return {
         end: () => {
@@ -39,11 +39,11 @@ afterEach(() => {
   declared.started = 0;
   declared.ended = 0;
   declared.endedTwice = 0;
-  declared.contractions = [];
+  declared.calls = [];
 });
 
 describe("height toggle declaration", () => {
-  it.each([["animated", false], ["instant", true]])("a %s collapse declares its whole contraction before it lands", (_kind, instant) => {
+  it.each([["animated", false], ["instant", true]])("a %s collapse declares its height change without a contraction reservation", (_kind, instant) => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const shell = document.createElement("div");
     let height = 240;
@@ -61,10 +61,10 @@ describe("height toggle declaration", () => {
       collapsedHeight: () => 40,
       bodyStillOpen: () => false,
     });
-    expect(declared.contractions).toEqual([200]);
+    expect(declared.calls).toEqual([[shell, "close"]]);
   });
 
-  it("an opening declares no contraction", () => {
+  it("an opening declares its height change with no reservation options", () => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const shell = document.createElement("div");
     shell.getBoundingClientRect = () => ({ height: 40 }) as DOMRect;
@@ -80,7 +80,7 @@ describe("height toggle declaration", () => {
       collapsedHeight: () => 40,
       bodyStillOpen: () => true,
     });
-    expect(declared.contractions).toEqual([0]);
+    expect(declared.calls).toEqual([[shell, "open"]]);
   });
 });
 

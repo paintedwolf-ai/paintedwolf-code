@@ -46,6 +46,7 @@ type Summaries struct {
 	workflowHints   *guidance.HintConfig
 	oarPipeline     *oar.GuardPipeline
 	inspectChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error)
+	inspectEntries  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]workercompletion.ChangedEntry, error)
 	overlayStatus   func(context.Context, api.WorkerSummaryStatus, *api.WorkerTask) api.WorkerSummaryStatus
 	overlayPending  func(context.Context, *api.WorkerTask) bool
 	names           workercompletion.WorkerNames
@@ -67,12 +68,13 @@ type SummaryPorts struct {
 	Cards           ParentCards
 	Digests         *Digests
 	InspectChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error)
+	InspectEntries  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]workercompletion.ChangedEntry, error)
 	OverlayStatus   func(context.Context, api.WorkerSummaryStatus, *api.WorkerTask) api.WorkerSummaryStatus
 	OverlayPending  func(context.Context, *api.WorkerTask) bool
 }
 
 func NewSummaries(p SummaryPorts) *Summaries {
-	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, digests: p.Digests, inspectChanges: p.InspectChanges, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
+	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, digests: p.Digests, inspectChanges: p.InspectChanges, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
 }
 func (m *Summaries) SetTasks(p TaskReader)           { m.tasks = p }
 func (m *Summaries) SetDecisions(p SummaryDecisions) { m.decisions = p }

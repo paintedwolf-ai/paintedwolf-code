@@ -90,57 +90,25 @@ describe("ScrollportMotion press anchor", () => {
     target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
   }
 
-  it("keeps a collapsing card under the pointer at the tail", () => {
+  it("yields to the native clamp when a collapsing card closes at the tail", () => {
     const frames = stubAnimationFrames();
-    const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
-    const pinned = vi.fn(() => true);
-    fixture.motion.tail.setTailPin(pinned);
-    const { shell, press } = shellAt(fixture, () => 1500);
-
-    pointerClick(press);
-    const change = fixture.motion.declareHeightChange(shell);
-    fixture.setNaturalScrollHeight(1700, { notify: false });
-    frames.flush(1, 16);
-
-    expect(fixture.viewport.scrollTop).toBe(1325);
-    expect(extentHoldPx(fixture.viewport)).toBe(300);
-
-    change.end();
-    frames.flush(1, 32);
-    // The pin waits while the pointer rests over the held view.
-    fixture.motion.notifyLayoutMutated();
-    expect(fixture.viewport.scrollTop).toBe(1325);
-    unbindScrollportMotion(fixture.host);
-  });
-
-  // WebKit can land a collapse's contraction in the layout after every frame callback, so a
-  // repair from the next frame is one painted frame too late. Nothing may run between the layout
-  // and the paint here: the offset must already hold when the layout lands.
-  it.each([
-    ["in one step", [1700]],
-    ["frame by frame", [1950, 1850, 1760, 1710, 1700]],
-  ])("a pressed collapse at the tail never paints a clamped offset, landing %s", (_how, heights) => {
-    stubAnimationFrames();
     const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
     fixture.motion.tail.setTailPin(() => true);
     const { shell, press } = shellAt(fixture, () => 1500);
 
     pointerClick(press);
-    const change = fixture.motion.declareHeightChange(shell, { contraction: 300 });
-    for (const height of heights) {
-      fixture.setNaturalScrollHeight(height, { notify: false });
-      expect(fixture.viewport.scrollTop, `layout at ${height}`).toBe(1325);
+    const change = fixture.motion.declareHeightChange(shell, "close");
+    for (const height of [1950, 1850, 1760, 1710, 1700]) {
+      fixture.setNaturalScrollHeight(height);
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(1, 16);
+      expect(fixture.viewport.scrollTop, `layout at ${height}`).toBe(height - 675);
+      expect(extentHoldPx(fixture.viewport), `hold at ${height}`).toBe(0);
     }
-    change.end();
-    expect(fixture.viewport.scrollTop).toBe(1325);
-    unbindScrollportMotion(fixture.host);
-  });
 
-  it("reserves nothing for a collapse the reader did not press", () => {
-    stubAnimationFrames();
-    const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
-    const { shell } = shellAt(fixture, () => 1500);
-    fixture.motion.declareHeightChange(shell, { contraction: 300 }).end();
+    change.end();
+    frames.flush(2, 32);
+    expect(fixture.viewport.scrollTop).toBe(1025);
     expect(extentHoldPx(fixture.viewport)).toBe(0);
     unbindScrollportMotion(fixture.host);
   });
@@ -154,8 +122,8 @@ describe("ScrollportMotion press anchor", () => {
     target.before(sibling);
 
     pointerClick(press);
-    const closing = fixture.motion.declareHeightChange(sibling);
-    const opening = fixture.motion.declareHeightChange(target);
+    const closing = fixture.motion.declareHeightChange(sibling, "close");
+    const opening = fixture.motion.declareHeightChange(target, "open");
     siblingHeight = 50;
     frames.flush(1, 16);
 
@@ -174,7 +142,7 @@ describe("ScrollportMotion press anchor", () => {
     const { shell, press } = shellAt(fixture, () => 1500);
 
     press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
-    const change = fixture.motion.declareHeightChange(shell);
+    const change = fixture.motion.declareHeightChange(shell, "close");
     fixture.setNaturalScrollHeight(1700, { notify: false });
     frames.flush(1, 16);
     change.end();
@@ -183,23 +151,16 @@ describe("ScrollportMotion press anchor", () => {
     unbindScrollportMotion(fixture.host);
   });
 
-  it("returns the held range by gliding once the click sequence can no longer continue", async () => {
+  it("glides range held by an undeclared contraction back to the tail", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
     const nextFrame = () => vi.advanceTimersByTimeAsync(16);
     try {
-      const fixture = createScrollportFixture({ initialScrollTop: 1325 });
-      const { shell, press } = shellAt(fixture, () => 1500);
-      pointerClick(press);
-      const change = fixture.motion.declareHeightChange(shell);
-      fixture.setNaturalScrollHeight(1700, { notify: false });
+      const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
+      fixture.setNaturalScrollHeight(1700);
       await nextFrame();
-      change.end();
-      await nextFrame();
-      // A quick second press still finds the control where it was.
       expect(fixture.viewport.scrollTop).toBe(1325);
+      expect(extentHoldPx(fixture.viewport)).toBe(300);
 
-      // Past the multi-click window.
-      await vi.advanceTimersByTimeAsync(520);
       const visited = new Set<number>();
       for (let frame = 0; frame < 60 && fixture.viewport.scrollTop > 1025; frame += 1) {
         await nextFrame();
@@ -215,18 +176,22 @@ describe("ScrollportMotion press anchor", () => {
 
   it("ends when the reader scrolls or the application navigates", () => {
     const frames = stubAnimationFrames();
-    const fixture = createScrollportFixture({ initialScrollTop: 1325 });
-    const pinned = vi.fn(() => true);
-    fixture.motion.tail.setTailPin(pinned);
-    const { shell, press } = shellAt(fixture, () => 1500);
+    const fixture = createScrollportFixture({ initialScrollTop: 400, initialScrollHeight: 2000 });
+    let siblingHeight = 200;
+    const { shell, press } = shellAt(fixture, () => 700 + siblingHeight);
     pointerClick(press);
-    fixture.motion.declareHeightChange(shell).end();
-    fixture.setNaturalScrollHeight(1700, { notify: false });
+    const change = fixture.motion.declareHeightChange(shell, "close");
+    siblingHeight = 150;
     frames.flush(1, 16);
-    expect(fixture.viewport.scrollTop).toBe(1325);
+    expect(fixture.viewport.scrollTop).toBe(350);
 
     fixture.motion.commit(0, "jump");
     expect(fixture.viewport.scrollTop).toBe(0);
+    // Once ended by navigation, further sibling movement does not carry the offset.
+    siblingHeight = 50;
+    frames.flush(1, 32);
+    expect(fixture.viewport.scrollTop).toBe(0);
+    change.end();
     unbindScrollportMotion(fixture.host);
   });
 });
@@ -239,16 +204,19 @@ describe("ScrollportMotion direct input past the tail", () => {
     const stop = bindScrollportNativeInput(fixture.motion);
     fixture.motion.input.noteNativeInput("wheel");
     fixture.setNaturalScrollHeight(1700);
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(4, performance.now());
     expect(fixture.viewport.scrollTop).toBe(1325);
     expect(extentHoldPx(fixture.viewport)).toBeGreaterThan(0);
-    /** Runs queued reclaim microtasks and the frames they schedule. */
+    /** Runs queued microtasks and the frames they schedule, advancing fake time when active. */
     const settleFrames = async () => {
-      for (let pass = 0; pass < 4; pass += 1) {
+      for (let pass = 0; pass < 32; pass += 1) {
         await Promise.resolve();
-        frames.flush(20, performance.now());
+        frames.flush(4, performance.now());
+        if (vi.isFakeTimers()) vi.advanceTimersByTime(16);
       }
     };
-    return { fixture, stop, settleFrames };
+    return { fixture, frames, stop, settleFrames };
   }
 
   it("refuses a wheel that would carry the reader further past the newest content without extending the input hold", () => {
@@ -289,23 +257,38 @@ describe("ScrollportMotion direct input past the tail", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("keeps held range through the gesture, then releases it so the tail is a hard end again", async () => {
+  it("lowers the direct-input lease as the reader scrolls up and releases it when input settles", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
-      const { fixture, stop, settleFrames } = heldPastTail();
+      const { fixture, frames, stop, settleFrames } = heldPastTail();
       const held = extentHoldPx(fixture.viewport);
+      expect(held).toBe(300);
+      // Scrolling up partway past the tail lowers the lease floor to the new offset.
+      fixture.viewport.scrollTop = 1200;
+      fixture.motion.input.noteNativeInput("wheel");
+      fixture.viewport.dispatchEvent(new Event("scroll"));
+      await settleFrames();
+      expect(extentHoldPx(fixture.viewport)).toBe(175);
+
+      // Scrolling back onto real content lowers the floor below the tail, clearing the spacer.
       fixture.viewport.scrollTop = 900;
       fixture.motion.input.noteNativeInput("wheel");
       fixture.viewport.dispatchEvent(new Event("scroll"));
       await settleFrames();
-      // Back on content, but the scrolling thread may still be applying deltas against this range.
-      expect(extentHoldPx(fixture.viewport)).toBe(held);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
 
+      // While direct input is still active, a further contraction holds the lowered floor (900).
+      fixture.setNaturalScrollHeight(1400);
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(2, performance.now());
+      expect(extentHoldPx(fixture.viewport)).toBe(175);
+      expect(fixture.viewport.scrollTop).toBe(900);
+
+      // Once direct input settles, the lease hands off to the settle glide and clears at the tail.
       vi.advanceTimersByTime(700);
       await settleFrames();
       expect(extentHoldPx(fixture.viewport)).toBe(0);
-      // With no held range, the native scroller itself ends at the newest content.
-      expect(fixture.viewport.scrollHeight - 675).toBe(1025);
+      expect(fixture.viewport.scrollHeight - 675).toBe(725);
       const down = wheel({ deltaY: 40 });
       fixture.viewport.dispatchEvent(down);
       expect(down.defaultPrevented).toBe(false);
@@ -314,28 +297,31 @@ describe("ScrollportMotion direct input past the tail", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("never contracts its own range under a live gesture, whatever content and offset do", async () => {
-    // Range that grows and contracts at its end under WebKit's scrolling thread strands painting
-    // and hit testing apart, so this scrollport's spacer only grows until input settles.
+  it("never drops the reachable range below the live gesture's lease floor as content flaps", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     let seed = 0x5eed;
     const random = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
     try {
       for (let run = 0; run < 20; run += 1) {
         const { fixture, stop, settleFrames } = heldPastTail();
-        let held = extentHoldPx(fixture.viewport);
+        let expectedFloor = fixture.viewport.scrollTop;
         for (let step = 0; step < 40; step += 1) {
           // Virtual rows near the end mount at estimates and then measure, so natural height flaps.
           fixture.setNaturalScrollHeight(1600 + Math.round(random() * 200));
           const max = fixture.viewport.scrollHeight - 675;
-          fixture.viewport.scrollTop = Math.max(0, Math.min(max, fixture.viewport.scrollTop + Math.round((random() - 0.5) * 160)));
+          const nextTop = Math.max(0, Math.min(max, fixture.viewport.scrollTop + Math.round((random() - 0.5) * 160)));
+          fixture.viewport.scrollTop = nextTop;
+          if (extentHoldPx(fixture.viewport) === 0) {
+            expectedFloor = nextTop;
+          } else {
+            expectedFloor = Math.min(expectedFloor, nextTop);
+          }
           fixture.motion.input.noteNativeInput("wheel");
           fixture.viewport.dispatchEvent(new Event("scroll"));
           fixture.motion.notifyLayoutMutated();
           await settleFrames();
-          const now = extentHoldPx(fixture.viewport);
-          expect(now, `run ${run} step ${step}`).toBeGreaterThanOrEqual(held);
-          held = now;
+          const reachableMax = fixture.viewport.scrollHeight - 675;
+          expect(reachableMax, `run ${run} step ${step}`).toBeGreaterThanOrEqual(expectedFloor);
         }
         stop();
         unbindScrollportMotion(fixture.host);
@@ -362,12 +348,14 @@ describe("ScrollportMotion direct input past the tail", () => {
 
   it("never pulls an upward wheel back toward range it held", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    stubAnimationFrames();
+    const frames = stubAnimationFrames();
     try {
       const fixture = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
       fixture.motion.input.noteNativeInput("wheel");
       // Content contracts under the reader, and the clamp restores the held offset.
       fixture.setNaturalScrollHeight(1700);
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(4, performance.now());
       expect(fixture.viewport.scrollTop).toBe(1325);
 
       for (let step = 1; step <= 6; step += 1) {
@@ -385,7 +373,7 @@ describe("ScrollportMotion direct input past the tail", () => {
 
 describe("ScrollportMotion under a live native stream", () => {
   /** A write while WebKit's scrolling thread applies a stream splits painting from hit testing. */
-  it("writes no offset until the stream goes quiet, whatever layout and claims do", () => {
+  it("writes no new offset until the stream goes quiet; a layout clamp is put back where the stream left it", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const frames = stubAnimationFrames();
     try {
@@ -399,6 +387,7 @@ describe("ScrollportMotion under a live native stream", () => {
         motion.tail.setTailPin(() => pinned);
 
         let top = viewport.scrollTop;
+        let threadOffset = top;
         let threadMoving = false;
         let lastInputAt = -Infinity;
         const violations: string[] = [];
@@ -407,8 +396,14 @@ describe("ScrollportMotion under a live native stream", () => {
           configurable: true,
           get: () => top,
           set: (value: number) => {
-            if (!threadMoving && performance.now() - lastInputAt < 150) {
-              violations.push(`run ${run} step ${step}: wrote ${Math.round(value)} over ${Math.round(top)}`);
+            if (
+              !threadMoving &&
+              performance.now() - lastInputAt < 150 &&
+              Math.abs(value - threadOffset) > 1
+            ) {
+              violations.push(
+                `run ${run} step ${step}: wrote ${Math.round(value)} over ${Math.round(top)} (threadOffset=${Math.round(threadOffset)})`,
+              );
             }
             top = value;
           },
@@ -418,6 +413,7 @@ describe("ScrollportMotion under a live native stream", () => {
           const max = Math.max(0, viewport.scrollHeight - 675);
           threadMoving = true;
           top = Math.max(0, Math.min(max, top + delta));
+          threadOffset = top;
           threadMoving = false;
           lastInputAt = performance.now();
           motion.input.noteNativeInput(random() < 0.8 ? "wheel" : "touch");

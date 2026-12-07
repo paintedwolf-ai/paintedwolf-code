@@ -36,6 +36,8 @@ type InventoryRequest struct {
 	Roots           []RootSpec
 	// Force runs a pass even when the recorded state looks current.
 	Force bool
+	// Verify controls how the underlying snapshot pass checks admitted files.
+	Verify sourcesnapshot.Verify
 	// Wait blocks a request that joins an active job until a pass covering
 	// it has completed.
 	Wait           bool
@@ -101,8 +103,12 @@ admit:
 				goto admit
 			}
 		}
-		if req.Force || req.RootsGeneration > active.request.RootsGeneration ||
-			(req.RootsGeneration == active.request.RootsGeneration && req.requestedEpoch != active.request.requestedEpoch) {
+		if req.RootsGeneration > active.request.RootsGeneration ||
+			(req.RootsGeneration == active.request.RootsGeneration &&
+				(req.Force || req.Verify == sourcesnapshot.VerifyContent || req.requestedEpoch != active.request.requestedEpoch)) {
+			if active.request.Verify == sourcesnapshot.VerifyContent && req.Verify != sourcesnapshot.VerifyContent && req.RootsGeneration == active.request.RootsGeneration {
+				req.Verify = sourcesnapshot.VerifyContent
+			}
 			active.request = req
 		}
 		done := active.done
@@ -117,7 +123,7 @@ admit:
 			return ctx.Err()
 		}
 	}
-	if !req.Force {
+	if !req.Force && req.Verify != sourcesnapshot.VerifyContent {
 		state, err := s.InventoryState(ctx, req.ProjectID, inventoryBranch(req.Roots), req.RootsGeneration)
 		if err != nil {
 			s.inventoryMu.Unlock()
@@ -305,7 +311,7 @@ func (s *Inventory) reconcileInventoryRequest(
 		return reconcileOutcome{}, "", "", err
 	}
 	defer release()
-	snapshot, err := s.snapshots.Ensure(ctx, sourcesnapshot.Request{Roots: snapshotRoots(req.Roots)})
+	snapshot, err := s.snapshots.Ensure(ctx, sourcesnapshot.Request{Roots: snapshotRoots(req.Roots), Verify: req.Verify})
 	if err != nil {
 		return reconcileOutcome{}, "", "", err
 	}

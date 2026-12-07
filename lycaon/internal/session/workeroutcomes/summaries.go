@@ -201,8 +201,13 @@ func (m *Summaries) completeWorkerSummary(
 		draft.childMessages = nil
 	}
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(env)
-	if strings.TrimSpace(draft.input.JobID) != "" && strings.TrimSpace(digest) != "" {
-		m.digests.Put(draft.input.JobID, digest)
+	if strings.TrimSpace(draft.input.JobID) != "" {
+		if strings.TrimSpace(digest) != "" {
+			m.digests.Put(draft.input.JobID, digest)
+		}
+		if summary := env.Proof.EffectiveChangedSummary(); summary != nil {
+			m.digests.PutChangedSummary(draft.input.JobID, *summary)
+		}
 	}
 	ws := &api.WorkerSummaryMeta{
 		SourceContext:  sourceref.ForResponse(draft.childMessages, envelope),

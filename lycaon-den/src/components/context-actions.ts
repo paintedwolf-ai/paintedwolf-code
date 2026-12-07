@@ -1,4 +1,5 @@
 import { contributionCommand, contributionCommandAvailable, nativeCommandId } from "../contributions/dispatch.ts";
+import { publishNotice } from "../notices/notice-store.ts";
 import { bindingForHandler } from "../shortcuts/display-binding-for.ts";
 import type { ContextMenuItem } from "./ContextMenu.tsx";
 import { CONTEXT_ACTIONS, type ContextActionId } from "./context-action-catalog.ts";
@@ -47,16 +48,15 @@ export function bindContextAction<T extends { label: string; disabled?: boolean;
           const result: unknown = onSelect();
           void Promise.resolve(result).catch((error) => reportContextActionError(item.label, error));
         } catch (error) {
-          void reportContextActionError(item.label, error);
+          reportContextActionError(item.label, error);
         }
       },
     } : {}),
   } as BoundAction<T>;
 }
 
-async function reportContextActionError(label: string, error: unknown): Promise<void> {
-  const { appNoticeReporter } = await import("../platform/connection/app-connection.ts");
-  appNoticeReporter().publish({
+function reportContextActionError(label: string, error: unknown): void {
+  publishNotice({
     severity: "error",
     title: `Could not complete “${label}”`,
     message: error instanceof Error ? error.message : String(error),

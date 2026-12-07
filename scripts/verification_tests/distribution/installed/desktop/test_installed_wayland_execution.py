@@ -290,6 +290,25 @@ class PureWaylandDriverTests(unittest.TestCase):
             "non-us-layout-requires-compositor-governed-physical-keyboard",
         )
 
+    def test_non_us_layout_requests_virtual_keyboard_helper(self):
+        self.assertIs(desktop_wayland._HANDLERS[("input", "non-us-layout")][1], True)
+        seen_kwargs: list[dict] = []
+
+        def _capture_session(binding, **kwargs):
+            seen_kwargs.append(kwargs)
+            return _FakeSession(has_physical_keyboard=True, de_same_as_us=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.object(desktop_wayland, "PureWaylandSession", side_effect=_capture_session),
+                mock.patch.object(desktop_wayland.shutil, "which", return_value="/usr/bin/tool"),
+                mock.patch.object(desktop_wayland.time, "sleep", return_value=None),
+            ):
+                out = desktop_wayland.execute_pure_wayland_case(BINDING, "input", "non-us-layout", Path(tmp))
+        self.assertEqual(out["status"], "passed")
+        self.assertEqual(len(seen_kwargs), 1)
+        self.assertIs(seen_kwargs[0]["need_vk_combo"], True)
+
     def test_missing_sway_tooling_returns_unverified(self):
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(desktop_wayland.shutil, "which", return_value=None):

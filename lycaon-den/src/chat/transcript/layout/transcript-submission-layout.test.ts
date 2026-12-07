@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Message, TurnClock } from "../../../api/types.ts";
-import { withTranscriptTimeRows } from "../presentation/transcript-time-rows.ts";
+import { buildTranscriptTimeRows } from "../presentation/transcript-time-rows.ts";
 import { transcriptRowSeams } from "./transcript-row-seams.ts";
 import type { DisplayTranscriptItem } from "../projection/transcript-item-model.ts";
 
@@ -14,10 +14,10 @@ it("keeps turn rows and seams fixed through prompt confirmation and clock delive
   const oldClock: TurnClock = { session_id: "session", opening_message_id: "old", running: false, settled_at: ts, active_ms: 1000, work_ms: 1000 };
   const layout = (messages: Message[], turnClocks: Record<string, TurnClock>) => {
     const rows: DisplayTranscriptItem[] = messages.map(m => ({ kind: m.role === "user" ? "user" : "assistant", key: m.id, text: m.content }));
-    const items = withTranscriptTimeRows(rows, {
+    const items = buildTranscriptTimeRows(rows, {
       messageById: new Map(messages.map(m => [m.id, m])), turnClocks,
       pendingSends: [pending], dayKey: () => 1,
-    });
+    }).items;
     const seams = transcriptRowSeams(items);
     return items.map(item => [item.key, seams.get(item.key)]);
   };
@@ -41,10 +41,10 @@ it("keeps a reserved queue send in the same turn through its host echo", () => {
   const pending = { kind: "queue_send" as const, operationId: continuation.id, text: continuation.content, state: "accepted" as const, createdAt: Date.parse(ts) };
   const project = (messages: Message[], waiting: boolean) => {
     const items: DisplayTranscriptItem[] = messages.map(m => ({ kind: "user", key: m.id, text: m.content }));
-    return withTranscriptTimeRows(items, {
+    return buildTranscriptTimeRows(items, {
       messageById: new Map(messages.map(m => [m.id, m])), turnClocks: {},
       pendingSends: waiting ? [pending] : [], dayKey: () => 1,
-    });
+    }).items;
   };
   const before = project([opener], true);
   const after = project([opener, continuation], false);

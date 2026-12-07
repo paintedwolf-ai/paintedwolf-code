@@ -1,6 +1,6 @@
-import { createMemo } from "solid-js";
+import { createEffect, createMemo, onCleanup } from "solid-js";
 import type { Message, TurnClock, TurnLoad, WorkerTask } from "../../api/types.ts";
-import { unreadSince } from "../../attention/unread-boundary.ts";
+import { notePresentedRowInstant, unreadSince } from "../../attention/unread-boundary.ts";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
 import { measureSync } from "../../chat/stream/den-main-thread-perf.ts";
 import {
@@ -28,8 +28,8 @@ import {
   transcriptRowPresentationEstimate,
 } from "../../chat/transcript/presentation/transcript-row-presentation.ts";
 import {
+  buildTranscriptTimeRows,
   isTranscriptTimeItem,
-  withTranscriptTimeRows,
 } from "../../chat/transcript/presentation/transcript-time-rows.ts";
 import {
   createTranscriptDisplayProjector,
@@ -58,6 +58,7 @@ import type { CitationExploreContext } from "../citation/CitationGroundingPanel.
 type TranscriptItemsModel = {
   items: DisplayTranscriptItem[];
   spanIndexByItemKey: ReadonlyMap<string, number>;
+  newestRowAnchorAt?: number | null;
 };
 
 /** Memo equality for per-row lookup tables: readers see a change only when an entry moved. */
@@ -156,21 +157,26 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
         options.checkpointAppStore()?.state.transcript.hasMoreBefore ??
         false;
       // Time rows are rebuilt each pass; an unchanged one keeps its identity like every other row.
+      const built = buildTranscriptTimeRows(base.items, {
+        messageById: messageById(),
+        pendingSends: options.pendingSends(),
+        turnClocks: options.turnClocks() ?? {},
+        unreadSince: unreadSince(options.sessionId()),
+        hasMoreBefore,
+        sessionLive: options.visibleTurnActive(),
+        dayKey: viewerCalendarTimeFormat().dayKey,
+      });
       const timed = retainTranscriptItemIdentity(
         previous ? transcriptItemsByKey(previous.items) : new Map(),
-        withTranscriptTimeRows(base.items, {
-          messageById: messageById(),
-          pendingSends: options.pendingSends(),
-          turnClocks: options.turnClocks() ?? {},
-          unreadSince: unreadSince(options.sessionId()),
-          hasMoreBefore,
-          sessionLive: options.visibleTurnActive(),
-          dayKey: viewerCalendarTimeFormat().dayKey,
-        }),
+        built.items,
       );
       const transcriptSpans = options.transcriptSpans();
       if (!transcriptSpans) {
-        return { items: timed, spanIndexByItemKey: base.spanIndexByItemKey };
+        return {
+          items: timed,
+          spanIndexByItemKey: base.spanIndexByItemKey,
+          newestRowAnchorAt: built.newestRowAnchorAt,
+        };
       }
       // Markers join the next row's span; tails join the previous row's.
       const spanIndexByItemKey = new Map(base.spanIndexByItemKey);
@@ -207,9 +213,30 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
           spanIndexByItemKey.set(key, fallbackSpan);
         }
       }
-      return { items: timed, spanIndexByItemKey };
+      return { items: timed, spanIndexByItemKey, newestRowAnchorAt: built.newestRowAnchorAt };
     },
   );
+
+  let publishedSessionId: string | null = null;
+  createEffect(
+    () =>
+      options.layout() === "chat"
+        ? ([options.sessionId()?.trim() ?? null, timedItemsModel().newestRowAnchorAt ?? null] as const)
+        : ([null, null] as const),
+    ([sessionId, at]) => {
+      if (publishedSessionId && publishedSessionId !== sessionId) {
+        notePresentedRowInstant(publishedSessionId, null);
+      }
+      publishedSessionId = sessionId;
+      if (sessionId) notePresentedRowInstant(sessionId, at);
+    },
+  );
+  onCleanup(() => {
+    if (publishedSessionId) {
+      notePresentedRowInstant(publishedSessionId, null);
+      publishedSessionId = null;
+    }
+  });
 
   const items = () => timedItemsModel().items;
   const spanIndexByItemKey = () => timedItemsModel().spanIndexByItemKey;

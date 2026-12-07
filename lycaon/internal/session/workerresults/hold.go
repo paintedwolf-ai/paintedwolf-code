@@ -33,9 +33,14 @@ func (m *Cards) Hold(ctx context.Context, parentID string, in HoldInput) error {
 		SurveyTools:    append([]string(nil), in.Report.SurveyTools...),
 		ReceiptCount:   in.Report.ReceiptCount,
 	}
+	if len(proof.ChangedPaths) > 0 {
+		s := workercompletion.SummarizeChangedEntries(workercompletion.ChangedEntriesFromPaths(proof.ChangedPaths), nil)
+		if !s.Empty() {
+			proof.Changed = &s
+		}
+	}
 	report := workercompletion.WorkerCompletionReport{
 		LegStatus:     "partial",
-		FilesModified: append([]string(nil), proof.ChangedPaths...),
 		ObjectivesMet: []string{"Worker leg held"},
 		RemainingRisk: []string{"Workflow paused — worker held pending resume"},
 	}

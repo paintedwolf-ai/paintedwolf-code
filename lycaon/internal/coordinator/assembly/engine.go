@@ -231,10 +231,10 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 	deps := e.deps()
 	prompt, contextAssembler := newAssemblyDomains(deps, &e.cache)
-	messages := api.FilterPromptHistory(history)
+	messages := api.FilterProviderPromptHistory(history)
 	if deps.Prompts == nil {
 		if deps.ScanGuidance != nil {
-			messages = deps.ScanGuidance.PrependGuidance(ctx, sess.ID, history)
+			messages = deps.ScanGuidance.PrependGuidance(ctx, sess.ID, messages)
 		}
 		return transcript.ProjectFor(contentAudience(sess, e.cache.LoadTurn(sess.ID).SurfaceID), llm.AppendHostSecretRedactionNotice(messages)), nil
 	}

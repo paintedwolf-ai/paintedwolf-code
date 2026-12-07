@@ -433,7 +433,17 @@ export function FilesEditor(props: FilesEditorProps) {
               <span role="status" data-testid="files-editor-refusal">{props.buffer.editorRefusal}</span>
             </Show>
             <Show when={!historicalActive() && (props.updatedNote || props.definitionNotice || props.observationNotice)}>
-              <span class="den-files-editor__status-detail" data-testid="files-editor-status-note" role="status" aria-live="polite">
+              <span
+                class={
+                  !props.updatedNote && !props.definitionNotice && props.observationNotice
+                    ? "den-files-editor__status-detail den-files-editor__status-detail--actionable"
+                    : "den-files-editor__status-detail"
+                }
+                data-tip={!props.updatedNote && !props.definitionNotice ? (props.observationNotice ?? undefined) : undefined}
+                data-testid="files-editor-status-note"
+                role="status"
+                aria-live="polite"
+              >
                 {props.updatedNote ? "Updated to latest" : props.definitionNotice ?? props.observationNotice}
               </span>
             </Show>

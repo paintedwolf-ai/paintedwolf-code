@@ -176,4 +176,38 @@ describe("bounded card lists", () => {
     expect(frame.style.height).toBe("min(26rem, 50vh)");
     expect(viewport.querySelector('[data-index="0"]')).not.toBeNull();
   });
+
+  it("drops removed virtual rows cleanly when shrinking and reflects same-key item updates", () => {
+    type Row = { key: string; text: string };
+    const makeRows = (start: number, end: number): Row[] =>
+      Array.from({ length: end - start }, (_, index) => {
+        const id = start + index;
+        return { key: `row-${id}`, text: `v1-${id}` };
+      });
+    const [items, setItems] = createSignal<Row[]>(makeRows(0, 30));
+    const view = render(() => (
+      <VirtualCardList items={items()} keyOf={item => item.key} label="Rows">
+        {item => <span data-row={item().key}>{item().text}</span>}
+      </VirtualCardList>
+    ));
+    const viewport = view.getByTestId("virtual-card-list");
+    expect(viewport.querySelector('[data-virtual-key="row-0"]')?.textContent).toBe("v1-0");
+    expect(viewport.querySelector('[data-virtual-key="row-1"]')?.textContent).toBe("v1-1");
+
+    // Shrink while the mounted virtual range covers the removed leading rows.
+    const shrunk = makeRows(3, 30);
+    setItems(shrunk);
+    flush();
+
+    expect(viewport.querySelector('[data-virtual-key="row-0"]')).toBeNull();
+    expect(viewport.querySelector('[data-virtual-key="row-1"]')).toBeNull();
+    expect(viewport.querySelector('[data-virtual-key="row-2"]')).toBeNull();
+    expect(viewport.querySelector('[data-virtual-key="row-3"]')?.textContent).toBe("v1-3");
+
+    // Replace an item under the same key and verify the reader sees its new content.
+    setItems(shrunk.map(row => (row.key === "row-3" ? { key: "row-3", text: "v2-3" } : row)));
+    flush();
+
+    expect(viewport.querySelector('[data-virtual-key="row-3"]')?.textContent).toBe("v2-3");
+  });
 });
