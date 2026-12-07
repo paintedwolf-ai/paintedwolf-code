@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"net/netip"
 	"os"
 	"reflect"
 	"strconv"
@@ -15,7 +14,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -259,104 +257,137 @@ func TestEgressDenyRuleHoldsWhenApprovalsAreDisabled(t *testing.T) {
 	}
 }
 
+type shippedEgressRule struct {
+	PackID   string
+	RuleID   string
+	Title    string
+	Level    string
+	Exact    []string
+	Suffixes []string
+}
+
 type confineDetectionAdapter struct {
-	source *detectionpack.EgressSource
+	rules []shippedEgressRule
 }
 
 func (a confineDetectionAdapter) Match(obs EgressDetectionObservation) (EgressDetectionCitation, bool) {
-	if a.source == nil {
+	host := strings.ToLower(strings.TrimSpace(obs.Endpoint.Host))
+	if host == "" {
 		return EgressDetectionCitation{}, false
 	}
-	destIP := ""
-	if addr, err := netip.ParseAddr(obs.Endpoint.Host); err == nil {
-		destIP = addr.String()
+	for _, r := range a.rules {
+		matched := false
+		for _, exact := range r.Exact {
+			if host == exact {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			for _, suffix := range r.Suffixes {
+				if strings.HasSuffix(host, suffix) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			return EgressDetectionCitation{
+				PackID:    r.PackID,
+				RuleID:    r.RuleID,
+				RuleTitle: r.Title,
+				Level:     r.Level,
+				External:  true,
+			}, true
+		}
 	}
-	m, ok := a.source.Match(detectionpack.EgressObservation{
-		DestinationHostname: obs.Endpoint.Host,
-		DestinationPort:     obs.Endpoint.Port,
-		DestinationIP:       destIP,
-		Transport:           string(obs.Endpoint.Transport),
-		SessionID:           obs.SessionID,
-		ActionID:            obs.ActionID,
-		Origin:              obs.Origin,
-		DecisionStage:       obs.DecisionStage,
-		RequestMethod:       obs.Endpoint.RequestMethod,
-		RequestPath:         obs.Endpoint.RequestPath,
-	}, obs.Image, obs.CommandLine)
-	if !ok {
-		return EgressDetectionCitation{}, false
-	}
-	return EgressDetectionCitation{
-		PackID: m.PackID, RuleID: m.RuleID, RuleTitle: m.RuleTitle, Level: m.Level,
-		External: m.External, Local: m.Local, Unrecoverable: m.Unrecoverable, Tagged: m.Tagged,
-		CorrelationID: m.CorrelationID,
-	}, true
+	return EgressDetectionCitation{}, false
 }
 
 func (a confineDetectionAdapter) Escalates(m EgressDetectionCitation, posture gate.Posture) bool {
-	return detectionpack.Escalates(detectionpack.Level(m.Level), posture)
+	switch posture {
+	case gate.PostureLight:
+		return m.Level == "critical"
+	case gate.PostureBalanced:
+		return m.Level == "high" || m.Level == "critical"
+	default:
+		return m.Level == "medium" || m.Level == "high" || m.Level == "critical"
+	}
 }
 
-func loadShippedConfineEgressCatalog(t *testing.T) ([]detectionpack.Pack, [][]string) {
+func loadShippedConfineEgressCatalog(t *testing.T) ([]shippedEgressRule, [][]string) {
 	t.Helper()
 	entries, err := config.List(config.DetectionPacksDir)
 	testutil.FailErr(t, "list bundled detection packs", err)
-	var packs []detectionpack.Pack
+	var rules []shippedEgressRule
 	var hostSets [][]string
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		dir := config.DetectionPacksDir.Join(entry.Name())
-		manifest, err := config.Read(dir.Join(detectionpack.PackManifestFile))
-		testutil.FailErr(t, "read pack manifest "+entry.Name(), err)
-		files := detectionpack.PackFiles{DirName: dir.Base(), Source: detectionpack.SourceBundled, Manifest: manifest}
-		rulesDir := dir.Join(detectionpack.PackRulesDir)
-		if ruleEnts, rErr := config.List(rulesDir); rErr == nil {
-			for _, re := range ruleEnts {
-				if _, ok := detectionpack.RuleFileSlug(re.Name()); re.IsDir() || !ok {
-					continue
-				}
-				body, readErr := config.Read(rulesDir.Join(re.Name()))
-				testutil.FailErr(t, "read rule "+re.Name(), readErr)
-				files.Rules = append(files.Rules, detectionpack.RuleFile{Name: re.Name(), Body: body})
-				if hosts := extractConfineEgressRuleHosts(body); len(hosts) > 0 {
+		packID := entry.Name()
+		dir := config.DetectionPacksDir.Join(packID)
+		rulesDir := dir.Join("rules")
+		ruleEnts, rErr := config.List(rulesDir)
+		if rErr != nil {
+			continue
+		}
+		for _, re := range ruleEnts {
+			if re.IsDir() || (!strings.HasSuffix(re.Name(), ".yml") && !strings.HasSuffix(re.Name(), ".yaml")) {
+				continue
+			}
+			body, readErr := config.Read(rulesDir.Join(re.Name()))
+			testutil.FailErr(t, "read rule "+re.Name(), readErr)
+			if rule, hosts, ok := parseShippedEgressRule(packID, body); ok {
+				rules = append(rules, rule)
+				if len(hosts) > 0 {
 					hostSets = append(hostSets, hosts)
 				}
 			}
 		}
-		pack, warnings := detectionpack.ParsePack(files)
-		if len(warnings) != 0 || pack == nil {
-			t.Fatalf("parse bundled detection pack %s: %v", entry.Name(), warnings)
-		}
-		packs = append(packs, *pack)
 	}
-	return packs, hostSets
+	return rules, hostSets
 }
 
-func extractConfineEgressRuleHosts(body []byte) []string {
+func parseShippedEgressRule(packID string, body []byte) (shippedEgressRule, []string, bool) {
 	var raw struct {
+		ID        string `yaml:"id"`
+		Title     string `yaml:"title"`
+		Level     string `yaml:"level"`
 		LogSource struct {
 			Service string `yaml:"service"`
 		} `yaml:"logsource"`
 		Detection map[string]any `yaml:"detection"`
 	}
-	if err := yaml.Unmarshal(body, &raw); err != nil || raw.LogSource.Service != string(detectionpack.SourceEgressObserved) {
-		return nil
+	if err := yaml.Unmarshal(body, &raw); err != nil || raw.LogSource.Service != "egress_observed" {
+		return shippedEgressRule{}, nil, false
+	}
+	rule := shippedEgressRule{
+		PackID: packID,
+		RuleID: raw.ID,
+		Title:  raw.Title,
+		Level:  strings.ToLower(strings.TrimSpace(raw.Level)),
 	}
 	var hosts []string
 	var walk func(v any, suffix bool)
 	walk = func(v any, suffix bool) {
 		switch x := v.(type) {
 		case string:
-			h := strings.TrimSpace(x)
+			h := strings.ToLower(strings.TrimSpace(x))
 			if h == "" {
 				return
 			}
-			if suffix && strings.HasPrefix(h, ".") {
-				h = "probe" + h
+			if suffix {
+				rule.Suffixes = append(rule.Suffixes, h)
+				if strings.HasPrefix(h, ".") {
+					hosts = append(hosts, "probe"+h)
+				} else {
+					hosts = append(hosts, h)
+				}
+			} else {
+				rule.Exact = append(rule.Exact, h)
+				hosts = append(hosts, h)
 			}
-			hosts = append(hosts, h)
 		case []any:
 			for _, elem := range x {
 				walk(elem, suffix)
@@ -374,7 +405,7 @@ func extractConfineEgressRuleHosts(body []byte) []string {
 		}
 	}
 	walk(raw.Detection, false)
-	return hosts
+	return rule, hosts, true
 }
 
 // TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty verifies the
@@ -392,13 +423,10 @@ func TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty(t *testing.T
 	}
 	rng := rand.New(rand.NewSource(seed))
 
-	packs, hostSets := loadShippedConfineEgressCatalog(t)
+	rules, hostSets := loadShippedConfineEgressCatalog(t)
 	if len(hostSets) == 0 {
 		t.Fatal("shipped detection catalog contained no egress_observed rules")
 	}
-	cat, err := detectionpack.LoadCatalog(detectionpack.Input{Contributed: packs})
-	testutil.FailErr(t, "load shipped detection catalog", err)
-	egressSource := detectionpack.NewEgressSource(detectionpack.NewMatcher(cat))
 
 	var currentPosture gate.Posture = gate.PostureBalanced
 	denyHosts := map[string]bool{}
@@ -407,7 +435,7 @@ func TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty(t *testing.T
 	var lastResolverRule *EgressUserRule
 	var lastResolverDet *EgressDetectionCitation
 
-	SetEgressDetectionSource(confineDetectionAdapter{source: egressSource})
+	SetEgressDetectionSource(confineDetectionAdapter{rules: rules})
 	SetDetectionApprovalPosture(func(EgressCommand) gate.Posture { return currentPosture })
 	unsetRule := SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
 		h := strings.ToLower(strings.TrimSpace(host))

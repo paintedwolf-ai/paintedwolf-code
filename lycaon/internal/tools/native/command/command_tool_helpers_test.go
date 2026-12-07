@@ -446,7 +446,9 @@ func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 		if cards == 1 {
 			afDecline, mgrDecline := newPipelineApprovalFixture(t)
 			mgrDecline.decline = true
+			var declineSessionID string
 			if _, declineErr := afDecline.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+				declineSessionID = tc.ChatSessionID()
 				return afDecline.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
 			}); declineErr == nil {
 				t.Fatalf("seed=%d iter=%d: declined pipeline call succeeded", seed, iter)
@@ -454,10 +456,10 @@ func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 			if got := mgrDecline.cardCount(); got != 1 {
 				t.Fatalf("seed=%d iter=%d: declined pipeline call raised %d cards, want 1", seed, iter, got)
 			}
-			if len(mgrDecline.writeRootRT.SessionWriteRoots(testdbseed.DefaultSessionID, testdbseed.DefaultProjectID)) != 0 {
+			if len(mgrDecline.writeRootRT.SessionWriteRoots(declineSessionID, testdbseed.DefaultProjectID)) != 0 {
 				t.Fatalf("seed=%d iter=%d: declined pipeline call installed write_root grant", seed, iter)
 			}
-			if len(mgrDecline.readPathRT.SessionWriteRoots(testdbseed.DefaultSessionID, testdbseed.DefaultProjectID)) != 0 {
+			if len(mgrDecline.readPathRT.SessionWriteRoots(declineSessionID, testdbseed.DefaultProjectID)) != 0 {
 				t.Fatalf("seed=%d iter=%d: declined pipeline call installed read_path grant", seed, iter)
 			}
 		}
