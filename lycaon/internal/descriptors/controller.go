@@ -50,6 +50,7 @@ type Snapshot struct {
 	Identified int
 	Reserved   int
 	ByClass    [classCount]int
+	ByFDClass  [fdClassCount]int
 	Sampled    bool
 	SampleTime time.Time
 	Pressure   bool
@@ -109,6 +110,7 @@ func (c *Controller) refreshLocked() {
 		return
 	}
 	s.Measured = observed.Count
+	s.ByFDClass = observed.ByFDClass
 	if s.NativeSoft > 0 {
 		occupied := uint64(max(0, s.Measured))
 		if occupied+criticalReserve+margin >= s.NativeSoft {

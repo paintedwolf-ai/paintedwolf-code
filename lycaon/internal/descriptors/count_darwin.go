@@ -25,16 +25,17 @@ import "C"
 
 import "unsafe"
 
-func countNativeFDs() (map[uintptr]struct{}, bool) {
+func countNativeFDs() (map[uintptr]struct{}, [fdClassCount]int, bool) {
+	var classes [fdClassCount]int
 	var n C.int
 	buf := C.sample_fds(&n)
 	if buf == nil {
-		return nil, false
+		return nil, classes, false
 	}
 	defer C.free(unsafe.Pointer(buf))
 	ids := make(map[uintptr]struct{}, int(n))
 	for _, fd := range unsafe.Slice(buf, int(n)) {
 		ids[uintptr(fd.proc_fd)] = struct{}{}
 	}
-	return ids, true
+	return ids, classes, true
 }

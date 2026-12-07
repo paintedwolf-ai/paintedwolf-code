@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/observability"
 )
 
@@ -65,7 +67,10 @@ func (s *runState) collectInternalPerformance(resources *resourceSummary) error 
 			if !present || value <= 0 || uint64(value) > uint64(^uint(0)>>1) {
 				return fmt.Errorf("performance capture has missing or invalid process descriptor measurement")
 			}
-			resources.PeakFDs = max(resources.PeakFDs, int(value))
+			if int(value) > resources.PeakFDs {
+				resources.PeakFDs = int(value)
+				resources.PeakFDSample = extractPeakDescriptorSample(record, s.phaseAt(record.Time))
+			}
 			if !record.Time.Before(s.workloadBaseline) && !record.Time.After(s.workloadEnd) {
 				descriptorSamples = append(descriptorSamples, processResourceSample{fds: int(value)})
 			}
@@ -107,4 +112,66 @@ func (s *runState) collectInternalPerformance(resources *resourceSummary) error 
 	resources.HeapGrowthBytes = uint64Delta(lastRuntime.HeapAllocBytes, firstRuntime.HeapAllocBytes)
 	resources.GoroutineGrowth = lastRuntime.Goroutines - firstRuntime.Goroutines
 	return nil
+}
+
+func extractPeakDescriptorSample(record observability.PerformanceRecord, phase string) *peakDescriptorSample {
+	if record.Runtime == nil {
+		return nil
+	}
+	allowedClasses := make(map[string]struct{}, len(descriptors.FDClassNames()))
+	for _, name := range descriptors.FDClassNames() {
+		allowedClasses[name] = struct{}{}
+	}
+	gauges := record.Runtime.Gauges
+	sample := &peakDescriptorSample{
+		Time:          record.Time.UTC(),
+		ProcessFDs:    int(gauges["process_fds"]),
+		Unmanaged:     gauges["descriptor_unmanaged"],
+		Goroutines:    record.Runtime.Goroutines,
+		WorkloadPhase: phase,
+	}
+	for k, v := range gauges {
+		if v <= 0 {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(k, "process_fd_class_"):
+			cls := strings.TrimPrefix(k, "process_fd_class_")
+			if _, ok := allowedClasses[cls]; ok {
+				if sample.FDClasses == nil {
+					sample.FDClasses = make(map[string]int)
+				}
+				sample.FDClasses[cls] = int(v)
+			}
+		case strings.HasPrefix(k, "descriptor_reserved_"):
+			cls := strings.TrimPrefix(k, "descriptor_reserved_")
+			if isBoundedGaugeToken(cls) {
+				if sample.Reserved == nil {
+					sample.Reserved = make(map[string]int64)
+				}
+				sample.Reserved[cls] = v
+			}
+		case strings.HasPrefix(k, "active_op_"):
+			op := strings.TrimPrefix(k, "active_op_")
+			if isBoundedGaugeToken(op) {
+				if sample.ActiveOperations == nil {
+					sample.ActiveOperations = make(map[string]int64)
+				}
+				sample.ActiveOperations[op] = v
+			}
+		}
+	}
+	return sample
+}
+
+func isBoundedGaugeToken(value string) bool {
+	if value == "" || len(value) > 64 {
+		return false
+	}
+	for _, r := range value {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
 }

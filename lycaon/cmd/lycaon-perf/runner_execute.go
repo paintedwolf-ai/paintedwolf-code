@@ -18,7 +18,10 @@ func (s *runState) runWorkload(ctx context.Context) error {
 }
 
 func (s runExecutor) executeWorkload(ctx context.Context) error {
-	if err := s.createProjectAndSession(ctx); err != nil {
+	endCreate := s.trackPhase("project_and_session")
+	err := s.createProjectAndSession(ctx)
+	endCreate()
+	if err != nil {
 		return err
 	}
 	eventCtx, stopEvents := context.WithCancel(ctx)
@@ -29,19 +32,28 @@ func (s runExecutor) executeWorkload(ctx context.Context) error {
 	if s.cfg.installed {
 		return s.runInstalledWorkload(ctx, monitor, stopEvents)
 	}
-	if err := s.scenarios().runPromptScenario(ctx, -1, false); err != nil {
+	endWarm := s.trackPhase("warm_prompt")
+	err = s.scenarios().runPromptScenario(ctx, -1, false)
+	endWarm()
+	if err != nil {
 		stopEvents()
 		<-monitor.done
 		return fmt.Errorf("warm prompt: %w", err)
 	}
 	s.resources.markBaseline(ctx)
 	s.workloadBaseline = time.Now()
-	if err := s.scenarios().runQueryScenarios(ctx); err != nil {
+	endQueries := s.trackPhase("query_scenarios")
+	err = s.scenarios().runQueryScenarios(ctx)
+	endQueries()
+	if err != nil {
 		stopEvents()
 		<-monitor.done
 		return err
 	}
-	if err := s.scenarios().runPromptScenarios(ctx, s.cfg.prompts); err != nil {
+	endPrompts := s.trackPhase("prompt_scenarios")
+	err = s.scenarios().runPromptScenarios(ctx, s.cfg.prompts)
+	endPrompts()
+	if err != nil {
 		stopEvents()
 		<-monitor.done
 		return err
@@ -184,6 +196,7 @@ func (s runScenarioRunner) runQueryScenarios(ctx context.Context) error {
 }
 
 func (s runScenarioRunner) runConcurrentBootstrap(ctx context.Context) error {
+	defer s.trackPhase("concurrent_bootstrap")()
 	const concurrency = 8
 	var wg sync.WaitGroup
 	errs := make(chan error, concurrency)

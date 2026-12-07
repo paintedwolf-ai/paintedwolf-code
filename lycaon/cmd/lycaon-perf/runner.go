@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -23,11 +24,19 @@ import (
 //go:embed budgets.json
 var budgetJSON []byte
 
+type workloadPhaseSpan struct {
+	phase string
+	start time.Time
+	end   time.Time
+}
+
 type runState struct {
 	cfg              runConfig
 	perfPath         string
 	workloadBaseline time.Time
 	workloadEnd      time.Time
+	phaseMu          sync.Mutex
+	phases           []workloadPhaseSpan
 	client           *sidecarClient
 	resources        *processResourceSampler
 	metrics          *measurements
@@ -69,6 +78,29 @@ func (s *runState) exec() runExecutor {
 
 func (s *runState) scenarios() runScenarioRunner {
 	return runScenarioRunner{s}
+}
+
+func (s *runState) trackPhase(name string) func() {
+	start := time.Now().UTC()
+	return func() {
+		end := time.Now().UTC()
+		s.phaseMu.Lock()
+		s.phases = append(s.phases, workloadPhaseSpan{phase: name, start: start, end: end})
+		s.phaseMu.Unlock()
+	}
+}
+
+func (s *runState) phaseAt(ts time.Time) string {
+	s.phaseMu.Lock()
+	defer s.phaseMu.Unlock()
+	// Check most specific (innermost / latest started) span containing ts.
+	for i := len(s.phases) - 1; i >= 0; i-- {
+		span := s.phases[i]
+		if !ts.Before(span.start) && !ts.After(span.end) {
+			return span.phase
+		}
+	}
+	return ""
 }
 
 const soakCycleInterval = 5 * time.Second

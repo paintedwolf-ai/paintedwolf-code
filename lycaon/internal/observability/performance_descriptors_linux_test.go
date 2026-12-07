@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -29,6 +31,26 @@ func TestRuntimeDescriptorsRemainObservableWhenNondumpable(t *testing.T) {
 	if record.Kind != "runtime" || record.Runtime == nil || record.Runtime.Gauges["process_fds"] <= 0 {
 		t.Fatalf("nondumpable process omitted its positive descriptor measurement: %+v", record.Runtime)
 	}
+	allowed := make(map[string]bool)
+	for _, name := range descriptors.FDClassNames() {
+		allowed[name] = true
+	}
+	var classSum int64
+	for k, v := range record.Runtime.Gauges {
+		if strings.HasPrefix(k, "process_fd_class_") {
+			cls := strings.TrimPrefix(k, "process_fd_class_")
+			if !allowed[cls] {
+				t.Fatalf("unbounded process_fd_class gauge %q", k)
+			}
+			classSum += v
+		}
+	}
+	if classSum != record.Runtime.Gauges["process_fds"] {
+		t.Fatalf("sum(process_fd_class_*) = %d, want process_fds = %d", classSum, record.Runtime.Gauges["process_fds"])
+	}
+	if record.Runtime.Gauges["active_op_probe.op"] != 1 {
+		t.Fatalf("active_op_probe.op = %d, want 1", record.Runtime.Gauges["active_op_probe.op"])
+	}
 }
 
 func TestRuntimeDescriptorsNondumpableHelper(t *testing.T) {
@@ -45,7 +67,9 @@ func TestRuntimeDescriptorsNondumpableHelper(t *testing.T) {
 	if value != 0 {
 		t.Fatalf("isolated resource helper dumpability = %d, want 0", value)
 	}
+	op := StartPerformanceOperation("probe.op", nil)
 	RecordRuntimeSample(nil)
+	op.End("ok")
 	closePerformance()
 }
 
