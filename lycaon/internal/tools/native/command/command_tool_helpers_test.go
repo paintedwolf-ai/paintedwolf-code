@@ -76,6 +76,7 @@ type pipelineCheckpointMgr struct {
 	directIP    *approvalstate.DirectIPCapabilityRuntime
 	writeRootRT *approvalstate.SandboxPathGrantRuntime
 	readPathRT  *approvalstate.SandboxPathGrantRuntime
+	decline     bool
 }
 
 func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
@@ -98,6 +99,14 @@ func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.Ch
 func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.decline {
+		return &hitl.CheckpointResponse{
+			CheckpointID: checkpointID,
+			Status:       hitl.DecisionStatusRejected,
+			ResolvedBy:   "human",
+			Result:       &hitl.DecisionResult{Approved: false, OptionID: "deny"},
+		}, nil
+	}
 	idx := len(m.plans) - 1
 	plan := m.plans[idx]
 	req := m.requests[idx]
@@ -302,45 +311,11 @@ func tailPipeOperation() command.NativeOperation {
 	}
 }
 
-// TestUA06SwiftBuildTailPipelineFixtureRaisesOneCard replays the dev-store
-// `swift build 2>&1 | tail -n 30` call with two declared write_root folders
-// (evidence.md §1.2) and verifies it raises exactly ONE card before the run.
-func TestUA06SwiftBuildTailPipelineFixtureRaisesOneCard(t *testing.T) {
-	af, mgr := newPipelineApprovalFixture(t)
-	binDir := t.TempDir()
-	swiftBin := filepath.Join(binDir, "swift")
-	testutil.FailErr(t, "write fake swift", os.WriteFile(swiftBin, []byte("#!/bin/sh\necho \"Build complete!\"\n"), 0755))
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	swiftpmDir := filepath.Join(t.TempDir(), "swiftpm")
-	tempItemsDir := filepath.Join(t.TempDir(), "TemporaryItems")
-	testutil.FailErr(t, "mkdir swiftpm", os.MkdirAll(swiftpmDir, 0700))
-	testutil.FailErr(t, "mkdir TemporaryItems", os.MkdirAll(tempItemsDir, 0700))
-
-	args := map[string]any{
-		"command": "swift build 2>&1 | tail -n 30",
-		"capability_request": map[string]any{
-			"write_root": []any{swiftpmDir, tempItemsDir},
-		},
-	}
-	out, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
-		return af.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
-	})
-	testutil.FailErr(t, "invoke swift build | tail fixture", err)
-	if !strings.Contains(out, "Build complete!") {
-		t.Fatalf("unexpected pipeline output: %q", out)
-	}
-	if got := mgr.cardCount(); got != 1 {
-		t.Fatalf("swift build | tail fixture raised %d cards, want 1", got)
-	}
-	if len(mgr.plans[0].PathSubjects) != 2 {
-		t.Fatalf("expected 2 path subjects on the single card, got %d", len(mgr.plans[0].PathSubjects))
-	}
-}
-
-// TestI5PipelineDeclarationsOncePerCallProperty verifies I5 across generated
-// pipelines of 2–5 steps combining declared write roots, read paths, direct
-// network, known hosts, and host execution.
+// TestI5PipelineDeclarationsOncePerCallProperty verifies I5 across the fixed
+// dev-store `swift build 2>&1 | tail -n 30` call (iter == 0, evidence.md §1.2)
+// and generated pipelines of 2–5 steps combining declared write roots, read
+// paths, direct network, known hosts, and host execution — checking both
+// approval (at most one card) and decline (refused once, zero grants installed).
 func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 	seed := int64(20261207)
 	if raw := strings.TrimSpace(os.Getenv("I5_SEED")); raw != "" {
@@ -351,68 +326,97 @@ func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 	rng := rand.New(rand.NewSource(seed))
 	binDir := t.TempDir()
 	swiftBin := filepath.Join(binDir, "swift")
-	testutil.FailErr(t, "write fake swift", os.WriteFile(swiftBin, []byte("#!/bin/sh\necho \"step ok\"\n"), 0755))
+	testutil.FailErr(t, "write fake swift", os.WriteFile(swiftBin, []byte("#!/bin/sh\necho \"Build complete!\"\n"), 0755))
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	for iter := 0; iter < 16; iter++ {
 		af, mgr := newPipelineApprovalFixture(t)
-		steps := 2 + rng.Intn(4) // 2 to 5 steps
-		parts := make([]string, 0, steps)
-		parts = append(parts, fmt.Sprintf("swift build --step-%d", iter))
-		for s := 1; s < steps; s++ {
-			if rng.Intn(2) == 0 {
-				parts = append(parts, "tail -n 10")
-			} else {
-				parts = append(parts, "cat")
-			}
-		}
-		pipelineCmd := strings.Join(parts, " | ")
+		var (
+			steps         int
+			pipelineCmd   string
+			numWriteRoots int
+			numReadPaths  int
+			withDirectIP  bool
+			withKnownHost bool
+			withHostExec  bool
+			args          map[string]any
+		)
 
-		numWriteRoots := rng.Intn(3)
-		numReadPaths := rng.Intn(3)
-		withDirectIP := rng.Intn(2) == 1
-		withKnownHost := withDirectIP && rng.Intn(2) == 1
-		withHostExec := rng.Intn(2) == 1
-
-		capReq := map[string]any{}
-		if numWriteRoots > 0 {
-			roots := make([]any, 0, numWriteRoots)
-			for i := 0; i < numWriteRoots; i++ {
-				dir := filepath.Join(t.TempDir(), fmt.Sprintf("pw-%d-%d", iter, i))
-				testutil.FailErr(t, "mkdir write root", os.MkdirAll(dir, 0700))
-				roots = append(roots, dir)
-			}
-			capReq["write_root"] = roots
-		}
-		if numReadPaths > 0 {
-			paths := make([]any, 0, numReadPaths)
-			for i := 0; i < numReadPaths; i++ {
-				file := filepath.Join(t.TempDir(), fmt.Sprintf("pr-%d-%d.txt", iter, i))
-				testutil.FailErr(t, "write read file", os.WriteFile(file, []byte("data"), 0600))
-				paths = append(paths, file)
-			}
-			capReq["read_path"] = paths
-		}
-		if withDirectIP {
-			t.Setenv("LYCAON_SANDBOX_NETWORK", "")
-			dip := map[string]any{}
-			if withKnownHost {
-				dip["declared_destinations"] = []any{fmt.Sprintf("pipe-%d.example.test", iter)}
-			}
-			capReq["direct_ip"] = dip
-		} else {
+		if iter == 0 {
+			// Fixed first draw: dev-store `swift build 2>&1 | tail -n 30` with two write_root dirs.
+			steps = 2
+			pipelineCmd = "swift build 2>&1 | tail -n 30"
+			numWriteRoots = 2
 			t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
-		}
-		if withHostExec {
-			capReq["host_execution"] = true
+			swiftpmDir := filepath.Join(t.TempDir(), "swiftpm")
+			tempItemsDir := filepath.Join(t.TempDir(), "TemporaryItems")
+			testutil.FailErr(t, "mkdir swiftpm", os.MkdirAll(swiftpmDir, 0700))
+			testutil.FailErr(t, "mkdir TemporaryItems", os.MkdirAll(tempItemsDir, 0700))
+			args = map[string]any{
+				"command": pipelineCmd,
+				"capability_request": map[string]any{
+					"write_root": []any{swiftpmDir, tempItemsDir},
+				},
+			}
+		} else {
+			steps = 2 + rng.Intn(4) // 2 to 5 steps
+			parts := make([]string, 0, steps)
+			parts = append(parts, fmt.Sprintf("swift build --step-%d", iter))
+			for s := 1; s < steps; s++ {
+				if rng.Intn(2) == 0 {
+					parts = append(parts, "tail -n 10")
+				} else {
+					parts = append(parts, "cat")
+				}
+			}
+			pipelineCmd = strings.Join(parts, " | ")
+
+			numWriteRoots = rng.Intn(3)
+			numReadPaths = rng.Intn(3)
+			withDirectIP = rng.Intn(2) == 1
+			withKnownHost = withDirectIP && rng.Intn(2) == 1
+			withHostExec = rng.Intn(2) == 1
+
+			capReq := map[string]any{}
+			if numWriteRoots > 0 {
+				roots := make([]any, 0, numWriteRoots)
+				for i := 0; i < numWriteRoots; i++ {
+					dir := filepath.Join(t.TempDir(), fmt.Sprintf("pw-%d-%d", iter, i))
+					testutil.FailErr(t, "mkdir write root", os.MkdirAll(dir, 0700))
+					roots = append(roots, dir)
+				}
+				capReq["write_root"] = roots
+			}
+			if numReadPaths > 0 {
+				paths := make([]any, 0, numReadPaths)
+				for i := 0; i < numReadPaths; i++ {
+					file := filepath.Join(t.TempDir(), fmt.Sprintf("pr-%d-%d.txt", iter, i))
+					testutil.FailErr(t, "write read file", os.WriteFile(file, []byte("data"), 0600))
+					paths = append(paths, file)
+				}
+				capReq["read_path"] = paths
+			}
+			if withDirectIP {
+				t.Setenv("LYCAON_SANDBOX_NETWORK", "")
+				dip := map[string]any{}
+				if withKnownHost {
+					dip["declared_destinations"] = []any{fmt.Sprintf("pipe-%d.example.test", iter)}
+				}
+				capReq["direct_ip"] = dip
+			} else {
+				t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+			}
+			if withHostExec {
+				capReq["host_execution"] = true
+			}
+
+			args = map[string]any{"command": pipelineCmd}
+			if len(capReq) > 0 {
+				args["capability_request"] = capReq
+			}
 		}
 
-		args := map[string]any{"command": pipelineCmd}
-		if len(capReq) > 0 {
-			args["capability_request"] = capReq
-		}
-
-		_, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+		out, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
 			return af.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
 		})
 		if err != nil {
@@ -423,9 +427,39 @@ func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 			t.Fatalf("seed=%d iter=%d steps=%d (write=%d read=%d directIP=%v host=%v hostExec=%v): invoke error: %v (data=%+v)",
 				seed, iter, steps, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, err, detail)
 		}
-		if cards := mgr.cardCount(); cards > 1 {
+		cards := mgr.cardCount()
+		if cards > 1 {
 			t.Fatalf("I5 VIOLATION seed=%d iter=%d steps=%d (write=%d read=%d directIP=%v host=%v hostExec=%v): raised %d cards before run, want <= 1",
 				seed, iter, steps, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, cards)
+		}
+		if iter == 0 {
+			if !strings.Contains(out, "Build complete!") {
+				t.Fatalf("unexpected dev-store pipeline output: %q", out)
+			}
+			if cards != 1 || len(mgr.plans[0].PathSubjects) != 2 {
+				t.Fatalf("dev-store swift build | tail draw raised %d cards with %d path subjects, want 1 card with 2 path subjects",
+					cards, len(mgr.plans[0].PathSubjects))
+			}
+		}
+
+		// Decline path: whenever a card was raised, declining refuses once and installs zero grants.
+		if cards == 1 {
+			afDecline, mgrDecline := newPipelineApprovalFixture(t)
+			mgrDecline.decline = true
+			if _, declineErr := afDecline.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+				return afDecline.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
+			}); declineErr == nil {
+				t.Fatalf("seed=%d iter=%d: declined pipeline call succeeded", seed, iter)
+			}
+			if got := mgrDecline.cardCount(); got != 1 {
+				t.Fatalf("seed=%d iter=%d: declined pipeline call raised %d cards, want 1", seed, iter, got)
+			}
+			if len(mgrDecline.writeRootRT.SessionWriteRoots(testdbseed.DefaultSessionID, testdbseed.DefaultProjectID)) != 0 {
+				t.Fatalf("seed=%d iter=%d: declined pipeline call installed write_root grant", seed, iter)
+			}
+			if len(mgrDecline.readPathRT.SessionWriteRoots(testdbseed.DefaultSessionID, testdbseed.DefaultProjectID)) != 0 {
+				t.Fatalf("seed=%d iter=%d: declined pipeline call installed read_path grant", seed, iter)
+			}
 		}
 	}
 }

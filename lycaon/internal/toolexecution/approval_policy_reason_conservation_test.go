@@ -2,7 +2,6 @@ package toolexecution_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math/rand"
 	"net/url"
@@ -363,220 +362,14 @@ func (h *ua06Harness) toolContext(callID string) tools.ToolContext {
 	}
 }
 
-// TestUA06CurlFixtureRaisesOneComposedCard replays the dev-store curl call
-// (evidence.md §1.2: direct_ip + www.gutenberg.org + Approve http_request)
-// and verifies it raises exactly ONE composed card, approves the in-run hop
-// with zero additional cards, still asks on redirects to another origin, and
-// refuses cleanly on decline.
-func TestUA06CurlFixtureRaisesOneComposedCard(t *testing.T) {
-	h := newUA06Harness(t, []settings.ApprovalRule{
-		{Category: settings.ApprovalCategoryTool, Pattern: "http_request", Effect: settings.ApprovalEffectAsk},
-	})
-	gutenbergURL, err := url.Parse("https://www.gutenberg.org/files/1342/1342-0.txt")
-	testutil.FailErr(t, "parse gutenberg url", err)
-	redirectURL, err := url.Parse("https://other-origin.example/redirect.txt")
-	testutil.FailErr(t, "parse redirect url", err)
-
-	handlerRan := false
-	testutil.FailErr(t, "register http_request", h.registry.Register("http_request", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
-		handlerRan = true
-		if !tc.Direct.DirectIPAuthorized {
-			return "", fmt.Errorf("expected direct_ip authorized on handler")
-		}
-		ctx = egressgate.WithReviewedRecipients(ctx)
-		ctx = egressgate.WithAttribution(ctx, confine.EgressCommand{
-			SessionID:     tc.Identity.SessionID,
-			RootSessionID: tc.ChatSessionID(),
-			ProjectID:     tc.Identity.ProjectID,
-			ProjectDir:    tc.ActiveRootPath(),
-			ToolCallID:    tc.Identity.ToolCallID,
-			Image:         "http_request",
-			ToolName:      "http_request",
-			ActionID:      tc.EffectActionID(),
-		})
-		defer confine.ForgetEgressAction(tc.Identity.SessionID, tc.EffectActionID())
-		if err := egressgate.AwaitHTTPHop(ctx, gutenbergURL, "GET", ""); err != nil {
-			return "", fmt.Errorf("known host hop should be pre-approved: %w", err)
-		}
-		return "ok", nil
-	}))
-
-	args := map[string]any{
-		"url":    gutenbergURL.String(),
-		"method": "GET",
-		"capability_request": map[string]any{
-			"direct_ip": map[string]any{
-				"declared_destinations": []any{"www.gutenberg.org"},
-			},
-		},
-	}
-
-	// 1. Approve composed card (once): exactly 1 card before run, 0 cards on known-host hop.
-	h.mgr.chooseRung = hitl.ApprovalRungOnce
-	out, err := h.executor.Invoke(t.Context(), "http_request", args, h.toolContext("call_ba119d37"))
-	testutil.FailErr(t, "invoke curl fixture", err)
-	if out != "ok" || !handlerRan {
-		t.Fatalf("handler out=%q ran=%v, want ok/true", out, handlerRan)
-	}
-	if got := h.mgr.cardCount(); got != 1 {
-		var titles []string
-		for _, p := range h.mgr.plans {
-			titles = append(titles, fmt.Sprintf("%s(%s)", p.Subject.Title, p.Subject.Kind))
-		}
-		t.Fatalf("curl fixture raised %d cards %v, want 1", got, titles)
-	}
-	plan := h.mgr.plans[0]
-	if plan.Subject.Kind != hitl.ApprovalSubjectActionSet {
-		t.Fatalf("composed curl subject kind = %q, want %q", plan.Subject.Kind, hitl.ApprovalSubjectActionSet)
-	}
-	var targetKinds []string
-	for _, tgt := range plan.Subject.Targets {
-		targetKinds = append(targetKinds, tgt.Kind)
-	}
-	if !slices.Contains(targetKinds, "direct_ip") {
-		t.Fatalf("composed curl plan missing direct_ip target: %+v", plan.Subject.Targets)
-	}
-	if len(plan.Subject.Targets) < 3 {
-		t.Fatalf("expected >= 3 targets (direct_ip, host, tool policy), got %d: %+v", len(plan.Subject.Targets), plan.Subject.Targets)
-	}
-	if raw, err := json.MarshalIndent(plan, "", "  "); err == nil {
-		t.Logf("UA06_CURL_COMPOSED_CARD_JSON:\n%s", string(raw))
-	}
-
-	// 2. Verify redirect to another origin still asks from egressgate.
-	ctx := egressgate.WithReviewedRecipients(t.Context())
-	ctx = egressgate.WithAttribution(ctx, confine.EgressCommand{
-		SessionID:     "sess-ua06",
-		RootSessionID: "sess-ua06",
-		ProjectID:     "proj-ua06",
-		ProjectDir:    h.root,
-		ToolCallID:    "call_redirect",
-		Image:         "http_request",
-		ToolName:      "http_request",
-		ActionID:      "act_redirect",
-	})
-	defer confine.ForgetEgressAction("sess-ua06", "act_redirect")
-	egressgate.ApproveRecipient(ctx, "https://www.gutenberg.org")
-	beforeRedirect := h.mgr.cardCount()
-	testutil.FailErr(t, "redirect hop", egressgate.AwaitHTTPHop(ctx, redirectURL, "GET", ""))
-	if h.mgr.cardCount() != beforeRedirect+1 {
-		t.Fatalf("redirect to another origin raised %d cards, want 1", h.mgr.cardCount()-beforeRedirect)
-	}
-
-	// 3. Decline composed card: refuses once, handler never runs.
-	h2 := newUA06Harness(t, []settings.ApprovalRule{
-		{Category: settings.ApprovalCategoryTool, Pattern: "http_request", Effect: settings.ApprovalEffectAsk},
-	})
-	h2.mgr.decline = true
-	declinedRan := false
-	testutil.FailErr(t, "register http_request", h2.registry.Register("http_request", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		declinedRan = true
-		return "ok", nil
-	}))
-	if _, err := h2.executor.Invoke(t.Context(), "http_request", args, h2.toolContext("call_ba119d37_decline")); err == nil {
-		t.Fatal("declined composed card unexpectedly succeeded")
-	}
-	if declinedRan {
-		t.Fatal("handler ran despite declined composed card")
-	}
-	if got := h2.mgr.cardCount(); got != 1 {
-		t.Fatalf("declined curl fixture raised %d cards, want 1", got)
-	}
-}
-
-// TestUA06ComposedCardInstallAndDeclineSemantics verifies:
-// - approving a composed card installs every item's grant (write_root, read_path, direct_ip, host, host_execution)
-// - declining refuses the call once with no grants installed
-// - an outright policy deny refuses before anything is asked (0 cards)
-func TestUA06ComposedCardInstallAndDeclineSemantics(t *testing.T) {
-	outsideWrite := filepath.Join(t.TempDir(), "write-dir")
-	outsideRead := filepath.Join(t.TempDir(), "read-file.txt")
-	testutil.FailErr(t, "mkdir outsideWrite", os.MkdirAll(outsideWrite, 0700))
-	testutil.FailErr(t, "write outsideRead", os.WriteFile(outsideRead, []byte("hello"), 0600))
-
-	args := map[string]any{
-		"command": "curl https://api.example.test/v1",
-		"capability_request": map[string]any{
-			"write_root": []any{outsideWrite},
-			"read_path":  []any{outsideRead},
-			"direct_ip": map[string]any{
-				"declared_destinations": []any{"api.example.test"},
-			},
-		},
-	}
-
-	// Approve at chat rung: every item's grant is installed, 1 card raised.
-	h := newUA06Harness(t, nil)
-	h.readDenyPaths = []string{outsideRead}
-	h.mgr.chooseRung = hitl.ApprovalRungChat
-	ran := false
-	testutil.FailErr(t, "register command", h.registry.Register("command", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
-		ran = true
-		if !tc.Direct.DirectIPAuthorized {
-			return "", fmt.Errorf("direct_ip not authorized")
-		}
-		return "ok", nil
-	}))
-	out, err := h.executor.Invoke(t.Context(), "command", args, h.toolContext("call-install"))
-	testutil.FailErr(t, "invoke composed approve", err)
-	if out != "ok" || !ran {
-		t.Fatalf("out=%q ran=%v", out, ran)
-	}
-	if got := h.mgr.cardCount(); got != 1 {
-		t.Fatalf("composed call raised %d cards, want 1", got)
-	}
-	if len(h.writeRootRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
-		t.Fatal("write_root grant was not installed")
-	}
-	if len(h.readPathRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
-		t.Fatal("read_path grant was not installed")
-	}
-
-	// Decline: 1 card raised, 0 grants installed, handler never runs.
-	hDecline := newUA06Harness(t, nil)
-	hDecline.readDenyPaths = []string{outsideRead}
-	hDecline.mgr.decline = true
-	declineRan := false
-	testutil.FailErr(t, "register command", hDecline.registry.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		declineRan = true
-		return "ok", nil
-	}))
-	if _, err := hDecline.executor.Invoke(t.Context(), "command", args, hDecline.toolContext("call-decline")); err == nil {
-		t.Fatal("declined call succeeded")
-	}
-	if declineRan {
-		t.Fatal("declined call ran handler")
-	}
-	if got := hDecline.mgr.cardCount(); got != 1 {
-		t.Fatalf("declined call raised %d cards, want 1", got)
-	}
-	if len(hDecline.writeRootRT.SessionWriteRoots("sess-ua06", "proj-ua06")) != 0 {
-		t.Fatal("declined call installed write_root grant")
-	}
-	if len(hDecline.readPathRT.SessionWriteRoots("sess-ua06", "proj-ua06")) != 0 {
-		t.Fatal("declined call installed read_path grant")
-	}
-
-	// Outright policy deny refuses BEFORE anything is asked (0 cards).
-	hDeny := newUA06Harness(t, []settings.ApprovalRule{
-		{Category: settings.ApprovalCategoryTool, Pattern: "command", Effect: settings.ApprovalEffectDeny},
-	})
-	testutil.FailErr(t, "register command", hDeny.registry.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		t.Fatal("denied call ran handler")
-		return "", nil
-	}))
-	if _, err := hDeny.executor.Invoke(t.Context(), "command", args, hDeny.toolContext("call-deny")); err == nil {
-		t.Fatal("denied call succeeded")
-	}
-	if got := hDeny.mgr.cardCount(); got != 0 {
-		t.Fatalf("outright policy deny raised %d cards before refusing, want 0", got)
-	}
-}
-
 // TestI5OneCardPerCallRandomizedProperty verifies systemic invariant I5
-// ("One tool call raises at most one card before it runs") across randomized
+// ("One tool call raises at most one card before it runs") across the fixed
+// dev-store curl call (iter == 0, evidence.md §1.2) and randomized
 // combinations of write roots, read paths, direct network, known hosts,
-// package installs, host execution, and tool policy asks.
+// package installs, host execution, and tool policy asks — checking approve
+// (grant installation and zero in-run cards on pre-approved hops), decline
+// (refused once with zero grants installed), and outright policy refusal
+// (zero cards raised).
 func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 	seed := int64(20261207)
 	if raw := strings.TrimSpace(os.Getenv("I5_SEED")); raw != "" {
@@ -587,20 +380,137 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 	rng := rand.New(rand.NewSource(seed))
 
 	for iter := 0; iter < 32; iter++ {
-		withToolPolicy := rng.Intn(2) == 1
-		isHTTP := rng.Intn(2) == 1
-		numWriteRoots := rng.Intn(3)
-		numReadPaths := rng.Intn(3)
-		withDirectIP := rng.Intn(2) == 1
-		withKnownHost := rng.Intn(2) == 1
-		withHostExec := !isHTTP && rng.Intn(2) == 1
-		withPkgInstall := !isHTTP && !withDirectIP && !withHostExec && rng.Intn(3) == 0
+		var (
+			withToolPolicy bool
+			isHTTP         bool
+			numWriteRoots  int
+			numReadPaths   int
+			withDirectIP   bool
+			withKnownHost  bool
+			withHostExec   bool
+			withPkgInstall bool
+			chooseRung     hitl.ApprovalRung
+			toolName       string
+			args           map[string]any
+			inRunHopURLs   []string
+			readDenyPaths  []string
+		)
+
+		if iter == 0 {
+			// Fixed first draw: dev-store curl call (evidence.md §1.2).
+			withToolPolicy = true
+			isHTTP = true
+			withDirectIP = true
+			withKnownHost = true
+			chooseRung = hitl.ApprovalRungOnce
+			toolName = "http_request"
+			gutenbergRaw := "https://www.gutenberg.org/files/1342/1342-0.txt"
+			inRunHopURLs = []string{gutenbergRaw}
+			args = map[string]any{
+				"url":    gutenbergRaw,
+				"method": "GET",
+				"capability_request": map[string]any{
+					"direct_ip": map[string]any{
+						"declared_destinations": []any{"www.gutenberg.org"},
+					},
+				},
+			}
+		} else {
+			withToolPolicy = rng.Intn(2) == 1
+			isHTTP = rng.Intn(2) == 1
+			numWriteRoots = rng.Intn(3)
+			numReadPaths = rng.Intn(3)
+			withDirectIP = rng.Intn(2) == 1
+			withKnownHost = rng.Intn(2) == 1
+			withHostExec = !isHTTP && rng.Intn(2) == 1
+			withPkgInstall = !isHTTP && !withDirectIP && !withHostExec && rng.Intn(3) == 0
+			if rng.Intn(2) == 0 {
+				chooseRung = hitl.ApprovalRungChat
+			} else {
+				chooseRung = hitl.ApprovalRungOnce
+			}
+			toolName = "command"
+			if isHTTP {
+				toolName = "http_request"
+			}
+
+			host := fmt.Sprintf("host-%d.example.test", iter)
+			urlForms := []string{
+				fmt.Sprintf("https://%s/resource", host),
+				fmt.Sprintf("http://%s/resource", host),
+				fmt.Sprintf("https://%s:8443/resource", host),
+			}
+			declaredForms := []string{
+				host,
+				fmt.Sprintf("%s:8443", host),
+				fmt.Sprintf("https://%s/resource", host),
+				fmt.Sprintf("http://%s/resource", host),
+			}
+			selectedURL := urlForms[rng.Intn(len(urlForms))]
+			selectedDeclared := declaredForms[rng.Intn(len(declaredForms))]
+			if isHTTP {
+				if withKnownHost {
+					inRunHopURLs = append(inRunHopURLs, selectedURL)
+				}
+				if withDirectIP && withKnownHost {
+					if strings.Contains(selectedDeclared, "://") {
+						inRunHopURLs = append(inRunHopURLs, selectedDeclared)
+					} else {
+						inRunHopURLs = append(inRunHopURLs, "https://"+selectedDeclared+"/declared")
+					}
+				}
+			}
+
+			args = map[string]any{}
+			if isHTTP {
+				if withKnownHost {
+					args["url"] = selectedURL
+				} else {
+					args["url"] = "https://example.test/default"
+				}
+				args["method"] = "GET"
+			} else if withPkgInstall {
+				args["command"] = "uv pip install pytest==9.2.0"
+			} else {
+				args["command"] = fmt.Sprintf("echo iter-%d", iter)
+			}
+
+			capReq := map[string]any{}
+			if !isHTTP && numWriteRoots > 0 {
+				roots := make([]any, 0, numWriteRoots)
+				for i := 0; i < numWriteRoots; i++ {
+					dir := filepath.Join(t.TempDir(), fmt.Sprintf("w-%d-%d", iter, i))
+					testutil.FailErr(t, "mkdir write root", os.MkdirAll(dir, 0700))
+					roots = append(roots, dir)
+				}
+				capReq["write_root"] = roots
+			}
+			if !isHTTP && numReadPaths > 0 {
+				paths := make([]any, 0, numReadPaths)
+				for i := 0; i < numReadPaths; i++ {
+					file := filepath.Join(t.TempDir(), fmt.Sprintf("r-%d-%d.txt", iter, i))
+					testutil.FailErr(t, "write read file", os.WriteFile(file, []byte("x"), 0600))
+					paths = append(paths, file)
+					readDenyPaths = append(readDenyPaths, file)
+				}
+				capReq["read_path"] = paths
+			}
+			if withDirectIP {
+				dip := map[string]any{}
+				if withKnownHost {
+					dip["declared_destinations"] = []any{selectedDeclared}
+				}
+				capReq["direct_ip"] = dip
+			}
+			if withHostExec {
+				capReq["host_execution"] = true
+			}
+			if len(capReq) > 0 {
+				args["capability_request"] = capReq
+			}
+		}
 
 		var rules []settings.ApprovalRule
-		toolName := "command"
-		if isHTTP {
-			toolName = "http_request"
-		}
 		if withToolPolicy {
 			rules = append(rules, settings.ApprovalRule{
 				Category: settings.ApprovalCategoryTool,
@@ -608,42 +518,21 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 				Effect:   settings.ApprovalEffectAsk,
 			})
 		}
+
+		// 1. Approve path: at most 1 card, handler runs, pre-approved hops raise 0 cards,
+		// and chat-rung approvals install path grants.
 		h := newUA06Harness(t, rules)
-		h.mgr.chooseRung = hitl.ApprovalRungOnce
-
-		host := fmt.Sprintf("host-%d.example.test", iter)
-		// Draw URL and declared-destination forms from the general form generator
-		// (https URL, plain http URL, explicit-port URL, bare host, host:port).
-		urlForms := []string{
-			fmt.Sprintf("https://%s/resource", host),
-			fmt.Sprintf("http://%s/resource", host),
-			fmt.Sprintf("https://%s:8443/resource", host),
-		}
-		declaredForms := []string{
-			host,
-			fmt.Sprintf("%s:8443", host),
-			fmt.Sprintf("https://%s/resource", host),
-			fmt.Sprintf("http://%s/resource", host),
-		}
-		selectedURL := urlForms[rng.Intn(len(urlForms))]
-		selectedDeclared := declaredForms[rng.Intn(len(declaredForms))]
-		var inRunHopURLs []string
-		if isHTTP {
-			if withKnownHost {
-				inRunHopURLs = append(inRunHopURLs, selectedURL)
-			}
-			if withDirectIP && withKnownHost {
-				if strings.Contains(selectedDeclared, "://") {
-					inRunHopURLs = append(inRunHopURLs, selectedDeclared)
-				} else {
-					inRunHopURLs = append(inRunHopURLs, "https://"+selectedDeclared+"/declared")
-				}
-			}
-		}
-
+		h.readDenyPaths = readDenyPaths
+		h.mgr.chooseRung = chooseRung
+		handlerRan := false
 		testutil.FailErr(t, "register "+toolName, h.registry.Register(toolName, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+			handlerRan = true
+			if withDirectIP && !tc.Direct.DirectIPAuthorized {
+				return "", fmt.Errorf("expected direct_ip authorized on handler")
+			}
 			if len(inRunHopURLs) > 0 {
-				hopCtx := egressgate.WithAttribution(ctx, tools.HTTPRequestEgressAttribution(tc))
+				hopCtx := egressgate.WithReviewedRecipients(ctx)
+				hopCtx = egressgate.WithAttribution(hopCtx, tools.HTTPRequestEgressAttribution(tc))
 				defer confine.ForgetEgressAction(tc.Identity.SessionID, tc.EffectActionID())
 				for _, hopRaw := range inRunHopURLs {
 					hopURL, parseErr := url.Parse(hopRaw)
@@ -658,61 +547,104 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			return "ok", nil
 		}))
 
-		args := map[string]any{}
-		if isHTTP {
-			if withKnownHost {
-				args["url"] = selectedURL
-			} else {
-				args["url"] = "https://example.test/default"
-			}
-			args["method"] = "GET"
-		} else if withPkgInstall {
-			args["command"] = "uv pip install pytest==9.2.0"
-		} else {
-			args["command"] = fmt.Sprintf("echo iter-%d", iter)
-		}
-
-		capReq := map[string]any{}
-		if !isHTTP && numWriteRoots > 0 {
-			roots := make([]any, 0, numWriteRoots)
-			for i := 0; i < numWriteRoots; i++ {
-				dir := filepath.Join(t.TempDir(), fmt.Sprintf("w-%d-%d", iter, i))
-				testutil.FailErr(t, "mkdir write root", os.MkdirAll(dir, 0700))
-				roots = append(roots, dir)
-			}
-			capReq["write_root"] = roots
-		}
-		if !isHTTP && numReadPaths > 0 {
-			paths := make([]any, 0, numReadPaths)
-			for i := 0; i < numReadPaths; i++ {
-				file := filepath.Join(t.TempDir(), fmt.Sprintf("r-%d-%d.txt", iter, i))
-				testutil.FailErr(t, "write read file", os.WriteFile(file, []byte("x"), 0600))
-				paths = append(paths, file)
-			}
-			capReq["read_path"] = paths
-		}
-		if withDirectIP {
-			dip := map[string]any{}
-			if withKnownHost {
-				dip["declared_destinations"] = []any{selectedDeclared}
-			}
-			capReq["direct_ip"] = dip
-		}
-		if withHostExec {
-			capReq["host_execution"] = true
-		}
-		if len(capReq) > 0 {
-			args["capability_request"] = capReq
-		}
-
-		_, err := h.executor.Invoke(t.Context(), toolName, args, h.toolContext(fmt.Sprintf("i5-call-%d", iter)))
+		out, err := h.executor.Invoke(t.Context(), toolName, args, h.toolContext(fmt.Sprintf("i5-call-%d", iter)))
 		if err != nil {
 			t.Fatalf("seed=%d iter=%d tool=%s (write=%d read=%d directIP=%v host=%v hostExec=%v pkg=%v policy=%v): invoke error: %v",
 				seed, iter, toolName, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, withPkgInstall, withToolPolicy, err)
 		}
-		if cards := h.mgr.cardCount(); cards > 1 {
+		if out != "ok" || !handlerRan {
+			t.Fatalf("seed=%d iter=%d: handler out=%q ran=%v, want ok/true", seed, iter, out, handlerRan)
+		}
+		cards := h.mgr.cardCount()
+		if cards > 1 {
 			t.Fatalf("I5 VIOLATION seed=%d iter=%d tool=%s (write=%d read=%d directIP=%v host=%v hostExec=%v pkg=%v policy=%v): raised %d cards before run, want <= 1",
 				seed, iter, toolName, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, withPkgInstall, withToolPolicy, cards)
+		}
+		if chooseRung == hitl.ApprovalRungChat {
+			if !isHTTP && numWriteRoots > 0 && len(h.writeRootRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
+				t.Fatalf("seed=%d iter=%d: write_root grant was not installed after chat approval", seed, iter)
+			}
+			if !isHTTP && numReadPaths > 0 && len(h.readPathRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
+				t.Fatalf("seed=%d iter=%d: read_path grant was not installed after chat approval", seed, iter)
+			}
+		}
+		if iter == 0 {
+			if cards != 1 {
+				t.Fatalf("dev-store curl draw raised %d cards, want 1", cards)
+			}
+			plan := h.mgr.plans[0]
+			if plan.Subject.Kind != hitl.ApprovalSubjectActionSet {
+				t.Fatalf("composed curl subject kind = %q, want %q", plan.Subject.Kind, hitl.ApprovalSubjectActionSet)
+			}
+			var targetKinds []string
+			for _, tgt := range plan.Subject.Targets {
+				targetKinds = append(targetKinds, tgt.Kind)
+			}
+			if !slices.Contains(targetKinds, "direct_ip") || len(plan.Subject.Targets) < 3 {
+				t.Fatalf("composed curl plan missing expected targets: %+v", plan.Subject.Targets)
+			}
+			// Redirect to another origin still asks from egressgate.
+			redirectURL, parseErr := url.Parse("https://other-origin.example/redirect.txt")
+			testutil.FailErr(t, "parse redirect url", parseErr)
+			rCtx := egressgate.WithReviewedRecipients(t.Context())
+			rCtx = egressgate.WithAttribution(rCtx, confine.EgressCommand{
+				SessionID: "sess-ua06", RootSessionID: "sess-ua06", ProjectID: "proj-ua06",
+				ProjectDir: h.root, ToolCallID: "call_redirect", Image: "http_request",
+				ToolName: "http_request", ActionID: "act_redirect",
+			})
+			defer confine.ForgetEgressAction("sess-ua06", "act_redirect")
+			egressgate.ApproveRecipient(rCtx, "https://www.gutenberg.org")
+			beforeRedirect := h.mgr.cardCount()
+			testutil.FailErr(t, "redirect hop", egressgate.AwaitHTTPHop(rCtx, redirectURL, "GET", ""))
+			if h.mgr.cardCount() != beforeRedirect+1 {
+				t.Fatalf("redirect to another origin raised %d cards, want 1", h.mgr.cardCount()-beforeRedirect)
+			}
+		}
+
+		// 2. Decline path: whenever a card was raised, declining refuses once,
+		// never runs the handler, and installs zero grants.
+		if cards == 1 {
+			hDecline := newUA06Harness(t, rules)
+			hDecline.readDenyPaths = readDenyPaths
+			hDecline.mgr.decline = true
+			declineRan := false
+			testutil.FailErr(t, "register "+toolName, hDecline.registry.Register(toolName, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				declineRan = true
+				return "ok", nil
+			}))
+			if _, declineErr := hDecline.executor.Invoke(t.Context(), toolName, args, hDecline.toolContext(fmt.Sprintf("i5-decline-%d", iter))); declineErr == nil {
+				t.Fatalf("seed=%d iter=%d: declined call succeeded", seed, iter)
+			}
+			if declineRan {
+				t.Fatalf("seed=%d iter=%d: declined call ran handler", seed, iter)
+			}
+			if got := hDecline.mgr.cardCount(); got != 1 {
+				t.Fatalf("seed=%d iter=%d: declined call raised %d cards, want 1", seed, iter, got)
+			}
+			if len(hDecline.writeRootRT.SessionWriteRoots("sess-ua06", "proj-ua06")) != 0 {
+				t.Fatalf("seed=%d iter=%d: declined call installed write_root grant", seed, iter)
+			}
+			if len(hDecline.readPathRT.SessionWriteRoots("sess-ua06", "proj-ua06")) != 0 {
+				t.Fatalf("seed=%d iter=%d: declined call installed read_path grant", seed, iter)
+			}
+		}
+
+		// 3. Outright policy refusal (D10): refuses before anything is asked (0 cards).
+		if iter%4 == 0 {
+			hDeny := newUA06Harness(t, []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryTool, Pattern: toolName, Effect: settings.ApprovalEffectDeny},
+			})
+			hDeny.readDenyPaths = readDenyPaths
+			testutil.FailErr(t, "register "+toolName, hDeny.registry.Register(toolName, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				t.Fatalf("seed=%d iter=%d: denied call ran handler", seed, iter)
+				return "", nil
+			}))
+			if _, denyErr := hDeny.executor.Invoke(t.Context(), toolName, args, hDeny.toolContext(fmt.Sprintf("i5-deny-%d", iter))); denyErr == nil {
+				t.Fatalf("seed=%d iter=%d: denied call succeeded", seed, iter)
+			}
+			if got := hDeny.mgr.cardCount(); got != 0 {
+				t.Fatalf("seed=%d iter=%d: outright policy deny raised %d cards before refusing, want 0", seed, iter, got)
+			}
 		}
 	}
 }

@@ -20,6 +20,11 @@ const (
 	TransportSocksTCP    Transport = "socks_tcp"
 )
 
+// AllTransports returns every broker transport egressproxy admits.
+func AllTransports() []Transport {
+	return []Transport{TransportHTTPConnect, TransportHTTPRequest, TransportSocksTCP}
+}
+
 // Opaque reports whether this transport hands the broker an unreadable byte
 // stream. For an opaque transport the destination port is the protocol being
 // authorized, so every surface that names one — card copy, grant identity,

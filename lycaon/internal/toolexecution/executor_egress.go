@@ -387,7 +387,7 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 
 	if tool == "http_request" {
 		if dest, err := egressgate.ParseHTTPRequestTarget(args); err == nil && dest.UnixSocket == "" && dest.URL != nil {
-			if ep, ok := httpEndpointForURL(dest.URL, dest.Method, egressproxy.TransportHTTPRequest); ok {
+			if ep, ok := httpEndpointForURL(dest.URL, dest.Method); ok {
 				var ids []string
 				if dest.RecipientID != "" {
 					ids = []string{dest.RecipientID}
@@ -405,11 +405,7 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 			}
 			if strings.Contains(raw, "://") {
 				if target, err := outboundhttp.NormalizeURL(raw); err == nil && target != nil {
-					transport := egressproxy.TransportHTTPConnect
-					if tool == "http_request" || strings.EqualFold(target.Scheme, "http") {
-						transport = egressproxy.TransportHTTPRequest
-					}
-					if ep, ok := httpEndpointForURL(target, "GET", transport); ok {
+					if ep, ok := httpEndpointForURL(target, "GET"); ok {
 						recipientID, _ := secretmatch.HTTPDestination(target)
 						var ids []string
 						if recipientID != "" {
@@ -423,9 +419,6 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 			ep, err := egressproxy.ParseHTTPEndpoint(raw, egressproxy.TransportHTTPConnect)
 			if err != nil || ep.Host == "" {
 				continue
-			}
-			if ep.Port == 80 {
-				ep.Transport = egressproxy.TransportHTTPRequest
 			}
 			addTarget(ep, recipientIDsForHostPort(ep.Host, ep.Port))
 		}
@@ -441,7 +434,7 @@ func preRunEgressCommand(tool string, args map[string]any, tc tools.ToolContext)
 	return tools.CommandEgressIdentity(tc, tool, commandsurface.PrimaryCommandLine(args, nil))
 }
 
-func httpEndpointForURL(target *url.URL, method string, transport egressproxy.Transport) (egressproxy.Endpoint, bool) {
+func httpEndpointForURL(target *url.URL, method string) (egressproxy.Endpoint, bool) {
 	host := strings.ToLower(strings.TrimSpace(target.Hostname()))
 	if host == "" {
 		return egressproxy.Endpoint{}, false
@@ -450,22 +443,20 @@ func httpEndpointForURL(target *url.URL, method string, transport egressproxy.Tr
 	if port == "" {
 		port = strconv.Itoa(int(outboundhttp.DefaultPort(target.Scheme)))
 	}
-	ep, err := egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, port), transport)
+	ep, err := egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, port), egressproxy.TransportHTTPRequest)
 	if err != nil {
 		return egressproxy.Endpoint{}, false
 	}
-	if transport == egressproxy.TransportHTTPRequest {
-		method = strings.ToUpper(strings.TrimSpace(method))
-		if method == "" {
-			method = "GET"
-		}
-		path := target.EscapedPath()
-		if path == "" {
-			path = "/"
-		}
-		ep.RequestMethod = method
-		ep.RequestPath = path
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if method == "" {
+		method = "GET"
 	}
+	path := target.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	ep.RequestMethod = method
+	ep.RequestPath = path
 	return ep, true
 }
 

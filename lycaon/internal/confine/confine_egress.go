@@ -337,28 +337,16 @@ func DecidePreRunEgress(ctx context.Context, cmd EgressCommand, ep egressproxy.E
 }
 
 // RecordApprovedEgressAction records an approved pre-run egress decision in the
-// action's verdict cache so in-run dials for the same endpoint raise no card.
+// action's verdict cache under every transport egressproxy admits, so in-run
+// dials for that (host, port) raise no card regardless of transport.
 func RecordApprovedEgressAction(cmd EgressCommand, ep egressproxy.Endpoint, detection *EgressDetectionCitation) {
-	key := egressVerdictKey(cmd, cmd.EffectActionID(), ep, detection)
-	if key == "" {
-		return
+	for _, transport := range egressproxy.AllTransports() {
+		tEP := ep
+		tEP.Transport = transport
+		if key := egressVerdictKey(cmd, cmd.EffectActionID(), tEP, detection); key != "" {
+			egressBroker.verdict.Store(key, true)
+		}
 	}
-	egressBroker.verdict.Store(key, true)
-}
-
-// DecideConfinedProxyEndpoint runs the confined-proxy verdict path for an
-// attributed command and endpoint, matching what the in-run proxy calls.
-func DecideConfinedProxyEndpoint(ctx context.Context, cmd EgressCommand, ep egressproxy.Endpoint) egressproxy.EndpointDecision {
-	token := "proxy-" + cmd.EffectActionID()
-	egressBroker.mu.Lock()
-	egressBroker.tokens[token] = cmd
-	egressBroker.mu.Unlock()
-	defer func() {
-		egressBroker.mu.Lock()
-		delete(egressBroker.tokens, token)
-		egressBroker.mu.Unlock()
-	}()
-	return egressBroker.decideVerdictEndpoint(ctx, token, ep)
 }
 
 // loopbackConnectAuthority projects the boundary's local port grant.
