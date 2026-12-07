@@ -9,7 +9,7 @@ def serve(path: Path):
         import gi
         gi.require_version("Gdk", "3.0")
         gi.require_version("Gtk", "3.0")
-        from gi.repository import Gdk, GLib, Gtk
+        from gi.repository import Gdk, Gtk
     except (ImportError, ValueError):
         print(json.dumps({"event": "unavailable", "reason": "gtk3-typelib"}), flush=True)
         return
@@ -33,14 +33,18 @@ def serve(path: Path):
         if selection.set_uris([path.as_uri()]):
             report(event="offered", uri=path.as_uri())
 
-    def ready():
+    def ready(_widget, _clock):
+        # The window manager can relocate or temporarily cover a newly mapped source.
+        if not window.is_active() or not tile.get_mapped():
+            return True
         _, x, y = tile.get_window().get_origin()
         report(event="ready", x=x + tile.get_allocated_width() // 2, y=y + tile.get_allocated_height() // 2)
         return False
 
     tile.connect("drag-data-get", offer)
+    tile.add_tick_callback(ready)
     window.show_all()
-    GLib.idle_add(ready)
+    window.present()
     Gtk.main()
 
 

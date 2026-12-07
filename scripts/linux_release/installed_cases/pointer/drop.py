@@ -38,7 +38,10 @@ def drag_command(xdotool, start, end):
     if start == end:
         raise CaseUnavailable("GTK drag source obscures the destination")
     command = [xdotool, "mousemove", str(sx), str(sy), "mousedown", "1", "sleep", "0.15"]
-    for fraction in (.08, .25, .5, .75, 1):
+    # Cross GTK's drag threshold while the pointer is still inside its source tile.
+    dx, dy = ex - sx, ey - sy
+    initial = min(1, 16 / max(abs(dx), abs(dy)))
+    for fraction in sorted({initial, .08, .25, .5, .75, 1}):
         x, y = round(sx + (ex - sx) * fraction), round(sy + (ey - sy) * fraction)
         command.extend(["mousemove", str(x), str(y), "sleep", "0.12"])
     return [*command, "mouseup", "1"]
