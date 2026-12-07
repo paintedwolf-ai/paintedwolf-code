@@ -669,6 +669,30 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
     // Layout may run before deferred rendering receives a restore or native scroll.
     virtualizer.scrollOffset = Math.max(0, captured + pendingRowDrift + measurementShift);
   };
+  function traceSpacingAnchor(phase: string, pivot?: number, sizes: readonly RowSize[] = []) {
+    const context = window as unknown as { __geometryPhase?: string; __spacingReadingKey?: string };
+    if (!context.__spacingReadingKey || !context.__geometryPhase?.startsWith("spacing")) return;
+    virtualizer.getVirtualItemForOffset(virtualizer.scrollOffset ?? 0);
+    const desired = virtualizer.measurementsCache.find((item) => item.key === context.__spacingReadingKey);
+    if (!desired) return;
+    const viewport = opts.scrollElement();
+    const offset = virtualizer.scrollOffset;
+    denScrollDebugLog("scroll", "spacing-anchor", {
+      phase,
+      step: context.__geometryPhase,
+      pivot,
+      expectedIndex: desired.index,
+      expectedStart: Math.round(desired.start * 100) / 100,
+      offset,
+      rawTop: viewport?.scrollTop,
+      ownedTop: viewport ? scrollportMotionForViewport(viewport)?.offsetY() : undefined,
+      pendingRowDrift,
+      measurementShift,
+      origin: virtualizer.options.scrollMargin,
+      sizedNearAnchor: sizes.filter((row) => Math.abs(row.index - desired.index) <= 2)
+        .map((row) => String(row.index) + ":" + String(Math.round(row.size))).join(","),
+    });
+  }
   virtualizer.resizeItems = (sizes) => {
     if (sizes.length === 0) return;
     if (measurementDepth === 0) {
@@ -680,11 +704,13 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
       measurementAnchorIndex = carriedIndex >= 0
         ? Math.max(offsetAnchorIndex ?? 0, carriedIndex)
         : offsetAnchorIndex;
+      traceSpacingAnchor("before-resize", measurementAnchorIndex, sizes);
     }
     measurementDepth++;
     try {
       for (const { index, size } of sizes) virtualizer.resizeItem(index, size);
     } finally {
+      traceSpacingAnchor("after-resize", measurementAnchorIndex, sizes);
       measurementDepth--;
       if (measurementDepth === 0) measurementAnchorIndex = undefined;
       if (measurementDepth === 0 && measurementShift !== 0) {
@@ -870,6 +896,7 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
     if (!next.getScrollElement()) boundScrollElement = null;
     synchronizeScrollOffset();
     const anchor = readingAnchor(virtualizer);
+    traceSpacingAnchor("old-options", anchor?.index);
     const countBefore = virtualizer.options.count;
     const originBefore = virtualizer.options.scrollMargin;
     const basis = untrack(() => opts.estimateBasis?.());
@@ -884,6 +911,7 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
     const anchorSurvived = directlyPresent || regrouped;
     if (!pendingLanding) {
       carryRowChanges(anchor, countBefore, originBefore);
+      traceSpacingAnchor("new-options", anchor?.index);
     } else if (!anchorSurvived && virtualizer.options.count > 0) {
       const landing = pendingLanding;
       pendingLanding = undefined;

@@ -157,6 +157,9 @@ for (const following of [true, false]) {
     const { stream } = await seed(page, request);
     if (!following) { await trace(stream); await readHistory(page, stream); await stopTrace(page); }
     const reading = await position(stream);
+    if (!following) await page.evaluate((key) => {
+      (window as unknown as { __spacingReadingKey?: string }).__spacingReadingKey = key;
+    }, reading.key);
     await trace(stream);
     for (const spacing of [
       { messageGap: 4.8125 },
