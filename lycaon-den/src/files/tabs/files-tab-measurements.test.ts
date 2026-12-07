@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FileBufferKey, ProjectFilesState } from "../components/project-files-model.ts";
+import type { FileBufferKey } from "../components/project-files-model.ts";
+import { emptyFilesState, type ProjectFilesState } from "../documents/files-buffer-state.ts";
 import { createFilesTabMeasurements } from "./files-tab-measurements.ts";
 
 describe("createFilesTabMeasurements", () => {
@@ -46,9 +47,9 @@ describe("createFilesTabMeasurements", () => {
 
     const [aimedKey] = createSignal<FileBufferKey | null>(tabKey);
     const [state] = createSignal<ProjectFilesState>({
+      ...emptyFilesState(),
       order: [tabKey],
       activeKey: tabKey,
-      byKey: {},
     });
     let scrollActiveTabIntoView!: () => void;
     const dispose = createRoot((end) => {
