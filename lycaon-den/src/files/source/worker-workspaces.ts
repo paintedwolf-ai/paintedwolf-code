@@ -24,6 +24,7 @@ type ProjectWorkerState = {
   descriptors: Map<string, WorkerWorkspaceDescriptor>;
   order: string[];
   restore: Map<string, WorkerRestoreState>;
+  inFlightRestore: Map<string, Promise<RestoreWorkerWorkspaceResponse>>;
 };
 
 const byProject = new Map<string, ProjectWorkerState>();
@@ -64,7 +65,7 @@ function projectState(projectId: string): ProjectWorkerState {
   const pid = projectId.trim();
   let state = byProject.get(pid);
   if (!state) {
-    state = { descriptors: new Map(), order: [], restore: new Map() };
+    state = { descriptors: new Map(), order: [], restore: new Map(), inFlightRestore: new Map() };
     byProject.set(pid, state);
   }
   return state;
@@ -166,8 +167,8 @@ export function workerRestoreState(
   );
 }
 
-/** Runs explicit person-initiated Restore (D10) and records its materialize report. */
-export async function restoreWorkerWorkspace(
+/** Runs explicit person-initiated Restore (D10) single-flight per workspace and records its materialize report. */
+export function restoreWorkerWorkspace(
   client: LycaonClient,
   projectId: string,
   sessionId: string,
@@ -175,6 +176,8 @@ export async function restoreWorkerWorkspace(
 ): Promise<RestoreWorkerWorkspaceResponse> {
   const pid = projectId.trim();
   const state = projectState(pid);
+  const existing = state.inFlightRestore.get(workspaceKey);
+  if (existing) return existing;
   const current = state.restore.get(workspaceKey);
   state.restore.set(workspaceKey, {
     restoring: true,
@@ -182,38 +185,46 @@ export async function restoreWorkerWorkspace(
     report: current?.report ?? null,
   });
   bump();
-  try {
-    const response = await client.restoreWorkerWorkspace(sessionId, workspaceKey);
-    if (response.descriptor) {
-      state.descriptors.set(workspaceKey, response.descriptor);
-      if (!state.order.includes(workspaceKey)) state.order.push(workspaceKey);
+  const promise = (async () => {
+    try {
+      const response = await client.restoreWorkerWorkspace(sessionId, workspaceKey);
+      if (response.descriptor) {
+        state.descriptors.set(workspaceKey, response.descriptor);
+        if (!state.order.includes(workspaceKey)) state.order.push(workspaceKey);
+      }
+      const unavailableFiles = response.unavailable_files ?? [];
+      const substitutedFiles = response.substituted_files ?? [];
+      state.restore.set(workspaceKey, {
+        restoring: false,
+        error: null,
+        report:
+          unavailableFiles.length > 0 || substitutedFiles.length > 0
+            ? { unavailableFiles, substitutedFiles }
+            : null,
+      });
+      bump();
+      requestWorkerWorkspacesRefresh();
+      return response;
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error && error.message.trim()
+          ? error.message.trim()
+          : "Couldn't restore workspace.";
+      state.restore.set(workspaceKey, {
+        restoring: false,
+        error: message,
+        report: current?.report ?? null,
+      });
+      bump();
+      throw error;
+    } finally {
+      if (state.inFlightRestore.get(workspaceKey) === promise) {
+        state.inFlightRestore.delete(workspaceKey);
+      }
     }
-    const unavailableFiles = response.unavailable_files ?? [];
-    const substitutedFiles = response.substituted_files ?? [];
-    state.restore.set(workspaceKey, {
-      restoring: false,
-      error: null,
-      report:
-        unavailableFiles.length > 0 || substitutedFiles.length > 0
-          ? { unavailableFiles, substitutedFiles }
-          : null,
-    });
-    bump();
-    requestWorkerWorkspacesRefresh();
-    return response;
-  } catch (error: unknown) {
-    const message =
-      error instanceof Error && error.message.trim()
-        ? error.message.trim()
-        : "Couldn't restore workspace.";
-    state.restore.set(workspaceKey, {
-      restoring: false,
-      error: message,
-      report: current?.report ?? null,
-    });
-    bump();
-    throw error;
-  }
+  })();
+  state.inFlightRestore.set(workspaceKey, promise);
+  return promise;
 }
 
 export function clearWorkerWorkspacesForTests(): void {
