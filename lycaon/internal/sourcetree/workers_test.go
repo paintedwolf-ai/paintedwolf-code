@@ -139,7 +139,7 @@ func TestWorkerWorkspaces100CollapsedTakeZeroLeasesAndExpandReleasesCleanly(t *t
 }
 
 func TestWorkerWorkspacesMarksAncestorsAndLocate(t *testing.T) {
-	view, projectRoot := viewFixture(t)
+	view, _ := viewFixture(t)
 	outsideDir := t.TempDir()
 	testutil.FailErr(t, "write outside file", os.WriteFile(filepath.Join(outsideDir, "config-outside.ts"), []byte("out"), 0o600))
 	outside := Root{Root: sourcecatalog.Root{ID: uuid.NewString(), Path: outsideDir, OnDemand: true}, Label: "Outside"}
@@ -273,6 +273,18 @@ func TestWorkerWorkspacesMarksAncestorsAndLocate(t *testing.T) {
 		t.Fatalf("clean.ts row = %+v, want empty worker_change", cleanRow)
 	}
 
+	assertWorkerLocateAndIncarnationRefresh(t, view, resolver, frame, keyA, rootA, keyB, rootB)
+}
+
+func assertWorkerLocateAndIncarnationRefresh(
+	t *testing.T,
+	view *View,
+	resolver *stubWorkerResolver,
+	frame Frame,
+	keyA, rootA, keyB, rootB string,
+) {
+	t.Helper()
+
 	// Sticky ancestors for src/config.ts inside A must start at workspace row and never cross sections.
 	pres, err := view.Capture(t.Context())
 	testutil.FailErr(t, "capture presentation", err)
@@ -325,7 +337,6 @@ func TestWorkerWorkspacesMarksAncestorsAndLocate(t *testing.T) {
 		}
 		return false
 	})
-	_ = projectRoot
 }
 
 func TestWorkerWorkspacesConcurrentViewsAndExpiredPresentationReleaseLeases(t *testing.T) {
