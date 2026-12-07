@@ -67,3 +67,14 @@ class RecoveryProviderTests(unittest.TestCase):
         self.assertEqual(result["provider_id"], "recovery-id")
         self.assertEqual(ui.click.call_args_list[-1].args, ("Save key",))
         self.assertEqual(ui.fill.call_count,1)
+
+    def test_refused_provider_row_never_receives_a_key(self):
+        ui = MagicMock()
+        ui.__enter__.return_value = ui
+        row = MagicMock()
+        row.queryAction.return_value.doAction.return_value = False
+        with patch.object(fixture, "DesktopUI", return_value=ui), patch.object(fixture, "dismiss_first_run_gate"), \
+                patch.object(fixture, "open_ai_providers_settings"), patch.object(fixture, "unique_control", return_value=row):
+            with self.assertRaisesRegex(CaseFailed, "refused opening"):
+                fixture.save_and_use(object(), object(), ("fixture","recovery-id"))
+        ui.fill.assert_not_called()
