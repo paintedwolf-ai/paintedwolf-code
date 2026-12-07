@@ -4,7 +4,7 @@ import json
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from linux_release.hosted import update_source
 from linux_release.installed_cases import update_source_panel as panel
@@ -45,12 +45,42 @@ class SourcePanelTests(unittest.TestCase):
                  'Package database version: 1.1-1 (arm64). The running version is shown separately above.',
                  'Cached package candidate: 1.1-1 (arm64). It is not newer than the database version.',
                  'Source: Painted Wolf Code; suite: preview. Its release channel is independent of your upstream feed preference.')
-        ui.descendants.side_effect = [[check], [SimpleNamespace(name=text, getRole=lambda: 23) for text in texts]]
+        rows = []
+        for label in texts:
+            node = Mock()
+            node.name = ""
+            node.getRole.return_value = ui.api.ROLE_PARAGRAPH
+            node.queryText.return_value.characterCount = len(label)
+            node.queryText.return_value.getText.return_value = label
+            rows.append(node)
+        hidden = rows[-1]
+        scrolled = []
+        ui.visible.side_effect = lambda node, require_showing=True: node is not hidden or not require_showing or bool(scrolled)
+        hidden.queryComponent.return_value.scrollTo.side_effect = scrolled.append
+        ui.descendants.side_effect = [[check], rows, rows]
         with patch.object(panel.time, 'sleep'):
             observed = panel.rendered_facts(ui, RECORD, 'preview')
         self.assertEqual(set(observed['visible'].values()), set(texts))
         self.assertEqual(observed['navigation'], ['Check now'])
         check.queryAction.return_value.doAction.assert_called_once_with(0)
+        self.assertEqual(scrolled, [ui.api.SCROLL_ANYWHERE])
+
+    def test_session_requires_a_healthy_completed_installed_capture(self):
+        app = MagicMock()
+        app.__enter__.return_value = app
+        app.observations = {"capture_complete": True, "output_limit": False}
+        app.request.return_value = {"status": 200}
+        with (patch.object(panel, 'apt_candidate', return_value=RECORD),
+              patch.object(panel, 'InstalledApp', return_value=app), patch.object(panel, 'DesktopUI'),
+              patch.object(panel, 'dismiss_first_run_gate'), patch.object(panel, 'rendered_facts', return_value={"visible": {}})):
+            self.assertEqual(panel.observe(BINDING, 'preview')['package_candidate'], RECORD)
+            app.request.return_value = {"status": 503}
+            with self.assertRaises(CaseFailed):
+                panel.observe(BINDING, 'preview')
+            app.request.return_value = {"status": 200}
+            app.observations['output_limit'] = True
+            with self.assertRaises(CaseFailed):
+                panel.observe(BINDING, 'preview')
 
     def test_hosted_source_is_local_key_scoped_and_uses_the_unchanged_package(self):
         with tempfile.TemporaryDirectory() as directory:
