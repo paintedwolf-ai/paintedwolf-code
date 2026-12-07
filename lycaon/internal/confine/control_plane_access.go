@@ -281,7 +281,7 @@ func (c *Confinement) prepareControlPlaneEntries() error {
 		}
 		path := binding.ResolvedPath
 		loc := fseffect.Location{Root: filepath.Dir(path), Rel: filepath.Base(path)}
-		identity, err := fseffect.CreateApprovedFile(loc, binding.ParentIdentity)
+		identity, _, err := fseffect.CreateApprovedFile(loc, binding.ParentIdentity, 0o600)
 		if err != nil {
 			return err
 		}

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -23,10 +25,20 @@ func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 		Invocation: hitl.ActionInvocation{Tool: "read", Files: []string{file}},
 		Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: t.TempDir(), SessionID: "chat"},
 	}
-	for _, mutation := range []string{"broader lease", "write lease", "exact lease", "missing lease path"} {
+	for _, mutation := range []string{"broader lease", "exact lease", "missing lease path"} {
 		t.Run(mutation, func(t *testing.T) {
 			offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: file, Mode: gate.ModeRead, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsRead}, nil)
-			options := []hitl.ApprovalOption{hitl.GrantOption(offers[0])}
+			var dirOffer hitl.ApprovalGrantOffer
+			for _, offer := range offers {
+				if offer.DirectoryScope == folder {
+					dirOffer = offer
+					break
+				}
+			}
+			if dirOffer.ID == "" {
+				t.Fatalf("missing directory-scope offer for %q", folder)
+			}
+			options := []hitl.ApprovalOption{hitl.GrantOption(dirOffer)}
 			compile := func() error {
 				_, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn,
 					hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectAction, Title: "Read file", Targets: []hitl.ApprovalTarget{{Kind: "file", Label: file}}},
@@ -53,6 +65,16 @@ func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 }
 
 func TestBroadAttachedRootsRetainSensitiveReadReview(t *testing.T) {
+	keys, err := detectionpack.BundledKeyMaterialPaths()
+	testutil.FailErr(t, "load key-material pack", err)
+	stores, err := detectionpack.BundledCredentialStorePaths()
+	testutil.FailErr(t, "load credential-store pack", err)
+	prevKeys := confine.SetKeyMaterialPathsSource(func() []string { return keys })
+	prevStores := confine.SetCredentialStorePathsSource(func() []string { return stores })
+	t.Cleanup(func() {
+		confine.SetKeyMaterialPathsSource(prevKeys)
+		confine.SetCredentialStorePathsSource(prevStores)
+	})
 	stageBundledApprovals(t, nil)
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "open approvals", err)
@@ -70,9 +92,10 @@ func TestBroadAttachedRootsRetainSensitiveReadReview(t *testing.T) {
 			if !result.Required() || result.Decision.Primary != api.GateSensitiveLocation {
 				t.Fatalf("root %q concealed protected read %q: %+v", root, path, result)
 			}
+			wantPath := pathgrant.Canonical(path)
 			for _, offer := range review.GrantOffers(action, result) {
 				access := offer.Grant.Predicate.Path
-				if access == nil || access.Tree || access.Access != pathgrant.AccessRead || access.Path != path || offer.DirectoryScope != "" {
+				if access == nil || access.Tree || access.Access != pathgrant.AccessRead || access.Path != wantPath || offer.DirectoryScope != "" {
 					t.Fatalf("protected read authority widened: %+v", offer)
 				}
 			}

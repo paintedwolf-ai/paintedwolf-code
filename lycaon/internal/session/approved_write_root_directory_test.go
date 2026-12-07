@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -48,5 +49,89 @@ func TestWriteRootApprovalDisclosesNewDirectoryBeforeAnyMutation(t *testing.T) {
 	}
 	if got := runtime.SessionWriteRoots("chat"); len(got) != 0 {
 		t.Fatalf("declined directory received authority: %v", got)
+	}
+}
+
+// TestI6MkdirThenRedirectRaisesNoSecondCard verifies invariant I6 on the
+// harness sequence: `mkdir -p F && echo x > F/f`. Approving F at its first rung
+// or at the rung above F for this chat covers the redirect to F/f without
+// raising a second card.
+func TestI6MkdirThenRedirectRaisesNoSecondCard(t *testing.T) {
+	for _, rungIndex := range []int{0, 1} {
+		name := "first_rung"
+		if rungIndex == 1 {
+			name = "parent_rung"
+		}
+		t.Run(name, func(t *testing.T) {
+			parent := pathgrant.Canonical(t.TempDir())
+			folderF := filepath.Join(parent, "F")
+			fileF := filepath.Join(folderF, "f")
+
+			mkdirSubject, err := pathgrant.FileToolSubject(folderF, pathgrant.AccessWrite, true)
+			testutil.FailErr(t, "mkdir subject", err)
+			if len(mkdirSubject.Rungs) < 2 || mkdirSubject.Rungs[0] != folderF || mkdirSubject.Rungs[1] != parent {
+				t.Fatalf("unexpected rungs for F: %v", mkdirSubject.Rungs)
+			}
+
+			runtime := approvalstate.NewSandboxPathGrantRuntime()
+			// Approve the chosen rung for this chat.
+			approvedRung := mkdirSubject.Rungs[rungIndex]
+			runtime.GrantSessionWriteRoot("chat", approvedRung)
+
+			redirectSubject, err := pathgrant.OutputRedirectSubject(fileF)
+			testutil.FailErr(t, "redirect subject", err)
+
+			checkpoints := &cannedWriteRootCheckpoints{}
+			broker := &WriteRootCheckpointBroker{
+				Checkpoints: checkpoints,
+				Runtime:     runtime,
+				Posture:     func(string) gate.Posture { return gate.PostureStrict },
+			}
+			got, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID:         "chat",
+				ProjectDir:        t.TempDir(),
+				ToolCallID:        "call-redirect",
+				ToolName:          "command",
+				ProposedWriteRoot: redirectSubject.Path,
+			})
+			testutil.FailErr(t, "authorize redirect after mkdir approval", err)
+			if got.Raised || !got.Authorized || checkpoints.requested != nil {
+				t.Fatalf("redirect raised a second card or was not authorized: result=%+v requested=%v", got, checkpoints.requested != nil)
+			}
+		})
+	}
+}
+
+// TestBroadFolderContainingControlPlaneNoLongerMarkedSensitive verifies D4:
+// a folder containing the control-plane config directory is no longer marked
+// "broad" or sensitive on the write-root card.
+func TestBroadFolderContainingControlPlaneNoLongerMarkedSensitive(t *testing.T) {
+	home := pathgrant.Canonical(t.TempDir())
+	t.Setenv("HOME", home)
+	state := filepath.Join(home, ".config", "paintedwolf-test")
+	t.Setenv("LYCAON_CONFIG_DIR", state)
+	testutil.FailErr(t, "mkdir state", os.MkdirAll(state, 0o700))
+
+	checkpoints := &cannedWriteRootCheckpoints{}
+	runtime := approvalstate.NewSandboxPathGrantRuntime()
+	broker := &WriteRootCheckpointBroker{
+		Checkpoints: checkpoints,
+		Runtime:     runtime,
+		Posture:     func(string) gate.Posture { return gate.PostureStrict },
+	}
+	got, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+		SessionID:         "chat",
+		ProjectDir:        t.TempDir(),
+		ToolCallID:        "call-home",
+		ToolName:          "command",
+		ProposedWriteRoot: home,
+	})
+	testutil.FailErr(t, "authorize home write root", err)
+	if !got.Raised || checkpoints.requested == nil {
+		t.Fatalf("expected card for home under strict posture, got %+v", got)
+	}
+	details := checkpoints.requested.ApprovalPlan.Subject.Targets[0].Details
+	if _, hasBroadDetail := details["control_plane_within"]; hasBroadDetail {
+		t.Fatalf("broad detail control_plane_within should be removed (D4), got %+v", details)
 	}
 }

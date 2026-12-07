@@ -338,23 +338,29 @@ func (p *ApprovalPlan) validateDirectoryScopes() error {
 		if !slices.Contains(p.DirectoryScopes, option.DirectoryScope) {
 			return fmt.Errorf("option %q names an unoffered directory", option.ID)
 		}
-		bound := false
+		var primary *GrantedPathDelta
+		for _, delta := range option.Authority {
+			if delta.Kind == AuthorityGrantedPath && delta.GrantedPath != nil && delta.GrantedPath.Tree && delta.GrantedPath.Path == option.DirectoryScope {
+				primary = delta.GrantedPath
+				break
+			}
+			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Tree && delta.Grant.Predicate.Path.Path == option.DirectoryScope {
+				primary = delta.Grant.Predicate.Path
+				break
+			}
+		}
+		if primary == nil {
+			return fmt.Errorf("option %q directory differs from its authority", option.ID)
+		}
 		for _, delta := range option.Authority {
 			if delta.Grant != nil && delta.Grant.Predicate.Path == nil {
 				return fmt.Errorf("option %q directory lease has no path authority", option.ID)
 			}
 			for _, access := range []*GrantedPathDelta{delta.GrantedPath, directoryLeasePath(delta.Grant)} {
-				if access != nil && (!access.Tree || access.Access != pathgrant.AccessRead || access.Path != option.DirectoryScope) {
+				if access != nil && (!access.Tree || access.Access != primary.Access || access.Path != option.DirectoryScope) {
 					return fmt.Errorf("option %q directory differs from its authority", option.ID)
 				}
 			}
-			if (delta.Kind == AuthorityGrantedPath && delta.GrantedPath != nil && delta.GrantedPath.Tree && delta.GrantedPath.Access == pathgrant.AccessRead && delta.GrantedPath.Path == option.DirectoryScope) ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Tree && delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && delta.Grant.Predicate.Path.Path == option.DirectoryScope) {
-				bound = true
-			}
-		}
-		if !bound {
-			return fmt.Errorf("option %q directory differs from its authority", option.ID)
 		}
 	}
 	return nil

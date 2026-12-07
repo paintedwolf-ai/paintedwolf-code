@@ -8,8 +8,8 @@ func MkdirApproved(Location, string) (string, func(), error) {
 	return "", nil, ErrUnsupported
 }
 
-func CreateApprovedFile(Location, string) (string, error) {
-	return "", ErrUnsupported
+func CreateApprovedFile(Location, string, os.FileMode) (string, func(), error) {
+	return "", nil, ErrUnsupported
 }
 
 func OpenApprovedFileRead(Location, string, string) (*os.File, error) {
