@@ -366,3 +366,25 @@ func TestStructuralReadPreservesCancellationDuringSpillRead(t *testing.T) {
 		t.Fatalf("interrupted read reported corrupt identity: %v", err)
 	}
 }
+
+// Every attached root keeps its structural segments, so a small root must
+// reserve about what it stores rather than a whole chunk.
+func TestStructuralSegmentsResidentTracksStoredBytes(t *testing.T) {
+	for _, total := range []int{40, 4 << 10, 64 << 10, 3 << 20} {
+		store, err := newStructuralSegments(t.TempDir(), structuralResidentLimit)
+		testutil.FailErr(t, "create structural segments", err)
+		body := bytes.Repeat([]byte("s"), 40)
+		for appended := 0; appended < total; appended += len(body) + structuralRecordHeaderSize {
+			_, err := store.Append(t.Context(), body)
+			testutil.FailErr(t, "append structural record", err)
+		}
+		testutil.FailErr(t, "seal structural segments", store.Seal())
+		if store.spill != nil {
+			t.Fatalf("%d bytes spilled below the memory limit", total)
+		}
+		if limit := max(int64(structuralSegmentChunkMin), 2*store.Bytes()); store.resident > limit {
+			t.Fatalf("%d stored bytes reserve %d resident bytes, want at most %d", store.Bytes(), store.resident, limit)
+		}
+		testutil.FailErr(t, "close structural segments", store.Close())
+	}
+}

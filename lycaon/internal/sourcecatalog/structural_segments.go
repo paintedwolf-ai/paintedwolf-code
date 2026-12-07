@@ -18,6 +18,7 @@ import (
 
 const (
 	structuralSegmentChunkSize = 1 << 20
+	structuralSegmentChunkMin  = 4 << 10
 	structuralRecordHeaderSize = 12
 	maxStructuralSegmentEntry  = 64 << 20
 	structuralSegmentsMaxBytes = int64(structuralOffsetMask)
@@ -133,10 +134,13 @@ func (s *structuralSegments) appendMemoryLocked(record []byte) bool {
 			return true
 		}
 	}
-	capacity := int64(structuralSegmentChunkSize)
-	if int64(len(record)) > capacity {
-		capacity = int64(len(record))
+	// Chunks double from a small floor, so a small root pins about what it
+	// stores instead of a full chunk per generation.
+	capacity := int64(structuralSegmentChunkMin)
+	if len(s.chunks) > 0 {
+		capacity = min(2*int64(cap(s.chunks[len(s.chunks)-1].body)), structuralSegmentChunkSize)
 	}
+	capacity = max(capacity, int64(len(record)))
 	if remaining := s.memoryLimit - s.resident; remaining < capacity {
 		capacity = remaining
 	}
