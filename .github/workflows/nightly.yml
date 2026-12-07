@@ -1,5 +1,5 @@
 name: Nightly short sidecar diagnostic
-run-name: Short sidecar child lease ownership
+run-name: Child ownership through the original hosted workload sequence
 on:
   workflow_dispatch:
 
@@ -50,11 +50,17 @@ jobs:
             test "$(git rev-parse HEAD)" = "$commit"
             test "$(git write-tree)" = "$tree"
             test ! -e "$PERF_ROOT/sidecar.json"
+            if [[ "$label" == owners-staged-git ]]; then
+              export LYCAON_ENGINE_ROOT="$GITHUB_WORKSPACE/lycaon-den/src-tauri/engine-root"
+              test -x "$LYCAON_ENGINE_ROOT/gitengine/bin/git"
+            fi
             status=0
             ./task perf:sidecar || status=$?
             if [[ -f "$PERF_ROOT/sidecar.json" ]]; then
               mv "$PERF_ROOT/sidecar.json" "$reports/$label.json"
-              mv "$PERF_ROOT/sidecar.json.owners.jsonl" "$reports/$label-owners.jsonl"
+              if [[ "$label" == owners-* ]]; then
+                mv "$PERF_ROOT/sidecar.json.owners.jsonl" "$reports/$label-owners.jsonl"
+              fi
             else
               failed=1
             fi
@@ -62,7 +68,10 @@ jobs:
               '{source: $source, tree: $tree, task_status: $status}' > "$reports/$label-source.json"
             if (( status != 0 )); then failed=1; fi
           done <<'CASES'
-          child-owners 27ea7b977eaf2ffd3f8e8ee507745c76f23ad9f0 84c1f3139282f14d5bf9cd6a37e630b469d1edc5
+          tf06-original 3f73be215a6a009f07bd5d06ccb33d0072f618f5 ed0926ea7e671d0e731614f98cc6107c92b42913
+          tf06-dual 94d97057df9d9597c87323cb17c376915844bb25 24a7e95d9886a8f9188042c0e3bf0f778cf39da6
+          owners-sequence 4a1f12ce1cc0b57050900dc57ee893eb736a5a7a fedfb0171b53d8d7d48c6cea61e5ec654ded75ad
+          owners-staged-git 4a1f12ce1cc0b57050900dc57ee893eb736a5a7a fedfb0171b53d8d7d48c6cea61e5ec654ded75ad
           CASES
           exit "$failed"
       - name: Retain every source and short workload result
