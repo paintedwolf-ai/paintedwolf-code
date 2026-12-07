@@ -51,6 +51,16 @@ class CredentialReviewTests(unittest.TestCase):
                 with self.assertRaises(CaseFailed):
                     review.choose_review(None, row, remote, cmd, "decline")
 
+    def test_failure_receipt_retains_only_typed_counts_and_known_diagnostics(self):
+        result = {"message_id": "m", "outcome": "completed", "codes": [],
+                  "content": json.dumps({"status": 1, "stderr": "permission denied; synthetic-private-value"})}
+        facts = review.command_facts(result)
+        self.assertEqual(facts["status"], 1)
+        self.assertEqual(facts["diagnostics"], ["permission denied"])
+        self.assertNotIn("synthetic-private-value", json.dumps(facts))
+        result["content"] = "another-private-value"
+        self.assertNotIn("another-private-value", json.dumps(review.command_facts(result)))
+
     def test_operation_must_match_the_exact_ref_and_refusal(self):
         ref = "a" * 40
         denied = {"codes": [], "outcome": "rejected",
