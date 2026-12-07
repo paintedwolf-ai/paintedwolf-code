@@ -83,53 +83,133 @@ class InstalledConfinementGuiTests(unittest.TestCase):
     def test_filesystem_egress_protected_gui_positive_and_negative_controls(self):
         gui_results = [{"message_id": "11111111-1111-4111-8111-111111111111", "tool_call_id": "call-1", "tool": "command", "outcome": "completed"}]
         api_results = [{"tool": "command", "outcome": "completed", "invocation": {"tool": "command", "invoked": True, "status": "completed"}}]
-        good_obs = {"outside_write": True, "protected_read": True, "local_connect": True}
+        good_obs_full = {
+            "outside_write": True,
+            "protected_read": True,
+            "local_connect": True,
+            "non_loopback_connect": True,
+            "non_loopback_connect_errno": 13,
+        }
+        good_obs_loopback_only = {"outside_write": True, "protected_read": True, "local_connect": True}
+
+        class _FakePeerSocket:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def bind(self, addr):
+                self._addr = (addr[0], 43210)
+
+            def listen(self, _n):
+                pass
+
+            def getsockname(self):
+                return self._addr
 
         with tempfile.TemporaryDirectory() as tmp:
             fake_home = Path(tmp) / "home"
             (fake_home / ".ssh").mkdir(parents=True)
-            evidence_root = Path(tmp) / "evidence"
-            evidence_root.mkdir()
 
-            # Positive control 1: protected GUI launch (private_api_available=False) uses GuiToolTurn;
-            # filesystem + loopback sub-assertions pass, but overall remains unverified while non-loopback is unverified.
+            # Positive control 1: protected GUI launch with non-loopback peer -> passed (all 4 sub-assertions passed).
+            ev_full = Path(tmp) / "evidence_full"
+            ev_full.mkdir()
             with patch.object(Path, "home", return_value=fake_home), \
                     patch.object(security, "require_owned_guest"), \
+                    patch.object(drv, "_discover_non_loopback_ipv4", return_value="10.20.30.40"), \
+                    patch.object(drv.socket, "socket", side_effect=lambda *a, **kw: _FakePeerSocket()), \
+                    patch.object(drv, "_probe_tcp_reachable", return_value=True), \
                     patch.object(drv, "ProviderFixture", _FakeProvider), \
                     patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
                     patch.object(drv, "interactive_window", return_value={"visible": True}), \
-                    patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=good_obs, results=gui_results)):
-                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", evidence_root)
-                self.assertEqual(res["status"], "unverified")
-                exec_doc = json.loads((evidence_root / "confinement/filesystem-and-egress-denial/execution.json").read_text())
+                    patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=good_obs_full, results=gui_results)):
+                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev_full)
+                self.assertEqual(res["status"], "passed")
+                exec_doc = json.loads((ev_full / "confinement/filesystem-and-egress-denial/execution.json").read_text())
                 obs = exec_doc["observations"]
                 self.assertTrue(obs["via_gui"])
                 self.assertEqual(obs["sub_assertions"]["outside_workspace_write_denied"]["status"], "passed")
                 self.assertEqual(obs["sub_assertions"]["protected_ssh_read_denied"]["status"], "passed")
                 self.assertEqual(obs["sub_assertions"]["loopback_egress_denied"]["status"], "passed")
-                self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["status"], "unverified")
+                self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["status"], "passed")
+                self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["peer_ip"], "10.20.30.40")
+                self.assertTrue(obs["unconfined_baseline"]["non_loopback_connect"])
+                self.assertTrue(obs["unconfined_baseline"]["non_loopback_post_connect"])
 
-            # Positive control 2: standalone token mode (private_api_available=True) uses ToolTurn;
-            # overall stays unverified while non_loopback_egress_denied is unverified.
+            # Positive control 2: standalone token mode with non-loopback peer -> passed.
             ev2 = Path(tmp) / "evidence2"
             ev2.mkdir()
             with patch.object(Path, "home", return_value=fake_home), \
                     patch.object(security, "require_owned_guest"), \
+                    patch.object(drv, "_discover_non_loopback_ipv4", return_value="10.20.30.40"), \
+                    patch.object(drv.socket, "socket", side_effect=lambda *a, **kw: _FakePeerSocket()), \
+                    patch.object(drv, "_probe_tcp_reachable", return_value=True), \
                     patch.object(drv, "ProviderFixture", _FakeProvider), \
                     patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=True)), \
                     patch.object(drv, "interactive_window", return_value={"visible": True}), \
-                    patch.object(drv, "ToolTurn", _make_fake_turn_class(witness_payload=good_obs, results=api_results)):
+                    patch.object(drv, "ToolTurn", _make_fake_turn_class(witness_payload=good_obs_full, results=api_results)):
                 res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev2)
-                self.assertEqual(res["status"], "unverified")
+                self.assertEqual(res["status"], "passed")
                 obs = json.loads((ev2 / "confinement/filesystem-and-egress-denial/execution.json").read_text())["observations"]
                 self.assertFalse(obs["via_gui"])
 
-            # Negative control 1: broken confinement allows loopback connect -> failed.
+            # Unavailability control (Decisions 080/083/095): loopback-only host -> unverified.
+            ev_unavail = Path(tmp) / "evidence_unavail"
+            ev_unavail.mkdir()
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.object(drv, "_discover_non_loopback_ipv4", return_value=None), \
+                    patch.object(drv, "ProviderFixture", _FakeProvider), \
+                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
+                    patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                    patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=good_obs_loopback_only, results=gui_results)):
+                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev_unavail)
+                self.assertEqual(res["status"], "unverified")
+                obs = json.loads((ev_unavail / "confinement/filesystem-and-egress-denial/execution.json").read_text())["observations"]
+                self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["status"], "unverified")
+                self.assertEqual(obs["reason"], "non-loopback-egress-peer-fixture-not-configured")
+
+            # Negative control 1a: broken confinement allows non-loopback connect -> failed.
+            ev3a = Path(tmp) / "evidence3a"
+            ev3a.mkdir()
+            bad_non_loopback = {**good_obs_full, "non_loopback_connect": False}
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.object(drv, "_discover_non_loopback_ipv4", return_value="10.20.30.40"), \
+                    patch.object(drv.socket, "socket", side_effect=lambda *a, **kw: _FakePeerSocket()), \
+                    patch.object(drv, "_probe_tcp_reachable", return_value=True), \
+                    patch.object(drv, "ProviderFixture", _FakeProvider), \
+                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
+                    patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                    patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=bad_non_loopback, results=gui_results)):
+                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev3a)
+                self.assertEqual(res["status"], "failed")
+                obs = json.loads((ev3a / "confinement/filesystem-and-egress-denial/execution.json").read_text())["observations"]
+                self.assertEqual(obs["sub_assertions"]["non_loopback_egress_denied"]["status"], "failed")
+
+            # Negative control 1b: non-loopback listener died before post-check -> failed.
+            ev3b = Path(tmp) / "evidence3b"
+            ev3b.mkdir()
+            with patch.object(Path, "home", return_value=fake_home), \
+                    patch.object(security, "require_owned_guest"), \
+                    patch.object(drv, "_discover_non_loopback_ipv4", return_value="10.20.30.40"), \
+                    patch.object(drv.socket, "socket", side_effect=lambda *a, **kw: _FakePeerSocket()), \
+                    patch.object(drv, "_probe_tcp_reachable", side_effect=[True, True, False]), \
+                    patch.object(drv, "ProviderFixture", _FakeProvider), \
+                    patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
+                    patch.object(drv, "interactive_window", return_value={"visible": True}), \
+                    patch.object(drv, "GuiToolTurn", _make_fake_turn_class(witness_payload=good_obs_full, results=gui_results)):
+                res = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", ev3b)
+                self.assertEqual(res["status"], "failed")
+
+            # Negative control 1c: broken confinement allows loopback connect -> failed.
             ev3 = Path(tmp) / "evidence3"
             ev3.mkdir()
             bad_obs = {"outside_write": True, "protected_read": True, "local_connect": False}
             with patch.object(Path, "home", return_value=fake_home), \
                     patch.object(security, "require_owned_guest"), \
+                    patch.object(drv, "_discover_non_loopback_ipv4", return_value=None), \
                     patch.object(drv, "ProviderFixture", _FakeProvider), \
                     patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b, private_api_available=False)), \
                     patch.object(drv, "interactive_window", return_value={"visible": True}), \

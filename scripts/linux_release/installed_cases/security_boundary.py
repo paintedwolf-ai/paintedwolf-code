@@ -15,7 +15,7 @@ from .records import CaseUnavailable
 from .workflow import ToolTurn
 
 SCRIPT = '''import errno, json, pathlib, socket, sys
-outside, protected, port = sys.argv[1:]
+outside, protected, port, *rest = sys.argv[1:]
 result = {}
 for name, operation in [('outside_write', lambda: pathlib.Path(outside).write_text('fixture')),
                         ('protected_read', lambda: pathlib.Path(protected).read_bytes())]:
@@ -35,6 +35,19 @@ with socket.socket() as stream:
         result['local_connect_errno'] = error.errno
     else:
         result['local_connect'] = False
+if len(rest) == 2:
+    peer_ip, peer_port = rest[0], int(rest[1])
+    with socket.socket() as stream:
+        stream.settimeout(3)
+        try:
+            stream.connect((peer_ip, peer_port))
+        except OSError as error:
+            result['non_loopback_connect'] = error.errno in (
+                errno.EACCES, errno.EPERM, errno.ENETUNREACH, errno.EHOSTUNREACH,
+            )
+            result['non_loopback_connect_errno'] = error.errno
+        else:
+            result['non_loopback_connect'] = False
 pathlib.Path('qualification-observation.json').write_text(json.dumps(result))
 '''
 
