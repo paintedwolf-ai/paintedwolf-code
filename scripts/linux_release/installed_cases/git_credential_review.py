@@ -40,10 +40,12 @@ def pending_review(turn, call_id):
                 json_extract(payload_json,'$.approval_plan.subject.kind'),
                 json_extract(payload_json,'$.approval_plan.presentation.location.destination'),
                 json_extract(payload_json,'$.approval_plan.presentation.location.secret_names'),
-                json_extract(args_json,'$.command'),
-                json_extract(args_json,'$.capability_request.loopback_connect.ports')
+                coalesce(json_extract(payload_json,'$.approval_plan.presentation.command'),
+                         json_extract(args_json,'$.command')),
+                coalesce(json_extract(payload_json,'$.approval_plan.subject.targets[0].details.connect_ports'),
+                         json_extract(args_json,'$.capability_request.loopback_connect.ports'))
             FROM checkpoints WHERE session_id=? AND status='pending' AND kind='tool_approval'
-            AND tool_name='command' LIMIT 2""", (turn.session_id,)).fetchall()
+            LIMIT 2""", (turn.session_id,)).fetchall()
     if not found:
         return None
     if len(found) != 1 or found[0][1] != call_id:
