@@ -50,3 +50,49 @@ class InstalledActivityRegionTests(unittest.TestCase):
         with patch.object(region, "DesktopUI", return_value=nullcontext(ui)):
             with self.assertRaisesRegex(CaseUnavailable, "ambiguous"):
                 region.activity_control(ui)
+
+    def test_settled_region_restarts_on_movement_and_retains_the_common_square(self):
+        origin = (5, 6, 19, 20)
+        moved = (8, 9, 25, 26)
+        common = (8, 9, 22, 23)
+        for end, retained in [(moved, True), ((8, 9, 20, 21), False)]:
+            with self.subTest(retained=retained):
+                now = [0.0]
+                def sleep(seconds):
+                    now[0] += seconds
+                def sample(_ui, _node):
+                    if now[0] == 0:
+                        return origin
+                    if now[0] < .4:
+                        return moved
+                    return common
+                with patch.object(region, "DesktopUI", return_value=nullcontext(object())), \
+                        patch.object(region, "activity_control", return_value=object()), \
+                        patch.object(region, "icon_slot", side_effect=sample) as bounds, \
+                        patch.object(region.time, "monotonic", side_effect=lambda: now[0]), \
+                        patch.object(region.time, "sleep", side_effect=sleep):
+                    def observe():
+                        with region.settled_spinner(object()) as result:
+                            self.assertEqual(result, common)
+                            self.assertGreaterEqual(now[0], 1.2)
+                            bounds.side_effect = lambda *_: end
+                    if retained:
+                        observe()
+                    else:
+                        with self.assertRaisesRegex(CaseUnavailable, "did-not-remain-stable") as caught:
+                            observe()
+                        self.assertEqual(caught.exception.observations["observed_bounds"][-1], end)
+
+    def test_held_completion_reports_receipt_and_releases_only_after_observation(self):
+        fixture = region.HeldGuiCompletion([{"name": "sample", "arguments": {}}])
+        request, response = {"model": "sample"}, {"finished": True}
+        with patch.object(region.ProviderFixture, "completion", return_value=response) as complete:
+            fixture.release.set()
+            self.assertIs(fixture.completion(request), response)
+            complete.assert_called_once_with(request)
+            self.assertTrue(fixture.received.is_set())
+            fixture.release.clear()
+            with patch.object(fixture.release, "wait", return_value=False) as wait:
+                with self.assertRaisesRegex(ValueError, "deadline"):
+                    fixture.completion(request)
+                wait.assert_called_once_with(timeout=45)
