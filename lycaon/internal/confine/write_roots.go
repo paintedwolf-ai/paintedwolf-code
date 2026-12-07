@@ -27,6 +27,7 @@ func osDefaultWriteRoots() []string {
 // WorkspaceRoots separates session storage from a single invocation’s private stage.
 type WorkspaceRoots struct {
 	SessionScratch string
+	SessionOutput  string
 	Action         ActionWorkspace `json:"-"`
 }
 

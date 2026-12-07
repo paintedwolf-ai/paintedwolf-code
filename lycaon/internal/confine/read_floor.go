@@ -84,11 +84,11 @@ func addManagedReadRoots(rules *FilesystemRules, denied []fsMatch, managed []str
 // ordinaryGrantedReadRoots returns canonical tree read grants that lie outside
 // the control-plane and key-material read floors.
 func ordinaryGrantedReadRoots(c Confinement) []string {
-	if len(c.GrantedReadRoots) == 0 {
+	if len(c.GrantedPaths.ReadRoots) == 0 {
 		return nil
 	}
 	var out []string
-	for _, p := range resolveEach(c.GrantedReadRoots) {
+	for _, p := range resolveEach(c.GrantedPaths.ReadRoots) {
 		if ControlPlaneReadDenied(p) || ClassifyBlockedWrite(p).Kind == WriteSubjectKeyMaterial {
 			continue
 		}
