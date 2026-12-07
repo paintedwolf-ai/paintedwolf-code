@@ -225,7 +225,7 @@ def _geometry_on_screen(actual: dict[str, int], screen_w: int, screen_h: int) ->
 
 def execute_geometry_recovery(binding: dict, root: Path) -> dict:
     """Exercise move/resize geometry persistence and off-screen clamping recovery across restarts."""
-    require_owned_guest()
+    require_owned_guest(binding)
     xdotool_bin = shutil.which("xdotool")
     if not xdotool_bin:
         return retain(

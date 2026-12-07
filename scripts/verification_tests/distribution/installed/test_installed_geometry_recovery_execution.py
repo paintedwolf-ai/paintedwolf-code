@@ -63,7 +63,7 @@ class InstalledGeometryRecoveryTests(unittest.TestCase):
                 return moved
 
             with patch.object(Path, "home", return_value=fake_home), \
-                    patch.object(drv, "require_owned_guest"), \
+                    patch.object(drv, "require_owned_guest", autospec=True), \
                     patch.object(drv.shutil, "which", return_value="/usr/bin/xdotool"), \
                     patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
                     patch.object(drv, "interactive_window", return_value={"visible": True}), \
@@ -87,7 +87,7 @@ class InstalledGeometryRecoveryTests(unittest.TestCase):
             ev_bad_restore.mkdir()
             unrestored = {"x": 40, "y": 40, "width": 1200, "height": 800}
             with patch.object(Path, "home", return_value=fake_home), \
-                    patch.object(drv, "require_owned_guest"), \
+                    patch.object(drv, "require_owned_guest", autospec=True), \
                     patch.object(drv.shutil, "which", return_value="/usr/bin/xdotool"), \
                     patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
                     patch.object(drv, "interactive_window", return_value={"visible": True}), \
@@ -106,7 +106,7 @@ class InstalledGeometryRecoveryTests(unittest.TestCase):
             ev_bad_clamp.mkdir()
             still_offscreen = {"x": 9999, "y": 9999, "width": 960, "height": 640}
             with patch.object(Path, "home", return_value=fake_home), \
-                    patch.object(drv, "require_owned_guest"), \
+                    patch.object(drv, "require_owned_guest", autospec=True), \
                     patch.object(drv.shutil, "which", return_value="/usr/bin/xdotool"), \
                     patch.object(drv, "InstalledApp", side_effect=lambda b: _FakeApp(b)), \
                     patch.object(drv, "interactive_window", return_value={"visible": True}), \
@@ -124,7 +124,7 @@ class InstalledGeometryRecoveryTests(unittest.TestCase):
             ev_unavail = Path(tmp) / "ev_unavail"
             ev_unavail.mkdir()
             with patch.object(Path, "home", return_value=fake_home), \
-                    patch.object(drv, "require_owned_guest"), \
+                    patch.object(drv, "require_owned_guest", autospec=True), \
                     patch.object(drv.shutil, "which", return_value=None):
                 res = desktop.execute(BINDING, "windowing", "geometry-recovery", ev_unavail)
                 self.assertEqual(res["status"], "unverified")
