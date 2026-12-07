@@ -160,7 +160,7 @@ func TestToolchainRefreshDeadlineStopsWaitingProbeBeforeLaunch(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		if err := probes.processes.Acquire(ctx, toolchainProcessLimit); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "probes.processes.Acquire failed", err)
 		}
 		defer probes.processes.Release(toolchainProcessLimit)
 		answer := probes.probe(ctx, "/resolved/bin", knownToolchains[1], 0)
