@@ -273,7 +273,7 @@ def _exercise_cancellation_and_no_silent_escalation(binding: dict) -> tuple[str,
         try:
             with app:
                 if app.observations.get('private_api_available') is False:
-                    from .development_cancellation_gui import exercise
+                    from .development.cancellation_gui import exercise
                     exercise(app, project, CONFINEMENT_PROBE_SCRIPT, host_namespace, observations)
                     passed = True
                 else:

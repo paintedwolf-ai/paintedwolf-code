@@ -3,9 +3,9 @@ import re
 import threading
 import time
 
-from .profile_observer import invocations
-from .provider import ProviderFixture
-from .records import CaseFailed
+from ..profile_observer import invocations
+from ..provider import ProviderFixture
+from ..records import CaseFailed
 
 
 class AuxiliaryRequestRefused(ValueError):

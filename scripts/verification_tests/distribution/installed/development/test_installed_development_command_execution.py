@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from linux_release.installed_cases import development_command as command
+from linux_release.installed_cases.development import command
 
 
 class PlannedCommandTests(unittest.TestCase):

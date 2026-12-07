@@ -8,13 +8,13 @@ import sys
 import time
 import uuid
 
-from .development_command import PlannedCommandFixture, submit_command
-from .desktop_processes_gui import _wait_for_json_witness, _wait_processes_gone
-from .desktop_ui import DesktopUI, interactive_window, retry_inventory
-from .lifecycle import SCRIPT, capture, cleanup, state
-from .profile_observer import sessions_for_project
-from .records import CaseFailed, CaseUnavailable
-from .ui_adapter import GuiToolTurn
+from .command import PlannedCommandFixture, submit_command
+from ..desktop_processes_gui import _wait_for_json_witness, _wait_processes_gone
+from ..desktop_ui import DesktopUI, interactive_window, retry_inventory
+from ..lifecycle import SCRIPT, capture, cleanup, state
+from ..profile_observer import sessions_for_project
+from ..records import CaseFailed, CaseUnavailable
+from ..ui_adapter import GuiToolTurn
 
 
 def _idle(app, turn):
