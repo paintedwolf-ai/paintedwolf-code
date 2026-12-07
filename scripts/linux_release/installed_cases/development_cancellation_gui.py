@@ -47,35 +47,46 @@ def _probe(turn, provider: PlannedCommandFixture, phase: str, script: str, host_
     return {**observation, 'message_id': receipt}
 
 
-def _card_stop(ui, card, deadline):
+def _card_stop(ui, card, deadline, trace=None):
     """Return the one Stop in the nearest container of the expanded card's body.
 
     The card's disclosure button and body are siblings at a depth the toolkit
     decides, so search outward and stop at the first container holding a Stop.
     That container must expand no other disclosure, so the Stop is this card's.
+    WebKitGTK may leave freshly revealed controls without STATE_SHOWING, so a
+    visible Stop inside the card qualifies.
     """
     ancestor = card.parent
-    for _ in range(6):
+    for level in range(6):
         if ancestor is None:
             return None
         stops, expanded = [], []
         for node in ui.descendants(ancestor, deadline):
             if node.getRole() != ui.api.ROLE_PUSH_BUTTON:
                 continue
-            if node.name == 'Stop' and ui.visible(node):
+            if node.name == 'Stop' and ui.visible(node, require_showing=False):
                 stops.append(node)
             elif node.name != card.name and node.getState().contains(ui.api.STATE_EXPANDED):
                 expanded.append(node)
         if stops:
+            if trace is not None and len(trace) < 8:
+                trace.append({'level': level, 'stops': len(stops), 'other_expanded': len(expanded)})
             return stops[0] if len(stops) == 1 and not expanded else None
         ancestor = ancestor.parent
+    if trace is not None and len(trace) < 8:
+        trace.append({'level': None, 'stops': 0})
     return None
 
 
 def _action_card_stop(ui, command):
+    """Open the exact command's activity card and return its Stop.
+
+    The same command can appear both in the transcript and under Running
+    programs; each card controls the same job handle, so any one qualifies.
+    """
     deadline = time.monotonic() + 20
-    opened = set()
-    facts = []
+    opened = {'group': 0, 'card': 0}
+    facts, searches, counts = [], [], []
     while time.monotonic() < deadline:
         try:
             rows = []
@@ -87,35 +98,41 @@ def _action_card_stop(ui, command):
                     parts = name.split(', ')
                     group = parts[:2] == ['Running programs', 'running']
                     target = command in parts or command + ' &' in parts
-                    if (group or target or name == 'Stop') and ui.visible(node):
-                        rows.append((node, group, target, name == 'Stop'))
+                    if (group or target) and ui.visible(node, require_showing=False):
+                        rows.append((node, group, target))
                     if len(facts) < 24 and (name.startswith('Running programs') or 'development-stop.py' in name):
                         fact = {'group': parts[0] == 'Running programs', 'running': 'running' in parts,
                                 'target': target, 'fixture': 'development-stop.py' in name,
-                                'parts_count': len(parts), 'showing': ui.visible(node)}
+                                'parts_count': len(parts), 'showing': ui.visible(node),
+                                'expanded': node.getState().contains(ui.api.STATE_EXPANDED)}
                         if fact not in facts:
                             facts.append(fact)
-            cards = [n for n, _, target, _ in rows if target]
-            groups = [n for n, group, _, _ in rows if group]
-            if len(cards) == 1 and cards[0].getState().contains(ui.api.STATE_EXPANDED):
-                stop = _card_stop(ui, cards[0], deadline)
+            is_open = lambda node: node.getState().contains(ui.api.STATE_EXPANDED)
+            cards = [(n, is_open(n)) for n, _, target in rows if target]
+            groups = [n for n, group, _ in rows if group]
+            expanded = [n for n, open_ in cards if open_]
+            collapsed = [n for n, open_ in cards if not open_]
+            census = {'cards': len(cards), 'expanded_cards': len(expanded), 'groups': len(groups)}
+            if len(counts) < 8 and (not counts or counts[-1] != census):
+                counts.append(census)
+            for card in expanded:
+                stop = _card_stop(ui, card, deadline, searches)
                 if stop is not None:
                     return stop
-            key, candidates = ('card', cards) if cards else ('group', groups)
-            if len(candidates) == 1 and key not in opened:
-                candidate = candidates[0]
-                if not candidate.getState().contains(ui.api.STATE_EXPANDED):
-                    action = candidate.queryAction()
-                    if action.nActions == 1 and action.doAction(0) is True:
-                        opened.add(key)
+            key, candidates = ('card', collapsed) if cards else ('group', [n for n in groups if not is_open(n)])
+            if candidates and opened[key] < 3:
+                action = candidates[0].queryAction()
+                if action.nActions == 1 and action.doAction(0) is True:
+                    opened[key] += 1
         except CaseUnavailable:
             break
         except Exception as error:
             if not retry_inventory(ui.app, error):
                 raise
-        time.sleep(0.1)
+        time.sleep(0.25)
     error = CaseFailed('owned running command did not expose its public Stop action')
-    error.observations = {'cancellation_disclosures': {'opened': sorted(opened), 'facts': facts}}
+    error.observations = {'cancellation_disclosures': {'opened': opened, 'facts': facts,
+                                                       'censuses': counts, 'stop_searches': searches}}
     raise error
 
 

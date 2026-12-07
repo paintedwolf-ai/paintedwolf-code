@@ -654,7 +654,7 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
                 return SimpleNamespace(nActions=1, doAction=lambda index: setattr(self, 'expanded', True) or True)
 
         def tree(root):
-            if root.name == 'panel' and not card.expanded:
+            if root.name == 'panel' and not root.parent.children[0].children[0].expanded:
                 return [root]
             return [root, *(node for child in root.children for node in tree(child))]
 
@@ -663,7 +663,7 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
         shell = Node('shell', [Node('header', [card], role=0), Node('panel', [stop], role=0)], role=0)
         group = Node('Running programs, running, 1')
         window = Node('window', [group, shell, Node('Stop')], role=0)
-        ui = SimpleNamespace(api=api, app=SimpleNamespace(observations={}), visible=lambda node: True,
+        ui = SimpleNamespace(api=api, app=SimpleNamespace(observations={}), visible=lambda node, **kwargs: True,
                              windows=lambda deadline: [(None, window)], descendants=lambda root, deadline: tree(root))
         with patch.object(cancellation.time, 'sleep'):
             self.assertIs(cancellation._action_card_stop(ui, command), stop)
@@ -677,13 +677,25 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
         shell.children[1].children.append(Node('Stop'))
         self.assertIsNone(cancellation._card_stop(ui, card, 0))
 
+        shell.children[1].children.pop()
+        running = Node('Start background job, ' + command + ' &, running')
+        running_stop = Node('Stop')
+        window.add(Node('shell', [Node('header', [running], role=0), Node('panel', [running_stop], role=0)], role=0))
+        card.expanded = False
+        window.children.insert(0, window.children.pop())
+        with patch.object(cancellation.time, 'sleep'):
+            self.assertIs(cancellation._action_card_stop(ui, command), running_stop)
+        self.assertTrue(running.expanded)
+        self.assertFalse(card.expanded)
+        window.children.pop(0)
+
         card.name, card.expanded = 'Start background job, unrelated &', False
         clock = itertools.count(0, 5)
         with patch.object(cancellation.time, 'sleep'), \
                 patch.object(cancellation.time, 'monotonic', side_effect=lambda: next(clock)), \
                 self.assertRaisesRegex(CaseFailed, 'did not expose its public Stop action') as caught:
             cancellation._action_card_stop(ui, command)
-        self.assertEqual(caught.exception.observations['cancellation_disclosures']['opened'], ['group'])
+        self.assertEqual(caught.exception.observations['cancellation_disclosures']['opened'], {'group': 1, 'card': 0})
         self.assertTrue(group.expanded)
         self.assertFalse(card.expanded)
 
