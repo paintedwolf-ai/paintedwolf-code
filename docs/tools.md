@@ -24,7 +24,7 @@ A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-p
 
 ## Path addressing
 
-One rule, keyed to the session's attached folders, resolves every path, so the model, approvals and receipts name the same thing.
+One rule, keyed to the session's attached folders, resolves every path, so the model, approvals and receipts agree.
 
 - A bare relative path resolves in the session folder.
 - In command source, Python `cwd` and `script`, an attached folder is a shell variable: `"$api/go.mod"`. `@` in command source is literal text.
@@ -32,7 +32,7 @@ One rule, keyed to the session's attached folders, resolves every path, so the m
 - `$scratch` and `$output` (`@scratch`, `@output` in fields) are host-owned: the chat's scratch folder and retained output. No attached folder may take those names.
 - Absolute paths are accepted; prompts never print them.
 
-Git pathspecs stay repository-relative because they name index entries and revisions ([Git](git.md)). Neither expansion nor a label grants anything: scope is checked again where the effect occurs, and a schema, prompt or earlier classification never authorizes a later write. A folder that was removed or renamed refuses with the current list ([Projects](projects.md)).
+Git pathspecs stay repository-relative because they name index entries and revisions ([Git](git.md)). Neither expansion nor a label grants anything: scope is checked again where the effect occurs ([path grants](authorization.md#path-grants)), and a schema, prompt or earlier classification never authorizes a later write. A folder that was removed or renamed refuses with the current list ([Projects](projects.md)).
 
 ## Command programs
 
