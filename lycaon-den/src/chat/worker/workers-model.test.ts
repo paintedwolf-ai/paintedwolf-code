@@ -24,7 +24,6 @@ import {
   workerStoreFingerprint,
   workerTasksSliceEqual,
   sessionWorkerRows,
-  taskDispatchCallForWorker,
 } from "./workers-model.ts";
 import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 

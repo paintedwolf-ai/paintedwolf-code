@@ -19,7 +19,7 @@ function boardOf(workers: NonNullable<BoardView["workers"]>): BoardView {
     session_id: "root-1",
     project_id: "proj-1",
     workers,
-  } as BoardView;
+  } as unknown as BoardView;
 }
 
 describe("worker-badge-model (D6)", () => {
