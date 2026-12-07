@@ -138,6 +138,8 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 	af := newAskComposedFixture(t)
 	af.askMode = false
 	af.sessionMode = api.SessionModeAgent
+	// programtest.New pins LYCAON_SANDBOX_NETWORK=deny; restore default mediated network so direct_ip requests are evaluated normally.
+	t.Setenv("LYCAON_SANDBOX_NETWORK", "")
 
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
