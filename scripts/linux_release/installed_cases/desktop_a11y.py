@@ -773,7 +773,7 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
     return observations, streams
 
 
-from .desktop_a11y_contrast import (
+from .accessibility.contrast import (
     _run_contrast_and_reduced_motion,
     measure_surface_contrast,
     parse_rgb_color,
