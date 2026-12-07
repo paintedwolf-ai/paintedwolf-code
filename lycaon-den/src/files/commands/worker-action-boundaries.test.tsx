@@ -97,7 +97,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
               createTargetDir: () => null,
               showFilesTree: vi.fn(),
               toggleFilesTree: vi.fn(),
-              treeReveal: { unavailable: () => true },
+              treeReveal: { unavailable: () => "unavailable" },
               revealInTree: vi.fn(),
               editorPaneEl: () => undefined,
               readerHandles: new Map(),

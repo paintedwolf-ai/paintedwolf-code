@@ -185,7 +185,8 @@ export function restoreWorkerWorkspace(
     report: current?.report ?? null,
   });
   bump();
-  const promise = (async () => {
+  let promise: Promise<RestoreWorkerWorkspaceResponse> | undefined;
+  promise = (async () => {
     try {
       const response = await client.restoreWorkerWorkspace(sessionId, workspaceKey);
       if (response.descriptor) {
