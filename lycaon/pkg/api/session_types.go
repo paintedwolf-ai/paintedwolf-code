@@ -442,16 +442,18 @@ type Message struct {
 	Kind                MessageKind              `json:"kind,omitempty"`
 	HostSignalID        string                   `json:"host_signal_id,omitempty"`
 	// WorkerID identifies the worker run associated with this row.
-	WorkerID         string                `json:"worker_id,omitempty"`
-	WorkflowRunID    string                `json:"workflow_run_id,omitempty"`
-	WorkflowBoundary *WorkflowBoundaryMeta `json:"workflow_boundary,omitempty"`
-	ProgressComplete *ProgressCompleteMeta `json:"progress_complete,omitempty"`
-	ProgressUpdate   *ProgressUpdateMeta   `json:"progress_update,omitempty"`
-	WorkflowFeedback *WorkflowFeedbackMeta `json:"workflow_feedback,omitempty"`
-	WorkflowExplain  *WorkflowExplainMeta  `json:"workflow_explain,omitempty"`
-	IndexWarming     *IndexWarmingMeta     `json:"index_warming,omitempty"`
-	Blueprint        *BlueprintMeta        `json:"blueprint,omitempty"`
-	CompletionReport *CompletionReportMeta `json:"completion_report,omitempty"`
+	WorkerID         string                    `json:"worker_id,omitempty"`
+	WorkflowRunID    string                    `json:"workflow_run_id,omitempty"`
+	WorkflowBoundary *WorkflowBoundaryMeta     `json:"workflow_boundary,omitempty"`
+	ProgressComplete *ProgressCompleteMeta     `json:"progress_complete,omitempty"`
+	ProgressUpdate   *ProgressUpdateMeta       `json:"progress_update,omitempty"`
+	WorkflowFeedback *WorkflowFeedbackMeta     `json:"workflow_feedback,omitempty"`
+	WorkflowExplain  *WorkflowExplainMeta      `json:"workflow_explain,omitempty"`
+	IndexWarming     *IndexWarmingMeta         `json:"index_warming,omitempty"`
+	Blueprint        *BlueprintMeta            `json:"blueprint,omitempty"`
+	CompletionReport *CompletionReportMeta     `json:"completion_report,omitempty"`
+	WorkerAssignment *WorkerAssignmentMeta     `json:"worker_assignment,omitempty"`
+	DecisionAnswer   *WorkerDecisionAnswerMeta `json:"decision_answer,omitempty"`
 	// An empty ToolCalls slice clears the client batch; nil preserves it.
 	ToolCalls            []ToolCall            `json:"tool_calls,omitempty"`
 	ToolResult           *ToolResult           `json:"tool_result,omitempty"`
@@ -638,6 +640,8 @@ type SpawnChildRequest struct {
 	Files     []string `json:"files,omitempty"`
 	// WorkerJobID identifies the worker run associated with the initial assignment row.
 	WorkerJobID string `json:"-"`
+	// Assignment is the coordinator's own text behind the initial assignment row.
+	Assignment string `json:"-"`
 }
 
 type ToolResultOutcome string

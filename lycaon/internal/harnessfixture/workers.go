@@ -360,7 +360,7 @@ func (w *Workers) executeStage(ctx context.Context, child *api.Session, task api
 		}
 		return w.deliverWrite(ctx, child, task, Delivery{Files: stage.Files, Verify: stage.Verify})
 	case StageNeedsDecision:
-		if err := w.decisions.Put(ctx, api.WorkerDecisionRequest{WorkerID: task.ID, ChildSessionID: child.ID, Question: stage.Question, Options: stage.Options, BlockerClass: api.WorkerBlockerDecision}); err != nil {
+		if err := w.decisions.Put(ctx, api.WorkerDecisionRequest{WorkerID: task.ID, ChildSessionID: child.ID, Question: stage.Question, Options: stage.Options, BlockerClass: api.WorkerBlockerDecision}, ""); err != nil {
 			return api.WorkerResult{}, err
 		}
 		return api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: stage.Question,
@@ -377,8 +377,8 @@ func (w *Workers) answeredOption(ctx context.Context, childID string) (string, b
 		return "", false, err
 	}
 	for i := len(messages) - 1; i >= 0; i-- {
-		if option, _, ok := worker.DecisionAnswerFromMessage(messages[i]); ok {
-			return option, true, nil
+		if answer, ok := worker.DecisionAnswerFromMessage(messages[i]); ok {
+			return answer.Chosen, true, nil
 		}
 	}
 	return "", false, nil

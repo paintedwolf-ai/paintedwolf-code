@@ -17,7 +17,7 @@ func TestSQLSurvivesReconstruction(t *testing.T) {
 	testutil.FailErr(t, "put decision", store.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one",
 		Options: []string{"A", "B"}, BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}, ""))
 
 	reopened := NewSQL(database)
 	decision, ok, err := reopened.Get(t.Context(), "child-1")
@@ -38,13 +38,13 @@ func TestSQLPutGetClear(t *testing.T) {
 	testutil.FailErr(t, "put decision", s.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: "c1", WorkerID: "job-1", Question: "Use A or B?", Options: []string{"A", "  ", "B"},
 		BlockerClass: api.WorkerBlockerSandbox,
-	}))
+	}, ""))
 	d, ok, err := s.Get(ctx, "c1")
 	testutil.FailErr(t, "get decision", err)
 	if !ok || d.Question != "Use A or B?" || d.WorkerID != "job-1" || len(d.Options) != 2 || d.BlockerClass != api.WorkerBlockerSandbox {
 		t.Fatalf("decision = %+v ok = %v", d, ok)
 	}
-	if err := s.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: "c1", Question: "ignored", Options: []string{"a", "b"}}); err == nil {
+	if err := s.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: "c1", Question: "ignored", Options: []string{"a", "b"}}, ""); err == nil {
 		t.Fatal("put without job_id succeeded")
 	}
 	testutil.FailErr(t, "clear decision", s.Clear(ctx, "c1"))
@@ -61,14 +61,14 @@ func TestSQLAssignsEachJobToOneChild(t *testing.T) {
 	s := NewSQL(database)
 	testutil.FailErr(t, "put decision", s.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose", Options: []string{"A", "B"},
-	}))
+	}, ""))
 	loaded, ok, err := s.GetByJob(ctx, "job-1")
 	if err != nil || !ok || loaded.ChildSessionID != "child-1" || loaded.Options[0] != "A" {
 		t.Fatalf("loaded = %+v ok=%v err=%v", loaded, ok, err)
 	}
 	if err := s.Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: "child-2", WorkerID: "job-1", Question: "Other",
-	}); err == nil {
+	}, ""); err == nil {
 		t.Fatal("one job was assigned to two children")
 	}
 }

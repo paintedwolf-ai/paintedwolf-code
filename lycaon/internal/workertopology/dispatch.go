@@ -64,6 +64,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		AgentType:       unitCopy.AgentType,
 		Brief:           brief,
 		Prompt:          prompt,
+		Assignment:      prompt,
 		Files:           []string{"**/*"},
 		Scope:           &api.TaskScope{Mode: mode, Paths: []string{"**/*"}},
 		WorkspacePath:   batchCopy.WorkspacePath,

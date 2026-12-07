@@ -36,7 +36,7 @@ func (s *SQL) SetWatchHooks(onPut func(ctx context.Context, decision api.WorkerD
 	s.onClear = onClear
 }
 
-func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error {
+func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest, requestToolCallID string) error {
 	if s == nil || s.queries == nil {
 		return fmt.Errorf("decision store not configured")
 	}
@@ -51,6 +51,7 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) error
 	if err := s.queries.UpsertWorkerDecision(ctx, db.UpsertWorkerDecisionParams{
 		ChildSessionID: decision.ChildSessionID, JobID: decision.WorkerID,
 		DecisionJson: string(raw), CreatedAt: timelayout.Format(time.Now().UTC()),
+		RequestToolCallID: strings.TrimSpace(requestToolCallID),
 	}); err != nil {
 		return err
 	}

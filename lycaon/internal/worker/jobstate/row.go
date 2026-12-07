@@ -35,6 +35,7 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		Attempt:          int(r.Attempt),
 		Prompt:           r.Prompt,
 		Brief:            r.Brief,
+		Assignment:       r.Assignment,
 		Error:            db.StringFromNull(r.Error),
 	}
 	if r.SpawnReason.Valid {

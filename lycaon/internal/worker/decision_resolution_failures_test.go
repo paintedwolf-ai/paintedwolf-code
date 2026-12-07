@@ -26,7 +26,7 @@ func decisionFailureFixture(t *testing.T) (*db.Store, *SQLDecisionResolver, api.
 	decisions := sessiondecisions.NewSQL(database)
 	testutil.FailErr(t, "store decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"},
-	}))
+	}, ""))
 	decision, _, err := decisions.Get(t.Context(), "child")
 	testutil.FailErr(t, "read normalized decision", err)
 	testutil.FailErr(t, "record delivered outcome", db.New(database).MarkWorkerOutcomeDelivered(t.Context(), db.MarkWorkerOutcomeDeliveredParams{
@@ -46,7 +46,7 @@ func TestDecisionResolutionPersistenceFailuresPreserveRetry(t *testing.T) {
 			database, resolver, decision := decisionFailureFixture(t)
 			_, err := database.ExecContext(t.Context(), "CREATE TRIGGER reject_resolution BEFORE "+operation+" BEGIN SELECT RAISE(ABORT, 'injected decision failure'); END")
 			testutil.FailErr(t, "install failure", err)
-			answer := api.Message{Role: api.MessageRoleUser, Content: "A"}
+			answer := api.WorkerDecisionAnswerMeta{Chosen: "A", ResolvedBy: api.WorkerDecisionResolverCoordinator}
 			if err := resolver.Resolve(t.Context(), decision, answer); err == nil {
 				t.Fatal("failed persistence accepted the answer")
 			}
@@ -84,7 +84,7 @@ func TestDecisionResolutionRejectsMissingOrForeignDecision(t *testing.T) {
 			} else {
 				decision.WorkerID = "another-job"
 			}
-			err := resolver.Resolve(t.Context(), decision, api.Message{Role: api.MessageRoleUser, Content: "A"})
+			err := resolver.Resolve(t.Context(), decision, api.WorkerDecisionAnswerMeta{Chosen: "A", ResolvedBy: api.WorkerDecisionResolverCoordinator})
 			if !errors.Is(err, want) {
 				t.Fatalf("refusal = %v, want %v", err, want)
 			}

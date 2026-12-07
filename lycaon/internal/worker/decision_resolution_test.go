@@ -30,7 +30,7 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 	decisions := sessiondecisions.NewSQL(database)
 	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
-	}))
+	}, ""))
 	_, err = database.ExecContext(t.Context(), `
 		CREATE TRIGGER reject_decision_message BEFORE INSERT ON messages
 		BEGIN SELECT RAISE(ABORT, 'reject decision message'); END`)
@@ -47,9 +47,7 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 	if !ok {
 		t.Fatal("decision missing before resolution")
 	}
-	err = resolver.Resolve(t.Context(), decision, api.Message{
-		Role: api.MessageRoleUser, Content: "Decision: A",
-	})
+	err = resolver.Resolve(t.Context(), decision, api.WorkerDecisionAnswerMeta{Chosen: "A", ResolvedBy: api.WorkerDecisionResolverCoordinator})
 	if err == nil {
 		t.Fatal("resolution succeeded despite transcript failure")
 	}
@@ -94,7 +92,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	decision := api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
 	}
-	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), decision))
+	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), decision, "call-1"))
 	decision, ok, err := decisions.Get(t.Context(), "child-1")
 	testutil.FailErr(t, "reload normalized decision", err)
 	if !ok {
@@ -110,10 +108,17 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 		},
 	))
 
-	err = NewSQLDecisionResolver(messages, queue).Resolve(t.Context(), decision, api.Message{
-		Role: api.MessageRoleUser, Content: "Decision: A",
-	})
+	err = NewSQLDecisionResolver(messages, queue).Resolve(t.Context(), decision, api.WorkerDecisionAnswerMeta{Chosen: "A", ResolvedBy: api.WorkerDecisionResolverCoordinator})
 	testutil.FailErr(t, "resolve decision", err)
+	transcript, err := messages.Transcript.GetMessages(t.Context(), "child-1")
+	testutil.FailErr(t, "read answer row", err)
+	want := api.WorkerDecisionAnswerMeta{RequestToolCallID: "call-1", ResolvedBy: api.WorkerDecisionResolverCoordinator, Chosen: "A"}
+	if len(transcript) != 1 || transcript[0].Kind != api.MessageKindWorkerDecisionAnswer || transcript[0].DecisionAnswer == nil || *transcript[0].DecisionAnswer != want {
+		t.Fatalf("answer rows = %+v", transcript)
+	}
+	if answer, ok := DecisionAnswerFromMessage(transcript[0]); !ok || answer != want {
+		t.Fatalf("typed answer = %+v ok=%v", answer, ok)
+	}
 	task, ok := queue.Get("job-1")
 	if !ok || task == nil {
 		t.Fatal("resumed worker missing")
@@ -158,7 +163,7 @@ func TestSQLDecisionResolverRequiresSharedDatabase(t *testing.T) {
 		"different database":   NewSQLDecisionResolver(sessionstore.NewSQL(otherDatabase), queue),
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := resolver.Resolve(t.Context(), api.WorkerDecisionRequest{}, api.Message{})
+			err := resolver.Resolve(t.Context(), api.WorkerDecisionRequest{}, api.WorkerDecisionAnswerMeta{})
 			if err == nil || !strings.Contains(err.Error(), "not configured") {
 				t.Fatalf("invalid transaction dependencies = %v", err)
 			}

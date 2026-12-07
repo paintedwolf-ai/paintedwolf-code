@@ -35,6 +35,14 @@ const (
 	WorkerBlockerSandbox    WorkerBlockerClass = "sandbox"
 )
 
+// WorkerDecisionResolver names who chose a worker decision's answer.
+type WorkerDecisionResolver string
+
+const (
+	WorkerDecisionResolverCoordinator WorkerDecisionResolver = "coordinator"
+	WorkerDecisionResolverUser        WorkerDecisionResolver = "user"
+)
+
 // WorkerResultStatusReactable reports whether a terminal result wakes the coordinator.
 func WorkerResultStatusReactable(status string) bool {
 	switch strings.TrimSpace(status) {
@@ -335,6 +343,8 @@ type WorkerTask struct {
 	LeaseExpiresAt *time.Time  `json:"-"`
 	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
 	Prompt         string      `json:"-"`
+	// Assignment is the coordinator's own brief or instruction for the round.
+	Assignment string `json:"-"`
 	// Brief is the worker card title.
 	Brief                 string            `json:"brief,omitempty"`
 	Scope                 *TaskScope        `json:"scope,omitempty"`

@@ -146,6 +146,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			ParentSessionID: tctx.Identity.SessionID,
 			AgentType:       agentType,
 			Prompt:          prompt,
+			Assignment:      formatTaskCharter(brief),
 			Brief:           brief.Goal,
 			Scope:           scopePtr,
 			Files:           files,
@@ -178,7 +179,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 
 		task.SourceArgsDigest = sourceDigest
-		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, formatTaskCharter(brief), plannedWorker)
+		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, task.Assignment, plannedWorker)
 		if err != nil {
 			return "", err
 		}

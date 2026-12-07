@@ -1313,6 +1313,12 @@ components:
       $ref: components/schemas/session/worker-reports.yaml#/components/schemas/WorkerBlockerClass
     WorkerDecisionRequest:
       $ref: components/schemas/session/worker-reports.yaml#/components/schemas/WorkerDecisionRequest
+    WorkerDecisionResolver:
+      $ref: components/schemas/session/worker-reports.yaml#/components/schemas/WorkerDecisionResolver
+    WorkerDecisionAnswerMeta:
+      $ref: components/schemas/session/worker-reports.yaml#/components/schemas/WorkerDecisionAnswerMeta
+    WorkerAssignmentMeta:
+      $ref: components/schemas/session/worker-reports.yaml#/components/schemas/WorkerAssignmentMeta
     CitationVerdict:
       $ref: components/schemas/session/worker-reports.yaml#/components/schemas/CitationVerdict
     WorkerSummaryMeta:

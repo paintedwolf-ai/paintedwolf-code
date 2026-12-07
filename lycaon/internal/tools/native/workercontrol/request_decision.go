@@ -14,7 +14,7 @@ import (
 
 // DecisionRecorder persists a worker's pending decision.
 type DecisionRecorder interface {
-	Put(context.Context, api.WorkerDecisionRequest) error
+	Put(ctx context.Context, decision api.WorkerDecisionRequest, requestToolCallID string) error
 }
 
 // RequestDecisionDeps wires request_decision, including optional artifact attachment.
@@ -120,7 +120,7 @@ func DecisionHandler(deps RequestDecisionDeps) tools.ToolHandler {
 		if err := recorder.Put(ctx, api.WorkerDecisionRequest{
 			ChildSessionID: child, WorkerID: jobID, Question: question, Options: options, BlockerClass: blockerClass,
 			ArtifactID: artifactID, ArtifactIDs: artifactIDs,
-		}); err != nil {
+		}, tctx.Identity.ToolCallID); err != nil {
 			return "", fmt.Errorf("store decision: %w", err)
 		}
 		body := map[string]any{

@@ -291,7 +291,7 @@ func TestScriptedDecisionSuspendsThenDeliversTheAnsweredOutcome(t *testing.T) {
 	if result.Status != string(api.WorkerSummaryStatusNeedsDecision) {
 		t.Fatal("replayed execution lost its pending decision")
 	}
-	testutil.FailErr(t, "answer", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID, worker.DecisionAnswerMessage("three", "coordinator")))
+	testutil.FailErr(t, "answer", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID, worker.DecisionAnswerMessage(api.WorkerDecisionAnswerMeta{Chosen: "three", ResolvedBy: api.WorkerDecisionResolverCoordinator})))
 	result, err = h.workers().Execute(t.Context(), *claimed, worker.WorkerRunContext{ProjectDir: h.root})
 	testutil.FailErr(t, "deliver answered outcome", err)
 	if result.Status != "complete" {

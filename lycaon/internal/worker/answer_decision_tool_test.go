@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"strings"
 	"testing"
 
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -30,12 +29,12 @@ func (q *answerStubQueue) Get(id string) (*api.WorkerTask, bool) {
 type answerStubResolver struct {
 	decisions sessiondecisions.Store
 	sessionID string
-	appended  []api.Message
+	appended  []api.WorkerDecisionAnswerMeta
 }
 
-func (r *answerStubResolver) Resolve(ctx context.Context, decision api.WorkerDecisionRequest, msg api.Message) error {
+func (r *answerStubResolver) Resolve(ctx context.Context, decision api.WorkerDecisionRequest, answer api.WorkerDecisionAnswerMeta) error {
 	r.sessionID = decision.ChildSessionID
-	r.appended = append(r.appended, msg)
+	r.appended = append(r.appended, answer)
 	if err := r.decisions.Clear(ctx, decision.ChildSessionID); err != nil {
 		return err
 	}
@@ -75,7 +74,7 @@ func TestAnswerDecisionNeedsAShownQuestion(t *testing.T) {
 	decisions := decisionstest.New(t, decisionstest.Job{ID: "job-1", Child: "child-1"})
 	testutil.FailErr(t, "store decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "q", BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}, ""))
 	svc, resolver := answerDecisionService(t, q, decisions)
 	svc.Shown.(*shownOnce).hidden["job-1"] = true
 	_, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", "")
@@ -99,11 +98,11 @@ func TestAnswerDecisionResumesWorker(t *testing.T) {
 	decisions := decisionstest.New(t, decisionstest.Job{ID: "job-1", Child: "child-1"})
 	testutil.FailErr(t, "store decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Refactor or work around?", Options: []string{"do A", "do B"}, BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}, ""))
 	svc, resolver := answerDecisionService(t, q, decisions)
 	out, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "2", "")
 	testutil.FailErr(t, "answer", err)
-	if out.Option != "do B" || resolver.sessionID != "child-1" || len(resolver.appended) != 1 || !strings.Contains(resolver.appended[0].Content, "do B") {
+	if out.Option != "do B" || resolver.sessionID != "child-1" || len(resolver.appended) != 1 || resolver.appended[0].Chosen != "do B" {
 		t.Fatalf("answer = %+v appended = %+v", out, resolver.appended)
 	}
 	if _, ok, err := decisions.Get(context.Background(), "child-1"); err != nil || ok {
@@ -122,7 +121,7 @@ func TestAnswerDecisionValidation(t *testing.T) {
 	decisions := decisionstest.New(t, decisionstest.Job{ID: "job-other", Child: "child-1"}, decisionstest.Job{ID: "job-1", Child: "child-1"})
 	testutil.FailErr(t, "store decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-other", Question: "q", Options: []string{"a", "b"}, BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}, ""))
 	svc, _ := answerDecisionService(t, q, decisions)
 	_, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "a", "")
 	var reject *toolrejection.ToolReject
@@ -131,7 +130,7 @@ func TestAnswerDecisionValidation(t *testing.T) {
 	}
 	testutil.FailErr(t, "store matching decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "q", Options: []string{"a", "b"}, BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}, ""))
 	out, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "neither: keep both paths", "")
 	testutil.FailErr(t, "free-text answer", err)
 	if out.Option != "neither: keep both paths" {
@@ -192,11 +191,12 @@ func TestAnswerDecisionOpenQuestionTakesFreeText(t *testing.T) {
 	decisions := decisionstest.New(t, decisionstest.Job{ID: "job-1", Child: "child-1"})
 	testutil.FailErr(t, "store decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Which encoding does the caller expect?", BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}, ""))
 	svc, resolver := answerDecisionService(t, q, decisions)
 	out, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "2", "")
 	testutil.FailErr(t, "answer", err)
-	if out.Option != "2" || len(resolver.appended) != 1 || !strings.HasPrefix(resolver.appended[0].Content, DecisionAnswerCoordinator+": 2\n") {
+	want := api.WorkerDecisionAnswerMeta{Chosen: "2", ResolvedBy: api.WorkerDecisionResolverCoordinator}
+	if out.Option != "2" || len(resolver.appended) != 1 || resolver.appended[0] != want {
 		t.Fatalf("answer = %+v appended = %+v", out, resolver.appended)
 	}
 }

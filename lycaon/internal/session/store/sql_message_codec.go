@@ -83,6 +83,18 @@ func messageFromRow(r db.ListSessionMessagesRow) (api.Message, error) {
 			msg.CompletionReport = &meta
 		}
 	}
+	if r.WorkerAssignmentJson.Valid && strings.TrimSpace(r.WorkerAssignmentJson.String) != "" {
+		var meta api.WorkerAssignmentMeta
+		if err := db.UnmarshalJSON(r.WorkerAssignmentJson, &meta); err == nil {
+			msg.WorkerAssignment = &meta
+		}
+	}
+	if r.DecisionAnswerJson.Valid && strings.TrimSpace(r.DecisionAnswerJson.String) != "" {
+		var meta api.WorkerDecisionAnswerMeta
+		if err := db.UnmarshalJSON(r.DecisionAnswerJson, &meta); err == nil {
+			msg.DecisionAnswer = &meta
+		}
+	}
 	_ = db.UnmarshalJSON(r.ArtifactIdsJson, &msg.ArtifactIDs)
 	_ = db.UnmarshalJSON(r.EvidenceHandlesJson, &msg.EvidenceHandles)
 	_ = db.UnmarshalJSON(r.ReasoningJson, &msg.ModelReasoning)
@@ -152,6 +164,8 @@ func insertMessage(ctx context.Context, q *db.Queries, sessionID string, msg api
 		Ord:                     msg.Ord,
 		Ts:                      timelayout.Format(msg.CreatedAt),
 		ReasoningJson:           encoded.reasoning,
+		WorkerAssignmentJson:    encoded.workerAssignment,
+		DecisionAnswerJson:      encoded.decisionAnswer,
 	})
 }
 
@@ -171,6 +185,8 @@ type messageJSONFields struct {
 	workflowExplain     sql.NullString
 	indexWarming        sql.NullString
 	completionReport    sql.NullString
+	workerAssignment    sql.NullString
+	decisionAnswer      sql.NullString
 	blueprint           sql.NullString
 	artifactIDs         sql.NullString
 	evidenceHandles     sql.NullString
@@ -198,6 +214,8 @@ func encodeMessageJSONFields(msg api.Message) (messageJSONFields, error) {
 		{"workflow_explain", &encoded.workflowExplain, msg.WorkflowExplain},
 		{"index_warming", &encoded.indexWarming, msg.IndexWarming},
 		{"completion_report", &encoded.completionReport, msg.CompletionReport},
+		{"worker_assignment", &encoded.workerAssignment, msg.WorkerAssignment},
+		{"decision_answer", &encoded.decisionAnswer, msg.DecisionAnswer},
 		{"blueprint", &encoded.blueprint, msg.Blueprint},
 		{"artifact_ids", &encoded.artifactIDs, msg.ArtifactIDs},
 		{"evidence_handles", &encoded.evidenceHandles, msg.EvidenceHandles},

@@ -535,7 +535,7 @@ func TestWEATB03_W05_02_InstructWorkerStateGatedRefusals(t *testing.T) {
 		testutil.FailErr(t, "admit ask round", err)
 		testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 			ChildSessionID: "child-ask", WorkerID: "job-ask", Question: "Choose option?",
-		}))
+		}, ""))
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-asking", map[string]any{"worker": "asking-w", "instructions": "go"}, false)
 		tb03AssertRejectCode(t, err, "INSTRUCT_WORKER_ASKING")
 	})
@@ -637,7 +637,7 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 		WorkerID:       jobID,
 		Question:       "Use JSON or CBOR?",
 		Options:        []string{"JSON", "CBOR"},
-	}))
+	}, ""))
 	savedDecision, pending, err := f.decisions.Get(t.Context(), "tb03-w07-child")
 	testutil.FailErr(t, "read saved decision", err)
 	if !pending {
@@ -700,7 +700,7 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	// If a stale decision row exists for an already-terminal job, Resolve distinguishes job state from a changed question.
 	testutil.FailErr(t, "put stale decision on terminal job", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "tb03-w07-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
-	}))
+	}, ""))
 	staleRec, _, err := f.decisions.Get(t.Context(), "tb03-w07-child")
 	testutil.FailErr(t, "get stale decision", err)
 	err = resolver.Resolve(t.Context(), staleRec, api.Message{Role: api.MessageRoleUser, Content: "CBOR"})
@@ -745,7 +745,7 @@ func TestWEATB03_W07_02_SiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	// Asker raises a decision and suspends into held.
 	testutil.FailErr(t, "asker decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-asker", WorkerID: askerClaim.ID, Question: "Which API?",
-	}))
+	}, ""))
 	won, err := f.queue.Complete(t.Context(), askerClaim, api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: "asking"})
 	testutil.FailErr(t, "suspend asker", err)
 	if !won {

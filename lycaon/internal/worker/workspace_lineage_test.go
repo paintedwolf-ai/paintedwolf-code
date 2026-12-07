@@ -42,7 +42,7 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 	testutil.FailErr(t, "bind child", queue.SetChildSessionID(t.Context(), id, "child"))
 	testutil.FailErr(t, "request decision", sessiondecisions.NewSQL(queue.db).Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child", WorkerID: id, Question: "Choose the implementation", Options: []string{"A", "B"},
-	}))
+	}, ""))
 	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "needs_decision"})
 	testutil.FailErr(t, "complete decision turn", err)
 	if !won {

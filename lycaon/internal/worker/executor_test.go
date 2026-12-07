@@ -75,7 +75,7 @@ func (f *fakePromptRunner) Prompt(ctx context.Context, sessionID, text string) (
 	return &promptresult.Result{MessageID: "msg-1"}, nil
 }
 
-func (f *fakePromptRunner) PromptWorker(ctx context.Context, sessionID, jobID, text string) (*promptresult.Result, error) {
+func (f *fakePromptRunner) PromptWorker(ctx context.Context, sessionID, jobID, text, _ string) (*promptresult.Result, error) {
 	if f.promptWorker != nil {
 		return f.promptWorker(ctx, sessionID, jobID, text)
 	}
@@ -277,7 +277,7 @@ func (o *outcomeRunner) Prompt(ctx context.Context, sessionID, text string) (*pr
 	return &promptresult.Result{MessageID: "msg-1"}, nil
 }
 
-func (o *outcomeRunner) PromptWorker(ctx context.Context, sessionID, _ string, text string) (*promptresult.Result, error) {
+func (o *outcomeRunner) PromptWorker(ctx context.Context, sessionID, _ string, text, _ string) (*promptresult.Result, error) {
 	return o.Prompt(ctx, sessionID, text)
 }
 

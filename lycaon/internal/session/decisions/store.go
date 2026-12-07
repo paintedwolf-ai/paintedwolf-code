@@ -10,7 +10,9 @@ import (
 
 // Store stores pending worker decisions.
 type Store interface {
-	Put(context.Context, api.WorkerDecisionRequest) error
+	// Put records a pending decision and the request_decision tool call that
+	// raised it, if any.
+	Put(ctx context.Context, decision api.WorkerDecisionRequest, requestToolCallID string) error
 	Get(context.Context, string) (api.WorkerDecisionRequest, bool, error)
 	GetByJob(context.Context, string) (api.WorkerDecisionRequest, bool, error)
 	Clear(context.Context, string) error

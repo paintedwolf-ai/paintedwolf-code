@@ -648,7 +648,7 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	// Suspend askJob on a blocking question: round stays unsettled, zero terminal results fabricated.
 	testutil.FailErr(t, "put decision", e.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-asker", WorkerID: askJob.ID, Question: "UTF-8 or Latin-1?",
-	}))
+	}, ""))
 	won, err := e.queue.Complete(t.Context(), askJob, api.WorkerResult{Status: "needs_decision", Summary: "Waiting for decision"})
 	testutil.FailErr(t, "suspend askJob", err)
 	if !won {

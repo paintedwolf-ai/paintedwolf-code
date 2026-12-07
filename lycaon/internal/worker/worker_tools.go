@@ -148,6 +148,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			ChildSessionID:   w.ChildSessionID,
 			AgentType:        agent,
 			Prompt:           prompt,
+			Assignment:       prompt,
 			Brief:            goal,
 			Scope:            taskScope,
 			Files:            append([]string(nil), w.Files...),

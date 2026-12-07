@@ -62,7 +62,7 @@ func (s *stubSummaryResolver) PromptHostTurn(ctx context.Context, sessionID stri
 	return result, err
 }
 
-func (s *stubSummaryResolver) PromptWorker(ctx context.Context, sessionID, _ string, text string) (*promptresult.Result, error) {
+func (s *stubSummaryResolver) PromptWorker(ctx context.Context, sessionID, _ string, text, _ string) (*promptresult.Result, error) {
 	return s.Prompt(ctx, sessionID, text)
 }
 

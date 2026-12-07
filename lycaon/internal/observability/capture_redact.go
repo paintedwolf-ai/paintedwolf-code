@@ -317,6 +317,16 @@ func redactMessageContent(msg api.Message) api.Message {
 		report.Phase = RedactCaptureText(report.Phase)
 		msg.CompletionReport = &report
 	}
+	if msg.WorkerAssignment != nil {
+		assignment := *msg.WorkerAssignment
+		assignment.Text = RedactCaptureText(assignment.Text)
+		msg.WorkerAssignment = &assignment
+	}
+	if msg.DecisionAnswer != nil {
+		answer := *msg.DecisionAnswer
+		answer.Chosen = RedactCaptureText(answer.Chosen)
+		msg.DecisionAnswer = &answer
+	}
 
 	msg.ToolResult = redactCaptureToolResult(msg.ToolResult)
 

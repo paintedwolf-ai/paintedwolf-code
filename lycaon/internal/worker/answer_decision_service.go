@@ -91,7 +91,7 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 	if picked, ok := resolveDecisionOption(option, dec.Options); ok {
 		chosen = picked
 	}
-	err = s.Resolver.Resolve(ctx, dec, DecisionAnswerMessage(chosen, resolvedBy))
+	err = s.Resolver.Resolve(ctx, dec, api.WorkerDecisionAnswerMeta{Chosen: chosen, ResolvedBy: api.WorkerDecisionResolver(resolvedBy)})
 	if err != nil {
 		if errors.Is(err, errDecisionMissing) || errors.Is(err, errDecisionJobMismatch) {
 			return AnswerDecisionResult{}, s.reject(DecisionNotFoundCode, map[string]any{"worker": worker})
@@ -131,35 +131,31 @@ func resolveDecisionOption(input string, options []string) (string, bool) {
 	return "", false
 }
 
-// These prefixes identify host-authored decision answers.
 const (
-	DecisionAnswerCoordinator = "Coordinator decision"
-	DecisionAnswerUser        = "User decision (relayed by coordinator)"
+	decisionAnswerCoordinator = "Coordinator decision"
+	decisionAnswerUser        = "User decision (relayed by coordinator)"
 	decisionAnswerContinue    = "Continue the task with this choice."
 )
 
 // DecisionAnswerMessage renders the resume message for a resolved decision.
-func DecisionAnswerMessage(chosen, resolvedBy string) api.Message {
-	provenance := DecisionAnswerCoordinator
-	if resolvedBy == "user" {
-		provenance = DecisionAnswerUser
+// The worker's model reads the content; the typed answer identifies the row.
+func DecisionAnswerMessage(answer api.WorkerDecisionAnswerMeta) api.Message {
+	provenance := decisionAnswerCoordinator
+	if answer.ResolvedBy == api.WorkerDecisionResolverUser {
+		provenance = decisionAnswerUser
 	}
 	return api.Message{
-		Role:    api.MessageRoleUser,
-		Content: provenance + ": " + chosen + "\n" + decisionAnswerContinue,
+		Role:           api.MessageRoleUser,
+		Content:        provenance + ": " + answer.Chosen + "\n" + decisionAnswerContinue,
+		Kind:           api.MessageKindWorkerDecisionAnswer,
+		DecisionAnswer: &answer,
 	}
 }
 
-// DecisionAnswerFromMessage parses the host-authored decision prefix.
-func DecisionAnswerFromMessage(message api.Message) (option, resolvedBy string, ok bool) {
-	if message.Role != api.MessageRoleUser {
-		return "", "", false
+// DecisionAnswerFromMessage returns the typed answer a decision answer row carries.
+func DecisionAnswerFromMessage(message api.Message) (api.WorkerDecisionAnswerMeta, bool) {
+	if message.Kind != api.MessageKindWorkerDecisionAnswer || message.DecisionAnswer == nil {
+		return api.WorkerDecisionAnswerMeta{}, false
 	}
-	first, _, _ := strings.Cut(message.Content, "\n")
-	for prefix, by := range map[string]string{DecisionAnswerCoordinator: "coordinator", DecisionAnswerUser: "user"} {
-		if rest, found := strings.CutPrefix(first, prefix+": "); found {
-			return rest, by, true
-		}
-	}
-	return "", "", false
+	return *message.DecisionAnswer, true
 }

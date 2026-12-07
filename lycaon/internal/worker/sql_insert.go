@@ -94,6 +94,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 		SpawnReason:      db.NullString(string(task.SpawnReason)),
 		Prompt:           task.Prompt,
 		Brief:            task.Brief,
+		Assignment:       task.Assignment,
 		FilesJson:        filesJSON,
 		ScopeJson:        scopeJSON,
 		ResultJson:       resultJSON,

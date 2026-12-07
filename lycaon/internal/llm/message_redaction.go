@@ -435,6 +435,16 @@ func (r *messageRedactor) message(msg api.Message) api.Message {
 		report.Phase = r.text("completion_report.phase", "", report.Phase)
 		out.CompletionReport = &report
 	}
+	if msg.WorkerAssignment != nil {
+		assignment := *msg.WorkerAssignment
+		assignment.Text = r.text("worker_assignment.text", "", assignment.Text)
+		out.WorkerAssignment = &assignment
+	}
+	if msg.DecisionAnswer != nil {
+		answer := *msg.DecisionAnswer
+		answer.Chosen = r.text("decision_answer.chosen", "", answer.Chosen)
+		out.DecisionAnswer = &answer
+	}
 	out.ToolResult = r.toolResult(msg.ToolResult)
 	if len(msg.ToolCalls) > 0 {
 		out.ToolCalls = append([]api.ToolCall(nil), msg.ToolCalls...)
