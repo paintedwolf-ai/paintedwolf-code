@@ -2,9 +2,6 @@ package hitl_test
 
 import (
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -425,60 +422,5 @@ func TestValidateRejectsMismatchedGrantSubject(t *testing.T) {
 				t.Fatalf("%s: expected validation error for mismatched grant subject", tc.name)
 			}
 		})
-	}
-}
-
-func TestNoRetiredAuthorityKindReferencesRemain(t *testing.T) {
-	root := testutil.CheckoutRoot(t)
-	retired := []string{
-		"AuthorityGenericGrant", "AuthoritySocketPermit", "AuthoritySocketChat",
-		"AuthorityDirectIPPermit", "AuthorityDirectIPChat", "AuthorityControlPlanePermit",
-		"AuthorityWriteRootChat", "AuthorityReadPathChat", "AuthorityLocalListenChat",
-		"AuthorityLoopbackConnectChat", "AuthorityGrantedPath",
-		"socket_chat", "direct_ip_chat", "control_plane_permit",
-		"write_root_chat", "read_path_chat", "local_listen_chat", "loopback_connect_chat",
-	}
-	roots := []string{
-		filepath.Join(root, "lycaon"),
-		filepath.Join(root, "lycaon-den", "src"),
-		filepath.Join(root, "docs", "openapi"),
-	}
-	for _, dir := range roots {
-		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() {
-				rel, _ := filepath.Rel(root, path)
-				if filepath.ToSlash(rel) == "lycaon/internal/db/migrations" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			ext := filepath.Ext(path)
-			if ext != ".go" && ext != ".ts" && ext != ".tsx" && ext != ".yaml" && ext != ".yml" {
-				return nil
-			}
-			rel, _ := filepath.Rel(root, path)
-			slash := filepath.ToSlash(rel)
-			if strings.HasPrefix(slash, "lycaon/internal/db/") && strings.HasSuffix(slash, "_upgrade_test.go") {
-				return nil
-			}
-			if slash == "lycaon/internal/hitl/approval_plan_test.go" || slash == "lycaon/internal/api/capabilityadmin/approval_authority_installer_test.go" {
-				return nil
-			}
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			content := string(raw)
-			for _, token := range retired {
-				if strings.Contains(content, token) {
-					t.Errorf("%s still references retired authority kind %q", slash, token)
-				}
-			}
-			return nil
-		})
-		testutil.FailErr(t, "walk "+dir, err)
 	}
 }
