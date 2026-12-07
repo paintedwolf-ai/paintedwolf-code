@@ -23,8 +23,8 @@ func shortDownloadWaits(t *testing.T) {
 	t.Cleanup(func() { downloadSettle, downloadFinish = settle, finish })
 }
 
-func newTestDownloads(dir string, record func(string)) *pageDownloads {
-	return &pageDownloads{dir: dir, record: record, frame: testDownloadFrame, changed: make(chan struct{}, 1)}
+func newTestDownloads(staging, dir string, record func(string)) *pageDownloads {
+	return &pageDownloads{staging: staging, dir: dir, record: record, frame: testDownloadFrame, changed: make(chan struct{}, 1)}
 }
 
 func stage(t *testing.T, dir, guid string, data []byte) {
@@ -34,7 +34,7 @@ func stage(t *testing.T, dir, guid string, data []byte) {
 
 func TestDownloadsWithoutDestinationAreDenied(t *testing.T) {
 	shortDownloadWaits(t)
-	d := newTestDownloads("", nil)
+	d := newTestDownloads("", "", nil)
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: "other-frame", GUID: "ignored"})
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "g1", URL: "http://x/a.txt", SuggestedFilename: "a.txt"})
 	got := d.finish(t.Context())
@@ -53,13 +53,13 @@ func TestDownloadsWithoutDestinationAreDenied(t *testing.T) {
 
 func TestCompletedDownloadPublishesExactBytesWithoutReplacing(t *testing.T) {
 	shortDownloadWaits(t)
-	dir := t.TempDir()
+	dir, staging := t.TempDir(), t.TempDir()
 	payload := []byte("attachment bytes\n")
 	testutil.FailErr(t, "seed existing", os.WriteFile(filepath.Join(dir, "report.txt"), []byte("keep"), 0o600))
 	var recorded []string
-	d := newTestDownloads(dir, func(path string) { recorded = append(recorded, path) })
+	d := newTestDownloads(staging, dir, func(path string) { recorded = append(recorded, path) })
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "g1", SuggestedFilename: "../report.txt"})
-	stage(t, dir, "g1", payload)
+	stage(t, staging, "g1", payload)
 	d.progress(&proto.BrowserDownloadProgress{GUID: "g1", State: proto.BrowserDownloadProgressStateInProgress})
 	d.progress(&proto.BrowserDownloadProgress{GUID: "g1", State: proto.BrowserDownloadProgressStateCompleted})
 
@@ -76,20 +76,26 @@ func TestCompletedDownloadPublishesExactBytesWithoutReplacing(t *testing.T) {
 	if kept, _ := os.ReadFile(filepath.Join(dir, "report.txt")); string(kept) != "keep" {
 		t.Fatalf("existing file replaced: %q", kept)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "g1")); !os.IsNotExist(err) {
-		t.Fatalf("staged file remains: %v", err)
+	if got, _ := os.ReadFile(want); string(got) != string(payload) {
+		t.Fatalf("published bytes = %q", got)
+	}
+	if names := entries(t, dir); len(names) != 2 {
+		t.Fatalf("destination entries = %v", names)
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatalf("staging remains: %v", err)
 	}
 }
 
 func TestCanceledAndUnfinishedDownloadsLeaveNoStagedFile(t *testing.T) {
 	shortDownloadWaits(t)
 	downloadFinish = 50 * time.Millisecond
-	dir := t.TempDir()
-	d := newTestDownloads(dir, nil)
+	dir, staging := t.TempDir(), t.TempDir()
+	d := newTestDownloads(staging, dir, nil)
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "canceled"})
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "stuck"})
-	stage(t, dir, "canceled", []byte("partial"))
-	stage(t, dir, "stuck", []byte("partial"))
+	stage(t, staging, "canceled", []byte("partial"))
+	stage(t, staging, "stuck", []byte("partial"))
 	d.progress(&proto.BrowserDownloadProgress{GUID: "canceled", State: proto.BrowserDownloadProgressStateCanceled})
 
 	got := d.finish(t.Context())
@@ -99,12 +105,15 @@ func TestCanceledAndUnfinishedDownloadsLeaveNoStagedFile(t *testing.T) {
 	if entries := entries(t, dir); len(entries) != 0 {
 		t.Fatalf("destination kept %v", entries)
 	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatalf("staging remains: %v", err)
+	}
 }
 
 func TestDownloadWaitEndsWithContext(t *testing.T) {
 	shortDownloadWaits(t)
 	downloadSettle = time.Hour
-	d := newTestDownloads(t.TempDir(), nil)
+	d := newTestDownloads(t.TempDir(), t.TempDir(), nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if got := d.finish(ctx); len(got) != 0 {
@@ -115,11 +124,25 @@ func TestDownloadWaitEndsWithContext(t *testing.T) {
 func TestFailedPublishReportsCanceled(t *testing.T) {
 	shortDownloadWaits(t)
 	dir := t.TempDir()
-	d := newTestDownloads(dir, nil)
+	d := newTestDownloads(t.TempDir(), dir, nil)
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "missing", SuggestedFilename: "a.txt"})
 	d.progress(&proto.BrowserDownloadProgress{GUID: "missing", State: proto.BrowserDownloadProgressStateCompleted})
 	got := d.finish(t.Context())
 	if len(got) != 1 || got[0].State != DownloadCanceled || got[0].Path != "" {
 		t.Fatalf("downloads = %+v", got)
 	}
+}
+
+func TestDownloadStagingIsInsideTheManagedCache(t *testing.T) {
+	cache := t.TempDir()
+	staging, err := NewPool(cache).downloadStaging()
+	testutil.FailErr(t, "download staging", err)
+	if filepath.Dir(staging) != filepath.Join(cache, "downloads") {
+		t.Fatalf("staging = %s, want a folder under %s", staging, cache)
+	}
+	removeStaging(staging)
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatalf("staging remains: %v", err)
+	}
+	removeStaging("")
 }

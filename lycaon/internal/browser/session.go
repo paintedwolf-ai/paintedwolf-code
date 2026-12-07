@@ -258,12 +258,22 @@ func (p *Pool) Close() {
 	p.invalidateLocked()
 }
 
+// downloadStaging makes a fresh folder for one page's downloads under the managed
+// cache, which is inside the browser's write roots.
+func (p *Pool) downloadStaging() (string, error) {
+	parent := filepath.Join(LaunchOptions{CacheDir: p.cacheDir}.resolvedCacheDir(), "downloads")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(parent, "page-*")
+}
+
 // NewPage opens a viewport without invalidating the pool on page errors.
 func (p *Pool) NewPage(ctx context.Context, width, height int) (*rod.Page, error) {
 	return p.newPageWithProxy(ctx, width, height, "", "")
 }
 
-func (p *Pool) newPageWithProxy(ctx context.Context, width, height int, proxyServer, downloadDir string) (*rod.Page, error) {
+func (p *Pool) newPageWithProxy(ctx context.Context, width, height int, proxyServer, downloadPath string) (*rod.Page, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -271,7 +281,7 @@ func (p *Pool) newPageWithProxy(ctx context.Context, width, height int, proxySer
 	if err != nil {
 		return nil, err
 	}
-	page, err := createPageWithProxy(ctx, b, proxyServer, downloadDir)
+	page, err := createPageWithProxy(ctx, b, proxyServer, downloadPath)
 	if err != nil {
 		return nil, cdpUnavailable("page_failed", err)
 	}

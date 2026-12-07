@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 
 	"github.com/go-rod/rod"
@@ -105,12 +106,26 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		}
 		proxyAddr = proxy.Addr()
 	}
-	page, err := pool.newPageWithProxy(ctx, width, height, proxyAddr, opts.DownloadDir)
+	staging := ""
+	if opts.DownloadDir != "" {
+		var serr error
+		if staging, serr = pool.downloadStaging(); serr != nil {
+			_ = proxy.Close()
+			return nil, cdpUnavailable("download_staging_failed", serr)
+		}
+	}
+	opened := false
+	defer func() {
+		if !opened {
+			removeStaging(staging)
+		}
+	}()
+	page, err := pool.newPageWithProxy(ctx, width, height, proxyAddr, staging)
 	if err != nil {
 		_ = proxy.Close()
 		return nil, err
 	}
-	downloads := watchDownloads(ctx, page, opts.DownloadDir, opts.RecordDownload)
+	downloads := watchDownloads(ctx, page, staging, opts.DownloadDir, opts.RecordDownload)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
@@ -141,6 +156,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		_ = proxy.Close()
 		return nil, err
 	}
+	opened = true
 	return &HeldPage{
 		Page: page, Mount: mount, proxy: proxy, Evidence: evidence, drive: drive,
 		Origin: target.Origin, TargetURL: target.URL, RootDir: target.RootDir,
@@ -319,6 +335,9 @@ func (h *HeldPage) Close(ctx context.Context) error {
 		proxyErr = h.proxy.Close()
 		h.proxy = nil
 	}
+	if h.downloads != nil {
+		removeStaging(h.downloads.staging)
+	}
 	return errors.Join(mountErr, pageErr, proxyErr)
 }
 
@@ -431,4 +450,10 @@ func (h *HeldPage) timelineCapture(ctx context.Context, req CaptureRequest) (Cap
 		Timeline: rec.Report(),
 	}
 	return projectCaptureResult(ctx, h.Projector, h.CaptureScope, out)
+}
+
+func removeStaging(dir string) {
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
 }
