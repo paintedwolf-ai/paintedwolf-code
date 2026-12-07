@@ -67,6 +67,11 @@ class CredentialReviewTests(unittest.TestCase):
                   "content": json.dumps({"status": 2, "refusal": {"code": "OUTBOUND_SECRET_DENIED"}})}
         clean = {"codes": [], "outcome": "completed",
                  "content": json.dumps({"status": 0, "stdout": ref + "\trefs/heads/main\n"})}
+        denied["program"] = dict(state="rejected", status=2, stop_code="OUTBOUND_SECRET_DENIED",
+                                 failure_code="", child_denied=False, ref_in_stdout=False)
+        clean["program"] = dict(state="completed", status=0, stop_code="", failure_code="", child_denied=False,
+                                ref_in_stdout=False)
+        clean["content"] = "[file#1]\n" + clean["content"] + "\nHost guidance"
         counts = dict(challenges=1, authorization_received=0, authorized=0)
         review.verify_result(denied, ref, "decline", counts)
         review.verify_result(clean, ref, "clean", counts)
@@ -204,6 +209,9 @@ class CredentialReviewTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(review, "pending_review", side_effect=[loop, secret]))
             ui = stack.enter_context(mock.patch.object(review, "DesktopUI"))
             stack.enter_context(mock.patch.object(review, "_database", return_value=nullcontext(cn)))
+            program = dict(state="rejected", status=2, stop_code="OUTBOUND_SECRET_DENIED", failure_code="",
+                           child_denied=False, ref_in_stdout=False)
+            stack.enter_context(mock.patch.object(review, "program_receipt", return_value=program))
             stack.enter_context(mock.patch.object(review, "_wait_session_idle", return_value=(True, "idle")))
             stack.enter_context(mock.patch.object(review.time, "sleep"))
             output = review.operation(turn, provider, remote, "decline", ref)
