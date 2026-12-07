@@ -77,6 +77,8 @@ type pageDownloads struct {
 }
 
 // watchDownloads listens for the page's lifetime, or until ctx ends.
+//
+//nolint:contextcheck // Download events follow the page lifetime, bounded by the request.
 func watchDownloads(ctx context.Context, page *rod.Page, dir string, record func(path string)) *pageDownloads {
 	d := &pageDownloads{dir: dir, record: record, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
 	listenCtx, cancel := context.WithCancel(page.GetContext())
