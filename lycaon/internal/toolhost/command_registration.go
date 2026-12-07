@@ -147,10 +147,6 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	return string(encoded), nil
 }
 
-func statePythonCardFacts(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
-	statePythonCardFactsWithCode(out, resp, "")
-}
-
 func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse, overrideStopCode string) {
 	if out == nil || resp == nil {
 		return

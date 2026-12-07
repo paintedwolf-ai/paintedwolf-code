@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestPythonManagedHTTPStopFacts(t *testing.T) {
@@ -26,7 +27,7 @@ func TestPythonManagedHTTPStopFacts(t *testing.T) {
 		{"unrelated stop", pythonruntime.TerminalStop{Code: pythonruntime.StopRevisionConflict}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reject := pythonTerminalRejection(&portablepython.ToolResponse{Stop: &tc.stop})
+			reject := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &tc.stop}, tools.ToolContext{})
 			if reject.Code != string(tc.stop.Code) || reject.Data["python_guest"] != true {
 				t.Fatal("terminal refusal lost its code or Python provenance")
 			}
@@ -48,7 +49,7 @@ func TestWorkerHTTPFailureMatchesPythonOwner(t *testing.T) {
 		ExecutionID: "worker-execution", Backend: pythonruntime.BackendNativeAOT, ExitCode: 1, AdmissionEvidence: evidence,
 		Stop: &pythonruntime.TerminalStop{OperationID: "request-1", Code: "HTTP_REQUEST_FAILED", Reason: "response ended before completion"},
 	}
-	got := pythonTerminalRejection(response)
+	got := pythonTerminalRejectionForTurn(response, tools.ToolContext{})
 	if !reflect.DeepEqual(got, pyhttpfixture.WorkerHTTPFailure()) {
 		t.Fatalf("worker render fixture differs from direct Python terminal observation: %+v", got)
 	}
