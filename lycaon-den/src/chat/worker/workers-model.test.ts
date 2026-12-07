@@ -396,8 +396,23 @@ describe("workers-model", () => {
     const unrelated: WorkerTask = {
       ...worker("job-other", "running", "2026-01-01T00:03:00Z"),
       parent_session_id: "sess-other",
+      child_session_id: "other-child-1",
     };
-    const family = workersForSession([child, grandchild, unrelated], "sess-1");
+    const unrelatedNested: WorkerTask = {
+      ...worker("job-other-nested", "running", "2026-01-01T00:04:00Z"),
+      parent_session_id: "other-child-1",
+      child_session_id: "other-grandchild-1",
+      worker_name: "other-sub",
+      parent_worker_name: "other-audit",
+    };
+    const missingParent: WorkerTask = {
+      ...worker("job-missing-parent", "running", "2026-01-01T00:05:00Z"),
+      parent_session_id: undefined,
+    };
+    const family = workersForSession(
+      [child, grandchild, unrelated, unrelatedNested, missingParent],
+      "sess-1",
+    );
     expect(family.map((w) => w.id)).toEqual(["job-child", "job-grandchild"]);
     expect(workerRowAgentHeading(grandchild)).toBe("sub-audit · started by audit");
   });

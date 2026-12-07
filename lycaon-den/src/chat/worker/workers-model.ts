@@ -340,8 +340,7 @@ export function workersForSession(
   const family = familySessionIds(workers, sid);
   return workers.filter((w) => {
     const parent = w.parent_session_id?.trim();
-    if (!parent) return true;
-    return family.has(parent) || Boolean(w.parent_worker_name?.trim());
+    return Boolean(parent && family.has(parent));
   });
 }
 
