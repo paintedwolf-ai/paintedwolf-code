@@ -455,15 +455,20 @@ class GuiToolTurn:
             while time.monotonic() < deadline:
                 available = []
                 dismiss = False
-                for _, window in ui.windows(deadline):
-                    for node in ui.descendants(window, deadline):
-                        if not ui.visible(node):
-                            continue
-                        name = node.name
-                        if node.getRole() == ui.api.ROLE_PUSH_BUTTON and name == 'Got it':
-                            dismiss = True
-                        if node.getRole() == ui.api.ROLE_ENTRY and name in fields:
-                            available.append(name)
+                try:
+                    for _, window in ui.windows(deadline):
+                        for node in ui.descendants(window, deadline):
+                            if not ui.visible(node):
+                                continue
+                            name = node.name
+                            if node.getRole() == ui.api.ROLE_PUSH_BUTTON and name == 'Got it':
+                                dismiss = True
+                            if node.getRole() == ui.api.ROLE_ENTRY and name in fields:
+                                available.append(name)
+                except Exception as error:
+                    if retry_inventory(ui.app, error):
+                        continue
+                    raise
                 if dismiss:
                     ui.click('Got it')
                     continue

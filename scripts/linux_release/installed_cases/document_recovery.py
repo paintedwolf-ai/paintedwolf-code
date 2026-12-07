@@ -189,8 +189,9 @@ print(Document("installed-fixture.docx").paragraphs[0].text)
 """
                     observations["cases"].append(one_turn(turn, provider, "reopen-document", reopen, marker=marker))
                     observations["final_health"] = app.request("GET", "/health")["status"]
-            except (OSError, ValueError) as error:
+            except Exception as error:
                 observations["error"] = str(error)
+                observations["error_type"] = type(error).__name__
                 observations["failure"] = getattr(error, "observations", {})
             finally:
                 app.stop()
