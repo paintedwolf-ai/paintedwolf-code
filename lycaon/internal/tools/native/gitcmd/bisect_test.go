@@ -34,6 +34,15 @@ func newBisectHarness(t *testing.T) *harness {
 	})
 }
 
+func TestBisectTemplateFinishesGitMaintenanceInForeground(t *testing.T) {
+	h := newBisectHarness(t)
+	for _, key := range []string{"maintenance.autoDetach", "gc.autoDetach"} {
+		if got := strings.TrimSpace(h.git("config", "--bool", key)); got != "false" {
+			t.Fatalf("fixture Git %s = %q, want false", key, got)
+		}
+	}
+}
+
 // checkNested stands in for program dispatch: it answers each check from the
 // checked-out state file, and can stop the run at a chosen call.
 type checkNested struct {
