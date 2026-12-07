@@ -87,6 +87,29 @@ func retainedStorageContractPlan(t *testing.T) Plan {
 	return Plan{Source: step.From, Target: target, steps: []Step{step, registered.formatSteps[source]}}
 }
 
+func TestRetainedStorageCoversCheckpointFamilyScopesRoute(t *testing.T) {
+	source := ComposedRecoveryFormatSource()
+	rev5 := Revision5(source)
+	reg, err := New(source, []Baseline{rev5.From}, []Step{rev5})
+	testutil.FailErr(t, "build revision-5 registry", err)
+	reg, err = reg.WithCheckpointFamilyScopes(checkpointFamilyScopesStep.To)
+	testutil.FailErr(t, "register checkpoint family scopes format", err)
+	plan, err := reg.Plan(rev5.From)
+	testutil.FailErr(t, "plan 9-step retained route", err)
+	if len(plan.steps) != 9 {
+		t.Fatalf("plan steps = %d, want 9", len(plan.steps))
+	}
+	if !plan.reviewedRetainedRoute() {
+		t.Fatal("9-step checkpoint family scopes route failed reviewedRetainedRoute")
+	}
+	for _, index := range []int{7, 8} {
+		tampered := plan
+		tampered.steps = append([]Step(nil), plan.steps...)
+		tampered.steps[index].Checksum = strings.Repeat("0", 64)
+		assertRetainedStorageFallback(t, tampered)
+	}
+}
+
 func TestRetainedSorterBudgetCoversMergeFanoutBoundaries(t *testing.T) {
 	// Every record fits within the declared largest-record bound. These inputs
 	// reach the row-count ceiling on runs, on either side of two merge levels.
