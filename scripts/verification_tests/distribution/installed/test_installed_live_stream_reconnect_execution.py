@@ -58,6 +58,26 @@ class LiveStreamReconnectTests(unittest.TestCase):
             with self.assertRaises(reconnect.CaseUnavailable):
                 reconnect.displayed_marker(ui, 'marker')
 
+    def test_only_a_verified_transient_invalidates_an_accessibility_sample(self):
+        ui = MagicMock()
+        frame = MagicMock()
+        frame.getRole.return_value = ui.api.ROLE_FRAME
+        stale = RuntimeError('renderer node was replaced')
+        ui.windows.side_effect = [stale, [('owner', frame)]]
+        with patch.object(reconnect, 'retry_inventory', return_value=True) as retry, patch.object(reconnect.time, 'sleep'):
+            reconnect.current_project(ui, Path('owned'))
+            retry.assert_called_once_with(ui.app, stale)
+        ui.windows.side_effect = [stale, [('owner', frame)]]
+        with patch.object(reconnect, 'retry_inventory', return_value=True), patch.object(reconnect.time, 'sleep'), \
+                patch.object(reconnect, 'marker_in_frame', return_value=True):
+            reconnect.displayed_marker(ui, 'from this fixture')
+        ui.windows.side_effect = stale
+        with patch.object(reconnect, 'retry_inventory', return_value=False):
+            with self.assertRaises(RuntimeError):
+                reconnect.displayed_marker(ui, 'unchanged')
+            with self.assertRaises(RuntimeError):
+                reconnect.current_project(ui, Path('owned'))
+
     def test_reconnect_refuses_a_different_session_or_a_settled_turn(self):
         for other_id, session_id, status, passes in [
                 ('b', 's', 'busy', True), ('a', 's', 'busy', False),
