@@ -174,13 +174,14 @@ func TestPrepareInitialLeasesPrunesVanishedMountsOverMountSourceProtocol(t *test
 	staging := append(append([]mountEntry(nil), current...), vanished...)
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	testutil.FailErr(t, "create mount source socketpair", err)
-	defer func() { _ = unix.Close(pair[0]); _ = unix.Close(pair[1]) }()
+	socket := os.NewFile(uintptr(pair[0]), "mount-source-stage")
+	defer func() { _ = socket.Close(); _ = unix.Close(pair[1]) }()
 	lifeR, lifeW, err := os.Pipe()
 	testutil.FailErr(t, "create mount source lifetime pipe", err)
 	defer func() { _ = lifeR.Close(); _ = lifeW.Close() }()
 	done := make(chan error, 1)
 	go func() { done <- serveMountSource(vanished, pair[1], int(lifeR.Fd())) }()
-	opener := &mountSourceOpener{socket: os.NewFile(uintptr(pair[0]), "mount-source-stage"), deadline: time.Now().Add(5 * time.Second)}
+	opener := &mountSourceOpener{socket: socket, deadline: time.Now().Add(5 * time.Second)}
 	view := &preparedModuleView{}
 	testutil.FailErr(t, "prune vanished initial mounts", view.prepareInitialLeases(opener, staging, structural))
 	_ = lifeW.Close()
@@ -191,7 +192,8 @@ func TestPrepareInitialLeasesPrunesVanishedMountsOverMountSourceProtocol(t *test
 	delete(structural, present.id)
 	pair2, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	testutil.FailErr(t, "create refusal socketpair", err)
-	defer func() { _ = unix.Close(pair2[0]); _ = unix.Close(pair2[1]) }()
+	socket2 := os.NewFile(uintptr(pair2[0]), "mount-source-stage-2")
+	defer func() { _ = socket2.Close(); _ = unix.Close(pair2[1]) }()
 	go func() {
 		req, fd, recvErr := receiveMountTransfer(pair2[1])
 		if fd >= 0 {
@@ -202,7 +204,7 @@ func TestPrepareInitialLeasesPrunesVanishedMountsOverMountSourceProtocol(t *test
 			_ = sendMountTransfer(pair2[1], req, -1)
 		}
 	}()
-	opener2 := &mountSourceOpener{socket: os.NewFile(uintptr(pair2[0]), "mount-source-stage-2"), deadline: time.Now().Add(5 * time.Second)}
+	opener2 := &mountSourceOpener{socket: socket2, deadline: time.Now().Add(5 * time.Second)}
 	if err := (&preparedModuleView{}).prepareInitialLeases(opener2, current, structural); err == nil {
 		t.Fatal("a present mount reporting ENOENT was pruned")
 	}
@@ -245,7 +247,8 @@ func TestReceiveInitialMountLeasesPrunesAMissingDestinationAndRefusesOtherErrors
 	}
 	pair2, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	testutil.FailErr(t, "create writer error socketpair", err)
-	defer func() { _ = unix.Close(pair2[0]); _ = unix.Close(pair2[1]) }()
+	socket2 := os.NewFile(uintptr(pair2[0]), "mount-source-stage-2")
+	defer func() { _ = socket2.Close(); _ = unix.Close(pair2[1]) }()
 	go func() {
 		_ = sendMountTransfer(pair2[0], mountTransfer{kind: mountTransferAdd, sequence: 1, id: 1, path: badPath}, fd)
 	}()
