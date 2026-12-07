@@ -22742,6 +22742,8 @@ components:
         - host_loop_wake
         - host_secret_redaction_notice
         - user_continuation
+        - worker_assignment
+        - worker_decision_answer
     MessageRole:
       type: string
       enum:
@@ -32545,7 +32547,6 @@ components:
       x-go-generate: true
       type: object
       required:
-        - phase_id
         - prompt
         - response_type
       additionalProperties: false
@@ -32553,6 +32554,7 @@ components:
         phase_id:
           type: string
           pattern: ^[a-z0-9_-]+$
+          description: The workflow phase that asked; absent for a worker's decision
         prompt:
           type: string
           description: 'Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.'
@@ -32568,7 +32570,10 @@ components:
           type: string
         resolved_by:
           type: string
-          description: user when a person closes the card
+          enum:
+            - user
+            - coordinator
+          description: user when a person closes the card; coordinator when the coordinator answers a worker's decision
         resolved_by_person_id:
           type: string
           format: uuid

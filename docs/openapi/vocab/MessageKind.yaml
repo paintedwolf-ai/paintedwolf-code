@@ -33,3 +33,7 @@ values:
     comment: "tags the transient model instruction projected from durable host-secret-redaction provenance."
   - id: user_continuation
     comment: "keeps mid-turn direction in the visible turn."
+  - id: worker_assignment
+    comment: "tags a coordinator's brief or instruction applied to a worker round; worker_assignment carries its text."
+  - id: worker_decision_answer
+    comment: "tags the answer to a worker's request_decision; decision_answer carries the choice and who made it."

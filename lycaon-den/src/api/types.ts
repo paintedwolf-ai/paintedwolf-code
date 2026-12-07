@@ -8441,7 +8441,7 @@ export interface components {
             diet_stamp_source?: "overlay_merge" | "worker_envelope";
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -12350,15 +12350,19 @@ export interface components {
         /** @enum {string} */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
         WorkflowFeedbackMeta: {
-            phase_id: string;
+            /** @description The workflow phase that asked; absent for a worker's decision */
+            phase_id?: string;
             /** @description Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling. */
             prompt: string;
             response_type: components["schemas"]["FeedbackResponseType"];
             options?: string[];
             allow_other?: boolean;
             answer?: string;
-            /** @description user when a person closes the card */
-            resolved_by?: string;
+            /**
+             * @description user when a person closes the card; coordinator when the coordinator answers a worker's decision
+             * @enum {string}
+             */
+            resolved_by?: "user" | "coordinator";
             /**
              * Format: uuid
              * @description The person who closed the card; present when resolved_by is user

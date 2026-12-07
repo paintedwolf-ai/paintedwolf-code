@@ -30,8 +30,10 @@ func IsProgressUpdateMessage(msg Message) bool {
 
 // IsWorkflowFeedbackMessage reports a phase's open-ended question — shown in Den chat as a
 // persistent question card, never sent to the model as history (it is host-authored UI copy).
+// A worker's decision answer carries the same object but is the worker's model input.
 func IsWorkflowFeedbackMessage(msg Message) bool {
-	return msg.Kind == MessageKindWorkflowFeedback || msg.WorkflowFeedback != nil
+	return msg.Kind == MessageKindWorkflowFeedback ||
+		(msg.WorkflowFeedback != nil && msg.Kind != MessageKindWorkerDecisionAnswer)
 }
 
 // IsWorkflowExplainMessage reports the host's note for a phase it holds. The
