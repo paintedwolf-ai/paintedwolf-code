@@ -324,9 +324,14 @@ func TestSubjectRequestedSpellingPreservedWhenDifferent(t *testing.T) {
 func TestSubjectMaxCanonicalPathBytes(t *testing.T) {
 	base := pathgrant.Canonical(t.TempDir())
 
-	// Build a path of exactly 1023 bytes.
-	remExact := pathgrant.MaxCanonicalPathBytes - len(base) - 1
-	exactPath := filepath.Join(base, strings.Repeat("a", remExact))
+	// Build a path of exactly 1023 bytes using components <= 100 bytes each
+	// so every component stays well below POSIX NAME_MAX (255).
+	exactPath := base
+	for len(exactPath) < pathgrant.MaxCanonicalPathBytes {
+		rem := pathgrant.MaxCanonicalPathBytes - len(exactPath) - 1
+		segLen := min(rem, 100)
+		exactPath = filepath.Join(exactPath, strings.Repeat("a", segLen))
+	}
 	if len(exactPath) != pathgrant.MaxCanonicalPathBytes {
 		t.Fatalf("fixture length = %d, want %d", len(exactPath), pathgrant.MaxCanonicalPathBytes)
 	}
