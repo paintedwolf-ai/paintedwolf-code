@@ -137,6 +137,23 @@ class CredentialReviewTests(unittest.TestCase):
                         self.fail("existing config was replaced")
                 self.assertEqual(config.read_text(), "preserve")
 
+    def test_loopback_authority_uses_the_typed_subject_ports_and_command(self):
+        from contextlib import nullcontext
+        import sqlite3
+        with sqlite3.connect(":memory:") as cn:
+            cn.execute("CREATE TABLE checkpoints(id,session_id,status,kind,tool_name,payload_json,args_json)")
+            plan = {"subject": {"kind": "loopback_connect", "targets": [{"details": {"connect_ports": [54321]}}]},
+                    "presentation": {"tool": "command", "command": "fixture command"}}
+            payload = {"tool_call_id": "call_A", "approval_plan": plan}
+            cn.execute("INSERT INTO checkpoints VALUES('cp','session','pending','tool_approval','loopback_connect',?,?)",
+                       (json.dumps(payload), json.dumps({"connect_ports": [54321]})))
+            with mock.patch.object(review, "_database", return_value=nullcontext(cn)):
+                turn = SimpleNamespace(app=None, session_id="session")
+                row = review.pending_review(turn, "call_A")
+                self.assertEqual(row, ("cp", "call_A", "loopback_connect", None, None, "fixture command", "[54321]"))
+                with self.assertRaises(CaseFailed):
+                    review.pending_review(turn, "call_B")
+
     def test_review_is_scoped_to_the_matching_pending_command(self):
         from contextlib import nullcontext
         cn = mock.Mock()
