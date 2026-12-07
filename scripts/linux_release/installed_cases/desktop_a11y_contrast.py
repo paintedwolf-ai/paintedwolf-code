@@ -67,6 +67,38 @@ def _is_large_text(attrs: dict[str, str]) -> bool:
     return size >= 14.0 and m is not None and int(m.group(1)) >= 700
 
 
+def _decode_png_rgb_grid(png_bytes: bytes):
+    """Return (width, height, get_rgb(x, y)) from PNG bytes via PIL or GdkPixbuf."""
+    try:
+        from PIL import Image
+        img = Image.open(BytesIO(png_bytes)).convert("RGB")
+        return img.size[0], img.size[1], img.getpixel
+    except Exception:
+        pass
+    try:
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+        loader.write(png_bytes)
+        loader.close()
+        pb = loader.get_pixbuf()
+        if pb is None:
+            return None
+        w, h, stride, nch = pb.get_width(), pb.get_height(), pb.get_rowstride(), pb.get_n_channels()
+        pixels = pb.get_pixels()
+        if nch < 3:
+            return None
+
+        def _get_pixel(pt: tuple[int, int]) -> tuple[int, int, int]:
+            off = pt[1] * stride + pt[0] * nch
+            return (pixels[off], pixels[off + 1], pixels[off + 2])
+
+        return w, h, _get_pixel
+    except Exception:
+        return None
+
+
 def _sample_box_background_rgb(png_bytes: bytes, extents: dict[str, int] | None) -> tuple[int, int, int] | None:
     """Extract modal perimeter pixel RGB around a text node's rendered screen box."""
     if not png_bytes or not isinstance(extents, dict):
@@ -74,12 +106,10 @@ def _sample_box_background_rgb(png_bytes: bytes, extents: dict[str, int] | None)
     x, y, w, h = extents.get("x", 0), extents.get("y", 0), extents.get("w", 0), extents.get("h", 0)
     if w <= 0 or h <= 0:
         return None
-    try:
-        from PIL import Image
-        img = Image.open(BytesIO(png_bytes)).convert("RGB")
-    except Exception:
+    decoded = _decode_png_rgb_grid(png_bytes)
+    if decoded is None:
         return None
-    iw, ih = img.size
+    iw, ih, get_pixel = decoded
     left, top = max(0, x), max(0, y)
     right, bottom = min(iw - 1, x + w - 1), min(ih - 1, y + h - 1)
     if right <= left or bottom <= top:
@@ -88,11 +118,11 @@ def _sample_box_background_rgb(png_bytes: bytes, extents: dict[str, int] | None)
     step_x = max(1, (right - left) // 16)
     step_y = max(1, (bottom - top) // 8)
     for px in range(left, right + 1, step_x):
-        border.append(img.getpixel((px, top)))
-        border.append(img.getpixel((px, bottom)))
+        border.append(get_pixel((px, top)))
+        border.append(get_pixel((px, bottom)))
     for py in range(top, bottom + 1, step_y):
-        border.append(img.getpixel((left, py)))
-        border.append(img.getpixel((right, py)))
+        border.append(get_pixel((left, py)))
+        border.append(get_pixel((right, py)))
     if not border:
         return None
     return Counter(border).most_common(1)[0][0]
