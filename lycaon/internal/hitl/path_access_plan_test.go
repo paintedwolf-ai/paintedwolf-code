@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -65,17 +66,17 @@ func TestPathAccessPlanInvariantI9RefusesInvalidRungsAndTemplates(t *testing.T) 
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			mgr, _, cleanup := newTestCheckpointManager(t)
-			defer cleanup()
+			sqlDB, mgr, sessionID := newTestManager(t)
+			ctx := testdbseed.OwnerCaller(t, t.Context(), sqlDB)
+			insertSession(t, sqlDB, sessionID)
 			installer := &spyPathInstaller{}
 			mgr.Authority.SetApprovalAuthorityInstaller(installer)
 
-			sessionID := seedTestSession(t, mgr)
 			action := testPathAction(sessionID, t.TempDir())
 			plan, err := hitl.PathAccessPlan([]pathgrant.Subject{tc.subj}, action)
 			testutil.FailErr(t, "PathAccessPlan", err)
 
-			resp, err := mgr.RequestCheckpoint(t.Context(), hitl.CheckpointRequest{
+			resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 				SessionID:      sessionID,
 				Kind:           api.CheckpointKindToolApproval,
 				Title:          plan.Subject.Title,
@@ -88,7 +89,7 @@ func TestPathAccessPlanInvariantI9RefusesInvalidRungsAndTemplates(t *testing.T) 
 			testutil.FailErr(t, "RequestCheckpoint", err)
 
 			resolver := hitl.HumanApproval().WithPathRungs(tc.rungs)
-			_, err = mgr.Authority.ResolveApprovalOptionBy(t.Context(), sessionID, resp.CheckpointID, plan.RecommendedOptionID, resolver)
+			_, err = mgr.Authority.ResolveApprovalOptionBy(ctx, sessionID, resp.CheckpointID, plan.RecommendedOptionID, resolver)
 			if !errors.Is(err, hitl.ErrPathRungsInvalid) {
 				t.Fatalf("ResolveApprovalOptionBy(%v) err = %v, want ErrPathRungsInvalid", tc.rungs, err)
 			}
@@ -153,12 +154,12 @@ func TestPathAccessPlanMaterializesExactAndAncestorRungs(t *testing.T) {
 		{"folder rung 0", true, 0, filepath.Join(base, "dir"), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mgr, _, cleanup := newTestCheckpointManager(t)
-			defer cleanup()
+			sqlDB, mgr, sessionID := newTestManager(t)
+			ctx := testdbseed.OwnerCaller(t, t.Context(), sqlDB)
+			insertSession(t, sqlDB, sessionID)
 			installer := &spyPathInstaller{}
 			mgr.Authority.SetApprovalAuthorityInstaller(installer)
 
-			sessionID := seedTestSession(t, mgr)
 			target := filePath
 			if tc.folder {
 				target = filepath.Join(base, "dir")
@@ -169,7 +170,7 @@ func TestPathAccessPlanMaterializesExactAndAncestorRungs(t *testing.T) {
 			plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action)
 			testutil.FailErr(t, "PathAccessPlan", err)
 
-			resp, err := mgr.RequestCheckpoint(t.Context(), hitl.CheckpointRequest{
+			resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 				SessionID:      sessionID,
 				Kind:           api.CheckpointKindToolApproval,
 				Title:          plan.Subject.Title,
@@ -182,7 +183,7 @@ func TestPathAccessPlanMaterializesExactAndAncestorRungs(t *testing.T) {
 			testutil.FailErr(t, "RequestCheckpoint", err)
 
 			_, err = mgr.Authority.ResolveApprovalOptionBy(
-				t.Context(), sessionID, resp.CheckpointID, plan.RecommendedOptionID,
+				ctx, sessionID, resp.CheckpointID, plan.RecommendedOptionID,
 				hitl.HumanApproval().WithPathRungs([]int{tc.rung}),
 			)
 			testutil.FailErr(t, "ResolveApprovalOptionBy", err)
