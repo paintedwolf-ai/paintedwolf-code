@@ -72,8 +72,8 @@ describe("verbose visibility is monotone", () => {
     ).toEqual([]);
     // Verify the catalog includes both visibility modes.
     expect(inFlight).toContain("instruct_worker");
+    expect(inFlight).toContain("task");
     expect(inFlight).not.toContain("command");
-    expect(inFlight).not.toContain("task");
   });
 
   // Replay covers rows that only appear between terminal states.
