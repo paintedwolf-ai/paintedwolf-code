@@ -258,11 +258,12 @@ func TestCrossGatePathAgreement(t *testing.T) {
 		store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 		testutil.FailErr(t, "NewApprovalStoreAt", err)
 		_, err = store.UpsertGlobalGrant(settings.ApprovalGrant{
-			ID:        "legacy-wr",
-			Scope:     hitl.ApprovalGrantScopeDevice,
-			Category:  settings.ApprovalCategoryWriteRoot,
-			Pattern:   exchangeAlias,
-			GrantedAt: time.Now().UTC(),
+			ID:                "legacy-wr",
+			Scope:             hitl.ApprovalGrantScopeDevice,
+			Category:          settings.ApprovalCategoryWriteRoot,
+			Pattern:           exchangeAlias,
+			GrantedByPersonID: testutil.HostOwner().ID,
+			GrantedAt:         time.Now().UTC(),
 		})
 		testutil.FailErr(t, "UpsertGlobalGrant legacy write_root", err)
 
