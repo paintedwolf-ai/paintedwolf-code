@@ -163,8 +163,6 @@ position: relative;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    transition: none;
-
     &::after {
       transition: none;
     }
@@ -196,9 +194,6 @@ position: relative;
     border-radius: var(--den-radius);
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-  }
 }
 
 @utility den-transcript-link-summary-label {
@@ -225,9 +220,6 @@ position: relative;
   transform: rotate(-45deg);
   transition: transform var(--den-duration) var(--den-ease);
 
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-  }
 }
 
 
@@ -355,9 +347,6 @@ position: absolute;
     opacity 200ms var(--den-ease),
     translate 200ms var(--den-ease),
     visibility 0ms linear 200ms;
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-  }
 }
 
 

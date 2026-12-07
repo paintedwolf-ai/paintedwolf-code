@@ -55,12 +55,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .den-tool-part > .den-transcript-disclosure-header,
-  .den-activity-span > .den-transcript-disclosure-header,
-  .den-tool-part-chicklet {
-    transition: none;
-  }
-
   .den-chat-stream [data-transcript-disclosure][data-animating] > :not(.den-transcript-disclosure-header) {
     animation: none;
   }
