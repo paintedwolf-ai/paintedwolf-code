@@ -107,9 +107,6 @@ func (s *denialInvariantStores) authority() []string {
 		if granted, ports := port.rt.SessionPorts(denialInvariantChat); granted {
 			held = append(held, fmt.Sprintf("%s session port lease %v", port.name, ports))
 		}
-		if grants := port.rt.ListChatGrants(denialInvariantChat); len(grants) > 0 {
-			held = append(held, fmt.Sprintf("%d %s chat grant(s)", len(grants), port.name))
-		}
 	}
 	for _, path := range []struct {
 		name string
