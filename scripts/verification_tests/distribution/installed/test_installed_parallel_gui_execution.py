@@ -150,14 +150,6 @@ class AtspiSurfaceTests(unittest.TestCase):
         surface.ui.fill.assert_called_once_with(surface.ui.api.ROLE_COMBO_BOX, 'Search query',
                                                 'kind:file module_1/file_2.py', prefer_keyboard=True)
 
-    def test_a_refused_search_entry_records_how_long_the_window_takes_to_traverse(self):
-        surface = self.surface(Node('w'))
-        surface.ui.fill.side_effect = CaseUnavailable('normal-native-editable-action-unavailable')
-        surface.ui.descendants.return_value = [Node(), Node(), Node()]
-        with self.assertRaises(CaseUnavailable) as raised:
-            surface.fill_search('kind:file module_1/file_2.py')
-        self.assertEqual(raised.exception.observations['window_traversal']['nodes'], 3)
-
     def test_an_editable_combo_box_accepts_keyboard_entry_and_a_read_only_one_does_not(self):
         from types import SimpleNamespace
         from linux_release.installed_cases import desktop_ui
@@ -178,6 +170,50 @@ class AtspiSurfaceTests(unittest.TestCase):
                     with self.assertRaises(outcome):
                         ui.fill(11, 'Search query', 'kind:file a', prefer_keyboard=True)
                     typed.assert_not_called()
+
+    def test_a_refused_search_entry_records_the_focused_nodes(self):
+        window = Node('Painted Wolf Code', children=[Node('Field suggestions', children=[Node('kind:')])])
+        surface = self.surface(window)
+        surface.ui.fill.side_effect = CaseUnavailable('normal-native-editable-action-unavailable')
+        with self.assertRaises(CaseUnavailable) as raised:
+            surface.fill_search('kind:file module_1/file_2.py')
+        self.assertEqual(raised.exception.observations['focused'][-1], ['panel', 'kind:'])
+
+    def test_a_combo_box_keeps_focus_while_its_active_suggestion_holds_the_focused_state(self):
+        from types import SimpleNamespace
+        from linux_release.installed_cases import desktop_ui
+        api = SimpleNamespace(ROLE_ENTRY=79, ROLE_COMBO_BOX=11, ROLE_LIST_BOX=31, ROLE_LIST_ITEM=56,
+                              STATE_FOCUSED=12, STATE_EDITABLE=7, STATE_READ_ONLY=8, RELATION_CONTROLLER_FOR=1)
+
+        def accessible(role, name='', states=(), children=(), controls=()):
+            node = MagicMock(childCount=len(children))
+            node.name = name
+            node.getRole.return_value = role
+            node.__getitem__.side_effect = list(children).__getitem__
+            node.getState.return_value.contains.side_effect = lambda state: state in states
+            relation = MagicMock(getNTargets=MagicMock(return_value=len(controls)))
+            relation.getRelationType.return_value = api.RELATION_CONTROLLER_FOR
+            relation.getTarget.side_effect = list(controls).__getitem__
+            node.getRelationSet.return_value = [relation] if controls else []
+            return node
+
+        identity = {'pid': 5}
+        for role, option_states, controlled, focused in (
+                (11, (12,), True, True), (11, (), True, False), (11, (12,), False, False), (79, (12,), True, False)):
+            option = accessible(56, 'kind:', option_states)
+            popup = accessible(31, 'Field suggestions', children=[option])
+            combo = accessible(role, 'Search query', (7,), controls=[popup] if controlled else [])
+            window = accessible(0, 'Painted Wolf Code', children=[combo, popup])
+            ui = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
+            ui.api, ui.app = api, MagicMock()
+            ui.app.process.poll.return_value = None
+            with self.subTest(role=role, option_states=option_states, controlled=controlled), \
+                    patch.object(desktop_ui, 'process_identity', return_value=identity), \
+                    patch.object(desktop_ui, 'owned_process', return_value=True), \
+                    patch.object(ui, 'windows', return_value=[(identity, window)]), \
+                    patch.object(ui, 'visible', return_value=True):
+                self.assertIs(ui._entry_has_focus(role, 'Search query', identity, require_showing=True,
+                                                  dialog_name=None, deadline=float('inf')), focused)
 
 
 class InstalledParallelTests(unittest.TestCase):

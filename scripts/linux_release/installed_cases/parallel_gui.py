@@ -37,10 +37,10 @@ class AtspiSurface:
         try:
             self.ui.fill(self.ui.api.ROLE_COMBO_BOX, 'Search query', text, prefer_keyboard=True)
         except CaseUnavailable as error:
-            started = time.monotonic()
-            nodes = sum(1 for _, window in self.ui.windows() for _ in self.ui.descendants(window))
-            error.observations = {**getattr(error, 'observations', {}),
-                                  'window_traversal': {'nodes': nodes, 'seconds': time.monotonic() - started}}
+            focused = [[str(node.getRoleName()), (node.name or '').strip()]
+                       for _, window in self.ui.windows() for node in self._showing(window)
+                       if node.getState().contains(self.ui.api.STATE_FOCUSED)]
+            error.observations = {**getattr(error, 'observations', {}), 'focused': focused}
             raise
 
     def _showing(self, root):

@@ -13,11 +13,6 @@ from .records import CaseFailed, CaseUnavailable
 from .x11 import ownership as _x11_ownership
 
 
-# Budget for one owned-window traversal that confirms keyboard focus; a window holding a long
-# result list takes several seconds to traverse over AT-SPI.
-FOCUS_SCAN_SECONDS = 10.0
-
-
 class _InventoryChanged(Exception):
     pass
 
@@ -300,7 +295,8 @@ class DesktopUI:
                     return False
                 target = name_matches[0]
             target_state = target.getState()
-            if not target_state.contains(state_focused):
+            if not target_state.contains(state_focused) and not self._active_descendant_focused(
+                    target, role, state_focused, deadline):
                 return False
             state_read_only = getattr(self.api, 'STATE_READ_ONLY', None)
             if state_read_only is not None and target_state.contains(state_read_only):
@@ -311,6 +307,21 @@ class DesktopUI:
             return process_identity(identity['pid']) == identity and owned_process(identity['pid'], self.app)
         except Exception:
             return False
+
+    def _active_descendant_focused(self, combo, role: int, state_focused, deadline: float) -> bool:
+        # An editable combo box with an active suggestion (aria-activedescendant) keeps keyboard focus,
+        # but WebKitGTK reports the focused state on that suggestion inside the popup the box controls.
+        controller_for = getattr(self.api, 'RELATION_CONTROLLER_FOR', None)
+        if role != getattr(self.api, 'ROLE_COMBO_BOX', None) or controller_for is None:
+            return False
+        for relation in combo.getRelationSet():
+            if relation.getRelationType() != controller_for:
+                continue
+            for index in range(relation.getNTargets()):
+                for node in self.descendants(relation.getTarget(index), deadline):
+                    if node.getState().contains(state_focused):
+                        return True
+        return False
 
     def _wait_for_entry_focus(
         self,
@@ -324,7 +335,7 @@ class DesktopUI:
         node=None,
     ) -> bool:
         deadline = time.monotonic() + timeout
-        scan_deadline = deadline + FOCUS_SCAN_SECONDS
+        scan_deadline = deadline + 2.0
         while True:
             if self._entry_has_focus(
                 role,
@@ -563,7 +574,7 @@ class DesktopUI:
                 identity,
                 require_showing=require_showing,
                 dialog_name=dialog_name,
-                deadline=time.monotonic() + FOCUS_SCAN_SECONDS,
+                deadline=time.monotonic() + 2.0,
                 node=node,
             ):
                 return f'focus-lost-before-{op}'
