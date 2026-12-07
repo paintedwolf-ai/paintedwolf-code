@@ -59,12 +59,14 @@ type RuntimeSample struct {
 }
 
 type performanceCapture struct {
-	log     *jsonlDebugLog
-	records chan PerformanceRecord
-	done    chan struct{}
-	mu      sync.RWMutex
-	closed  atomic.Bool
-	dropped atomic.Uint64
+	log       *jsonlDebugLog
+	records   chan PerformanceRecord
+	done      chan struct{}
+	mu        sync.RWMutex
+	closed    atomic.Bool
+	dropped   atomic.Uint64
+	activeMu  sync.Mutex
+	activeOps map[string]int64
 }
 
 var (
@@ -147,6 +149,44 @@ type PerformanceOperation struct {
 	ended      bool
 }
 
+func (c *performanceCapture) addActiveOp(name string, delta int64) {
+	if c == nil || name == "" {
+		return
+	}
+	c.activeMu.Lock()
+	defer c.activeMu.Unlock()
+	if c.activeOps == nil {
+		c.activeOps = make(map[string]int64)
+	}
+	if _, exists := c.activeOps[name]; !exists && len(c.activeOps) >= 64 {
+		return
+	}
+	next := c.activeOps[name] + delta
+	if next <= 0 {
+		delete(c.activeOps, name)
+		return
+	}
+	c.activeOps[name] = next
+}
+
+func (c *performanceCapture) activeOpsSnapshot() map[string]int64 {
+	if c == nil {
+		return nil
+	}
+	c.activeMu.Lock()
+	defer c.activeMu.Unlock()
+	if len(c.activeOps) == 0 {
+		return nil
+	}
+	out := make(map[string]int64, len(c.activeOps))
+	for name, count := range c.activeOps {
+		if count > 0 {
+			out[name] = count
+		}
+	}
+	return out
+}
+
 // StartPerformanceOperation begins a performance record. The disabled path
 // performs no allocation and returns nil.
 func StartPerformanceOperation(name string, dimensions map[string]string) *PerformanceOperation {
@@ -154,6 +194,7 @@ func StartPerformanceOperation(name string, dimensions map[string]string) *Perfo
 	if capture == nil {
 		return nil
 	}
+	capture.addActiveOp(name, 1)
 	now := time.Now()
 	return &PerformanceOperation{
 		capture: capture, name: name, started: now, last: now,
@@ -189,6 +230,7 @@ func (o *PerformanceOperation) End(outcome string) {
 		return
 	}
 	o.ended = true
+	o.capture.addActiveOp(o.name, -1)
 	finished := time.Now()
 	o.capture.record(PerformanceRecord{
 		Time: finished.UTC(), Kind: "operation", Operation: o.name, Outcome: outcome,
@@ -222,23 +264,28 @@ func RecordRuntimeSample(gauges map[string]int64) {
 	}
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
+	measured, observedAt := captureRuntimeGauges(gauges)
 	capture.record(PerformanceRecord{
-		Time: time.Now().UTC(), Kind: "runtime",
+		Time: observedAt.UTC(), Kind: "runtime",
 		Runtime: &RuntimeSample{
 			HeapAllocBytes: mem.HeapAlloc, HeapInUseBytes: mem.HeapInuse,
 			HeapObjects: mem.HeapObjects, StackInUseBytes: mem.StackInuse,
 			Goroutines: runtime.NumGoroutine(), GCCount: mem.NumGC,
-			GCPauseTotalNS: mem.PauseTotalNs, Gauges: captureRuntimeGauges(gauges),
+			GCPauseTotalNS: mem.PauseTotalNs, Gauges: measured,
 		},
 	})
 }
 
-func captureRuntimeGauges(in map[string]int64) map[string]int64 {
+func captureRuntimeGauges(in map[string]int64) (map[string]int64, time.Time) {
 	out := make(map[string]int64, len(in))
 	for key, value := range in {
 		out[key] = value
 	}
-	state := descriptors.Process().Snapshot()
+	state, classes, admission := descriptors.Process().PerformanceSnapshot()
+	if runtime.GOOS == "linux" && admission.Sampled {
+		out["admission_fds"] = int64(admission.Measured)
+		out["admission_fd_sample_unix_nano"] = admission.SampleTime.UnixNano()
+	}
 	gauge := "process_fds"
 	if runtime.GOOS == "windows" {
 		gauge = "process_handles"
@@ -255,11 +302,22 @@ func captureRuntimeGauges(in map[string]int64) map[string]int64 {
 	for class, count := range state.ByClass {
 		out["descriptor_reserved_"+descriptors.Class(class).String()] = int64(count)
 	}
+	for class, count := range classes {
+		if count > 0 {
+			out["process_fd_class_"+descriptors.FDClass(class).String()] = int64(count)
+		}
+	}
+	for op, count := range activePerformanceCapture().activeOpsSnapshot() {
+		out["active_op_"+op] = count
+	}
 	out["catalog_spill_allocated_bytes"] = state.Spill.Allocated
 	out["catalog_spill_reserved_bytes"] = state.Spill.Reserved
 	out["catalog_spill_reusable_bytes"] = state.Spill.Reusable
 	out["catalog_spill_capacity_bytes"] = state.Spill.Ceiling
-	return out
+	if runtime.GOOS == "linux" {
+		return out, state.SampleTime
+	}
+	return out, time.Now()
 }
 
 // StartRuntimeSampler records resources until ctx or the returned function stops it.

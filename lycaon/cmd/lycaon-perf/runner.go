@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -23,11 +24,19 @@ import (
 //go:embed budgets.json
 var budgetJSON []byte
 
+type workloadPhaseSpan struct {
+	phase string
+	start time.Time
+	end   time.Time
+}
+
 type runState struct {
 	cfg              runConfig
 	perfPath         string
 	workloadBaseline time.Time
 	workloadEnd      time.Time
+	phaseMu          sync.Mutex
+	phases           []workloadPhaseSpan
 	client           *sidecarClient
 	resources        *processResourceSampler
 	metrics          *measurements
@@ -69,6 +78,31 @@ func (s *runState) exec() runExecutor {
 
 func (s *runState) scenarios() runScenarioRunner {
 	return runScenarioRunner{s}
+}
+
+func (s *runState) trackPhase(name string) func() {
+	s.phaseMu.Lock()
+	index := len(s.phases)
+	s.phases = append(s.phases, workloadPhaseSpan{phase: name, start: time.Now().UTC()})
+	s.phaseMu.Unlock()
+	return func() {
+		s.phaseMu.Lock()
+		s.phases[index].end = time.Now().UTC()
+		s.phaseMu.Unlock()
+	}
+}
+
+func (s *runState) phaseAt(ts time.Time) string {
+	s.phaseMu.Lock()
+	defer s.phaseMu.Unlock()
+	// Spans are ordered by start, so a nested phase wins over its parent.
+	for i := len(s.phases) - 1; i >= 0; i-- {
+		span := s.phases[i]
+		if !ts.Before(span.start) && !ts.After(span.end) {
+			return span.phase
+		}
+	}
+	return ""
 }
 
 const soakCycleInterval = 5 * time.Second
@@ -193,6 +227,7 @@ func installedConfigRoot() (string, error) {
 }
 
 func (s runExecutor) startSidecar(ctx context.Context) error {
+	defer s.trackPhase("startup")()
 	port, err := freePort(ctx)
 	if err != nil {
 		return err
@@ -267,6 +302,7 @@ func (s runExecutor) startSidecar(ctx context.Context) error {
 }
 
 func (s runExecutor) stopSidecar() (resultErr error) {
+	defer s.trackPhase("shutdown")()
 	if s.process == nil || s.process.Process == nil {
 		return nil
 	}
