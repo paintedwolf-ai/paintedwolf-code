@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/isolation"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -246,13 +245,7 @@ func parseCapabilityPath(raw any, capability string) (string, *toolrejection.Too
 			"reason": capability + " must be one absolute path of at most 1024 bytes", "capability": capability,
 		})
 	}
-	canonical := pathgrant.Canonical(path)
-	if canonical == "" {
-		return "", toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
-			"reason": capability + " must be one absolute path of at most 1024 bytes", "capability": capability,
-		})
-	}
-	return canonical, nil
+	return path, nil
 }
 
 // parseLoopbackConnect accepts {} (any local port) or {ports: [8000, …]}.

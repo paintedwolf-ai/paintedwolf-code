@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -179,7 +181,7 @@ func TestWriteRootAuthorizeAsksForKeyMaterial(t *testing.T) {
 	if checkpoints.requested == nil {
 		t.Fatal("key material must mint a card, not fail silently")
 	}
-	if !got.Raised || !got.Authorized || got.ProposedWriteRoot != proposed {
+	if !got.Raised || !got.Authorized || got.ProposedWriteRoot != pathgrant.Canonical(proposed) {
 		t.Fatalf("approved key-material ask = %+v", got)
 	}
 }
@@ -307,7 +309,7 @@ func TestReadPathAuthorizeAsksForKeyMaterial(t *testing.T) {
 	if checkpoints.requested == nil {
 		t.Fatal("a key-material read must mint a card")
 	}
-	if !got.Raised || !got.Authorized || got.ProposedReadPath != proposed {
+	if !got.Raised || !got.Authorized || got.ProposedReadPath != pathgrant.Canonical(proposed) {
 		t.Fatalf("approved key-material read = %+v", got)
 	}
 }
@@ -446,9 +448,10 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 					t.Fatalf("read decision=%+v card=%+v", got, checkpoints.requested)
 				}
 				option := checkpoints.requested.ApprovalPlan.Options[0]
+				canonPath := pathgrant.Canonical(path)
 				if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGenericGrant ||
 					option.Authority[0].Grant == nil || option.Authority[0].Grant.Predicate.Path == nil ||
-					option.Authority[0].Grant.Predicate.Path.Path != path ||
+					option.Authority[0].Grant.Predicate.Path.Path != canonPath ||
 					option.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessRead ||
 					option.Authority[0].Grant.Predicate.Path.Tree {
 					t.Fatalf("read approval authority=%+v", option.Authority)
@@ -459,7 +462,7 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 					broker.ReadRuntime.GrantChat(delta.Grant.ChatSessionID, delta.Grant.Predicate.Path.Path, delta.Grant.ID, "cp-1", nil)
 				}
 				paths := broker.SessionReadPaths(t.Context(), "sess", "")
-				if approved && !slices.Equal(paths, []string{path}) || !approved && len(paths) != 0 {
+				if approved && !slices.Equal(paths, []string{canonPath}) || !approved && len(paths) != 0 {
 					t.Fatalf("read grants=%v approved=%v", paths, approved)
 				}
 				if approved {
@@ -1047,4 +1050,60 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 			t.Fatal("revoked native grant still covered by grantedpath.Runtime")
 		}
 	})
+}
+
+func TestCapabilityRequestPreservesSpellingAndBrokerMatchesCanonical(t *testing.T) {
+	base := t.TempDir()
+	linkParent := t.TempDir()
+	aliasDir := filepath.Join(linkParent, "alias")
+	testutil.FailErr(t, "create alias symlink", os.Symlink(base, aliasDir))
+
+	cases := []struct {
+		name      string
+		requested string
+	}{
+		{name: "symlinked prefix", requested: filepath.Join(aliasDir, "work")},
+	}
+	if runtime.GOOS == "darwin" {
+		cases = append(cases, struct {
+			name      string
+			requested string
+		}{name: "macOS /tmp spelling", requested: "/tmp/pw-ua01-spelling-check"})
+	}
+
+	projectDir := t.TempDir()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{
+				"capability_request": map[string]any{"write_root": tc.requested},
+			})
+			if reject != nil {
+				t.Fatalf("ParseCapabilityRequest(%q) rejected: %+v", tc.requested, reject)
+			}
+			if len(parsed.WriteRoots) != 1 || parsed.WriteRoots[0] != filepath.Clean(tc.requested) {
+				t.Fatalf("ParseCapabilityRequest altered requested spelling: got %v, want [%q]", parsed.WriteRoots, filepath.Clean(tc.requested))
+			}
+
+			canonical := pathgrant.Canonical(tc.requested)
+			if canonical == "" {
+				t.Fatalf("Canonical(%q) returned empty", tc.requested)
+			}
+			rt := approvalstate.NewSandboxPathGrantRuntime()
+			rt.GrantSessionWriteRoot("sess-spell", canonical)
+			broker := &WriteRootCheckpointBroker{
+				Checkpoints: unusedWriteRootCheckpoints{t: t},
+				Runtime:     rt,
+			}
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID:         "sess-spell",
+				ProjectID:         "proj-spell",
+				ProjectDir:        projectDir,
+				ProposedWriteRoot: parsed.WriteRoots[0],
+			})
+			testutil.FailErr(t, "Authorize with requested spelling", err)
+			if !res.Authorized || res.ProposedWriteRoot != canonical {
+				t.Fatalf("Authorize(%q) = %+v, want Authorized=true ProposedWriteRoot=%q", parsed.WriteRoots[0], res, canonical)
+			}
+		})
+	}
 }

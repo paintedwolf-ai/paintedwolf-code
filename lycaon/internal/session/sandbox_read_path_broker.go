@@ -48,7 +48,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 			ProposedReadPath: proposed,
 		}, nil
 	}
-	if confine.PathAtOrUnder(proposed, in.SessionScratchRoot) {
+	if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
 	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
@@ -124,10 +124,11 @@ func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPat
 		return true
 	}
 	for _, denied := range deniedPaths {
-		if canonical := pathgrant.Canonical(denied); canonical != "" {
-			denied = canonical
+		canonDenied := pathgrant.Canonical(denied)
+		if canonDenied == "" {
+			continue
 		}
-		if confine.PathAtOrUnder(path, denied) || confine.PathAtOrUnder(denied, path) {
+		if confine.PathAtOrUnder(path, canonDenied) || confine.PathAtOrUnder(canonDenied, path) {
 			return true
 		}
 	}
