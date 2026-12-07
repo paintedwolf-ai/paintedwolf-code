@@ -1,4 +1,4 @@
-import { createEffect, createMemo } from "solid-js";
+import { createEffect, createMemo, onCleanup } from "solid-js";
 import type { Message, TurnClock, TurnLoad, WorkerTask } from "../../api/types.ts";
 import { notePresentedRowInstant, unreadSince } from "../../attention/unread-boundary.ts";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
@@ -217,12 +217,26 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
     },
   );
 
+  let publishedSessionId: string | null = null;
   createEffect(
-    () => [options.sessionId()?.trim() ?? null, timedItemsModel().newestRowAnchorAt ?? null] as const,
+    () =>
+      options.layout() === "chat"
+        ? ([options.sessionId()?.trim() ?? null, timedItemsModel().newestRowAnchorAt ?? null] as const)
+        : ([null, null] as const),
     ([sessionId, at]) => {
+      if (publishedSessionId && publishedSessionId !== sessionId) {
+        notePresentedRowInstant(publishedSessionId, null);
+      }
+      publishedSessionId = sessionId;
       if (sessionId) notePresentedRowInstant(sessionId, at);
     },
   );
+  onCleanup(() => {
+    if (publishedSessionId) {
+      notePresentedRowInstant(publishedSessionId, null);
+      publishedSessionId = null;
+    }
+  });
 
   const items = () => timedItemsModel().items;
   const spanIndexByItemKey = () => timedItemsModel().spanIndexByItemKey;
