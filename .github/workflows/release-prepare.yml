@@ -209,6 +209,11 @@ jobs:
           retention-days: 90
 
   nix-closures:
+    # Build the pinned application without relying on the optional Painted Wolf cache.
+    env:
+      NIX_CONFIG: |
+        substituters = https://cache.nixos.org/
+        builders =
     needs: source
     if: needs.source.outputs.reused == 'false'
     strategy:
@@ -239,8 +244,21 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/prepared"
-          nix build -L --extra-experimental-features 'nix-command flakes' --no-write-lock-file --no-link --print-out-paths \
-            ".#packages.${SYSTEM}.default" > "${RUNNER_TEMP}/prepared/outputs.txt"
+          target=".#packages.${SYSTEM}.default"
+          out="${RUNNER_TEMP}/prepared"
+          nix_options=(--extra-experimental-features 'nix-command flakes')
+          settings="$(nix "${nix_options[@]}" config show --json)"
+          jq -e '.substituters.value == ["https://cache.nixos.org/"] and .builders.value == "" and ."require-sigs".value == true' <<< "$settings" >/dev/null
+          expected="$(nix "${nix_options[@]}" eval --no-write-lock-file --raw "$target.outPath")"
+          test ! -e "$expected"
+          nix "${nix_options[@]}" build -L --no-write-lock-file --no-link --json "$target" > "$RUNNER_TEMP/nix-build.json"
+          jq -er --arg expected "$expected" 'select(length == 1) | .[0].outputs.out | select(. == $expected)' \
+            "$RUNNER_TEMP/nix-build.json" > "$out/outputs.txt"
+          jq -en --arg system "$SYSTEM" --arg source "$(git rev-parse HEAD)" --arg tree "$(git rev-parse 'HEAD^{tree}')" \
+            --argjson settings "$(jq '{substituters:.substituters.value, builders:.builders.value, require_sigs:."require-sigs".value}' <<< "$settings")" \
+            --slurpfile build "$RUNNER_TEMP/nix-build.json" \
+            '{format_version:1, system:$system, source_commit:$source, source_tree:$tree, \
+              settings:$settings, output_preexisting:false, output:$build[0][0].outputs.out, derivation:$build[0][0].drvPath}' > "$out/source-build.json"
           xargs nix copy --extra-experimental-features nix-command \
             --to "file://${RUNNER_TEMP}/prepared/cache" < "${RUNNER_TEMP}/prepared/outputs.txt"
       - name: Bind the closure to its source
@@ -258,7 +276,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: preparation-stamp-prepared-nix-${{ matrix.system }}
-          path: ${{ runner.temp }}/prepared/preparation.json
+          path: |
+            ${{ runner.temp }}/prepared/preparation.json
+            ${{ runner.temp }}/prepared/source-build.json
           if-no-files-found: error
           retention-days: 90
 
