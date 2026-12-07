@@ -21,12 +21,6 @@ import (
 // stay; nothing is deleted or rebuilt until the volume returns.
 var ErrBranchVolumeUnavailable = errors.New("worker branch volume is unavailable")
 
-// BranchVolumeKey names the placement volume folder for branchRoot, or "" when
-// the branch lives in the default state directory.
-func BranchVolumeKey(branchRoot string) string {
-	return enginepaths.WorkerPlacementFolderOf(branchRoot)
-}
-
 // BranchVolumeAvailable reports whether the volume holding branchRoot is
 // currently present. It runs before anything creates directories under a placed
 // branch, since a bare mount point would otherwise take them.

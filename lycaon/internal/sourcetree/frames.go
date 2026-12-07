@@ -45,6 +45,14 @@ type snapshot struct {
 	releaseReview func()
 }
 
+type workerSnapInput struct {
+	ws       WorkerWorkspace
+	expanded bool
+	mounted  bool
+	roots    []mountedWorkerRoot
+	marks    *workerworkspace.ChangeMarks
+}
+
 func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 	v.mu.Lock()
 	if v.closed {
@@ -60,13 +68,6 @@ func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 
 	rootOrder := v.rootOrder
 	workerOrder := append([]WorkerWorkspace(nil), v.workerOrder...)
-	type workerSnapInput struct {
-		ws       WorkerWorkspace
-		expanded bool
-		mounted  bool
-		roots    []mountedWorkerRoot
-		marks    *workerworkspace.ChangeMarks
-	}
 	workerInputs := make([]workerSnapInput, 0, len(workerOrder))
 	for _, ws := range workerOrder {
 		ws.Label = normalizeWorkspaceLabel(ws)
@@ -173,6 +174,18 @@ func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 	}
 	sort.Slice(frame.roots, func(i, j int) bool { return positions[frame.roots[i].root.ID] < positions[frame.roots[j].root.ID] })
 
+	if err := v.snapshotWorkerWorkspaces(ctx, frame, &rules, workerInputs, &identity); err != nil {
+		frame.Close()
+		return nil, err
+	}
+
+	digest := sha256.Sum256([]byte(identity.String()))
+	frame.revision.Projection = hex.EncodeToString(digest[:])
+
+	return frame, nil
+}
+
+func (v *View) snapshotWorkerWorkspaces(ctx context.Context, frame *snapshot, rules *Rules, workerInputs []workerSnapInput, identity *strings.Builder) error {
 	for _, wi := range workerInputs {
 		wp := workerWorkspaceProjection{
 			workspace: wi.ws,
@@ -196,37 +209,44 @@ func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 			sortedRoots := append([]mountedWorkerRoot(nil), wi.roots...)
 			sortMountedRoots(sortedRoots)
 			bySurrogate := make(map[string]workerRootProjection, len(sortedRoots))
+			closeSurrogates := func() {
+				for _, rp := range bySurrogate {
+					if rp.projection.Navigation != nil {
+						_ = rp.projection.Navigation.Close()
+					}
+				}
+			}
 			for _, mr := range sortedRoots {
-				nav, err := v.openPreparedNavigationForWorker(ctx, mr.surrogate, wi.ws.WorkspaceKey, mr.captured.ID, singleRoot, &rules)
+				nav, err := v.openPreparedNavigationForWorker(ctx, mr.surrogate, wi.ws.WorkspaceKey, mr.captured.ID, singleRoot, rules)
 				if err != nil {
-					frame.Close()
-					return nil, err
+					closeSurrogates()
+					return err
 				}
 				proj := Projection{
 					WorkspaceKey:    wi.ws.WorkspaceKey,
 					Root:            mr.captured.ID,
 					RootOpenDefault: singleRoot,
 					Navigation:      nav,
-					Rules:           &rules,
+					Rules:           rules,
 					ChangeMarks:     wi.marks,
 				}
 				projRev, err := proj.revision(ctx)
 				if err != nil {
 					_ = nav.Close()
-					frame.Close()
-					return nil, err
+					closeSurrogates()
+					return err
 				}
 				count, err := proj.Count(ctx)
 				if err != nil {
 					_ = nav.Close()
-					frame.Close()
-					return nil, err
+					closeSurrogates()
+					return err
 				}
 				pending, err := proj.unresolved(ctx, ".")
 				if err != nil {
 					_ = nav.Close()
-					frame.Close()
-					return nil, err
+					closeSurrogates()
+					return err
 				}
 				frame.complete = frame.complete && pending == 0
 				identity.WriteByte(0)
@@ -254,11 +274,7 @@ func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 		}
 		frame.workers = append(frame.workers, wp)
 	}
-
-	digest := sha256.Sum256([]byte(identity.String()))
-	frame.revision.Projection = hex.EncodeToString(digest[:])
-
-	return frame, nil
+	return nil
 }
 func (s *snapshot) Close() {
 	if s.releaseReview != nil {
