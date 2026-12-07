@@ -332,6 +332,7 @@ type WorkerTask struct {
 	ID                string                  `json:"id"`
 	WorkerRecordID    string                  `json:"worker_record_id,omitempty"`
 	WorkerName        string                  `json:"worker_name,omitempty"`
+	ParentWorkerName  string                  `json:"parent_worker_name,omitempty"`
 	Round             int                     `json:"round,omitempty"`
 	ResultHandle      string                  `json:"result_handle,omitempty"`
 	ResultDisposition WorkerResultDisposition `json:"result_disposition,omitempty"`

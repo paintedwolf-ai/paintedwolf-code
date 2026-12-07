@@ -20,7 +20,7 @@ paths:
           default: pending
       - name: include_children
         in: query
-        description: Include pending checkpoints belonging to worker children of this session.
+        description: Include pending checkpoints across this session's worker family.
         schema:
           type: boolean
           default: false
