@@ -22,20 +22,13 @@ func (s *Installation) RestoreUnavailableSocketIntent(ctx context.Context, saved
 	if delta.Grant == nil || saved.ID == "" {
 		return fmt.Errorf("saved socket intent is invalid")
 	}
-	var targets []hitl.ApprovalSocketTarget
-	var chatSessionID string
-	switch delta.Kind {
-	case hitl.AuthorityGenericGrant:
-		targets = delta.Grant.SocketTargets()
-		chatSessionID = strings.TrimSpace(delta.Grant.ChatSessionID)
-		if chatSessionID == "" {
-			chatSessionID = strings.TrimSpace(delta.ChatSession())
-		}
-	case hitl.AuthoritySocketChat:
-		targets = delta.Sockets
-		chatSessionID = strings.TrimSpace(delta.ChatSession())
-	default:
+	if delta.Kind != hitl.AuthorityGrant {
 		return fmt.Errorf("saved socket intent is invalid")
+	}
+	targets := delta.Grant.SocketTargets()
+	chatSessionID := strings.TrimSpace(delta.Grant.ChatSessionID)
+	if chatSessionID == "" {
+		chatSessionID = strings.TrimSpace(delta.ChatSession())
 	}
 	if chatSessionID == "" || len(targets) == 0 {
 		return fmt.Errorf("saved socket intent is invalid")

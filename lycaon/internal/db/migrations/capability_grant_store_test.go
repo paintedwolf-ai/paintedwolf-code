@@ -148,7 +148,7 @@ func TestCapabilityGrantStoreI7IndependentOracle(t *testing.T) {
 	testutil.FailErr(t, "read migrated socket grant", database.QueryRow(`SELECT delta_json FROM chat_grants WHERE id = 'grant_sock'`).Scan(&migratedSockJSON))
 	var migratedSock hitl.ApprovalAuthorityDelta
 	testutil.FailErr(t, "decode migrated socket grant", json.Unmarshal([]byte(migratedSockJSON), &migratedSock))
-	if migratedSock.Kind != hitl.AuthorityGenericGrant || migratedSock.Grant == nil || migratedSock.Grant.Predicate.Socket == nil {
+	if string(migratedSock.Kind) != "generic_grant" || migratedSock.Grant == nil || migratedSock.Grant.Predicate.Socket == nil {
 		t.Fatalf("unexpected migrated socket delta: %+v", migratedSock)
 	}
 	socketCandidates := []confine.SocketGrant{
@@ -175,7 +175,7 @@ func TestCapabilityGrantStoreI7IndependentOracle(t *testing.T) {
 	testutil.FailErr(t, "read migrated direct_ip grant", database.QueryRow(`SELECT delta_json FROM chat_grants WHERE id = 'grant_dip'`).Scan(&migratedDIPJSON))
 	var migratedDIP hitl.ApprovalAuthorityDelta
 	testutil.FailErr(t, "decode migrated direct_ip grant", json.Unmarshal([]byte(migratedDIPJSON), &migratedDIP))
-	if migratedDIP.Kind != hitl.AuthorityGenericGrant || migratedDIP.Grant == nil || migratedDIP.Grant.Predicate.DirectIP == nil {
+	if string(migratedDIP.Kind) != "generic_grant" || migratedDIP.Grant == nil || migratedDIP.Grant.Predicate.DirectIP == nil {
 		t.Fatalf("unexpected migrated direct_ip delta: %+v", migratedDIP)
 	}
 	dipCandidates := []hitl.DirectIPLease{
@@ -248,20 +248,20 @@ func TestCapabilityGrantStoreRewritesStoredPermitsAndNativeAuthority(t *testing.
 	}
 	// Check socket once grant
 	sockG := parsed.Plan.Options[0].Authority[0].Grant
-	if parsed.Plan.Options[0].Authority[0].Kind != hitl.AuthorityGenericGrant || sockG == nil || sockG.Scope != hitl.ApprovalGrantScopeOnce ||
+	if string(parsed.Plan.Options[0].Authority[0].Kind) != "generic_grant" || sockG == nil || sockG.Scope != hitl.ApprovalGrantScopeOnce ||
 		sockG.Permit == nil || sockG.Permit.Identity.SessionID != "sess-1" || sockG.Permit.Identity.ToolCallID != "call-1" ||
 		sockG.Permit.Identity.ExecutionID != "exec-1" || sockG.Permit.ActionDigest != "act-1" || sockG.Predicate.Socket == nil {
 		t.Fatalf("migrated socket permit = %+v", parsed.Plan.Options[0].Authority[0])
 	}
 	// Check direct_ip once grant
 	dipG := parsed.Plan.Options[1].Authority[0].Grant
-	if parsed.Plan.Options[1].Authority[0].Kind != hitl.AuthorityGenericGrant || dipG == nil || dipG.Scope != hitl.ApprovalGrantScopeOnce ||
+	if string(parsed.Plan.Options[1].Authority[0].Kind) != "generic_grant" || dipG == nil || dipG.Scope != hitl.ApprovalGrantScopeOnce ||
 		dipG.Permit == nil || dipG.Permit.ActionDigest != "act-2" || dipG.Permit.RequestDigest != "req-2" || dipG.Permit.ConfinementDigest != "conf-2" {
 		t.Fatalf("migrated direct_ip permit = %+v", parsed.Plan.Options[1].Authority[0])
 	}
 	// Check control_plane once grant
 	cpG := parsed.Plan.Options[2].Authority[0].Grant
-	if parsed.Plan.Options[2].Authority[0].Kind != hitl.AuthorityGenericGrant || cpG == nil || cpG.Scope != hitl.ApprovalGrantScopeOnce ||
+	if string(parsed.Plan.Options[2].Authority[0].Kind) != "generic_grant" || cpG == nil || cpG.Scope != hitl.ApprovalGrantScopeOnce ||
 		cpG.Permit == nil || cpG.Permit.Identity.ExecutionID != "exec-3" || cpG.Permit.ActionDigest != "act-3" || cpG.Predicate.ControlPlane == nil {
 		t.Fatalf("migrated control_plane permit = %+v", parsed.Plan.Options[2].Authority[0])
 	}
@@ -279,25 +279,16 @@ func TestCapabilityGrantStoreRewritesStoredPermitsAndNativeAuthority(t *testing.
 	testutil.FailErr(t, "read approval_operation", database.QueryRow(`SELECT option_json FROM approval_operations WHERE checkpoint_id = 'cp-1'`).Scan(&gotOp))
 	var op hitl.ApprovalOption
 	testutil.FailErr(t, "decode approval_operation", json.Unmarshal([]byte(gotOp), &op))
-	if len(op.Authority) != 1 || op.Authority[0].Kind != hitl.AuthorityGenericGrant || op.Authority[0].Grant == nil || op.Authority[0].Grant.Scope != hitl.ApprovalGrantScopeOnce {
+	if len(op.Authority) != 1 || string(op.Authority[0].Kind) != "generic_grant" || op.Authority[0].Grant == nil || op.Authority[0].Grant.Scope != hitl.ApprovalGrantScopeOnce {
 		t.Fatalf("migrated approval_operation = %+v", op)
 	}
 }
 
 func TestCapabilityGrantStoreCoversAuthorityVocabulary(t *testing.T) {
 	requireAuthorityVocabularyCoverage(t, map[hitl.AuthorityDeltaKind]bool{
-		hitl.AuthorityCurrentAction:       true,
-		hitl.AuthorityGenericGrant:        true,
-		hitl.AuthoritySocketPermit:        true,
-		hitl.AuthoritySocketChat:          true,
-		hitl.AuthorityDirectIPPermit:      true,
-		hitl.AuthorityDirectIPChat:        true,
-		hitl.AuthorityWriteRootChat:       true,
-		hitl.AuthorityReadPathChat:        true,
-		hitl.AuthorityLocalListenChat:     true,
-		hitl.AuthorityLoopbackConnectChat: true,
-		hitl.AuthorityGrantedPath:         true,
-		hitl.AuthorityAskQuiet:            true,
-		hitl.AuthorityTrustDestination:    true,
+		hitl.AuthorityCurrentAction:    true,
+		hitl.AuthorityGrant:            true,
+		hitl.AuthorityAskQuiet:         true,
+		hitl.AuthorityTrustDestination: true,
 	})
 }

@@ -324,11 +324,12 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 			t.Fatalf("unexpected approved scope: %+v", card.Plan.Options)
 		}
 		option := card.Plan.Options[0]
-		if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityControlPlanePermit {
+		if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGrant ||
+			option.Authority[0].Grant == nil || option.Authority[0].Grant.Predicate.ControlPlane == nil || option.Authority[0].Grant.Permit == nil {
 			t.Fatalf("unexpected authority: %+v", option.Authority)
 		}
 		delta := option.Authority[0]
-		binding := delta.ControlPlaneAccess.Binding
+		binding := delta.Grant.Predicate.ControlPlane.Binding
 		if binding.Path != pathgrant.Canonical(target) || binding.Access != confine.AccessRead || binding.Subject != confine.ControlPlaneStateTree {
 			t.Fatalf("unexpected binding: %+v", binding)
 		}
@@ -336,9 +337,9 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 			return sandboxAskResolution{Answered: true, Raised: true, Denied: true, HumanDeclined: true}, nil
 		}
 		identity := confine.ControlPlaneInvocation{
-			SessionID: delta.SessionID, ToolCallID: delta.ToolCallID,
+			SessionID: delta.Grant.Permit.Identity.SessionID, ToolCallID: delta.Grant.Permit.Identity.ToolCallID,
 		}
-		created, err := runtime.InstallControlPlaneAccess(identity, binding, delta.ActionDigest, "checkpoint")
+		created, err := runtime.InstallControlPlaneAccess(identity, binding, delta.Grant.Permit.ActionDigest, "checkpoint")
 		testutil.FailErr(t, "install reviewed read", err)
 		if !created {
 			t.Fatal("first checkpoint did not issue a permit")

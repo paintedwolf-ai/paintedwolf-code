@@ -84,8 +84,8 @@ func TestApprovalCardElevatedEffectsFollowSavedChoices(t *testing.T) {
 	quiet := AskQuietDelta{ElevatedEffects: []api.ElevatedAccessEffect{api.ElevatedAccessEffectDirectNetwork}}
 	options := []ApprovalOption{
 		{Kind: ApprovalOptionCurrentAction, Authority: []ApprovalAuthorityDelta{{Kind: AuthorityCurrentAction, Grant: &grant}}},
-		{Kind: ApprovalOptionLease, Disabled: true, Authority: []ApprovalAuthorityDelta{{Kind: AuthorityGenericGrant, Grant: &grant}}},
-		{Kind: ApprovalOptionLease, Authority: []ApprovalAuthorityDelta{{Kind: AuthorityGenericGrant, Grant: &grant}}},
+		{Kind: ApprovalOptionLease, Disabled: true, Authority: []ApprovalAuthorityDelta{{Kind: AuthorityGrant, Grant: &grant}}},
+		{Kind: ApprovalOptionLease, Authority: []ApprovalAuthorityDelta{{Kind: AuthorityGrant, Grant: &grant}}},
 		{Kind: ApprovalOptionQuiet, Authority: []ApprovalAuthorityDelta{{Kind: AuthorityAskQuiet, AskQuiet: &quiet}}},
 	}
 	want := []api.ElevatedAccessEffect{api.ElevatedAccessEffectDirectNetwork, api.ElevatedAccessEffectHostExecution}

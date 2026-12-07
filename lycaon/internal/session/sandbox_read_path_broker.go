@@ -209,7 +209,7 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 	}
 	chatGrant := readPathChatGrant(grantAction, proposed)
 	chatDelta := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityGenericGrant, Grant: &chatGrant,
+		Kind: hitl.AuthorityGrant, Grant: &chatGrant,
 	}
 	options := []hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
 		ID: chatGrant.ID, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,

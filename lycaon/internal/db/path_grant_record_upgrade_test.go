@@ -139,8 +139,8 @@ func verifyUpgradedPathGrantStore(t *testing.T, dbPath string) {
 			t.Fatalf("retired kind %q survived upgrade: %v", retired, after)
 		}
 	}
-	if after["generic_grant"] < 3 {
-		t.Fatalf("expected rewritten generic_grant rows, got %v", after)
+	if after["grant"] < 3 {
+		t.Fatalf("expected rewritten grant rows, got %v", after)
 	}
 	// Duplicate cp-wr-1 grant must be deduplicated to 1 row.
 	var dupCount int

@@ -107,8 +107,8 @@ func verifyUpgradedCapabilityGrantStore(t *testing.T, dbPath string) {
 			t.Fatalf("retired kind %q survived upgrade: %v", retired, after)
 		}
 	}
-	if after["generic_grant"] < 2 {
-		t.Fatalf("expected rewritten generic_grant rows, got %v", after)
+	if after["grant"] < 2 {
+		t.Fatalf("expected rewritten grant rows, got %v", after)
 	}
 	// Retired capability kinds written afterwards must be refused by CHECK.
 	var sessionID string

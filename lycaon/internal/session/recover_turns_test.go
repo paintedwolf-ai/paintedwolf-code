@@ -299,8 +299,8 @@ func assertStandardPortRungs(t *testing.T, plan *hitl.ApprovalPlan, kind hitl.Ap
 			t.Fatalf("%s authority count = %d, want 1", rung, len(option.Authority))
 		}
 		delta := option.Authority[0]
-		if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
-			t.Fatalf("%s delta = %+v, want generic_grant with local_port", rung, delta)
+		if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
+			t.Fatalf("%s delta = %+v, want grant with local_port", rung, delta)
 		}
 		if *delta.Grant.Predicate.LocalPort != wantPort {
 			t.Fatalf("%s local_port = %+v, want %+v", rung, *delta.Grant.Predicate.LocalPort, wantPort)
@@ -345,7 +345,7 @@ func TestListenPlanKeepsChatAuthorityOnChildSession(t *testing.T) {
 	}
 	for _, option := range card.Plan.Options {
 		for _, delta := range option.Authority {
-			if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && delta.Grant.ChatSessionID != "root" {
+			if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && delta.Grant.ChatSessionID != "root" {
 				t.Fatalf("chat authority session = %q, want root", delta.Grant.ChatSessionID)
 			}
 		}

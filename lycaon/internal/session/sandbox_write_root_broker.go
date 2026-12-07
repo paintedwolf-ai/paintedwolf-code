@@ -357,7 +357,7 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 	}
 	chatGrant := writeRootChatGrant(grantAction, grantRoot, subject.Kind == confine.WriteSubjectOrdinary)
 	chatDelta := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityGenericGrant, Grant: &chatGrant,
+		Kind: hitl.AuthorityGrant, Grant: &chatGrant,
 	}
 	if creation != nil {
 		chatDelta.CreateDirectories = []hitl.ApprovedWriteRootCreation{*creation}

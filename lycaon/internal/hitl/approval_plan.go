@@ -142,22 +142,8 @@ const (
 type AuthorityDeltaKind string
 
 const (
-	AuthorityCurrentAction      AuthorityDeltaKind = "current_action"
-	AuthorityGenericGrant       AuthorityDeltaKind = "generic_grant"
-	AuthoritySocketPermit       AuthorityDeltaKind = "socket_permit"
-	AuthoritySocketChat         AuthorityDeltaKind = "socket_chat"
-	AuthorityDirectIPPermit     AuthorityDeltaKind = "direct_ip_permit"
-	AuthorityDirectIPChat       AuthorityDeltaKind = "direct_ip_chat"
-	AuthorityControlPlanePermit AuthorityDeltaKind = "control_plane_permit"
-	AuthorityWriteRootChat      AuthorityDeltaKind = "write_root_chat"
-	// AuthorityReadPathChat grants protected-path reads to one chat.
-	AuthorityReadPathChat AuthorityDeltaKind = "read_path_chat"
-	// AuthorityLocalListenChat grants local listener access to one chat.
-	AuthorityLocalListenChat AuthorityDeltaKind = "local_listen_chat"
-	// AuthorityLoopbackConnectChat grants local connections to one chat.
-	AuthorityLoopbackConnectChat AuthorityDeltaKind = "loopback_connect_chat"
-	// AuthorityGrantedPath widens native tool access without changing confinement.
-	AuthorityGrantedPath AuthorityDeltaKind = "granted_path"
+	AuthorityCurrentAction AuthorityDeltaKind = "current_action"
+	AuthorityGrant         AuthorityDeltaKind = "grant"
 	// AuthorityAskQuiet suppresses one ask key without satisfying its gate.
 	AuthorityAskQuiet AuthorityDeltaKind = "ask_quiet"
 	// AuthorityTrustDestination records the device-wide provider trust that
@@ -198,25 +184,8 @@ type ApprovalAuthorityDelta struct {
 	Kind  AuthorityDeltaKind `json:"kind"`
 	Grant *ApprovalGrant     `json:"grant,omitempty"`
 	// ChatSessionID is the chat that chat-lifetime authority belongs to.
-	ChatSessionID string `json:"chat_session_id,omitempty"`
-	SessionID     string `json:"session_id,omitempty"`
-	ToolCallID    string `json:"tool_call_id,omitempty"`
-	// ExecutionID binds native child once authority; absent retains structured-only history.
-	ExecutionID        string                      `json:"execution_id,omitempty"`
-	ActionDigest       string                      `json:"action_digest,omitempty"`
-	Sockets            []ApprovalSocketTarget      `json:"sockets,omitempty"`
-	ControlPlaneAccess *ApprovalControlPlaneAccess `json:"control_plane_access,omitempty,omitzero"`
-	DirectIPLease      *DirectIPLease              `json:"direct_ip_lease,omitempty"`
-	WriteRoots         []string                    `json:"write_roots,omitempty"`
-	CreateDirectories  []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
-	// ReadPaths carries protected-path read grants; separate from write roots.
-	ReadPaths []string `json:"read_paths,omitempty"`
-	// ListenPorts narrows a local-listen grant to exact local ports; empty means any.
-	ListenPorts []uint16 `json:"listen_ports,omitempty"`
-	// ConnectPorts narrows local outbound connections; empty means any local port.
-	ConnectPorts []uint16 `json:"connect_ports,omitempty"`
-	// GrantedPath carries the approved filesystem access.
-	GrantedPath *GrantedPathDelta `json:"granted_path,omitempty"`
+	ChatSessionID     string                      `json:"chat_session_id,omitempty"`
+	CreateDirectories []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
 	// AskQuiet carries the quiet key/label installed by a quiet option.
 	AskQuiet *AskQuietDelta `json:"ask_quiet,omitempty"`
 	// TrustDestination carries the provider trust installed by a trust option.
@@ -443,7 +412,7 @@ func UnavailableSendRedactedOption(note string) ApprovalOption {
 func GrantOption(offer ApprovalGrantOffer) ApprovalOption {
 	authority := offer.Authority
 	if len(authority) == 0 {
-		authority = []ApprovalAuthorityDelta{{Kind: AuthorityGenericGrant, Grant: &offer.Grant, TTLSeconds: offer.TTLSeconds}}
+		authority = []ApprovalAuthorityDelta{{Kind: AuthorityGrant, Grant: &offer.Grant, TTLSeconds: offer.TTLSeconds}}
 	}
 	return ApprovalOption{
 		ID: offer.ID, Kind: ApprovalOptionLease, Rung: offer.Rung, Scope: offer.Scope,

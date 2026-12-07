@@ -878,7 +878,7 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 		ID: "chat", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat, Rung: hitl.ApprovalRungChat,
 		Title: hitl.TitleAllowForThisChat, Coverage: "make build", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "command changes",
 		DecisionAction: hitl.ApprovalOptionApprove,
-		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &chatGrant}},
+		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &chatGrant}},
 	}}, hitl.FaceContext{})
 	if err != nil {
 		t.Fatalf("NewApprovalPlan grant: %v", err)
@@ -991,7 +991,7 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 	}
 
 	// 4. Corrupt stored chat_grant JSON (valid JSON with unknown elevated_effects token) -> boot replay fails closed.
-	if _, err := sqlDB2.ExecContext(ctx, `UPDATE chat_grants SET delta_json = '{"kind":"generic_grant","grant":{"id":"grant-a12-chat","scope":"chat","elevated_effects":["forged_unknown_effect"]}}' WHERE id = 'grant-a12-chat'`); err != nil {
+	if _, err := sqlDB2.ExecContext(ctx, `UPDATE chat_grants SET delta_json = '{"kind":"grant","grant":{"id":"grant-a12-chat","scope":"chat","elevated_effects":["forged_unknown_effect"]}}' WHERE id = 'grant-a12-chat'`); err != nil {
 		t.Fatalf("corrupt chat_grants row: %v", err)
 	}
 	inst3 := &tb07InstallRecorder{}

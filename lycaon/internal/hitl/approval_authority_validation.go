@@ -30,15 +30,13 @@ func (o ApprovalOption) validateKind() error {
 	reusable := false
 	for _, delta := range o.Authority {
 		switch delta.Kind {
-		case AuthorityGenericGrant:
+		case AuthorityGrant:
 			if delta.Grant == nil || delta.Grant.Scope != ApprovalGrantScopeOnce {
 				reusable = true
 			}
-		case AuthoritySocketChat, AuthorityDirectIPChat, AuthorityWriteRootChat,
-			AuthorityReadPathChat, AuthorityLocalListenChat, AuthorityLoopbackConnectChat, AuthorityGrantedPath,
-			AuthorityTrustDestination:
+		case AuthorityTrustDestination:
 			reusable = true
-		case AuthorityCurrentAction, AuthoritySocketPermit, AuthorityDirectIPPermit, AuthorityControlPlanePermit, AuthorityAskQuiet:
+		case AuthorityCurrentAction, AuthorityAskQuiet:
 		}
 	}
 	switch o.Kind {
@@ -111,18 +109,6 @@ func (o ApprovalOption) validateKind() error {
 }
 
 func (d ApprovalAuthorityDelta) validateFields() error {
-	if d.ControlPlaneAccess != nil && d.Kind != AuthorityControlPlanePermit {
-		return fmt.Errorf("control-plane binding requires current-action authority")
-	}
-	if d.ExecutionID != "" && ((d.Kind != AuthoritySocketPermit && d.Kind != AuthorityDirectIPPermit && d.Kind != AuthorityControlPlanePermit) || !d.PermitIdentity().Valid()) {
-		return fmt.Errorf("execution identity is valid only on exact one-action authority")
-	}
-
-	for _, target := range d.Sockets {
-		if err := target.Binding.ValidateShape(); err != nil {
-			return err
-		}
-	}
 	if d.Grant != nil {
 		if err := ValidateElevatedEffects(d.Grant.ElevatedEffects); err != nil {
 			return err
@@ -134,38 +120,21 @@ func (d ApprovalAuthorityDelta) validateFields() error {
 		}
 	}
 	if len(d.CreateDirectories) != 0 {
-		switch d.Kind {
-		case AuthorityWriteRootChat:
-			seen := make(map[string]bool, len(d.CreateDirectories))
-			for _, dir := range d.CreateDirectories {
-				if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path ||
-					strings.TrimSpace(dir.ParentIdentity) == "" || !slices.Contains(d.WriteRoots, dir.Path) || seen[dir.Path] {
-					return fmt.Errorf("directory creation must name an exact approved write root and its parent identity")
-				}
-				seen[dir.Path] = true
-			}
-		case AuthorityGenericGrant:
-			if !d.hasGrant() || d.Grant.Predicate.Category != ApprovalGrantCategoryPath ||
-				d.Grant.Predicate.Path == nil || d.Grant.Predicate.Path.Access != pathgrant.AccessWrite {
-				return fmt.Errorf("generic grant directory creation requires a write path predicate")
-			}
-			seen := make(map[string]bool, len(d.CreateDirectories))
-			for _, dir := range d.CreateDirectories {
-				if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path ||
-					strings.TrimSpace(dir.ParentIdentity) == "" || dir.Path != d.Grant.Predicate.Path.Path || seen[dir.Path] {
-					return fmt.Errorf("directory creation must name an exact approved write root and its parent identity")
-				}
-				seen[dir.Path] = true
-			}
-		default:
+		if d.Kind != AuthorityGrant {
 			return fmt.Errorf("authority %q cannot create a write-root directory", d.Kind)
 		}
-	}
-	if d.Kind != AuthorityLocalListenChat && len(d.ListenPorts) != 0 {
-		return fmt.Errorf("authority %q carries unrelated listen ports", d.Kind)
-	}
-	if d.Kind != AuthorityLoopbackConnectChat && len(d.ConnectPorts) != 0 {
-		return fmt.Errorf("authority %q carries unrelated connect ports", d.Kind)
+		if !d.hasGrant() || d.Grant.Predicate.Category != ApprovalGrantCategoryPath ||
+			d.Grant.Predicate.Path == nil || d.Grant.Predicate.Path.Access != pathgrant.AccessWrite {
+			return fmt.Errorf("grant directory creation requires a write path predicate")
+		}
+		seen := make(map[string]bool, len(d.CreateDirectories))
+		for _, dir := range d.CreateDirectories {
+			if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path ||
+				strings.TrimSpace(dir.ParentIdentity) == "" || dir.Path != d.Grant.Predicate.Path.Path || seen[dir.Path] {
+				return fmt.Errorf("directory creation must name an exact approved write root and its parent identity")
+			}
+			seen[dir.Path] = true
+		}
 	}
 	return nil
 }
@@ -176,47 +145,47 @@ func (d ApprovalAuthorityDelta) validate() error {
 	}
 	switch d.Kind {
 	case AuthorityCurrentAction:
-		if d.hasGrant() || d.hasBoundaryFields() || d.TTLSeconds != 0 {
+		if d.hasGrant() || d.ChatSessionID != "" || d.AskQuiet != nil || d.TrustDestination != nil || d.TTLSeconds != 0 {
 			return fmt.Errorf("current-action authority has unrelated fields")
 		}
-	case AuthorityGenericGrant:
+	case AuthorityGrant:
 		if !d.hasGrant() {
-			return fmt.Errorf("generic grant is missing")
+			return fmt.Errorf("grant is missing")
 		}
-		if d.ChatSessionID != "" || d.SessionID != "" || d.ToolCallID != "" || d.ActionDigest != "" || len(d.Sockets) != 0 || d.DirectIPLease != nil || len(d.WriteRoots) != 0 {
-			return fmt.Errorf("generic grant has unrelated fields")
+		if d.ChatSessionID != "" || d.AskQuiet != nil || d.TrustDestination != nil {
+			return fmt.Errorf("grant has unrelated fields")
 		}
 		if p := d.Grant.Predicate.Path; p != nil {
 			if d.Grant.Predicate.Category != ApprovalGrantCategoryPath || strings.TrimSpace(p.Path) == "" || !filepath.IsAbs(p.Path) || !p.Access.Valid() {
-				return fmt.Errorf("generic grant path predicate is invalid")
+				return fmt.Errorf("grant path predicate is invalid")
 			}
 		}
 		if lp := d.Grant.Predicate.LocalPort; lp != nil {
 			if d.Grant.Predicate.Category != ApprovalGrantCategoryLocalPort || !lp.Valid() {
-				return fmt.Errorf("generic grant local_port predicate is invalid")
+				return fmt.Errorf("grant local_port predicate is invalid")
 			}
 		}
 		if sock := d.Grant.Predicate.Socket; sock != nil {
 			if (d.Grant.Predicate.Category != ApprovalGrantCategorySocketPath && d.Grant.Predicate.Category != ApprovalGrantCategorySocketCapability) || !sock.Valid() {
-				return fmt.Errorf("generic grant socket predicate is invalid")
+				return fmt.Errorf("grant socket predicate is invalid")
 			}
 		}
 		if dip := d.Grant.Predicate.DirectIP; dip != nil {
 			if d.Grant.Predicate.Category != ApprovalGrantCategoryDirectIP || !dip.Valid() {
-				return fmt.Errorf("generic grant direct_ip predicate is invalid")
+				return fmt.Errorf("grant direct_ip predicate is invalid")
 			}
 		}
 		if cp := d.Grant.Predicate.ControlPlane; cp != nil {
 			if d.Grant.Predicate.Category != ApprovalGrantCategoryControlPlane || d.Grant.Scope != ApprovalGrantScopeOnce || !cp.Valid() {
-				return fmt.Errorf("generic grant control_plane predicate is invalid")
+				return fmt.Errorf("grant control_plane predicate is invalid")
 			}
 			if cp.NativeRead && (cp.Binding.Access != confine.AccessRead || d.Grant.Permit == nil || d.Grant.Permit.Identity.ExecutionID == "") {
-				return fmt.Errorf("generic grant control_plane native read requires execution identity")
+				return fmt.Errorf("grant control_plane native read requires execution identity")
 			}
 		}
 		if h := d.Grant.Predicate.Host; h != nil {
 			if d.Grant.Predicate.Category != ApprovalGrantCategoryHost || !h.Valid() {
-				return fmt.Errorf("generic grant host predicate is invalid")
+				return fmt.Errorf("grant host predicate is invalid")
 			}
 		}
 		if d.Grant.Scope == ApprovalGrantScopeOnce {
@@ -230,99 +199,12 @@ func (d ApprovalAuthorityDelta) validate() error {
 		} else if d.Grant.Permit != nil {
 			return fmt.Errorf("permit binding is valid only on once grants")
 		}
-	case AuthoritySocketPermit, AuthoritySocketChat:
-		if strings.TrimSpace(d.ActionDigest) == "" || len(d.Sockets) == 0 {
-			return fmt.Errorf("socket authority is incomplete")
-		}
-		if d.Kind == AuthoritySocketPermit {
-			if d.hasGrant() || strings.TrimSpace(d.SessionID) == "" || strings.TrimSpace(d.ToolCallID) == "" || d.DirectIPLease != nil || len(d.WriteRoots) != 0 || d.TTLSeconds != 0 {
-				return fmt.Errorf("socket permit fields are invalid")
-			}
-		} else if !d.hasGrant() || strings.TrimSpace(d.ChatSession()) == "" || d.SessionID != "" || d.ToolCallID != "" || d.DirectIPLease != nil || len(d.WriteRoots) != 0 {
-			return fmt.Errorf("socket chat fields are invalid")
-		}
-	case AuthorityDirectIPPermit, AuthorityDirectIPChat:
-		if d.DirectIPLease == nil || !d.DirectIPLease.Complete() {
-			return fmt.Errorf("direct-IP authority is incomplete")
-		}
-		if d.Kind == AuthorityDirectIPPermit {
-			if d.hasGrant() || strings.TrimSpace(d.SessionID) == "" || strings.TrimSpace(d.ToolCallID) == "" || d.ActionDigest != d.DirectIPLease.ActionDigest || d.ChatSessionID != "" || len(d.Sockets) != 0 || len(d.WriteRoots) != 0 || d.TTLSeconds != 0 {
-				return fmt.Errorf("direct-IP permit fields are invalid")
-			}
-		} else if !d.hasGrant() || strings.TrimSpace(d.ChatSession()) == "" || d.SessionID != "" || d.ToolCallID != "" || d.ActionDigest != "" || len(d.Sockets) != 0 || len(d.WriteRoots) != 0 {
-			return fmt.Errorf("direct-IP chat fields are invalid")
-		}
-	case AuthorityControlPlanePermit:
-		if d.ControlPlaneAccess == nil || !d.ControlPlaneAccess.Binding.ReviewComplete() ||
-			!d.PermitIdentity().Valid() || strings.TrimSpace(d.ActionDigest) == "" ||
-			(d.ControlPlaneAccess.NativeRead && (d.ControlPlaneAccess.Binding.Access != confine.AccessRead || d.ExecutionID == "")) {
-			return fmt.Errorf("control-plane permit is incomplete")
-		}
-		if d.hasGrant() || d.ChatSessionID != "" || d.DirectIPLease != nil || len(d.Sockets) != 0 ||
-			len(d.WriteRoots) != 0 || len(d.ReadPaths) != 0 || len(d.ListenPorts) != 0 ||
-			len(d.ConnectPorts) != 0 || d.AskQuiet != nil || d.GrantedPath != nil || d.TrustDestination != nil || d.TTLSeconds != 0 {
-			return fmt.Errorf("control-plane permit contains unrelated authority")
-		}
-	case AuthorityWriteRootChat:
-		if !d.hasGrant() ||
-			strings.TrimSpace(d.ChatSession()) == "" || len(d.WriteRoots) == 0 {
-			return fmt.Errorf("write-root authority is incomplete")
-		}
-		if d.SessionID != "" || d.ToolCallID != "" || d.ActionDigest != "" || len(d.Sockets) != 0 || d.DirectIPLease != nil || len(d.ReadPaths) != 0 {
-			return fmt.Errorf("write-root authority has unrelated fields")
-		}
-	case AuthorityReadPathChat:
-		if !d.hasGrant() ||
-			strings.TrimSpace(d.ChatSession()) == "" || len(d.ReadPaths) == 0 {
-			return fmt.Errorf("read-path authority is incomplete")
-		}
-		if d.SessionID != "" || d.ToolCallID != "" || d.ActionDigest != "" || len(d.Sockets) != 0 || d.DirectIPLease != nil || d.TTLSeconds != 0 || len(d.WriteRoots) != 0 {
-			return fmt.Errorf("read-path authority has unrelated fields")
-		}
-	case AuthorityLocalListenChat:
-		if !d.hasGrant() || strings.TrimSpace(d.ChatSession()) == "" {
-			return fmt.Errorf("local-listen authority is incomplete")
-		}
-		if d.SessionID != "" || d.ToolCallID != "" || d.ActionDigest != "" || len(d.Sockets) != 0 ||
-			len(d.WriteRoots) != 0 || d.DirectIPLease != nil {
-			return fmt.Errorf("local-listen authority has unrelated fields")
-		}
-		for _, port := range d.ListenPorts {
-			if port == 0 {
-				return fmt.Errorf("local-listen authority names port 0")
-			}
-		}
-	case AuthorityLoopbackConnectChat:
-		if !d.hasGrant() || strings.TrimSpace(d.ChatSession()) == "" {
-			return fmt.Errorf("loopback-connect authority is incomplete")
-		}
-		if d.SessionID != "" || d.ToolCallID != "" || d.ActionDigest != "" || len(d.Sockets) != 0 ||
-			len(d.WriteRoots) != 0 || d.DirectIPLease != nil || len(d.ListenPorts) != 0 {
-			return fmt.Errorf("loopback-connect authority has unrelated fields")
-		}
-		for _, port := range d.ConnectPorts {
-			if port == 0 {
-				return fmt.Errorf("loopback-connect authority names port 0")
-			}
-		}
-	case AuthorityGrantedPath:
-		if d.GrantedPath == nil || strings.TrimSpace(d.GrantedPath.Path) == "" ||
-			!filepath.IsAbs(d.GrantedPath.Path) || !d.GrantedPath.Access.Valid() {
-			return fmt.Errorf("granted-path authority needs an absolute path")
-		}
-		if !d.hasGrant() || strings.TrimSpace(d.ChatSession()) == "" {
-			return fmt.Errorf("granted-path authority is incomplete")
-		}
-		if d.SessionID != "" || d.ToolCallID != "" || d.ActionDigest != "" ||
-			len(d.Sockets) != 0 || d.DirectIPLease != nil || len(d.WriteRoots) != 0 {
-			return fmt.Errorf("granted-path authority has unrelated fields")
-		}
 	case AuthorityTrustDestination:
 		if d.TrustDestination == nil || strings.TrimSpace(d.TrustDestination.ProviderID) == "" ||
 			strings.TrimSpace(d.TrustDestination.DestinationID) == "" || strings.TrimSpace(d.TrustDestination.Label) == "" {
 			return fmt.Errorf("trust-destination authority is incomplete")
 		}
-		if !d.hasGrant() || d.hasBoundaryFields() || d.GrantedPath != nil || d.AskQuiet != nil || d.TTLSeconds != 0 {
+		if !d.hasGrant() || d.ChatSessionID != "" || d.AskQuiet != nil || d.TTLSeconds != 0 {
 			return fmt.Errorf("trust-destination authority has unrelated fields")
 		}
 	case AuthorityAskQuiet:
@@ -333,8 +215,7 @@ func (d ApprovalAuthorityDelta) validate() error {
 		if strings.TrimSpace(d.ChatSessionID) == "" {
 			return fmt.Errorf("ask-quiet authority needs a chat session")
 		}
-		if d.hasGrant() || d.SessionID != "" || d.ToolCallID != "" || d.ActionDigest != "" ||
-			len(d.Sockets) != 0 || d.DirectIPLease != nil || len(d.WriteRoots) != 0 || d.GrantedPath != nil {
+		if d.hasGrant() || d.TrustDestination != nil {
 			return fmt.Errorf("ask-quiet authority has unrelated fields")
 		}
 		if d.TTLSeconds < 0 {
@@ -348,12 +229,6 @@ func (d ApprovalAuthorityDelta) validate() error {
 
 func (d ApprovalAuthorityDelta) hasGrant() bool {
 	return d.Grant != nil && strings.TrimSpace(d.Grant.ID) != ""
-}
-
-func (d ApprovalAuthorityDelta) hasBoundaryFields() bool {
-	return d.ChatSessionID != "" || d.SessionID != "" || d.ToolCallID != "" ||
-		d.ActionDigest != "" || len(d.Sockets) != 0 || d.DirectIPLease != nil || len(d.WriteRoots) != 0 ||
-		len(d.ListenPorts) != 0 || len(d.ConnectPorts) != 0
 }
 
 // approvalDirectoryScopes preserves host candidate order before ladder sorting.
@@ -386,18 +261,112 @@ func (p *ApprovalPlan) validateDirectoryScopes() error {
 			if delta.Grant != nil && delta.Grant.Predicate.Path == nil {
 				return fmt.Errorf("option %q directory lease has no path authority", option.ID)
 			}
-			for _, access := range []*GrantedPathDelta{delta.GrantedPath, directoryLeasePath(delta.Grant)} {
-				if access != nil && (!access.Tree || access.Access != pathgrant.AccessRead || access.Path != option.DirectoryScope) {
+			if access := directoryLeasePath(delta.Grant); access != nil {
+				if !access.Tree || access.Access != pathgrant.AccessRead || access.Path != option.DirectoryScope {
 					return fmt.Errorf("option %q directory differs from its authority", option.ID)
 				}
-			}
-			if (delta.Kind == AuthorityGrantedPath && delta.GrantedPath != nil && delta.GrantedPath.Tree && delta.GrantedPath.Access == pathgrant.AccessRead && delta.GrantedPath.Path == option.DirectoryScope) ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Tree && delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && delta.Grant.Predicate.Path.Path == option.DirectoryScope) {
-				bound = true
+				if delta.Kind == AuthorityGrant {
+					bound = true
+				}
 			}
 		}
 		if !bound {
 			return fmt.Errorf("option %q directory differs from its authority", option.ID)
+		}
+	}
+	return nil
+}
+
+// validateGrantSubject checks that a grant delta's subject matches the plan's subject.
+func (p ApprovalPlan) validateGrantSubject(delta ApprovalAuthorityDelta) error {
+	if delta.Kind != AuthorityGrant || delta.Grant == nil {
+		return nil
+	}
+	pred := delta.Grant.Predicate
+	switch p.Subject.Kind {
+	case ApprovalSubjectSocketSet:
+		if (pred.Category != ApprovalGrantCategorySocketPath && pred.Category != ApprovalGrantCategorySocketCapability) ||
+			pred.Socket == nil || !pred.Socket.Valid() {
+			return fmt.Errorf("grant category %q does not match socket_set subject", pred.Category)
+		}
+	case ApprovalSubjectDirectIP:
+		if pred.Category != ApprovalGrantCategoryDirectIP || pred.DirectIP == nil || !pred.DirectIP.Valid() {
+			return fmt.Errorf("grant category %q does not match direct_ip subject", pred.Category)
+		}
+	case ApprovalSubjectLocalPort:
+		if pred.Category != ApprovalGrantCategoryLocalPort || pred.LocalPort == nil || !pred.LocalPort.Valid() {
+			return fmt.Errorf("grant category %q does not match local_port subject", pred.Category)
+		}
+	case ApprovalSubjectWriteRootSet:
+		validPath := pred.Category == ApprovalGrantCategoryPath && pred.Path != nil && pred.Path.Access == pathgrant.AccessWrite
+		validCP := pred.Category == ApprovalGrantCategoryControlPlane && pred.ControlPlane != nil && pred.ControlPlane.Binding.Access == confine.AccessWrite
+		if !validPath && !validCP {
+			return fmt.Errorf("grant category %q does not match write_root_set subject", pred.Category)
+		}
+	case ApprovalSubjectReadPathSet:
+		validPath := pred.Category == ApprovalGrantCategoryPath && pred.Path != nil && pred.Path.Access.Permits(pathgrant.AccessRead)
+		validCP := pred.Category == ApprovalGrantCategoryControlPlane && pred.ControlPlane != nil && pred.ControlPlane.Binding.Access == confine.AccessRead
+		if !validPath && !validCP {
+			return fmt.Errorf("grant category %q does not match read_path_set subject", pred.Category)
+		}
+	case ApprovalSubjectDestinationSet:
+		if pred.Category != ApprovalGrantCategoryHost && pred.Category != ApprovalGrantCategoryEgressCommand && pred.Category != ApprovalGrantCategoryActionSet {
+			return fmt.Errorf("grant category %q does not match destination_set subject", pred.Category)
+		}
+	case ApprovalSubjectPackageSet:
+		if pred.Category != ApprovalGrantCategoryPackageCoordinate && pred.Category != ApprovalGrantCategoryActionSet {
+			return fmt.Errorf("grant category %q does not match package_set subject", pred.Category)
+		}
+	case ApprovalSubjectSecret:
+		if pred.Category != ApprovalGrantCategorySecret && pred.Category != ApprovalGrantCategorySecretRedact && pred.Category != ApprovalGrantCategoryLocalPort {
+			return fmt.Errorf("grant category %q does not match secret subject", pred.Category)
+		}
+	case ApprovalSubjectProcessControl, ApprovalSubjectCredentialStore, ApprovalSubjectHostExecution:
+		if pred.Category != ApprovalGrantCategoryExecutionCapability && pred.Category != ApprovalGrantCategoryActionSet {
+			return fmt.Errorf("grant category %q does not match %s subject", pred.Category, p.Subject.Kind)
+		}
+	case ApprovalSubjectActionSet:
+		return p.validateActionSetGrantSubject(pred)
+	case ApprovalSubjectAction:
+		switch pred.Category {
+		case ApprovalGrantCategorySocketPath, ApprovalGrantCategorySocketCapability,
+			ApprovalGrantCategoryDirectIP, ApprovalGrantCategoryControlPlane,
+			ApprovalGrantCategoryLocalPort, ApprovalGrantCategorySecret, ApprovalGrantCategorySecretRedact:
+			return fmt.Errorf("grant category %q does not match action subject", pred.Category)
+		}
+	}
+	return nil
+}
+
+func (p ApprovalPlan) validateActionSetGrantSubject(pred ApprovalGrantPredicate) error {
+	hasTarget := func(kinds ...string) bool {
+		for _, target := range p.Subject.Targets {
+			if slices.Contains(kinds, target.Kind) {
+				return true
+			}
+		}
+		return false
+	}
+	switch pred.Category {
+	case ApprovalGrantCategorySocketPath, ApprovalGrantCategorySocketCapability:
+		if !hasTarget("socket") {
+			return fmt.Errorf("socket grant has no socket target in action_set")
+		}
+	case ApprovalGrantCategoryDirectIP:
+		if !hasTarget("direct_ip") {
+			return fmt.Errorf("direct_ip grant has no direct_ip target in action_set")
+		}
+	case ApprovalGrantCategoryLocalPort:
+		if !hasTarget("local_port", "local_listen", "loopback_connect") {
+			return fmt.Errorf("local_port grant has no local port target in action_set")
+		}
+	case ApprovalGrantCategoryControlPlane:
+		if pred.ControlPlane == nil || !hasTarget("control_plane_"+string(pred.ControlPlane.Binding.Access)) {
+			return fmt.Errorf("control_plane grant has no matching target in action_set")
+		}
+	case ApprovalGrantCategorySecret, ApprovalGrantCategorySecretRedact:
+		if !hasTarget("secret") {
+			return fmt.Errorf("secret grant has no secret target in action_set")
 		}
 	}
 	return nil

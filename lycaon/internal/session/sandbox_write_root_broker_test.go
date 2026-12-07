@@ -91,7 +91,7 @@ func TestWriteRootPlanBindsProjectIDOnDurableGrants(t *testing.T) {
 	}
 	var durable *hitl.ApprovalGrant
 	for _, delta := range day.Authority {
-		if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil {
+		if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil {
 			durable = delta.Grant
 			break
 		}
@@ -105,7 +105,7 @@ func TestWriteRootPlanBindsProjectIDOnDurableGrants(t *testing.T) {
 			continue
 		}
 		for _, delta := range opt.Authority {
-			if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.Path == nil {
+			if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil || delta.Grant.Predicate.Path == nil {
 				continue
 			}
 			want := 0
@@ -449,7 +449,7 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 				}
 				option := checkpoints.requested.ApprovalPlan.Options[0]
 				canonPath := pathgrant.Canonical(path)
-				if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGenericGrant ||
+				if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGrant ||
 					option.Authority[0].Grant == nil || option.Authority[0].Grant.Predicate.Path == nil ||
 					option.Authority[0].Grant.Predicate.Path.Path != canonPath ||
 					option.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessRead ||
@@ -834,8 +834,8 @@ func (c *captureApproveCheckpoints) RequestCheckpoint(_ context.Context, req hit
 		chosen = req.ApprovalPlan.Options[0]
 	}
 	for _, delta := range chosen.Authority {
-		if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil {
-			return nil, fmt.Errorf("unexpected non-generic_grant delta %q", delta.Kind)
+		if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil {
+			return nil, fmt.Errorf("unexpected non-grant delta %q", delta.Kind)
 		}
 		g := *delta.Grant
 		if !g.Granted() {
@@ -870,7 +870,7 @@ func (c *captureApproveCheckpoints) SessionApprovalDenied(_ context.Context, _ s
 
 // TestI8EachBrokerInstallsExactlyOneGrantPerApproval verifies invariant I8:
 // the write-root broker (chat and durable), the read-path broker, and native
-// GrantedPathOffers each install exactly one generic_grant per approval,
+// GrantedPathOffers each install exactly one grant per approval,
 // ListGrants returns it once, runtimes observe it, and revoking leaves nothing.
 func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
@@ -921,8 +921,8 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 					if len(opt.Authority) != 1 {
 						t.Fatalf("option %s (%s) installed %d deltas, want 1: %+v", opt.ID, opt.Rung, len(opt.Authority), opt.Authority)
 					}
-					if opt.Authority[0].Kind != hitl.AuthorityGenericGrant {
-						t.Fatalf("option %s delta kind = %s, want generic_grant", opt.ID, opt.Authority[0].Kind)
+					if opt.Authority[0].Kind != hitl.AuthorityGrant {
+						t.Fatalf("option %s delta kind = %s, want grant", opt.ID, opt.Authority[0].Kind)
 					}
 					if opt.Authority[0].Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || opt.Authority[0].Grant.Predicate.Path == nil {
 						t.Fatalf("option %s missing path predicate: %+v", opt.ID, opt.Authority[0].Grant.Predicate)
@@ -983,8 +983,8 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 			t.Fatalf("plans = %d, want 1", len(chks.plans))
 		}
 		for _, opt := range chks.plans[0].Options {
-			if len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGenericGrant {
-				t.Fatalf("read_path option %s authority = %+v, want single generic_grant", opt.ID, opt.Authority)
+			if len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGrant {
+				t.Fatalf("read_path option %s authority = %+v, want single grant", opt.ID, opt.Authority)
 			}
 		}
 		var matched []hitl.ApprovalGrant
@@ -1019,8 +1019,8 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 			t.Fatal("expected native path offers")
 		}
 		for _, offer := range offers {
-			if len(offer.Authority) != 1 || offer.Authority[0].Kind != hitl.AuthorityGenericGrant {
-				t.Fatalf("native offer %s authority = %+v, want single generic_grant", offer.ID, offer.Authority)
+			if len(offer.Authority) != 1 || offer.Authority[0].Kind != hitl.AuthorityGrant {
+				t.Fatalf("native offer %s authority = %+v, want single grant", offer.ID, offer.Authority)
 			}
 		}
 		var chatOffer hitl.ApprovalGrantOffer

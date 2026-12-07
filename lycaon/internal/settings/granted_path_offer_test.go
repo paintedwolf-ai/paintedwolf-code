@@ -74,8 +74,8 @@ func TestFilesystemLadderInstallsTheGrantedPath(t *testing.T) {
 			t.Fatalf("%s: authority deltas = %d, want 1", offer.Scope, len(offer.Authority))
 		}
 		delta := offer.Authority[0]
-		if delta.Kind != hitl.AuthorityGenericGrant {
-			t.Fatalf("%s: kind = %s, want generic_grant", offer.Scope, delta.Kind)
+		if delta.Kind != hitl.AuthorityGrant {
+			t.Fatalf("%s: kind = %s, want grant", offer.Scope, delta.Kind)
 		}
 		if delta.Grant == nil || delta.Grant.Predicate.Path == nil {
 			t.Fatalf("%s: a path lease must carry the path predicate", offer.Scope)
@@ -408,7 +408,7 @@ func TestFilesystemLadderCompilesIntoAPlan(t *testing.T) {
 func grantedPathCount(option hitl.ApprovalOption) int {
 	n := 0
 	for _, delta := range option.Authority {
-		if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+		if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
 			n++
 		}
 	}

@@ -84,7 +84,7 @@ func TestSocketRestartIntentIsVisibleButNeverExecutable(t *testing.T) {
 		ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding,
 		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: target.ApprovedPath, Socket: subj},
 	}
-	saved := hitl.ChatGrant{ID: "saved", CheckpointID: "checkpoint-old", Delta: hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGenericGrant, Grant: savedGrant}}
+	saved := hitl.ChatGrant{ID: "saved", CheckpointID: "checkpoint-old", Delta: hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: savedGrant}}
 	testutil.FailErr(t, "restore reviewable intent", handler.Installation.RestoreUnavailableSocketIntent(t.Context(), saved))
 	if len(socketsRT.AppliedGrants("chat")) != 0 {
 		t.Fatal("restored intent minted live authority")
@@ -95,7 +95,7 @@ func TestSocketRestartIntentIsVisibleButNeverExecutable(t *testing.T) {
 	}
 	otherGrant := *savedGrant
 	otherGrant.ChatSessionID = "other-chat"
-	other := hitl.ChatGrant{ID: "saved", CheckpointID: "checkpoint-old", Delta: hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGenericGrant, Grant: &otherGrant}}
+	other := hitl.ChatGrant{ID: "saved", CheckpointID: "checkpoint-old", Delta: hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: &otherGrant}}
 	if err := handler.Installation.RestoreUnavailableSocketIntent(t.Context(), other); err == nil {
 		t.Fatal("restored another chat over an owned id")
 	}
@@ -153,7 +153,7 @@ func TestSocketPermitOwnershipAndRetiredReferenceRefusal(t *testing.T) {
 		t.Fatal("retired one-use authority was recaptured by pathname")
 	}
 	retiredChat := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityGenericGrant,
+		Kind: hitl.AuthorityGrant,
 		Grant: &hitl.ApprovalGrant{
 			ID: "retired-chat", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
 			ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: binding,

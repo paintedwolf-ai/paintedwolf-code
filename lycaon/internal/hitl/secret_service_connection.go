@@ -13,33 +13,24 @@ import (
 func uncoveredServicePorts(ports []uint16, authority []ApprovalAuthorityDelta, chatSessionID string) []uint16 {
 	missing := append([]uint16(nil), ports...)
 	for _, delta := range authority {
-		if delta.Kind == AuthorityGenericGrant && delta.Grant != nil &&
-			delta.Grant.Predicate.Category == ApprovalGrantCategoryLocalPort &&
-			delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Connect {
-			if delta.Grant.Scope == ApprovalGrantScopeChat && delta.Grant.ChatSessionID != chatSessionID {
-				continue
-			}
-			if delta.Grant.Predicate.LocalPort.Port == 0 {
-				return nil
-			}
-			port := uint16(delta.Grant.Predicate.LocalPort.Port)
-			missing = slices.DeleteFunc(missing, func(p uint16) bool { return p == port })
+		if delta.Kind != AuthorityGrant || delta.Grant == nil ||
+			delta.Grant.Predicate.Category != ApprovalGrantCategoryLocalPort ||
+			delta.Grant.Predicate.LocalPort == nil || !delta.Grant.Predicate.LocalPort.Connect {
 			continue
 		}
-		if delta.Kind != AuthorityLoopbackConnectChat || delta.ChatSessionID != chatSessionID {
+		if delta.Grant.Scope == ApprovalGrantScopeChat && delta.Grant.ChatSessionID != chatSessionID {
 			continue
 		}
-		if len(delta.ConnectPorts) == 0 {
+		if delta.Grant.Predicate.LocalPort.Port == 0 {
 			return nil
 		}
-		missing = slices.DeleteFunc(missing, func(port uint16) bool {
-			return slices.Contains(delta.ConnectPorts, port)
-		})
+		port := uint16(delta.Grant.Predicate.LocalPort.Port)
+		missing = slices.DeleteFunc(missing, func(p uint16) bool { return p == port })
 	}
 	return missing
 }
 
-// secretServiceConnections returns one local_port generic_grant delta per port named alongside setup.
+// secretServiceConnections returns one local_port grant delta per port named alongside setup.
 func secretServiceConnections(action ProposedAction, permission *SecretPermission, option ApprovalOption) []ApprovalAuthorityDelta {
 	subjects := LocalPortsFromDirections(false, nil, true, permission.ConnectPorts)
 	ttl := 0
@@ -58,7 +49,7 @@ func secretServiceConnections(action ProposedAction, permission *SecretPermissio
 			GrantedAt:  time.Now().UTC(), TTLSeconds: ttl, ExpiresWhen: ExpiresWhenChatDeleted, ReaskWhen: "a different local port is needed",
 			Source:     "checkpoint",
 		}
-		deltas = append(deltas, ApprovalAuthorityDelta{Kind: AuthorityGenericGrant, Grant: &grant})
+		deltas = append(deltas, ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: &grant})
 	}
 	return deltas
 }

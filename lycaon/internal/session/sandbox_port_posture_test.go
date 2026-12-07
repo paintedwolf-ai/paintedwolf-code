@@ -441,7 +441,7 @@ func TestLocalCapabilityCardsComposeSecretPermission(t *testing.T) {
 			if !option.Disabled && option.Rung == hitl.ApprovalRungChat {
 				grants := 0
 				for _, delta := range option.Authority {
-					if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Category == hitl.ApprovalGrantCategoryLocalPort && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Connect {
+					if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Category == hitl.ApprovalGrantCategoryLocalPort && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Connect {
 						grants++
 					}
 				}
@@ -632,8 +632,8 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 		t.Fatalf("chat option authority count = %d, want 1", len(chatOpt.Authority))
 	}
 	delta := chatOpt.Authority[0]
-	if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil {
-		t.Fatalf("chat option delta = %+v, want generic_grant", delta)
+	if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil {
+		t.Fatalf("chat option delta = %+v, want grant", delta)
 	}
 	created, err := gateStore.ApplyGrant(*delta.Grant)
 	testutil.FailErr(t, "ApplyGrant combined", err)

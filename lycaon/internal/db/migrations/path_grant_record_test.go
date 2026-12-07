@@ -154,7 +154,7 @@ func TestI7DBRowRewritePreservesExactCoverage(t *testing.T) {
 			testutil.FailErr(t, "read rewritten row", db.QueryRow(`SELECT delta_json FROM chat_grants WHERE id = ?`, grantID).Scan(&gotJSON))
 			var delta hitl.ApprovalAuthorityDelta
 			testutil.FailErr(t, "unmarshal rewritten delta", json.Unmarshal([]byte(gotJSON), &delta))
-			if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || delta.Grant.Predicate.Path == nil {
+			if string(delta.Kind) != "generic_grant" || delta.Grant == nil || delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || delta.Grant.Predicate.Path == nil {
 				t.Fatalf("unexpected rewritten delta: %s", gotJSON)
 			}
 			for _, target := range targets {
@@ -264,19 +264,10 @@ func TestPathGrantRecordMigrationDeduplicatesRewritesNativeBodyAndEnforcesCheck(
 
 	// Verify requireAuthorityVocabularyCoverage covers every declared AuthorityDeltaKind.
 	covered := map[hitl.AuthorityDeltaKind]bool{
-		hitl.AuthorityCurrentAction:       true,
-		hitl.AuthorityGenericGrant:        true,
-		hitl.AuthoritySocketPermit:        true,
-		hitl.AuthoritySocketChat:          true,
-		hitl.AuthorityDirectIPPermit:      true,
-		hitl.AuthorityDirectIPChat:        true,
-		hitl.AuthorityWriteRootChat:       true,
-		hitl.AuthorityReadPathChat:        true,
-		hitl.AuthorityLocalListenChat:     true,
-		hitl.AuthorityLoopbackConnectChat: true,
-		hitl.AuthorityGrantedPath:         true,
-		hitl.AuthorityAskQuiet:            true,
-		hitl.AuthorityTrustDestination:    true,
+		hitl.AuthorityCurrentAction:    true,
+		hitl.AuthorityGrant:            true,
+		hitl.AuthorityAskQuiet:         true,
+		hitl.AuthorityTrustDestination: true,
 	}
 	requireAuthorityVocabularyCoverage(t, covered)
 }
