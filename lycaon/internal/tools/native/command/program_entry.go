@@ -217,7 +217,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 	}()
 
-	ctx, args, tc, err = r.Executor.ReviewProgramCallCapabilities(ctx, tool, tc.ProfileID(), args, tc)
+	ctx, args, tc, requestedWriteRoots, err := prepareProgramCallCapabilities(ctx, r.Executor, tool, args, tc)
 	if err != nil {
 		return "", err
 	}
@@ -225,10 +225,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	progressUpdate, err := extractProgramProgressUpdate(tool, args)
 	if err != nil {
 		return "", err
-	}
-	var requestedWriteRoots []string
-	if req, reject := capabilityrequest.ParseCapabilityRequest(args); reject == nil && req != nil {
-		requestedWriteRoots = append([]string(nil), req.WriteRoots...)
 	}
 	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
@@ -802,6 +798,26 @@ func (r *programRun) externalDefinition() (toolcontract.OperationDefinition, err
 // Call-level capability_request declarations are reviewed once before the
 // program starts; each step's boundary receives the approved grants.
 var launchCapabilityFields = []string{"socks_proxy"}
+
+// prepareProgramCallCapabilities reviews call-level capability requests once
+// before the program starts and returns any declared write roots for output views.
+func prepareProgramCallCapabilities(
+	ctx context.Context,
+	executor *toolexecution.Executor,
+	tool string,
+	args map[string]any,
+	tc tools.ToolContext,
+) (context.Context, map[string]any, tools.ToolContext, []string, error) {
+	ctx, args, tc, err := executor.ReviewProgramCallCapabilities(ctx, tool, tc.ProfileID(), args, tc)
+	if err != nil {
+		return ctx, nil, tc, nil, err
+	}
+	var requestedWriteRoots []string
+	if req, reject := capabilityrequest.ParseCapabilityRequest(args); reject == nil && req != nil {
+		requestedWriteRoots = append([]string(nil), req.WriteRoots...)
+	}
+	return ctx, args, tc, requestedWriteRoots, nil
+}
 
 func launchEnvelope(args map[string]any) map[string]any {
 	envelope := map[string]any{}
