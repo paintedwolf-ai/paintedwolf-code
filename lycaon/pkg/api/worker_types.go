@@ -232,9 +232,9 @@ type PromoteOverlayInput struct {
 }
 
 type overlayChangedEntry struct {
-	Path    string
-	Kind    string
-	Deleted bool
+	Path    string `json:"-"`
+	Kind    string `json:"-"`
+	Deleted bool   `json:"-"`
 }
 
 // WorkerMergeResult is the promote_overlay / preview_overlay tool response.
