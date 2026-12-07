@@ -24,7 +24,7 @@ type workerWorkspaceProjection struct {
 	familySessions map[string]struct{}
 }
 
-// workerDescriptorKey is the D28 comparison tuple for chat-switch replacement.
+// workerDescriptorKey is the comparison tuple for chat-switch replacement.
 type workerDescriptorKey struct {
 	workspaceKey string
 	incarnation  string
@@ -247,8 +247,8 @@ func (view *sourceView) ownsWorkerBranchRoot(branchRoot string) bool {
 	return ok
 }
 
-// watchTreeWorkers subscribes a tree view with include_workers to the D29
-// typed refresh triggers: worker-kind source events, worker lifecycle/round
+// watchTreeWorkers subscribes a tree view with include_workers to typed
+// refresh triggers: worker-kind source events, worker lifecycle/round
 // completion events, and branch incarnation changes. Never polls.
 func (s *Trees) watchTreeWorkers(view *sourceView) {
 	if view == nil || !view.navigation.treeIntent.IncludeWorkers {
@@ -270,7 +270,7 @@ func (s *Trees) watchTreeWorkers(view *sourceView) {
 	context.AfterFunc(view.ctx, unsubFeed)
 	context.AfterFunc(s.background.Context(), unsubFeed)
 
-	// 2. Branch incarnation advances scoped to this view's current worker descriptors (V2).
+	// 2. Branch incarnation advances scoped to this view's current worker descriptors.
 	if s.Views != nil && s.Views.Workspace != nil && s.Views.Workspace.WorkerWorkspaces != nil {
 		unsubInc := s.Views.Workspace.WorkerWorkspaces.SubscribeIncarnation(func(branchRoot string) {
 			if !view.ownsWorkerBranchRoot(branchRoot) {
@@ -403,7 +403,7 @@ func (s *Trees) handleWorkerLifecycleEvent(ctx context.Context, view *sourceView
 	s.refreshTreeWorkers(ctx, view)
 
 	// On round completion (or merge/promotion transition), refresh disclosed
-	// bindings so shell writes or other non-emitting writes appear (D29).
+	// bindings so shell writes or other non-emitting writes appear.
 	if !isRoundFinishedStatus(ev.Status) && ev.MergeStatus == "" {
 		return
 	}

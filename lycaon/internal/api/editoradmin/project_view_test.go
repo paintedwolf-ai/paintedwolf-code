@@ -29,14 +29,16 @@ func TestInvalidProjectViewNamesTheFieldAtFault(t *testing.T) {
 		"preview.workspace_key": func(r *wire.ReplaceProjectViewRequest) { r.Preview.WorkspaceKey = "not-a-uuid" },
 		"preview.incarnation":   func(r *wire.ReplaceProjectViewRequest) { r.Preview.Incarnation = " " },
 		"preview":               func(r *wire.ReplaceProjectViewRequest) { r.Preview.Path = "../secret" },
-		"preview.selection":     func(r *wire.ReplaceProjectViewRequest) { r.Preview.Selection = &wire.ViewSelection{StartLine: 5, EndLine: 2} },
-		"diff":                  func(r *wire.ReplaceProjectViewRequest) { r.Diff.Path = "../outside" },
-		"folder":                func(r *wire.ReplaceProjectViewRequest) { r.Folder.Path = "/abs" },
-		"folder.workspace_key":  func(r *wire.ReplaceProjectViewRequest) { r.Folder.WorkspaceKey = "bad-key" },
-		"folder.incarnation":    func(r *wire.ReplaceProjectViewRequest) { r.Folder.Incarnation = "" },
-		"search.query":          func(r *wire.ReplaceProjectViewRequest) { r.Search.Query = strings.Repeat("q", 1025) },
-		"search.hit":            func(r *wire.ReplaceProjectViewRequest) { r.Search.Hit.RootID = "root" },
-		"findings":              func(r *wire.ReplaceProjectViewRequest) { r.Findings[0].Level = "severe" },
+		"preview.selection": func(r *wire.ReplaceProjectViewRequest) {
+			r.Preview.Selection = &wire.ViewSelection{StartLine: 5, EndLine: 2}
+		},
+		"diff":                 func(r *wire.ReplaceProjectViewRequest) { r.Diff.Path = "../outside" },
+		"folder":               func(r *wire.ReplaceProjectViewRequest) { r.Folder.Path = "/abs" },
+		"folder.workspace_key": func(r *wire.ReplaceProjectViewRequest) { r.Folder.WorkspaceKey = "bad-key" },
+		"folder.incarnation":   func(r *wire.ReplaceProjectViewRequest) { r.Folder.Incarnation = "" },
+		"search.query":         func(r *wire.ReplaceProjectViewRequest) { r.Search.Query = strings.Repeat("q", 1025) },
+		"search.hit":           func(r *wire.ReplaceProjectViewRequest) { r.Search.Hit.RootID = "root" },
+		"findings":             func(r *wire.ReplaceProjectViewRequest) { r.Findings[0].Level = "severe" },
 	}
 	for want, breakIt := range cases {
 		t.Run(want, func(t *testing.T) {

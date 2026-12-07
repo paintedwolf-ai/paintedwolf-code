@@ -41,8 +41,8 @@ func New() *Registry {
 	}
 }
 
-// Subscribe registers a callback invoked after any branch incarnation advances
-// (D22, D29). The returned function unregisters the callback.
+// Subscribe registers a callback invoked after any branch incarnation advances.
+// The returned function unregisters the callback.
 func (r *Registry) Subscribe(fn func(branchRoot string)) func() {
 	if r == nil || fn == nil {
 		return func() {}

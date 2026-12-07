@@ -5227,11 +5227,11 @@ type NavigationReference struct {
 	WorktreeID string `json:"worktree_id,omitempty"`
 	Revision   string `json:"revision,omitempty"`
 	WorkerID   string `json:"worker_id,omitempty"`
-	// Worker workspace key when this target belongs to a private worker working lane (D17).
+	// Worker workspace key when this target belongs to a worker's own copy of the project.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Opaque incarnation token of the worker workspace at resolution time.
 	Incarnation string `json:"incarnation,omitempty"`
-	// Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17).
+	// Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
 	CheckpointID string             `json:"checkpoint_id,omitempty"`
 	Line         int                `json:"line,omitempty"`
 	EndLine      int                `json:"end_line,omitempty"`
@@ -5247,11 +5247,11 @@ type NavigationTarget struct {
 	FileID    string              `json:"file_id,omitempty"`
 	EntryKind NavigationEntryKind `json:"entry_kind"`
 	WorkerID  string              `json:"worker_id,omitempty"`
-	// Worker workspace key when this target belongs to a private worker working lane (D17).
+	// Worker workspace key when this target belongs to a worker's own copy of the project.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Opaque incarnation token of the worker workspace at resolution time.
 	Incarnation string `json:"incarnation,omitempty"`
-	// Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17).
+	// Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
 	CheckpointID string `json:"checkpoint_id,omitempty"`
 	// Verified repository identifier when the target belongs to an attached Git repository.
 	RepoID string `json:"repo_id,omitempty"`
@@ -5897,7 +5897,7 @@ type ProjectSourceReadResponse struct {
 	// Physical project or worker workspace that served this read.
 	WorkspaceID   string              `json:"workspace_id"`
 	WorkspaceKind SourceWorkspaceKind `json:"workspace_kind"`
-	// Worker workspace key when this read was served from a private worker lane.
+	// Worker workspace key when this read was served from a worker's own copy of the project.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Opaque incarnation token of the worker workspace at read time.
 	Incarnation string `json:"incarnation,omitempty"`
@@ -6242,8 +6242,6 @@ type PutProjectSourceRequest struct {
 	Path string `json:"path"`
 	// Attached root the save lands on; omitted searches every root primary-first
 	RootID string `json:"root_id"`
-	// Worker workspace selector; always refused with 403 source_read_only.
-	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Full replacement UTF-8 editor text without a byte-order mark. Decoded text is bounded to 8 MiB to allow UTF-16 expansion; the encoded file, including its byte-order mark, must fit 4 MiB. The JSON envelope permits escaping of the full supported content.
 	Content string `json:"content"`
 	// Exact encoding from the matching read. The host restores UTF-8 and
@@ -6477,7 +6475,7 @@ type ResolveWorkflowDecisionRequest struct {
 	Secrets          []PromptSecretReferencePart `json:"secrets,omitempty"`
 }
 
-// RestoreWorkerWorkspaceResponse Outcome of an explicit person-initiated worker workspace restore (D10).
+// RestoreWorkerWorkspaceResponse Outcome of an explicit person-initiated worker workspace restore.
 type RestoreWorkerWorkspaceResponse struct {
 	Descriptor WorkerWorkspaceDescriptor `json:"descriptor"`
 	// True when an evicted tree was rebuilt; false when the tree was already present.
@@ -8897,7 +8895,7 @@ type SourceTreeView struct {
 	Roots              []ProjectRoot      `json:"roots"`
 	// The view's chat's visible locations outside the project, in tree order after the roots. Each is also a tree root whose id is the location id.
 	OutsideLocations []SourceChatLocation `json:"outside_locations"`
-	// The view's chat family's visible private worker working lanes, in tree order after outside locations. Populated when include_workers is enabled on the tree intent.
+	// The view's chat family's visible worker workspaces, in tree order after outside locations. Populated when include_workers is enabled on the tree intent.
 	WorkerWorkspaces []WorkerWorkspaceDescriptor `json:"worker_workspaces,omitempty"`
 	// True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh.
 	WorkersUnavailable bool `json:"workers_unavailable,omitempty"`
@@ -10003,9 +10001,9 @@ type ViewPath struct {
 	Path string `json:"path"`
 	// The path as the agent was shown it, @label-qualified off the primary root.
 	DisplayPath string `json:"display_path"`
-	// Worker workspace key when the path belongs to a private worker working lane (D16).
+	// Worker workspace key when the path belongs to a worker workspace.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
-	// Worker session name when the path belongs to a private worker working lane (D16).
+	// Worker session name when the path belongs to a worker workspace.
 	WorkerName string `json:"worker_name,omitempty"`
 }
 
@@ -10033,7 +10031,7 @@ type ViewReportLocation struct {
 type ViewReportPath struct {
 	RootID string `json:"root_id"`
 	Path   string `json:"path"`
-	// Worker workspace key when the path belongs to a private worker working lane (D16).
+	// Worker workspace key when the path belongs to a worker workspace.
 	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Opaque incarnation token of the worker workspace when the report was produced.
 	Incarnation string `json:"incarnation,omitempty"`
@@ -10041,7 +10039,7 @@ type ViewReportPath struct {
 
 // ViewReportPreview A read-only worker workspace document shown in a visible viewer, which has no editor document identity.
 type ViewReportPreview struct {
-	// Worker workspace key addressing the private worker working lane (D16).
+	// Worker workspace key addressing the worker workspace.
 	WorkspaceKey string `json:"workspace_key"`
 	// Opaque incarnation token of the worker workspace when the report was produced.
 	Incarnation string         `json:"incarnation"`
@@ -10070,9 +10068,9 @@ type ViewSelection struct {
 	Cursor bool `json:"cursor"`
 }
 
-// ViewWorkerFile A read-only file from a private worker workspace shown in a visible viewer (D16).
+// ViewWorkerFile A read-only file from a worker workspace shown in a visible viewer.
 type ViewWorkerFile struct {
-	// Worker workspace key addressing the private worker working lane.
+	// Worker workspace key addressing the worker workspace.
 	WorkspaceKey string `json:"workspace_key"`
 	// Worker session name (the board name, matching instruct_worker).
 	WorkerName string `json:"worker_name"`
@@ -10602,7 +10600,7 @@ type WorkerSummaryMeta struct {
 	Envelope string `json:"envelope"`
 }
 
-// WorkerWorkspaceChangeSummary Summary of changed and deleted files in a disclosed worker workspace (D11).
+// WorkerWorkspaceChangeSummary Summary of changed and deleted files in a disclosed worker workspace.
 type WorkerWorkspaceChangeSummary struct {
 	Changed int `json:"changed"`
 	Deleted int `json:"deleted"`
@@ -10610,7 +10608,7 @@ type WorkerWorkspaceChangeSummary struct {
 	UnmappedChanges int `json:"unmapped_changes,omitempty"`
 }
 
-// WorkerWorkspaceDescriptor Summary of one private worker working lane in a session family (D8, D9).
+// WorkerWorkspaceDescriptor Summary of one worker's own copy of the project in a session family.
 type WorkerWorkspaceDescriptor struct {
 	WorkspaceKey       string                        `json:"workspace_key"`
 	WorkerRecordID     string                        `json:"worker_record_id,omitempty"`
@@ -10630,7 +10628,7 @@ type WorkerWorkspaceRoot struct {
 	CapturedRootID string `json:"captured_root_id"`
 	Label          string `json:"label"`
 	IsPrimary      bool   `json:"is_primary"`
-	// Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath (D15).
+	// Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath.
 	DisplayPrefix string `json:"display_prefix,omitempty"`
 }
 

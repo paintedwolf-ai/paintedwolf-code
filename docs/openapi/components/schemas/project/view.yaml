@@ -67,7 +67,7 @@ components:
         workspace_key:
           type: string
           format: uuid
-          description: Worker workspace key addressing the private worker working lane (D16).
+          description: Worker workspace key addressing the worker workspace.
         incarnation:
           type: string
           minLength: 1
@@ -89,7 +89,7 @@ components:
         workspace_key:
           type: string
           format: uuid
-          description: Worker workspace key when the path belongs to a private worker working lane (D16).
+          description: Worker workspace key when the path belongs to a worker workspace.
         incarnation:
           type: string
           minLength: 1

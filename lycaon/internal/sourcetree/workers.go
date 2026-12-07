@@ -18,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
-// SectionKind identifies one of the three static Files tree sections (D7).
+// SectionKind identifies one of the three static Files tree sections.
 type SectionKind string
 
 const (
@@ -33,7 +33,7 @@ type Section struct {
 	Start int64
 }
 
-// WorkerWorkspace describes one visible private worker working lane in the tree.
+// WorkerWorkspace describes one visible worker workspace in the tree.
 type WorkerWorkspace struct {
 	WorkspaceKey   string
 	WorkerRecordID string
@@ -54,7 +54,7 @@ type MountedWorkerWorkspace struct {
 }
 
 // WorkerWorkspaceResolver acquires live non-touching leases for disclosed worker
-// workspaces (D9, D18, D27).
+// workspaces.
 type WorkerWorkspaceResolver interface {
 	ResolveLive(ctx context.Context, workspaceKey, expectedIncarnation string) (*MountedWorkerWorkspace, error)
 }
@@ -106,9 +106,8 @@ func (v *View) SetWorkerWorkspaceResolver(resolver WorkerWorkspaceResolver) {
 }
 
 // ReplaceWorkerWorkspaces updates the tree's Workers section while keeping
-// project and outside disclosures intact (D8, D28). Workspaces with StateGone
-// are omitted (D7, D9). Collapsed workspaces acquire no leases, scans, or
-// subscriptions.
+// project and outside disclosures intact. Workspaces with StateGone are
+// omitted. Collapsed workspaces acquire no leases, scans, or subscriptions.
 func (v *View) ReplaceWorkerWorkspaces(ctx context.Context, workspaces []WorkerWorkspace) (bool, error) {
 	visible := make([]WorkerWorkspace, 0, len(workspaces))
 	seen := make(map[string]bool, len(workspaces))
@@ -199,7 +198,7 @@ func (v *View) WorkerWorkspaceChangeMarks(workspaceKey string) *workerworkspace.
 }
 
 // RefreshWorkerWorkspace re-enumerates opened directories and coalesces a
-// change-mark recomputation for a disclosed worker workspace (D29).
+// change-mark recomputation for a disclosed worker workspace.
 // Collapsed workspaces are ignored without acquiring leases or running scans.
 func (v *View) RefreshWorkerWorkspace(workspaceKey string, rootID string, dirs []string) {
 	v.mu.Lock()

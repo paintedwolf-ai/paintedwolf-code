@@ -18,7 +18,7 @@ export type FilesViewFacetOptions = {
 
 /**
  * What the files stage shows: its editor, read-only worker preview, or diff,
- * and the tree's selected folder (project or worker) while the tree is shown (D16).
+ * and the tree's selected folder (project or worker) while the tree is shown.
  */
 export function filesViewFacet(
   buffer: FileBuffer | null | undefined,

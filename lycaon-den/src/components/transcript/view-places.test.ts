@@ -59,7 +59,7 @@ describe("viewPlaces", () => {
     expect(viewPlaces(nothing)).toEqual([]);
   });
 
-  it("inserts worker files after editors and qualifies worker folders (WW07 / D16)", () => {
+  it("inserts worker files after editors and qualifies worker folders", () => {
     const places = viewPlaces({
       editors: [{ root_id: "r1", path: "src/config.ts", display_path: "src/config.ts", unsaved: false }],
       worker_files: [

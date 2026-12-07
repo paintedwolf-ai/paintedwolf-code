@@ -73,12 +73,12 @@ type Deps struct {
 	SourceInventory InventoryService
 	SourceLedger    *sourceledger.Store
 	// SourceMutations applies source writes.
-	SourceMutations *projectsource.SourceMutationService
+	SourceMutations  *projectsource.SourceMutationService
 	VisualStore      visual.Store
 	Workers          worker.WorkerQueue
 	WorkerWorkspaces *workerworkspace.Service
 	AttachmentStore  func(context.Context, string) (blobstore.Store, bool)
-	TryRunPromotion func(context.Context, string)
+	TryRunPromotion  func(context.Context, string)
 }
 
 type Handler struct {
@@ -236,14 +236,14 @@ type Watch struct {
 }
 
 type Workspace struct {
-	Branches        worker.WorkerBranches
-	ManagedSecrets  *secretcap.Service
-	MutationGate    *project.MutationGate
-	ProjectRegistry project.Registry
-	SecretSpans     *secretspan.Screener
-	SessionQueries  requestscope.Sessions
-	ScratchFolders  *scratch.Folders
-	SourceLedger    *sourceledger.Store
+	Branches         worker.WorkerBranches
+	ManagedSecrets   *secretcap.Service
+	MutationGate     *project.MutationGate
+	ProjectRegistry  project.Registry
+	SecretSpans      *secretspan.Screener
+	SessionQueries   requestscope.Sessions
+	ScratchFolders   *scratch.Folders
+	SourceLedger     *sourceledger.Store
 	Watch            *Watch
 	Workers          worker.WorkerQueue
 	WorkerWorkspaces *workerworkspace.Service

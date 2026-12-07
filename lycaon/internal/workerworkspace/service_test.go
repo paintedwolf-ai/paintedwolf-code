@@ -58,7 +58,7 @@ func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string)
 
 func newTestEnv(t *testing.T) (db.Handle, *store.Repositories, project.Registry, *worker.SQLQueue, *project.Project, string, *wire.Session) {
 	t.Helper()
-	database := testdbfixture.Open(t, "ww04.db")
+	database := testdbfixture.Open(t, "worker_workspace.db")
 	repos := store.NewSQL(database)
 	projects := project.NewSQLRegistry(database)
 	primary := t.TempDir()
@@ -92,14 +92,14 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	testutil.FailErr(t, "enqueue A", err)
 	workertest.BindBranch(t, database, jobA, branchA)
 
-	// Shared-scope job: must be excluded (D7).
+	// Shared-scope job: must be excluded.
 	_, err = q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		Prompt: "shared", Brief: "shared", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue shared", err)
 
-	// Reviewer job (linked via worker_rounds.review_subject_json): must be excluded (D7/X9).
+	// Reviewer job (linked via worker_rounds.review_subject_json): must be excluded.
 	records := workerrecords.New(database)
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	revRec, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-rev"}, workerrecords.WorkerSpec{
@@ -504,11 +504,11 @@ func (s stubSessionReader) Get(ctx context.Context, id string) (*wire.Session, e
 }
 
 type failingFamilyStore struct {
-	inner     workerworkspace.FamilyStore
-	failRoot  error
-	failTree  error
-	failJobs  error
-	failPrep  error
+	inner    workerworkspace.FamilyStore
+	failRoot error
+	failTree error
+	failJobs error
+	failPrep error
 }
 
 func (f failingFamilyStore) GetRootSessionID(ctx context.Context, id string) (string, error) {

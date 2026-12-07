@@ -81,7 +81,7 @@ export class FilesBufferLatestRequests {
   }
 }
 
-/** Monotonic read generations shared across loads, reopens, and event-driven refreshes (D22). */
+/** Monotonic read generations shared across loads, reopens, and event-driven refreshes. */
 export const sharedBufferReadGenerations = new FilesBufferLatestRequests();
 
 export function bufferRequestIdentity(

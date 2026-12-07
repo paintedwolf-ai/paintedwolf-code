@@ -37,8 +37,8 @@ type Store interface {
 	PatchMessageViewContext(ctx context.Context, sessionID, messageID string, view api.ViewContext) (api.Message, error)
 }
 
-// WorkerDescriptor summarizes one private worker working lane of the session
-// family for view-context membership and path display (D16).
+// WorkerDescriptor summarizes one worker workspace of the session family for
+// view-context membership and path display.
 type WorkerDescriptor struct {
 	WorkspaceKey string
 	WorkerName   string
@@ -47,8 +47,8 @@ type WorkerDescriptor struct {
 	Roots        []projectroot.RootRef
 }
 
-// WorkerWorkspaces lists the session family's private worker working lanes
-// without taking a lease or reading bytes (D16).
+// WorkerWorkspaces lists the session family's worker workspaces without taking
+// a lease or reading bytes.
 type WorkerWorkspaces interface {
 	Descriptors(ctx context.Context, personID, projectID, sessionID string) ([]WorkerDescriptor, error)
 }

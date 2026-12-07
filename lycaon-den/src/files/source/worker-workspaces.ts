@@ -32,7 +32,7 @@ const workerSourceListeners = new Map<string, Set<(event: import("../../api/type
 const [revision, setRevision] = createSignal(0);
 const [refreshEpoch, setRefreshEpoch] = createSignal(0);
 
-/** Subscribes a Files tree view to worker-kind source events for its project (D29). */
+/** Subscribes a Files tree view to worker-kind source events for its project. */
 export function onWorkerSourceChanges(
   projectId: string,
   listener: (event: import("../../api/types.ts").SourceChangesEvent) => void,
@@ -51,7 +51,7 @@ export function onWorkerSourceChanges(
   };
 }
 
-/** Routes a worker-kind source event to subscribed tree views (D29). */
+/** Routes a worker-kind source event to subscribed tree views. */
 export function notifyWorkerSourceChanges(
   projectId: string,
   event: import("../../api/types.ts").SourceChangesEvent,
@@ -167,7 +167,7 @@ export function workerRestoreState(
   );
 }
 
-/** Runs explicit person-initiated Restore (D10) single-flight per workspace and records its materialize report. */
+/** Runs explicit person-initiated Restore single-flight per workspace and records its materialize report. */
 export function restoreWorkerWorkspace(
   client: LycaonClient,
   projectId: string,
@@ -243,7 +243,7 @@ export function workerWorkspaceLabel(
   return key && key.length >= 8 ? `worker-${key.slice(0, 8)}` : "Worker";
 }
 
-/** Exact D9 state copy for non-ready workspace rows (aria-label, data-tip, and banner). */
+/** Full state copy for non-ready workspace rows (aria-label, data-tip, and banner). */
 export function workerWorkspaceStateCopy(state: WorkerWorkspaceState | undefined): string {
   switch (state) {
     case "preparing":
@@ -279,7 +279,7 @@ export function workerWorkspaceShortStateCopy(state: WorkerWorkspaceState | unde
   }
 }
 
-/** Exact D11 change summary copy for ready workspace rows. */
+/** Change summary copy for ready workspace rows. */
 export function workerWorkspaceChangeSummaryCopy(
   summary: WorkerWorkspaceChangeSummary | undefined,
   changesUnavailable: boolean | undefined,
@@ -292,7 +292,7 @@ export function workerWorkspaceChangeSummaryCopy(
   return parts.join(" · ");
 }
 
-/** Exact D12 document chrome change status copy. */
+/** Document chrome change status copy for worker files. */
 export function workerDocumentChangeStatusCopy(args: {
   workerChange?: WorkerWorkspaceChangeKind;
   renamedFrom?: string;
@@ -306,7 +306,7 @@ export function workerDocumentChangeStatusCopy(args: {
   return "Not changed in this workspace";
 }
 
-/** Exact D15 "Copy path" format: `<worker label>: <display_prefix><path>`. */
+/** Worker "Copy path" format: `<worker label>: <display_prefix><path>`. */
 export function formatWorkerCopyPath(
   workerLabel: string,
   displayPrefix: string | undefined,
@@ -331,7 +331,7 @@ export function workerChangeAccessibleLabel(
   return "";
 }
 
-/** Exact D10 restore report count copy (aria-label, data-tip, and document banner). */
+/** Restore report count copy (aria-label, data-tip, and document banner). */
 export function restoreUnavailableCountCopy(count: number): string {
   return count === 1
     ? "1 file couldn't be restored"

@@ -196,7 +196,7 @@ describe("FilesTree Workers section UI", () => {
     clearWorkerWorkspacesForTests();
   });
 
-  it("renders Workers section, D9 states, change marks, and runs Restore flow", async () => {
+  it("renders Workers section, lifecycle states, change marks, and runs Restore flow", async () => {
     const readyWs = workerDescriptor({
       workspace_key: "ws-ready",
       binding_job_id: "job-ready",
@@ -356,7 +356,7 @@ describe("FilesTree Workers section UI", () => {
       "permanent",
     );
 
-    // Non-button states render compact visible copy with full D9 copy in data-tip;
+    // Non-button states render compact visible copy with full state copy in data-tip;
     // action-button states (cleared, volume_unavailable) drop the redundant state word and keep full copy in aria-label + data-tip.
     const recoveringMeta = screen.getByText("Recovering");
     expect(recoveringMeta.getAttribute("data-tip")).toBe("Recovering workspace");
@@ -367,7 +367,7 @@ describe("FilesTree Workers section UI", () => {
     const retryBtn = screen.getByTestId("files-tree-workspace-retry");
     expect(retryBtn.getAttribute("data-tip")).toBe("Drive not connected");
 
-    // Clicking Restore calls the WW04 endpoint with chatId + workspaceKey.
+    // Clicking Restore calls the worker restore endpoint with chatId + workspaceKey.
     fireEvent.click(restoreBtn);
     await waitFor(() => expect(restoreSpy).toHaveBeenCalledWith("chat-1", "ws-cleared"));
   });
@@ -434,7 +434,7 @@ describe("FilesTree Workers section UI", () => {
     // Replayed saved worker disclosure triggers applySourceViewIntent.
     await waitFor(() => expect(fixture.client.applySourceViewIntent).toHaveBeenCalled());
 
-    // Firing a worker-kind source event for the disclosed binding invalidates the view (D29).
+    // Firing a worker-kind source event for the disclosed binding invalidates the view.
     const getCallsBefore = vi.mocked(fixture.client.getSourceView).mock.calls.length;
     applySourceChangesEvent({
       project_id: "p1",

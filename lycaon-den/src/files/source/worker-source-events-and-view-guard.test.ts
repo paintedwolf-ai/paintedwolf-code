@@ -15,7 +15,7 @@ import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts"
 import { applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
 import { applyBufferSourceResync, setBufferLiveHandlers } from "../documents/buffer-live.ts";
 
-describe("source-events.ts worker routing (D29)", () => {
+describe("source-events.ts worker routing", () => {
   beforeEach(() => {
     clearFilesStoresForTests();
     clearWorkerWorkspacesForTests();
@@ -168,7 +168,7 @@ describe("source-events.ts worker routing (D29)", () => {
   });
 });
 
-describe("filesViewFacet worker workspace facets (WW07 / D16)", () => {
+describe("filesViewFacet worker workspace facets", () => {
   beforeEach(() => {
     clearFilesStoresForTests();
   });

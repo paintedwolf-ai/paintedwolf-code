@@ -56,7 +56,10 @@ func (s *Mutations) HandleReplaceProjectSource(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer release()
-	var req wire.PutProjectSourceRequest
+	var req struct {
+		wire.PutProjectSourceRequest
+		WorkspaceKey string `json:"workspace_key,omitempty"`
+	}
 	if err := httpio.DecodeSourceJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
 		return

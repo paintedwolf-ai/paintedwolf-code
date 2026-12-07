@@ -7,7 +7,7 @@ export type ViewPlaceTarget = {
   path: string;
   /** Opens a file beyond every attached folder. */
   fileId?: string;
-  /** Worker workspace key when the place belongs to a private worker working lane (D16). */
+  /** Worker workspace key when the place belongs to a worker workspace. */
   workspaceKey?: string;
   /** Worker session name captured in the view snapshot. */
   workerName?: string;

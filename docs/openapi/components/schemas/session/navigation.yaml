@@ -23,7 +23,7 @@ components:
     NavigationUnavailableReason:
       type: string
       enum: [workspace_cleared, workspace_gone, volume_unavailable]
-      description: Typed reason a worker-scoped navigation reference is unavailable (D17).
+      description: Typed reason a worker-scoped navigation reference is unavailable.
     NavigationTarget:
       x-go-generate: true
       type: object
@@ -50,13 +50,14 @@ components:
         workspace_key:
           type: string
           format: uuid
-          description: Worker workspace key when this target belongs to a private worker working lane (D17).
+          description: Worker workspace key when this target belongs to a worker's own copy of the project.
         incarnation:
           type: string
           description: Opaque incarnation token of the worker workspace at resolution time.
         checkpoint_id:
           type: string
-          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17).
+          pattern: '^\S*$'
+          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
         repo_id:
           type: string
           pattern: '^[a-zA-Z0-9_-]+$'
@@ -129,13 +130,14 @@ components:
         workspace_key:
           type: string
           format: uuid
-          description: Worker workspace key when this target belongs to a private worker working lane (D17).
+          description: Worker workspace key when this target belongs to a worker's own copy of the project.
         incarnation:
           type: string
           description: Opaque incarnation token of the worker workspace at resolution time.
         checkpoint_id:
           type: string
-          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17).
+          pattern: '^\S*$'
+          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
         line:
           type: integer
         end_line:
