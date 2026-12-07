@@ -288,13 +288,31 @@ class RepositorySetupTests(unittest.TestCase):
                     f"mkdir -p %{{buildroot}}\ncp -a {tree}/. %{{buildroot}}/\n%files\n"
                     f"{config}/etc/yum.repos.d/painted-wolf-code.repo\n/etc/pki/rpm-gpg/painted-wolf-code.asc\n{script}")
                 subprocess.run(["rpmbuild", "--define", "_topdir " + str(top), "--define",
-                                "_binary_filedigest_algorithm 8", "-bb", str(top / "SPECS/setup.spec")],
+                                "_binary_filedigest_algorithm 8", "--define", "_rpmformat 4",
+                                "-bb", str(top / "SPECS/setup.spec")],
                                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 hostile = self.signed_stage(kind)
                 package = hostile / artifact.name
                 shutil.copyfile(next((top / "RPMS").rglob("*.rpm")), package)
                 sign("rpm", package, package, self.catalog, self.private, True)
                 self.refuse_hostile(receipt, hostile, artifact.name, reason)
+
+    def test_rpm_setup_admission_accepts_signed_artifact_and_refuses_unsigned_negative_control(self):
+        receipt, output = self.build("rpm")
+        artifact = output / receipt["package"]["file"]
+        admitted = self.admit(receipt, output)
+        self.assertEqual(admitted["package"], receipt["package"])
+        self.assertEqual(admitted["installed_files"], receipt["installed_files"])
+        # Ensure setup RPM carries a v4-compatible RSAHEADER OpenPGP signature even when built on RPM 6+.
+        rsa_header = command(["rpm", "-qp", "--nomanifest", "--qf", "%{RSAHEADER:base64}", str(artifact)]).decode().strip()
+        self.assertNotEqual(rsa_header, "(none)")
+        # Negative control: strip OpenPGP signatures from the RPM while keeping valid SHA256SUMS + SHA256SUMS.asc.
+        unsigned_stage = self.signed_stage("unsigned-rpm")
+        unsigned_package = unsigned_stage / artifact.name
+        shutil.copyfile(artifact, unsigned_package)
+        subprocess.run(["rpmsign", "--delsign", str(unsigned_package)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.refuse_hostile(receipt, unsigned_stage, artifact.name, "RPM has no OpenPGP signature")
 
     def signed_stage(self, kind):
         stage = self.work / ("signed-" + kind)
