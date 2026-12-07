@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -421,7 +422,7 @@ func collectPreInvokeApprovals(
 				prepTC.HasExecutionApproval() ||
 				executionPrepared
 
-			evalPolicy := func(evalTool string, evalArgs map[string]any, lowered bool) error {
+			evalPolicy := func(evalTool, opCommand string, evalArgs map[string]any, lowered bool) error {
 				evalTC := prepTC
 				if lowered {
 					if def, ok := e.definitionFor(evalTool); ok {
@@ -430,6 +431,9 @@ func collectPreInvokeApprovals(
 						evalTC.Invocation.Contract = contract
 					}
 					evalTC.Execution = tools.InvocationExecution{}
+					if boundOp := bindPreflightNativeOperation(evalTool, opCommand, evalTC); boundOp != nil {
+						evalTC.Invocation.NativeOperation = boundOp
+					}
 				}
 				evalConfReq := e.Boundary.actionConfineRequest(prepCtx, evalTC)
 				var capturedApproval *hitl.ApprovalResult
@@ -462,12 +466,12 @@ func collectPreInvokeApprovals(
 					continue
 				}
 				evaluatedLowered[opKey] = true
-				if err := evalPolicy(op.Tool, op.Args, true); err != nil {
+				if err := evalPolicy(op.Tool, op.Command, op.Args, true); err != nil {
 					return out, err
 				}
 			}
 			if len(out.reviews) > 0 {
-				if err := evalPolicy(tool, inspectArgs, false); err != nil {
+				if err := evalPolicy(tool, "", inspectArgs, false); err != nil {
 					return out, err
 				}
 			}
@@ -475,6 +479,53 @@ func collectPreInvokeApprovals(
 	}
 
 	return out, nil
+}
+
+func bindPreflightNativeOperation(evalTool, opCommand string, evalTC tools.ToolContext) *toolcontract.BoundOperation {
+	if evalTool == "" || opCommand == "" || evalTC.Identity.SessionID == "" || evalTC.EffectActionID() == "" {
+		return nil
+	}
+	contract, ok := toolcontract.Lookup(evalTool)
+	if !ok {
+		return nil
+	}
+	def, err := toolcontract.ToolOperation(evalTool, json.RawMessage(`{"type":"object"}`), contract)
+	if err != nil {
+		return nil
+	}
+	mode := ""
+	for _, form := range def.Facts().Commands {
+		if form.Name == opCommand && len(form.Effects) > 0 {
+			mode = form.Effects[0].Mode
+			break
+		}
+	}
+	if mode == "" {
+		return nil
+	}
+	scope := toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope}
+	if evalTC.Identity.ProjectID != "" {
+		scope = toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: evalTC.Identity.ProjectID}
+	}
+	actorID := evalTC.Identity.Agent
+	if actorID == "" {
+		actorID = "preflight"
+	}
+	inv := toolcontract.OperationInvocation{
+		Kind:          toolcontract.ProgramChildInvocation,
+		Identity:      toolcontract.ExecutionIdentity{ProgramID: "preflight", NodeID: "preflight", ExecutionID: evalTC.EffectActionID()},
+		ActorID:       actorID,
+		SessionID:     evalTC.Identity.SessionID,
+		Scope:         scope,
+		SourceUnitID:  "preflight",
+		Span:          toolcontract.SourceSpan{Line: 1, Column: 1},
+		CatalogDigest: toolcontract.LanguageCatalogDigest(),
+	}
+	bound, err := toolcontract.BindOperation(def, inv, opCommand, mode, nil)
+	if err != nil {
+		return nil
+	}
+	return &bound
 }
 
 func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
