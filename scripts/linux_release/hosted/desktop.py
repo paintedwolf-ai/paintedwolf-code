@@ -15,6 +15,7 @@ import time
 from ..campaign.environment import release
 
 USER = 'paintedwolf-test'
+GNOME_X11_UNIT = Path('/usr/lib/systemd/user/org.gnome.Shell@x11.service')
 INSTALL_PARENT = Path('/opt')
 SHARED_PARENT = Path('/usr/share')
 DESKTOP_PARENTS = tuple(Path('/usr/share') / part for part in (
@@ -139,6 +140,16 @@ def desktop_record(environment: dict, controller: str, checkout: Path, session: 
             'application_qualified': False, 'physical_gpu_qualified': False}
 
 
+def verify_motion_shell(home: Path, pid: int, proc: Path = Path('/proc')) -> None:
+    owner = proc / str(pid)
+    argv = (owner / 'cmdline').read_bytes().split(b'\0')
+    environment = (owner / 'environ').read_bytes().split(b'\0')
+    if b'--force-animations' not in argv:
+        raise ValueError('the selected X11 Shell did not load the motion fixture')
+    if f'HOME={home}'.encode() not in environment or f'XDG_CONFIG_HOME={home / ".config"}'.encode() not in environment:
+        raise ValueError('the selected X11 Shell is reading a different user preference store')
+
+
 def settle_startup_overview(user_session_env: list[str], home: Path) -> str:
     shell = [*user_session_env, 'gdbus', 'call', '--session', '--dest', 'org.gnome.Shell',
              '--object-path', '/org/gnome/Shell', '--method']
@@ -168,8 +179,12 @@ def settle_startup_overview(user_session_env: list[str], home: Path) -> str:
     raise OSError(f'hosted GNOME startup Overview did not become inactive: {last_state!r}') from last_error
 
 
-def prepare_software_motion(home: Path, account) -> None:
+def configure_motion_fixture(home: Path, account, shell_unit: Path | None = None) -> None:
     """Keep the software desktop still by default but let the motion case opt in."""
+    shell_unit = shell_unit or GNOME_X11_UNIT
+    exec_start = [line for line in shell_unit.read_text().splitlines() if line.startswith('ExecStart=')]
+    if exec_start != ['ExecStart=/usr/bin/gnome-shell']:
+        raise ValueError('hosted X11 Shell unit differs from the selected Ubuntu unit')
     # Shell inhibits animations on software renderers, even when the user
     # enables them. Its X11 launch option removes that inhibition while
     # St.Settings still honors the real enable-animations preference.
@@ -189,7 +204,8 @@ def prepare_software_motion(home: Path, account) -> None:
             os.chown(directory, account.pw_uid, account.pw_gid)
     dropin = unit / 'paintedwolf-motion.conf'
     fresh(dropin,
-          '[Service]\nExecStart=\nExecStart=/usr/bin/gnome-shell --force-animations\n')
+          f'[Service]\nEnvironment="HOME={home}" "XDG_CONFIG_HOME={config}"\n'
+          'ExecStart=\nExecStart=/usr/bin/gnome-shell --force-animations\n')
     os.chown(dropin, account.pw_uid, account.pw_gid)
     # Seed only this new account, before GDM starts. Never inherit the
     # runner's D-Bus, dconf or XDG paths.
@@ -261,7 +277,7 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
     fresh(Path('/usr/share/glib-2.0/schemas/99-paintedwolf-qualification.gschema.override'),
           GNOME_NO_LOCK_SCHEMA_OVERRIDE)
     run(['glib-compile-schemas', '/usr/share/glib-2.0/schemas'], timeout=60)
-    prepare_software_motion(home, account)
+    configure_motion_fixture(home, account)
     run(['systemctl', 'restart', 'gdm3'])
     probe = ('import json; from linux_release.campaign.environment import graphical_session; '
              'print(json.dumps(graphical_session()))')
@@ -279,6 +295,7 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
         time.sleep(1)
     else:
         raise OSError('hosted GNOME did not establish a measured active X11 session')
+    verify_motion_shell(home, session['DesktopOwner']['pid'])
     authority = Path('/run/user') / str(account.pw_uid) / 'gdm/Xauthority'
     info = authority.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != account.pw_uid or stat.S_IMODE(info.st_mode) & 0o077:
