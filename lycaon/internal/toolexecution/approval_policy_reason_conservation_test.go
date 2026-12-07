@@ -768,9 +768,9 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		if boundArgs == nil {
 			t.Fatalf("ResolveNativeOperations(%q) did not resolve tool %q", cmdLine, prog.Tool)
 		}
-		for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAllow, settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
+		for _, effect := range []settings.ApprovalEffect{"", settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
 			var parityRules []settings.ApprovalRule
-			if effect != settings.ApprovalEffectAllow {
+			if effect != "" {
 				parityRules = []settings.ApprovalRule{{
 					Category: settings.ApprovalCategoryTool,
 					Pattern:  prog.Tool,
@@ -790,7 +790,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			_, invokeErr := hp.executor.Invoke(t.Context(), "command", map[string]any{"command": cmdLine}, hp.toolContext("parity-"+prog.Tool+"-"+string(effect)))
 			cards := hp.mgr.cardCount()
 			switch effect {
-			case settings.ApprovalEffectAllow:
+			case "":
 				if invokeErr != nil || !handlerRan || cards != 0 {
 					t.Fatalf("parity %s allow: err=%v ran=%v cards=%d, want nil/true/0", prog.Tool, invokeErr, handlerRan, cards)
 				}
