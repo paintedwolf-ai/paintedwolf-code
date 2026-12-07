@@ -166,7 +166,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
         app.streams.return_value = {}
         provider.observations = {'requests': 0}
         with patch.object(conversation, 'InstalledApp', return_value=app), \
-                patch.object(conversation, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation, 'ProviderFixture', return_value=provider) as fixture_type, \
                 patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation, 'add_keyless_provider_via_ui',
                              return_value=('Installed UI x', {'provider_id': 'p1', 'witness_source': 'profile_observer'}, ['Continue', 'Get started'])) as add_ui, \
@@ -176,11 +176,12 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(conversation, 'reconnect_credential_turn',
                              side_effect=lambda *args: (app.stop.assert_called_once() or {}, {})) as reconnect, \
                 patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
+            keyed = fixture_type.gui.return_value.__enter__.return_value
             conversation.execute({}, 'conversation', 'provider-onboarding', None)
         add_ui.assert_called_once_with(app, provider)
         remove_ui.assert_called_once_with(app, 'Installed UI x')
-        first.assert_called_once_with(app, provider)
-        reconnect.assert_called_once_with({}, provider, first.return_value)
+        first.assert_called_once_with(app, keyed)
+        reconnect.assert_called_once_with({}, keyed, first.return_value)
         app.request.assert_not_called()
         obs = retained.call_args.args[5]
         self.assertEqual(obs['via'], 'atspi_ui_adapter')

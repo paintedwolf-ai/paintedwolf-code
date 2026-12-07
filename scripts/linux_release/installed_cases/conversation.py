@@ -1,6 +1,7 @@
 """Normal owned-window provider setup with independent installed API witnesses."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
 import re
 import time
@@ -201,7 +202,9 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     status = 'unverified'
     # The provider fixture accepts only a fixed ordinary tool invocation; this
     # scenario adds it through the UI and never invokes a real model.
-    with ProviderFixture([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}]) as provider:
+    with ExitStack() as fixtures:
+        calls = [{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}]
+        provider = fixtures.enter_context(ProviderFixture(calls))
         try:
             with app:
                 interactive = interactive_window(app)
@@ -226,7 +229,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                     finally:
                         observations_cleanup = remove_provider_via_ui(app, label)
                         observations['provider_ui_cleanup'] = observations_cleanup
-                    credential = first_credential_turn(app, provider)
+                    keyed = fixtures.enter_context(ProviderFixture.gui(calls))
+                    credential = first_credential_turn(app, keyed)
                 else:
                     accepted(app, 'GET', '/v1/providers', None, {200})
                     witness = add_keyless_provider(app, provider)
@@ -261,7 +265,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             app.stop()
         streams = app.streams()
         if credential is not None:
-            reconnect, second_streams = reconnect_credential_turn(binding, provider, credential)
+            reconnect, second_streams = reconnect_credential_turn(binding, keyed, credential)
             observations.update({'credential_setup': credential, 'reconnect': reconnect})
             observations['sub_assertions'].update({
                 'default_selection_observed': credential['model_selection']['default_selection_observed'],
