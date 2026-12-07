@@ -6,12 +6,13 @@ import type {
 } from "../../api/types.ts";
 import {
   basenameOfPath,
-  longestMatchingRoot,
-  relativeUnderRoot,
-  resolveProjectFile,
   type ResolveProjectRoot,
 } from "../../api/project-path.ts";
-import { addToChat } from "../../chat/composer/add-to-chat.ts";
+import {
+  addToChat,
+  resolveProjectAttachmentPath,
+  type ResolvedProjectAttachmentPath,
+} from "../../chat/composer/add-to-chat.ts";
 import type { ChatDestination } from "../../chat/composer/shared-composer-document.ts";
 import { workerShowsAcceptedBranchEdits } from "../../chat/worker/worker-branch-model.ts";
 import { workerReviewedResultHandle } from "../../chat/worker/worker-evidence-model.ts";
@@ -21,8 +22,7 @@ import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
 
 type ChangedPathEntry = {
   rawPath: string;
-  projectRootId?: string;
-  relativePath?: string;
+  resolved?: ResolvedProjectAttachmentPath;
   basename: string;
 };
 
@@ -58,20 +58,9 @@ function resolveChangedPathEntry(
   rawPath: string,
   roots: readonly ResolveProjectRoot[],
 ): ChangedPathEntry {
-  if (roots.length > 0) {
-    const resolved = resolveProjectFile({ roots }, rawPath);
-    if (!("error" in resolved)) {
-      const root = longestMatchingRoot(resolved.absolutePath, roots);
-      const rel = root ? relativeUnderRoot(resolved.absolutePath, root.path) : null;
-      if (root && rel != null) {
-        return {
-          rawPath,
-          projectRootId: root.id,
-          relativePath: rel,
-          basename: basenameOfPath(rel === "." ? root.path : rel),
-        };
-      }
-    }
+  const resolved = resolveProjectAttachmentPath(rawPath, roots);
+  if (resolved) {
+    return { rawPath, resolved, basename: resolved.basename };
   }
   return { rawPath, basename: basenameOfPath(rawPath) };
 }
@@ -96,9 +85,7 @@ export function WorkerRoundActions(props: Props) {
     props.selectedRound?.worker_id?.trim() || props.worker.id.trim();
 
   const latestOrdinal = () =>
-    props.rounds.length > 0
-      ? props.rounds[props.rounds.length - 1]!.ordinal
-      : props.worker.round;
+    props.rounds[props.rounds.length - 1]?.ordinal ?? props.worker.round;
 
   const isLatestRound = () =>
     !props.selectedRound || props.selectedRound.ordinal === latestOrdinal();
@@ -213,46 +200,52 @@ export function WorkerRoundActions(props: Props) {
                   data-path={entry.rawPath}
                 >
                   <span class="den-worker-changed-path-label">{entry.rawPath}</span>
-                  <Show when={projectId() && entry.projectRootId && entry.relativePath != null}>
-                    <button
-                      type="button"
-                      class="den-worker-history-action"
-                      data-testid="worker-changed-path-add-to-chat"
-                      aria-label={`Add ${entry.basename} to chat`}
-                      onClick={() => {
-                        void addToChat(
-                          {
-                            kind: "path-file",
-                            projectId: projectId(),
-                            rootId: entry.projectRootId!,
-                            path: entry.relativePath!,
-                            name: entry.basename,
-                          },
-                          { destination: props.chatDestination },
-                        );
-                      }}
-                    >
-                      Add to chat
-                    </button>
-                    <Show when={isPromoted()}>
-                      <button
-                        type="button"
-                        class="den-worker-history-action"
-                        data-testid="worker-changed-path-open-merged"
-                        aria-label={`Open merged file ${entry.basename}`}
-                        onClick={() => {
-                          void openSourceLocation({
-                            projectId: projectId(),
-                            rootId: entry.projectRootId!,
-                            path: entry.relativePath!,
-                            intent: "permanent",
-                            focus: true,
-                          });
-                        }}
-                      >
-                        Open merged file
-                      </button>
-                    </Show>
+                  <Show when={projectId() && entry.resolved ? entry.resolved : undefined}>
+                    {(resolved) => (
+                      <>
+                        <button
+                          type="button"
+                          class="den-worker-history-action"
+                          data-testid="worker-changed-path-add-to-chat"
+                          aria-label={`Add ${entry.basename} to chat`}
+                          onClick={() => {
+                            const target = resolved();
+                            void addToChat(
+                              {
+                                kind: "path-file",
+                                projectId: projectId(),
+                                rootId: target.rootId,
+                                path: target.relativePath,
+                                name: entry.basename,
+                              },
+                              { destination: props.chatDestination },
+                            );
+                          }}
+                        >
+                          Add to chat
+                        </button>
+                        <Show when={isPromoted()}>
+                          <button
+                            type="button"
+                            class="den-worker-history-action"
+                            data-testid="worker-changed-path-open-merged"
+                            aria-label={`Open merged file ${entry.basename}`}
+                            onClick={() => {
+                              const target = resolved();
+                              void openSourceLocation({
+                                projectId: projectId(),
+                                rootId: target.rootId,
+                                path: target.relativePath,
+                                intent: "permanent",
+                                focus: true,
+                              });
+                            }}
+                          >
+                            Open merged file
+                          </button>
+                        </Show>
+                      </>
+                    )}
                   </Show>
                 </li>
               )}
