@@ -61,14 +61,14 @@ export class ScrollportPressAnchor {
   declare(shell: HTMLElement): DeclaredHeightChange {
     const press = this.activation?.target;
     if (!press?.isConnected) return INERT_CHANGE;
+    const pressTop = press.getBoundingClientRect().top;
     let anchor = this.anchor;
     if (!anchor || anchor.press !== press) {
-      const initialPressTop = press.getBoundingClientRect().top;
       anchor = {
         press,
         subject: press,
-        top: initialPressTop,
-        docTop: this.viewport.scrollTop + initialPressTop,
+        top: pressTop,
+        docTop: this.viewport.scrollTop + pressTop,
         changes: new Set(),
       };
       this.anchor = anchor;
@@ -76,7 +76,6 @@ export class ScrollportPressAnchor {
     // Keep the pressed control as anchor when the shell top is scrolled above the viewport.
     const shellTop = shell.getBoundingClientRect().top;
     const viewportTop = this.viewport.getBoundingClientRect().top;
-    const pressTop = press.getBoundingClientRect().top;
     const bottomControlInView =
       shellTop < viewportTop - DRIFT_EPSILON_PX &&
       pressTop > shellTop + DRIFT_EPSILON_PX &&
