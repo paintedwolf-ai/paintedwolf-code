@@ -36,17 +36,22 @@ def _wait_and_activate(
 ) -> str:
     """Poll the installed app's live AT-SPI tree until a matching visible control activates."""
     deadline = time.monotonic() + timeout
+    last_scan = {}
+    matched = {}
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         scan_deadline = min(deadline, time.monotonic() + 3.0)
+        count = 0
         try:
             for _identity, window in ui.windows(scan_deadline):
                 for node in ui.descendants(window, scan_deadline):
+                    count += 1
                     try:
                         if node.getRole() not in roles:
                             continue
                         name = (node.name or "").strip()
                         if not name or not matcher(name):
                             continue
+                        matched = {"name":name, "role":node.getRoleName(), "states":list(map(int,node.getState().getStates())), "visible":ui.visible(node), "actions":node.queryAction().nActions}
                         if not ui.visible(node):
                             if ui.visible(node, require_showing=False):
                                 node.queryComponent().scrollTo(ui.api.SCROLL_ANYWHERE)
@@ -60,13 +65,15 @@ def _wait_and_activate(
                         if retry_inventory(ui.app, error):
                             continue
                         raise
-        except CaseUnavailable:
-            pass
+        except CaseUnavailable as error:
+            last_scan = {"reason":str(error), "nodes":count}
         except Exception as error:
             if not retry_inventory(ui.app, error):
                 raise
         time.sleep(0.15)
-    raise CaseUnavailable(f"flatpak-ui-control-unavailable:{description}")
+    error = CaseUnavailable(f"flatpak-ui-control-unavailable:{description}")
+    error.observations = {"last_scan":last_scan, "matched":matched, "nodes":count}
+    raise error
 
 
 def _select_external_editor_via_ui(app: InstalledApp, display_name: str, *, timeout: float = 25.0) -> dict:
