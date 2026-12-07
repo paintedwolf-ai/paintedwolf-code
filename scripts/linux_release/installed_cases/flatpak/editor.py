@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import shutil
+import subprocess
 import time
 
 from ..app import InstalledApp, session_environment
@@ -68,9 +69,13 @@ def _wait_and_activate(
                             session = ui.app.observations["session"]
                             point = _control_center(ui, node)
                             tool = shutil.which("xdotool")
+                            matched.update(point=point, tool=tool, session_type=session.get("Type"), identity=_identity)
                             if point and tool and session.get("Type") == "x11":
                                 env = session_environment(session)
                                 wid = _find_x11_window_id(env, tool, [_identity["pid"]])
+                                def xinfo(args):
+                                    return subprocess.run([tool,*args],env=env,text=True,capture_output=True,timeout=4).stdout.strip()
+                                matched.update(wid=wid, active=xinfo(["getactivewindow"]), geometry=xinfo(["getwindowgeometry","--shell",wid]) if wid else None)
                                 if _click_x11_point(env, tool, point, window_id=wid, session=session):
                                     return name
                     except Exception as error:
