@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -94,7 +95,7 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 	}
 	result := *message.ToolResult
 	result.FileEdits = append([]api.FileEditSnapshot(nil), result.FileEdits...)
-	var omitted api.OmittedFileEdits
+	var omitted fileedit.Omitted
 	result.FileEdits, result.FileEditsOmitted = omitted.Merge(
 		result.FileEdits, result.FileEditsOmitted,
 		&late.OmittedEdits, late.Omitted,
