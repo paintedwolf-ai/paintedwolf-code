@@ -305,6 +305,35 @@ def _dismiss_portal_and_wait_for_cancel(
             return dismissed_any, count
 
 
+def _cancel_state(env, monitor):
+    from pathlib import Path
+    def number(*arguments):
+        try:
+            return int(subprocess.check_output(arguments, env=env, timeout=3, stderr=subprocess.DEVNULL).split()[-1])
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return 0
+    active_window = number('xdotool', 'getactivewindow')
+    active_pid = number('xdotool', 'getwindowpid', str(active_window)) if active_window else 0
+    backend_names = ('org.freedesktop.impl.portal.desktop.gnome', 'org.freedesktop.impl.portal.desktop.gtk')
+    owners = {name: number('busctl', '--user', 'call', 'org.freedesktop.DBus', '/org/freedesktop/DBus',
+                           'org.freedesktop.DBus', 'GetConnectionUnixProcessID', 's', name) for name in backend_names}
+    known = {pid for pid in owners.values() if pid}
+    monitor_log = monitor.snapshot()
+    roles = []
+    try:
+        import pyatspi
+        registry = pyatspi.Registry.getDesktop(0)
+        for app in registry:
+            if app and app.get_process_id() in known:
+                for frame in app:
+                    roles.append({'role':frame.getRoleName(), 'showing':frame.getState().contains(pyatspi.STATE_SHOWING)})
+    except Exception as issue:
+        roles.append({'error': type(issue).__name__})
+    return {'backend_owners': owners, 'active_pid':active_pid, 'active_is_backend':active_pid in known,
+            'active_executable':Path('/proc',str(active_pid),'exe').resolve().name if active_pid else None,
+            'responses':re.findall(r'member=Response\s+uint32 (\d+)',monitor_log)[-8:], 'portal_windows':roles[:12]}
+
+
 def _verify_app_alive_and_focused(app: InstalledApp) -> dict:
     if app.process.poll() is not None:
         raise CaseFailed(f"installed app exited unexpectedly (rc={app.process.returncode})")
@@ -446,6 +475,7 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
                 if not dismissed_1 and cancel_count_1 < 1:
                     raise CaseFailed("failed to dismiss first xdg-desktop-portal dialog")
                 if cancel_count_1 < 1:
+                    observations["cancel_state"] = _cancel_state(env, monitor)
                     raise CaseFailed("portal cancel did not emit org.freedesktop.portal.Request.Response uint32 1")
                 observations["after_first_cancel"] = _verify_app_alive_and_focused(app)
 
@@ -467,6 +497,7 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
                 if not dismissed_2 and cancel_count_2 < 2:
                     raise CaseFailed("failed to dismiss second xdg-desktop-portal dialog")
                 if cancel_count_2 < 2:
+                    observations["cancel_state"] = _cancel_state(env, monitor)
                     raise CaseFailed("second portal cancel did not emit org.freedesktop.portal.Request.Response uint32 1")
                 observations["after_second_cancel"] = _verify_app_alive_and_focused(app)
                 observations["sub_assertions"]["cancel_and_reopen"] = "passed"
