@@ -92,6 +92,75 @@ class InstalledL4bDriversTests(unittest.TestCase):
             with self.assertRaisesRegex(CaseFailed, 'separate'):
                 browser_capture.capture_result(both_saved, dest, digest, len(payload))
 
+    def _drive_capture_and_download(self, save, stray=False, extra=False):
+        """Run capture_and_download against a fake desktop that saves like the product."""
+        import hashlib
+        import struct
+        expected_png = (b'\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR'
+                        + struct.pack('!II', *browser_capture.RASTER_SIZE) + bytes(9))
+        provider = SimpleNamespace(images=[expected_png])
+        provider_cm = MagicMock()
+        provider_cm.__enter__.return_value = provider
+        app = _fake_app()
+        app.require_running = MagicMock()
+
+        class FakeTurn:
+            def __init__(self, app_, provider_, project, *, vision):
+                self.app, self.project, self.observations = app_, Path(project), {'vision': vision}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def submit(self):
+                pass
+
+            def wait(self):
+                payload = (self.project / 'fixture.txt').read_bytes()
+                digest = hashlib.sha256(payload).hexdigest()
+                saved = self.project / 'chosen-downloads' / 'qualification-attachment.txt'
+                chosen = []
+                if save:
+                    saved.write_bytes(payload)
+                    chosen = [{'state': 'completed', 'path': str(saved), 'bytes': len(payload), 'sha256': digest}]
+                if extra:
+                    (saved.parent / 'unexpected.txt').write_bytes(b'x')
+                if stray:
+                    (self.project / 'stray-copy.txt').write_bytes(payload)
+                return [InstalledL4bDriversTests._capture_row('denied', [{'state': 'denied'}]),
+                        InstalledL4bDriversTests._capture_row('chosen', chosen)]
+
+        with patch.object(browser_capture.VisualProvider, 'gui', return_value=provider_cm) as gui, \
+                patch.object(browser_capture, 'InstalledApp', return_value=app), \
+                patch.object(browser_capture, 'interactive_window', return_value={'id': 1}), \
+                patch.object(browser_capture, 'GuiToolTurn', FakeTurn), \
+                patch.object(browser_capture, 'scan_roots', side_effect=lambda project: [str(project)]):
+            result = browser_capture.capture_and_download({'artifact': 'deb'})
+        calls = gui.call_args.args[0]
+        self.assertNotIn('download_dir', calls[0]['arguments'])
+        self.assertEqual(calls[1]['arguments']['download_dir'], 'chosen-downloads')
+        return result
+
+    def test_installed_browser_capture_and_download_passes_on_exact_chosen_bytes(self):
+        status, facts, _ = self._drive_capture_and_download(save=True)
+        self.assertEqual(status, 'passed')
+        self.assertEqual(facts['outside_destination']['copies'], [])
+        self.assertEqual(facts['destination_entries'], ['qualification-attachment.txt'])
+        self.assertEqual(facts['capture']['chosen_destination']['sha256'], facts['payload']['sha256'])
+        self.assertEqual(facts['raster']['width'], browser_capture.RASTER_SIZE[0])
+
+    def test_installed_browser_capture_and_download_fails_on_missing_stray_or_extra_files(self):
+        with self.assertRaisesRegex(CaseFailed, 'separate') as missing:
+            self._drive_capture_and_download(save=False)
+        self.assertIn('turn', missing.exception.observations)
+        with self.assertRaisesRegex(CaseFailed, 'outside the chosen destination') as stray:
+            self._drive_capture_and_download(save=True, stray=True)
+        self.assertEqual(len(stray.exception.observations['outside_destination']['copies']), 1)
+        with self.assertRaisesRegex(CaseFailed, 'unexpected files'):
+            self._drive_capture_and_download(save=True, extra=True)
+
     def test_installed_browser_stray_copy_scan_finds_only_unallowed_matches(self):
         import hashlib
         import tempfile
@@ -108,6 +177,10 @@ class InstalledL4bDriversTests(unittest.TestCase):
             stray.parent.mkdir()
             stray.write_bytes(payload)
             self.assertEqual(browser_capture.stray_copies([tmp], digest, len(payload), since, [allowed]), [str(stray)])
+        roots = browser_capture.scan_roots(Path('/work/project'))
+        self.assertEqual(roots[-1], '/work/project')
+        self.assertIn(str(Path.home()), roots)
+        self.assertEqual(len(roots), len(set(roots)))
 
     def test_installed_browser_capture_rejects_screenshot_before_attachment_action(self):
         rows = [{'tool': 'capture_page', 'tool_call_id': f'capture-{i}', 'outcome': 'completed',
