@@ -1,5 +1,5 @@
 steps:
   - tool: "instruct_worker"
-    say: "If this belongs to a running worker's job, send it with {{ call }}."
+    say: "If this belongs to a running worker's job, send it with {% if load %}{{ load }}, then {% endif %}{{ call }}."
   - tool: "task"
-    say: "If it is separate work, dispatch it with {{ call }}."
+    say: "If it is separate work, dispatch it with {% if load %}{{ load }}, then {% endif %}{{ call }}."
