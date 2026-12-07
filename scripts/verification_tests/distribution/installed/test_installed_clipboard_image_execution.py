@@ -855,18 +855,13 @@ class InstalledImageClipboardTests(unittest.TestCase):
             ROLE_PARAGRAPH=71, ROLE_PUSH_BUTTON=43, ROLE_PAGE_TAB=37, ROLE_LIST_ITEM=33, DESKTOP_COORDS=0,
         )
 
-        def _fake_set(val, _e, _x):
-            clip["v"] = val
+        def _fake_set(val, _e, _x): clip["v"] = val
 
         def _mk_composer(text_val, x, y, *, focus_ok=True, no_comp=False, defunct_ext=False):
             def _comp():
-                if no_comp:
-                    raise NotImplementedError("no comp")
+                if no_comp: raise NotImplementedError("no comp")
                 if defunct_ext:
-                    return types.SimpleNamespace(
-                        grabFocus=mock.Mock(side_effect=NotImplementedError()),
-                        getExtents=mock.Mock(side_effect=RuntimeError("GLib.Error: defunct")),
-                    )
+                    return types.SimpleNamespace(grabFocus=mock.Mock(side_effect=NotImplementedError()), getExtents=mock.Mock(side_effect=RuntimeError("GLib.Error: defunct")))
                 return types.SimpleNamespace(
                     grabFocus=(lambda: focus_ok) if focus_ok is not None else mock.Mock(side_effect=NotImplementedError()),
                     getExtents=lambda _ct: types.SimpleNamespace(x=x, y=y, width=100, height=40),
@@ -879,87 +874,31 @@ class InstalledImageClipboardTests(unittest.TestCase):
 
         class _MultiWindowUI:
             def __init__(self, windows_seq):
-                self.app = _FakeOwnedApp()
-                self.api = api
-                self._windows_seq = windows_seq
-                self.seen_deadlines: list[float] = []
+                self.app, self.api, self._windows_seq, self.seen_deadlines = _FakeOwnedApp(), api, windows_seq, []
             def windows(self, deadline):
                 self.seen_deadlines.append(deadline)
                 return [(ident, idx) for idx, (ident, _nodes) in enumerate(self._windows_seq)]
-            def descendants(self, win_idx, _deadline):
-                return list(self._windows_seq[win_idx][1])
+            def descendants(self, win_idx, _deadline): return list(self._windows_seq[win_idx][1])
             def visible(self, _node): return True
 
         def _x11_run(cmd, **_kw):
             if len(cmd) >= 2 and cmd[1] == "getwindowgeometry":
                 return types.SimpleNamespace(returncode=0, stdout=b"X=0\nY=0\nWIDTH=800\nHEIGHT=600\n", stderr=b"")
-            if "ctrl+c" in cmd:
-                clip["v"] = marker
+            if "ctrl+c" in cmd: clip["v"] = marker
             return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         # 1. Real two-window inventory with process_identity(pid): rejects mismatched pid, defunct sibling, no-extents node,
         # and second owned window outside target_wid (x=1100); accepts ONLY composer inside target_wid (x=10) + respects 2.0s deadline.
-        stale_ni = types.SimpleNamespace(
-            queryComponent=mock.Mock(side_effect=NotImplementedError("stale")),
-            queryText=mock.Mock(side_effect=NotImplementedError("stale")),
-        )
+        stale_ni = types.SimpleNamespace(queryComponent=mock.Mock(side_effect=NotImplementedError("stale")), queryText=mock.Mock(side_effect=NotImplementedError("stale")))
         win_wrong_pid = (other_id, [_mk_composer(marker, 10, 20)])
         win_outside = (proc_id, [_mk_composer("wrong-window-marker", 1100, 50), _mk_composer(marker, 10, 20, defunct_ext=True), _mk_composer(marker, 10, 20, no_comp=True)])
         win_target = (proc_id, [_mk_composer(marker, 10, 20)])
         ui_two = _MultiWindowUI([win_wrong_pid, win_outside, win_target])
         now_t = 1000.0
-        with (
-            mock.patch.object(dc, "_set_x11_clipboard", side_effect=_fake_set),
-            mock.patch.object(dc, "_read_x11_clipboard", side_effect=lambda _e, _x: clip["v"]),
-            mock.patch.object(dc, "_activate_x11_window", return_value="0x123"),
-            mock.patch.object(dc, "_require_active_x11_window", return_value=0x123),
-            mock.patch.object(dc.subprocess, "run", side_effect=_x11_run),
-            mock.patch.object(dc.time, "monotonic", return_value=now_t),
-        ):
-            text, ok = dc._readback_pasted_via_app_copy(
-                stale_ni, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker,
-                ui=ui_two, window_id="0x123", expected_identity=proc_id,
-            )
-        self.assertTrue(ok)
-        self.assertEqual(text, marker)
-        self.assertEqual(ui_two.seen_deadlines, [now_t + 2.0])
-
-        # 2. Genuine grabFocus() -> False refusal fails closed immediately without calling refresh.
-        refusing = types.SimpleNamespace(queryComponent=lambda: types.SimpleNamespace(grabFocus=lambda: False))
-        with (
-            mock.patch.object(dc, "_find_installed_composer") as mock_find_refuse,
-            mock.patch.object(dc, "_set_x11_clipboard", side_effect=_fake_set),
-            mock.patch.object(dc, "_read_x11_clipboard", side_effect=lambda _e, _x: clip["v"]),
-            mock.patch.object(dc, "_activate_x11_window", return_value="0x123"),
-        ):
-            with self.assertRaisesRegex(CaseFailed, "refused AT-SPI grabFocus"):
-                dc._readback_pasted_via_app_copy(refusing, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=ui_two, window_id="0x123")
-            mock_find_refuse.assert_not_called()
-
-        # 3. Defunct queryComponent / getExtents refreshes into target_wid (rejecting second window) & verifies click geometry;
-        # also covers owned_pids fallback when expected_identity is omitted.
         defunct_comp = types.SimpleNamespace(queryComponent=mock.Mock(side_effect=RuntimeError("GLib.Error: Object is defunct")))
         defunct_ext = _mk_composer("", 10, 20, defunct_ext=True)
         ui_click = _MultiWindowUI([win_wrong_pid, win_outside, (proc_id, [_mk_composer("", 10, 20, focus_ok=None)])])
-        for broken in (defunct_comp, defunct_ext):
-            with (
-                mock.patch.object(dc, "_set_x11_clipboard", side_effect=_fake_set),
-                mock.patch.object(dc, "_read_x11_clipboard", side_effect=lambda _e, _x: clip["v"]),
-                mock.patch.object(dc, "_activate_x11_window", return_value="0x123"),
-                mock.patch.object(dc, "_require_active_x11_window", return_value=0x123),
-                mock.patch.object(dc, "_descendant_pids", return_value=[4242]),
-                mock.patch.object(dc.subprocess, "run", side_effect=_x11_run),
-            ):
-                text, ok = dc._readback_pasted_via_app_copy(
-                    broken, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker,
-                    ui=ui_click, window_id="0x123", pids=[4242],
-                )
-            self.assertTrue(ok)
-            self.assertEqual(text, marker)
-
-        # 4. Fail-closed controls: no-extents-only / outside-window-only / geometry-unavailable / ui=None / mocked unverified / refreshed focus refusal.
-        def _bad_geo(cmd, **_kw):
-            return types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"bad")
+        refusing = types.SimpleNamespace(queryComponent=lambda: types.SimpleNamespace(grabFocus=lambda: False))
         with (
             mock.patch.object(dc, "_set_x11_clipboard", side_effect=_fake_set),
             mock.patch.object(dc, "_read_x11_clipboard", side_effect=lambda _e, _x: clip["v"]),
@@ -967,13 +906,28 @@ class InstalledImageClipboardTests(unittest.TestCase):
             mock.patch.object(dc, "_require_active_x11_window", return_value=0x123),
             mock.patch.object(dc.time, "sleep", return_value=None),
         ):
+            # 1. Real two-window inventory with process_identity(pid) & 2.0s deadline.
+            with mock.patch.object(dc.subprocess, "run", side_effect=_x11_run), mock.patch.object(dc.time, "monotonic", return_value=now_t):
+                text, ok = dc._readback_pasted_via_app_copy(stale_ni, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=ui_two, window_id="0x123", expected_identity=proc_id)
+            self.assertTrue(ok and text == marker)
+            self.assertEqual(ui_two.seen_deadlines, [now_t + 2.0])
+            # 2. Genuine grabFocus() -> False refusal fails closed immediately without calling refresh.
+            with mock.patch.object(dc, "_find_installed_composer") as mock_find_refuse:
+                with self.assertRaisesRegex(CaseFailed, "refused AT-SPI grabFocus"):
+                    dc._readback_pasted_via_app_copy(refusing, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=ui_two, window_id="0x123")
+                mock_find_refuse.assert_not_called()
+            # 3. Defunct queryComponent / getExtents refreshes into target_wid & verifies click geometry (with owned_pids fallback).
+            with mock.patch.object(dc, "_descendant_pids", return_value=[4242]), mock.patch.object(dc.subprocess, "run", side_effect=_x11_run):
+                for broken in (defunct_comp, defunct_ext):
+                    text, ok = dc._readback_pasted_via_app_copy(broken, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=ui_click, window_id="0x123", pids=[4242])
+                    self.assertTrue(ok and text == marker)
             # 4a. Only outside-window & no-extents composers present -> fails closed (never returns early on AT-SPI text!).
             t_seq = iter([0.0, 0.1, 3.0])
             with mock.patch.object(dc.subprocess, "run", side_effect=_x11_run), mock.patch.object(dc.time, "monotonic", side_effect=lambda: next(t_seq, 5.0)):
                 with self.assertRaisesRegex(CaseFailed, "queryComponent\\(\\) failed unexpectedly"):
                     dc._readback_pasted_via_app_copy(defunct_comp, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=_MultiWindowUI([win_outside]), window_id="0x123", expected_identity=proc_id)
             # 4b. Geometry lookup unavailable propagates CaseUnavailable -> re-raises stale_error CaseFailed.
-            with mock.patch.object(dc.subprocess, "run", side_effect=_bad_geo):
+            with mock.patch.object(dc.subprocess, "run", return_value=types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"bad")):
                 with self.assertRaisesRegex(CaseFailed, "queryComponent\\(\\) failed unexpectedly"):
                     dc._readback_pasted_via_app_copy(defunct_comp, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=_MultiWindowUI([win_target]), window_id="0x123", expected_identity=proc_id)
             # 4c. ui=None re-raises stale_error; mocked unverified node (no extents) raises CaseFailed; refreshed grabFocus->False raises CaseFailed.
@@ -1016,7 +970,7 @@ class InstalledImageClipboardTests(unittest.TestCase):
         fresh_node = _mk_node(lambda: _FakeText(staged["text"]))
         still_broken = _mk_node(mock.Mock(side_effect=[_FakeText(""), RuntimeError("GLib.Error: still defunct")]))
 
-        def _run_case(find_seq):
+        def _run_case(find_seq, *, paste_se=None, img_se=None):
             with (
                 tempfile.TemporaryDirectory() as tmp,
                 mock.patch.object(dc.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"),
@@ -1027,11 +981,11 @@ class InstalledImageClipboardTests(unittest.TestCase):
                 mock.patch.object(dc, "_dismiss_onboarding_if_present", return_value=[]),
                 mock.patch.object(dc, "_find_installed_composer", side_effect=find_seq),
                 mock.patch.object(dc, "_set_x11_clipboard", side_effect=lambda t, _e, _x: staged.__setitem__("text", t)),
-                mock.patch.object(dc, "_send_paste_keystroke", return_value="0x123"),
+                mock.patch.object(dc, "_send_paste_keystroke", side_effect=paste_se, return_value="0x123"),
                 mock.patch.object(dc, "_require_active_x11_window", return_value=0x123),
                 mock.patch.object(dc, "_verify_point_in_x11_window"),
                 mock.patch.object(dc, "_descendant_pids", return_value=[4242]),
-                mock.patch.object(dc, "verify_image_clipboard_paste", return_value={"image_chip_observed": True}),
+                mock.patch.object(dc, "verify_image_clipboard_paste", side_effect=img_se, return_value={"image_chip_observed": True}),
                 mock.patch.object(dc.time, "sleep", return_value=None),
             ):
                 return dc.execute_text_and_image_clipboard(dict(_TEST_BINDING), Path(tmp))
@@ -1039,6 +993,37 @@ class InstalledImageClipboardTests(unittest.TestCase):
         self.assertEqual(_run_case([(proc_id, defunct_node), (proc_id, fresh_node)])["status"], "passed")
         self.assertEqual(_run_case([(proc_id, defunct_node), CaseUnavailable("installed-app-composer-control-not-found")])["status"], "failed")
         self.assertEqual(_run_case([(proc_id, defunct_node), (proc_id, still_broken)])["status"], "failed")
+
+        # Arm64 stale AT-SPI errors (domain or message) return None/"" instead of CaseFailed and trigger live refresh.
+        class _DomainErr(RuntimeError):
+            domain = "g-dbus-error-quark"
+        stale_msg = RuntimeError('atspi_error: Object does not exist at path "/org/a11y/atspi/accessible/123" (1)')
+        class _BadCount:
+            @property
+            def characterCount(self): raise stale_msg
+        stale_arm64 = types.SimpleNamespace(
+            name="What would you like to work on?", getRole=lambda: 79,
+            queryComponent=mock.Mock(side_effect=stale_msg), queryText=mock.Mock(side_effect=stale_msg), getState=mock.Mock(side_effect=stale_msg),
+        )
+        ui_api = _UI(None)
+        self.assertTrue(dc._is_stale_atspi_error(_DomainErr("gone")) and dc._is_stale_atspi_error(stale_msg))
+        self.assertIsNone(dc._focus_composer(stale_arm64))
+        self.assertIsNone(dc._focus_composer(types.SimpleNamespace(queryComponent=lambda: types.SimpleNamespace(grabFocus=mock.Mock(side_effect=_DomainErr("gone"))))))
+        self.assertEqual(dc._read_atspi_text(stale_arm64), "")
+        self.assertEqual(dc._read_atspi_text(types.SimpleNamespace(queryText=lambda: _BadCount())), "")
+        self.assertEqual(dc._read_atspi_text(types.SimpleNamespace(queryText=lambda: types.SimpleNamespace(characterCount=5, getText=mock.Mock(side_effect=stale_msg)))), "")
+        self.assertIsNone(dc._composer_center(ui_api, stale_arm64))
+        self.assertIsNone(dc._composer_has_atspi_focus(ui_api, stale_arm64))
+        # Pre-target_wid (_focus_live/_center_live) and post-target_wid (image paste _focus_live/_center_live) both refresh cleanly.
+        live_comp = types.SimpleNamespace(grabFocus=lambda: True, getExtents=lambda _c: types.SimpleNamespace(x=10, y=20, width=100, height=40))
+        stale_after_text = _mk_node(lambda: _FakeText(staged["text"]))
+        stale_after_text.queryComponent = mock.Mock(side_effect=[live_comp, live_comp, live_comp, live_comp, stale_msg, stale_msg])
+        res_arm64 = _run_case(
+            [(proc_id, stale_arm64), (proc_id, stale_after_text), (proc_id, fresh_node)],
+            paste_se=lambda *_a, **kw: (kw["focus_callback"](), kw["geometry_callback"](), "0x123")[2],
+            img_se=lambda _u, _e, _x, paste_fn: (paste_fn(), {"image_chip_observed": True})[1],
+        )
+        self.assertEqual(res_arm64["status"], "passed")
 
 
 if __name__ == "__main__":
