@@ -205,6 +205,15 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
             self.assertEqual(res["status"], "failed")
             self.assertEqual(_read_execution(root, "contrast-and-reduced-motion")["observations"]["reason"], "portal-did-not-reflect-high-contrast-toggle")
 
+    def test_portal_boolean_waits_for_the_requested_typed_value(self):
+        from linux_release.installed_cases import desktop_a11y_media as media
+
+        with patch.object(a11y, "_portal_read", side_effect=["(<<false>>,)", "('true',)", "(<<true>>,)"]), \
+                patch.object(media.time, "sleep") as sleep:
+            observed = media.wait_for_portal_boolean({}, "namespace", "high-contrast", True, "stale")
+        self.assertEqual(observed, "(<<true>>,)")
+        self.assertEqual(sleep.call_count, 2)
+
     def test_repeatable_turn_animator_submits_and_waits_cleanly(self):
         fake_provider = MagicMock()
         fake_provider.__enter__.return_value = fake_provider

@@ -14,6 +14,24 @@ from .records import CaseFailed, CaseUnavailable
 _DECORATION_NAMES = frozenset({"Close", "Close window", "Minimize", "Maximize", "Restore"})
 
 
+def wait_for_portal_boolean(session: dict, namespace: str, key: str, expected: bool, reason: str) -> str:
+    from . import desktop_a11y as a11y
+
+    literal = "true" if expected else "false"
+    forms = {f"(<{literal}>,)", f"(<<{literal}>>,)"}
+    deadline = time.monotonic() + 5
+    while True:
+        observed = a11y._portal_read(session, namespace, key)
+        if observed.strip() in forms:
+            return observed
+        if time.monotonic() >= deadline:
+            error = CaseFailed(reason)
+            error.observations = {"setting": key, "expected": expected, "portal_read": observed,
+                                  "gsettings_read": a11y._gsettings_get(session, namespace, key)}
+            raise error
+        time.sleep(0.1)
+
+
 def _collect_focusable_controls(ui: DesktopUI, *, limit: int = 8) -> list[tuple[str, str, object]]:
     """Return distinct visible named focusable app controls from the live installed app."""
     roles = {
@@ -264,17 +282,15 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
 
     try:
         set_animations("true")
-        portal_default = a11y._portal_read(session, "org.gnome.desktop.interface", "enable-animations")
+        portal_default = wait_for_portal_boolean(
+            session, "org.gnome.desktop.interface", "enable-animations", True,
+            "portal-did-not-reflect-default-motion-toggle",
+        )
         set_animations("false")
-        portal_reduced = a11y._portal_read(session, "org.gnome.desktop.interface", "enable-animations")
-        if "false" not in portal_reduced.lower():
-            failure = CaseFailed("portal-did-not-reflect-reduced-motion-toggle")
-            failure.observations = {
-                "portal_default": portal_default,
-                "portal_reduced_motion": portal_reduced,
-                **({"dconf_env_recoveries": recoveries} if recoveries else {}),
-            }
-            raise failure
+        portal_reduced = wait_for_portal_boolean(
+            session, "org.gnome.desktop.interface", "enable-animations", False,
+            "portal-did-not-reflect-reduced-motion-toggle",
+        )
 
         # Require an active repeatable animated-surface hook AND screenshot tool;
         # portal toggle + static launch alone must NEVER claim passed.
