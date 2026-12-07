@@ -99,12 +99,12 @@ func (l *promptContext) coordinatorToolsForTurn(
 	}
 	surfaceID := ""
 	if guard.IsCoordinatorProfile(profileID) {
-		implState := l.implementSessionState(ctx, sess)
+		turnProfile, implState := l.resolveTurnProfile(ctx, sess, history, frame)
 		if st != nil {
 			st.turnImplState = implState
 			st.turnImplStateLoaded = true
 		}
-		surfaceID = surface.ResolveTurnProfile(frame.RunContext, sess, history, implState).SurfaceID
+		surfaceID = turnProfile.SurfaceID
 	}
 	out := TurnTools{ProfileID: profileID, SurfaceID: surfaceID}
 	if l.Deps.Policy == nil {
@@ -438,14 +438,14 @@ func (l *promptContext) resolveTurnProfile(
 	sess *api.Session,
 	history []api.Message,
 	frame inject.CoordinatorTurnFrame,
-) surface.TurnProfile {
+) (surface.TurnProfile, surface.ImplementSessionState) {
 	var implState surface.ImplementSessionState
 	if frame.SessionState != nil {
 		implState = *frame.SessionState
 	} else {
 		implState = l.implementSessionState(ctx, sess)
 	}
-	return surface.ResolveTurnProfile(frame.RunContext, sess, history, implState)
+	return surface.ResolveTurnProfile(frame.RunContext, sess, history, implState), implState
 }
 
 func (l *promptContext) implementSessionState(ctx context.Context, sess *api.Session) surface.ImplementSessionState {

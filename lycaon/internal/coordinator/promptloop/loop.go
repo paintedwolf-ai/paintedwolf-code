@@ -407,7 +407,8 @@ func (l *promptContext) refreshCoordinatorSurface(
 	if l.Deps.OverlayRootPaths != nil {
 		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), l.Deps.OverlayRootPaths(ctx, sess)...)
 	}
-	surfaceID := l.resolveTurnProfile(ctx, sess, st.history, st.coordinatorFrame).SurfaceID
+	profile, _ := l.resolveTurnProfile(ctx, sess, st.history, st.coordinatorFrame)
+	surfaceID := profile.SurfaceID
 	if l.Deps.SetPromptTurnSurface != nil {
 		l.Deps.SetPromptTurnSurface(sessionID, surfaceID)
 	}
