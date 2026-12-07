@@ -24,7 +24,7 @@ vi.mock("../../chat/composer/add-to-chat.ts", async (importOriginal) => {
   };
 });
 
-describe("WorkerTranscript selected-round detail (WW01)", () => {
+describe("WorkerTranscript selected-round detail", () => {
   afterEach(() => {
     setLycaonClientForTest(null);
     resetOpenSourceForTests();
