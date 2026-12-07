@@ -107,7 +107,7 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 		WorkerID:       "job-sw11",
 		Question:       "Approve schema v2?",
 		Options:        []string{"yes", "no"},
-	}, ""))
+	}))
 
 	// Selecting the returned file condition delivers immediately while worker decision receipt remains independent.
 	selFile, err := store.SelectOrPark(t.Context(), SelectRequest{

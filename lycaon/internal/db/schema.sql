@@ -1495,9 +1495,7 @@ CREATE TABLE IF NOT EXISTS messages (
     reasoning_json TEXT CHECK (reasoning_json = '' OR json_valid(reasoning_json)),
     completion_report_json TEXT CHECK (completion_report_json = '' OR json_valid(completion_report_json)),
     -- Secret-screen revision; zero means unscreened.
-    secret_screen_generation INTEGER NOT NULL DEFAULT 0,
-    worker_assignment_json TEXT CHECK (worker_assignment_json = '' OR json_valid(worker_assignment_json)),
-    decision_answer_json TEXT CHECK (decision_answer_json = '' OR json_valid(decision_answer_json))
+    secret_screen_generation INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 CREATE INDEX idx_messages_user_turn ON messages(session_id, ord, id)
@@ -1952,9 +1950,7 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     cancel_requested_at TEXT,
     merge_claim_token TEXT,
     merge_heartbeat_at TEXT,
-    merge_lease_expires_at TEXT,
-    -- The coordinator's own brief or instruction for the round.
-    assignment TEXT NOT NULL DEFAULT ''
+    merge_lease_expires_at TEXT
 ) STRICT;
 
 CREATE INDEX idx_worker_jobs_cancellation ON worker_jobs(status, lease_expires_at)
@@ -2070,9 +2066,7 @@ CREATE TABLE IF NOT EXISTS worker_decisions (
     child_session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     job_id TEXT NOT NULL REFERENCES worker_jobs(id) ON DELETE CASCADE,
     decision_json TEXT NOT NULL CHECK (decision_json = '' OR json_valid(decision_json)),
-    created_at TEXT NOT NULL,
-    -- The worker's request_decision tool call; '' when no tool call raised it.
-    request_tool_call_id TEXT NOT NULL DEFAULT ''
+    created_at TEXT NOT NULL
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_decisions_job

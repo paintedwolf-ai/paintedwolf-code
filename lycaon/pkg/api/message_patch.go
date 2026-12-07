@@ -76,12 +76,6 @@ func MergeMessagePatch(existing, patch Message) Message {
 	if patch.CompletionReport != nil {
 		merged.CompletionReport = patch.CompletionReport
 	}
-	if patch.WorkerAssignment != nil {
-		merged.WorkerAssignment = patch.WorkerAssignment
-	}
-	if patch.DecisionAnswer != nil {
-		merged.DecisionAnswer = patch.DecisionAnswer
-	}
 	if patch.IndexWarming != nil {
 		merged.IndexWarming = patch.IndexWarming
 	}

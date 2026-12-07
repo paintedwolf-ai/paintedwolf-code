@@ -336,7 +336,7 @@ func TestWEATB03_W06_03_CancelDuringDecisionHold(t *testing.T) {
 		WorkerID:       jobID,
 		Question:       "Choose architecture option",
 		Options:        []string{"A", "B"},
-	}, ""))
+	}))
 
 	won, err := q.Complete(t.Context(), claimed, api.WorkerResult{
 		Status:  string(api.WorkerSummaryStatusNeedsDecision),
@@ -377,7 +377,7 @@ func TestWEATB03_W06_03_CancelDuringDecisionHold(t *testing.T) {
 
 	// Late resolution against the canceled decision must be refused.
 	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), q)
-	resolveErr := resolver.Resolve(t.Context(), decisionBefore, api.WorkerDecisionAnswerMeta{Chosen: "A", ResolvedBy: api.WorkerDecisionResolverCoordinator})
+	resolveErr := resolver.Resolve(t.Context(), decisionBefore, api.Message{Role: api.MessageRoleUser, Content: "A"})
 	if resolveErr == nil {
 		t.Fatal("expected error resolving decision for canceled job")
 	}

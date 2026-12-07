@@ -1218,8 +1218,6 @@ type Messages struct {
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
 	SecretScreenGeneration  int64          `json:"secret_screen_generation"`
-	WorkerAssignmentJson    sql.NullString `json:"worker_assignment_json"`
-	DecisionAnswerJson      sql.NullString `json:"decision_answer_json"`
 }
 
 type MessagesFts struct {
@@ -2531,11 +2529,10 @@ type WorkerBaselines struct {
 }
 
 type WorkerDecisions struct {
-	ChildSessionID    string `json:"child_session_id"`
-	JobID             string `json:"job_id"`
-	DecisionJson      string `json:"decision_json"`
-	CreatedAt         string `json:"created_at"`
-	RequestToolCallID string `json:"request_tool_call_id"`
+	ChildSessionID string `json:"child_session_id"`
+	JobID          string `json:"job_id"`
+	DecisionJson   string `json:"decision_json"`
+	CreatedAt      string `json:"created_at"`
 }
 
 type WorkerDependencies struct {
@@ -2602,7 +2599,6 @@ type WorkerJobs struct {
 	MergeClaimToken     sql.NullString `json:"merge_claim_token"`
 	MergeHeartbeatAt    sql.NullString `json:"merge_heartbeat_at"`
 	MergeLeaseExpiresAt sql.NullString `json:"merge_lease_expires_at"`
-	Assignment          string         `json:"assignment"`
 }
 
 type WorkerMessageDeliveries struct {

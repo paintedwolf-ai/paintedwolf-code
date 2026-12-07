@@ -64,7 +64,7 @@ func (s *stubSummaryResolver) PromptHostTurn(ctx context.Context, sessionID stri
 	return result, err
 }
 
-func (s *stubSummaryResolver) PromptWorker(ctx context.Context, sessionID, _ string, text, _ string) (*promptresult.Result, error) {
+func (s *stubSummaryResolver) PromptWorker(ctx context.Context, sessionID, _ string, text string) (*promptresult.Result, error) {
 	return s.Prompt(ctx, sessionID, text)
 }
 
@@ -353,9 +353,8 @@ func TestFinalizeWorkerSummaryBudgetCountsUnicodeCharacters(t *testing.T) {
 	}
 }
 
-// A worker round's assignment row carries the coordinator's own text as a typed
-// object, while the content the worker's model reads and its provenance stay
-// those of the rendered assignment.
+// A worker round's instruction row carries the assignment kind, while the
+// content the worker's model reads and its provenance stay as rendered.
 func TestPromptWorkerTypesTheAssignmentRow(t *testing.T) {
 	mgr, sessions := newReceiptTestManager(t)
 	sess := newReceiptTestSession(t, mgr, sessions)
@@ -363,7 +362,8 @@ func TestPromptWorkerTypesTheAssignmentRow(t *testing.T) {
 	testdbseed.InsertWorkerJob(t, sessions.repositories.DB(), jobID, sess.ID)
 	ctx := workercontext.WithJob(context.Background(), jobID)
 
-	_, err := mgr.Submissions.PromptWorker(ctx, sess.ID, jobID, "Host guidance.\n\nAlso cover the lexer", "Also cover the lexer")
+	const text = "Host guidance.\n\nAlso cover the lexer"
+	_, err := mgr.Submissions.PromptWorker(ctx, sess.ID, jobID, text)
 	testutil.FailErr(t, "prompt worker", err)
 
 	msgs, err := sessions.repositories.Transcript.GetWorkerJobMessages(ctx, sess.ID, jobID)
@@ -374,13 +374,10 @@ func TestPromptWorkerTypesTheAssignmentRow(t *testing.T) {
 			assignments = append(assignments, msg)
 		}
 	}
-	if len(assignments) != 1 {
-		t.Fatalf("assignment rows = %d in %+v", len(assignments), msgs)
+	if len(assignments) != 1 || assignments[0].Content != text {
+		t.Fatalf("assignment rows = %+v in %+v", assignments, msgs)
 	}
 	row := assignments[0]
-	if row.WorkerAssignment == nil || row.WorkerAssignment.Text != "Also cover the lexer" || row.Content != "Host guidance.\n\nAlso cover the lexer" {
-		t.Fatalf("assignment row = %+v", row)
-	}
 	if row.Origin != api.MessageOriginUser || row.Authority != api.ContentAuthorityUser || row.TrustTier != api.ContentTrustTierTrusted {
 		t.Fatalf("assignment provenance = %s/%s/%s", row.Origin, row.Authority, row.TrustTier)
 	}

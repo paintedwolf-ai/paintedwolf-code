@@ -336,12 +336,6 @@ func RehydrateTranscriptProjectionFields(projected, canonical Message) Message {
 	if projected.Blueprint == nil {
 		projected.Blueprint = canonical.Blueprint
 	}
-	if projected.WorkerAssignment == nil {
-		projected.WorkerAssignment = canonical.WorkerAssignment
-	}
-	if projected.DecisionAnswer == nil {
-		projected.DecisionAnswer = canonical.DecisionAnswer
-	}
 	if projected.WorkerSummary == nil {
 		projected.WorkerSummary = canonical.WorkerSummary
 	}

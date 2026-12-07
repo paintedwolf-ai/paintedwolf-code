@@ -48,10 +48,10 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 	option = strings.TrimSpace(option)
 	resolvedBy = strings.TrimSpace(resolvedBy)
 	if resolvedBy == "" {
-		resolvedBy = "coordinator"
+		resolvedBy = DecisionResolvedByCoordinator
 	}
 	switch resolvedBy {
-	case "coordinator", "user":
+	case DecisionResolvedByCoordinator, DecisionResolvedByUser:
 	default:
 		return AnswerDecisionResult{}, fmt.Errorf("resolved_by must be coordinator or user")
 	}
@@ -91,7 +91,7 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 	if picked, ok := resolveDecisionOption(option, dec.Options); ok {
 		chosen = picked
 	}
-	err = s.Resolver.Resolve(ctx, dec, api.WorkerDecisionAnswerMeta{Chosen: chosen, ResolvedBy: api.WorkerDecisionResolver(resolvedBy)})
+	err = s.Resolver.Resolve(ctx, dec, DecisionAnswerMessage(dec, chosen, resolvedBy))
 	if err != nil {
 		if errors.Is(err, errDecisionMissing) || errors.Is(err, errDecisionJobMismatch) {
 			return AnswerDecisionResult{}, s.reject(DecisionNotFoundCode, map[string]any{"worker": worker})
@@ -131,31 +131,51 @@ func resolveDecisionOption(input string, options []string) (string, bool) {
 	return "", false
 }
 
+// Who answered a worker's decision, as recorded on its answer row.
+const (
+	DecisionResolvedByCoordinator = "coordinator"
+	DecisionResolvedByUser        = "user"
+)
+
+// The worker's model reads the answer as this prose.
 const (
 	decisionAnswerCoordinator = "Coordinator decision"
 	decisionAnswerUser        = "User decision (relayed by coordinator)"
 	decisionAnswerContinue    = "Continue the task with this choice."
 )
 
-// DecisionAnswerMessage renders the resume message for a resolved decision.
-// The worker's model reads the content; the typed answer identifies the row.
-func DecisionAnswerMessage(answer api.WorkerDecisionAnswerMeta) api.Message {
+// DecisionAnswerMessage renders the resume message for a resolved decision. Its
+// content is what the worker's model reads; its kind and workflow feedback
+// carry the question and answer for every other reader.
+func DecisionAnswerMessage(decision api.WorkerDecisionRequest, chosen, resolvedBy string) api.Message {
 	provenance := decisionAnswerCoordinator
-	if answer.ResolvedBy == api.WorkerDecisionResolverUser {
+	if resolvedBy == DecisionResolvedByUser {
 		provenance = decisionAnswerUser
 	}
+	responseType := api.FeedbackResponseText
+	if len(decision.Options) > 0 {
+		responseType = api.FeedbackResponseSingleChoice
+	}
 	return api.Message{
-		Role:           api.MessageRoleUser,
-		Content:        provenance + ": " + answer.Chosen + "\n" + decisionAnswerContinue,
-		Kind:           api.MessageKindWorkerDecisionAnswer,
-		DecisionAnswer: &answer,
+		Role:    api.MessageRoleUser,
+		Content: provenance + ": " + chosen + "\n" + decisionAnswerContinue,
+		Kind:    api.MessageKindWorkerDecisionAnswer,
+		WorkflowFeedback: &api.WorkflowFeedbackMeta{
+			Prompt:       decision.Question,
+			ResponseType: responseType,
+			Options:      append([]string(nil), decision.Options...),
+			AllowOther:   len(decision.Options) > 0,
+			Answer:       chosen,
+			ResolvedBy:   resolvedBy,
+		},
 	}
 }
 
-// DecisionAnswerFromMessage returns the typed answer a decision answer row carries.
-func DecisionAnswerFromMessage(message api.Message) (api.WorkerDecisionAnswerMeta, bool) {
-	if message.Kind != api.MessageKindWorkerDecisionAnswer || message.DecisionAnswer == nil {
-		return api.WorkerDecisionAnswerMeta{}, false
+// DecisionAnswerFromMessage returns the question and answer a decision answer
+// row carries.
+func DecisionAnswerFromMessage(message api.Message) (api.WorkflowFeedbackMeta, bool) {
+	if message.Kind != api.MessageKindWorkerDecisionAnswer || message.WorkflowFeedback == nil {
+		return api.WorkflowFeedbackMeta{}, false
 	}
-	return *message.DecisionAnswer, true
+	return *message.WorkflowFeedback, true
 }

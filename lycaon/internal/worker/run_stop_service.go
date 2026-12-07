@@ -260,9 +260,7 @@ func (e *DecisionStateError) Error() string {
 
 // DecisionResolver commits a decision answer and worker resume.
 type DecisionResolver interface {
-	// Resolve appends the answer to the expected pending decision, typed with the
-	// tool call that raised it.
-	Resolve(ctx context.Context, expected api.WorkerDecisionRequest, answer api.WorkerDecisionAnswerMeta) error
+	Resolve(context.Context, api.WorkerDecisionRequest, api.Message) error
 }
 
 // SQLDecisionResolver resolves decisions in one database transaction.
@@ -287,14 +285,14 @@ func (r *SQLDecisionResolver) SetOnResolved(fn func(ctx context.Context, expecte
 	}
 }
 
-func (r *SQLDecisionResolver) Resolve(ctx context.Context, expected api.WorkerDecisionRequest, answer api.WorkerDecisionAnswerMeta) error {
+func (r *SQLDecisionResolver) Resolve(ctx context.Context, expected api.WorkerDecisionRequest, message api.Message) error {
 	if r == nil || r.messages == nil || r.queue == nil || r.database == nil || r.database != r.queue.db {
 		return fmt.Errorf("decision resolver not configured")
 	}
-	return r.resolve(ctx, expected, answer)
+	return r.resolve(ctx, expected, message)
 }
 
-func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDecisionRequest, answer api.WorkerDecisionAnswerMeta) error {
+func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDecisionRequest, message api.Message) error {
 	childSessionID := strings.TrimSpace(expected.ChildSessionID)
 	jobID := strings.TrimSpace(expected.WorkerID)
 	err := r.messages.AppendMessagesWith(ctx, childSessionID, func(tx *sql.Tx) ([]api.Message, error) {
@@ -339,8 +337,7 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 		if err := queries.DeleteWorkerDecision(ctx, childSessionID); err != nil {
 			return nil, err
 		}
-		answer.RequestToolCallID = row.RequestToolCallID
-		return []api.Message{DecisionAnswerMessage(answer)}, nil
+		return []api.Message{message}, nil
 	})
 	if err != nil {
 		return err

@@ -10183,12 +10183,6 @@ type WebResearchWarmActivity struct {
 	SessionID  string   `json:"session_id,omitempty"`
 }
 
-// WorkerAssignmentMeta
-type WorkerAssignmentMeta struct {
-	// The coordinator's own brief or instruction for the round, without the host's assignment guidance.
-	Text string `json:"text"`
-}
-
 // WorkerChangeReport
 type WorkerChangeReport struct {
 	ChangedPaths   []string         `json:"changed_paths,omitempty"`
@@ -10253,15 +10247,6 @@ type WorkerCoverageGap struct {
 	Subject string   `json:"subject"`
 	Reason  string   `json:"reason"`
 	Paths   []string `json:"paths,omitempty"`
-}
-
-// WorkerDecisionAnswerMeta
-type WorkerDecisionAnswerMeta struct {
-	// The worker's request_decision tool call this row answers. Absent when the decision was not raised by that tool.
-	RequestToolCallID string                 `json:"request_tool_call_id,omitempty"`
-	ResolvedBy        WorkerDecisionResolver `json:"resolved_by"`
-	// The chosen option, or the answer as written when it is not an offered option.
-	Chosen string `json:"chosen"`
 }
 
 // WorkerDecisionRequest

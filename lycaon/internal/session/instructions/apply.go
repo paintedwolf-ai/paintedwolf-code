@@ -62,10 +62,8 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 			userMsg.Visibility = api.MessageVisibilityTranscript
 		}
 	}
-	if in.HostSignal == nil && in.WorkerAssignment != nil {
+	if in.HostSignal == nil && in.WorkerAssignment {
 		userMsg.Kind = api.MessageKindWorkerAssignment
-		assignment := *in.WorkerAssignment
-		userMsg.WorkerAssignment = &assignment
 	}
 	transcript.StampUserVisibility(&userMsg)
 	m.ReviewCheckpoint(ctx, id, userMsg)

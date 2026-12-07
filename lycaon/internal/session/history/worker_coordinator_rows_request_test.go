@@ -15,8 +15,8 @@ import (
 
 // workerCoordinatorTranscript is a worker round as its child session holds it:
 // the brief, a decision request and its answer, an instruction, and the work
-// between them. typed adds the kinds and objects the host writes on the
-// coordinator's rows.
+// between them. typed adds the kinds, and the answer's question, that the host
+// writes on the coordinator's rows.
 func workerCoordinatorTranscript(typed bool) []api.Message {
 	at := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	rows := []api.Message{
@@ -33,15 +33,16 @@ func workerCoordinatorTranscript(typed bool) []api.Message {
 		rows[i].CreatedAt = at.Add(time.Duration(i) * time.Second)
 	}
 	if typed {
-		rows[0].Kind, rows[0].WorkerAssignment = api.MessageKindWorkerAssignment, &api.WorkerAssignmentMeta{Text: "Goal: tidy the parser\n\nDone when:\n- tests pass"}
-		rows[3].Kind, rows[3].DecisionAnswer = api.MessageKindWorkerDecisionAnswer, &api.WorkerDecisionAnswerMeta{
-			RequestToolCallID: "call-ask", ResolvedBy: api.WorkerDecisionResolverCoordinator, Chosen: "strict"}
-		rows[5].Kind, rows[5].WorkerAssignment = api.MessageKindWorkerAssignment, &api.WorkerAssignmentMeta{Text: "Also cover the lexer"}
+		rows[0].Kind = api.MessageKindWorkerAssignment
+		rows[3].Kind, rows[3].WorkflowFeedback = api.MessageKindWorkerDecisionAnswer, &api.WorkflowFeedbackMeta{
+			Prompt: "Strict or lenient?", ResponseType: api.FeedbackResponseSingleChoice, Options: []string{"strict", "lenient"},
+			AllowOther: true, Answer: "strict", ResolvedBy: "coordinator"}
+		rows[5].Kind = api.MessageKindWorkerAssignment
 	}
 	return rows
 }
 
-// The kinds and typed objects on a worker's coordinator rows are presentation
+// The kinds and answer feedback on a worker's coordinator rows are presentation
 // facts: the worker's model request through load, assembly, fitting, and
 // provider serialization is byte-identical with and without them.
 func TestTypedCoordinatorRowsLeaveTheWorkerRequestUnchanged(t *testing.T) {

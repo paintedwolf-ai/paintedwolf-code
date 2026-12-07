@@ -8354,8 +8354,6 @@ export interface components {
             workflow_explain?: components["schemas"]["WorkflowExplainMeta"];
             blueprint?: components["schemas"]["BlueprintMeta"];
             completion_report?: components["schemas"]["CompletionReportMeta"];
-            worker_assignment?: components["schemas"]["WorkerAssignmentMeta"];
-            decision_answer?: components["schemas"]["WorkerDecisionAnswerMeta"];
             index_warming?: components["schemas"]["IndexWarmingMeta"];
             tool_calls?: components["schemas"]["ToolCall"][];
             tool_result?: components["schemas"]["ToolResult"];
@@ -8403,7 +8401,7 @@ export interface components {
             diet_stamp_source?: "overlay_merge" | "worker_envelope";
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -9255,22 +9253,6 @@ export interface components {
             artifact_id?: string;
             /** @description Optional 2–4 session-tree visuals for a compare preference */
             artifact_ids?: string[];
-        };
-        /**
-         * @description Who chose a worker decision's answer. user is a person's choice relayed by the coordinator.
-         * @enum {string}
-         */
-        WorkerDecisionResolver: "coordinator" | "user";
-        WorkerDecisionAnswerMeta: {
-            /** @description The worker's request_decision tool call this row answers. Absent when the decision was not raised by that tool. */
-            request_tool_call_id?: string;
-            resolved_by: components["schemas"]["WorkerDecisionResolver"];
-            /** @description The chosen option, or the answer as written when it is not an offered option. */
-            chosen: string;
-        };
-        WorkerAssignmentMeta: {
-            /** @description The coordinator's own brief or instruction for the round, without the host's assignment guidance. */
-            text: string;
         };
         /** @enum {string} */
         CitationVerdict: "matched" | "traced" | "unverifiable";
@@ -33778,9 +33760,6 @@ export type ArtifactListResponse = components["schemas"]["ArtifactListResponse"]
 export type WorkerSummaryStatus = components["schemas"]["WorkerSummaryStatus"];
 export type WorkerBlockerClass = components["schemas"]["WorkerBlockerClass"];
 export type WorkerDecisionRequest = components["schemas"]["WorkerDecisionRequest"];
-export type WorkerDecisionResolver = components["schemas"]["WorkerDecisionResolver"];
-export type WorkerDecisionAnswerMeta = components["schemas"]["WorkerDecisionAnswerMeta"];
-export type WorkerAssignmentMeta = components["schemas"]["WorkerAssignmentMeta"];
 export type CitationVerdict = components["schemas"]["CitationVerdict"];
 export type WorkerSummaryMeta = components["schemas"]["WorkerSummaryMeta"];
 export type CitationGrounding = components["schemas"]["CitationGrounding"];

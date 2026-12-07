@@ -62,7 +62,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		Question:       "Use strict or lenient parser?",
 		Options:        []string{"strict", "lenient"},
 	}
-	testutil.FailErr(t, "put initial decision", decStore.Put(t.Context(), openReq, ""))
+	testutil.FailErr(t, "put initial decision", decStore.Put(t.Context(), openReq))
 
 	decWatch, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -104,7 +104,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		WorkerID:       "job-1",
 		Question:       "Retry with fallback?",
 		Options:        []string{"yes", "no"},
-	}, ""))
+	}))
 	_ = store.RecordWorkerDecisionClosed(t.Context(), "session-1", "fixer", "job-1", "retried")
 	batch2, has2, err := ReserveCollectBatch(t.Context(), store, owner, "req:coord:2")
 	testutil.FailErr(t, "reserve second decision batch", err)

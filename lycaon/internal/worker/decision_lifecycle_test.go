@@ -36,7 +36,7 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			decisions := sessiondecisions.NewSQL(database)
 			testutil.FailErr(t, "request decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
 				ChildSessionID: "child", WorkerID: jobID, Question: "Choose the contract", Options: []string{"A", "B"},
-			}, ""))
+			}))
 			won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: status, Summary: "Waiting for a decision"})
 			testutil.FailErr(t, "settle worker", err)
 			job, ok := NewSQLServices(database, 1).Queue.Get(jobID)
@@ -51,7 +51,7 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			decision, _, err := decisions.Get(t.Context(), "child")
 			testutil.FailErr(t, "reload decision", err)
 			resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), queue)
-			testutil.FailErr(t, "answer decision", resolver.Resolve(t.Context(), decision, api.WorkerDecisionAnswerMeta{Chosen: "A", ResolvedBy: api.WorkerDecisionResolverCoordinator}))
+			testutil.FailErr(t, "answer decision", resolver.Resolve(t.Context(), decision, api.Message{Role: api.MessageRoleUser, Content: "A"}))
 			job, _ = queue.Get(jobID)
 			if job.Status != api.WorkerStatusPending || job.Result != nil || job.WorkspaceRoot != branch {
 				t.Fatalf("answered worker did not resume: %+v", job)
@@ -72,17 +72,17 @@ func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T
 	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at) VALUES ('job', ?, 'parent', 'child', 'implementer', 'complete', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert terminal job", err)
 	decisions := sessiondecisions.NewSQL(database)
-	testutil.FailErr(t, "store decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"}}, ""))
+	testutil.FailErr(t, "store decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"}}))
 	decision, _, err := decisions.Get(t.Context(), "child")
 	testutil.FailErr(t, "read decision", err)
 	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), NewSQLServices(database, 1).Queue)
-	err = resolver.Resolve(t.Context(), decision, api.WorkerDecisionAnswerMeta{Chosen: "A", ResolvedBy: api.WorkerDecisionResolverCoordinator})
+	err = resolver.Resolve(t.Context(), decision, api.Message{Role: api.MessageRoleUser, Content: "A"})
 	var stateErr *DecisionStateError
 	if !errors.As(err, &stateErr) || stateErr.Status != "complete" || errors.Is(err, errDecisionChanged) {
 		t.Fatalf("unchanged decision returned %v", err)
 	}
 	decision.Question = "A different question"
-	if err := resolver.Resolve(t.Context(), decision, api.WorkerDecisionAnswerMeta{Chosen: "A", ResolvedBy: api.WorkerDecisionResolverCoordinator}); !errors.Is(err, errDecisionChanged) {
+	if err := resolver.Resolve(t.Context(), decision, api.Message{Role: api.MessageRoleUser, Content: "A"}); !errors.Is(err, errDecisionChanged) {
 		t.Fatalf("changed question returned %v", err)
 	}
 }

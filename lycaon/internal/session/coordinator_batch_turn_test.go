@@ -159,7 +159,7 @@ func TestExecutionObservationUsesApplicationOwners(t *testing.T) {
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, child.ID))
 	testutil.FailErr(t, "request decision", sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: child.ID, WorkerID: jobID, Question: "Choose the implementation", Options: []string{"A", "B"},
-	}, ""))
+	}))
 	_, err = q.Complete(t.Context(), job, api.WorkerResult{Status: "needs_decision"})
 	testutil.FailErr(t, "return decision", err)
 	check(false)

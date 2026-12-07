@@ -786,9 +786,8 @@ INSERT INTO messages (
     id, entry_id, session_id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
     progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json, evidence_handles_json,
     tool_calls_json, tool_result_json, worker_summary_json,
-    grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json,
-    worker_assignment_json, decision_answer_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertMessageParams struct {
@@ -831,8 +830,6 @@ type InsertMessageParams struct {
 	Ts                      string         `json:"ts"`
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
-	WorkerAssignmentJson    sql.NullString `json:"worker_assignment_json"`
-	DecisionAnswerJson      sql.NullString `json:"decision_answer_json"`
 }
 
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) error {
@@ -876,8 +873,6 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) er
 		arg.Ts,
 		arg.ReasoningJson,
 		arg.CompletionReportJson,
-		arg.WorkerAssignmentJson,
-		arg.DecisionAnswerJson,
 	)
 	return err
 }
@@ -1792,8 +1787,7 @@ const listSessionMessages = `-- name: ListSessionMessages :many
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json,
-       worker_assignment_json, decision_answer_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
 FROM messages
 WHERE session_id = ?
 ORDER BY ord
@@ -1837,8 +1831,6 @@ type ListSessionMessagesRow struct {
 	Ts                      string         `json:"ts"`
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
-	WorkerAssignmentJson    sql.NullString `json:"worker_assignment_json"`
-	DecisionAnswerJson      sql.NullString `json:"decision_answer_json"`
 }
 
 func (q *Queries) ListSessionMessages(ctx context.Context, sessionID string) ([]ListSessionMessagesRow, error) {
@@ -1888,8 +1880,6 @@ func (q *Queries) ListSessionMessages(ctx context.Context, sessionID string) ([]
 			&i.Ts,
 			&i.ReasoningJson,
 			&i.CompletionReportJson,
-			&i.WorkerAssignmentJson,
-			&i.DecisionAnswerJson,
 		); err != nil {
 			return nil, err
 		}
@@ -1908,8 +1898,7 @@ const listSessionMessagesAfterOrd = `-- name: ListSessionMessagesAfterOrd :many
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json,
-       worker_assignment_json, decision_answer_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
 FROM messages
 WHERE session_id = ? AND ord > ?
 ORDER BY ord ASC
@@ -1960,8 +1949,6 @@ type ListSessionMessagesAfterOrdRow struct {
 	Ts                      string         `json:"ts"`
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
-	WorkerAssignmentJson    sql.NullString `json:"worker_assignment_json"`
-	DecisionAnswerJson      sql.NullString `json:"decision_answer_json"`
 }
 
 func (q *Queries) ListSessionMessagesAfterOrd(ctx context.Context, arg ListSessionMessagesAfterOrdParams) ([]ListSessionMessagesAfterOrdRow, error) {
@@ -2011,8 +1998,6 @@ func (q *Queries) ListSessionMessagesAfterOrd(ctx context.Context, arg ListSessi
 			&i.Ts,
 			&i.ReasoningJson,
 			&i.CompletionReportJson,
-			&i.WorkerAssignmentJson,
-			&i.DecisionAnswerJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2031,8 +2016,7 @@ const listSessionMessagesBeforeOrd = `-- name: ListSessionMessagesBeforeOrd :man
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json,
-       worker_assignment_json, decision_answer_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
 FROM messages
 WHERE session_id = ? AND ord < ?
 ORDER BY ord DESC
@@ -2083,8 +2067,6 @@ type ListSessionMessagesBeforeOrdRow struct {
 	Ts                      string         `json:"ts"`
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
-	WorkerAssignmentJson    sql.NullString `json:"worker_assignment_json"`
-	DecisionAnswerJson      sql.NullString `json:"decision_answer_json"`
 }
 
 func (q *Queries) ListSessionMessagesBeforeOrd(ctx context.Context, arg ListSessionMessagesBeforeOrdParams) ([]ListSessionMessagesBeforeOrdRow, error) {
@@ -2134,8 +2116,6 @@ func (q *Queries) ListSessionMessagesBeforeOrd(ctx context.Context, arg ListSess
 			&i.Ts,
 			&i.ReasoningJson,
 			&i.CompletionReportJson,
-			&i.WorkerAssignmentJson,
-			&i.DecisionAnswerJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2154,8 +2134,7 @@ const listSessionMessagesTail = `-- name: ListSessionMessagesTail :many
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json,
-       worker_assignment_json, decision_answer_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
 FROM messages
 WHERE session_id = ?
 ORDER BY ord DESC
@@ -2205,8 +2184,6 @@ type ListSessionMessagesTailRow struct {
 	Ts                      string         `json:"ts"`
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
-	WorkerAssignmentJson    sql.NullString `json:"worker_assignment_json"`
-	DecisionAnswerJson      sql.NullString `json:"decision_answer_json"`
 }
 
 // Tail reads descend; callers restore ordinal order.
@@ -2257,8 +2234,6 @@ func (q *Queries) ListSessionMessagesTail(ctx context.Context, arg ListSessionMe
 			&i.Ts,
 			&i.ReasoningJson,
 			&i.CompletionReportJson,
-			&i.WorkerAssignmentJson,
-			&i.DecisionAnswerJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2587,8 +2562,7 @@ const listWorkerJobMessages = `-- name: ListWorkerJobMessages :many
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json,
-       worker_assignment_json, decision_answer_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
 FROM messages
 WHERE session_id = ? AND worker_job_id = ?
 ORDER BY ord
@@ -2637,8 +2611,6 @@ type ListWorkerJobMessagesRow struct {
 	Ts                      string         `json:"ts"`
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
-	WorkerAssignmentJson    sql.NullString `json:"worker_assignment_json"`
-	DecisionAnswerJson      sql.NullString `json:"decision_answer_json"`
 }
 
 func (q *Queries) ListWorkerJobMessages(ctx context.Context, arg ListWorkerJobMessagesParams) ([]ListWorkerJobMessagesRow, error) {
@@ -2688,8 +2660,6 @@ func (q *Queries) ListWorkerJobMessages(ctx context.Context, arg ListWorkerJobMe
 			&i.Ts,
 			&i.ReasoningJson,
 			&i.CompletionReportJson,
-			&i.WorkerAssignmentJson,
-			&i.DecisionAnswerJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2708,8 +2678,7 @@ const listWorkerJobMessagesAfterOrd = `-- name: ListWorkerJobMessagesAfterOrd :m
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json,
-       worker_assignment_json, decision_answer_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
 FROM messages
 WHERE session_id = ? AND worker_job_id = ? AND ord > ?
 ORDER BY ord ASC
@@ -2761,8 +2730,6 @@ type ListWorkerJobMessagesAfterOrdRow struct {
 	Ts                      string         `json:"ts"`
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
-	WorkerAssignmentJson    sql.NullString `json:"worker_assignment_json"`
-	DecisionAnswerJson      sql.NullString `json:"decision_answer_json"`
 }
 
 func (q *Queries) ListWorkerJobMessagesAfterOrd(ctx context.Context, arg ListWorkerJobMessagesAfterOrdParams) ([]ListWorkerJobMessagesAfterOrdRow, error) {
@@ -2817,8 +2784,6 @@ func (q *Queries) ListWorkerJobMessagesAfterOrd(ctx context.Context, arg ListWor
 			&i.Ts,
 			&i.ReasoningJson,
 			&i.CompletionReportJson,
-			&i.WorkerAssignmentJson,
-			&i.DecisionAnswerJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2837,8 +2802,7 @@ const listWorkerJobMessagesBeforeOrd = `-- name: ListWorkerJobMessagesBeforeOrd 
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json,
-       worker_assignment_json, decision_answer_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
 FROM messages
 WHERE session_id = ? AND worker_job_id = ? AND ord < ?
 ORDER BY ord DESC
@@ -2890,8 +2854,6 @@ type ListWorkerJobMessagesBeforeOrdRow struct {
 	Ts                      string         `json:"ts"`
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
-	WorkerAssignmentJson    sql.NullString `json:"worker_assignment_json"`
-	DecisionAnswerJson      sql.NullString `json:"decision_answer_json"`
 }
 
 func (q *Queries) ListWorkerJobMessagesBeforeOrd(ctx context.Context, arg ListWorkerJobMessagesBeforeOrdParams) ([]ListWorkerJobMessagesBeforeOrdRow, error) {
@@ -2946,8 +2908,6 @@ func (q *Queries) ListWorkerJobMessagesBeforeOrd(ctx context.Context, arg ListWo
 			&i.Ts,
 			&i.ReasoningJson,
 			&i.CompletionReportJson,
-			&i.WorkerAssignmentJson,
-			&i.DecisionAnswerJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2966,8 +2926,7 @@ const listWorkerJobMessagesTail = `-- name: ListWorkerJobMessagesTail :many
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json,
-       worker_assignment_json, decision_answer_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
 FROM messages
 WHERE session_id = ? AND worker_job_id = ?
 ORDER BY ord DESC
@@ -3018,8 +2977,6 @@ type ListWorkerJobMessagesTailRow struct {
 	Ts                      string         `json:"ts"`
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
-	WorkerAssignmentJson    sql.NullString `json:"worker_assignment_json"`
-	DecisionAnswerJson      sql.NullString `json:"decision_answer_json"`
 }
 
 func (q *Queries) ListWorkerJobMessagesTail(ctx context.Context, arg ListWorkerJobMessagesTailParams) ([]ListWorkerJobMessagesTailRow, error) {
@@ -3069,8 +3026,6 @@ func (q *Queries) ListWorkerJobMessagesTail(ctx context.Context, arg ListWorkerJ
 			&i.Ts,
 			&i.ReasoningJson,
 			&i.CompletionReportJson,
-			&i.WorkerAssignmentJson,
-			&i.DecisionAnswerJson,
 		); err != nil {
 			return nil, err
 		}

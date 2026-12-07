@@ -14,17 +14,16 @@ import (
 )
 
 type coordinatorRowTypes struct {
-	Kind       api.MessageKind
-	Assignment *api.WorkerAssignmentMeta
-	Answer     *api.WorkerDecisionAnswerMeta
+	Kind     api.MessageKind
+	Feedback *api.WorkflowFeedbackMeta
 }
 
 func coordinatorTypesOf(msg api.Message) coordinatorRowTypes {
-	return coordinatorRowTypes{Kind: msg.Kind, Assignment: msg.WorkerAssignment, Answer: msg.DecisionAnswer}
+	return coordinatorRowTypes{Kind: msg.Kind, Feedback: msg.WorkflowFeedback}
 }
 
-// The rows a coordinator writes into a worker session keep their kind and typed
-// object on every read path: full reload, session and worker pages, and the
+// The rows a coordinator writes into a worker session keep their kind and the
+// answer its question on every read path: full reload, session and worker pages, and the
 // published message events.
 func TestCoordinatorRowsKeepTheirTypesThroughStorage(t *testing.T) {
 	repository := newSQLTestStore(t)
@@ -38,15 +37,16 @@ func TestCoordinatorRowsKeepTheirTypesThroughStorage(t *testing.T) {
 	testutil.FailErr(t, "insert worker job", err)
 
 	child, err := repository.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{
-		AgentType: "implementer", Prompt: "Host guidance.\n\nGoal: tidy the parser", Assignment: "Goal: tidy the parser", WorkerJobID: jobID,
+		AgentType: "implementer", Prompt: "Host guidance.\n\nGoal: tidy the parser", WorkerJobID: jobID,
 	})
 	testutil.FailErr(t, "create child", err)
 	appended := []api.Message{
 		{ID: "instruction", Role: api.MessageRoleUser, Content: "Host guidance.\n\nAlso cover the lexer", WorkerID: jobID,
-			Kind: api.MessageKindWorkerAssignment, WorkerAssignment: &api.WorkerAssignmentMeta{Text: "Also cover the lexer"}},
+			Kind: api.MessageKindWorkerAssignment},
 		{ID: "answer", Role: api.MessageRoleUser, Content: "User decision (relayed by coordinator): strict\nContinue the task with this choice.",
-			Kind: api.MessageKindWorkerDecisionAnswer, DecisionAnswer: &api.WorkerDecisionAnswerMeta{
-				RequestToolCallID: "call-1", ResolvedBy: api.WorkerDecisionResolverUser, Chosen: "strict"}},
+			Kind: api.MessageKindWorkerDecisionAnswer, WorkflowFeedback: &api.WorkflowFeedbackMeta{
+				Prompt: "Strict or lenient?", ResponseType: api.FeedbackResponseSingleChoice, Options: []string{"strict", "lenient"},
+				AllowOther: true, Answer: "strict", ResolvedBy: "user"}},
 	}
 	testutil.FailErr(t, "append coordinator rows", repository.Transcript.AppendMessages(ctx, child.ID, appended...))
 
@@ -56,7 +56,7 @@ func TestCoordinatorRowsKeepTheirTypesThroughStorage(t *testing.T) {
 		t.Fatalf("reloaded %d rows", len(all))
 	}
 	want := map[string]coordinatorRowTypes{
-		all[0].ID:     {Kind: api.MessageKindWorkerAssignment, Assignment: &api.WorkerAssignmentMeta{Text: "Goal: tidy the parser"}},
+		all[0].ID:     {Kind: api.MessageKindWorkerAssignment},
 		"instruction": coordinatorTypesOf(appended[0]),
 		"answer":      coordinatorTypesOf(appended[1]),
 	}

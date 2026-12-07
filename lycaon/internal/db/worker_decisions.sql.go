@@ -30,7 +30,7 @@ func (q *Queries) DeleteWorkerDecisionByJob(ctx context.Context, jobID string) e
 }
 
 const getWorkerDecision = `-- name: GetWorkerDecision :one
-SELECT child_session_id, job_id, decision_json, created_at, request_tool_call_id
+SELECT child_session_id, job_id, decision_json, created_at
 FROM worker_decisions
 WHERE child_session_id = ?
 `
@@ -43,13 +43,12 @@ func (q *Queries) GetWorkerDecision(ctx context.Context, childSessionID string) 
 		&i.JobID,
 		&i.DecisionJson,
 		&i.CreatedAt,
-		&i.RequestToolCallID,
 	)
 	return i, err
 }
 
 const getWorkerDecisionByJob = `-- name: GetWorkerDecisionByJob :one
-SELECT child_session_id, job_id, decision_json, created_at, request_tool_call_id
+SELECT child_session_id, job_id, decision_json, created_at
 FROM worker_decisions
 WHERE job_id = ?
 `
@@ -62,27 +61,24 @@ func (q *Queries) GetWorkerDecisionByJob(ctx context.Context, jobID string) (Wor
 		&i.JobID,
 		&i.DecisionJson,
 		&i.CreatedAt,
-		&i.RequestToolCallID,
 	)
 	return i, err
 }
 
 const upsertWorkerDecision = `-- name: UpsertWorkerDecision :exec
-INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at, request_tool_call_id)
-VALUES (?, ?, ?, ?, ?)
+INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at)
+VALUES (?, ?, ?, ?)
 ON CONFLICT(child_session_id) DO UPDATE SET
     job_id = excluded.job_id,
     decision_json = excluded.decision_json,
-    created_at = excluded.created_at,
-    request_tool_call_id = excluded.request_tool_call_id
+    created_at = excluded.created_at
 `
 
 type UpsertWorkerDecisionParams struct {
-	ChildSessionID    string `json:"child_session_id"`
-	JobID             string `json:"job_id"`
-	DecisionJson      string `json:"decision_json"`
-	CreatedAt         string `json:"created_at"`
-	RequestToolCallID string `json:"request_tool_call_id"`
+	ChildSessionID string `json:"child_session_id"`
+	JobID          string `json:"job_id"`
+	DecisionJson   string `json:"decision_json"`
+	CreatedAt      string `json:"created_at"`
 }
 
 func (q *Queries) UpsertWorkerDecision(ctx context.Context, arg UpsertWorkerDecisionParams) error {
@@ -91,7 +87,6 @@ func (q *Queries) UpsertWorkerDecision(ctx context.Context, arg UpsertWorkerDeci
 		arg.JobID,
 		arg.DecisionJson,
 		arg.CreatedAt,
-		arg.RequestToolCallID,
 	)
 	return err
 }

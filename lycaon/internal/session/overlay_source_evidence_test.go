@@ -325,7 +325,7 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 		ChildSessionID: child.ID, WorkerID: "job-dec", Question: "Fix host cache lifecycle or use project scratch?",
 		Options:      []string{"ask user to chown cache", "retry under .paintedwolf/scratch/"},
 		BlockerClass: api.WorkerBlockerSandbox,
-	}, ""))
+	}))
 
 	status, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
 		JobID:          "job-dec",

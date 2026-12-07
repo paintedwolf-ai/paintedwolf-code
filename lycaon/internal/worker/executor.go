@@ -71,7 +71,7 @@ type WorkerPromptCancellation interface{ Cancel(string) }
 
 type WorkerPromptExecution interface {
 	Prompt(context.Context, string, string) (*promptresult.Result, error)
-	PromptWorker(ctx context.Context, sessionID, jobID, text, assignment string) (*promptresult.Result, error)
+	PromptWorker(context.Context, string, string, string) (*promptresult.Result, error)
 	workercloseout.HostTurnRunner
 	PromptWorkerResume(context.Context, string, string, string, awaitstore.Condition, func() error) (*promptresult.Result, error)
 }
@@ -172,7 +172,7 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 				return api.WorkerResult{}, err
 			}
 		}
-		turn, err = e.Prompts.PromptWorker(ctx, child.ID, task.ID, promptText, task.Assignment)
+		turn, err = e.Prompts.PromptWorker(ctx, child.ID, task.ID, promptText)
 	}
 	if err != nil {
 		return api.WorkerResult{}, err
@@ -292,7 +292,6 @@ func (e *LocalWorkerExecutor) resolveChildSession(
 	child, err := e.Sessions.SpawnChild(ctx, parentID, api.SpawnChildRequest{
 		AgentType:   agentType,
 		Prompt:      prompt,
-		Assignment:  task.Assignment,
 		Files:       task.Files,
 		WorkerJobID: task.ID,
 	})

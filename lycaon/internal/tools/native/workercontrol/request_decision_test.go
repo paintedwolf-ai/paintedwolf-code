@@ -15,13 +15,12 @@ import (
 )
 
 type fakeDecisionRecorder struct {
-	request    api.WorkerDecisionRequest
-	toolCallID string
-	calls      int
+	request api.WorkerDecisionRequest
+	calls   int
 }
 
-func (f *fakeDecisionRecorder) Put(_ context.Context, request api.WorkerDecisionRequest, requestToolCallID string) error {
-	f.request, f.toolCallID = request, requestToolCallID
+func (f *fakeDecisionRecorder) Put(_ context.Context, request api.WorkerDecisionRequest) error {
+	f.request = request
 	f.calls++
 	return nil
 }
@@ -58,7 +57,7 @@ func TestRequestDecisionRecords(t *testing.T) {
 	}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "child-1",
 			ParentSessionID: "parent-1",
-			WorkerJobID:     "job-1", ToolCallID: "call-1"},
+			WorkerJobID:     "job-1"},
 	})
 	testutil.FailErr(t, "run", err)
 	if !strings.Contains(out, "decision_requested") || !strings.Contains(out, `"blocker_class":"sandbox"`) {
@@ -67,7 +66,7 @@ func TestRequestDecisionRecords(t *testing.T) {
 	if !strings.Contains(out, `"question":"Refactor the shared type or work around it?"`) {
 		t.Fatalf("structured result missing question: %q", out)
 	}
-	if rec.calls != 1 || rec.request.ChildSessionID != "child-1" || len(rec.request.Options) != 2 || rec.request.BlockerClass != api.WorkerBlockerSandbox || rec.toolCallID != "call-1" {
+	if rec.calls != 1 || rec.request.ChildSessionID != "child-1" || len(rec.request.Options) != 2 || rec.request.BlockerClass != api.WorkerBlockerSandbox {
 		t.Fatalf("recorder = %+v", rec)
 	}
 }

@@ -263,10 +263,6 @@ components:
           $ref: "#/components/schemas/BlueprintMeta"
         completion_report:
           $ref: worker-reports.yaml#/components/schemas/CompletionReportMeta
-        worker_assignment:
-          $ref: worker-reports.yaml#/components/schemas/WorkerAssignmentMeta
-        decision_answer:
-          $ref: worker-reports.yaml#/components/schemas/WorkerDecisionAnswerMeta
         index_warming:
           $ref: workflow-feedback.yaml#/components/schemas/IndexWarmingMeta
         tool_calls:

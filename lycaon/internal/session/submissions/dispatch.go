@@ -30,16 +30,11 @@ func (m *Service) Prompt(ctx context.Context, id string, text string) (*promptre
 	return resp, err
 }
 
-// PromptWorker runs a worker round. A non-empty text is the round's assignment
-// row, typed with the coordinator's own text.
-func (m *Service) PromptWorker(ctx context.Context, id, jobID, text, assignment string) (*promptresult.Result, error) {
+func (m *Service) PromptWorker(ctx context.Context, id, jobID, text string) (*promptresult.Result, error) {
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
-	in := promptinput.Input{Text: text, WorkerJobID: strings.TrimSpace(jobID)}
-	if strings.TrimSpace(text) != "" {
-		in.WorkerAssignment = &api.WorkerAssignmentMeta{Text: assignment}
-	}
-	resp, err := m.Input(ctx, id, in)
+	// Text, when present, is the coordinator's instruction for this round.
+	resp, err := m.Input(ctx, id, promptinput.Input{Text: text, WorkerJobID: strings.TrimSpace(jobID), WorkerAssignment: strings.TrimSpace(text) != ""})
 	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
 		return nil, errors.Join(err, drainErr)
 	}
