@@ -33,6 +33,8 @@ export type OpenSourceLocationArgs = {
   jobId?: string;
   /** Worker workspace key for a worker's own copy of the project. */
   workspaceKey?: string;
+  /** Worker display label when opening a worker workspace file. */
+  workerLabel?: string;
   /** Expected incarnation token for the worker workspace. */
   expectedIncarnation?: string;
   /** Verified repository containing the checkout. */
@@ -58,6 +60,7 @@ export type OpenSourceRequest = {
   endLine?: number;
   jobId?: string;
   workspaceKey?: string;
+  workerLabel?: string;
   expectedIncarnation?: string;
   repoId?: string;
   worktreeId?: string;
@@ -207,6 +210,7 @@ export function resolveSourceRequest(
       ...(args.endLine != null ? { endLine: args.endLine } : {}),
       ...(args.jobId?.trim() ? { jobId: args.jobId.trim() } : {}),
       ...(workspaceKey ? { workspaceKey } : {}),
+      ...(args.workerLabel?.trim() ? { workerLabel: args.workerLabel.trim() } : {}),
       ...(args.expectedIncarnation?.trim() ? { expectedIncarnation: args.expectedIncarnation.trim() } : {}),
       ...(args.repoId?.trim() ? { repoId: args.repoId.trim() } : {}),
       ...(args.worktreeId?.trim() ? { worktreeId: args.worktreeId.trim() } : {}),

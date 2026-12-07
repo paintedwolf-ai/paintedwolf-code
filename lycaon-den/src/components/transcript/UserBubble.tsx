@@ -109,6 +109,7 @@ export function UserBubble(props: {
       path: target.path,
       fileId: target.fileId,
       workspaceKey: target.workspaceKey,
+      workerLabel: target.workerName,
       expectedIncarnation,
       entryKind: target.entryKind,
       line: target.startLine,
