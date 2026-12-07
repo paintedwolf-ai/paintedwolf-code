@@ -445,6 +445,11 @@ func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 		// Decline path: whenever a card was raised, declining refuses once and installs zero grants.
 		if cards == 1 {
 			afDecline, mgrDecline := newPipelineApprovalFixture(t)
+			if withDirectIP {
+				t.Setenv("LYCAON_SANDBOX_NETWORK", "")
+			} else {
+				t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+			}
 			mgrDecline.decline = true
 			var declineSessionID string
 			if _, declineErr := afDecline.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {

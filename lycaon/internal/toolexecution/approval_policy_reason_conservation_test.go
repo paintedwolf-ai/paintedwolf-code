@@ -85,9 +85,10 @@ type recordingCheckpointMgr struct {
 	mu            sync.Mutex
 	requests      []hitl.CheckpointRequest
 	plans         []*hitl.ApprovalPlan
-	decline       bool
-	chooseRung    hitl.ApprovalOptionRung
-	gate          *settings.RuleApprovalGate
+	decline        bool
+	chooseRung     hitl.ApprovalOptionRung
+	lastChosenRung hitl.ApprovalOptionRung
+	gate           *settings.RuleApprovalGate
 	directIP      *approvalstate.DirectIPCapabilityRuntime
 	writeRootRT   *approvalstate.SandboxPathGrantRuntime
 	readPathRT    *approvalstate.SandboxPathGrantRuntime
@@ -135,6 +136,7 @@ func (m *recordingCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID 
 	if !ok {
 		return nil, fmt.Errorf("no affirmative option in plan %s", plan.ID)
 	}
+	m.lastChosenRung = chosen.Rung
 	m.installAuthority(req, plan, chosen)
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
@@ -560,7 +562,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			t.Fatalf("I5 VIOLATION seed=%d iter=%d tool=%s (write=%d read=%d directIP=%v host=%v hostExec=%v pkg=%v policy=%v): raised %d cards before run, want <= 1",
 				seed, iter, toolName, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, withPkgInstall, withToolPolicy, cards)
 		}
-		if chooseRung == hitl.ApprovalRungChat {
+		if h.mgr.lastChosenRung == hitl.ApprovalRungChat {
 			if !isHTTP && numWriteRoots > 0 && len(h.writeRootRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
 				t.Fatalf("seed=%d iter=%d: write_root grant was not installed after chat approval", seed, iter)
 			}
