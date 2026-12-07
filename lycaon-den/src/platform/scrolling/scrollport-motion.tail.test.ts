@@ -374,6 +374,55 @@ describe("ScrollportMotion live tail", () => {
     expect(extentHoldPx(viewport)).toBe(0);
     unbindScrollportMotion(host);
   });
+
+  it("skips no-op repin_tail writes when already on a fractional range end", () => {
+    stubAnimationFrames();
+    const clientHeight = 600;
+    const fixture = createScrollportFixture({
+      clientHeight,
+      initialScrollHeight: 1_492.90625,
+      initialScrollTop: 0,
+    });
+    const { motion, viewport, host } = fixture;
+    let currentTop = 0;
+    let scrollTopWrites = 0;
+    Object.defineProperty(viewport, "scrollTop", {
+      configurable: true,
+      get: () => currentTop,
+      set: (value: number) => {
+        scrollTopWrites += 1;
+        const maxTop = Math.max(0, viewport.scrollHeight - clientHeight);
+        // Simulate integer-clamped scrollTop on a fractional maximum scroll offset.
+        currentTop = Math.floor(Math.max(0, Math.min(maxTop, value)));
+      },
+    });
+    motion.tail.setTailPin(() => true);
+
+    // First pin when away from the tail writes once and clamps to 892 on the 892.90625 range end.
+    motion.commit(893, "repin_tail");
+    expect(scrollTopWrites).toBe(1);
+    expect(viewport.scrollTop).toBe(892);
+
+    // Subsequent repin_tail calls while already on the fractional range end issue zero writes.
+    motion.commit(893, "repin_tail");
+    motion.commit(892.90625, "repin_tail");
+    motion.notifyLayoutMutated();
+    expect(scrollTopWrites).toBe(1);
+    expect(viewport.scrollTop).toBe(892);
+
+    // Once content grows past the 1 px range-end tolerance, repin_tail writes again.
+    fixture.setNaturalScrollHeight(1_520.90625);
+    motion.notifyLayoutMutated();
+    expect(scrollTopWrites).toBe(2);
+    expect(viewport.scrollTop).toBe(920);
+
+    // Another repin_tail at the new fractional range end issues zero additional writes.
+    motion.commit(921, "repin_tail");
+    motion.notifyLayoutMutated();
+    expect(scrollTopWrites).toBe(2);
+
+    unbindScrollportMotion(host);
+  });
 });
 
 describe("ScrollportMotion tail pin versus declared layout", () => {
