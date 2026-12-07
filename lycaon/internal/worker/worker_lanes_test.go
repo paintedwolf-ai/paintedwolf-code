@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -505,5 +507,115 @@ func TestI6ClaimRefusesMutationOnNonENOENTInvalidationFailure(t *testing.T) {
 	}
 	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), completed.ID); err != nil {
 		t.Fatalf("ClaimWorkerBranch after restoring perms: %v", err)
+	}
+}
+
+// TestOverlayStackCrossPRInteractions exercises #3273 (bounded promotion text),
+// #3274 (syntax refusal counts + drop offer), #3275 (workspace reuse + fallback
+// rebuild after workspace state change), and #3277 (honest folder drop) together
+// through the real preview -> refusal -> workspace change -> drop-and-promote flow.
+func TestOverlayStackCrossPRInteractions(t *testing.T) {
+	f := newLayeredWorkerFixture(t, nil)
+	task := f.claim(t)
+	largeBody := strings.Repeat("L", api.MaxFileEditBytes+api.MaxFileEditBytes/2)
+	const updatedMain = "package main\n\nfunc ok() int { return 42 }\n"
+
+	completed := f.completeWithChange(t, task, func() {
+		testutil.FailErr(t, "write valid main.go", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte(updatedMain), 0o644))
+		testutil.FailErr(t, "mkdir build", os.MkdirAll(filepath.Join(task.WorkspaceRoot, "build"), 0o755))
+		testutil.FailErr(t, "write broken build/broken.go", os.WriteFile(filepath.Join(task.WorkspaceRoot, "build", "broken.go"), []byte("package build\nfunc (\n"), 0o644))
+		testutil.FailErr(t, "mkdir assets", os.MkdirAll(filepath.Join(task.WorkspaceRoot, "assets"), 0o755))
+		testutil.FailErr(t, "write large assets/big.txt", os.WriteFile(filepath.Join(task.WorkspaceRoot, "assets", "big.txt"), []byte(largeBody), 0o644))
+	})
+	_, manifest, hasCP, err := session.OpenTaskCheckpointStore(completed, "")
+	testutil.FailErr(t, "open checkpoint", err)
+	if !hasCP || len(manifest.Entries) == 0 {
+		t.Fatalf("expected published checkpoint, hasCP=%v entries=%d", hasCP, len(manifest.Entries))
+	}
+
+	svc := newMergeServiceForFixture(t, f)
+	applied := countWorkerSyncApplies(t)
+
+	// 1. Preview reuses marked checkpoint workspace (#3275: 0 manifest entries applied).
+	prev, err := svc.PreviewForSession(t.Context(), "", completed.ID, "", nil)
+	testutil.FailErr(t, "preview", err)
+	if prev.Status != api.WorkerMergeStatusPending {
+		t.Fatalf("preview status = %s, want pending", prev.Status)
+	}
+	if got := applied.Load(); got != 0 {
+		t.Fatalf("preview applied %d manifest entries, want 0", got)
+	}
+
+	// 2. Promote without drop hits #3274 syntax refusal even alongside #3273 large file;
+	// primary remains untouched and overlay stays pending.
+	_, err = svc.PromoteOverlay(t.Context(), "", completed.ID, api.PromoteOverlayInput{})
+	rej := toolrejection.AsToolReject(err)
+	if rej == nil || rej.Code != OverlayPromoteSyntaxUnhealthyCode {
+		t.Fatalf("promote without drop err = %v, want %s", err, OverlayPromoteSyntaxUnhealthyCode)
+	}
+	if rej.Data["unhealthy_count"] != 1 || rej.Data["unhealthy_in_scope_count"] != 0 || rej.Data["path"] != "build/broken.go" {
+		t.Fatalf("syntax refusal data = %+v, want unhealthy_count=1 unhealthy_in_scope_count=0 path=build/broken.go", rej.Data)
+	}
+	assertFileHolds(t, filepath.Join(f.source, "main.go"), "package main\n")
+	if _, err := os.Lstat(filepath.Join(f.source, "build")); !os.IsNotExist(err) {
+		t.Fatalf("build/ should not exist on primary after refusal: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.source, "assets", "big.txt")); !os.IsNotExist(err) {
+		t.Fatalf("assets/big.txt should not exist on primary after refusal: %v", err)
+	}
+
+	// 3. Mutate workspace state between preview and promote (recreate empty dir at same path);
+	// #3275 must detect stale identity and fall back to rebuilding every manifest entry.
+	testutil.FailErr(t, "remove ws", os.RemoveAll(completed.WorkspaceRoot))
+	testutil.FailErr(t, "recreate ws", os.MkdirAll(completed.WorkspaceRoot, 0o755))
+	applied.Store(0)
+
+	// 4. Retry promote with honest folder drop (#3277) for "build":
+	// fallback rebuild runs (#3275), build/ is honestly dropped (#3277),
+	// main.go + assets/big.txt land on primary, and OverlayPromotion stays bounded (#3273).
+	promoted, err := svc.PromoteOverlay(t.Context(), "", completed.ID, api.PromoteOverlayInput{
+		Resolutions: []api.WorkerPromoteResolution{
+			{Path: "build", Action: api.WorkerPromoteResolutionActionDrop},
+		},
+	})
+	testutil.FailErr(t, "promote with drop after workspace recreate", err)
+	if promoted.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("promote status = %s, want merged", promoted.Status)
+	}
+	if got := applied.Load(); got != int64(len(manifest.Entries)) {
+		t.Fatalf("fallback rebuild applied %d entries, want exact manifest count %d", got, len(manifest.Entries))
+	}
+	assertFileHolds(t, filepath.Join(f.source, "main.go"), updatedMain)
+	assertFileHolds(t, filepath.Join(f.source, "assets", "big.txt"), largeBody)
+	if _, err := os.Lstat(filepath.Join(f.source, "build")); !os.IsNotExist(err) {
+		t.Fatalf("dropped folder build/ must not exist on primary: %v", err)
+	}
+
+	statusByPath := make(map[string]api.WorkerPromotePathOutcome, len(promoted.PathStatus))
+	for _, ps := range promoted.PathStatus {
+		statusByPath[ps.Path] = ps.Status
+	}
+	if statusByPath["build/broken.go"] != api.WorkerPromotePathOutcomeDropped {
+		t.Fatalf("build/broken.go status = %q, want dropped (all: %+v)", statusByPath["build/broken.go"], statusByPath)
+	}
+	if statusByPath["main.go"] != api.WorkerPromotePathOutcomeApplied {
+		t.Fatalf("main.go status = %q, want applied", statusByPath["main.go"])
+	}
+	if statusByPath["assets/big.txt"] != api.WorkerPromotePathOutcomeApplied {
+		t.Fatalf("assets/big.txt status = %q, want applied", statusByPath["assets/big.txt"])
+	}
+	for _, ap := range promoted.Applied {
+		if ap == "build" || strings.HasPrefix(ap, "build/") {
+			t.Fatalf("dropped path %q leaked into Applied: %v", ap, promoted.Applied)
+		}
+	}
+	if promoted.OverlayPromotion == nil {
+		t.Fatal("OverlayPromotion = nil, want bounded summary")
+	}
+	if len(promoted.OverlayPromotion.Files) != 1 || promoted.OverlayPromotion.Files[0].Path != "main.go" {
+		t.Fatalf("OverlayPromotion.Files = %+v, want only main.go inline", promoted.OverlayPromotion.Files)
+	}
+	if promoted.OverlayPromotion.FilesOmitted != 1 {
+		t.Fatalf("OverlayPromotion.FilesOmitted = %d, want 1 (assets/big.txt omitted)", promoted.OverlayPromotion.FilesOmitted)
 	}
 }
