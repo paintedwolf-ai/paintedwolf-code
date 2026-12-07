@@ -20,10 +20,11 @@ func socketPermitDelta(
 	tc tools.ToolContext,
 	targets []hitl.ApprovalSocketTarget,
 ) hitl.ApprovalAuthorityDelta {
-	return hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthoritySocketPermit, ChatSessionID: action.ChatSession(), SessionID: action.Scope.SessionID, ToolCallID: tc.Identity.ToolCallID, ExecutionID: tc.PermitIdentity().ExecutionID,
-		ActionDigest: actionDigest, Sockets: targets,
-	}
+	return hitl.SocketOnceGrantDelta(action.ChatSession(), hitl.EffectPermitIdentity{
+		SessionID:   action.Scope.SessionID,
+		ToolCallID:  tc.Identity.ToolCallID,
+		ExecutionID: tc.PermitIdentity().ExecutionID,
+	}, actionDigest, targets)
 }
 
 func socketOnceOption(permit hitl.ApprovalAuthorityDelta) hitl.ApprovalOption {
@@ -53,10 +54,11 @@ func socketCapabilityOptions(
 }
 
 func combinedDirectIPAuthority(option hitl.ApprovalOption, direct directIPApprovalReview, tc tools.ToolContext) []hitl.ApprovalAuthorityDelta {
-	permit := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityDirectIPPermit, SessionID: direct.Action.Scope.SessionID, ToolCallID: tc.Identity.ToolCallID, ExecutionID: tc.PermitIdentity().ExecutionID,
-		ActionDigest: direct.Lease.ActionDigest, DirectIPLease: &direct.Lease,
-	}
+	permit := hitl.DirectIPOnceGrantDelta(hitl.EffectPermitIdentity{
+		SessionID:   direct.Action.Scope.SessionID,
+		ToolCallID:  tc.Identity.ToolCallID,
+		ExecutionID: tc.PermitIdentity().ExecutionID,
+	}, direct.Lease)
 	// Absorbed second-subject options and once: current-call only.
 	if option.Group != "" || option.Kind != hitl.ApprovalOptionLease {
 		return []hitl.ApprovalAuthorityDelta{permit}
@@ -65,10 +67,9 @@ func combinedDirectIPAuthority(option hitl.ApprovalOption, direct directIPApprov
 		if offer.Rung != option.Rung {
 			continue
 		}
-		return []hitl.ApprovalAuthorityDelta{{
-			Kind: hitl.AuthorityDirectIPChat, Grant: &offer.Grant, ChatSessionID: direct.Action.ChatSession(),
-			DirectIPLease: &direct.Lease, TTLSeconds: offer.TTLSeconds,
-		}, permit}
+		if len(offer.Authority) > 0 {
+			return append(append([]hitl.ApprovalAuthorityDelta(nil), offer.Authority...), permit)
+		}
 	}
 	return []hitl.ApprovalAuthorityDelta{permit}
 }

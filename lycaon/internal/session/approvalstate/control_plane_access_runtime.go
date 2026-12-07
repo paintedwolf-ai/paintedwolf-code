@@ -2,48 +2,45 @@ package approvalstate
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/settings"
 )
 
-type controlPlaneAccessSlot struct {
-	checkpoint string
-	binding    confine.ControlPlaneAccessBinding
-	permit     *confine.ControlPlanePermit
+func (r *SandboxPathGrantRuntime) controlPlaneStore() hitl.CapabilityGrantStore {
+	r.pathGrantsMu.Lock()
+	defer r.pathGrantsMu.Unlock()
+	if r.grantStore == nil {
+		r.grantStore = settings.NewRuleApprovalGate(nil)
+	}
+	return r.grantStore
 }
 
-func controlPlaneAccessKey(identity confine.ControlPlaneInvocation, digest string) string {
-	return strings.Join([]string{identity.ProjectID, identity.SessionID, identity.ToolCallID, identity.ExecutionID, strconv.FormatBool(identity.NativeRead), digest}, "\x00")
+// SetGrantStore connects control-plane one-use grants to the gate's unified store.
+func (r *SandboxPathGrantRuntime) SetGrantStore(store hitl.CapabilityGrantStore) {
+	if r == nil || store == nil {
+		return
+	}
+	r.pathGrantsMu.Lock()
+	defer r.pathGrantsMu.Unlock()
+	r.grantStore = store
 }
 
-// InstallControlPlaneAccess records the chosen current-action review once.
+// InstallControlPlaneAccess records the chosen current-action review as a scope=once grant.
 func (r *SandboxPathGrantRuntime) InstallControlPlaneAccess(
 	identity confine.ControlPlaneInvocation,
 	binding confine.ControlPlaneAccessBinding,
 	digest, checkpoint string,
 ) (bool, error) {
-	if r == nil || digest == "" || checkpoint == "" {
+	if r == nil || strings.TrimSpace(digest) == "" || strings.TrimSpace(checkpoint) == "" {
 		return false, errors.New("control-plane review is incomplete")
 	}
-	key := controlPlaneAccessKey(identity, digest)
-	r.controlPlaneMu.Lock()
-	defer r.controlPlaneMu.Unlock()
-	if current, ok := r.controlPlaneAccess.Load(key); ok {
-		if current.checkpoint == checkpoint && current.binding == binding {
-			return false, nil
-		}
-		return false, errors.New("another control-plane review already names this action")
-	}
-	permit, err := confine.NewControlPlanePermit(binding, identity)
-	if err != nil {
-		return false, err
-	}
-	for _, evicted := range r.controlPlaneAccess.Store(key, controlPlaneAccessSlot{checkpoint: checkpoint, binding: binding, permit: permit}) {
-		evicted.permit.Revoke()
-	}
-	return true, nil
+	delta := hitl.ControlPlaneOnceGrantDelta(identity, digest, binding)
+	grant := *delta.Grant
+	grant.OwnerOperationID = strings.TrimSpace(checkpoint)
+	return r.controlPlaneStore().ApplyGrant(grant)
 }
 
 // ControlPlaneAccess retrieves the originating permit without resetting its use.
@@ -53,11 +50,7 @@ func (r *SandboxPathGrantRuntime) ControlPlaneAccess(
 	if r == nil {
 		return nil
 	}
-	slot, ok := r.controlPlaneAccess.Load(controlPlaneAccessKey(identity, digest))
-	if !ok || slot.binding != binding {
-		return nil
-	}
-	return slot.permit
+	return r.controlPlaneStore().ControlPlanePermit(identity, binding, digest)
 }
 
 // RevokeControlPlaneAccess rolls back only the permit installed by this checkpoint.
@@ -65,11 +58,7 @@ func (r *SandboxPathGrantRuntime) RevokeControlPlaneAccess(identity confine.Cont
 	if r == nil {
 		return
 	}
-	key := controlPlaneAccessKey(identity, digest)
-	r.controlPlaneMu.Lock()
-	defer r.controlPlaneMu.Unlock()
-	if slot, ok := r.controlPlaneAccess.Load(key); ok && slot.checkpoint == checkpoint {
-		slot.permit.Revoke()
-		r.controlPlaneAccess.Delete(key)
-	}
+	key := hitl.ControlPlaneOncePermitKey(identity, digest)
+	id := hitl.OnceGrantID(hitl.ApprovalGrantCategoryControlPlane, key)
+	_, _ = r.controlPlaneStore().RevokeGrantInstalledBy(id, strings.TrimSpace(checkpoint))
 }

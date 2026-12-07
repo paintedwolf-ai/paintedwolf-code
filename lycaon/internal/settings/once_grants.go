@@ -1,0 +1,482 @@
+package settings
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/socketref"
+)
+
+type onceGrantSlot struct {
+	grant              hitl.ApprovalGrant
+	rootSessionID      string
+	sessionID          string
+	socketLease        *socketref.Lease
+	controlPlanePermit *confine.ControlPlanePermit
+}
+
+func (s *onceGrantSlot) close() {
+	if s == nil {
+		return
+	}
+	if s.socketLease != nil {
+		s.socketLease.Close()
+		s.socketLease = nil
+	}
+	if s.controlPlanePermit != nil {
+		s.controlPlanePermit.Revoke()
+		s.controlPlanePermit = nil
+	}
+}
+
+func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
+	if grant.Scope != hitl.ApprovalGrantScopeOnce || grant.Permit == nil || !grant.Permit.Valid() {
+		return false, errors.New("once grant requires a valid permit binding")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false, nil
+	}
+	copied := copySecretGrant(grant)
+	rootSession := strings.TrimSpace(copied.ChatSessionID)
+	identity := copied.Permit.Identity
+	actionDigest := strings.TrimSpace(copied.Permit.ActionDigest)
+	switch copied.Predicate.Category {
+	case hitl.ApprovalGrantCategorySocketPath, hitl.ApprovalGrantCategorySocketCapability:
+		targets := copied.SocketTargets()
+		if len(targets) == 0 {
+			return false, errors.New("socket once grant requires at least one target")
+		}
+		created := false
+		for _, target := range targets {
+			sg := confine.SocketGrant{
+				ApprovedPath: strings.TrimSpace(target.ApprovedPath),
+				ResolvedPath: strings.TrimSpace(target.ResolvedPath),
+				Binding:      target.Binding,
+			}
+			if sg.ApprovedPath == "" || sg.ResolvedPath == "" {
+				return false, errors.New("socket once grant target is incomplete")
+			}
+			var lease *socketref.Lease
+			if sg.Binding.Mode() == socketref.RetainedObject {
+				var err error
+				lease, err = sg.Binding.Acquire()
+				if err != nil {
+					return false, err
+				}
+			}
+			key := hitl.SocketOncePermitKey(identity, actionDigest, sg)
+			slotGrant := copySecretGrant(copied)
+			slotGrant.ApprovedPath = sg.ApprovedPath
+			slotGrant.ResolvedPath = sg.ResolvedPath
+			slotGrant.Binding = sg.Binding
+			slotGrant.Predicate.Socket = &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{
+				ApprovedPath: sg.ApprovedPath, ResolvedPath: sg.ResolvedPath, Binding: sg.Binding,
+			}}}
+			for _, evicted := range s.once.Store(key, &onceGrantSlot{
+				grant:         slotGrant,
+				rootSessionID: rootSession,
+				sessionID:     strings.TrimSpace(identity.SessionID),
+				socketLease:   lease,
+			}) {
+				evicted.close()
+			}
+			created = true
+		}
+		return created, nil
+	case hitl.ApprovalGrantCategoryDirectIP:
+		reqDigest := strings.TrimSpace(copied.Permit.RequestDigest)
+		confDigest := strings.TrimSpace(copied.Permit.ConfinementDigest)
+		if reqDigest == "" || confDigest == "" {
+			return false, errors.New("direct-IP once grant requires request and confinement digests")
+		}
+		key := hitl.DirectIPOncePermitKey(identity, actionDigest)
+		for _, evicted := range s.once.Store(key, &onceGrantSlot{
+			grant:         copied,
+			rootSessionID: rootSession,
+			sessionID:     strings.TrimSpace(identity.SessionID),
+		}) {
+			evicted.close()
+		}
+		return true, nil
+	case hitl.ApprovalGrantCategoryControlPlane:
+		cp := copied.Predicate.ControlPlane
+		if cp == nil || !cp.Valid() {
+			return false, errors.New("control-plane once grant requires a reviewed binding")
+		}
+		cpIdentity := confine.ControlPlaneInvocation{
+			ProjectID:   cp.ProjectID,
+			SessionID:   identity.SessionID,
+			ToolCallID:  identity.ToolCallID,
+			ExecutionID: identity.ExecutionID,
+			NativeRead:  cp.NativeRead,
+		}
+		key := hitl.ControlPlaneOncePermitKey(cpIdentity, actionDigest)
+		if current, ok := s.once.Load(key); ok && current != nil {
+			if current.grant.OwnerOperationID == copied.OwnerOperationID &&
+				current.grant.Predicate.ControlPlane != nil &&
+				current.grant.Predicate.ControlPlane.Binding == cp.Binding {
+				return false, nil
+			}
+			return false, errors.New("another control-plane review already names this action")
+		}
+		permit, err := confine.NewControlPlanePermit(cp.Binding, cpIdentity)
+		if err != nil {
+			return false, err
+		}
+		for _, evicted := range s.once.Store(key, &onceGrantSlot{
+			grant:              copied,
+			rootSessionID:      rootSession,
+			sessionID:          strings.TrimSpace(identity.SessionID),
+			controlPlanePermit: permit,
+		}) {
+			evicted.close()
+		}
+		return true, nil
+	default:
+		return false, errors.New("unsupported once grant category")
+	}
+}
+
+func (s *sessionGrants) hasOnce(key string) bool {
+	if key == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot, ok := s.once.Load(key)
+	return ok && slot != nil
+}
+
+func (s *sessionGrants) consumeOnce(key string, check func(hitl.ApprovalGrant) error) (hitl.ApprovalGrant, bool, error) {
+	if key == "" {
+		return hitl.ApprovalGrant{}, false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot, ok := s.once.LoadAndDelete(key)
+	if !ok || slot == nil {
+		return hitl.ApprovalGrant{}, false, nil
+	}
+	defer slot.close()
+	if check != nil {
+		if err := check(slot.grant); err != nil {
+			return hitl.ApprovalGrant{}, false, err
+		}
+	}
+	return copySecretGrant(slot.grant), true, nil
+}
+
+func (s *sessionGrants) revokeOnceByKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot, ok := s.once.LoadAndDelete(key)
+	if !ok || slot == nil {
+		return false
+	}
+	slot.close()
+	return true
+}
+
+func (s *sessionGrants) revokeOnceByID(id, operationID string) bool {
+	if id == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := false
+	for key, slot := range s.once.Snapshot() {
+		if slot == nil || slot.grant.ID != id {
+			continue
+		}
+		if operationID != "" && slot.grant.OwnerOperationID != operationID {
+			continue
+		}
+		s.once.Delete(key)
+		slot.close()
+		removed = true
+	}
+	return removed
+}
+
+func (s *sessionGrants) controlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit {
+	key := hitl.ControlPlaneOncePermitKey(identity, actionDigest)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot, ok := s.once.Load(key)
+	if !ok || slot == nil || slot.grant.Predicate.ControlPlane == nil {
+		return nil
+	}
+	if slot.grant.Predicate.ControlPlane.Binding != binding {
+		return nil
+	}
+	return slot.controlPlanePermit
+}
+
+func (s *sessionGrants) releaseOnce(sessionID, category string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.releaseOnceLocked(sessionID, category)
+}
+
+func (s *sessionGrants) releaseOnceLocked(sessionID, category string) {
+	for key, slot := range s.once.Snapshot() {
+		if slot == nil {
+			continue
+		}
+		if slot.sessionID != sessionID && slot.rootSessionID != sessionID {
+			continue
+		}
+		if category != "" && slot.grant.Predicate.Category != category {
+			continue
+		}
+		s.once.Delete(key)
+		slot.close()
+	}
+}
+
+func (s *sessionGrants) findByID(id string) (hitl.ApprovalGrant, bool) {
+	if id == "" {
+		return hitl.ApprovalGrant{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sessionID, ok := s.byID[id]
+	if !ok {
+		return hitl.ApprovalGrant{}, false
+	}
+	set, ok := s.bySession.Load(sessionID)
+	if !ok {
+		return hitl.ApprovalGrant{}, false
+	}
+	grant, exists := set[id]
+	if !exists {
+		return hitl.ApprovalGrant{}, false
+	}
+	return copySecretGrant(grant), true
+}
+
+func (s *sessionGrants) restoreUnavailableSocketGrant(grant hitl.ApprovalGrant) bool {
+	sessionID := strings.TrimSpace(grant.ChatSessionID)
+	grant.ID = strings.TrimSpace(grant.ID)
+	if sessionID == "" || grant.ID == "" {
+		return false
+	}
+	targets := grant.SocketTargets()
+	if len(targets) == 0 {
+		return false
+	}
+	for _, t := range targets {
+		if err := t.Binding.ValidateShape(); err != nil {
+			return false
+		}
+		if strings.TrimSpace(t.ApprovedPath) == "" || strings.TrimSpace(t.ResolvedPath) == "" {
+			return false
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	set, ok := s.bySession.Load(sessionID)
+	if !ok || set == nil {
+		set = map[string]hitl.ApprovalGrant{}
+	}
+	if _, exists := set[grant.ID]; exists {
+		return false
+	}
+	grant.ChatSessionID = sessionID
+	grant.Scope = hitl.ApprovalGrantScopeChat
+	set[grant.ID] = copySecretGrant(grant)
+	s.bySession.Store(sessionID, set)
+	if s.byID == nil {
+		s.byID = map[string]string{}
+	}
+	s.byID[grant.ID] = sessionID
+	return true
+}
+
+func (s *sessionGrants) retireSocketGrant(sessionID, grantID, bindingKey string) {
+	sessionID = strings.TrimSpace(sessionID)
+	grantID = strings.TrimSpace(grantID)
+	if sessionID == "" || grantID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	set, ok := s.bySession.Load(sessionID)
+	if !ok {
+		return
+	}
+	grant, exists := set[grantID]
+	if !exists {
+		return
+	}
+	matched := false
+	for _, t := range grant.SocketTargets() {
+		if t.Binding.Key() == bindingKey {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return
+	}
+	s.closeSocketLeasesLocked(grantID)
+	grant.Unavailable = true
+	set[grantID] = grant
+	s.bySession.Store(sessionID, set)
+	s.scheduleSocketExpiryLocked()
+}
+
+func (s *sessionGrants) closeSocketLeasesLocked(grantID string) {
+	if s.socketLeases == nil {
+		return
+	}
+	for _, lease := range s.socketLeases[grantID] {
+		lease.Close()
+	}
+	delete(s.socketLeases, grantID)
+}
+
+func (s *sessionGrants) scheduleSocketExpiryLocked() {
+	if s.expiry != nil {
+		s.expiry.Stop()
+		s.expiry = nil
+	}
+	if len(s.socketLeases) == 0 {
+		return
+	}
+	var next time.Time
+	for id := range s.socketLeases {
+		sessionID, ok := s.byID[id]
+		if !ok {
+			continue
+		}
+		set, ok := s.bySession.Load(sessionID)
+		if !ok {
+			continue
+		}
+		grant, exists := set[id]
+		if !exists || grant.ExpiresAt == nil {
+			continue
+		}
+		if next.IsZero() || grant.ExpiresAt.Before(next) {
+			next = *grant.ExpiresAt
+		}
+	}
+	if !next.IsZero() {
+		s.expiry = time.AfterFunc(time.Until(next), func() { s.expireSocketLeases(time.Now()) })
+	}
+}
+
+func (s *sessionGrants) expireSocketLeases(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	for id := range s.socketLeases {
+		sessionID, ok := s.byID[id]
+		if !ok {
+			s.closeSocketLeasesLocked(id)
+			continue
+		}
+		set, ok := s.bySession.Load(sessionID)
+		if !ok {
+			s.closeSocketLeasesLocked(id)
+			continue
+		}
+		grant, exists := set[id]
+		if !exists || (grant.ExpiresAt != nil && !grant.ExpiresAt.After(now)) {
+			s.closeSocketLeasesLocked(id)
+		}
+	}
+	s.scheduleSocketExpiryLocked()
+}
+
+func (s *sessionGrants) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	if s.expiry != nil {
+		s.expiry.Stop()
+		s.expiry = nil
+	}
+	for id := range s.socketLeases {
+		s.closeSocketLeasesLocked(id)
+	}
+	for sessionID := range s.bySession.Snapshot() {
+		s.bySession.Delete(sessionID)
+	}
+	s.byID = nil
+	for _, slot := range s.once.Snapshot() {
+		slot.close()
+	}
+	s.once.Clear()
+}
+
+// AcquireSocketLeasesLocked handles socket lease acquisition and stale-owner retirement
+// when putting a chat socket grant. Returns (leases, ok).
+func (s *sessionGrants) acquireChatSocketLeasesLocked(sessionID string, set map[string]hitl.ApprovalGrant, grant hitl.ApprovalGrant) ([]*socketref.Lease, bool) {
+	targets := grant.SocketTargets()
+	if len(targets) == 0 || grant.Unavailable {
+		return nil, true
+	}
+	leases := make([]*socketref.Lease, 0, len(targets))
+	closeAll := func() {
+		for _, l := range leases {
+			l.Close()
+		}
+	}
+	for _, target := range targets {
+		if target.Binding.Mode() == socketref.RetainedObject {
+			lease, err := target.Binding.Acquire()
+			if err != nil {
+				closeAll()
+				return nil, false
+			}
+			leases = append(leases, lease)
+		}
+	}
+	// Retire any prior chat socket grant on the same approved path with a different retained-object binding.
+	newByPath := make(map[string]string, len(targets))
+	for _, t := range targets {
+		if t.Binding.Mode() == socketref.RetainedObject {
+			newByPath[strings.TrimSpace(t.ApprovedPath)] = hitl.SocketTargetKey(t.ApprovedPath, t.ResolvedPath, t.Binding)
+		}
+	}
+	if len(newByPath) > 0 {
+		for priorID, prior := range set {
+			if priorID == grant.ID {
+				continue
+			}
+			for _, pt := range prior.SocketTargets() {
+				if pt.Binding.Mode() != socketref.RetainedObject {
+					continue
+				}
+				wantKey, samePath := newByPath[strings.TrimSpace(pt.ApprovedPath)]
+				if samePath && hitl.SocketTargetKey(pt.ApprovedPath, pt.ResolvedPath, pt.Binding) != wantKey {
+					s.closeSocketLeasesLocked(priorID)
+					prior.Unavailable = true
+					set[priorID] = prior
+					break
+				}
+			}
+		}
+	}
+	_ = sessionID
+	return leases, true
+}

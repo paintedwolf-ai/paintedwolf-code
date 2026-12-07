@@ -40,9 +40,27 @@ func directIPChatAuthority(
 	grant *hitl.ApprovalGrant,
 	ttlSeconds int,
 ) []hitl.ApprovalAuthorityDelta {
+	g := *grant
+	g.Scope = hitl.ApprovalGrantScopeChat
+	g.ChatSessionID = action.Scope.ChatSession()
+	g.TTLSeconds = ttlSeconds
+	subj := &hitl.DirectIPSubject{Lease: lease}
+	subj.Lease.DeclaredDestinations = append([]string(nil), lease.DeclaredDestinations...)
+	g.Predicate = hitl.ApprovalGrantPredicate{
+		Category: hitl.ApprovalGrantCategoryDirectIP,
+		Pattern:  g.Predicate.Pattern,
+		DirectIP: subj,
+	}
+	if g.Predicate.Pattern == "" {
+		g.Predicate.Pattern = subj.Pattern()
+	}
+	if g.Source == "" {
+		g.Source = "checkpoint"
+	}
 	return []hitl.ApprovalAuthorityDelta{{
-		Kind: hitl.AuthorityDirectIPChat, Grant: grant, ChatSessionID: action.Scope.ChatSession(),
-		DirectIPLease: &lease, TTLSeconds: ttlSeconds,
+		Kind:       hitl.AuthorityGenericGrant,
+		Grant:      &g,
+		TTLSeconds: ttlSeconds,
 	}}
 }
 
@@ -51,11 +69,17 @@ func directIPChatGrantOffer(action hitl.ProposedAction, lease hitl.DirectIPLease
 	if chatConfinement == "" {
 		chatConfinement = hitl.DirectIPChatConfinementDigest(action.Execution.Contained.Roots, action.Execution.Contained.Egress)
 	}
+	subj := &hitl.DirectIPSubject{Lease: lease}
+	subj.Lease.DeclaredDestinations = append([]string(nil), lease.DeclaredDestinations...)
 	grant := hitl.ApprovalGrant{
 		Scope: hitl.ApprovalGrantScopeChat,
 		// The predicate pattern is the chat confinement digest, not the command text or exact triple:
 		// a chat lease covers direct network access for any command under the same confinement roots.
-		Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: chatConfinement},
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryDirectIP,
+			Pattern:  chatConfinement,
+			DirectIP: subj,
+		},
 		ChatSessionID: action.Scope.ChatSession(),
 		ProjectID:     action.Scope.ProjectID,
 		ProjectDir:    action.Scope.ProjectDir,

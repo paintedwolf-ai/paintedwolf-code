@@ -301,10 +301,7 @@ func socketApprovalOptions(req CheckpointRequest, action ProposedAction) []Appro
 			ResolvedPath: target.ResolvedPath, Binding: target.Binding,
 		})
 	}
-	permit := ApprovalAuthorityDelta{
-		Kind: AuthoritySocketPermit, ChatSessionID: action.ChatSession(), SessionID: req.SessionID, ToolCallID: req.ToolCallID,
-		ActionDigest: GrantKey(action), Sockets: targets,
-	}
+	permit := SocketOnceGrantDelta(action.ChatSession(), EffectPermitIdentity{SessionID: req.SessionID, ToolCallID: req.ToolCallID}, GrantKey(action), targets)
 	once := ApprovalOption{
 		ID: "approve_socket_set_once", Kind: ApprovalOptionCurrentAction, Rung: ApprovalRungOnce,
 		Title: TitleAllowOnce, Coverage: "only these local services for this action",
@@ -323,8 +320,13 @@ func directIPApprovalOptions(req CheckpointRequest) ([]ApprovalOption, error) {
 	for _, offer := range req.GrantOffers {
 		for _, authority := range offer.Authority {
 			if authority.DirectIPLease != nil && authority.DirectIPLease.Complete() {
-				copy := *authority.DirectIPLease
-				lease = &copy
+				cp := *authority.DirectIPLease
+				lease = &cp
+				break
+			}
+			if authority.Grant != nil && authority.Grant.Predicate.DirectIP != nil && authority.Grant.Predicate.DirectIP.Lease.Complete() {
+				cp := authority.Grant.Predicate.DirectIP.Lease
+				lease = &cp
 				break
 			}
 		}
@@ -335,10 +337,10 @@ func directIPApprovalOptions(req CheckpointRequest) ([]ApprovalOption, error) {
 	if lease == nil {
 		return nil, fmt.Errorf("direct-IP approval requires a complete host lease")
 	}
-	permit := ApprovalAuthorityDelta{
-		Kind: AuthorityDirectIPPermit, SessionID: req.SessionID, ToolCallID: req.ToolCallID,
-		ActionDigest: req.DirectIPCapability.ActionDigest, DirectIPLease: lease,
+	if req.DirectIPCapability != nil && req.DirectIPCapability.ActionDigest != "" {
+		lease.ActionDigest = req.DirectIPCapability.ActionDigest
 	}
+	permit := DirectIPOnceGrantDelta(EffectPermitIdentity{SessionID: req.SessionID, ToolCallID: req.ToolCallID}, *lease)
 	once := ApprovalOption{
 		ID: "approve_direct_ip_once", Kind: ApprovalOptionCurrentAction, Rung: ApprovalRungOnce,
 		Title: TitleAllowOnce, Coverage: "only this exact direct-network action",

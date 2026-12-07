@@ -11,18 +11,22 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/hostscope"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
-// sessionGrants stores explicit chat leases until the chat is disposed.
+// sessionGrants stores explicit chat leases and one-use permits until the chat is disposed.
 type sessionGrants struct {
-	mu        sync.Mutex
-	bySession scopedstore.Map[map[string]hitl.ApprovalGrant]
-	byID      map[string]string
+	mu           sync.Mutex
+	bySession    scopedstore.Map[map[string]hitl.ApprovalGrant]
+	byID         map[string]string
+	once         scopedstore.LRU[*onceGrantSlot]
+	socketLeases map[string][]*socketref.Lease
+	expiry       *time.Timer
+	closed       bool
 }
 
 func newSessionGrants() *sessionGrants { return &sessionGrants{} }
@@ -34,12 +38,26 @@ func (s *sessionGrants) put(grant hitl.ApprovalGrant) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
 	set, ok := s.bySession.Load(sessionID)
 	if !ok || set == nil {
 		set = map[string]hitl.ApprovalGrant{}
 	}
-	if existing, exists := set[grant.ID]; exists && (existing.ExpiresAt == nil || existing.ExpiresAt.After(time.Now())) {
+	if existing, exists := set[grant.ID]; exists && !existing.Unavailable && (existing.ExpiresAt == nil || existing.ExpiresAt.After(time.Now())) {
 		return false
+	}
+	leases, ok := s.acquireChatSocketLeasesLocked(sessionID, set, grant)
+	if !ok {
+		return false
+	}
+	s.closeSocketLeasesLocked(grant.ID)
+	if len(leases) > 0 {
+		if s.socketLeases == nil {
+			s.socketLeases = map[string][]*socketref.Lease{}
+		}
+		s.socketLeases[grant.ID] = leases
 	}
 	set[grant.ID] = copySecretGrant(grant)
 	s.bySession.Store(sessionID, set)
@@ -53,6 +71,9 @@ func (s *sessionGrants) put(grant hitl.ApprovalGrant) bool {
 				delete(s.byID, id)
 			}
 		}
+	}
+	if len(leases) > 0 {
+		s.scheduleSocketExpiryLocked()
 	}
 	return true
 }
@@ -174,6 +195,8 @@ func (s *sessionGrants) revokeInstalledBy(id, operationID string) bool {
 		s.bySession.Store(sessionID, set)
 	}
 	delete(s.byID, id)
+	s.closeSocketLeasesLocked(id)
+	s.scheduleSocketExpiryLocked()
 	return true
 }
 
@@ -186,9 +209,12 @@ func (s *sessionGrants) forget(sessionID string) {
 	if set, ok := s.bySession.Load(sessionID); ok {
 		for id := range set {
 			delete(s.byID, id)
+			s.closeSocketLeasesLocked(id)
 		}
 	}
 	s.bySession.Delete(sessionID)
+	s.scheduleSocketExpiryLocked()
+	s.releaseOnceLocked(sessionID, "")
 }
 
 func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
@@ -243,17 +269,11 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 	}
 	if rule.Category == ApprovalCategoryHost {
 		host, _ := action.Invocation.Args["host"].(string)
-		host = strings.ToLower(strings.TrimSpace(host))
-		site, port := hostscope.SplitTunnelPattern(rule.Pattern)
-		if opaqueEgressAction(action.Invocation.Args) {
-			// Tunnel grants bind both site and port.
-			return port != 0 && port == egressActionPort(action.Invocation.Args) && matchHostPattern(site, host)
+		subj := hitl.HostSubjectFromPattern(rule.Pattern)
+		if grant.Predicate.Host != nil && grant.Predicate.Host.Valid() {
+			subj = *grant.Predicate.Host
 		}
-		if port != 0 {
-			return false
-		}
-		// Host lease coverage uses domain pattern matching.
-		return matchHostPattern(site, host)
+		return subj.Matches(host, int(egressActionPort(action.Invocation.Args)), opaqueEgressAction(action.Invocation.Args))
 	}
 	return ruleMatches(rule, action)
 }
@@ -484,5 +504,14 @@ func copySecretGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 	grant.SecretRecipients = append([]secretmatch.Recipient(nil), grant.SecretRecipients...)
 	grant.Predicate.Path = clonePathPredicate(grant.Predicate.Path)
 	grant.Predicate.LocalPort = grant.Predicate.LocalPort.Clone()
+	grant.Predicate.Socket = grant.Predicate.Socket.Clone()
+	grant.Predicate.DirectIP = grant.Predicate.DirectIP.Clone()
+	grant.Predicate.ControlPlane = grant.Predicate.ControlPlane.Clone()
+	grant.Predicate.Host = grant.Predicate.Host.Clone()
+	grant.Permit = grant.Permit.Clone()
+	if grant.ExpiresAt != nil {
+		cp := *grant.ExpiresAt
+		grant.ExpiresAt = &cp
+	}
 	return grant
 }

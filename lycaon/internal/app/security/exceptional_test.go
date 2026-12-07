@@ -44,7 +44,7 @@ func TestExceptionalCapabilitiesReleasePermitsAtRunEndAndGrantsAtChatDisposal(t 
 	cancel()
 	previous := tools.ExternalAccessBuilder
 	t.Cleanup(func() { tools.SetExternalAccessBuilder(previous) })
-	testutil.FailErr(t, "bind exceptional capabilities", runtime.BuildExceptional(ctx, control, nil, func(string) bool { return false }, host.Resources, audit, func(h protection.DirectIPReconstructHook) { recovered = h }))
+	testutil.FailErr(t, "bind exceptional capabilities", runtime.BuildExceptional(ctx, control, nil, nil, func(string) bool { return false }, host.Resources, audit, func(h protection.DirectIPReconstructHook) { recovered = h }))
 	socket, owner := exceptionalSocketFixture(t)
 	t.Cleanup(runtime.Sockets.Close)
 	if !runtime.Sockets.GrantChat("chat", socket, "socket-grant", "checkpoint", "digest", nil) {
@@ -118,7 +118,7 @@ func (l failingExceptionalLifetime) RegisterDisposal(string, int, func(context.C
 func TestExceptionalSocketRuntimeClosesOnPartialWiringFailure(t *testing.T) {
 	failure := errors.New("session resources unavailable")
 	var runtime Runtime
-	err := runtime.BuildExceptional(t.Context(), &toolexecution.Capabilities{}, nil, nil, failingExceptionalLifetime{err: failure}, nil, nil)
+	err := runtime.BuildExceptional(t.Context(), &toolexecution.Capabilities{}, nil, nil, nil, failingExceptionalLifetime{err: failure}, nil, nil)
 	if !errors.Is(err, failure) {
 		t.Fatalf("wiring failure=%v", err)
 	}

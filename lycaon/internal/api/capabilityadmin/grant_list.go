@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/approvals"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,59 +70,8 @@ func (s *Inventory) fillGrantSessionTitles(ctx context.Context, grants []wire.Ap
 	}
 }
 
-func socketGrantToDomain(grant settings.ApprovalGrant) hitl.ApprovalGrant {
-	return hitl.ApprovalGrant{
-		ElevatedEffects: grant.ElevatedEffects,
-		ID:              grant.ID, Scope: grant.Scope,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(grant.Category), Pattern: grant.Pattern},
-		ProjectID: grant.ProjectID, ProjectDir: grant.ProjectDir, Title: grant.Title, Coverage: grant.Coverage,
-		GrantedAt: grant.GrantedAt, ExpiresAt: grant.ExpiresAt, ExpiresWhen: grant.ExpiresWhen,
-		ReaskWhen: grant.ReaskWhen, Witness: grant.Witness,
-		ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, Unavailable: grant.Unavailable, Source: grant.Source,
-	}
-}
-
-func chatSocketGrantsToDomain(rootSessionID string, grants []approvalstate.SocketChatGrant) []hitl.ApprovalGrant {
-	out := make([]hitl.ApprovalGrant, 0, len(grants))
-	for _, tg := range grants {
-		row := hitl.ApprovalGrant{
-			ID:            tg.ID,
-			Scope:         hitl.ApprovalGrantScopeChat,
-			Predicate:     hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategorySocketPath), Pattern: tg.ApprovedPath},
-			ChatSessionID: rootSessionID,
-			Title:         "Allow local service for this chat",
-			Coverage:      "connect to `" + tg.ApprovedPath + "`",
-			GrantedAt:     tg.CreatedAt,
-			ExpiresWhen:   hitl.ExpiresWhenChatDeleted,
-			ReaskWhen:     "the socket target, task, or confinement changes",
-			ApprovedPath:  tg.ApprovedPath,
-			ResolvedPath:  tg.ResolvedPath, Binding: tg.Binding, Unavailable: tg.Unavailable,
-			Source: "checkpoint",
-		}
-		if tg.ExpiresAt != nil {
-			expires := *tg.ExpiresAt
-			row.ExpiresAt = &expires
-			row.Title = "Allow local service for 1 day"
-			row.ExpiresWhen = hitl.ExpiresIn1DayOrChatDeleted
-		}
-		out = append(out, row)
-	}
-	return out
-}
-
 func (s *Inventory) approvalGrants(chat string) []hitl.ApprovalGrant {
 	domainGrants := s.Gate.ListGrants(chat)
-	if s.Sockets != nil {
-		if chat != "" {
-			domainGrants = append(domainGrants, chatSocketGrantsToDomain(chat, s.Sockets.ListChatGrants(chat))...)
-		} else {
-			for root, chatGrants := range s.Sockets.ListAllChatGrants() {
-				domainGrants = append(domainGrants, chatSocketGrantsToDomain(root, chatGrants)...)
-			}
-		}
-	}
-	domainGrants = append(domainGrants, s.directIPGrantsForList(chat)...)
-
 	for i := range domainGrants {
 		grant := &domainGrants[i]
 		if grant.Predicate.Category == string(settings.ApprovalCategoryHostResource) {

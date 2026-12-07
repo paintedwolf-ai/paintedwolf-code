@@ -86,7 +86,7 @@ func (r *socketOwnerReview) RequestCheckpoint(ctx context.Context, req hitl.Chec
 			chosen = option.ID
 		}
 		for _, delta := range option.Authority {
-			if option.Rung == hitl.ApprovalRungChat && delta.Kind == hitl.AuthoritySocketChat {
+			if option.Rung == hitl.ApprovalRungChat && (delta.Kind == hitl.AuthoritySocketChat || (delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Socket != nil)) {
 				chosen, socketChoice = option.ID, true
 			}
 		}
@@ -150,13 +150,13 @@ func testUnixSocketRecipientLifetime(t *testing.T, tokens bool) {
 	testutil.FailErr(t, "approval store", err)
 	defer approvals.Close()
 	authority := settings.NewRuleApprovalGate(approvals, settingstest.EmptySources())
-	runtime := approvalstate.NewSocketCapabilityRuntime()
+	runtime := approvalstate.NewSocketCapabilityRuntime(authority)
 	defer runtime.Close()
 	checkpoints := hitl.NewCheckpoints(hitl.NewSQLStore(database), &events.Publisher{Hub: events.NewMemoryHub()}, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}})
 	defer func() {
 		testutil.FailErr(t, "stop socket checkpoint owners", checkpoints.StopExpiryTimers(context.Background()))
 	}()
-	installer := &Installation{Gate: authority, Sockets: runtime, authorityMu: &sync.Mutex{}}
+	installer := &Installation{Gate: authority, authorityMu: &sync.Mutex{}}
 	checkpoints.Authority.SetApprovalAuthorityInstaller(installer)
 	review := &socketOwnerReview{Checkpoints: checkpoints, decisionContext: ctx}
 	registry := tools.NewDefaultRegistry()
@@ -246,17 +246,18 @@ func testUnixSocketRecipientLifetime(t *testing.T, tokens bool) {
 	if tokens {
 		runtime.Close()
 		testutil.FailErr(t, "stop old checkpoint owners", checkpoints.StopExpiryTimers(context.Background()))
-		restartedRuntime := approvalstate.NewSocketCapabilityRuntime()
+		restartedGate := settings.NewRuleApprovalGate(approvals, settingstest.EmptySources())
+		restartedRuntime := approvalstate.NewSocketCapabilityRuntime(restartedGate)
 		defer restartedRuntime.Close()
 		restarted := hitl.NewCheckpoints(hitl.NewSQLStore(database), &events.Publisher{Hub: events.NewMemoryHub()}, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}})
 		defer func() {
 			testutil.FailErr(t, "stop restarted token checkpoint owners", restarted.StopExpiryTimers(context.Background()))
 		}()
-		installer.Sockets = restartedRuntime
+		installer.Gate = restartedGate
 		restarted.Authority.SetApprovalAuthorityInstaller(installer)
 		review.Checkpoints = restarted
 		executor.Capabilities.SetSocketCapabilityRuntime(restartedRuntime)
-		executor.Approvals.SetCheckpointManager(ctx, review, authority)
+		executor.Approvals.SetCheckpointManager(ctx, review, restartedGate)
 		testutil.FailErr(t, "restore unavailable socket intent", restarted.Authority.RestoreChatGrants(ctx))
 		if len(restartedRuntime.ListChatGrants("root-1")) == 0 || len(restartedRuntime.AppliedGrants("root-1")) != 0 {
 			t.Fatal("restart lost socket intent or restored stale authority")
