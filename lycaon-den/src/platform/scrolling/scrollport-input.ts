@@ -13,6 +13,7 @@ type InputPorts = {
   measureGeometry<T>(run: () => T): T;
   nativeMaxOffsetY(): number;
   reconcilePinnedTail(): void;
+  measuredTail(refresh: boolean): { height: number; offset: number } | undefined;
   commitTailBound(offset: number): void;
   scheduleTailBoundReconcile(attempts: number): void;
   handOffHeldRange(offset: number, caller: string): void;
@@ -225,10 +226,13 @@ export class ScrollportInput {
     }
   }
 
-  reconcileGrowingViewportTail(height: number, tail: number): void {
+  reconcileGrowingViewportTail(): void {
+    if (!this.directInputLease || this.thumbGestureActive) return;
     const previous = this.lastViewportTail;
-    this.lastViewportTail = { height, offset: tail };
-    if (!previous || !this.directInputLease || this.thumbGestureActive || height <= previous.height) return;
+    const current = this.ports.measuredTail(true);
+    this.lastViewportTail = current;
+    if (!previous || !current || current.height <= previous.height) return;
+    const { height, offset: tail } = current;
     const offset = this.viewport.scrollTop;
     if (offset <= tail || offset > previous.offset + SCROLL_EPSILON_PX) return;
     // Growing into an unchanged content end must not turn a wheel's old offset into blank range.
@@ -250,6 +254,7 @@ export class ScrollportInput {
         caller,
         publish: false,
       });
+      this.lastViewportTail = this.thumbGestureActive ? undefined : this.ports.measuredTail(false);
       return;
     }
     if (this.ports.extentHeld() === 0) {
