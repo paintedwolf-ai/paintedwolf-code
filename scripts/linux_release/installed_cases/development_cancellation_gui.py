@@ -47,6 +47,31 @@ def _probe(turn, provider: PlannedCommandFixture, phase: str, script: str, host_
     return {**observation, 'message_id': receipt}
 
 
+def _card_stop(ui, card, deadline):
+    """Return the one Stop in the nearest container of the expanded card's body.
+
+    The card's disclosure button and body are siblings at a depth the toolkit
+    decides, so search outward and stop at the first container holding a Stop.
+    That container must expand no other disclosure, so the Stop is this card's.
+    """
+    ancestor = card.parent
+    for _ in range(6):
+        if ancestor is None:
+            return None
+        stops, expanded = [], []
+        for node in ui.descendants(ancestor, deadline):
+            if node.getRole() != ui.api.ROLE_PUSH_BUTTON:
+                continue
+            if node.name == 'Stop' and ui.visible(node):
+                stops.append(node)
+            elif node.name != card.name and node.getState().contains(ui.api.STATE_EXPANDED):
+                expanded.append(node)
+        if stops:
+            return stops[0] if len(stops) == 1 and not expanded else None
+        ancestor = ancestor.parent
+    return None
+
+
 def _action_card_stop(ui, command):
     deadline = time.monotonic() + 20
     opened = set()
@@ -73,10 +98,9 @@ def _action_card_stop(ui, command):
             cards = [n for n, _, target, _ in rows if target]
             groups = [n for n, group, _, _ in rows if group]
             if len(cards) == 1 and cards[0].getState().contains(ui.api.STATE_EXPANDED):
-                matching = [n for n in ui.descendants(cards[0].parent, deadline)
-                            if n.getRole() == ui.api.ROLE_PUSH_BUTTON and n.name == 'Stop' and ui.visible(n)]
-                if len(matching) == 1:
-                    return matching[0]
+                stop = _card_stop(ui, cards[0], deadline)
+                if stop is not None:
+                    return stop
             key, candidates = ('card', cards) if cards else ('group', groups)
             if len(candidates) == 1 and key not in opened:
                 candidate = candidates[0]

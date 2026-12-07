@@ -633,13 +633,19 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
         command = '/usr/bin/python3 -I /w/development-stop.py primary'
 
         class Node:
-            def __init__(self, name, children=()):
-                self.name, self.children, self.expanded, self.parent = name, list(children), False, None
-                for child in self.children:
-                    child.parent = self
+            def __init__(self, name, children=(), role=43):
+                self.name, self.role, self.expanded, self.parent = name, role, False, None
+                self.children = []
+                for child in children:
+                    self.add(child)
+
+            def add(self, child):
+                child.parent = self
+                self.children.append(child)
+                return child
 
             def getRole(self):
-                return api.ROLE_PUSH_BUTTON
+                return self.role
 
             def getState(self):
                 return SimpleNamespace(contains=lambda state: state == api.STATE_EXPANDED and self.expanded)
@@ -647,23 +653,29 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
             def queryAction(self):
                 return SimpleNamespace(nActions=1, doAction=lambda index: setattr(self, 'expanded', True) or True)
 
-        other_stop, stop = Node('Stop'), Node('Stop')
-        card = Node('Start background job, ' + command + ' &')
-        Node('card body', [card, stop])
-        group = Node('Running programs, running, 1')
-        flat = [group, card, other_stop]
-        ui = SimpleNamespace(api=api, app=SimpleNamespace(observations={}), visible=lambda node: True,
-                             windows=lambda deadline: [(None, 'window')])
+        def tree(root):
+            if root.name == 'panel' and not card.expanded:
+                return [root]
+            return [root, *(node for child in root.children for node in tree(child))]
 
-        def descendants(root, deadline):
-            if root == 'window':
-                return list(flat) + ([stop] if card.expanded else [])
-            return [node for node in root.children if node is not stop or card.expanded]
-        ui.descendants = descendants
+        card = Node('Start background job, ' + command + ' &')
+        stop = Node('Stop')
+        shell = Node('shell', [Node('header', [card], role=0), Node('panel', [stop], role=0)], role=0)
+        group = Node('Running programs, running, 1')
+        window = Node('window', [group, shell, Node('Stop')], role=0)
+        ui = SimpleNamespace(api=api, app=SimpleNamespace(observations={}), visible=lambda node: True,
+                             windows=lambda deadline: [(None, window)], descendants=lambda root, deadline: tree(root))
         with patch.object(cancellation.time, 'sleep'):
             self.assertIs(cancellation._action_card_stop(ui, command), stop)
         self.assertTrue(card.expanded)
         self.assertFalse(group.expanded)
+
+        other = shell.add(Node('Start background job, other &'))
+        other.expanded = True
+        self.assertIsNone(cancellation._card_stop(ui, card, 0))
+        shell.children.remove(other)
+        shell.children[1].children.append(Node('Stop'))
+        self.assertIsNone(cancellation._card_stop(ui, card, 0))
 
         card.name, card.expanded = 'Start background job, unrelated &', False
         clock = itertools.count(0, 5)
