@@ -1,17 +1,13 @@
 package sourceledger
 
 import (
-	"context"
 	"fmt"
 	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -38,19 +34,7 @@ func TestCommandWindowStartInventoryContainsEveryEarlierWrite(t *testing.T) {
 	repochangetest.Watch(t, root)
 	repochangetest.Acquire(t)
 
-	var waits atomic.Int64
-	restoreWait := repochange.UseQuietWait(func(waitCtx context.Context, d time.Duration) bool {
-		waits.Add(1)
-		timer := time.NewTimer(d)
-		select {
-		case <-waitCtx.Done():
-			timer.Stop()
-			return false
-		case <-timer.C:
-			return true
-		}
-	})
-	t.Cleanup(restoreWait)
+	waits := repochangetest.CountQuietWaits(t)
 
 	rng := rand.New(rand.NewPCG(301, 302))
 	live := []string{"seed.go"}

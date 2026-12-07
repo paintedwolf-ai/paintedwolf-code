@@ -55,20 +55,7 @@ func snapshotContentHashes(t *testing.T, store *Store, snapshot Snapshot) map[st
 
 func countQuietWaits(t *testing.T) *atomic.Int64 {
 	t.Helper()
-	var waits atomic.Int64
-	restore := repochange.UseQuietWait(func(ctx context.Context, d time.Duration) bool {
-		waits.Add(1)
-		timer := time.NewTimer(d)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return false
-		case <-timer.C:
-			return true
-		}
-	})
-	t.Cleanup(restore)
-	return &waits
+	return repochangetest.CountQuietWaits(t)
 }
 
 // TestSettledCaptureContainsEveryEarlierWrite verifies I2 (and I1 on Store.Ensure):

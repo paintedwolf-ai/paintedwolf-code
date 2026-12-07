@@ -28,11 +28,12 @@ func TestSettleProvenNeverWaitsOnClock(t *testing.T) {
 	t.Cleanup(r.CloseAll)
 
 	var waits atomic.Int64
-	restoreWait := r.debounce.useWait(func(waitCtx context.Context, d time.Duration) bool {
+	r.debounce.mu.Lock()
+	r.debounce.wait = func(waitCtx context.Context, d time.Duration) bool {
 		waits.Add(1)
 		return waitTimer(waitCtx, d)
-	})
-	t.Cleanup(restoreWait)
+	}
+	r.debounce.mu.Unlock()
 
 	r.Ensure(ctx, root)
 	r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
@@ -123,10 +124,12 @@ func TestSettleUnwatchedNeverReportsQuietAndDeliversBursts(t *testing.T) {
 		r.debounce.mu.Unlock()
 
 		var waits atomic.Int64
-		r.debounce.useWait(func(waitCtx context.Context, d time.Duration) bool {
+		r.debounce.mu.Lock()
+		r.debounce.wait = func(waitCtx context.Context, d time.Duration) bool {
 			waits.Add(1)
 			return waitTimer(waitCtx, d)
-		})
+		}
+		r.debounce.mu.Unlock()
 
 		root := t.TempDir()
 		expectBurst := true
@@ -153,6 +156,8 @@ func TestSettleUnwatchedNeverReportsQuietAndDeliversBursts(t *testing.T) {
 			r.mu.Lock()
 			r.replacing[key] = &replacementFence{}
 			r.mu.Unlock()
+		case stateKindCount:
+			t.Fatalf("unexpected sentinel stateKind %d", kind)
 		}
 
 		wantPaths := map[string]bool{}

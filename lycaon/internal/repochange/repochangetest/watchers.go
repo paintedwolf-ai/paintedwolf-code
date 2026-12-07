@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,6 +73,27 @@ func DisableSentinel(t testing.TB) {
 	deny := func(string, string) bool { return false }
 	previous := repochange.SentinelDeviceCheckForTest.Swap(&deny)
 	t.Cleanup(func() { repochange.SentinelDeviceCheckForTest.Store(previous) })
+}
+
+// CountQuietWaits counts timed waits taken through repochange.WaitQuiet until
+// test cleanup runs.
+func CountQuietWaits(t testing.TB) *atomic.Int64 {
+	t.Helper()
+	var waits atomic.Int64
+	fn := func(ctx context.Context, d time.Duration) bool {
+		waits.Add(1)
+		timer := time.NewTimer(d)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+			return true
+		}
+	}
+	previous := repochange.QuietWaitForTest.Swap(&fn)
+	t.Cleanup(func() { repochange.QuietWaitForTest.Store(previous) })
+	return &waits
 }
 
 // HoldDelivery blocks observer delivery for root until release is called (or
