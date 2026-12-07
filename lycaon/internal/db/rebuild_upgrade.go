@@ -164,13 +164,14 @@ func sealRebuiltStore(ctx context.Context, path string) error {
 		}
 		// SQLite's PRAGMA journal_mode=DELETE returns SQLITE_BUSY immediately
 		// without invoking busy_timeout while another handle holds a WAL/SHM lock.
-		if !isSQLiteBusy(err) || time.Now().After(deadline) {
+		if !isSQLiteBusy(err) {
 			return err
 		}
-		wait := min(delay, time.Until(deadline))
-		if wait <= 0 {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			return err
 		}
+		wait := min(delay, remaining)
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
