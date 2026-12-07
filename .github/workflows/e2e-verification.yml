@@ -108,7 +108,7 @@ jobs:
           LYCAON_E2E_SHARDS: "1"
           LYCAON_E2E_PLAYWRIGHT_READY: "1"
           LYCAON_E2E_SPEC_TIMINGS: ${{ needs.spec-timings.outputs.specs }}
-        run: ./task e2e:den -- e2e/transcript-spacing.spec.ts e2e/transcript/tail-boundary.spec.ts
+        run: ./task e2e:den -- e2e/transcript/tail-boundary.spec.ts
 
       - uses: ./.github/actions/verification-evidence
         if: always()

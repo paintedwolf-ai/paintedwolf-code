@@ -21,7 +21,7 @@ permissions:
 
 # Keep this nonpublishing replay separate from the scheduled nightly.
 concurrency:
-  group: r11-transcript-geometry-trace-${{ inputs.suite }}
+  group: r11-approval-viewport-growth-${{ inputs.suite }}
   cancel-in-progress: false
 
 jobs:
