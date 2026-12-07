@@ -24,6 +24,7 @@ import (
 
 type capabilityReviewRootsKey struct{}
 type capabilityReviewSecretKey struct{}
+type preInvokeToolPolicyApprovedKey struct{}
 
 // Secret targets remain available until every capability replays the held subject.
 func approveCapabilitySecretPermission(ctx context.Context, tc tools.ToolContext, permission *hitl.SecretPermission) {
@@ -86,7 +87,12 @@ func (e *Executor) reviewPreInvokeApprovals(
 		if errors.Is(err, hitl.ErrNoCommonApprovalDuration) {
 			return ctx, nil
 		}
-		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, toolrejection.ApprovalPlanInvalid())
+		reject := toolrejection.ApprovalPlanInvalid()
+		if reject.Data == nil {
+			reject.Data = map[string]any{}
+		}
+		reject.Data["reason"] = err.Error()
+		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
 	raise := e.buildComposedApprovalRaise(action, plan, decision, collected, tc)
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, raise)
@@ -115,6 +121,9 @@ func (e *Executor) reviewPreInvokeApprovals(
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
 	e.commitPreRunEgressApprovals(ctx, collected.pendingEgress)
+	if collected.toolPolicyReview != nil {
+		ctx = context.WithValue(ctx, preInvokeToolPolicyApprovedKey{}, final)
+	}
 	if raise.SecretScreenHit && collected.secretPermission != nil {
 		ctx = context.WithValue(ctx, capabilityReviewSecretKey{}, collected.secretPermission)
 	}
@@ -247,7 +256,15 @@ func (e *Executor) collectPreInvokeApprovals(
 			}
 		}
 		if len(out.reviews) > before {
-			prepCtx = context.WithValue(prepCtx, capabilityReviewRootsKey{}, request.WriteRoots)
+			canonRoots := make([]string, 0, len(request.WriteRoots))
+			for _, root := range request.WriteRoots {
+				if c := pathgrant.Canonical(root); c != "" {
+					canonRoots = append(canonRoots, c)
+				} else {
+					canonRoots = append(canonRoots, root)
+				}
+			}
+			prepCtx = context.WithValue(prepCtx, capabilityReviewRootsKey{}, canonRoots)
 		}
 	}
 	if request != nil && prepTC.Invocation.Contract.Supports(toolcontract.CapabilityReadPath) {

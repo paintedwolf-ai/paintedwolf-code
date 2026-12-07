@@ -361,6 +361,15 @@ func (e *Executor) applyPreInvokePolicy(
 	if decision.RequiresApproval {
 		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)), "")
 	}
+	if preApproved, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(*hitl.CheckpointResponse); ok && hitl.CheckpointAuthorizes(preApproved) && decision.RequiresApproval {
+		if reviewedApproval := decision.Approval; reviewedApproval != nil {
+			tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), reviewedApproval.FileAccess...)
+			policyEval = e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(policyEval), reviewedApproval)
+			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(policyEval), preApproved)
+		}
+		return args, nil
+	}
 	for decision.RequiresApproval {
 		if e.Approvals.checkpointMgr == nil {
 			return nil, fmt.Errorf("tool approval checkpoints not configured")
