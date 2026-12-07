@@ -40,7 +40,7 @@ def observed_file(path: Path) -> dict:
         os.close(descriptor)
 
 
-def x11_editor_keyboard(ui, actor: EntryFocus) -> bool:
+def x11_owned_entry_keyboard(ui, actor: EntryFocus, commands: list[list[str]]) -> bool:
     env = ui._x11_session_env()
     if env is None:
         return False
@@ -54,17 +54,21 @@ def x11_editor_keyboard(ui, actor: EntryFocus) -> bool:
     frame = focus['frame']
     if ui._x11_window_local_client_pid(env, window) != frame['pid']:
         raise CaseUnavailable('active X11 window belongs to another process')
+    for command in commands:
+        if actor.observe() != focus or not ui._x11_window_is_owned_active(env, tool, window, frame):
+            raise CaseUnavailable('owned X11 editor lost focus before keyboard delivery')
+        subprocess.run([tool, *command], env=env, check=True, capture_output=True, timeout=10)
+    return True
+
+
+def x11_editor_keyboard(ui, actor: EntryFocus) -> bool:
     commands = [['key', '--clearmodifiers', 'ctrl+a']]
     for line in EDITOR_TEXT.splitlines(keepends=True):
         commands.append(['type', '--clearmodifiers', '--delay', '5', '--', line.removesuffix('\n')])
         if line.endswith('\n'):
             commands.append(['key', '--clearmodifiers', 'Return'])
     commands.append(['key', '--clearmodifiers', 'ctrl+s'])
-    for command in commands:
-        if actor.observe() != focus or not ui._x11_window_is_owned_active(env, tool, window, frame):
-            raise CaseUnavailable('owned X11 editor lost focus before keyboard delivery')
-        subprocess.run([tool, *command], env=env, check=True, capture_output=True, timeout=10)
-    return True
+    return x11_owned_entry_keyboard(ui, actor, commands)
 
 
 def fixed_editor_keyboard(app, ui, path: Path, native=None) -> dict:
@@ -176,9 +180,15 @@ def edit_and_find(app, path: Path) -> tuple[dict, dict]:
                 from ..installed_input.guest import perform
                 observations['editor_search_keyboard'] = {'physical_vm_keyboard': perform(
                     native['binding'], native['vm_id'], EntryFocus(app, ui, 'Find'), operation='editor-find-needle-v1')}
+            elif ui._x11_session_env() is not None:
+                actor = EntryFocus(app, ui, 'Find')
+                commands = [['key', '--clearmodifiers', 'ctrl+a'],
+                            ['type', '--clearmodifiers', '--delay', '5', '--', 'qualification needle']]
+                if not x11_owned_entry_keyboard(ui, actor, commands):
+                    raise CaseUnavailable('owned X11 Find keyboard transport unavailable')
+                observations['editor_search_keyboard'] = {'transport': 'x11-xtest'}
             else:
-                ui.fill(ui.api.ROLE_ENTRY, 'Find', 'qualification needle',
-                        prefer_keyboard=ui._x11_session_env() is not None)
+                ui.fill(ui.api.ROLE_ENTRY, 'Find', 'qualification needle')
         observations.update(saved_file=disk, normal_find_input_action=True,
             remaining_requirements=['search-result-and-navigation-witness', 'applied-edit-review-interaction',
                                     'owned-project-cleanup'])
