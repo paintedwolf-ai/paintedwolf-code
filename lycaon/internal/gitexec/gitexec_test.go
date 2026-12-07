@@ -522,7 +522,7 @@ func TestBuildEnvRestoresResolvedSSHAgentSocket(t *testing.T) {
 	e := productionExecution()
 	e.emptyHooksDir = func() (string, error) { return t.TempDir(), nil }
 	e.agentSocket = func(context.Context) string { return "/private/tmp/launchd/agent.sock" }
-	env, err := e.buildEnv(t.Context(), "/bundle/bin/git", Opts{Profile: ProfileNetwork})
+	env, err := e.buildEnv(t.Context(), "/bundle/bin/git", Opts{Profile: ProfileNetwork}, false)
 	testutil.FailErr(t, "buildEnv", err)
 	found := false
 	for _, entry := range env {
@@ -540,5 +540,14 @@ type stubHostConfig struct {
 	ssh    string
 }
 
-func (s stubHostConfig) HelperFor(context.Context, string) string { return s.helper }
-func (s stubHostConfig) SSHCommand(context.Context) string        { return s.ssh }
+func (s stubHostConfig) HelperFor(context.Context, string) string        { return s.helper }
+func (s stubHostConfig) SSHCommand(context.Context) string               { return s.ssh }
+func (s stubHostConfig) SigningConfig(context.Context) HostSigningConfig { return HostSigningConfig{} }
+
+func (e execution) buildArgv(ctx context.Context, cwd string, opts Opts, args []string) ([]string, networkFacts, error) {
+	hostSigning, err := e.hostSigningEntries(ctx, opts)
+	if err != nil {
+		return nil, networkFacts{}, err
+	}
+	return e.buildArgvWithSigning(ctx, cwd, opts, args, hostSigning)
+}

@@ -18,6 +18,7 @@ type Props = {
   projectId?: string;
   rootRefs?: readonly import("../../api/project-path.ts").ResolveProjectRoot[];
   exploreContext?: CitationExploreContext;
+  revealSessionId?: string;
   onExplore?: (query: string) => void;
 };
 
@@ -45,6 +46,7 @@ export function CitationEvidenceSection(props: Props) {
             projectId={props.projectId}
             rootRefs={props.rootRefs}
             exploreContext={props.exploreContext}
+            revealSessionId={props.revealSessionId}
             onExplore={props.onExplore}
           />
         </section>
