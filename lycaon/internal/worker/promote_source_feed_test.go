@@ -498,10 +498,10 @@ func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (ap
 	return out, len(raw)
 }
 
-// Landing seven large files (each past MaxFileEditBytes) retains no file text,
-// counts files_omitted == 7, keeps the stored row serialized size small and
-// completely independent of the promoted byte volume, and projects "7 files
-// changed" on the action card.
+// Helper-level MergeService.PromoteOverlay check (full end-to-end tool +
+// transcript persistence proof lives in TestPromoteOverlayStoredTranscriptRowBoundedEndToEnd):
+// landing seven large files (each past MaxFileEditBytes) retains no file text,
+// counts files_omitted == 7, and projects "7 files changed" on the action card.
 func TestPromoteOverlayLargeFilesRowSizeIndependentOfPromotedBytes(t *testing.T) {
 	const fileCount = 7
 	// Both sizes exceed MaxFileEditBytes while remaining under MaxRevisionContentBytes.
