@@ -13,7 +13,9 @@ import (
 
 // TestBR07KickStateTableRenderMatrix renders every row of the BR07 kick state
 // table from oar-and-prompts-contract.md#br07 through KickEngine + real template
-// so the complete matrix can be captured as PR evidence (invariant I10).
+// so the complete matrix can be captured as PR evidence (invariant I10) and
+// verifies that no row claims settlement or promises direct work while a
+// decision, overlay disposition, or acknowledgement is still outstanding.
 func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
 	profiles, err := sandbox.LoadToolProfiles()
@@ -44,6 +46,7 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 		resultsPending  int
 		directReturns   bool
 		decisionPending bool
+		genuinelyClear  bool
 	}{
 		{
 			name:        "disposition=pending, unack, siblings=1, results_pending=1",
@@ -56,12 +59,12 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 			siblings: 0, resultsPending: 1, directReturns: true,
 		},
 		{
-			name:        "disposition=landed, unack, siblings=0, results_pending=0, direct_work_returns=true",
+			name:        "disposition=landed, unack, decision_pending=false, siblings=0, results_pending=0, direct_work_returns=true",
 			disposition: "landed", acknowledged: false, changed: []string{"src/app.go"},
 			siblings: 0, resultsPending: 0, directReturns: true,
 		},
 		{
-			name:        "disposition=rejected, unack, siblings=0, results_pending=0, direct_work_returns=false",
+			name:        "disposition=rejected, unack, decision_pending=false, siblings=0, results_pending=0, direct_work_returns=false",
 			disposition: "rejected", acknowledged: false, changed: []string{"src/app.go"},
 			siblings: 0, resultsPending: 0, directReturns: false,
 		},
@@ -71,9 +74,19 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 			siblings: 2, resultsPending: 0, directReturns: false,
 		},
 		{
-			name:        "disposition=landed, ack, decision_pending=true, siblings=0, results_pending=0",
+			name:        "disposition=landed, ack, decision_pending=true, siblings=0, results_pending=0, direct_work_returns=true",
 			disposition: "landed", acknowledged: true, changed: []string{"src/app.go"},
 			siblings: 0, resultsPending: 0, directReturns: true, decisionPending: true,
+		},
+		{
+			name:        "disposition=landed, ack, decision_pending=false, siblings=0, results_pending=0, direct_work_returns=true (genuinely clear)",
+			disposition: "landed", acknowledged: true, changed: []string{"src/app.go"},
+			siblings: 0, resultsPending: 0, directReturns: true, genuinelyClear: true,
+		},
+		{
+			name:        "disposition=landed, ack, decision_pending=false, siblings=0, results_pending=0, direct_work_returns=false (genuinely clear)",
+			disposition: "landed", acknowledged: true, changed: []string{"src/app.go"},
+			siblings: 0, resultsPending: 0, directReturns: false, genuinelyClear: true,
 		},
 	}
 
@@ -99,6 +112,7 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 				Reader:            reader,
 				WorkersInFlight:   row.siblings,
 				PendingOverlays:   row.resultsPending,
+				DecisionPending:   row.decisionPending,
 				DirectWorkReturns: row.directReturns,
 				CompletedResult: map[string]any{
 					"worker":        "builder",
@@ -115,6 +129,31 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 				t.Fatalf("empty render for %s", row.name)
 			}
 			kicks.AckPendingNudge("s1", lease)
+
+			// Guard against I10 contradictions: never claim every result is settled
+			// or promise direct work while workers, pending overlays, an open
+			// decision, or unacknowledged result remain outstanding.
+			if !row.genuinelyClear {
+				if strings.Contains(out, "every result is settled") {
+					t.Fatalf("%s: contradictory settlement claim while action is outstanding:\n%s", row.name, out)
+				}
+				if strings.Contains(out, "The remaining work is yours") {
+					t.Fatalf("%s: contradictory direct-work promise while action is outstanding:\n%s", row.name, out)
+				}
+			} else {
+				if !strings.Contains(out, "every result is settled") {
+					t.Fatalf("%s: genuinely clear state missing settlement line:\n%s", row.name, out)
+				}
+				if row.directReturns && !strings.Contains(out, "The remaining work is yours") {
+					t.Fatalf("%s: direct_work_returns=true missing direct-work line:\n%s", row.name, out)
+				}
+				if !row.directReturns && strings.Contains(out, "The remaining work is yours") {
+					t.Fatalf("%s: direct_work_returns=false must not promise direct work:\n%s", row.name, out)
+				}
+			}
+			if row.siblings == 0 && !row.genuinelyClear && !strings.Contains(out, "No worker is running.") {
+				t.Fatalf("%s: zero-worker state must preserve zero-worker count:\n%s", row.name, out)
+			}
 			t.Logf("\n--- ROW: %s ---\n%s\n", row.name, out)
 		})
 	}

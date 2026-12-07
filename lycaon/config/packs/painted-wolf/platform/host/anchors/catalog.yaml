@@ -69,6 +69,7 @@ anchors:
         child_session_id: { type: string }
         siblings_in_flight: { type: int }
         results_pending: { type: int }
+        decision_pending: { type: bool }
         direct_work_returns: { type: bool }
 
   - id: phase.advanced

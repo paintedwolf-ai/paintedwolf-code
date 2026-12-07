@@ -168,8 +168,11 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		itemRenderCtx := renderCtx
 		if anchor.SameInform(kickID, anchor.WorkerTaskFinished) {
 			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
-			if subject != "" && subject == observedSubject && observed.HasNotice {
-				itemRenderCtx.CompletedResult = observed.Notice
+			if subject != "" && subject == observedSubject {
+				itemRenderCtx.DecisionPending = observed.Facts.DecisionPending
+				if observed.HasNotice {
+					itemRenderCtx.CompletedResult = observed.Notice
+				}
 			}
 		}
 		nudge, lease, ok, err := kicks.RenderPendingNudge(ctx, sessionID, itemRenderCtx)
