@@ -4,16 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -21,7 +26,9 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -302,7 +309,7 @@ func TestReadPathAuthorizeAsksForKeyMaterial(t *testing.T) {
 	if checkpoints.requested == nil {
 		t.Fatal("a key-material read must mint a card")
 	}
-	if !got.Raised || !got.Authorized || got.ProposedReadPath != proposed {
+	if !got.Raised || !got.Authorized || got.ProposedReadPath != pathgrant.Canonical(proposed) {
 		t.Fatalf("approved key-material read = %+v", got)
 	}
 }
@@ -441,8 +448,9 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 					t.Fatalf("read decision=%+v card=%+v", got, checkpoints.requested)
 				}
 				option := checkpoints.requested.ApprovalPlan.Options[0]
+				canonPath := pathgrant.Canonical(path)
 				if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityReadPathChat ||
-					!slices.Equal(option.Authority[0].ReadPaths, []string{path}) {
+					!slices.Equal(option.Authority[0].ReadPaths, []string{canonPath}) {
 					t.Fatalf("read approval authority=%+v", option.Authority)
 				}
 				if approved {
@@ -451,7 +459,7 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 					broker.ReadRuntime.GrantChat(delta.ChatSession(), delta.ReadPaths[0], delta.Grant.ID, "cp-1", nil)
 				}
 				paths := broker.SessionReadPaths(t.Context(), "sess", "")
-				if approved && !slices.Equal(paths, []string{path}) || !approved && len(paths) != 0 {
+				if approved && !slices.Equal(paths, []string{canonPath}) || !approved && len(paths) != 0 {
 					t.Fatalf("read grants=%v approved=%v", paths, approved)
 				}
 				if approved {
@@ -552,5 +560,308 @@ func TestWriteRootBrokerReviewsAncestorOfControlPlane(t *testing.T) {
 	}
 	if roots := runtime.SessionWriteRoots("session"); len(roots) != 0 {
 		t.Fatalf("decline left session write roots %v", roots)
+	}
+}
+
+// TestCrossGatePathAgreement verifies that settings lease, write-root runtime
+// broker, native grantedpath + projectpaths gate, and confine boundary give the
+// same verdict for the same grant and target — including the four probe rows
+// from evidence §3 that previously disagreed, plus a pre-UA03 non-canonical
+// stored grant.
+func TestCrossGatePathAgreement(t *testing.T) {
+	base := t.TempDir()
+	realBase := pathgrant.Canonical(base)
+	linkParent := t.TempDir()
+	aliasBase := filepath.Join(linkParent, "alias")
+	testutil.FailErr(t, "create alias symlink", os.Symlink(base, aliasBase))
+
+	exchangeAlias := filepath.Join(aliasBase, "Exchange")
+	exchangeCanon := filepath.Join(realBase, "Exchange")
+	testutil.FailErr(t, "mkdir Exchange", os.MkdirAll(exchangeCanon, 0o755))
+
+	fileInsideAlias := filepath.Join(exchangeAlias, "main.swift")
+	fileInsideCanon := filepath.Join(exchangeCanon, "main.swift")
+	fileCaseVariant := filepath.Join(realBase, "exchange", "MAIN.SWIFT")
+	siblingOutside := filepath.Join(realBase, "Other", "file.txt")
+	missingFolderAlias := filepath.Join(aliasBase, "NewDir")
+	missingFileCanon := filepath.Join(realBase, "NewDir", "out.txt")
+
+	folds := confine.FoldsCase(realBase)
+	projectDir := t.TempDir()
+
+	type row struct {
+		name      string
+		grantPath string
+		tree      bool
+		target    string
+		want      bool
+	}
+	rows := []row{
+		{
+			name:      "folder grant covers file inside",
+			grantPath: exchangeAlias,
+			tree:      true,
+			target:    fileInsideAlias,
+			want:      true,
+		},
+		{
+			name:      "folder grant via alias covers canonical folder",
+			grantPath: exchangeAlias,
+			tree:      true,
+			target:    exchangeCanon,
+			want:      true,
+		},
+		{
+			name:      "canonical exact grant covers raw alias spelling",
+			grantPath: exchangeCanon,
+			tree:      false,
+			target:    exchangeAlias,
+			want:      true,
+		},
+		{
+			name:      "folder grant covers case-variant file iff volume folds case",
+			grantPath: exchangeAlias,
+			tree:      true,
+			target:    fileCaseVariant,
+			want:      folds,
+		},
+		{
+			name:      "missing folder grant via alias covers missing canonical descendant",
+			grantPath: missingFolderAlias,
+			tree:      true,
+			target:    missingFileCanon,
+			want:      true,
+		},
+		{
+			name:      "folder grant does not cover sibling outside",
+			grantPath: exchangeAlias,
+			tree:      true,
+			target:    siblingOutside,
+			want:      false,
+		},
+		{
+			name:      "exact file grant covers canonical file",
+			grantPath: fileInsideAlias,
+			tree:      false,
+			target:    fileInsideCanon,
+			want:      true,
+		},
+		{
+			name:      "exact file grant does not cover sibling",
+			grantPath: fileInsideAlias,
+			tree:      false,
+			target:    siblingOutside,
+			want:      false,
+		},
+	}
+
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			assertCrossGatePathAgreementRow(t, projectDir, tc.name, tc.grantPath, tc.tree, tc.target, tc.want)
+		})
+	}
+
+	t.Run("pre-UA03 non-canonical stored durable grant still matches", func(t *testing.T) {
+		store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+		testutil.FailErr(t, "NewApprovalStoreAt", err)
+		_, err = store.UpsertGlobalGrant(settings.ApprovalGrant{
+			ID:                "legacy-wr",
+			Scope:             hitl.ApprovalGrantScopeDevice,
+			Category:          settings.ApprovalCategoryWriteRoot,
+			Pattern:           exchangeAlias,
+			Title:             "Allow for this device",
+			GrantedByPersonID: testutil.HostOwner().ID,
+			GrantedAt:         time.Now().UTC(),
+		})
+		testutil.FailErr(t, "UpsertGlobalGrant legacy write_root", err)
+
+		gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+		if !gate.GrantCovers(hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{
+				Tool: "write_root",
+				Args: map[string]any{"proposed_write_root": fileInsideCanon},
+			},
+			Scope: hitl.ActionScope{SessionID: "s1", ProjectID: "p1", ProjectDir: projectDir},
+		}) {
+			t.Fatalf("legacy non-canonical durable write_root grant %q failed to cover canonical target %q", exchangeAlias, fileInsideCanon)
+		}
+	})
+}
+
+func assertCrossGatePathAgreementRow(t *testing.T, projectDir, name, grantPath string, tree bool, target string, want bool) {
+	t.Helper()
+	const (
+		sessionID = "sess-agree"
+		projectID = "proj-agree"
+	)
+
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	now := time.Now().UTC()
+
+	var settingsVerdict bool
+	if tree {
+		_, err := gate.ApplyGrant(hitl.ApprovalGrant{
+			ID:            "g-wr",
+			Scope:         hitl.ApprovalGrantScopeChat,
+			ChatSessionID: sessionID,
+			ProjectID:     projectID,
+			ProjectDir:    projectDir,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: string(settings.ApprovalCategoryWriteRoot),
+				Pattern:  grantPath,
+			},
+			GrantedAt: now,
+		})
+		testutil.FailErr(t, "ApplyGrant write_root", err)
+		settingsVerdict = gate.GrantCovers(hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{
+				Tool: "write_root",
+				Args: map[string]any{"proposed_write_root": target},
+			},
+			Scope: hitl.ActionScope{SessionID: sessionID, ProjectID: projectID, ProjectDir: projectDir},
+		})
+	} else {
+		_, err := gate.ApplyGrant(hitl.ApprovalGrant{
+			ID:            "g-path",
+			Scope:         hitl.ApprovalGrantScopeChat,
+			ChatSessionID: sessionID,
+			ProjectID:     projectID,
+			ProjectDir:    projectDir,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: string(settings.ApprovalCategoryPath),
+				Pattern:  grantPath,
+			},
+			Witness:   hitl.BoundaryWitness(hitl.Contained{}),
+			GrantedAt: now,
+		})
+		testutil.FailErr(t, "ApplyGrant exact path", err)
+		settingsVerdict = gate.GrantCovers(hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{
+				Tool:  "write",
+				Files: []string{target},
+			},
+			Scope: hitl.ActionScope{SessionID: sessionID, ProjectID: projectID, ProjectDir: projectDir},
+		})
+	}
+
+	gpRT := grantedpath.NewRuntime()
+	_, err = gpRT.Grant(sessionID, grantedpath.Grant{
+		ID:   "g-native",
+		Path: grantPath,
+		Mode: grantedpath.ModeWrite,
+		Tree: tree,
+	})
+	testutil.FailErr(t, "grantedpath.Runtime.Grant", err)
+	_, gpVerdict := gpRT.Covers(sessionID, projectID, target, grantedpath.ModeWrite)
+
+	release := projectpaths.SetGrantedAccessSource(func(rootSession, projID, abs string, write bool) (projectpaths.Access, bool) {
+		mode := grantedpath.ModeRead
+		if write {
+			mode = grantedpath.ModeWrite
+		}
+		g, ok := gpRT.Covers(rootSession, projID, abs, mode)
+		if !ok {
+			return projectpaths.Access{}, false
+		}
+		return projectpaths.Access{Path: g.Path, Tree: g.Tree}, true
+	})
+	defer release()
+
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: projectID},
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{{ID: "root", Path: projectDir, IsPrimary: true}},
+			ActiveRootID: "root",
+		},
+	}
+	_, ppErr := projectpaths.ResolveWrite(t.Context(), nil, tctx, target)
+	nativeGateVerdict := ppErr == nil
+
+	var boundaryVerdict bool
+	if tree {
+		boundaryVerdict = confine.PathWithinRoots(pathgrant.Canonical(target), []string{pathgrant.Canonical(grantPath)})
+	} else {
+		boundaryVerdict = confine.PathEqual(pathgrant.Canonical(target), pathgrant.Canonical(grantPath))
+	}
+
+	brokerVerdict := want
+	if tree {
+		wrRT := approvalstate.NewSandboxPathGrantRuntime()
+		wrRT.GrantSessionWriteRoot(sessionID, grantPath)
+		broker := &WriteRootCheckpointBroker{
+			Checkpoints: &cannedWriteRootCheckpoints{approve: false},
+			Runtime:     wrRT,
+		}
+		res, err := broker.Authorize(context.Background(), command.SandboxWriteRootAsk{
+			SessionID:         sessionID,
+			ProjectID:         projectID,
+			ProjectDir:        projectDir,
+			ProposedWriteRoot: target,
+		})
+		testutil.FailErr(t, "WriteRootCheckpointBroker.Authorize", err)
+		brokerVerdict = res.Authorized
+	}
+
+	if settingsVerdict != want || gpVerdict != want || nativeGateVerdict != want || boundaryVerdict != want || brokerVerdict != want {
+		t.Fatalf("gate disagreement for %s (want=%v): settings=%v grantedpath=%v projectpaths=%v boundary=%v broker=%v",
+			name, want, settingsVerdict, gpVerdict, nativeGateVerdict, boundaryVerdict, brokerVerdict)
+	}
+}
+
+func TestCapabilityRequestPreservesSpellingAndBrokerMatchesCanonical(t *testing.T) {
+	base := t.TempDir()
+	linkParent := t.TempDir()
+	aliasDir := filepath.Join(linkParent, "alias")
+	testutil.FailErr(t, "create alias symlink", os.Symlink(base, aliasDir))
+
+	cases := []struct {
+		name      string
+		requested string
+	}{
+		{name: "symlinked prefix", requested: filepath.Join(aliasDir, "work")},
+	}
+	if runtime.GOOS == "darwin" {
+		cases = append(cases, struct {
+			name      string
+			requested string
+		}{name: "macOS /tmp spelling", requested: "/tmp/pw-ua01-spelling-check"})
+	}
+
+	projectDir := t.TempDir()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{
+				"capability_request": map[string]any{"write_root": tc.requested},
+			})
+			if reject != nil {
+				t.Fatalf("ParseCapabilityRequest(%q) rejected: %+v", tc.requested, reject)
+			}
+			if len(parsed.WriteRoots) != 1 || parsed.WriteRoots[0] != filepath.Clean(tc.requested) {
+				t.Fatalf("ParseCapabilityRequest altered requested spelling: got %v, want [%q]", parsed.WriteRoots, filepath.Clean(tc.requested))
+			}
+
+			canonical := pathgrant.Canonical(tc.requested)
+			if canonical == "" {
+				t.Fatalf("Canonical(%q) returned empty", tc.requested)
+			}
+			rt := approvalstate.NewSandboxPathGrantRuntime()
+			rt.GrantSessionWriteRoot("sess-spell", canonical)
+			broker := &WriteRootCheckpointBroker{
+				Checkpoints: unusedWriteRootCheckpoints{t: t},
+				Runtime:     rt,
+			}
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID:         "sess-spell",
+				ProjectID:         "proj-spell",
+				ProjectDir:        projectDir,
+				ProposedWriteRoot: parsed.WriteRoots[0],
+			})
+			testutil.FailErr(t, "Authorize with requested spelling", err)
+			if !res.Authorized || res.ProposedWriteRoot != canonical {
+				t.Fatalf("Authorize(%q) = %+v, want Authorized=true ProposedWriteRoot=%q", parsed.WriteRoots[0], res, canonical)
+			}
+		})
 	}
 }

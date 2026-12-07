@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -133,7 +134,7 @@ func assertBrokerRuleDenialAttribution(t *testing.T) {
 		Authority:   authority,
 		Posture:     func(string) gate.Posture { return gate.PostureBalanced },
 		Rule: func(_ context.Context, _, _, proposed string) (settings.ApprovalRule, bool) {
-			if proposed == denyRoot {
+			if proposed == pathgrant.Canonical(denyRoot) {
 				return denyWriteRule, true
 			}
 			return settings.ApprovalRule{}, false
@@ -325,7 +326,7 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 		}
 		delta := option.Authority[0]
 		binding := delta.ControlPlaneAccess.Binding
-		if binding.Path != target || binding.Access != confine.AccessRead || binding.Subject != confine.ControlPlaneStateTree {
+		if binding.Path != pathgrant.Canonical(target) || binding.Access != confine.AccessRead || binding.Subject != confine.ControlPlaneStateTree {
 			t.Fatalf("unexpected binding: %+v", binding)
 		}
 		if reviews == 2 {
