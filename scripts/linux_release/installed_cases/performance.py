@@ -14,6 +14,7 @@ import time
 
 from .app import InstalledApp, process_identity, session_environment
 from .desktop_workflow_latency_gui import _invocation_succeeded, _open_turn, workflow_samples_gui
+from .parallel_gui import parallel_samples_gui
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
 from .workflow import wait_settled
@@ -636,12 +637,34 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
 
 
 def parallel_limits() -> dict:
-    """Ceilings for the shared parallel workload: index ready, each path search, and full-scan completion.
+    """Ceilings for the shared desktop workload: index count shown, each path search rendered, full scan finished.
 
-    They are the slowest signed macOS 1.0.3-rc2 reference runs of the same fixture, rounded up to the
-    next second, 100 ms and 10 s; Linux observations never set them.
+    They are the slowest signed macOS 1.0.3-rc2 reference runs of the same GUI workload, rounded up
+    to the next second; Linux observations never set them.
     """
-    return _declared('parallel', ('index_ready_ms', 'search_request_ms', 'scan_complete_ms'))
+    return _declared('parallel', ('index_ready_ms', 'search_result_ms', 'scan_complete_ms'))
+
+
+def workflow_and_parallel_samples(binding: dict) -> tuple[dict, dict]:
+    """Workflow turn latency, then the parallel index, search and scan workload in a fresh app."""
+    observations, streams = workflow_samples_gui(binding)
+    ceilings = parallel_limits()
+    try:
+        parallel = parallel_samples_gui(binding)
+    except CaseUnavailable as error:
+        observations['parallel_index_search_scan'] = {
+            'unavailable': str(error), 'observations': getattr(error, 'observations', None)}
+        return observations, streams
+    measured = parallel['summary']
+    failures = [{'metric': f'parallel.{key}', 'measured': value, 'absolute_limit': ceilings[key]}
+                for key, value in measured.items() if value is None or value > ceilings[key]]
+    if parallel['errors']:
+        failures.append({'metric': 'parallel.completion', 'errors': parallel['errors']})
+    observations['parallel_index_search_scan'] = {**parallel, 'parallel_limits': ceilings, 'failures': failures}
+    observations['failures'] = [*(observations.get('failures') or []), *failures]
+    observations['remaining_requirements'] = [item for item in observations['remaining_requirements']
+                                              if item != 'parallel-index-search-scan']
+    return observations, streams
 
 
 def architecture_thresholds(native: str) -> dict:
@@ -659,7 +682,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     native = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     if platform.system() != 'Linux' or native != binding['artifact']['architecture']:
         raise CaseUnavailable('installed performance requires the selected native Linux architecture')
-    drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_samples_gui,
+    drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_and_parallel_samples,
                'memory-and-sustained-load': resource_samples}
     try:
         if case == 'architecture-specific-thresholds':

@@ -1,29 +1,36 @@
-"""Parallel source indexing, path search and a full code scan against one standalone engine.
+"""Parallel indexing, path search and a full scan, driven through the installed desktop UI.
 
-Stdlib only, so the identical workload also runs against the signed macOS reference engine:
-    python3 parallel_workload.py --origin http://127.0.0.1:PORT --token-file PATH --fixture DIR --output FILE
+Stdlib only: the Linux installed case drives it through AT-SPI, and the signed macOS
+reference drives the same steps through the Accessibility API (`main`, with macos_ax.swift).
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import math
+import os
 from pathlib import Path
-import statistics
-import threading
+import re
+import shutil
+import subprocess
+import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
+from typing import Callable, Protocol
 
 DIRECTORIES = 40
 FILES_PER_DIRECTORY = 50
-SEARCH_QUERY = 'module_17/file_23.py'
-SEARCH_INTERVAL = 0.25
-SEARCHES_AFTER_INDEX = 20
-DEADLINE_SECONDS = 600
-ENGINE_SETTLE_SECONDS = 10
+INDEXED = re.compile(r'^2[,.  ]?000 indexed$')
+SEARCH_TARGETS = ((17, 23), (23, 17), (5, 41), (39, 0), (1, 49))
+STEP_SECONDS = 120.0
+SCAN_SECONDS = 600.0
+POLL_SECONDS = 0.1
+
+
+class Surface(Protocol):
+    def press(self, name: str) -> None: ...
+    def fill_search(self, text: str) -> None: ...
+    def labels(self) -> list[str]: ...
+    def labels_within(self, name: str) -> list[str]: ...
 
 
 def write_fixture(root: Path) -> str:
@@ -40,117 +47,140 @@ def write_fixture(root: Path) -> str:
     return digest.hexdigest()
 
 
-class API:
-    def __init__(self, origin: str, token: str):
-        self.origin, self.token = origin, token
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
+            sleep: Callable[[float], None] = time.sleep) -> dict:
+    """Start a full scan, wait for the index count, search five paths, then wait for the scan.
 
-    def call(self, method: str, path: str, payload=None) -> tuple[int, object, float]:
-        data = None if payload is None else json.dumps(payload).encode()
-        request = urllib.request.Request(self.origin + path, data=data, method=method, headers={
-            'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json'})
-        started = time.monotonic()
-        try:
-            response = self.opener.open(request, timeout=30)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            body = json.loads(response.read() or b'null')
-        return response.code, body, (time.monotonic() - started) * 1000
+    Index readiness is timed from the start; each search from filling the field until its file
+    renders in the results; the scan from its request until the UI reports it finished.
+    """
+    result: dict = {'search_result_ms': [], 'errors': []}
+    started = clock()
 
+    def until(predicate: Callable[[], bool], seconds: float) -> float | None:
+        began = clock()
+        while clock() - began < seconds:
+            if predicate():
+                return clock()
+            sleep(POLL_SECONDS)
+        return None
 
-def distribution(values: list[float]) -> dict:
-    ordered = sorted(values)
-    result = {'samples': len(ordered), 'p50': statistics.median(ordered), 'maximum': ordered[-1]}
-    if len(ordered) >= 20:
-        result['p95'] = ordered[math.ceil(len(ordered) * 0.95) - 1]
-    return result
-
-
-def run(api: API, fixture: Path) -> dict:
-    """Index, search and scan one fresh project concurrently; every phase is bounded by the deadline."""
-    result = {'workload': {'directories': DIRECTORIES, 'files': DIRECTORIES * FILES_PER_DIRECTORY,
-                           'fixture_sha256': write_fixture(fixture), 'search_query': SEARCH_QUERY},
-              'errors': []}
-    status, project, _ = api.call('POST', '/v1/projects', {'name': 'parallel-workload', 'roots': [{'path': str(fixture)}]})
-    if status != 201:
-        result['errors'].append({'project': status, 'body': project})
+    surface.press('Security scanners')
+    surface.press('Run full scan')
+    scan_requested = clock()
+    surface.press('Files')
+    ready = until(lambda: any(INDEXED.match(label) for label in surface.labels_within('Project root details')),
+                  STEP_SECONDS)
+    if ready is None:
+        result['errors'].append('index-count-not-shown')
         return result
-    pid = project['id']
-    started = time.monotonic()
-    index_done = threading.Event()
-
-    def index():
-        while time.monotonic() - started < DEADLINE_SECONDS:
-            code, body, _ = api.call('GET', f'/v1/projects/{pid}/source/index')
-            if code == 200 and body['state'] == 'ready' and not body['refreshing'] \
-                    and body['file_count'] >= DIRECTORIES * FILES_PER_DIRECTORY:
-                result['index_ready_ms'] = (time.monotonic() - started) * 1000
-                result['index_file_count'] = body['file_count']
-                break
-            if code not in (200, 202):
-                result['errors'].append({'index': code, 'body': body})
-                break
-            time.sleep(max(0.1, ((body or {}).get('retry_after_ms') or 100) / 1000))
-        else:
-            result['errors'].append({'index': 'deadline'})
-        index_done.set()
-
-    def search():
-        latencies, after = [], 0
-        query = urllib.parse.urlencode({'q': SEARCH_QUERY, 'limit': 10})
-        while time.monotonic() - started < DEADLINE_SECONDS and after < SEARCHES_AFTER_INDEX:
-            code, body, ms = api.call('GET', f'/v1/projects/{pid}/source/search?{query}')
-            if code not in (200, 202):
-                result['errors'].append({'search': code, 'body': body})
-                break
-            latencies.append(ms)
-            if code == 200 and body.get('matches') and 'search_first_match_ms' not in result:
-                result['search_first_match_ms'] = (time.monotonic() - started) * 1000
-            if index_done.is_set():
-                after += 1
-            time.sleep(SEARCH_INTERVAL)
-        if latencies:
-            result['search_request_ms'] = distribution(latencies)
-
-    def scan():
-        code, body, _ = api.call('POST', f'/v1/projects/{pid}/scans', {'kind': 'full'})
-        assessment = (((body or {}).get('passes') or [{}])[0]).get('assessment_id')
-        if code != 202 or not assessment:
-            result['errors'].append({'scan_start': code, 'body': body})
-            return
-        while time.monotonic() - started < DEADLINE_SECONDS:
-            code, view, _ = api.call('GET', f'/v1/projects/{pid}/security')
-            last = (view or {}).get('last_full') or {}
-            if code == 200 and not view.get('running') and last.get('assessment_id') == assessment \
-                    and last.get('completed_at'):
-                result['scan_complete_ms'] = (time.monotonic() - started) * 1000
-                result['scan_coverage_status'] = last.get('coverage_status')
-                result['scan_members'] = [{'scanner_id': m.get('scanner_id'), 'status': (m.get('scan') or {}).get('status')}
-                                          for m in last.get('members', [])]
-                return
-            time.sleep(0.25)
-        result['errors'].append({'scan': 'deadline'})
-
-    threads = [threading.Thread(target=target) for target in (index, search, scan)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    result['elapsed_ms'] = (time.monotonic() - started) * 1000
+    result['index_ready_ms'] = (ready - started) * 1000
+    surface.press('Search')
+    for directory, file in SEARCH_TARGETS:
+        wanted = f'file_{file}.py'
+        filled = clock()
+        surface.fill_search(f'kind:file module_{directory}/file_{file}.py')
+        shown = until(lambda: wanted in surface.labels_within('Search results'), STEP_SECONDS)
+        if shown is None:
+            result['errors'].append(f'search-result-not-shown:module_{directory}/file_{file}.py')
+            return result
+        result['search_result_ms'].append((shown - filled) * 1000)
+    surface.press('Security scanners')
+    finished = until(lambda: 'Full scan finished' in surface.labels(), SCAN_SECONDS)
+    if finished is None:
+        result['errors'].append('full-scan-not-finished')
+        return result
+    result['scan_complete_ms'] = (finished - scan_requested) * 1000
     return result
+
+
+def summary(result: dict) -> dict:
+    """The three judged values; a missing value means the step never completed."""
+    searches = result.get('search_result_ms') or []
+    return {'index_ready_ms': result.get('index_ready_ms'),
+            'search_result_ms': max(searches) if len(searches) == len(SEARCH_TARGETS) else None,
+            'scan_complete_ms': result.get('scan_complete_ms')}
+
+
+def until_shown(surface: Surface, label: str, seconds: float = STEP_SECONDS) -> float | None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if label in surface.labels():
+            return time.monotonic()
+        time.sleep(POLL_SECONDS)
+    return None
+
+
+class MacSurface:
+    """Accessibility actions on one owned macOS app process through the compiled macos_ax helper."""
+
+    def __init__(self, helper: Path, pid: int):
+        self.helper, self.pid = helper, str(pid)
+
+    def _call(self, *arguments: str) -> str:
+        return subprocess.run([str(self.helper), arguments[0], self.pid, *arguments[1:]],
+                              capture_output=True, text=True, check=True, timeout=30).stdout
+
+    def press(self, name: str, role: str = 'AXButton') -> None:
+        deadline = time.monotonic() + STEP_SECONDS
+        while True:
+            try:
+                self._call('press', role, name)
+                return
+            except subprocess.CalledProcessError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(POLL_SECONDS)
+
+    def fill_search(self, text: str) -> None:
+        self._call('fill', 'AXComboBox', 'Search query', text)
+
+    def labels(self) -> list[str]:
+        return [label for _, label in json.loads(self._call('snapshot') or '[]')]
+
+    def labels_within(self, name: str) -> list[str]:
+        return json.loads(self._call('within', name) or '[]')
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--origin', required=True)
-    parser.add_argument('--token-file', required=True, type=Path)
-    parser.add_argument('--fixture', required=True, type=Path)
+    parser = argparse.ArgumentParser(description='Run the workload against a signed macOS app on a scratch profile.')
+    parser.add_argument('--app', required=True, type=Path)
+    parser.add_argument('--helper', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
-    result = run(API(args.origin, args.token_file.read_text().strip()), args.fixture.resolve())
-    args.output.write_text(json.dumps(result, indent=1, sort_keys=True))
-    print(json.dumps(result, sort_keys=True))
+    engine = args.app / 'Contents/Helpers/Painted Wolf Code engine.app/Contents/MacOS/pw'
+    # A short root keeps the profile's control socket path within the platform limit.
+    root = Path(tempfile.mkdtemp(prefix='pwpg-', dir='/tmp')).resolve()
+    try:
+        profile = root / 'home/.config/paintedwolf'
+        profile.mkdir(parents=True)
+        environment = {**os.environ, 'HOME': str(root / 'home'), 'LYCAON_CONFIG_DIR': str(profile)}
+        fixture_digest = write_fixture(root / 'fixture')
+        app = subprocess.Popen([str(args.app / 'Contents/MacOS/painted-wolf-code')], env=environment,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            surface = MacSurface(args.helper, app.pid)
+            surface.press('Files and chat', 'AXRadioButton')
+            surface.press('Continue')
+            surface.press('Get started')
+            if until_shown(surface, 'Open a folder…') is None:
+                raise SystemExit('the app shell did not settle')
+            opened = subprocess.run([str(engine), 'open', str(root / 'fixture')], env=environment,
+                                    capture_output=True, text=True, timeout=60)
+            if opened.returncode:
+                raise SystemExit(f'pw open failed: {opened.stdout}{opened.stderr}')
+            result = measure(surface)
+        finally:
+            app.terminate()
+            app.wait(timeout=60)
+    finally:
+        # The engine unpacks its scanner runtime read-only.
+        subprocess.run(['chmod', '-R', 'u+w', str(root)], check=False)
+        shutil.rmtree(root)
+    record = {'fixture_sha256': fixture_digest, 'files': DIRECTORIES * FILES_PER_DIRECTORY,
+              'search_targets': SEARCH_TARGETS, **result, 'summary': summary(result)}
+    args.output.write_text(json.dumps(record, indent=1, sort_keys=True))
+    print(json.dumps(record['summary']))
 
 
 if __name__ == '__main__':

@@ -148,6 +148,7 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
                 ),
             ),
             mock.patch.object(wlg.time, "monotonic", side_effect=mono),
+            mock.patch.object(performance, "parallel_samples_gui", side_effect=CaseUnavailable("not-under-test")),
         ):
             res = performance.execute(BINDING, "performance", "workflow-and-bialy-latency", root)
         doc = json.loads((root / "performance" / "workflow-and-bialy-latency" / "execution.json").read_text())

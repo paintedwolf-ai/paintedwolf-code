@@ -1,0 +1,280 @@
+"""The parallel index, search and scan workload runs through the desktop UI and is judged against declared ceilings."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+from linux_release.installed_cases import parallel_gui, parallel_workload, performance
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
+
+CEILINGS = {'index_ready_ms': 2000.0, 'search_result_ms': 1000.0, 'scan_complete_ms': 24000.0}
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now = round(self.now + seconds, 6)
+
+
+class FakeDesktop:
+    """A desktop whose index, search results and scan state advance with the clock."""
+
+    def __init__(self, clock, index_at=1.0, scan_at=20.0, search_delay=0.5, never=()):
+        self.clock, self.index_at, self.scan_at, self.search_delay, self.never = clock, index_at, scan_at, search_delay, never
+        self.view, self.actions, self.query, self.filled_at, self.scan_requested = None, [], None, None, None
+
+    def press(self, name):
+        self.actions.append(name)
+        if name == 'Run full scan':
+            self.scan_requested = self.clock()
+        elif name in ('Files', 'Search', 'Security scanners'):
+            self.view = name
+
+    def fill_search(self, text):
+        self.actions.append(text)
+        self.query, self.filled_at = text, self.clock()
+
+    def labels(self):
+        finished = 'scan' not in self.never and self.clock() - self.scan_requested >= self.scan_at
+        return ['Full scan finished' if finished else 'Full scan · 1 of 3 done'] if self.view == 'Security scanners' else []
+
+    def labels_within(self, name):
+        if name == 'Project root details' and self.view == 'Files':
+            return ['Files', '2,000 indexed' if 'index' not in self.never and self.clock() >= self.index_at else 'Indexing…']
+        if name == 'Search results' and self.view == 'Search' and self.query and 'search' not in self.never:
+            if self.clock() - self.filled_at >= self.search_delay:
+                return ['fixture', '1', self.query.rsplit('/', 1)[1]]
+        return []
+
+
+class WorkloadTests(unittest.TestCase):
+    def run_workload(self, **kwargs):
+        clock = Clock()
+        desktop = FakeDesktop(clock, **kwargs)
+        return parallel_workload.measure(desktop, clock=clock, sleep=clock.sleep), desktop
+
+    def test_scan_runs_while_the_index_count_and_five_path_searches_are_observed(self):
+        result, desktop = self.run_workload()
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(desktop.actions[:3], ['Security scanners', 'Run full scan', 'Files'])
+        self.assertEqual(desktop.actions[3:5], ['Search', 'kind:file module_17/file_23.py'])
+        self.assertEqual(desktop.actions[-1], 'Security scanners')
+        self.assertAlmostEqual(result['index_ready_ms'], 1000.0)
+        self.assertEqual([round(value) for value in result['search_result_ms']], [500] * 5)
+        self.assertAlmostEqual(result['scan_complete_ms'], 20000.0)
+        self.assertEqual(parallel_workload.summary(result),
+                         {'index_ready_ms': 1000.0, 'search_result_ms': 500.0, 'scan_complete_ms': 20000.0})
+
+    def test_a_step_that_never_shows_stops_the_workload_with_its_error(self):
+        for missing, error in (('index', 'index-count-not-shown'),
+                               ('search', 'search-result-not-shown:module_17/file_23.py'),
+                               ('scan', 'full-scan-not-finished')):
+            with self.subTest(missing=missing):
+                result, _ = self.run_workload(never=(missing,))
+                self.assertEqual(result['errors'], [error])
+                self.assertIsNone(parallel_workload.summary(result)[{'index': 'index_ready_ms', 'search': 'search_result_ms',
+                                                                     'scan': 'scan_complete_ms'}[missing]])
+
+    def test_the_index_count_accepts_locale_grouping_only(self):
+        for label in ('2,000 indexed', '2000 indexed', '2 000 indexed', '2.000 indexed'):
+            self.assertRegex(label, parallel_workload.INDEXED)
+        for label in ('1,999 indexed', '20,000 indexed', 'Indexing…'):
+            self.assertNotRegex(label, parallel_workload.INDEXED)
+
+    def test_fixture_is_deterministic(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            digest = parallel_workload.write_fixture(Path(first) / 'f')
+            self.assertEqual(digest, parallel_workload.write_fixture(Path(second) / 'f'))
+            self.assertEqual(len(list((Path(first) / 'f').rglob('*.py'))), 2000)
+
+
+class Node:
+    def __init__(self, name='', text='', showing=True, children=()):
+        self.name, self.text, self.showing, self.children = name, text, showing, list(children)
+
+    def getState(self):
+        state = MagicMock()
+        state.contains.side_effect = lambda value: self.showing
+        return state
+
+    @property
+    def childCount(self):
+        return len(self.children)
+
+    def __getitem__(self, index):
+        return self.children[index]
+
+    def queryText(self):
+        if not self.text:
+            raise NotImplementedError
+        text = MagicMock(characterCount=len(self.text))
+        text.getText.side_effect = lambda start, end: self.text[start:end]
+        return text
+
+
+class AtspiSurfaceTests(unittest.TestCase):
+    def surface(self, window):
+        ui = MagicMock()
+        ui.windows.return_value = [({'pid': 1}, window)]
+        return parallel_gui.AtspiSurface(ui)
+
+    def test_labels_use_names_and_scoped_labels_add_text_from_showing_nodes_only(self):
+        results = Node('Search results', children=[Node(text='file_23.py'), Node(text='module_17', showing=False)])
+        window = Node('Painted Wolf Code', children=[Node('Full scan finished'), results, Node(text='2,000 indexed')])
+        surface = self.surface(window)
+        self.assertEqual(surface.labels(), ['Painted Wolf Code', 'Full scan finished', 'Search results'])
+        self.assertEqual(surface.labels_within('Search results'), ['file_23.py'])
+        self.assertEqual(surface.labels_within('Project root details'), [])
+
+    def test_search_fills_the_combo_box_or_falls_back_to_an_entry(self):
+        window = Node('w')
+        surface = self.surface(window)
+        surface.ui.fill.side_effect = [CaseUnavailable('missing'), None]
+        surface.fill_search('kind:file module_1/file_2.py')
+        roles = [call.args[0] for call in surface.ui.fill.call_args_list]
+        self.assertEqual(roles, [surface.ui.api.ROLE_COMBO_BOX, surface.ui.api.ROLE_ENTRY])
+
+
+class InstalledParallelTests(unittest.TestCase):
+    def drive(self, opened=None, registered=True, result=None):
+        app = MagicMock()
+        app.__enter__.return_value = app
+        app.binding = {'artifact': {}}
+        app.observations = {'session': {}}
+        opened = opened or {'exit_code': 0, 'timed_out': False, 'output_limit': False}
+        result = result or {'index_ready_ms': 900.0, 'search_result_ms': [400.0] * 5, 'scan_complete_ms': 21000.0,
+                            'errors': []}
+        with patch.object(parallel_gui, 'InstalledApp', return_value=app), \
+                patch.object(parallel_gui, 'interactive_window', return_value={'window': 'main'}), \
+                patch.object(parallel_gui, 'DesktopUI'), \
+                patch.object(parallel_gui, 'dismiss_first_run_gate', return_value=['Continue']), \
+                patch.object(parallel_gui, 'run', return_value=opened) as cli, \
+                patch.object(parallel_gui, 'project_for_owned_root', return_value={'project_id': 'p'} if registered else None), \
+                patch.object(parallel_gui.time, 'monotonic', side_effect=[0.0] + [100.0] * 10), \
+                patch.object(parallel_gui.time, 'sleep'), \
+                patch.object(parallel_workload, 'measure', return_value=result):
+            facts = parallel_gui.parallel_samples_gui({'artifact': {}})
+        return facts, app, cli
+
+    def test_the_installed_cli_opens_the_fixture_and_the_app_is_stopped(self):
+        facts, app, cli = self.drive()
+        self.assertEqual(cli.call_args.args[1:3], ('pw', ['open', cli.call_args.args[2][1]]))
+        self.assertTrue(cli.call_args.args[2][1].endswith('/fixture'))
+        self.assertEqual(facts['summary'], {'index_ready_ms': 900.0, 'search_result_ms': 400.0, 'scan_complete_ms': 21000.0})
+        self.assertEqual(facts['onboarding'], ['Continue'])
+        app.stop.assert_called_once_with()
+
+    def test_a_refused_open_fails_and_an_unregistered_project_is_unavailable(self):
+        with self.assertRaises(CaseFailed):
+            self.drive(opened={'exit_code': 1, 'timed_out': False, 'output_limit': False})
+        with self.assertRaises(CaseUnavailable):
+            self.drive(registered=False)
+
+
+class WorkflowCaseTests(unittest.TestCase):
+    def compose(self, parallel):
+        gui = {'failures': [], 'remaining_requirements': ['Bialy-quality-parity', 'parallel-index-search-scan']}
+        with patch.object(performance, 'workflow_samples_gui', return_value=(gui, {'s': b''})), \
+                patch.object(performance, 'parallel_limits', return_value=CEILINGS), \
+                patch.object(performance, 'parallel_samples_gui', side_effect=[parallel]):
+            return performance.workflow_and_parallel_samples({})
+
+    def test_measured_values_are_judged_and_the_requirement_is_closed(self):
+        summary = {'index_ready_ms': 2500.0, 'search_result_ms': 700.0, 'scan_complete_ms': None}
+        facts, streams = self.compose({'summary': summary, 'errors': ['full-scan-not-finished']})
+        self.assertEqual(streams, {'s': b''})
+        self.assertEqual([item['metric'] for item in facts['failures']],
+                         ['parallel.index_ready_ms', 'parallel.scan_complete_ms', 'parallel.completion'])
+        self.assertEqual(facts['remaining_requirements'], ['Bialy-quality-parity'])
+        self.assertEqual(facts['parallel_index_search_scan']['parallel_limits'], CEILINGS)
+
+    def test_within_ceilings_adds_no_failure(self):
+        summary = {'index_ready_ms': 1500.0, 'search_result_ms': 900.0, 'scan_complete_ms': 23000.0}
+        facts, _ = self.compose({'summary': summary, 'errors': []})
+        self.assertEqual(facts['failures'], [])
+
+    def test_an_unavailable_desktop_keeps_the_workflow_results_and_the_requirement(self):
+        facts, _ = self.compose(CaseUnavailable('normal-native-control-is-missing-or-ambiguous'))
+        self.assertEqual(facts['parallel_index_search_scan']['unavailable'], 'normal-native-control-is-missing-or-ambiguous')
+        self.assertIn('parallel-index-search-scan', facts['remaining_requirements'])
+        self.assertEqual(facts['failures'], [])
+
+
+class MacReferenceTests(unittest.TestCase):
+    def test_helper_commands_target_the_owned_process(self):
+        surface = parallel_workload.MacSurface(Path('/h/macos_ax'), 42)
+        outputs = {'snapshot': '[["AXButton", "Files"], ["AXStaticText", "2,000 indexed"]]', 'within': '["file_23.py"]'}
+        calls = []
+
+        def helper(argv, **kwargs):
+            calls.append(argv)
+            if argv[1] == 'press' and len(calls) == 1:
+                raise parallel_workload.subprocess.CalledProcessError(2, argv)
+            return MagicMock(stdout=outputs.get(argv[1], ''))
+        with patch.object(parallel_workload.subprocess, 'run', side_effect=helper), \
+                patch.object(parallel_workload.time, 'sleep'):
+            surface.press('Files')
+            surface.fill_search('kind:file module_1/file_2.py')
+            self.assertEqual(surface.labels(), ['Files', '2,000 indexed'])
+            self.assertEqual(surface.labels_within('Search results'), ['file_23.py'])
+        self.assertEqual(calls[:3], [['/h/macos_ax', 'press', '42', 'AXButton', 'Files']] * 2
+                         + [['/h/macos_ax', 'fill', '42', 'AXComboBox', 'Search query', 'kind:file module_1/file_2.py']])
+
+    def test_reference_run_uses_a_scratch_profile_and_stops_the_app(self):
+        record, launched, commands, press, app = self.reference()
+        home = Path(launched[0]['HOME'])
+        self.assertEqual(launched[0]['LYCAON_CONFIG_DIR'], str(home / '.config/paintedwolf'))
+        self.assertNotEqual(home, Path.home())
+        self.assertFalse(home.exists())
+        self.assertEqual([call.args[0] for call in press.call_args_list], ['Files and chat', 'Continue', 'Get started'])
+        self.assertEqual(commands[0][1:], ['open', str(home.parent / 'fixture')])
+        app.terminate.assert_called_once_with()
+        self.assertEqual(record['summary']['search_result_ms'], 1.0)
+
+    def test_an_unsettled_shell_or_refused_open_stops_the_reference_run(self):
+        for settled, code in ((None, 0), (1.0, 1)):
+            with self.subTest(settled=settled, code=code), self.assertRaises(SystemExit):
+                self.reference(settled=settled, open_code=code)
+
+    def reference(self, settled=1.0, open_code=0):
+        launched, commands = [], []
+        app = MagicMock(pid=7)
+
+        def popen(argv, env, **kwargs):
+            launched.append(env)
+            return app
+
+        def helper(argv, env=None, **kwargs):
+            commands.append(argv)
+            return MagicMock(returncode=open_code, stdout='', stderr='')
+        result = {'index_ready_ms': 1.0, 'search_result_ms': [1.0] * 5, 'scan_complete_ms': 2.0, 'errors': []}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch('sys.argv', ['parallel_workload', '--app', '/a/P.app', '--helper', '/h/ax', '--output', f'{directory}/out.json']), \
+                patch.object(parallel_workload.subprocess, 'Popen', side_effect=popen), \
+                patch.object(parallel_workload.subprocess, 'run', side_effect=helper), \
+                patch.object(parallel_workload.MacSurface, 'press') as press, \
+                patch.object(parallel_workload, 'until_shown', return_value=settled), \
+                patch.object(parallel_workload, 'measure', return_value=result):
+            parallel_workload.main()
+            record = parallel_workload.json.loads(Path(directory, 'out.json').read_text())
+        return record, launched, commands, press, app
+
+    def test_until_shown_polls_for_a_label(self):
+        surface = MagicMock()
+        surface.labels.side_effect = [[], ['Open a folder…']]
+        with patch.object(parallel_workload.time, 'sleep'):
+            self.assertIsNotNone(parallel_workload.until_shown(surface, 'Open a folder…'))
+        surface.labels.side_effect = None
+        surface.labels.return_value = []
+        with patch.object(parallel_workload.time, 'monotonic', side_effect=[0.0, 0.0, 200.0]), \
+                patch.object(parallel_workload.time, 'sleep'):
+            self.assertIsNone(parallel_workload.until_shown(surface, 'Open a folder…'))
+
+
+if __name__ == '__main__':
+    unittest.main()

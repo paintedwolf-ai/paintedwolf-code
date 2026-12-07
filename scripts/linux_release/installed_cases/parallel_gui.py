@@ -1,0 +1,110 @@
+"""The shared parallel index, search and scan workload, driven through the installed app's AT-SPI tree."""
+from __future__ import annotations
+
+from pathlib import Path
+import tempfile
+import time
+
+from . import parallel_workload
+from .app import InstalledApp
+from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .process import run
+from .profile_observer import project_for_owned_root
+from .records import CaseFailed, CaseUnavailable
+from .ui_adapter import dismiss_first_run_gate
+
+MAX_NODES = 4096
+
+
+class AtspiSurface:
+    """Workload actions on the owned installed window, observed as an assistive client sees it."""
+
+    def __init__(self, ui: DesktopUI):
+        self.ui = ui
+
+    def press(self, name: str) -> None:
+        deadline = time.monotonic() + parallel_workload.STEP_SECONDS
+        while True:
+            try:
+                self.ui.click(name)
+                return
+            except CaseUnavailable:
+                if time.monotonic() > deadline:
+                    raise
+
+    def fill_search(self, text: str) -> None:
+        roles = [role for role in (getattr(self.ui.api, 'ROLE_COMBO_BOX', None), self.ui.api.ROLE_ENTRY) if role is not None]
+        for role in roles:
+            try:
+                self.ui.fill(role, 'Search query', text)
+                return
+            except CaseUnavailable:
+                if role == roles[-1]:
+                    raise
+
+    def _showing(self, root):
+        pending, seen = [root], 0
+        while pending:
+            node = pending.pop()
+            seen += 1
+            if node is None or seen > MAX_NODES:
+                return
+            try:
+                if not node.getState().contains(self.ui.api.STATE_SHOWING):
+                    continue
+                count = node.childCount
+            except Exception as error:
+                if retry_inventory(self.ui.app, error):
+                    continue
+                raise
+            yield node
+            pending.extend(node[index] for index in reversed(range(max(0, min(count, 1024)))))
+
+    def _label(self, node, with_text: bool) -> str:
+        name = (node.name or '').strip()
+        if name or not with_text:
+            return name
+        try:
+            text = node.queryText()
+            return str(text.getText(0, min(int(text.characterCount), 256))).strip()
+        except Exception:
+            return ''
+
+    def labels(self) -> list[str]:
+        return [label for _, window in self.ui.windows() for node in self._showing(window)
+                if (label := self._label(node, False))]
+
+    def labels_within(self, name: str) -> list[str]:
+        for _, window in self.ui.windows():
+            for node in self._showing(window):
+                if (node.name or '').strip() == name:
+                    return [label for child in self._showing(node) if child is not node
+                            and (label := self._label(child, True))]
+        return []
+
+
+def parallel_samples_gui(binding: dict) -> dict:
+    """Open a 2,000-file project in the installed app and run the shared workload through its UI."""
+    app = InstalledApp(binding)
+    with tempfile.TemporaryDirectory(prefix='pw-perf-parallel-gui-') as directory:
+        fixture = Path(directory).resolve() / 'fixture'
+        digest = parallel_workload.write_fixture(fixture)
+        try:
+            with app:
+                window = interactive_window(app)
+                with DesktopUI(app) as ui:
+                    onboarding = dismiss_first_run_gate(ui)
+                opened = run(app.binding, 'pw', ['open', str(fixture)], timeout=60)
+                if opened['exit_code'] or opened['timed_out'] or opened['output_limit']:
+                    raise CaseFailed('installed CLI refused the parallel workload project')
+                deadline = time.monotonic() + 30
+                while project_for_owned_root(app, fixture) is None:
+                    if time.monotonic() > deadline:
+                        raise CaseUnavailable('installed GUI did not register the parallel workload project')
+                    time.sleep(0.1)
+                with DesktopUI(app) as ui:
+                    result = parallel_workload.measure(AtspiSurface(ui))
+        finally:
+            app.stop()
+    return {**result, 'summary': parallel_workload.summary(result), 'fixture_sha256': digest,
+            'interactive_window': window, 'onboarding': onboarding, 'app': app.observations}
