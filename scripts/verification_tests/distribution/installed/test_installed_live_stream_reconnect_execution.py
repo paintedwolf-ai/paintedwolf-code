@@ -110,3 +110,33 @@ class LiveStreamReconnectTests(unittest.TestCase):
                         with self.assertRaises(reconnect.CaseFailed):
                             reconnect.reconnect_during_turn(turn, provider, Path('other-project'), 1)
                     self.assertTrue(provider.observed.is_set())
+
+
+class ReconnectDiagnosticsTests(unittest.TestCase):
+    def test_restores_an_originally_disabled_preference_on_failure(self):
+        from contextlib import contextmanager
+        from linux_release.installed_cases import stream_diagnostics as diagnostics
+        ui, node = MagicMock(), MagicMock()
+        @contextmanager
+        def control(_binding):
+            yield ui, node
+        for initial, expected in [(True, [True]), (False, [True, False])]:
+            node.getState.return_value.contains.return_value = initial
+            with patch.object(diagnostics, 'preference_control', control), patch.object(diagnostics, 'set_diagnostics') as set_pref:
+                with self.assertRaises(RuntimeError):
+                    with diagnostics.desktop_performance_capture({}):
+                        raise RuntimeError('test interruption')
+                self.assertEqual([call.args[2] for call in set_pref.call_args_list], expected)
+
+    def test_persisted_capture_state_uses_only_the_debug_slice(self):
+        from linux_release.installed_cases import stream_diagnostics as diagnostics
+        with tempfile.TemporaryDirectory() as directory, patch.object(diagnostics.Path, 'home', return_value=Path(directory)):
+            self.assertFalse(diagnostics.saved_diagnostics())
+            parent = Path(directory) / '.config/paintedwolf/app-state-v1'
+            parent.mkdir(parents=True)
+            path = parent / '6465627567.json'
+            path.write_text(json.dumps({'key':'debug', 'value':{'fullDebugLogging':True}}))
+            self.assertTrue(diagnostics.saved_diagnostics())
+            path.write_text(json.dumps({'key':'another-slice', 'value':{}}))
+            with self.assertRaises(diagnostics.CaseUnavailable):
+                diagnostics.saved_diagnostics()
