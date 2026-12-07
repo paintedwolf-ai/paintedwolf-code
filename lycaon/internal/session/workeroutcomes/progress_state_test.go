@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -114,5 +116,70 @@ func TestSessionStateCountsDeliveredWorkers(t *testing.T) {
 		if got := state.ForSession(t.Context(), &api.Session{ID: "coord"}).WorkersDelivered; got != tc.want {
 			t.Fatalf("delivered = %d want %d", got, tc.want)
 		}
+	}
+}
+
+type liveCountsLedger struct {
+	workeroutcomes.CycleLedger
+	tasks []api.WorkerTask
+}
+
+func (l *liveCountsLedger) ListBySession(_ context.Context, projectID, sessionID string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	var selected []api.WorkerTask
+	for _, task := range l.tasks {
+		if task.ProjectID == projectID && task.ParentSessionID == sessionID && slices.Contains(statuses, task.Status) {
+			selected = append(selected, task)
+		}
+	}
+	return selected, nil
+}
+
+type liveCountsBatch map[string]any
+
+func (b liveCountsBatch) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
+	return map[string]any{"coordinator_batch": map[string]any(b)}, nil
+}
+
+func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *testing.T) {
+	session := &api.Session{ID: "coord", ProjectID: "project"}
+	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
+	ledger := &liveCountsLedger{tasks: []api.WorkerTask{
+		{ID: "running", ProjectID: session.ProjectID, ParentSessionID: session.ID, Status: api.WorkerStatusRunning},
+		{ID: " overlay ", ProjectID: session.ProjectID, ParentSessionID: session.ID, Status: api.WorkerStatusComplete,
+			Scope: &scope, WorkspaceRoot: "/overlay", MergeStatus: api.WorkerMergeStatusPending},
+		{ID: "foreign", ProjectID: session.ProjectID, ParentSessionID: "another", Status: api.WorkerStatusRunning},
+	}}
+	batchFacts := liveCountsBatch{"phase": batch.PhaseDispatch, "seq": 5}
+	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
+		Workers: ledger, Workflows: batchFacts,
+		OverlayChanges: func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string {
+			t.Fatal("lightweight counts read overlay contents")
+			return nil
+		},
+	})
+	delivered := []string{"result-one"}
+	state.SetDeliveredWorkerIDs(func(_ context.Context, sessionID string) ([]string, error) {
+		if sessionID != session.ID {
+			t.Fatalf("listed delivered jobs for session %q", sessionID)
+		}
+		return delivered, nil
+	})
+
+	first := state.CountsForSession(t.Context(), session)
+	if first.WorkersInFlight != 1 || !slices.Equal(first.PendingOverlayIDs, []string{"overlay"}) ||
+		first.WorkersDelivered != 1 || !slices.Equal(first.DeliveredJobIDs, delivered) ||
+		first.BatchPhase != batch.PhaseDispatch || first.BatchSeq != 5 {
+		t.Fatalf("initial live counts = %+v", first)
+	}
+
+	ledger.tasks[0].Status = api.WorkerStatusCanceled
+	ledger.tasks[1].ID = "overlay-next"
+	delivered = []string{"result-two", "result-three"}
+	batchFacts["phase"], batchFacts["seq"] = batch.PhaseIntegrate, 6
+	next := state.CountsForSession(t.Context(), session)
+	if next.WorkersInFlight != 0 || !slices.Equal(next.PendingOverlayIDs, []string{"overlay-next"}) ||
+		next.WorkersDelivered != 2 || !slices.Equal(next.DeliveredJobIDs, delivered) ||
+		next.BatchPhase != batch.PhaseIntegrate || next.BatchSeq != 6 {
+		t.Fatalf("refreshed live counts = %+v", next)
 	}
 }
