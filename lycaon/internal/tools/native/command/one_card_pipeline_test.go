@@ -91,40 +91,23 @@ func (m *pipelineCheckpointMgr) WaitForDecision(_ context.Context, checkpointID 
 		case hitl.AuthorityGenericGrant:
 			if m.gate != nil && delta.Grant != nil {
 				_, _ = m.gate.ApplyGrant(*delta.Grant)
-				if delta.Grant.Predicate.Path != nil {
-					p := delta.Grant.Predicate.Path
-					if p.Access == pathgrant.AccessWrite && m.writeRootRT != nil {
-						m.writeRootRT.GrantChat(delta.Grant.ChatSessionID, delta.Grant.ProjectID, p.Path)
-					} else if p.Access == pathgrant.AccessRead && m.readPathRT != nil {
-						m.readPathRT.GrantChat(delta.Grant.ChatSessionID, delta.Grant.ProjectID, p.Path)
-					}
-				}
 			}
 		case hitl.AuthorityDirectIPPermit:
-			if m.directIP != nil && delta.DirectIP != nil {
-				m.directIP.IssuePermit(delta.DirectIP.PermitIdentity, delta.DirectIP.ActionDigest, delta.DirectIP.RequestDigest, delta.DirectIP.ConfinementDigest)
+			if m.directIP != nil && delta.DirectIPLease != nil {
+				lease := *delta.DirectIPLease
+				m.directIP.IssuePermit(delta.PermitIdentity(), lease.ActionDigest, lease.RequestDigest, lease.ConfinementDigest)
 			}
 		case hitl.AuthorityDirectIPChat:
-			if m.directIP != nil && delta.DirectIP != nil {
-				m.directIP.GrantChat(delta.DirectIP.ChatSessionID)
-				if delta.DirectIP.ActionDigest != "" {
-					m.directIP.IssuePermit(delta.DirectIP.PermitIdentity, delta.DirectIP.ActionDigest, delta.DirectIP.RequestDigest, delta.DirectIP.ConfinementDigest)
-				}
-			}
-		case hitl.AuthorityWriteRootChat:
-			if m.writeRootRT != nil {
-				for _, root := range delta.WriteRoots {
-					m.writeRootRT.GrantChat(req.SessionID, req.ProjectID, root)
-				}
-			}
-		case hitl.AuthorityReadPathChat:
-			if m.readPathRT != nil {
-				for _, path := range delta.ReadPaths {
-					m.readPathRT.GrantChat(req.SessionID, req.ProjectID, path)
+			if m.directIP != nil && delta.DirectIPLease != nil {
+				lease := *delta.DirectIPLease
+				m.directIP.GrantChat(delta.ChatSessionID, lease, "", "", nil)
+				if lease.ActionDigest != "" {
+					m.directIP.IssuePermit(delta.PermitIdentity(), lease.ActionDigest, lease.RequestDigest, lease.ConfinementDigest)
 				}
 			}
 		}
 	}
+	_ = req
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
 		Status:       hitl.DecisionStatusApproved,
@@ -176,7 +159,9 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 
 	directIPRT := approvalstate.NewDirectIPCapabilityRuntime()
 	writeRootRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRootRT.SetPathGrantsSource(approvalGate.PathGrants, pathgrant.AccessWrite)
 	readPathRT := approvalstate.NewSandboxPathGrantRuntime()
+	readPathRT.SetPathGrantsSource(approvalGate.PathGrants, pathgrant.AccessRead)
 	mgr := &pipelineCheckpointMgr{
 		gate:        approvalGate,
 		directIP:    directIPRT,
