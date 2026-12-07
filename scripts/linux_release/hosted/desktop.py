@@ -139,6 +139,35 @@ def desktop_record(environment: dict, controller: str, checkout: Path, session: 
             'application_qualified': False, 'physical_gpu_qualified': False}
 
 
+def settle_startup_overview(user_session_env: list[str], home: Path) -> str:
+    shell = [*user_session_env, 'gdbus', 'call', '--session', '--dest', 'org.gnome.Shell',
+             '--object-path', '/org/gnome/Shell', '--method']
+    property_args = ['org.gnome.Shell', 'OverviewActive']
+    deadline = time.monotonic() + 30
+    remaining = deadline - time.monotonic()
+    last_state, last_error = None, None
+    while remaining > 0:
+        try:
+            last_state = run(
+                [*shell, 'org.freedesktop.DBus.Properties.Get', *property_args],
+                timeout=min(15, remaining), cwd=home,
+            ).decode(errors='replace').strip()
+            last_error = None
+            if last_state == '(<false>,)':
+                return last_state
+            remaining = deadline - time.monotonic()
+            if last_state == '(<true>,)' and remaining > 0:
+                run([*shell, 'org.freedesktop.DBus.Properties.Set', *property_args, '<false>'],
+                    timeout=min(15, remaining), cwd=home)
+        except (OSError, subprocess.SubprocessError) as error:
+            last_error = error
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(0.5, remaining))
+        remaining = deadline - time.monotonic()
+    raise OSError(f'hosted GNOME startup Overview did not become inactive: {last_state!r}') from last_error
+
+
 def prepare(checkout: Path, output: Path, controller_commit: str | None = None) -> dict:
     validate_host(os.environ, os.getuid(), platform.machine(), release())
     selected = selected_controller(os.environ, controller_commit)
@@ -202,6 +231,16 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
     fresh(Path('/usr/share/glib-2.0/schemas/99-paintedwolf-qualification.gschema.override'),
           GNOME_NO_LOCK_SCHEMA_OVERRIDE)
     run(['glib-compile-schemas', '/usr/share/glib-2.0/schemas'], timeout=60)
+    # Permit real animations with the software renderer. GNOME still honors
+    # the user's enable-animations setting in both measured preference states.
+    unit = 'org.gnome.Shell@x11.service'
+    shell_unit = (Path('/usr/lib/systemd/user') / unit).read_text()
+    if [line for line in shell_unit.splitlines() if line.startswith('ExecStart=')] != [
+        'ExecStart=/usr/bin/gnome-shell'
+    ]:
+        raise ValueError('hosted X11 Shell unit differs from the profiled Ubuntu unit')
+    fresh(Path('/etc/systemd/user') / (unit + '.d') / '90-paintedwolf-motion-fixture.conf',
+          '[Service]\nExecStart=\nExecStart=/usr/bin/gnome-shell --force-animations\n')
     run(['systemctl', 'restart', 'gdm3'])
     probe = ('import json; from linux_release.campaign.environment import graphical_session; '
              'print(json.dumps(graphical_session()))')
@@ -246,35 +285,12 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
              '--method', 'org.gnome.ScreenSaver.SetActive', 'false'], timeout=15, cwd=home)
     except (OSError, subprocess.SubprocessError):
         pass
-    overview_deadline = time.monotonic() + 30
-    overview_active = ''
-    last_overview_error: Exception | None = None
-    while True:
-        try:
-            run([*user_session_env, 'gdbus', 'call', '--session',
-                 '--dest', 'org.gnome.Shell',
-                 '--object-path', '/org/gnome/Shell',
-                 '--method', 'org.freedesktop.DBus.Properties.Set',
-                 'org.gnome.Shell', 'OverviewActive', '<false>'], timeout=15, cwd=home)
-            overview_active = run(
-                [*user_session_env, 'gdbus', 'call', '--session',
-                 '--dest', 'org.gnome.Shell',
-                 '--object-path', '/org/gnome/Shell',
-                 '--method', 'org.freedesktop.DBus.Properties.Get',
-                 'org.gnome.Shell', 'OverviewActive'], timeout=15, cwd=home
-            ).decode(errors='replace').strip()
-            last_overview_error = None
-            if overview_active == '(<false>,)':
-                break
-        except (OSError, subprocess.SubprocessError) as error:
-            last_overview_error = error
-        if time.monotonic() >= overview_deadline:
-            break
-        time.sleep(0.5)
-    if last_overview_error is not None:
-        raise OSError('hosted GNOME startup Overview dismissal failed') from last_overview_error
-    if overview_active != '(<false>,)':
-        raise OSError(f'hosted GNOME startup Overview remained active: {overview_active}')
+    overview_active = settle_startup_overview(user_session_env, home)
+    shell_pid = session['DesktopOwner']['pid']
+    shell_args = Path(f'/proc/{shell_pid}/cmdline').read_bytes().split(b'\0')
+    if b'--force-animations' not in shell_args:
+        raise ValueError('the selected X11 Shell did not activate the motion fixture')
+
     session_id = session.get('id')
     session_lock_state: dict[str, object] = {
         'session_id': session_id,

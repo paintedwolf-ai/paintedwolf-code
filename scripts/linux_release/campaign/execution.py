@@ -207,7 +207,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                 case_key = f"{row['capability']}/{case}"
                 if case_key != "accessibility/contrast-and-reduced-motion":
                     cases.append(retain(binding, row["capability"], case, retained, "unverified",
-                                        {"reason": "decision-207-scoped-1-case-contrast-reduced-motion-skipped"}))
+                                        {"reason": "outside native contrast and motion rehearsal"}))
                     continue
                 try:
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
