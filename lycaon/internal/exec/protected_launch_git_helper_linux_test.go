@@ -34,15 +34,19 @@ func TestVerifyProtectedGitHelperFailClosed(t *testing.T) {
 		t.Fatalf("socketpair: %v", err)
 	}
 	client := os.NewFile(uintptr(pair[0]), "client")
-	server := os.NewFile(uintptr(pair[1]), "server")
-	defer func() { _ = client.Close() }()
-	defer func() { _ = server.Close() }()
+	done := make(chan struct{})
+	defer func() {
+		_ = client.Close()
+		<-done
+	}()
 
 	go func() {
+		defer close(done)
+		defer func() { _ = unix.Close(pair[1]) }()
 		payload := make([]byte, launchbroker.MaxRequest+1)
 		control := make([]byte, launchbroker.ControlSpace())
 		for _, want := range []bool{true, false} {
-			n, oobn, _, _, err := unix.Recvmsg(int(server.Fd()), payload, control, unix.MSG_CMSG_CLOEXEC)
+			n, oobn, _, _, err := unix.Recvmsg(pair[1], payload, control, unix.MSG_CMSG_CLOEXEC)
 			if err != nil {
 				return
 			}
