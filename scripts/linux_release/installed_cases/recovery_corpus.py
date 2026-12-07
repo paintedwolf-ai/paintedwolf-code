@@ -1,6 +1,7 @@
 """Provision and observe the released upgrade corpus in a fresh qualification profile."""
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import io
 import json
@@ -23,7 +24,7 @@ def seed(directory: Path, corpus: Path = CORPUS):
             or hashlib.sha256(database).hexdigest() != manifest['store_sha256']):
         raise ValueError('released recovery corpus digest differs from its manifest')
     project = str(UUID(manifest['project_id']))
-    if directory.parent.resolve(strict=True) != directory.parent or directory.parent.stat().st_uid != os.getuid():
+    if directory.parent.resolve(strict=True) != directory.parent or directory.parent.stat().st_uid != os.getuid() or directory.parent.stat().st_mode & 0o022:
         raise ValueError('recovery qualification requires the observed user configuration directory')
     try:
         directory.mkdir(mode=0o700)
@@ -57,7 +58,7 @@ def seed(directory: Path, corpus: Path = CORPUS):
 
 
 def stored(directory, manifest):
-    with sqlite3.connect((directory / 'store.db').as_uri() + '?mode=ro', uri=True) as database:
+    with closing(sqlite3.connect((directory / 'store.db').as_uri() + '?mode=ro', uri=True)) as database:
         database.execute('PRAGMA query_only=ON')
         database.execute('PRAGMA trusted_schema=OFF')
         revision, = database.execute('PRAGMA user_version').fetchone()
@@ -73,8 +74,9 @@ def stored(directory, manifest):
 def incompatible_copy(directory, manifest, target, original_name, marker):
     if stored(directory, manifest) != (target, original_name):
         raise CaseFailed('migrated corpus changed before the recovery fixture')
-    with sqlite3.connect(directory / 'store.db') as database:
+    with closing(sqlite3.connect(directory / 'store.db')) as database:
         database.execute('UPDATE projects SET name=? WHERE id=?', (marker, manifest['project_id']))
         database.execute('PRAGMA user_version=2147483647')
+        database.commit()
     if stored(directory, manifest) != (2147483647, marker):
         raise CaseFailed('isolated incompatible fixture did not retain its negative control')
