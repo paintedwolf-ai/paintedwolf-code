@@ -8,7 +8,7 @@ import (
 	"fmt"
 )
 
-const checkpointFamilyScopesShape = "1fe4043482d6b0a6001bdef9c4acf665207fb04683965edc5c95045bde8fa857"
+const checkpointFamilyScopesShape = "f3a6d62659eb067bca3fd4034003186c7a98aa610badb8b11e363c6dbb84e795"
 
 //go:embed checkpoint_family_scopes.sql
 var checkpointFamilyScopesSQL []byte
