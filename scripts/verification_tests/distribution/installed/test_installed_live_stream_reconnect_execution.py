@@ -36,7 +36,8 @@ class LiveStreamReconnectTests(unittest.TestCase):
 
     def test_project_and_marker_are_verified_in_an_owned_visible_window(self):
         ui = MagicMock()
-        api = SimpleNamespace(ROLE_FRAME=1, ROLE_PARAGRAPH=2, ROLE_STATIC=3, ROLE_LABEL=4, ROLE_TEXT=5, ROLE_PUSH_BUTTON=6)
+        api = SimpleNamespace(ROLE_FRAME=1, ROLE_PARAGRAPH=2, ROLE_STATIC=3, ROLE_LABEL=4, ROLE_TEXT=5, ROLE_PUSH_BUTTON=6,
+                              STATE_SHOWING=7, STATE_DEFUNCT=8)
         ui.api = api
         window = MagicMock()
         window.getRole.return_value = api.ROLE_FRAME
@@ -51,8 +52,12 @@ class LiveStreamReconnectTests(unittest.TestCase):
         marker = MagicMock()
         marker.getRole.return_value = api.ROLE_PARAGRAPH
         marker.name = 'marker'
+        marker.getState.return_value.contains.side_effect = lambda flag: flag == api.STATE_SHOWING
         ui.descendants.return_value = [window, marker]
         reconnect.displayed_marker(ui, 'marker')
+        marker.getState.return_value.contains.side_effect = lambda flag: flag in (api.STATE_SHOWING, api.STATE_DEFUNCT)
+        self.assertFalse(reconnect.marker_in_frame(ui, window, 'marker', 1, {'visited': 0, 'containing': 0, 'exact': 0}))
+        marker.getState.return_value.contains.side_effect = lambda flag: flag == api.STATE_SHOWING
         marker.name = ''
         marker.queryText.return_value.characterCount = 6
         marker.queryText.return_value.getText.return_value = 'marker'
