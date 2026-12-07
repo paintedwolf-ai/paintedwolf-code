@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	lycexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -54,7 +53,7 @@ func (h *harness) approveLocalPaths(write bool, paths ...string) {
 		access = pathgrant.AccessWrite
 	}
 	for _, path := range paths {
-		h.tc.Files.ApprovedFileAccess = append(h.tc.Files.ApprovedFileAccess, hitl.GrantedPathDelta{Path: path, Access: access})
+		h.tc.Files.ApprovedFileAccess = append(h.tc.Files.ApprovedFileAccess, pathgrant.Path{Path: path, Access: access})
 	}
 	bound, err := projectpaths.NewProgramPaths(h.t.Context(), h.owners.Boundary, h.tc, "")
 	testutil.FailErr(h.t, "bind approved Git targets", err)

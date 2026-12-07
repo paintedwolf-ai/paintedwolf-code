@@ -13,6 +13,7 @@ import (
 
 type localPortSpec struct {
 	Port    int
+	AnyPort bool
 	Listen  bool
 	Connect bool
 }
@@ -32,7 +33,7 @@ func (p localPortSpec) directionLabel() string {
 
 func (p localPortSpec) pattern() string {
 	portStr := "any"
-	if p.Port > 0 {
+	if !p.AnyPort {
 		portStr = strconv.Itoa(p.Port)
 	}
 	dirs := p.directionLabel()
@@ -43,7 +44,12 @@ func (p localPortSpec) pattern() string {
 }
 
 func (p localPortSpec) toPredicateMap() map[string]any {
-	lp := map[string]any{"port": p.Port}
+	lp := map[string]any{}
+	if p.AnyPort {
+		lp["any_port"] = true
+	} else {
+		lp["port"] = p.Port
+	}
 	if p.Listen {
 		lp["listen"] = true
 	}
@@ -76,8 +82,20 @@ func localPortSpecFromDeltaMap(d map[string]any) (localPortSpec, bool) {
 	if lp == nil {
 		return localPortSpec{}, false
 	}
-	port, ok := jsonInt(lp["port"])
-	if !ok || port < 0 || port > 65535 {
+	anyPort, _ := lp["any_port"].(bool)
+	port := 0
+	if rawPort, hasPort := lp["port"]; hasPort && rawPort != nil {
+		p, ok := jsonInt(rawPort)
+		if !ok {
+			return localPortSpec{}, false
+		}
+		port = p
+	}
+	if anyPort {
+		if port != 0 {
+			return localPortSpec{}, false
+		}
+	} else if port < 1 || port > 65535 {
 		return localPortSpec{}, false
 	}
 	listen, _ := lp["listen"].(bool)
@@ -85,7 +103,7 @@ func localPortSpecFromDeltaMap(d map[string]any) (localPortSpec, bool) {
 	if !listen && !connect {
 		return localPortSpec{}, false
 	}
-	return localPortSpec{Port: port, Listen: listen, Connect: connect}, true
+	return localPortSpec{Port: port, AnyPort: anyPort, Listen: listen, Connect: connect}, true
 }
 
 func jsonInt(v any) (int, bool) {
@@ -110,23 +128,23 @@ func jsonInt(v any) (int, bool) {
 	}
 }
 
-func parsePortList(raw any) ([]int, error) {
+func parsePortList(raw any) ([]int, bool, error) {
 	if raw == nil {
-		return []int{0}, nil
+		return nil, true, nil
 	}
 	list, ok := raw.([]any)
 	if !ok {
-		return nil, fmt.Errorf("ports must be an array")
+		return nil, false, fmt.Errorf("ports must be an array")
 	}
 	if len(list) == 0 {
-		return []int{0}, nil
+		return nil, true, nil
 	}
 	seen := map[int]struct{}{}
 	out := make([]int, 0, len(list))
 	for _, item := range list {
 		p, ok := jsonInt(item)
 		if !ok || p < 1 || p > 65535 {
-			return nil, fmt.Errorf("invalid port number %v", item)
+			return nil, false, fmt.Errorf("invalid port number %v", item)
 		}
 		if _, dup := seen[p]; dup {
 			continue
@@ -135,7 +153,7 @@ func parsePortList(raw any) ([]int, error) {
 		out = append(out, p)
 	}
 	sort.Ints(out)
-	return out, nil
+	return out, false, nil
 }
 
 func rewriteLocalPortDeltaJSON(raw []byte) ([]map[string]any, bool, error) {
@@ -156,7 +174,10 @@ func rewriteLocalPortDeltaMap(d map[string]any) ([]map[string]any, bool, error) 
 	case "loopback_connect_chat":
 		return rewriteLegacyPortChatDelta(d, "connect_ports", false, true)
 	case "generic_grant":
-		changed := rewriteLegacyPortGenericGrant(d)
+		changed, err := rewriteLegacyPortGenericGrant(d)
+		if err != nil {
+			return nil, false, err
+		}
 		return []map[string]any{d}, changed, nil
 	default:
 		return []map[string]any{d}, false, nil
@@ -164,15 +185,22 @@ func rewriteLocalPortDeltaMap(d map[string]any) ([]map[string]any, bool, error) 
 }
 
 func rewriteLegacyPortChatDelta(d map[string]any, listField string, listen, connect bool) ([]map[string]any, bool, error) {
-	ports, err := parsePortList(d[listField])
+	ports, anyPort, err := parsePortList(d[listField])
 	if err != nil {
 		return nil, false, fmt.Errorf("%s %s: %w", d["kind"], listField, err)
 	}
+	specs := make([]localPortSpec, 0, max(1, len(ports)))
+	if anyPort {
+		specs = append(specs, localPortSpec{AnyPort: true, Listen: listen, Connect: connect})
+	} else {
+		for _, port := range ports {
+			specs = append(specs, localPortSpec{Port: port, Listen: listen, Connect: connect})
+		}
+	}
 	grantMap, _ := d["grant"].(map[string]any)
 	chatSession, _ := d["chat_session_id"].(string)
-	out := make([]map[string]any, 0, len(ports))
-	for i, port := range ports {
-		spec := localPortSpec{Port: port, Listen: listen, Connect: connect}
+	out := make([]map[string]any, 0, len(specs))
+	for i, spec := range specs {
 		next := cloneAnyMap(d)
 		next["kind"] = "generic_grant"
 		delete(next, "chat_session_id")
@@ -206,42 +234,56 @@ func rewriteLegacyPortChatDelta(d map[string]any, listField string, listen, conn
 	return out, true, nil
 }
 
-func rewriteLegacyPortGenericGrant(d map[string]any) bool {
+func rewriteLegacyPortGenericGrant(d map[string]any) (bool, error) {
 	g, _ := d["grant"].(map[string]any)
 	if g == nil {
-		return false
+		return false, nil
 	}
 	pred, _ := g["predicate"].(map[string]any)
 	if pred == nil {
-		return false
+		return false, nil
 	}
 	cat, _ := pred["category"].(string)
-	if cat != "local_listen" && cat != "loopback_connect" {
-		return false
-	}
-	port := 0
-	if pat, _ := pred["pattern"].(string); strings.TrimSpace(pat) != "" {
-		if n, err := strconv.Atoi(strings.TrimSpace(pat)); err == nil && n >= 1 && n <= 65535 {
-			port = n
+	if cat == "local_port" {
+		if _, ok := localPortSpecFromDeltaMap(d); !ok {
+			return false, fmt.Errorf("invalid local_port predicate in generic_grant")
 		}
+		return false, nil
+	}
+	if cat != "local_listen" && cat != "loopback_connect" {
+		return false, nil
+	}
+	pat := strings.TrimSpace(fmt.Sprint(pred["pattern"]))
+	if pred["pattern"] == nil {
+		pat = ""
 	}
 	spec := localPortSpec{
-		Port:    port,
 		Listen:  cat == "local_listen",
 		Connect: cat == "loopback_connect",
 	}
+	switch {
+	case pat == "" || strings.EqualFold(pat, "any"):
+		spec.AnyPort = true
+	default:
+		n, err := strconv.Atoi(pat)
+		if err != nil || n < 1 || n > 65535 {
+			return false, fmt.Errorf("invalid legacy %s pattern %q", cat, pat)
+		}
+		spec.Port = n
+	}
 	g["predicate"] = spec.toPredicateMap()
-	return true
+	return true, nil
 }
 
 func mergeLocalPortDeltaMaps(base, extra map[string]any) bool {
 	baseSpec, ok1 := localPortSpecFromDeltaMap(base)
 	extraSpec, ok2 := localPortSpecFromDeltaMap(extra)
-	if !ok1 || !ok2 || baseSpec.Port != extraSpec.Port {
+	if !ok1 || !ok2 || baseSpec.AnyPort != extraSpec.AnyPort || baseSpec.Port != extraSpec.Port {
 		return false
 	}
 	merged := localPortSpec{
 		Port:    baseSpec.Port,
+		AnyPort: baseSpec.AnyPort,
 		Listen:  baseSpec.Listen || extraSpec.Listen,
 		Connect: baseSpec.Connect || extraSpec.Connect,
 	}
@@ -268,8 +310,9 @@ func rewriteLocalPortAuthoritySlice(items []any) ([]any, bool, error) {
 		expanded = append(expanded, rewritten...)
 	}
 	type portMergeKey struct {
-		scope string
-		port  int
+		scope   string
+		anyPort bool
+		port    int
 	}
 	seenIdx := map[portMergeKey]int{}
 	merged := make([]any, 0, len(expanded))
@@ -283,7 +326,7 @@ func rewriteLocalPortAuthoritySlice(items []any) ([]any, bool, error) {
 		if g, _ := dm["grant"].(map[string]any); g != nil {
 			scope, _ = g["scope"].(string)
 		}
-		mk := portMergeKey{scope: scope, port: spec.Port}
+		mk := portMergeKey{scope: scope, anyPort: spec.AnyPort, port: spec.Port}
 		if prevIdx, exists := seenIdx[mk]; exists {
 			changed = true
 			prev := merged[prevIdx].(map[string]any)

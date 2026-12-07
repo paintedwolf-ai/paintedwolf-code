@@ -1,10 +1,16 @@
 package approvalstate
 
 import (
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/socketref"
-	"testing"
 )
 
 func TestNativeChildOncePermitNeverCoversSiblingOrStructuredCall(t *testing.T) {
@@ -42,113 +48,256 @@ func TestNativeChildOncePermitNeverCoversSiblingOrStructuredCall(t *testing.T) {
 	}
 }
 
-// TestOnceGrantPermitBindingProperty verifies that a once grant is consumed by
-// exactly one action whose four identifiers match; a second use, a different
-// digest, or use after ReleaseRun / ForgetSession is refused.
+// TestOnceGrantPermitBindingProperty is a seeded randomized property test
+// verifying that a once grant (direct_ip, socket, control_plane) is consumed
+// by exactly one action whose identifiers match; a second use, any mutated
+// identifier or digest, or use after ReleaseRun / ForgetSession is refused.
 func TestOnceGrantPermitBindingProperty(t *testing.T) {
-	id := hitl.EffectPermitIdentity{SessionID: "sess-1", ToolCallID: "call-1", ExecutionID: "exec-1"}
-	const actionDigest = "action-digest-1"
-	const reqDigest = "request-digest-1"
-	const confDigest = "confinement-digest-1"
-
-	t.Run("direct_ip_single_consumption_and_digest_binding", func(t *testing.T) {
-		rt := NewDirectIPCapabilityRuntime()
-		rt.IssuePermit(id, actionDigest, reqDigest, confDigest)
-
-		// Wrong identity fields must never consume or match.
-		wrongIdentities := []hitl.EffectPermitIdentity{
-			{SessionID: "sess-other", ToolCallID: id.ToolCallID, ExecutionID: id.ExecutionID},
-			{SessionID: id.SessionID, ToolCallID: "call-other", ExecutionID: id.ExecutionID},
-			{SessionID: id.SessionID, ToolCallID: id.ToolCallID, ExecutionID: "exec-other"},
-			{SessionID: id.SessionID, ToolCallID: id.ToolCallID, ExecutionID: ""},
-		}
-		for _, badID := range wrongIdentities {
-			if ok, _ := rt.ConsumePermit(badID, actionDigest, reqDigest, confDigest); ok {
-				t.Fatalf("consumed permit with mismatched identity %+v", badID)
+	const trials = 50
+	seed := uint64(time.Now().UnixNano())
+	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	randToken := func(prefix string) string {
+		return fmt.Sprintf("%s-%016x", prefix, rng.Uint64())
+	}
+	mutateToken := func(orig string) string {
+		for {
+			candidate := fmt.Sprintf("mut-%016x", rng.Uint64())
+			if candidate != orig {
+				return candidate
 			}
 		}
-		// Wrong action digest must not consume.
-		if ok, _ := rt.ConsumePermit(id, "action-other", reqDigest, confDigest); ok {
-			t.Fatal("consumed permit with mismatched action digest")
-		}
-		// Exact 4 identifiers succeed once.
-		if ok, err := rt.ConsumePermit(id, actionDigest, reqDigest, confDigest); err != nil || !ok {
-			t.Fatalf("exact permit failed: ok=%v err=%v", ok, err)
-		}
-		// Second use is refused.
-		if ok, err := rt.ConsumePermit(id, actionDigest, reqDigest, confDigest); err != nil || ok {
-			t.Fatalf("second consumption succeeded: ok=%v err=%v", ok, err)
-		}
+	}
 
-		// Mismatched request digest is refused and burns the permit.
-		rt.IssuePermit(id, actionDigest, reqDigest, confDigest)
-		if ok, err := rt.ConsumePermit(id, actionDigest, "request-other", confDigest); err == nil || ok {
-			t.Fatalf("mismatched request digest allowed: ok=%v err=%v", ok, err)
-		}
-		if ok, _ := rt.ConsumePermit(id, actionDigest, reqDigest, confDigest); ok {
-			t.Fatal("permit survived mismatched request digest attempt")
-		}
+	t.Run("direct_ip", func(t *testing.T) {
+		for trial := range trials {
+			id := hitl.EffectPermitIdentity{
+				SessionID:   randToken("sess"),
+				ToolCallID:  randToken("call"),
+				ExecutionID: randToken("exec"),
+			}
+			actionDigest := randToken("act")
+			reqDigest := randToken("req")
+			confDigest := randToken("conf")
 
-		// Mismatched confinement digest is refused and burns the permit.
-		rt.IssuePermit(id, actionDigest, reqDigest, confDigest)
-		if ok, err := rt.ConsumePermit(id, actionDigest, reqDigest, "confinement-other"); err == nil || ok {
-			t.Fatalf("mismatched confinement digest allowed: ok=%v err=%v", ok, err)
+			rt := NewDirectIPCapabilityRuntime()
+			rt.IssuePermit(id, actionDigest, reqDigest, confDigest)
+
+			// Mutating any field of EffectPermitIdentity must not consume.
+			badIDs := []hitl.EffectPermitIdentity{
+				{SessionID: mutateToken(id.SessionID), ToolCallID: id.ToolCallID, ExecutionID: id.ExecutionID},
+				{SessionID: id.SessionID, ToolCallID: mutateToken(id.ToolCallID), ExecutionID: id.ExecutionID},
+				{SessionID: id.SessionID, ToolCallID: id.ToolCallID, ExecutionID: mutateToken(id.ExecutionID)},
+				{SessionID: id.SessionID, ToolCallID: id.ToolCallID, ExecutionID: ""},
+			}
+			for _, badID := range badIDs {
+				if ok, _ := rt.ConsumePermit(badID, actionDigest, reqDigest, confDigest); ok {
+					t.Fatalf("seed=%d trial=%d: consumed direct_ip permit with mutated identity %+v (want %+v)", seed, trial, badID, id)
+				}
+			}
+			// Mutated action digest must not consume.
+			if ok, _ := rt.ConsumePermit(id, mutateToken(actionDigest), reqDigest, confDigest); ok {
+				t.Fatalf("seed=%d trial=%d: consumed direct_ip permit with mutated actionDigest", seed, trial)
+			}
+			// Exact 4 identifiers succeed once.
+			if ok, err := rt.ConsumePermit(id, actionDigest, reqDigest, confDigest); err != nil || !ok {
+				t.Fatalf("seed=%d trial=%d: exact direct_ip permit failed: ok=%v err=%v", seed, trial, ok, err)
+			}
+			// Second consumption must be refused.
+			if ok, err := rt.ConsumePermit(id, actionDigest, reqDigest, confDigest); err != nil || ok {
+				t.Fatalf("seed=%d trial=%d: second direct_ip consumption succeeded: ok=%v err=%v", seed, trial, ok, err)
+			}
+
+			// Mutated request digest is refused and burns the permit.
+			rt.IssuePermit(id, actionDigest, reqDigest, confDigest)
+			if ok, err := rt.ConsumePermit(id, actionDigest, mutateToken(reqDigest), confDigest); err == nil || ok {
+				t.Fatalf("seed=%d trial=%d: mutated requestDigest allowed: ok=%v err=%v", seed, trial, ok, err)
+			}
+			if ok, _ := rt.ConsumePermit(id, actionDigest, reqDigest, confDigest); ok {
+				t.Fatalf("seed=%d trial=%d: direct_ip permit survived mutated requestDigest", seed, trial)
+			}
+
+			// Mutated confinement digest is refused and burns the permit.
+			rt.IssuePermit(id, actionDigest, reqDigest, confDigest)
+			if ok, err := rt.ConsumePermit(id, actionDigest, reqDigest, mutateToken(confDigest)); err == nil || ok {
+				t.Fatalf("seed=%d trial=%d: mutated confinementDigest allowed: ok=%v err=%v", seed, trial, ok, err)
+			}
+
+			// ReleaseRun and ForgetSession refuse subsequent consumption.
+			rt.IssuePermit(id, actionDigest, reqDigest, confDigest)
+			rt.ReleaseRun(id.SessionID)
+			if ok, _ := rt.ConsumePermit(id, actionDigest, reqDigest, confDigest); ok {
+				t.Fatalf("seed=%d trial=%d: direct_ip permit survived ReleaseRun", seed, trial)
+			}
+			rt.IssuePermit(id, actionDigest, reqDigest, confDigest)
+			rt.ForgetSession(id.SessionID)
+			if ok, _ := rt.ConsumePermit(id, actionDigest, reqDigest, confDigest); ok {
+				t.Fatalf("seed=%d trial=%d: direct_ip permit survived ForgetSession", seed, trial)
+			}
 		}
 	})
 
-	t.Run("direct_ip_refused_after_release_run_and_forget_session", func(t *testing.T) {
-		rt := NewDirectIPCapabilityRuntime()
-		rt.IssuePermit(id, actionDigest, reqDigest, confDigest)
-		rt.ReleaseRun(id.SessionID)
-		if ok, _ := rt.ConsumePermit(id, actionDigest, reqDigest, confDigest); ok {
-			t.Fatal("permit survived ReleaseRun")
-		}
+	t.Run("socket", func(t *testing.T) {
+		for trial := range trials {
+			rootSession := randToken("root")
+			id := hitl.EffectPermitIdentity{
+				SessionID:   randToken("sess"),
+				ToolCallID:  randToken("call"),
+				ExecutionID: randToken("exec"),
+			}
+			actionDigest := randToken("act")
+			sockPath := fmt.Sprintf("/fixture/%s.sock", randToken("svc"))
+			g := confine.SocketGrant{
+				ApprovedPath: sockPath,
+				ResolvedPath: sockPath,
+				Binding:      socketref.Binding{Enforcement: socketref.KernelPathname},
+			}
 
-		rt.IssuePermit(id, actionDigest, reqDigest, confDigest)
-		rt.ForgetSession(id.SessionID)
-		if ok, _ := rt.ConsumePermit(id, actionDigest, reqDigest, confDigest); ok {
-			t.Fatal("permit survived ForgetSession")
+			rt := NewSocketCapabilityRuntime()
+			rt.IssuePermit(rootSession, id, actionDigest, g)
+
+			// Mutated identity fields must not consume.
+			badIDs := []hitl.EffectPermitIdentity{
+				{SessionID: mutateToken(id.SessionID), ToolCallID: id.ToolCallID, ExecutionID: id.ExecutionID},
+				{SessionID: id.SessionID, ToolCallID: mutateToken(id.ToolCallID), ExecutionID: id.ExecutionID},
+				{SessionID: id.SessionID, ToolCallID: id.ToolCallID, ExecutionID: mutateToken(id.ExecutionID)},
+				{SessionID: id.SessionID, ToolCallID: id.ToolCallID, ExecutionID: ""},
+			}
+			for _, badID := range badIDs {
+				if ok, _ := rt.ConsumePermit(badID, actionDigest, g); ok {
+					t.Fatalf("seed=%d trial=%d: consumed socket permit with mutated identity %+v", seed, trial, badID)
+				}
+			}
+			// Mutated action digest or target path must not consume.
+			if ok, _ := rt.ConsumePermit(id, mutateToken(actionDigest), g); ok {
+				t.Fatalf("seed=%d trial=%d: socket permit matched mutated actionDigest", seed, trial)
+			}
+			otherTarget := g
+			otherPath := fmt.Sprintf("/fixture/%s.sock", mutateToken("svc"))
+			otherTarget.ApprovedPath = otherPath
+			otherTarget.ResolvedPath = otherPath
+			if ok, _ := rt.ConsumePermit(id, actionDigest, otherTarget); ok {
+				t.Fatalf("seed=%d trial=%d: socket permit matched mutated target path", seed, trial)
+			}
+
+			// Exact match succeeds once, second use fails.
+			if ok, err := rt.ConsumePermit(id, actionDigest, g); err != nil || !ok {
+				t.Fatalf("seed=%d trial=%d: exact socket permit failed: ok=%v err=%v", seed, trial, ok, err)
+			}
+			if ok, err := rt.ConsumePermit(id, actionDigest, g); err != nil || ok {
+				t.Fatalf("seed=%d trial=%d: second socket consumption succeeded: ok=%v err=%v", seed, trial, ok, err)
+			}
+
+			// ReleaseRun and ForgetSession refuse subsequent consumption.
+			rt.IssuePermit(rootSession, id, actionDigest, g)
+			rt.ReleaseRun(rootSession)
+			if ok, _ := rt.ConsumePermit(id, actionDigest, g); ok {
+				t.Fatalf("seed=%d trial=%d: socket permit survived ReleaseRun", seed, trial)
+			}
+			rt.IssuePermit(rootSession, id, actionDigest, g)
+			rt.ForgetSession(rootSession)
+			if ok, _ := rt.ConsumePermit(id, actionDigest, g); ok {
+				t.Fatalf("seed=%d trial=%d: socket permit survived ForgetSession", seed, trial)
+			}
 		}
 	})
 
-	t.Run("socket_single_consumption_and_release", func(t *testing.T) {
-		rt := NewSocketCapabilityRuntime()
-		g := confine.SocketGrant{
-			ApprovedPath: "/fixture/svc.sock",
-			ResolvedPath: "/fixture/svc.sock",
-			Binding:      socketref.Binding{Enforcement: socketref.KernelPathname},
+	t.Run("control_plane", func(t *testing.T) {
+		stateDir := t.TempDir()
+		t.Setenv("LYCAON_CONFIG_DIR", stateDir)
+		target := filepath.Join(stateDir, "authority")
+		if err := os.WriteFile(target, []byte("control-plane-fixture"), 0o600); err != nil {
+			t.Fatalf("seed control-plane target: %v", err)
 		}
-		rt.IssuePermit("root-1", id, actionDigest, g)
-
-		// Wrong action digest or different target is refused.
-		if ok, _ := rt.ConsumePermit(id, "action-other", g); ok {
-			t.Fatal("socket permit matched wrong action digest")
+		readBinding, err := confine.CaptureControlPlaneAccess(target, confine.AccessRead, confine.ControlPlaneAccessScope{})
+		if err != nil {
+			t.Fatalf("capture read binding: %v", err)
 		}
-		otherTarget := g
-		otherTarget.ApprovedPath = "/fixture/other.sock"
-		otherTarget.ResolvedPath = "/fixture/other.sock"
-		if ok, _ := rt.ConsumePermit(id, actionDigest, otherTarget); ok {
-			t.Fatal("socket permit matched different socket target")
+		writeBinding, err := confine.CaptureControlPlaneAccess(target, confine.AccessWrite, confine.ControlPlaneAccessScope{})
+		if err != nil {
+			t.Fatalf("capture write binding: %v", err)
 		}
 
-		// Exact match succeeds once, second use fails.
-		if ok, err := rt.ConsumePermit(id, actionDigest, g); err != nil || !ok {
-			t.Fatalf("exact socket permit failed: ok=%v err=%v", ok, err)
-		}
-		if ok, err := rt.ConsumePermit(id, actionDigest, g); err != nil || ok {
-			t.Fatalf("second socket consumption succeeded: ok=%v err=%v", ok, err)
-		}
+		for trial := range trials {
+			identity := confine.ControlPlaneInvocation{
+				ProjectID:   randToken("proj"),
+				SessionID:   randToken("sess"),
+				ToolCallID:  randToken("call"),
+				ExecutionID: randToken("exec"),
+				NativeRead:  true,
+			}
+			actionDigest := randToken("act")
+			checkpoint := randToken("cp")
 
-		// Refused after ReleaseRun and ForgetSession.
-		rt.IssuePermit("root-1", id, actionDigest, g)
-		rt.ReleaseRun("root-1")
-		if ok, _ := rt.ConsumePermit(id, actionDigest, g); ok {
-			t.Fatal("socket permit survived ReleaseRun")
-		}
-		rt.IssuePermit("root-1", id, actionDigest, g)
-		rt.ForgetSession("root-1")
-		if ok, _ := rt.ConsumePermit(id, actionDigest, g); ok {
-			t.Fatal("socket permit survived ForgetSession")
+			rt := NewSandboxPathGrantRuntime()
+			created, err := rt.InstallControlPlaneAccess(identity, readBinding, actionDigest, checkpoint)
+			if err != nil || !created {
+				t.Fatalf("seed=%d trial=%d: install control_plane permit: created=%v err=%v", seed, trial, created, err)
+			}
+
+			// Mutated identity fields, actionDigest, or access mode must not match.
+			badIdents := []confine.ControlPlaneInvocation{
+				{ProjectID: mutateToken(identity.ProjectID), SessionID: identity.SessionID, ToolCallID: identity.ToolCallID, ExecutionID: identity.ExecutionID, NativeRead: true},
+				{ProjectID: identity.ProjectID, SessionID: mutateToken(identity.SessionID), ToolCallID: identity.ToolCallID, ExecutionID: identity.ExecutionID, NativeRead: true},
+				{ProjectID: identity.ProjectID, SessionID: identity.SessionID, ToolCallID: mutateToken(identity.ToolCallID), ExecutionID: identity.ExecutionID, NativeRead: true},
+				{ProjectID: identity.ProjectID, SessionID: identity.SessionID, ToolCallID: identity.ToolCallID, ExecutionID: mutateToken(identity.ExecutionID), NativeRead: true},
+				{ProjectID: identity.ProjectID, SessionID: identity.SessionID, ToolCallID: identity.ToolCallID, ExecutionID: identity.ExecutionID, NativeRead: false},
+			}
+			for _, bad := range badIdents {
+				if p := rt.ControlPlaneAccess(bad, readBinding, actionDigest); p != nil {
+					t.Fatalf("seed=%d trial=%d: control_plane permit matched mutated identity %+v", seed, trial, bad)
+				}
+			}
+			if p := rt.ControlPlaneAccess(identity, readBinding, mutateToken(actionDigest)); p != nil {
+				t.Fatalf("seed=%d trial=%d: control_plane permit matched mutated actionDigest", seed, trial)
+			}
+			if p := rt.ControlPlaneAccess(identity, writeBinding, actionDigest); p != nil {
+				t.Fatalf("seed=%d trial=%d: control_plane read permit matched write binding", seed, trial)
+			}
+
+			// Exact match succeeds once via OpenNativeRead; second use is refused.
+			permit := rt.ControlPlaneAccess(identity, readBinding, actionDigest)
+			if permit == nil {
+				t.Fatalf("seed=%d trial=%d: exact control_plane permit missing", seed, trial)
+			}
+			f, err := permit.OpenNativeRead(identity, target, confine.ControlPlaneAccessScope{})
+			if err != nil {
+				t.Fatalf("seed=%d trial=%d: first OpenNativeRead failed: %v", seed, trial, err)
+			}
+			_ = f.Close()
+			if f2, err := permit.OpenNativeRead(identity, target, confine.ControlPlaneAccessScope{}); err == nil {
+				_ = f2.Close()
+				t.Fatalf("seed=%d trial=%d: second OpenNativeRead succeeded on one-use permit", seed, trial)
+			}
+
+			// ReleaseRun revokes both lookup and any held permit handle.
+			rtRelease := NewSandboxPathGrantRuntime()
+			if created, err := rtRelease.InstallControlPlaneAccess(identity, readBinding, actionDigest, checkpoint); err != nil || !created {
+				t.Fatalf("seed=%d trial=%d: reinstall for ReleaseRun: %v", seed, trial, err)
+			}
+			held := rtRelease.ControlPlaneAccess(identity, readBinding, actionDigest)
+			rtRelease.ReleaseRun(identity.SessionID)
+			if rtRelease.ControlPlaneAccess(identity, readBinding, actionDigest) != nil {
+				t.Fatalf("seed=%d trial=%d: control_plane permit survived ReleaseRun", seed, trial)
+			}
+			if f, err := held.OpenNativeRead(identity, target, confine.ControlPlaneAccessScope{}); err == nil {
+				_ = f.Close()
+				t.Fatalf("seed=%d trial=%d: held control_plane permit opened after ReleaseRun", seed, trial)
+			}
+
+			// ForgetSession revokes both lookup and any held permit handle.
+			rtForget := NewSandboxPathGrantRuntime()
+			if created, err := rtForget.InstallControlPlaneAccess(identity, readBinding, actionDigest, checkpoint); err != nil || !created {
+				t.Fatalf("seed=%d trial=%d: reinstall for ForgetSession: %v", seed, trial, err)
+			}
+			held = rtForget.ControlPlaneAccess(identity, readBinding, actionDigest)
+			rtForget.ForgetSession(identity.SessionID)
+			if rtForget.ControlPlaneAccess(identity, readBinding, actionDigest) != nil {
+				t.Fatalf("seed=%d trial=%d: control_plane permit survived ForgetSession", seed, trial)
+			}
+			if f, err := held.OpenNativeRead(identity, target, confine.ControlPlaneAccessScope{}); err == nil {
+				_ = f.Close()
+				t.Fatalf("seed=%d trial=%d: held control_plane permit opened after ForgetSession", seed, trial)
+			}
 		}
 	})
 }

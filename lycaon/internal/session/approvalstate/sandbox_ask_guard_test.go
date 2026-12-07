@@ -56,42 +56,44 @@ func TestAskGuardKeepsCapabilitiesApart(t *testing.T) {
 	}
 }
 
-func TestApprovedPathGrantsAreNeverTrimmed(t *testing.T) {
+func TestPathRuntimeReadsWriteAndReadGrantsFromGateSource(t *testing.T) {
 	t.Parallel()
-	runtime := NewSandboxPathGrantRuntime()
-	for i := 0; i < pathRunGrantCap+8; i++ {
-		root := "/tmp/root-" + string(rune('a'+i%26)) + string(rune('a'+i/26))
-		if !runtime.GrantChat("root", root, "grant-"+root, "cp-"+root, nil) {
-			t.Fatalf("grant %q refused", root)
+	grants := []pathgrant.Path{
+		{Path: pathgrant.Canonical("/tmp/write-dir"), Access: pathgrant.AccessWrite, Tree: true},
+		{Path: pathgrant.Canonical("/tmp/read-dir"), Access: pathgrant.AccessRead, Tree: true},
+		{Path: pathgrant.Canonical("/tmp/read-file"), Access: pathgrant.AccessRead, Tree: false},
+	}
+	source := func(session, project string) []pathgrant.Path {
+		if session == "root" && project == "proj-1" {
+			return grants
 		}
-		runtime.GrantSessionWriteRoot("root", root+"/run")
+		return nil
 	}
-	if got := len(runtime.ListChatGrants("root")); got != pathRunGrantCap+8 {
-		t.Fatalf("held %d approved grants, want all %d", got, pathRunGrantCap+8)
+	writeRT := NewSandboxPathGrantRuntime()
+	writeRT.SetPathGrantsSource(source, pathgrant.AccessWrite)
+	readRT := NewSandboxPathGrantRuntime()
+	readRT.SetPathGrantsSource(source, pathgrant.AccessRead)
+
+	if got := writeRT.SessionWriteRoots("root", "proj-1"); len(got) != 1 || got[0] != grants[0].Path {
+		t.Fatalf("write roots = %v, want [%s]", got, grants[0].Path)
 	}
-	if got := len(runtime.SessionWriteRoots("root")); got != 2*pathRunGrantCap+8 {
-		t.Fatalf("held %d roots, want every approved root plus the %d newest run roots", got, pathRunGrantCap)
+	if got := readRT.SessionWriteRoots("root", "proj-1"); len(got) != 2 {
+		t.Fatalf("read roots = %v, want both folder and file read grants", got)
+	}
+	if got := writeRT.SessionWriteRoots("root", "proj-other"); len(got) != 0 {
+		t.Fatalf("other project write roots = %v, want empty", got)
 	}
 }
 
-func TestReleaseRunKeepsApprovedPathGrants(t *testing.T) {
+func TestReleaseRunClearsPendingReviews(t *testing.T) {
 	t.Parallel()
 	runtime := NewSandboxPathGrantRuntime()
-	runtime.GrantChat("root", "/tmp/approved", "grant-approved", "cp-1", nil)
-	runtime.GrantSessionWriteRoot("root", "/tmp/derived")
 	runtime.Begin("root", "/tmp/denied", "call-1")
 	runtime.Finish("root", "/tmp/denied")
 
 	runtime.ReleaseRun("root")
-	roots := runtime.SessionWriteRoots("root")
-	if len(roots) != 1 || roots[0] != pathgrant.Canonical("/tmp/approved") {
-		t.Fatalf("roots after Stop = %v, want only the approved grant", roots)
-	}
 	if begin, _ := runtime.Begin("root", "/tmp/denied", "call-2"); begin != SandboxAskMint {
 		t.Fatalf("a denial from the stopped run still suppresses the ask: %v", begin)
 	}
 	runtime.ForgetSession("root")
-	if roots := runtime.SessionWriteRoots("root"); len(roots) != 0 {
-		t.Fatalf("roots after the chat is disposed = %v", roots)
-	}
 }

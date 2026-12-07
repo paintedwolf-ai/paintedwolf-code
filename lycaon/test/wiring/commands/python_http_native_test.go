@@ -67,7 +67,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 					port = other.Listener.Addr().(*net.TCPAddr).Port
 					fallthrough
 				case "exact":
-					if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{uint16(port)}, "review", "fixture", nil) {
+					if !grantLoopbackConnect(run.h, run.session, []uint16{uint16(port)}, "review") {
 						t.Fatal("grant failed")
 					}
 				}
@@ -195,7 +195,7 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 				from.Start()
 				defer from.Close()
 				ports := []uint16{uint16(from.Listener.Addr().(*net.TCPAddr).Port), uint16(to.Listener.Addr().(*net.TCPAddr).Port)}
-				if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, ports, "redirect", "fixture", nil) {
+				if !grantLoopbackConnect(run.h, run.session, ports, "redirect") {
 					t.Fatal("grant failed")
 				}
 				code := fmt.Sprintf("import requests\nr=requests.post(%q,headers={'X-Api-Key':'fixture'},data='payload',allow_redirects=%s)\nprint(r.status_code,len(r.history))", from.URL, map[bool]string{true: "True", false: "False"}[follow])
@@ -297,7 +297,7 @@ func TestPythonAndCurlReplaySameOrigin307(t *testing.T) {
 	}))
 	defer receiver.Close()
 	port := uint16(receiver.Listener.Addr().(*net.TCPAddr).Port)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "replay", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "replay") {
 		t.Fatal("grant failed")
 	}
 	url := receiver.URL + "/start"

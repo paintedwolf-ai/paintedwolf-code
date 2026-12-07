@@ -49,8 +49,9 @@ func (r *servicePermissionReview) RequestCheckpoint(_ context.Context, req hitl.
 			if delta.Grant.Predicate.Category == hitl.ApprovalGrantCategorySecret {
 				r.secretGrantID = delta.Grant.ID
 			}
-		case hitl.AuthorityLoopbackConnectChat:
-			r.ports = append(r.ports, delta.ConnectPorts...)
+			if delta.Grant.Predicate.Category == hitl.ApprovalGrantCategoryLocalPort && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Connect {
+				r.ports = append(r.ports, uint16(delta.Grant.Predicate.LocalPort.Port))
+			}
 		default:
 			r.t.Fatalf("unexpected service authority %s", delta.Kind)
 		}

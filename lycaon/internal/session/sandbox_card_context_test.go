@@ -361,7 +361,7 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 	if !second.Denied || second.Authorized || second.ControlPlanePermit != nil || reviews != 2 {
 		t.Fatalf("the previous review covered another call: %+v", second)
 	}
-	if roots := runtime.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+	if roots := runtime.SessionWriteRoots(in.SessionID, ""); len(roots) != 0 {
 		t.Fatalf("one-use review installed reusable access: %v", roots)
 	}
 }

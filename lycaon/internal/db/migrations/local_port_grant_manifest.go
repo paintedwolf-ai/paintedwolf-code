@@ -11,7 +11,7 @@ var localPortGrantStep = Step{
 	ID:       "local-port-grant",
 	From:     Baseline{Revision: 5, Shape: pathGrantRecordShape},
 	To:       Baseline{Revision: 5, Shape: localPortGrantShape},
-	Checksum: "0fff107eab335afe676715660365f99c85b983d80bf0ca3598b9e14a18e667a3",
+	Checksum: "3e90ab4939cb957b8931d94a9ebd61be1f6f3317976f273470b6b6a8bd48a1c3",
 }
 
 // WithLocalPortGrant extends every registered format through path-grant-record

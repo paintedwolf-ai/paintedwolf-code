@@ -48,8 +48,10 @@ function subjectDetailsTokens(
   for (const [key, value] of Object.entries(details)) {
     if (typeof value === "string") {
       tokens.push(value);
+    } else if (typeof value === "boolean") {
+      if (key === "any_port" && value) tokens.push("any");
     } else if (typeof value === "number") {
-      tokens.push(key === "port" && value === 0 ? "any" : String(value));
+      if (key !== "port" || value > 0) tokens.push(String(value));
     } else if (Array.isArray(value)) {
       for (const item of value) {
         if (typeof item === "string") tokens.push(item);

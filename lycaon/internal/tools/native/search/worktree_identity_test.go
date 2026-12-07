@@ -7,7 +7,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -143,7 +142,7 @@ func TestWorktreeIdentityFileGrantNeverAdmitsParentListing(t *testing.T) {
 	gitCmd(t, h.root, "worktree", "add", "-q", "-b", "feat/file-grant", wt)
 
 	allowedFile := filepath.Join(wt, "pkg/allowed.go")
-	h.tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: allowedFile, Access: pathgrant.AccessRead}}
+	h.tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: allowedFile, Access: pathgrant.AccessRead}}
 
 	r := h.exec("", "grep", "NeedleToken", allowedFile)
 	r.expect(t, "exact file grant read", "NeedleToken\n", "", 0)
