@@ -16,6 +16,7 @@ func TestRenewSpillGraceTouchesOnlyToolOutputBodies(t *testing.T) {
 	for rel, renewed := range map[string]bool{
 		tooloutput.ToolOutputSpillDir + "/a.txt": true,
 		tooloutput.PromoteSpillDir + "/a.json":   false,
+		tooloutput.PromoteSpillDir + "/a.paths":  false,
 	} {
 		abs := tooloutput.DiskPath(host, rel)
 		testutil.FailErr(t, "dir", os.MkdirAll(filepath.Dir(abs), 0o700))
