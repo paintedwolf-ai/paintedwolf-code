@@ -46,14 +46,6 @@ flowchart LR
     goapi -.->|"tri-sync"| ts
 ```
 
-Database architecture tests derive their scope from the live schema, so a new
-table enters the same proof automatically.
-
-OAR catalog scenarios must reach their intrinsic rejection through the
-evaluator before any fallback renderer runs. `./task oar:verify` runs the
-catalog walks and the vendored standard corpus; these prove wiring,
-declarations and behavior, never prompt wording.
-
 ## Test rules
 
 - **No real model calls.** Tests use fixtures, stub providers, fake MCP servers
@@ -84,9 +76,7 @@ declarations and behavior, never prompt wording.
   large sizes. Never shrink a fixture below a real page, spill or byte-limit
   boundary to save time.
 - **Fixtures are committed and offline.** A test keyed to a path outside the
-  repository runs on one machine and skips everywhere else. `lint:vuln` reads a
-  pinned advisory database, so one source gives one verdict; the nightly reads
-  upstream for new disclosures.
+  repository runs on one machine and skips everywhere else.
 - **Races are product failures.** See [concurrency and type floors](#concurrency-and-type-floors).
 - **Fix causes.** No test is parked, retried or labelled flaky; a deterministic
   failure is fixed in the product or the test.
@@ -189,27 +179,17 @@ change. Post-merge cleanup tracking is driven by the nightly report
 A warning measures concentration; it does not prescribe a package boundary.
 Review cohesion, dependencies, operation contracts and state lifetimes, then
 record the decision as a JSON file under
-`lycaon/test/contract/maintainability-reviews/`, validated by
-`lycaon/test/contract/internal/sizebudget/review.go`.
+`lycaon/test/contract/maintainability-reviews/`; the format and its validation
+are in `lycaon/test/contract/internal/sizebudget/review.go`.
 
-- A `refactor` decision classifies the work without prescribing extraction and
-  does not suppress the warning.
-- A `retain` decision states its reason, a measured `ceiling` above the warning
-  and at or below any hard limit, and the `boundaries` that support it: digests
-  of the focused contract tests and declarations whose change invalidates the
-  decision. Pin only those, not whole implementation files.
-- Retained Go types, TypeScript modules and directories also record a
-  `reviewed_shape` derived from declarations, signatures, dependencies or
-  membership, so a structural change renews review even at constant size while
-  body-only edits do not.
-- Growth past the ceiling or a changed boundary renews review. Records for
-  removed artifacts fail validation, and a rename needs an explicit decision.
-- A decision never raises a hard limit or replaces an exception cap. Revise one
-  only on new evidence, with the reason and the affected contracts verified in
-  the same change; never refresh fingerprints to make a warning go away.
-
-Review records state a design decision. Their fingerprints detect changes to
-the selected contracts; they do not prove that tests passed.
+- A retained warning records its rationale, a measured ceiling, a structural
+  shape where applicable, and fingerprints of the focused contracts that
+  support it.
+- Growth past the ceiling or a changed contract renews review; reconsider the
+  decision and verify those contracts rather than raising the ceiling or
+  refreshing fingerprints.
+- Records for removed artifacts fail validation, and a rename needs an explicit
+  decision. A review never relaxes a hard limit.
 
 Directories under `lycaon/internal` with many member packages also declare
 their character (subsystem, family or container) in
@@ -296,41 +276,28 @@ Local verification shares one queue across checkouts and agents
 
 ## Hosted admission and qualification
 
-The hosted tiers trade speed against scope, and each proves something the
-others cannot. Lanes, change areas, capacity and per-profile caps are declared
-once in the plan; [`impact.py`](../scripts/ci_policy/impact.py) maps changed
-paths to areas and [`hosted_plan.py`](../scripts/ci_policy/hosted_plan.py) to
+Each hosted tier proves something the others cannot. Lanes, change areas and
+capacity are declared once in the plan, and
+[`hosted_plan.py`](../scripts/ci_policy/hosted_plan.py) maps changed paths to
 lanes, so no workflow names a lane.
 
-- **Ready pull request (`fast`).** Judges the change against its base: lint,
-  comment and failure-message rules, size budgets, changed coverage, affected
-  short and contract tests, and the Den suite when Den inputs change. Prose-only
-  documentation changes run only the static checks. Drafts run nothing.
-- **Merge queue (`integration`).** Runs the affected integration selection on
-  the exact landing commit, because two changes that each pass can fail
-  together. It leaves base-relative judgements to the pull request but keeps
-  size budgets, since two changes that each fit a limit can exceed it together.
-  Unknown paths, dependencies, generated contracts and verification policy
+- **Ready pull request (`fast`)** judges the change against its base: rules,
+  budgets, changed coverage and affected tests. Drafts run nothing.
+- **Merge queue (`integration`)** runs the affected integration selection on the
+  exact landing commit, because two changes that each pass can fail together;
+  for the same reason it keeps size budgets. Unknown paths and policy changes
   widen to the full `check` profile.
-- **Nightly.** Qualifies main daily with every lane, platform confinement, the
-  upgrade corpus, browser and desktop journeys, race, fuzz, stress and
-  performance.
-- **Qualification.** Dispatched for an exact release candidate on main. It runs
-  the nightly lane set on that commit and tree (or accepts a green full nightly
-  of exactly that source), plus the unsigned release preparation, and publishes
-  an exact-source receipt. Release admission requires it; nightly and merge
-  admission never grant publication.
+- **Nightly** qualifies main daily with every lane, platform and long-running
+  suite.
+- **Qualification** runs that set on an exact release candidate and is the only
+  tier that admits a release ([tag gate](operations/release.md#tag-gate)).
 
-Every lane enters through `./task`, captures source and produces normal
-receipts, runs to the end so one round trip reports every failure, and runs
-offline after provisioning. Only trusted main publishes caches, and a cache hit
-never substitutes for an executed test.
+Every lane enters through `./task`, captures source, runs offline after
+provisioning, and runs to the end so one round trip reports every failure. A
+cache hit never substitutes for an executed test.
 
 ## Release verification
 
-A release adds proofs no earlier tier can give: qualification of the exact
-source, the signed [desktop self-upgrade gate](operations/release.md#desktop-self-upgrade-release-gate)
-with the candidate's own keys, and nightly release rehearsals that run the
-release scripts on tiny payloads signed with disposable keys, each requiring a
-seeded fault to be refused. Which layer proves which update boundary is in
-[Updates](operations/updates.md).
+Release-only proofs (exact-source qualification, the signed desktop self-upgrade
+gate and rehearsals with disposable keys) are described in
+[Release](operations/release.md) and [Updates](operations/updates.md).
