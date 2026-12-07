@@ -577,34 +577,49 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
                 )
             self.assertEqual(result["status"], "failed")
 
-    def test_gui_cancellation_runs_both_independent_probes_and_checks_health(self):
-        app = MagicMock()
+    def test_gui_cancellation_uses_one_chat_for_both_probes_and_checks_health(self):
+        app, turn, provider = MagicMock(), MagicMock(), MagicMock()
         app.request.return_value = {'status': 200}
+        turn.__enter__.return_value = turn
+        provider.__enter__.return_value = provider
+        provider.errors = []
         observations = {}
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            with patch.object(cancellation, '_probe', side_effect=[{'phase': 'before'}, {'phase': 'after'}]) as probe, \
+            with patch.object(cancellation, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(cancellation, '_CommandFixture', return_value=provider), \
+                    patch.object(cancellation, 'GuiToolTurn', return_value=turn) as establish, \
+                    patch.object(cancellation, '_probe', side_effect=[{'phase': 'before'}, {'phase': 'after'}]) as probe, \
                     patch.object(cancellation, '_cancel', return_value={'process_reaped': True}) as cancel:
                 cancellation.exercise(app, root, 'fixture', 101, observations)
-            self.assertEqual([row.args[1] for row in probe.call_args_list], [root / 'before', root / 'after'])
-            cancel.assert_called_once_with(app, root / 'stop')
+            establish.assert_called_once_with(app, provider, root)
+            self.assertEqual([row.args[2] for row in probe.call_args_list], ['before', 'after'])
+            cancel.assert_called_once_with(turn, provider)
         self.assertTrue(observations['no_silent_escalation_before'])
         self.assertTrue(observations['no_silent_escalation_after'])
         self.assertTrue(observations['background_process']['process_reaped'])
         self.assertEqual(observations['engine_health_after_cancel'], {'status': 200})
 
+    def test_gui_command_waits_for_a_new_receipt_in_the_original_chat(self):
+        turn, provider = MagicMock(), MagicMock()
+        first = {'message_id': 'first', 'outcome': 'completed'}
+        second = {'message_id': 'second', 'outcome': 'completed'}
+        with patch.object(cancellation, 'invocations', side_effect=[[first], [first], [first, second]]), \
+                patch.object(cancellation.time, 'sleep'):
+            self.assertEqual(cancellation._submit_command(turn, provider, {'command': 'fixture'}), 'second')
+        turn.submit.assert_called_once()
+        provider.select.assert_called_once_with({'command': 'fixture'})
+
     def test_gui_cancellation_refuses_to_credit_a_process_that_survives_stop(self):
         turn, ui = MagicMock(), MagicMock()
-        turn.__enter__.return_value = turn
         ui.__enter__.return_value = ui
-        turn.wait.return_value = [{'outcome': 'completed'}]
         ui.find.return_value.queryAction.return_value.nActions = 1
         ui.find.return_value.queryAction.return_value.doAction.return_value = True
         members = [{'pid': 7}]
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
-            with patch.object(cancellation.ProviderFixture, 'gui', return_value=MagicMock()), \
-                    patch.object(cancellation, 'GuiToolTurn', return_value=turn), \
+            turn.workspace = workspace
+            with patch.object(cancellation, '_submit_command', return_value='receipt'), \
                     patch.object(cancellation, 'DesktopUI', return_value=ui), \
                     patch.object(cancellation, '_idle'), \
                     patch.object(cancellation, '_wait_for_json_witness', return_value={'namespace': 42}), \
@@ -613,7 +628,7 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
                     patch.object(cancellation, '_wait_processes_gone', return_value=members), \
                     patch.object(cancellation, 'cleanup') as cleanup:
                 with self.assertRaisesRegex(CaseFailed, 'left its exact background process running'):
-                    cancellation._cancel(MagicMock(), workspace)
+                    cancellation._cancel(turn, MagicMock())
                 cleanup.assert_called_once_with(members)
                 self.assertFalse((workspace / 'qualification-release').exists())
 
