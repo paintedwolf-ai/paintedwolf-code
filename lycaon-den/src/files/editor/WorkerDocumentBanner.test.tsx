@@ -317,20 +317,25 @@ describe("WorkerDocumentBanner & read-only worker chrome (D12, D15, D21, D22)", 
 
   it("formats worker Copy path and omits Replace in file in createEditorToolbarMenus", () => {
     const buf = openWorkerBuffer({ workerLabel: "Audit imports", workerDisplayPrefix: "@R2/" });
-    createRoot((dispose) => {
-      const menus = createEditorToolbarMenus({
+    let dispose = () => {};
+    const menus = createRoot((d) => {
+      dispose = d;
+      return createEditorToolbarMenus({
         setToolbarMenu: vi.fn(),
         roots: () => ROOTS,
         buffer: () => buf,
         activeReaderHandle: () => undefined,
         activeEditorView: () => undefined,
       });
+    });
+    try {
       menus.onCopy();
       expect(copyTextToClipboard).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
       const findItems = menus.toolbarMenuItems("find");
       expect(findItems.map((i) => i.testId)).not.toContain("files-editor-find-replace");
+    } finally {
       dispose();
-    });
+    }
   });
 
   it("wires worker image and info callbacks through FilesPaneDeck", () => {

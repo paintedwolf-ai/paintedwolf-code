@@ -492,6 +492,7 @@ describe("FilesTree Workers section UI", () => {
       locateSourceView: fixture.client.locateSourceView,
       replaceSourceViewportInterest: fixture.client.replaceSourceViewportInterest,
       releaseSourceViewportInterest: fixture.client.releaseSourceViewportInterest,
+      listProjectSourcePins: vi.fn(async () => ({ pins: [] })),
     });
     const appStore = createAppStore();
     const lifecycleHooks = (): LifecycleHooks => ({
