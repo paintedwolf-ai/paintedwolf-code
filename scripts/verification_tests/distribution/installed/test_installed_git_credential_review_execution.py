@@ -189,8 +189,8 @@ class CredentialReviewTests(unittest.TestCase):
         secret = ("secret-card", host_id, "secret", remote.origin, '["Saved Git credential"]', None, None)
         with ExitStack() as stack:
             calls = stack.enter_context(mock.patch.object(review, "fixture_call_ids",
-                side_effect=[set(), {host_id}, {host_id}, {host_id}]))
-            stack.enter_context(mock.patch.object(review, "invocations", side_effect=[[], [], [result]]))
+                side_effect=[set(), set(), {host_id}, {host_id}]))
+            stack.enter_context(mock.patch.object(review, "invocations", side_effect=[[], [result]]))
             stack.enter_context(mock.patch.object(review, "pending_review", side_effect=[loop, secret]))
             ui = stack.enter_context(mock.patch.object(review, "DesktopUI"))
             stack.enter_context(mock.patch.object(review, "_database", return_value=nullcontext(cn)))
