@@ -118,6 +118,12 @@ class SnapshotTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 snapshot.validate(value, 'a' * 40, 'b' * 40)
 
+    def test_docs_pages_track_by_their_words(self):
+        pages = [{**row(artifact='docs/security.md', category='concept_docs', measured=1600), 'warn': 1500, 'limit': 2500, 'effective_cap': 2500},
+                 {**row(artifact='docs/operations/release.md', category='operations_docs', measured=2600), 'warn': 2500, 'limit': 3500, 'effective_cap': 3500}]
+        _, artifacts = snapshot.validate(report(pages), 'a' * 40, 'b' * 40)
+        self.assertEqual(sorted(entry['category'] for entry in artifacts.values()), ['concept_docs', 'operations_docs'])
+
     def test_stable_identity_excludes_measurement_and_pr(self):
         self.assertEqual(snapshot.key('source_files', 'pkg/server.go'), snapshot.key(row()['category'], row()['id']))
         self.assertNotEqual(snapshot.key('source_files', 'pkg/server.go'), snapshot.key('test_files', 'pkg/server.go'))

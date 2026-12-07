@@ -1440,6 +1440,9 @@ tasks:
       docs/operations/dependency-inventory.md and .github/dependabot.yml;
       --nix-bun refreshes the pinned Nix Bun expression (requires Nix)
     dir: '{{.GO_DIR}}'
+    generates:
+      - ../docs/operations/dependency-inventory.md
+      - ../.github/dependabot.yml
     cmds:
       - go run ./cmd/codegen-dependency-inventory --repo .. {{.CLI_ARGS}}
 
@@ -1843,7 +1846,7 @@ tasks:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- check:tests
 
   docs:links:
-    desc: Validate relative markdown links and heading anchors under docs/
+    desc: Validate relative markdown links and heading anchors under docs/, and links into docs/ from the AGENTS.md files, READMEs, and shipped config
     cmds:
       - bash {{.SCRIPTS_DIR}}/doc-link-check.sh
 
