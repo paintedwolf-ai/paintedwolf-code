@@ -173,6 +173,32 @@ def dismiss_first_run_gate(ui, timeout: float = 25.0) -> list[str]:
     return actions
 
 
+def _settings_section_control(ui, settings, label: str, deadline: float):
+    """Find a Settings section link inside the expanded fold next to the Settings toggle.
+
+    A whole-window inventory visits the open Settings stage first and can exhaust
+    its bound before reaching the sidebar fold, so search outward from the toggle.
+    """
+    ancestor = settings.parent
+    for _ in range(8):
+        if ancestor is None:
+            return None
+        matches = []
+        try:
+            for node in ui.descendants(ancestor, deadline):
+                if (node.getRole() == ui.api.ROLE_PUSH_BUTTON and (node.name or '').strip() == label
+                        and ui.visible(node)):
+                    matches.append(node)
+        except CaseUnavailable:
+            return None
+        if len(matches) == 1:
+            return matches[0]
+        if matches:
+            return None
+        ancestor = ancestor.parent
+    return None
+
+
 def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
     """Navigate to AI providers if Add AI provider is not already visible."""
     if not isinstance(ui, DesktopUI):
@@ -221,10 +247,16 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
                         facts['dialog_ancestor'] = True
                         break
                     ancestor = ancestor.parent
-                if len(route)<10 and (not route or route[-1]!=facts):
-                    route.append(facts)
                 if not facts['dialog_ancestor'] and previous is not None and facts['previous_defunct'] and not facts['same_accessible'] and not facts['expanded'] and 'Settings' not in forward and 'AI providers' in forward:
                     forward = ('AI providers', 'Add a provider', 'Settings')
+                if (facts['expanded'] and not facts['dialog_ancestor'] and 'AI providers' in forward
+                        and 'AI providers' not in buttons):
+                    section = _settings_section_control(ui, node, 'AI providers', min(deadline, time.monotonic() + 5.0))
+                    facts['section_in_fold'] = section is not None
+                    if section is not None:
+                        buttons = {**buttons, 'AI providers': section}
+                if len(route)<10 and (not route or route[-1]!=facts):
+                    route.append(facts)
         except Exception as error:
             if retry_inventory(ui.app, error):
                 continue
