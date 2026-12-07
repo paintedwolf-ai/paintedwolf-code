@@ -135,7 +135,6 @@ def _find_editable_entry(ui: DesktopUI):
         for role in (
             getattr(ui.api, "ROLE_ENTRY", None),
             getattr(ui.api, "ROLE_TEXT", None),
-            getattr(ui.api, "ROLE_DOCUMENT_WEB", None),
         )
         if role is not None
     }
@@ -143,6 +142,10 @@ def _find_editable_entry(ui: DesktopUI):
     for _identity, window in ui.windows(deadline):
         for node in ui.descendants(window, deadline):
             if node.getRole() in editable_roles and ui.visible(node):
+                try:
+                    node.queryText()
+                except Exception:
+                    continue
                 return node
     raise CaseFailed("installed app exposed no visible editable AT-SPI text entry for IME/dead-key verification")
 
