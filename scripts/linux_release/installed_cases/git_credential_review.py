@@ -151,7 +151,7 @@ def verify(binding, bare, ref):
                         if decision == "clean":
                             receipts.append(operation(turn, provider, remote, decision, ref))
                         else:
-                            with saved_credential(binding, remote):
+                            with saved_credential(Path.home(), remote):
                                 receipts.append(operation(turn, provider, remote, decision, ref))
                 if any((Path.home() / name).exists() for name in (".git-credentials", ".netrc")):
                     raise CaseFailed("installed Git operation persisted a plaintext credential file")
