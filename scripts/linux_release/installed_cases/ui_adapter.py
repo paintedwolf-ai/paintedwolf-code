@@ -194,27 +194,21 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
 
     nav: list[str] = []
     deadline = time.monotonic() + timeout
-    last_clicked: tuple[str, float] | None = None
+    expanded = getattr(ui.api, 'STATE_EXPANDED', None)
     while ui.app.process.poll() is None and time.monotonic() < deadline:
-        now = time.monotonic()
-        scan_deadline = min(deadline, now + 5.0)
-        buttons, _ = _visible_controls(ui, scan_deadline)
+        buttons, _ = _visible_controls(ui, min(deadline, time.monotonic() + 5.0))
         if 'Add AI provider' in buttons:
             return nav
-        # Check 'AI providers' BEFORE 'Settings' so an already-open Settings panel
-        # is never toggled closed by clicking the sidebar 'Settings' button again.
-        target_label = None
-        for candidate in ('AI providers', 'Add a provider', 'Settings'):
-            if candidate in buttons:
-                target_label = candidate
+        for label in ('AI providers', 'Add a provider', 'Settings'):
+            node = buttons.get(label)
+            if node is None or label in nav:
+                continue
+            if label == 'Settings' and expanded is not None and node.getState().contains(expanded):
+                continue
+            # The Settings action toggles a fold. Wait for an accepted transition to render.
+            if _activate_control(node):
+                nav.append(label)
                 break
-        if target_label is not None:
-            if last_clicked is None or last_clicked[0] != target_label or (now - last_clicked[1]) >= 1.0:
-                if _activate_control(buttons[target_label]):
-                    nav.append(target_label)
-                    last_clicked = (target_label, time.monotonic())
-                    time.sleep(0.3)
-                    continue
         time.sleep(0.15)
     return nav
 
