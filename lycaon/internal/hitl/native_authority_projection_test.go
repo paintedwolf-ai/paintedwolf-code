@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -467,7 +468,7 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 	socketRequest.ApprovalPlan = socketPlan
 	grant := hitl.ApprovalGrant{
 		ID: "grant_protected", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: sessionID, ProjectID: testdbseed.DefaultProjectID,
-		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: protected},
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: protected, Path: &pathgrant.Path{Path: protected, Access: pathgrant.AccessRead, Tree: false}},
 		Title:     hitl.TitleAllowForThisChat, Coverage: "protected path", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different path is requested",
 	}
 	widening := &gate.Decision{Primary: api.GateCapabilityWidening, Posture: gate.PostureBalanced, Cited: []gate.Fact{{Gate: api.GateCapabilityWidening, Key: "path", Value: "protected path", Source: "host"}}}
@@ -478,7 +479,7 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 		[]hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
 			ID: grant.ID, Rung: hitl.ApprovalRungChat, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage,
 			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Grant: grant,
-			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityReadPathChat, Grant: &grant, ChatSessionID: sessionID, ReadPaths: []string{protected}}},
+			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &grant}},
 		})}, hitl.FaceContext{})
 	testutil.FailErr(t, "build native read review", err)
 	readRequest := socketRequest
@@ -505,6 +506,9 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 			sockets = append(sockets, target.ApprovedPath, target.ResolvedPath)
 		}
 		reads = append(reads, delta.ReadPaths...)
+		if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+			reads = append(reads, delta.Grant.Predicate.Path.Path)
+		}
 	}
 	if len(sockets) == 0 || len(reads) != 1 || reads[0] != protected {
 		t.Fatalf("composed authority lost a contribution: sockets %q, reads %q", sockets, reads)

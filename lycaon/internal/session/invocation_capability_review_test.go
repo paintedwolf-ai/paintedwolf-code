@@ -153,11 +153,15 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
 	readRT := approvalstate.NewSandboxPathGrantRuntime()
 	readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
+	listenRT := approvalstate.NewSandboxPortGrantRuntime()
+	listenRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionListen)
+	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
+	loopbackRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
 	c := &capabilityReviewCheckpoints{
 		cannedWriteRootCheckpoints: cannedWriteRootCheckpoints{approve: approve},
 		authority:                  ruleGate,
 		write:                      writeRT, read: readRT, sockets: approvalstate.NewSocketCapabilityRuntime(),
-		listen: approvalstate.NewSandboxPortGrantRuntime(), loopback: approvalstate.NewSandboxPortGrantRuntime(),
+		listen: listenRT, loopback: loopbackRT,
 	}
 	broker := &WriteRootCheckpointBroker{Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
 	f := &capabilityReviewFixture{checkpoints: c, wantPaths: true, readPaths: []string{read}, writeRoots: []string{write}, context: tools.ToolContext{
@@ -258,7 +262,7 @@ func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	if !slices.Equal(reviewedWriteRoots, f.writeRoots) {
 		t.Fatalf("reviewed roots = %v, want %v", reviewedWriteRoots, f.writeRoots)
 	}
-	for _, kind := range []string{"read_path", "socket", "local_listen", "loopback_connect"} {
+	for _, kind := range []string{"read_path", "socket", "local_port"} {
 		if !slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == kind }) {
 			t.Errorf("combined review omitted %s", kind)
 		}
