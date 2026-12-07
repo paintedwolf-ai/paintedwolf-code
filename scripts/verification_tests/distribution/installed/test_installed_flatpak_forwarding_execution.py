@@ -162,8 +162,9 @@ class FlatpakFileForwardingTests(unittest.TestCase):
                 stdout=b"doc123\t/tmp/proj/notes-flatpak.txt\nbad line\n",
                 stderr=b"",
             ),
-        ):
+        ) as command:
             docs = desktop_flatpak._list_portal_documents("/usr/bin/flatpak", "org.gnome.TextEditor", {})
+        self.assertEqual(command.call_args.args[0], ["/usr/bin/flatpak", "documents", "--columns=id,origin", "org.gnome.TextEditor"])
         self.assertEqual(docs, {"doc123": "/tmp/proj/notes-flatpak.txt"})
 
         with mock.patch.object(
