@@ -29,7 +29,6 @@ class ScrollportMotion {
   readonly tail: ScrollportTail;
   private layoutReconcileFrame: number | undefined;
   private lastObservedOffsetY = 0;
-  private clampedTailPin: { offset: number; target: number } | undefined;
   private contentShiftRemainder = 0;
   private readonly commitHandlers = new Map<CommitHandler, object>();
   private disposed = false;
@@ -122,9 +121,6 @@ class ScrollportMotion {
   private noteObservedOffset = (offset: number): void => {
     const previous = this.lastObservedOffsetY;
     this.lastObservedOffsetY = offset;
-    if (this.clampedTailPin && offset !== this.clampedTailPin.offset) {
-      this.clampedTailPin = undefined;
-    }
     if (offset >= previous - SCROLL_EPSILON_PX) return;
     this.restoreClampedOffset(previous);
   };
@@ -237,26 +233,6 @@ class ScrollportMotion {
       const nextY =
         axis === "x" ? beforeY : Math.max(0, Math.min(maxY, wanted));
 
-      if (axis !== "x") {
-        if (source !== "content_shift" && source !== "layout_compensation") this.contentShiftRemainder = 0;
-        if (source === "tail_bound") this.tail.tailRangeReleased = true;
-        else if (source !== "layout_compensation") this.tail.tailRangeReleased = false;
-      }
-      // A pin write within a pixel of the current offset at a clamped range end moves nothing and only forces layout.
-      const noopRepinTail =
-        !relative &&
-        source === "repin_tail" &&
-        axis !== "x" &&
-        beforeX === nextX &&
-        this.clampedTailPin !== undefined &&
-        beforeY === this.clampedTailPin.offset &&
-        Math.abs(maxY - beforeY) <= SCROLL_EPSILON_PX &&
-        Math.abs(nextY - beforeY) <= SCROLL_EPSILON_PX &&
-        nextY <= this.clampedTailPin.target;
-      if (relative ? request.delta === 0 : (beforeX === nextX && beforeY === nextY) || noopRepinTail) {
-        return beforeY;
-      }
-
       if (isStreamScrollTraceVerbose()) {
         denScrollDebugLog("scroll", "commit", {
           source,
@@ -270,6 +246,23 @@ class ScrollportMotion {
           thumbDrag: this.input.isThumbGestureActive() ? 1 : 0,
           directInput: this.input.isDirectInputActive() ? 1 : 0,
         });
+      }
+
+      if (axis !== "x") {
+        if (source !== "content_shift" && source !== "layout_compensation") this.contentShiftRemainder = 0;
+        if (source === "tail_bound") this.tail.tailRangeReleased = true;
+        else if (source !== "layout_compensation") this.tail.tailRangeReleased = false;
+      }
+      // A pin write within a pixel of the current offset at the range end moves nothing and only forces layout.
+      const noopRepinTail =
+        !relative &&
+        source === "repin_tail" &&
+        axis !== "x" &&
+        beforeX === nextX &&
+        Math.abs(maxY - beforeY) <= SCROLL_EPSILON_PX &&
+        Math.abs(nextY - beforeY) <= SCROLL_EPSILON_PX;
+      if (relative ? request.delta === 0 : (beforeX === nextX && beforeY === nextY) || noopRepinTail) {
+        return beforeY;
       }
 
       if (relative) {
@@ -288,17 +281,7 @@ class ScrollportMotion {
       // Native layout can clamp or reject an absolute write without emitting a scroll event.
       const landedY = this.viewport.scrollTop;
       // Restore point for native clamps during contraction.
-      if (axis !== "x") {
-        this.lastObservedOffsetY = landedY;
-        this.clampedTailPin =
-          !relative &&
-          source === "repin_tail" &&
-          Math.abs(maxY - landedY) <= SCROLL_EPSILON_PX &&
-          nextY > landedY &&
-          nextY - landedY <= SCROLL_EPSILON_PX
-            ? { offset: landedY, target: nextY }
-            : undefined;
-      }
+      if (axis !== "x") this.lastObservedOffsetY = landedY;
       // Recompute retained extent after every offset change.
       if (this.extent.extentHoldAppliedPx > 0) {
         this.extent.measureGeometry(() => this.extent.publishRetainedExtent());
