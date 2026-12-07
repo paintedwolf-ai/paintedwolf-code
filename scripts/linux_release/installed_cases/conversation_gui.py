@@ -160,30 +160,5 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
 
 
 def approvals_and_mcp_protected_gui(binding: dict) -> tuple[str, dict, dict]:
-    """Verify protected GUI launch and fail closed while disposable MCP fixture is absent."""
-    app = InstalledApp(binding)
-    try:
-        with app:
-            window = interactive_window(app)
-            health = app.request('GET', '/health')
-            if health.get('status') != 200:
-                return 'failed', {
-                    'via': 'protected_gui_atspi',
-                    'reason': 'installed-app-health-failed',
-                    'interactive_window': window,
-                    'health_status': health.get('status'),
-                }, app.streams()
-            return 'unverified', {
-                'via': 'protected_gui_atspi',
-                'reason': 'disposable-mcp-server-and-approval-fixture-required',
-                'interactive_window': window,
-                'health_status': health.get('status'),
-                'sub_assertions': {
-                    'protected_gui_launch_observed': True,
-                    'tool_approval_prompt_observed': False,
-                    'disposable_mcp_server_tool_observed': False,
-                },
-                'remaining_requirements': ['tool-approval-prompt', 'disposable-mcp-server-tool'],
-            }, app.streams()
-    finally:
-        app.stop()
+    from .mcp_fixture import qualify
+    return qualify(binding)
