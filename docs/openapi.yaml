@@ -23890,6 +23890,7 @@ components:
             - fail
             - captured
             - loaded
+            - cancellation_requested
             - canceled
         exit_code:
           type: integer
@@ -24016,7 +24017,7 @@ components:
           description: 'worker: the worker''s role.'
         state:
           type: string
-          description: 'worker: the worker''s state. process: the process state.'
+          description: 'worker: the worker''s state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.'
         used:
           type: integer
           format: int64

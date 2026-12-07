@@ -65,7 +65,7 @@ func runRegisteredPythonWithOut(
 		CardFacts:       out.CardFacts,
 		PythonReceiptID: out.PythonReceiptID,
 	}
-	desc := actioncard.ForResult(tr, nil)
+	desc := actioncard.ForResult(actioncard.ResultInput{Result: tr})
 	if desc == nil {
 		t.Fatal("expected non-nil ActionDescriptor for python ToolResult")
 	}

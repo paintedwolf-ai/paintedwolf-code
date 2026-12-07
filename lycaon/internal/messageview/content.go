@@ -22,24 +22,37 @@ func ContentReference(field, callID, text string) api.ChatContentReference {
 	return api.ChatContentReference{Field: field, ToolCallID: callID, SHA256: hex.EncodeToString(hash[:]), TotalRunes: utf8.RuneCountInString(text), SizeBytes: len(text)}
 }
 
+// projectedContent carries the compacted wire message alongside the screened
+// pre-compaction argument maps so action presenters never read compacted args.
+type projectedContent struct {
+	msg        api.Message
+	callArgs   []map[string]any
+	resultArgs map[string]any
+}
+
 // projectContent keeps ordinary interactions ready and references oversized bodies.
-func projectContent(msg api.Message) api.Message {
+func projectContent(msg api.Message) projectedContent {
 	out := msg
+	var callArgs []map[string]any
 	if len(out.ToolCalls) != 0 {
 		out.ToolCalls = append([]api.ToolCall(nil), out.ToolCalls...)
+		callArgs = make([]map[string]any, len(out.ToolCalls))
 		for i := range out.ToolCalls {
 			call := &out.ToolCalls[i]
 			if call.ArgsRef == nil {
+				callArgs[i] = call.Args
 				call.DisplayTitle = toolpresentation.Title(call.Name, call.Args)
 				call.Args, call.ArgsRef = argumentPreview(call.Name, call.ID, call.Args, "tool_calls."+strconv.Itoa(i)+".args", out.HostSecretRedaction)
 			}
 			call.ExtraContent = nil
 		}
 	}
+	var resultArgs map[string]any
 	if out.ToolResult != nil {
 		result := *out.ToolResult
 		result.ToolArgs, _ = maskArgs(result.Tool, result.ToolArgs)
 		if result.ToolArgsRef == nil {
+			resultArgs = result.ToolArgs
 			subject := result.DisplaySubject
 			if subject == "" && result.Visual != nil {
 				subject = result.Visual.Caption
@@ -61,7 +74,7 @@ func projectContent(msg api.Message) api.Message {
 			out.Content = result.Content
 		}
 	}
-	return out
+	return projectedContent{msg: out, callArgs: callArgs, resultArgs: resultArgs}
 }
 
 func argumentPreview(tool, callID string, args map[string]any, prefix string, meta *api.HostSecretRedactionMeta) (map[string]any, *api.ChatContentReference) {

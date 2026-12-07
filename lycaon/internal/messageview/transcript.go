@@ -9,6 +9,12 @@ import (
 
 // TranscriptMessage hides tool-step prose without changing recorded history.
 func TranscriptMessage(msg api.Message) api.Message {
+	return TranscriptMessageWithCallOrigin(msg, "")
+}
+
+// TranscriptMessageWithCallOrigin projects one message using the owning
+// assistant message's origin for tool-result action cards.
+func TranscriptMessageWithCallOrigin(msg api.Message, callOrigin api.MessageOrigin) api.Message {
 	out := projectFileEdits(RedactMessage(ProjectLegacyTruncation(msg)))
 	if out.Role == api.MessageRoleAssistant && len(out.ToolCalls) > 0 {
 		out.Content = ""
@@ -17,20 +23,28 @@ func TranscriptMessage(msg api.Message) api.Message {
 		out.NavigationRefs = nil
 		out.SourceContext = nil
 	}
-	return describeActions(projectContent(out))
+	return describeActions(projectContent(out), callOrigin)
 }
 
 // describeActions attaches each action's card. It runs on every projection,
 // so stored rows never carry descriptors.
-func describeActions(msg api.Message) api.Message {
+func describeActions(projected projectedContent, callOrigin api.MessageOrigin) api.Message {
+	msg := projected.msg
 	if len(msg.ToolCalls) > 0 {
 		calls := append([]api.ToolCall(nil), msg.ToolCalls...)
 		for i := range calls {
+			if calls[i].ArgsRef != nil && calls[i].Action != nil {
+				continue
+			}
+			call := calls[i]
+			if i < len(projected.callArgs) && projected.callArgs[i] != nil {
+				call.Args = projected.callArgs[i]
+			}
 			var purposeMarks []api.RedactedSpan
-			if calls[i].Name == "python" {
+			if call.Name == "python" {
 				purposeMarks = fieldMarks(msg.HostSecretRedaction, "tool_calls."+strconv.Itoa(i)+".args.purpose")
 			}
-			calls[i].Action = actioncard.ForCall(calls[i], purposeMarks...)
+			calls[i].Action = actioncard.ForCall(call, purposeMarks...)
 		}
 		msg.ToolCalls = calls
 	}
@@ -38,21 +52,32 @@ func describeActions(msg api.Message) api.Message {
 		return msg
 	}
 	result := *msg.ToolResult
+	presenterResult := result
+	if projected.resultArgs != nil {
+		presenterResult.ToolArgs = projected.resultArgs
+	}
 	marks := fieldMarks(msg.HostSecretRedaction, "tool_result.tool_args.command")
 	if program := result.CommandProgram; program != nil {
 		described := *program
 		described.Activities = append([]api.CommandActivity(nil), program.Activities...)
 		for i := range described.Activities {
-			action := actioncard.ForActivity(described, described.Activities[i], result, marks)
+			action := actioncard.ForActivity(described, described.Activities[i], presenterResult, marks)
 			described.Activities[i].Action = &action
 		}
 		result.CommandProgram = &described
 	}
-	resultMarks := marks
-	if result.Tool == "python" {
-		resultMarks = fieldMarks(msg.HostSecretRedaction, "tool_result.tool_args.purpose")
+	if result.ToolArgsRef == nil || result.Action == nil {
+		resultMarks := marks
+		if presenterResult.Tool == "python" {
+			resultMarks = fieldMarks(msg.HostSecretRedaction, "tool_result.tool_args.purpose")
+		}
+		result.Action = actioncard.ForResult(actioncard.ResultInput{
+			Result:        presenterResult,
+			Marks:         resultMarks,
+			WorkerSummary: msg.WorkerSummary,
+			CallOrigin:    callOrigin,
+		})
 	}
-	result.Action = actioncard.ForResult(result, resultMarks)
 	msg.ToolResult = &result
 	return msg
 }
@@ -72,9 +97,44 @@ func fieldMarks(meta *api.HostSecretRedactionMeta, field string) []api.RedactedS
 
 // TranscriptMessages leaves the recorded messages untouched.
 func TranscriptMessages(msgs []api.Message) []api.Message {
+	return TranscriptMessagesWithOrigins(msgs, nil)
+}
+
+// TranscriptMessagesWithOrigins projects a slice of messages, resolving each
+// tool result's call_origin from its owning assistant message in msgs or from
+// extraAssistantOrigins (keyed by assistant message ID) across page edges.
+func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map[string]api.MessageOrigin) []api.Message {
+	originByMsgID := make(map[string]api.MessageOrigin, len(extraAssistantOrigins))
+	for id, origin := range extraAssistantOrigins {
+		if id != "" && origin != "" {
+			originByMsgID[id] = origin
+		}
+	}
+	originByCallID := make(map[string]api.MessageOrigin)
+	for _, msg := range msgs {
+		if msg.Role != api.MessageRoleAssistant || msg.Origin == "" {
+			continue
+		}
+		if msg.ID != "" {
+			originByMsgID[msg.ID] = msg.Origin
+		}
+		for _, call := range msg.ToolCalls {
+			if call.ID != "" {
+				originByCallID[call.ID] = msg.Origin
+			}
+		}
+	}
 	out := make([]api.Message, len(msgs))
 	for i, msg := range msgs {
-		out[i] = TranscriptMessage(msg)
+		var callOrigin api.MessageOrigin
+		if msg.ToolResult != nil {
+			if origin := originByCallID[msg.ToolResult.ToolCallID]; origin != "" {
+				callOrigin = origin
+			} else if origin := originByMsgID[msg.ToolResult.AssistantMessageID]; origin != "" {
+				callOrigin = origin
+			}
+		}
+		out[i] = TranscriptMessageWithCallOrigin(msg, callOrigin)
 	}
 	return out
 }
