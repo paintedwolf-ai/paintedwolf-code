@@ -176,6 +176,9 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	if !kickOccurrenceProducible(kick, envBase, cr.auth.Reader, cr.auth.Offered) {
 		return nil
 	}
+	if v, ok := envBase["direct_work_returns"].(bool); ok && v && !cr.state.DirectWorkReturns {
+		return nil
+	}
 	if kick == "coordinator-process-finished" {
 		// The settled handle stays live, so its control tools stay projected.
 		_, held := envBase["held_call_handle"]
