@@ -132,7 +132,7 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 	}
 
 	var applied atomic.Int64
-	restore := session.SetApplyManifestEntryHookForTest(func(_ *checkpoint.Store, _ string, _ checkpoint.ManifestEntry, apply func() error) error {
+	restore := setWorkerApplyManifestEntryHook(func(_ *checkpoint.Store, _ string, _ checkpoint.ManifestEntry, apply func() error) error {
 		applied.Add(1)
 		return apply()
 	})

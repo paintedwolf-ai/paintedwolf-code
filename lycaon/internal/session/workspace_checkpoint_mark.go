@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -85,48 +86,51 @@ func lockWorkspaceMark(workspaceRoot string) func() {
 	}
 }
 
-// SimulateEngineRestartForTest rotates the process-local mark ownership and drops
-// in-memory mark generations without touching on-disk workspace or mark files.
-func SimulateEngineRestartForTest() {
-	workspaceMarkStateMu.Lock()
-	workspaceMarkProcID = rand.Text()
-	clear(workspaceActiveMarks)
-	workspaceMarkStateMu.Unlock()
-}
+// ApplyManifestEntryHookForTest wraps applyManifestEntryToRoot for tests that count
+// applied manifest entries or inject partial-sync failures.
+var ApplyManifestEntryHookForTest atomic.Pointer[func(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry, apply func() error) error]
 
-var (
-	applyManifestEntryHookMu sync.RWMutex
-	applyManifestEntryHook   func(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry) error
-)
-
-// SetApplyManifestEntryHookForTest wraps applyManifestEntryToRoot for tests that count
-// applied manifest entries or inject partial-sync failures. Pass nil to restore default behavior.
-func SetApplyManifestEntryHookForTest(fn func(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry, apply func() error) error) func() {
-	applyManifestEntryHookMu.Lock()
-	prev := applyManifestEntryHook
-	if fn == nil {
-		applyManifestEntryHook = nil
-	} else {
-		applyManifestEntryHook = func(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry) error {
-			return fn(store, rootDir, entry, func() error {
-				return applyManifestEntryToRoot(store, rootDir, entry)
-			})
+// WorkspaceCheckpointMarkTestHooks exposes mark inspection and restart simulation
+// for cross-package tests without adding unreachable production function declarations.
+var WorkspaceCheckpointMarkTestHooks = struct {
+	AtCheckpoint    func(task *api.WorkerTask, checkpointID string) bool
+	SimulateRestart func()
+	MarkPath        func(task *api.WorkerTask) string
+}{
+	AtCheckpoint: func(task *api.WorkerTask, checkpointID string) bool {
+		if task == nil {
+			return false
 		}
-	}
-	applyManifestEntryHookMu.Unlock()
-	return func() {
-		applyManifestEntryHookMu.Lock()
-		applyManifestEntryHook = prev
-		applyManifestEntryHookMu.Unlock()
-	}
+		workspaceRoot := strings.TrimSpace(task.WorkspaceRoot)
+		checkpointID = strings.TrimSpace(checkpointID)
+		storeDir := CheckpointStoreDirForTask(task)
+		if workspaceRoot == "" || checkpointID == "" || storeDir == "" {
+			return false
+		}
+		roots, _ := workspace.LoadBranchRoots(workspaceRoot)
+		unlock := lockWorkspaceMark(workspaceRoot)
+		defer unlock()
+		return workspaceAtCheckpointLocked(workspaceRoot, storeDir, checkpointID, len(roots) > 1)
+	},
+	SimulateRestart: func() {
+		workspaceMarkStateMu.Lock()
+		workspaceMarkProcID = rand.Text()
+		clear(workspaceActiveMarks)
+		workspaceMarkStateMu.Unlock()
+	},
+	MarkPath: func(task *api.WorkerTask) string {
+		if task == nil {
+			return ""
+		}
+		return workspaceCheckpointMarkPath(CheckpointStoreDirForTask(task), task.WorkspaceRoot)
+	},
 }
 
 func applyManifestEntry(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry) error {
-	applyManifestEntryHookMu.RLock()
-	hook := applyManifestEntryHook
-	applyManifestEntryHookMu.RUnlock()
-	if hook != nil {
-		return hook(store, rootDir, entry)
+	if hookPtr := ApplyManifestEntryHookForTest.Load(); hookPtr != nil && *hookPtr != nil {
+		return (*hookPtr)(store, rootDir, entry, func() error {
+			return applyManifestEntryToRoot(store, rootDir, entry)
+		})
 	}
 	return applyManifestEntryToRoot(store, rootDir, entry)
 }
@@ -139,14 +143,6 @@ func workspaceCheckpointMarkPath(storeDir, workspaceRoot string) string {
 	}
 	sum := sha256.Sum256([]byte(filepath.Clean(workspaceRoot)))
 	return filepath.Join(filepath.Dir(filepath.Clean(storeDir)), "workspace-marks", hex.EncodeToString(sum[:])+".json")
-}
-
-// WorkspaceCheckpointMarkPathForTest returns the on-disk mark path for a task.
-func WorkspaceCheckpointMarkPathForTest(task *api.WorkerTask) string {
-	if task == nil {
-		return ""
-	}
-	return workspaceCheckpointMarkPath(CheckpointStoreDirForTask(task), task.WorkspaceRoot)
 }
 
 // MarkWorkspaceAtCheckpoint atomically records that task.WorkspaceRoot currently holds
@@ -168,24 +164,6 @@ func MarkWorkspaceAtCheckpoint(task *api.WorkerTask, checkpointID string) error 
 	unlock := lockWorkspaceMark(workspaceRoot)
 	defer unlock()
 	return markWorkspaceAtCheckpointLocked(workspaceRoot, store.RootDir(), manifest, roots)
-}
-
-// WorkspaceAtCheckpoint reports whether task.WorkspaceRoot currently holds checkpointID
-// for this engine process with an intact workspace directory identity.
-func WorkspaceAtCheckpoint(task *api.WorkerTask, checkpointID string) bool {
-	if task == nil {
-		return false
-	}
-	workspaceRoot := strings.TrimSpace(task.WorkspaceRoot)
-	checkpointID = strings.TrimSpace(checkpointID)
-	storeDir := CheckpointStoreDirForTask(task)
-	if workspaceRoot == "" || checkpointID == "" || storeDir == "" {
-		return false
-	}
-	roots, _ := workspace.LoadBranchRoots(workspaceRoot)
-	unlock := lockWorkspaceMark(workspaceRoot)
-	defer unlock()
-	return workspaceAtCheckpointLocked(workspaceRoot, storeDir, checkpointID, len(roots) > 1)
 }
 
 // ClearWorkspaceCheckpointMark invalidates any checkpoint mark for task.WorkspaceRoot.
@@ -386,7 +364,7 @@ func workspaceAtCheckpointLocked(workspaceRoot, storeDir, checkpointID string, m
 	if markPath == "" || strings.TrimSpace(checkpointID) == "" {
 		return false
 	}
-	raw, err := os.ReadFile(markPath) //nolint:gosec // Mark path is derived from storeDir and hashed workspaceRoot.
+	raw, err := os.ReadFile(markPath)
 	if err != nil {
 		return false
 	}
