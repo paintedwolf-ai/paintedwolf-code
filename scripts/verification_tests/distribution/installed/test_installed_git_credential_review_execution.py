@@ -102,14 +102,16 @@ class CredentialReviewTests(unittest.TestCase):
         args = {"command": "git ls-remote http://127.0.0.1:12345/repo.git refs/heads/main"}
         cn = sqlite3.connect(":memory:")
         self.addCleanup(cn.close)
-        cn.execute("CREATE TABLE messages (session_id TEXT, role TEXT, tool_calls_json TEXT)")
+        cn.execute("CREATE TABLE messages (session_id TEXT, role TEXT, tool_calls_json TEXT, tool_result_json TEXT)")
         for identity, overrides in [
                 ("call_right", {}), ("call_wrong", {"args": {"command": "other"}}),
                 ("call_truncated", {"args_truncated": True}), ("call_bad", {"args_malformed": True})]:
             call = {"id": identity, "wire_id": "qualification-0", "name": "command", "args": args, **overrides}
-            cn.execute("INSERT INTO messages VALUES (?, 'assistant', ?)", (session, json.dumps([call])))
+            cn.execute("INSERT INTO messages VALUES (?, 'assistant', ?, NULL)", (session, json.dumps([call])))
+        settled = {"tool_call_id": "call_settled", "tool": "command", "tool_args": args}
+        cn.execute("INSERT INTO messages VALUES (?, 'tool', NULL, ?)", (session, json.dumps(settled)))
         with mock.patch.object(profile_observer, "_database", return_value=nullcontext(cn)):
-            self.assertEqual(profile_observer.fixture_call_ids(None, session, "command", args), {"call_right"})
+            self.assertEqual(profile_observer.fixture_call_ids(None, session, "command", args), {"call_right", "call_settled"})
 
     def test_vault_receives_disposable_value_on_stdin_and_cleans_up_on_failure(self):
         remote = SimpleNamespace(origin="http://127.0.0.1:54321", token="only-for-this-test")
