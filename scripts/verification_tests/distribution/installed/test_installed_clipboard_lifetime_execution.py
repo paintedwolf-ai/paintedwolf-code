@@ -395,3 +395,77 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             res = dcl.execute_clipboard_lifetime_case(BINDING, "clipboard", "unknown-case", Path(tmp))
         self.assertEqual(res["status"], "unverified")
+
+    def test_copy_canary_owned_geometry_click_and_focus_loss_guards(self):
+        class _ExtentsNode(_FakeNode):
+            def queryComponent(self):
+                class _Comp:
+                    def grabFocus(self) -> bool:
+                        return True
+
+                    def getExtents(self, _coord_type):
+                        return SimpleNamespace(x=100, y=200, width=80, height=24)
+
+                return _Comp()
+
+        app = _FakeApp()
+        env = {"DISPLAY": ":94"}
+
+        # 1. Owned active-window entry coordinates trigger the click before keyboard input.
+        ui_owned = _FakeDesktopUI(app, [_ExtentsNode("Filter providers…", 14)])
+        ui_owned.api.DESKTOP_COORDS = 1
+        cmds_owned: list[list[str]] = []
+
+        def _record_run(cmd, **_kw):
+            cmds_owned.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(dcl, "activate_x11_window_with_reason", return_value=("0x94", None)),
+            mock.patch.object(dcl, "x11_point_in_window", return_value=True) as pt_mock,
+            mock.patch.object(dcl, "active_x11_window", return_value="0x94"),
+            mock.patch.object(dcl.subprocess, "run", side_effect=_record_run),
+        ):
+            info = dcl._copy_canary_from_installed_app(app, ui_owned, env, "/usr/bin/xdotool", "CANARY")
+        self.assertEqual(info["window_id"], "0x94")
+        pt_mock.assert_called_once_with(env, "/usr/bin/xdotool", "0x94", 140, 212)
+        self.assertEqual(cmds_owned[0], ["/usr/bin/xdotool", "mousemove", "140", "212", "click", "1"])
+        self.assertEqual([c[1] for c in cmds_owned[1:]], ["key", "type", "key", "key"])
+
+        # 2. Window focus changing before typing raises CaseUnavailable with zero keystrokes.
+        ui_lost = _FakeDesktopUI(app, [_ExtentsNode("Filter providers…", 14)])
+        ui_lost.api.DESKTOP_COORDS = 1
+        cmds_lost: list[list[str]] = []
+
+        def _record_lost(cmd, **_kw):
+            cmds_lost.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(dcl, "activate_x11_window_with_reason", return_value=("0x94", None)),
+            mock.patch.object(dcl, "x11_point_in_window", return_value=True),
+            mock.patch.object(dcl, "active_x11_window", side_effect=["0x94", "0xother"]),
+            mock.patch.object(dcl.subprocess, "run", side_effect=_record_lost),
+        ):
+            with self.assertRaisesRegex(CaseUnavailable, "x11-window-activation-failed"):
+                dcl._copy_canary_from_installed_app(app, ui_lost, env, "/usr/bin/xdotool", "CANARY")
+        self.assertEqual(cmds_lost, [["/usr/bin/xdotool", "mousemove", "140", "212", "click", "1"]])
+
+        # 3. No click outside owned window geometry; typing still runs while window stays active.
+        ui_outside = _FakeDesktopUI(app, [_ExtentsNode("Filter providers…", 14)])
+        ui_outside.api.DESKTOP_COORDS = 1
+        cmds_outside: list[list[str]] = []
+
+        def _record_outside(cmd, **_kw):
+            cmds_outside.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            mock.patch.object(dcl, "activate_x11_window_with_reason", return_value=("0x94", None)),
+            mock.patch.object(dcl, "x11_point_in_window", return_value=False) as pt_out_mock,
+            mock.patch.object(dcl, "active_x11_window", return_value="0x94"),
+            mock.patch.object(dcl.subprocess, "run", side_effect=_record_outside),
+        ):
+            dcl._copy_canary_from_installed_app(app, ui_outside, env, "/usr/bin/xdotool", "CANARY")
+        pt_out_mock.assert_called_once_with(env, "/usr/bin/xdotool", "0x94", 140, 212)
+        self.assertEqual([c[1] for c in cmds_outside], ["key", "type", "key", "key"])
