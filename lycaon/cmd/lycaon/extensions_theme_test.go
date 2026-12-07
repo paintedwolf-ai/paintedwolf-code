@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,12 +15,8 @@ import (
 func TestScaffoldOutputCompiles(t *testing.T) {
 	t.Parallel()
 
-	root, err := moduleRootForThemes()
-	if err != nil {
-		t.Skipf("not inside the repository: %v", err)
-	}
 	for _, stock := range []string{"daylight", "charcoal"} {
-		base, err := compileStockTheme(root, stock)
+		base, err := compileStockTheme(stock)
 		if err != nil {
 			t.Fatalf("compile stock %s: %v", stock, err)
 		}
@@ -72,11 +70,7 @@ func TestScaffoldOutputCompiles(t *testing.T) {
 func TestTerseScaffoldListsDecisionsOnly(t *testing.T) {
 	t.Parallel()
 
-	root, err := moduleRootForThemes()
-	if err != nil {
-		t.Skipf("not inside the repository: %v", err)
-	}
-	base, err := compileStockTheme(root, "charcoal")
+	base, err := compileStockTheme("charcoal")
 	if err != nil {
 		t.Fatalf("compile stock: %v", err)
 	}
@@ -124,5 +118,46 @@ func TestTerseScaffoldListsDecisionsOnly(t *testing.T) {
 
 	if lines := strings.Count(body, "\n"); lines > 98 {
 		t.Errorf("terse scaffold is %d lines; the derivations are not earning their keep", lines)
+	}
+}
+
+// The scaffold works outside any checkout and refuses names that are not stock themes.
+func TestNewThemeRunsOutsideCheckout(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	out := filepath.Join(dir, "night.yaml")
+	err := runExtNewTheme([]string{"--from", "charcoal", "--id", "acme/kit:night", "--name", "Night", "--out", out})
+	if err != nil {
+		t.Fatalf("new-theme: %v", err)
+	}
+	body, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl, err := contribution.DecodeTheme(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decl.Compiled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stock, err := compileStockTheme("charcoal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Appearance != stock.Appearance {
+		t.Errorf("appearance = %s, want %s", got.Appearance, stock.Appearance)
+	}
+
+	for _, from := range []string{"../daylight", "nord"} {
+		bad := filepath.Join(dir, "bad.yaml")
+		err := runExtNewTheme([]string{"--from", from, "--id", "acme/kit:bad", "--name", "Bad", "--out", bad})
+		if err == nil {
+			t.Errorf("--from %q accepted", from)
+		}
+		if _, statErr := os.Stat(bad); statErr == nil {
+			t.Errorf("--from %q wrote a file", from)
+		}
 	}
 }
