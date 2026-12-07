@@ -74,10 +74,10 @@ func TestDeferredGatePathGrantsReachEnforcingRuntimes(t *testing.T) {
 		ID:            "grant-unsealed",
 		ChatSessionID: "chat-unsealed",
 		Scope:         hitl.ApprovalGrantScopeChat,
-		Category:      hitl.ApprovalCategoryPath,
-		Pattern:       unsealedCanon,
 		Predicate: hitl.ApprovalGrantPredicate{
-			Path: &pathgrant.Path{Path: unsealedCanon, Access: pathgrant.AccessWrite, Tree: true},
+			Category: hitl.ApprovalGrantCategoryPath,
+			Pattern:  unsealedCanon,
+			Path:     &pathgrant.Path{Path: unsealedCanon, Access: pathgrant.AccessWrite, Tree: true},
 		},
 	})
 	testutil.FailErr(t, "ApplyGrant before seal", err)
@@ -134,11 +134,11 @@ func TestDeferredGatePathGrantsReachEnforcingRuntimes(t *testing.T) {
 
 			grantID := fmt.Sprintf("deferred-grant-%d", i)
 			grant := hitl.ApprovalGrant{
-				ID:       grantID,
-				Scope:    tc.scope,
-				Category: hitl.ApprovalCategoryPath,
-				Pattern:  canonTarget,
+				ID:    grantID,
+				Scope: tc.scope,
 				Predicate: hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryPath,
+					Pattern:  canonTarget,
 					Path: &pathgrant.Path{
 						Path:   canonTarget,
 						Access: tc.access,
