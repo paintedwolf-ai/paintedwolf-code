@@ -102,6 +102,21 @@ func orchestrateCommandWriteDenied(turn tools.InvocationTurn, path, profileID, t
 	}
 }
 
+func normalizeOrchestrateProgramReject(tctx tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	if mapped := mapOrchestrateCommandEffectReject(tctx, reject); mapped != nil {
+		return mapped
+	}
+	return reject
+}
+
+func normalizeOrchestrateProgramCause(tctx tools.ToolContext, cause error) (*toolrejection.ToolReject, error) {
+	reject := toolrejection.AsToolReject(cause)
+	if mapped := mapOrchestrateCommandEffectReject(tctx, reject); mapped != nil {
+		return mapped, mapped
+	}
+	return reject, cause
+}
+
 func mapOrchestrateCommandEffectReject(tctx tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
 	if reject == nil || (reject.Code != "COMMAND_EFFECT_NOT_ALLOWED" && reject.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
 		return nil
