@@ -10,6 +10,19 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
+var (
+	_ hitl.ApprovalGate         = (*DeferredGate)(nil)
+	_ hitl.PathGrantReader      = (*DeferredGate)(nil)
+	_ hitl.PathGrantReader      = (*RuleApprovalGate)(nil)
+	_ hitl.PathGrantReader      = BypassApprovalGate{}
+	_ hitl.PortGrantReader      = (*DeferredGate)(nil)
+	_ hitl.PortGrantReader      = (*RuleApprovalGate)(nil)
+	_ hitl.PortGrantReader      = BypassApprovalGate{}
+	_ hitl.CapabilityGrantStore = (*DeferredGate)(nil)
+	_ hitl.CapabilityGrantStore = (*RuleApprovalGate)(nil)
+	_ hitl.CapabilityGrantStore = BypassApprovalGate{}
+)
+
 // DeferredGate requires approval until Seal attaches the policy producers.
 type DeferredGate struct {
 	mu     sync.RWMutex
@@ -120,6 +133,32 @@ func (d *DeferredGate) ListGrants(chatSessionID string) []hitl.ApprovalGrant {
 	return inner.ListGrants(chatSessionID)
 }
 
+// PathGrants delegates to the sealed inner gate and returns nothing before the seal.
+func (d *DeferredGate) PathGrants(session, project string) []pathgrant.Path {
+	inner := d.inner()
+	if inner == nil {
+		return nil
+	}
+	reader, ok := inner.(hitl.PathGrantReader)
+	if !ok {
+		return nil
+	}
+	return reader.PathGrants(session, project)
+}
+
+// PortGrants delegates to the sealed inner gate and returns nothing before the seal.
+func (d *DeferredGate) PortGrants(session, project string) []hitl.LocalPort {
+	inner := d.inner()
+	if inner == nil {
+		return nil
+	}
+	reader, ok := inner.(hitl.PortGrantReader)
+	if !ok {
+		return nil
+	}
+	return reader.PortGrants(session, project)
+}
+
 // An unsealed gate cannot confirm secret authority.
 func (d *DeferredGate) SecretFingerprintsCovered(chatSessionID, projectID, destinationID, surface string, fingerprints []string) bool {
 	inner := d.inner()
@@ -179,95 +218,87 @@ func (d *DeferredGate) ForgetSession(chatSessionID string) {
 	}
 }
 
-func (d *DeferredGate) storeInner() hitl.CapabilityGrantStore {
-	store, _ := d.inner().(hitl.CapabilityGrantStore)
+func (d *DeferredGate) capabilityStore() hitl.CapabilityGrantStore {
+	inner := d.inner()
+	if inner == nil {
+		return nil
+	}
+	store, _ := inner.(hitl.CapabilityGrantStore)
 	return store
 }
 
-func (d *DeferredGate) PathGrants(session, project string) []pathgrant.Path {
-	src, ok := d.inner().(interface {
-		PathGrants(session, project string) []pathgrant.Path
-	})
-	if !ok {
-		return nil
-	}
-	return src.PathGrants(session, project)
-}
-
-func (d *DeferredGate) PortGrants(session, project string) []hitl.LocalPort {
-	src, ok := d.inner().(interface {
-		PortGrants(session, project string) []hitl.LocalPort
-	})
-	if !ok {
-		return nil
-	}
-	return src.PortGrants(session, project)
-}
-
+// FindGrantByID delegates to the sealed inner gate and returns nothing before the seal.
 func (d *DeferredGate) FindGrantByID(id string) (hitl.ApprovalGrant, bool) {
-	store := d.storeInner()
+	store := d.capabilityStore()
 	if store == nil {
 		return hitl.ApprovalGrant{}, false
 	}
 	return store.FindGrantByID(id)
 }
 
+// RestoreUnavailableSocketGrant delegates to the sealed inner gate and returns false before the seal.
 func (d *DeferredGate) RestoreUnavailableSocketGrant(grant hitl.ApprovalGrant) bool {
-	store := d.storeInner()
+	store := d.capabilityStore()
 	return store != nil && store.RestoreUnavailableSocketGrant(grant)
 }
 
+// RetireSocketGrant delegates to the sealed inner gate and is a no-op before the seal.
 func (d *DeferredGate) RetireSocketGrant(chatSessionID, grantID, bindingKey string) {
-	if store := d.storeInner(); store != nil {
+	if store := d.capabilityStore(); store != nil {
 		store.RetireSocketGrant(chatSessionID, grantID, bindingKey)
 	}
 }
 
+// HasOnceGrant delegates to the sealed inner gate and returns false before the seal.
 func (d *DeferredGate) HasOnceGrant(key string) bool {
-	store := d.storeInner()
+	store := d.capabilityStore()
 	return store != nil && store.HasOnceGrant(key)
 }
 
+// ConsumeOnceGrant delegates to the sealed inner gate and returns nothing before the seal.
 func (d *DeferredGate) ConsumeOnceGrant(key string, check func(hitl.ApprovalGrant) error) (hitl.ApprovalGrant, bool, error) {
-	store := d.storeInner()
+	store := d.capabilityStore()
 	if store == nil {
 		return hitl.ApprovalGrant{}, false, nil
 	}
 	return store.ConsumeOnceGrant(key, check)
 }
 
+// RevokeOnceGrantByKey delegates to the sealed inner gate and returns false before the seal.
 func (d *DeferredGate) RevokeOnceGrantByKey(key string) bool {
-	store := d.storeInner()
+	store := d.capabilityStore()
 	return store != nil && store.RevokeOnceGrantByKey(key)
 }
 
+// ControlPlanePermit delegates to the sealed inner gate and returns nil before the seal.
 func (d *DeferredGate) ControlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit {
-	store := d.storeInner()
+	store := d.capabilityStore()
 	if store == nil {
 		return nil
 	}
 	return store.ControlPlanePermit(identity, binding, actionDigest)
 }
 
+// ReleaseRun delegates to the sealed inner gate and is a no-op before the seal.
 func (d *DeferredGate) ReleaseRun(chatSessionID string) {
-	if store := d.storeInner(); store != nil {
+	if store := d.capabilityStore(); store != nil {
 		store.ReleaseRun(chatSessionID)
 	}
 }
 
+// ReleaseOnceCategory delegates to the sealed inner gate and is a no-op before the seal.
 func (d *DeferredGate) ReleaseOnceCategory(chatSessionID, category string) {
-	if store := d.storeInner(); store != nil {
+	if store := d.capabilityStore(); store != nil {
 		store.ReleaseOnceCategory(chatSessionID, category)
 	}
 }
 
+// Close delegates to the sealed inner gate and is a no-op before the seal.
 func (d *DeferredGate) Close() {
-	if store := d.storeInner(); store != nil {
+	if store := d.capabilityStore(); store != nil {
 		store.Close()
 	}
 }
-
-var _ hitl.CapabilityGrantStore = (*DeferredGate)(nil)
 
 // GateBuilder collects startup producers before constructing the gate once.
 type GateBuilder struct {
