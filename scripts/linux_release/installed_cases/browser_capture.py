@@ -125,6 +125,11 @@ def stray_copies(roots, digest: str, size: int, since: float, allowed) -> list[s
     return sorted(set(found))
 
 
+def scan_roots(project: Path) -> list[str]:
+    """Writable places a browser could leave an attachment the user did not choose."""
+    return list(dict.fromkeys([str(Path.home()), tempfile.gettempdir(), '/tmp', '/var/tmp', str(project)]))
+
+
 def observed_raster(provider, turn, timeout: float = 10) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -168,10 +173,10 @@ def capture_and_download(binding: dict) -> tuple[str, dict, dict]:
                         raise
                     facts['turn'] = turn.observations
                 facts['app'] = app.observations
-            roots = [str(Path.home()), tempfile.gettempdir(), '/tmp', '/var/tmp', str(project)]
+            roots = scan_roots(project)
             allowed = [project / 'fixture.txt', facts['capture']['chosen_destination']['path']]
-            strays = stray_copies(dict.fromkeys(roots), digest, size, started, allowed)
-            facts['outside_destination'] = {'roots': list(dict.fromkeys(roots)), 'copies': strays}
+            strays = stray_copies(roots, digest, size, started, allowed)
+            facts['outside_destination'] = {'roots': roots, 'copies': strays}
             if strays:
                 error = CaseFailed('installed browser wrote the attachment outside the chosen destination')
                 error.observations = facts
