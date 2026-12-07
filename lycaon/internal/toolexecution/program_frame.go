@@ -218,7 +218,7 @@ func freshProgramOwnerContext(name string, contract toolcontract.Contract, execu
 		tc.Files.ControlPlanePermits = append([]*confine.ControlPlanePermit(nil), parent.Files.ControlPlanePermits...)
 	}
 	if len(parent.Files.PolicyWriteGrants) > 0 {
-		tc.Files.PolicyWriteGrants = append([]string(nil), parent.Files.PolicyWriteGrants...)
+		tc.Files.PolicyWriteGrants = append([]confine.ProtectedPathGrant(nil), parent.Files.PolicyWriteGrants...)
 	}
 	if len(parent.Files.ApprovedFileAccess) > 0 {
 		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), parent.Files.ApprovedFileAccess...)
