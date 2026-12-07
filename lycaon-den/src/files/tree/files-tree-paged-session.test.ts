@@ -639,10 +639,13 @@ it("ignores stale frames arriving after reconnect to a fresh view", async () => 
   const host = treeViewFixture([treeRow(".", "directory", true), treeRow("before.ts")]);
   let releaseStale!: () => void;
   const staleGate = new Promise<void>(resolve => { releaseStale = resolve; });
+  let markStaleStarted!: () => void;
+  const staleStarted = new Promise<void>(resolve => { markStaleStarted = resolve; });
   let blockNext = false;
   host.read(async () => {
     if (blockNext) {
       blockNext = false;
+      markStaleStarted();
       await staleGate;
     }
   });
@@ -650,9 +653,12 @@ it("ignores stale frames arriving after reconnect to a fresh view", async () => 
   const detach = session.attach();
   try {
     const initial = await session.frame(0);
-    // Start a frame read on the old view and hold it in flight.
+    // Invalidate cached frames on the old view, start a read on it, and hold it in flight.
+    host.notify();
+    await session.refresh();
     blockNext = true;
     const inflight = session.frame(0).catch(() => undefined);
+    await staleStarted;
     // Simulate disconnect/expire and reconnect with updated host rows.
     host.expire();
     host.rows([treeRow(".", "directory", true), treeRow("after-reconnect.ts")]);
