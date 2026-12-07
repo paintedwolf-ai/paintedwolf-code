@@ -146,6 +146,30 @@ func readSnapshotHashes(t *testing.T, ctx context.Context, store *Store, snapsho
 	return got
 }
 
+func setupCommandWindowStartLedger(t *testing.T, ctx context.Context, watch bool, quietWait time.Duration) (*Store, string) {
+	t.Helper()
+	ledger := openDiskLedger(t)
+	store, root := ledger.store, ledger.root
+	t.Cleanup(func() { _ = store.Snapshots.Close() })
+	store.Commands.startUnprovenGrace = windowStartUnprovenGrace
+	store.Commands.startQuietWait = quietWait
+	writeRootFile(t, root, "seed.go", "package seed\n")
+	if watch {
+		repochangetest.Watch(t, root)
+	}
+	forceTestPass(t, store, ctx, root)
+	return store, root
+}
+
+func assertStartSnapshotFileHash(t *testing.T, ctx context.Context, store *Store, snapshotID, relPath, content string) {
+	t.Helper()
+	got := readSnapshotHashes(t, ctx, store, snapshotID)
+	wantHash := sourceblob.ContentSHA([]byte(content))
+	if got[relPath] != wantHash {
+		t.Fatalf("%s hash = %q, want %q", relPath, got[relPath], wantHash)
+	}
+}
+
 // TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven verifies
 // that anchorStart uses incremental capture without timed grace when delivery
 // is proven (SettleQuiet), and forces an authoritative VerifyContent read
@@ -155,15 +179,7 @@ func readSnapshotHashes(t *testing.T, ctx context.Context, store *Store, snapsho
 func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testing.T) {
 	t.Run("proven watched root uses incremental capture without timed wait", func(t *testing.T) {
 		ctx := t.Context()
-		ledger := openDiskLedger(t)
-		store, root := ledger.store, ledger.root
-		t.Cleanup(func() { _ = store.Snapshots.Close() })
-		store.Commands.startUnprovenGrace = windowStartUnprovenGrace
-		store.Commands.startQuietWait = windowStartQuietWait
-
-		writeRootFile(t, root, "seed.go", "package seed\n")
-		repochangetest.Watch(t, root)
-		forceTestPass(t, store, ctx, root)
+		store, root := setupCommandWindowStartLedger(t, ctx, true, windowStartQuietWait)
 
 		waits := repochangetest.CountQuietWaits(t)
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
@@ -182,25 +198,13 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		if got := waits.Load(); got != 0 {
 			t.Fatalf("proven watched start timed waits = %d, want 0", got)
 		}
-		got := readSnapshotHashes(t, ctx, store, window.window.currentStart())
-		wantHash := sourceblob.ContentSHA([]byte("package proven\n"))
-		if got["proven.go"] != wantHash {
-			t.Fatalf("proven.go hash = %q, want %q", got["proven.go"], wantHash)
-		}
+		assertStartSnapshotFileHash(t, ctx, store, window.window.currentStart(), "proven.go", "package proven\n")
 		closeAndSettle(t, ctx, window)
 	})
 
 	t.Run("watched root with blocked delivery forces authoritative read despite trusted coverage", func(t *testing.T) {
 		ctx := t.Context()
-		ledger := openDiskLedger(t)
-		store, root := ledger.store, ledger.root
-		t.Cleanup(func() { _ = store.Snapshots.Close() })
-		store.Commands.startUnprovenGrace = windowStartUnprovenGrace
-		store.Commands.startQuietWait = 120 * time.Millisecond
-
-		writeRootFile(t, root, "seed.go", "package seed\n")
-		repochangetest.Watch(t, root)
-		forceTestPass(t, store, ctx, root)
+		store, root := setupCommandWindowStartLedger(t, ctx, true, 120*time.Millisecond)
 		prevState, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(onDiskRoots(root)), 0)
 		testutil.FailErr(t, "seed inventory state", err)
 		if prevState.SnapshotID == "" {
@@ -233,26 +237,14 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		if startSnapID == prevState.SnapshotID {
 			t.Fatalf("unsettled watched start reused stale snapshot %q", startSnapID)
 		}
-		got := readSnapshotHashes(t, ctx, store, startSnapID)
-		wantHash := sourceblob.ContentSHA([]byte("package blocked\n"))
-		if got["blocked_before_open.go"] != wantHash {
-			t.Fatalf("blocked_before_open.go hash = %q, want %q", got["blocked_before_open.go"], wantHash)
-		}
+		assertStartSnapshotFileHash(t, ctx, store, startSnapID, "blocked_before_open.go", "package blocked\n")
 		closeAndSettle(t, ctx, window)
 	})
 
 	t.Run("unproven barrier with false WaitQuiet forces authoritative read", func(t *testing.T) {
 		ctx := t.Context()
 		repochangetest.DisableSentinel(t)
-		ledger := openDiskLedger(t)
-		store, root := ledger.store, ledger.root
-		t.Cleanup(func() { _ = store.Snapshots.Close() })
-		store.Commands.startUnprovenGrace = windowStartUnprovenGrace
-		store.Commands.startQuietWait = windowStartQuietWait
-
-		writeRootFile(t, root, "seed.go", "package seed\n")
-		repochangetest.Watch(t, root)
-		forceTestPass(t, store, ctx, root)
+		store, root := setupCommandWindowStartLedger(t, ctx, true, windowStartQuietWait)
 
 		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
 		t.Cleanup(restoreDebounce)
@@ -280,24 +272,13 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		if req.Verify != sourcesnapshot.VerifyContent {
 			t.Fatalf("unproven start Verify = %q, want VerifyContent", req.Verify)
 		}
-		got := readSnapshotHashes(t, ctx, store, window.window.currentStart())
-		wantHash := sourceblob.ContentSHA([]byte("package unproven\n"))
-		if got["unproven_before_open.go"] != wantHash {
-			t.Fatalf("unproven_before_open.go hash = %q, want %q", got["unproven_before_open.go"], wantHash)
-		}
+		assertStartSnapshotFileHash(t, ctx, store, window.window.currentStart(), "unproven_before_open.go", "package unproven\n")
 		closeAndSettle(t, ctx, window)
 	})
 
 	t.Run("unwatched root forces authoritative read", func(t *testing.T) {
 		ctx := t.Context()
-		ledger := openDiskLedger(t)
-		store, root := ledger.store, ledger.root
-		t.Cleanup(func() { _ = store.Snapshots.Close() })
-		store.Commands.startUnprovenGrace = windowStartUnprovenGrace
-		store.Commands.startQuietWait = windowStartQuietWait
-
-		writeRootFile(t, root, "seed.go", "package seed\n")
-		forceTestPass(t, store, ctx, root)
+		store, root := setupCommandWindowStartLedger(t, ctx, false, windowStartQuietWait)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
@@ -312,11 +293,7 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		if req.Verify != sourcesnapshot.VerifyContent {
 			t.Fatalf("unwatched start Verify = %q, want VerifyContent", req.Verify)
 		}
-		got := readSnapshotHashes(t, ctx, store, window.window.currentStart())
-		wantHash := sourceblob.ContentSHA([]byte("package unwatched\n"))
-		if got["unwatched_before_open.go"] != wantHash {
-			t.Fatalf("unwatched_before_open.go hash = %q, want %q", got["unwatched_before_open.go"], wantHash)
-		}
+		assertStartSnapshotFileHash(t, ctx, store, window.window.currentStart(), "unwatched_before_open.go", "package unwatched\n")
 		closeAndSettle(t, ctx, window)
 	})
 }
