@@ -24,13 +24,17 @@ class InstalledWorkspaceTests(unittest.TestCase):
                 observed = workspace.fixed_editor_keyboard(SimpleNamespace(binding={}), ui, Path('/owned/fixture'))
             self.assertEqual(observed['keyboard_transport'], 'x11-xtest')
             commands = [call.args[0][1:] for call in native.call_args_list]
+            lines = workspace.EDITOR_TEXT.splitlines()
             self.assertEqual(commands, [
                 ['getwindowpid', '123'],
                 ['key', '--clearmodifiers', 'ctrl+a'],
-                ['type', '--clearmodifiers', '--delay', '5', '--', workspace.EDITOR_TEXT],
+                ['type', '--clearmodifiers', '--delay', '5', '--', lines[0]],
+                ['key', '--clearmodifiers', 'Return'],
+                ['type', '--clearmodifiers', '--delay', '5', '--', lines[1]],
+                ['key', '--clearmodifiers', 'Return'],
                 ['key', '--clearmodifiers', 'ctrl+s'],
             ])
-            self.assertEqual(ui._x11_window_is_owned_active.call_count, 3)
+            self.assertEqual(ui._x11_window_is_owned_active.call_count, 6)
             native.reset_mock()
             native.return_value = SimpleNamespace(stdout=b'99\n')
             with self.assertRaises(workspace.CaseUnavailable):

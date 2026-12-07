@@ -55,11 +55,12 @@ def x11_editor_keyboard(ui, actor: EntryFocus) -> bool:
                             check=True, capture_output=True, timeout=5)
     if result.stdout.strip() != str(frame['pid']).encode():
         raise CaseUnavailable('active X11 window belongs to another process')
-    commands = (
-        ['key', '--clearmodifiers', 'ctrl+a'],
-        ['type', '--clearmodifiers', '--delay', '5', '--', EDITOR_TEXT],
-        ['key', '--clearmodifiers', 'ctrl+s'],
-    )
+    commands = [['key', '--clearmodifiers', 'ctrl+a']]
+    for line in EDITOR_TEXT.splitlines(keepends=True):
+        commands.append(['type', '--clearmodifiers', '--delay', '5', '--', line.removesuffix('\n')])
+        if line.endswith('\n'):
+            commands.append(['key', '--clearmodifiers', 'Return'])
+    commands.append(['key', '--clearmodifiers', 'ctrl+s'])
     for command in commands:
         if actor.observe() != focus or not ui._x11_window_is_owned_active(env, tool, window, frame):
             raise CaseUnavailable('owned X11 editor lost focus before keyboard delivery')
