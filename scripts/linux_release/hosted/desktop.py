@@ -246,21 +246,33 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
              '--method', 'org.gnome.ScreenSaver.SetActive', 'false'], timeout=15, cwd=home)
     except (OSError, subprocess.SubprocessError):
         pass
-    try:
-        run([*user_session_env, 'gdbus', 'call', '--session',
-             '--dest', 'org.gnome.Shell',
-             '--object-path', '/org/gnome/Shell',
-             '--method', 'org.freedesktop.DBus.Properties.Set',
-             'org.gnome.Shell', 'OverviewActive', '<false>'], timeout=15, cwd=home)
-        overview_active = run(
-            [*user_session_env, 'gdbus', 'call', '--session',
-             '--dest', 'org.gnome.Shell',
-             '--object-path', '/org/gnome/Shell',
-             '--method', 'org.freedesktop.DBus.Properties.Get',
-             'org.gnome.Shell', 'OverviewActive'], timeout=15, cwd=home
-        ).decode(errors='replace').strip()
-    except (OSError, subprocess.SubprocessError) as error:
-        raise OSError('hosted GNOME startup Overview dismissal failed') from error
+    overview_deadline = time.monotonic() + 30
+    overview_active = ''
+    last_overview_error: Exception | None = None
+    while True:
+        try:
+            run([*user_session_env, 'gdbus', 'call', '--session',
+                 '--dest', 'org.gnome.Shell',
+                 '--object-path', '/org/gnome/Shell',
+                 '--method', 'org.freedesktop.DBus.Properties.Set',
+                 'org.gnome.Shell', 'OverviewActive', '<false>'], timeout=15, cwd=home)
+            overview_active = run(
+                [*user_session_env, 'gdbus', 'call', '--session',
+                 '--dest', 'org.gnome.Shell',
+                 '--object-path', '/org/gnome/Shell',
+                 '--method', 'org.freedesktop.DBus.Properties.Get',
+                 'org.gnome.Shell', 'OverviewActive'], timeout=15, cwd=home
+            ).decode(errors='replace').strip()
+            last_overview_error = None
+            if overview_active == '(<false>,)':
+                break
+        except (OSError, subprocess.SubprocessError) as error:
+            last_overview_error = error
+        if time.monotonic() >= overview_deadline:
+            break
+        time.sleep(0.5)
+    if last_overview_error is not None:
+        raise OSError('hosted GNOME startup Overview dismissal failed') from last_overview_error
     if overview_active != '(<false>,)':
         raise OSError(f'hosted GNOME startup Overview remained active: {overview_active}')
     session_id = session.get('id')
