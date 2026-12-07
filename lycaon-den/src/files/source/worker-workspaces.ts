@@ -68,14 +68,61 @@ export function onWorkerSourceChanges(
   };
 }
 
-/** Routes a worker-kind source event to subscribed tree views. */
+/** Routes a worker-kind source event to subscribed tree views and invalidates cached file change facts. */
 export function notifyWorkerSourceChanges(
   projectId: string,
   event: import("../../api/types.ts").SourceChangesEvent,
 ): void {
-  const listeners = workerSourceListeners.get(projectId.trim());
+  const pid = projectId.trim();
+  if (pid) {
+    const state = byProject.get(pid);
+    if (state) {
+      const workspaceId = event.workspace_id?.trim();
+      const changedWorkerIds = new Set(
+        event.changes.map((c) => c.worker_id?.trim()).filter((id): id is string => Boolean(id)),
+      );
+      let cleared = false;
+      if (workspaceId && state.descriptors.has(workspaceId)) {
+        cleared = clearWorkspaceFileChanges(state, workspaceId) || cleared;
+      }
+      for (const workerId of changedWorkerIds) {
+        for (const [wsKey, desc] of state.descriptors) {
+          if (desc.binding_job_id === workerId) {
+            cleared = clearWorkspaceFileChanges(state, wsKey) || cleared;
+          }
+        }
+      }
+      if (!cleared && !workspaceId && changedWorkerIds.size === 0 && state.fileChanges.size > 0) {
+        state.fileChanges.clear();
+        cleared = true;
+      }
+      if (cleared) bump();
+    }
+  }
+  const listeners = workerSourceListeners.get(pid);
   if (!listeners) return;
   for (const listener of [...listeners]) listener(event);
+}
+
+/** Clears cached tree file change facts for a worker binding when its round finishes. */
+export function notifyWorkerRoundCompleted(
+  workerId: string,
+  projectId?: string,
+): void {
+  const id = workerId.trim();
+  if (!id) return;
+  const projects = projectId?.trim()
+    ? [byProject.get(projectId.trim())].filter((s): s is ProjectWorkerState => s != null)
+    : [...byProject.values()];
+  let cleared = false;
+  for (const state of projects) {
+    for (const [wsKey, desc] of state.descriptors) {
+      if (desc.binding_job_id === id) {
+        cleared = clearWorkspaceFileChanges(state, wsKey) || cleared;
+      }
+    }
+  }
+  if (cleared) bump();
 }
 
 function projectState(projectId: string): ProjectWorkerState {
@@ -137,7 +184,14 @@ export function recordWorkerWorkspaces(
     ) {
       changed = true;
     }
-    if (ws.state !== "ready" || (prev && prev.incarnation !== ws.incarnation)) {
+    if (
+      ws.state !== "ready" ||
+      (prev &&
+        (prev.incarnation !== ws.incarnation ||
+          prev.changes_unavailable !== ws.changes_unavailable ||
+          prev.change_summary?.changed !== ws.change_summary?.changed ||
+          prev.change_summary?.deleted !== ws.change_summary?.deleted))
+    ) {
       if (clearWorkspaceFileChanges(state, ws.workspace_key)) changed = true;
     }
     state.descriptors.set(ws.workspace_key, ws);
