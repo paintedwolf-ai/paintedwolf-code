@@ -430,6 +430,20 @@ def _readback_pasted_via_app_copy(
     if focused is False:
         raise CaseFailed("installed app composer refused AT-SPI grabFocus() during copy readback")
     fresh_point = _composer_center(ui, composer) if ui is not None else None
+    if focused is not True and fresh_point is None and ui is not None:
+        # WebKitGTK may replace the AT-SPI accessible node during reactive re-render after paste.
+        try:
+            _, refreshed = _find_installed_composer(ui, timeout=2.0, allow_settings_nav=False)
+            refreshed_text = _read_atspi_text(refreshed)
+            if marker in refreshed_text:
+                return refreshed_text, True
+            composer = refreshed
+            focused = _focus_composer(composer)
+            if focused is False:
+                raise CaseFailed("installed app composer refused AT-SPI grabFocus() during copy readback")
+            fresh_point = _composer_center(ui, composer)
+        except CaseUnavailable:
+            pass
     if fresh_point is not None:
         _verify_point_in_x11_window(env, xdotool_bin, target_wid, fresh_point)
     if focused is not True:
@@ -438,12 +452,8 @@ def _readback_pasted_via_app_copy(
         cx, cy = fresh_point
         click_res = subprocess.run(
             [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            env=env,
-            timeout=5,
-            check=False,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            env=env, timeout=5, check=False,
         )
         if click_res.returncode != 0:
             raise CaseUnavailable(
@@ -694,40 +704,19 @@ def _focus_composer(node) -> bool | None:
 
 
 def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
-    """Exercise X11 CLIPBOARD paste into the real installed app's composer via AT-SPI.
-
-    Per Decisions 080/083:
-    - Never uses host-to-host xclip -> xclip proxies; requires the running installed
-      app's composer AT-SPI queryText() to contain the pasted unique marker.
-    - Fails closed (CaseFailed) if the running app's composer does not receive the
-      pasted text marker.
-    - Separates text_clipboard_paste from image_clipboard_paste in sub_assertions
-      and returns 'unverified' (never 'passed') until image-clipboard paste is also
-      genuinely observed in the installed app.
-    """
-    xclip_bin = shutil.which("xclip")
-    xdotool_bin = shutil.which("xdotool")
+    """Exercise X11 CLIPBOARD text + image paste into the installed app's active composer via AT-SPI."""
+    xclip_bin, xdotool_bin = shutil.which("xclip"), shutil.which("xdotool")
     if not xclip_bin or not xdotool_bin:
         return retain(
-            binding,
-            "clipboard",
-            "text-and-image-clipboard",
-            root,
-            "unverified",
-            {
-                "reason": "installed-desktop-clipboard-tools-unavailable",
-                "xclip_present": bool(xclip_bin),
-                "xdotool_present": bool(xdotool_bin),
-            },
+            binding, "clipboard", "text-and-image-clipboard", root, "unverified",
+            {"reason": "installed-desktop-clipboard-tools-unavailable",
+             "xclip_present": bool(xclip_bin), "xdotool_present": bool(xdotool_bin)},
         )
 
     marker = f"pw-clipboard-marker-{secrets.token_hex(8)}"
     observations: dict = {
         "marker_length": len(marker),
-        "sub_assertions": {
-            "text_clipboard_paste": "not_run",
-            "image_clipboard_paste": "unverified",
-        },
+        "sub_assertions": {"text_clipboard_paste": "not_run", "image_clipboard_paste": "unverified"},
     }
     app = InstalledApp(binding)
     status = "failed"
@@ -800,16 +789,24 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 )
                 observations["paste_target_window_id"] = target_wid
 
-                deadline = time.monotonic() + 2.0
-                observed_text = ""
-                matched = False
-                observation_channel = "none"
+                deadline = time.monotonic() + 3.0
+                observed_text, matched, observation_channel, refreshed_once = "", False, "none", False
                 while time.monotonic() < deadline:
                     observed_text = _read_atspi_text(composer)
                     if marker in observed_text:
-                        matched = True
-                        observation_channel = "atspi_text"
+                        matched, observation_channel = True, "atspi_text"
                         break
+                    if not observed_text and not refreshed_once:
+                        refreshed_once = True
+                        try:
+                            _, fresh_composer = _find_installed_composer(ui, timeout=1.5, allow_settings_nav=False)
+                            composer = fresh_composer
+                            observed_text = _read_atspi_text(composer)
+                            if marker in observed_text:
+                                matched, observation_channel = True, "atspi_text"
+                                break
+                        except CaseUnavailable:
+                            pass
                     time.sleep(0.1)
 
                 if not matched:

@@ -411,6 +411,51 @@ class InstalledImageClipboardTests(unittest.TestCase):
         self.assertIs(chosen, composer_node)
         self.assertFalse(settings_clicked["called"])
 
+    def test_readback_refreshes_stale_composer_handle_via_atspi_text_without_extents(self):
+        class _StaleComposer:
+            def queryComponent(self):
+                raise NotImplementedError("stale")
+
+            def queryText(self):
+                raise NotImplementedError("stale")
+
+        class _FreshComposer:
+            def queryText(self):
+                return types.SimpleNamespace(
+                    characterCount=25,
+                    getText=lambda start, end: "pw-clipboard-marker-12345"[start:end],
+                )
+
+        ui = _FakeDesktopUI(lambda: [])
+        with (
+            mock.patch.object(desktop_clipboard, "_set_x11_clipboard"),
+            mock.patch.object(desktop_clipboard, "_read_x11_clipboard", side_effect=lambda _e, _x: captured_sentinel["v"]),
+            mock.patch.object(desktop_clipboard, "_activate_x11_window", return_value="0x123"),
+            mock.patch.object(
+                desktop_clipboard,
+                "_find_installed_composer",
+                return_value=({"pid": 42}, _FreshComposer()),
+            ),
+        ):
+            captured_sentinel = {"v": ""}
+
+            def fake_set(val, _e, _x):
+                captured_sentinel["v"] = val
+
+            with mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=fake_set):
+                text, ok = desktop_clipboard._readback_pasted_via_app_copy(
+                    _StaleComposer(),
+                    {"DISPLAY": ":0"},
+                    "/usr/bin/xclip",
+                    "/usr/bin/xdotool",
+                    "pw-clipboard-marker-12345",
+                    ui=ui,
+                    window_id="0x123",
+                )
+
+        self.assertTrue(ok)
+        self.assertEqual(text, "pw-clipboard-marker-12345")
+
 
 if __name__ == "__main__":
     unittest.main()
