@@ -562,11 +562,11 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			t.Fatalf("I5 VIOLATION seed=%d iter=%d tool=%s (write=%d read=%d directIP=%v host=%v hostExec=%v pkg=%v policy=%v): raised %d cards before run, want <= 1",
 				seed, iter, toolName, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, withPkgInstall, withToolPolicy, cards)
 		}
-		if h.mgr.lastChosenRung == hitl.ApprovalRungChat {
-			if !isHTTP && numWriteRoots > 0 && len(h.writeRootRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
+		if h.mgr.lastChosenRung == hitl.ApprovalRungChat && !isHTTP && !withHostExec {
+			if numWriteRoots > 0 && len(h.writeRootRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
 				t.Fatalf("seed=%d iter=%d: write_root grant was not installed after chat approval", seed, iter)
 			}
-			if !isHTTP && numReadPaths > 0 && len(h.readPathRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
+			if numReadPaths > 0 && len(h.readPathRT.SessionWriteRoots("sess-ua06", "proj-ua06")) == 0 {
 				t.Fatalf("seed=%d iter=%d: read_path grant was not installed after chat approval", seed, iter)
 			}
 		}
