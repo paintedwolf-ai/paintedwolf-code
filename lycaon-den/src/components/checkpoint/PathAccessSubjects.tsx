@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo } from "solid-js";
+import { For, Show, createEffect, createMemo, onCleanup } from "solid-js";
 import type { ApprovalPathSubject } from "../../api/types.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
@@ -68,14 +68,31 @@ function PathAccessRow(props: {
   const showRequested = () =>
     Boolean(props.subject.requested && props.subject.requested !== props.subject.path);
 
+  const scrollChosenIntoView = (idx: number) => {
+    if (!boxEl) return;
+    const chosen = boxEl.querySelector<HTMLButtonElement>(`[data-seg="${idx}"]`);
+    if (!chosen) return;
+    const target = Math.max(0, chosen.offsetTop - boxEl.clientHeight / 2 + chosen.offsetHeight / 2);
+    boxEl.scrollTop = target;
+  };
+
   createEffect(
     () => pickIndex(),
     (idx) => {
-      if (!boxEl) return;
-      const chosen = boxEl.querySelector<HTMLButtonElement>(`[data-seg="${idx}"]`);
-      if (!chosen) return;
-      const target = Math.max(0, chosen.offsetTop - boxEl.offsetTop - boxEl.clientHeight / 2);
-      boxEl.scrollTop = target;
+      scrollChosenIntoView(idx);
+      const raf =
+        typeof requestAnimationFrame === "function"
+          ? requestAnimationFrame(() => scrollChosenIntoView(idx))
+          : 0;
+      let observer: ResizeObserver | undefined;
+      if (boxEl && typeof ResizeObserver !== "undefined") {
+        observer = new ResizeObserver(() => scrollChosenIntoView(idx));
+        observer.observe(boxEl);
+      }
+      onCleanup(() => {
+        if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+        observer?.disconnect();
+      });
     },
   );
 
