@@ -416,6 +416,16 @@ def _composer_has_atspi_focus(ui: DesktopUI | None, composer) -> bool | None:
         ) from None
 
 
+def _refresh_composer_in_window(ui: DesktopUI, target_wid: str, timeout: float):
+    refreshed_identity, refreshed = _find_installed_composer(ui, timeout=timeout, allow_settings_nav=False)
+    refreshed_wid = refreshed_identity.get("window_id") if isinstance(refreshed_identity, dict) else None
+    target_wid_int = _normalize_x11_window_id(target_wid)
+    refreshed_wid_int = _normalize_x11_window_id(refreshed_wid) if refreshed_wid is not None else None
+    if refreshed_wid is not None and (target_wid_int is None or refreshed_wid_int != target_wid_int):
+        raise CaseFailed("refreshed installed app composer belongs to a different X11 window")
+    return refreshed
+
+
 def _readback_pasted_via_app_copy(
     composer,
     env: dict[str, str],
@@ -434,10 +444,39 @@ def _readback_pasted_via_app_copy(
     if _read_x11_clipboard(env, xclip_bin) != sentinel:
         return "", False
     target_wid = _activate_x11_window(env, xdotool_bin, window_id=window_id, pids=pids)
-    focused = _focus_composer(composer)
+    stale_error: CaseFailed | None = None
+    focused: bool | None = None
+    fresh_point: tuple[int, int] | None = None
+    try:
+        focused = _focus_composer(composer)
+    except CaseFailed as err:
+        stale_error = err
     if focused is False:
         raise CaseFailed("installed app composer refused AT-SPI grabFocus() during copy readback")
-    fresh_point = _composer_center(ui, composer) if ui is not None else None
+    if stale_error is None and ui is not None:
+        try:
+            fresh_point = _composer_center(ui, composer)
+        except CaseFailed as err:
+            stale_error = err
+    if (stale_error is not None or (focused is not True and fresh_point is None)) and ui is not None:
+        # WebKitGTK may replace/retire the AT-SPI accessible node during reactive re-render after paste.
+        try:
+            refreshed = _refresh_composer_in_window(ui, target_wid, 2.0)
+        except CaseUnavailable:
+            if stale_error is not None:
+                raise stale_error from None
+        else:
+            refreshed_text = _read_atspi_text(refreshed)
+            if marker in refreshed_text:
+                return refreshed_text, True
+            composer = refreshed
+            focused = _focus_composer(composer)
+            if focused is False:
+                raise CaseFailed("installed app composer refused AT-SPI grabFocus() during copy readback")
+            fresh_point = _composer_center(ui, composer)
+            stale_error = None
+    if stale_error is not None:
+        raise stale_error
     if fresh_point is not None:
         _verify_point_in_x11_window(env, xdotool_bin, target_wid, fresh_point)
     if focused is not True:
@@ -446,12 +485,8 @@ def _readback_pasted_via_app_copy(
         cx, cy = fresh_point
         click_res = subprocess.run(
             [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            env=env,
-            timeout=5,
-            check=False,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            env=env, timeout=5, check=False,
         )
         if click_res.returncode != 0:
             raise CaseUnavailable(
@@ -722,40 +757,19 @@ def _focus_composer(node) -> bool | None:
 
 
 def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
-    """Exercise X11 CLIPBOARD paste into the real installed app's composer via AT-SPI.
-
-    Per Decisions 080/083:
-    - Never uses host-to-host xclip -> xclip proxies; requires the running installed
-      app's composer AT-SPI queryText() to contain the pasted unique marker.
-    - Fails closed (CaseFailed) if the running app's composer does not receive the
-      pasted text marker.
-    - Separates text_clipboard_paste from image_clipboard_paste in sub_assertions
-      and returns 'passed' only after both text and image clipboard pastes are
-      genuinely observed in the installed app.
-    """
-    xclip_bin = shutil.which("xclip")
-    xdotool_bin = shutil.which("xdotool")
+    """Exercise X11 CLIPBOARD text + image paste into the installed app's active composer via AT-SPI."""
+    xclip_bin, xdotool_bin = shutil.which("xclip"), shutil.which("xdotool")
     if not xclip_bin or not xdotool_bin:
         return retain(
-            binding,
-            "clipboard",
-            "text-and-image-clipboard",
-            root,
-            "unverified",
-            {
-                "reason": "installed-desktop-clipboard-tools-unavailable",
-                "xclip_present": bool(xclip_bin),
-                "xdotool_present": bool(xdotool_bin),
-            },
+            binding, "clipboard", "text-and-image-clipboard", root, "unverified",
+            {"reason": "installed-desktop-clipboard-tools-unavailable",
+             "xclip_present": bool(xclip_bin), "xdotool_present": bool(xdotool_bin)},
         )
 
     marker = f"pw-clipboard-marker-{secrets.token_hex(8)}"
     observations: dict = {
         "marker_length": len(marker),
-        "sub_assertions": {
-            "text_clipboard_paste": "not_run",
-            "image_clipboard_paste": "unverified",
-        },
+        "sub_assertions": {"text_clipboard_paste": "not_run", "image_clipboard_paste": "unverified"},
     }
     app = InstalledApp(binding)
     status = "failed"
@@ -828,16 +842,30 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 )
                 observations["paste_target_window_id"] = target_wid
 
-                deadline = time.monotonic() + 2.0
-                observed_text = ""
-                matched = False
-                observation_channel = "none"
+                deadline = time.monotonic() + 3.0
+                observed_text, matched, observation_channel, refreshed_once = "", False, "none", False
                 while time.monotonic() < deadline:
-                    observed_text = _read_atspi_text(composer)
+                    read_error: CaseFailed | None = None
+                    try:
+                        observed_text = _read_atspi_text(composer)
+                    except CaseFailed as err:
+                        if refreshed_once:
+                            raise
+                        read_error, observed_text = err, ""
                     if marker in observed_text:
-                        matched = True
-                        observation_channel = "atspi_text"
+                        matched, observation_channel = True, "atspi_text"
                         break
+                    if (read_error is not None or not observed_text) and not refreshed_once:
+                        refreshed_once = True
+                        try:
+                            composer = _refresh_composer_in_window(ui, target_wid, 1.5)
+                            observed_text = _read_atspi_text(composer)
+                            if marker in observed_text:
+                                matched, observation_channel = True, "atspi_text"
+                                break
+                        except CaseUnavailable:
+                            if read_error is not None:
+                                raise read_error from None
                     time.sleep(0.1)
 
                 if not matched:

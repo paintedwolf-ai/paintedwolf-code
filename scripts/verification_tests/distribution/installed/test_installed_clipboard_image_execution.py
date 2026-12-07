@@ -1,6 +1,7 @@
 """Unit tests for installed X11 image clipboard paste verification."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -90,6 +91,24 @@ class _FakeDesktopUI:
 
     def visible(self, node) -> bool:
         return bool(getattr(node, "visible", True))
+
+
+_TEST_BINDING = {
+    "source_commit": "0" * 40, "artifact": {"kind": "deb", "arch": "x86_64", "version": "1.1.0"},
+    "package_kind": "deb", "arch": "x86_64", "version": "1.1.0",
+    "desktop_bin": "/usr/bin/paintedwolf-code", "pw_bin": "/usr/bin/pw",
+}
+
+
+class _FakeOwnedApp:
+    def __init__(self):
+        self.process = types.SimpleNamespace(pid=4242, poll=lambda: None)
+        self.observations = {"capture_complete": True, "output_limit": False, "session": {}}
+    def __enter__(self): return self
+    def __exit__(self, *_a): return False
+    def request(self, _method, _path): return {"status": 200}
+    def stop(self): return None
+    def streams(self): return {}
 
 
 class InstalledImageClipboardTests(unittest.TestCase):
@@ -583,57 +602,18 @@ class InstalledImageClipboardTests(unittest.TestCase):
             def getState(self):
                 return types.SimpleNamespace(contains=lambda state: state in (100, 200))
 
-        class _FakeOwnedApp:
-            def __init__(self):
-                self.process = types.SimpleNamespace(pid=4242, poll=lambda: None)
-                self.observations = {"capture_complete": True, "output_limit": False, "session": {}}
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_a):
-                return False
-
-            def request(self, _method, _path):
-                return {"status": 200}
-
-            def stop(self):
-                return None
-
-            def streams(self):
-                return {}
-
         class _OwnedFilterUI(_FakeDesktopUI):
             def __init__(self, app):
                 super().__init__(lambda: [_FocusedFilterNode("Filter providers\u2026", role=79)])
                 self.app = app
                 self.api = types.SimpleNamespace(
-                    STATE_EDITABLE=100,
-                    STATE_FOCUSED=200,
-                    ROLE_ENTRY=79,
-                    ROLE_TEXT=60,
-                    ROLE_DOCUMENT_TEXT=82,
-                    ROLE_PARAGRAPH=71,
-                    ROLE_PUSH_BUTTON=43,
-                    ROLE_PAGE_TAB=37,
-                    ROLE_LIST_ITEM=33,
+                    STATE_EDITABLE=100, STATE_FOCUSED=200, ROLE_ENTRY=79, ROLE_TEXT=60,
+                    ROLE_DOCUMENT_TEXT=82, ROLE_PARAGRAPH=71, ROLE_PUSH_BUTTON=43, ROLE_PAGE_TAB=37, ROLE_LIST_ITEM=33,
                 )
+            def __enter__(self): return self
+            def __exit__(self, *_a): return False
 
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_a):
-                return False
-
-        binding = {
-            "source_commit": "0" * 40,
-            "artifact": {"kind": "deb", "arch": "x86_64", "version": "1.1.0"},
-            "package_kind": "deb",
-            "arch": "x86_64",
-            "version": "1.1.0",
-            "desktop_bin": "/usr/bin/paintedwolf-code",
-            "pw_bin": "/usr/bin/pw",
-        }
+        binding = dict(_TEST_BINDING)
         ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0, 30.0, 30.1, 60.0])
         fake_provider_cm = mock.MagicMock()
         fake_provider_cm.__enter__.return_value = object()
@@ -697,58 +677,19 @@ class InstalledImageClipboardTests(unittest.TestCase):
             def queryText(self):
                 return _FakeText(self._text_value) if hasattr(self, "_text_value") else _FakeText("")
 
-        class _FakeOwnedApp:
-            def __init__(self):
-                self.process = types.SimpleNamespace(pid=4242, poll=lambda: None)
-                self.observations = {"capture_complete": True, "output_limit": False, "session": {}}
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_a):
-                return False
-
-            def request(self, _method, _path):
-                return {"status": 200}
-
-            def stop(self):
-                return None
-
-            def streams(self):
-                return {}
-
         class _OwnedUI(_FakeDesktopUI):
             def __init__(self, app, nodes):
                 super().__init__(lambda: nodes)
                 self.app = app
                 self.api = types.SimpleNamespace(
-                    STATE_EDITABLE=100,
-                    STATE_FOCUSED=200,
-                    ROLE_ENTRY=79,
-                    ROLE_TEXT=60,
-                    ROLE_DOCUMENT_TEXT=82,
-                    ROLE_PARAGRAPH=71,
-                    ROLE_PUSH_BUTTON=43,
-                    ROLE_PAGE_TAB=37,
-                    ROLE_LIST_ITEM=33,
-                    DESKTOP_COORDS=0,
+                    STATE_EDITABLE=100, STATE_FOCUSED=200, ROLE_ENTRY=79, ROLE_TEXT=60,
+                    ROLE_DOCUMENT_TEXT=82, ROLE_PARAGRAPH=71, ROLE_PUSH_BUTTON=43, ROLE_PAGE_TAB=37,
+                    ROLE_LIST_ITEM=33, DESKTOP_COORDS=0,
                 )
+            def __enter__(self): return self
+            def __exit__(self, *_a): return False
 
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_a):
-                return False
-
-        binding = {
-            "source_commit": "0" * 40,
-            "artifact": {"kind": "deb", "arch": "x86_64", "version": "1.1.0"},
-            "package_kind": "deb",
-            "arch": "x86_64",
-            "version": "1.1.0",
-            "desktop_bin": "/usr/bin/paintedwolf-code",
-            "pw_bin": "/usr/bin/pw",
-        }
+        binding = dict(_TEST_BINDING)
 
         # Negative controls: unlabelled (""), generic ("Untitled input"), and GitStrip ("Commit message…") fail closed.
         fake_provider_cm = mock.MagicMock()
@@ -849,64 +790,24 @@ class InstalledImageClipboardTests(unittest.TestCase):
             )
 
     def test_fresh_profile_mounts_composer_via_provider_fixture_and_reraises_other_unavailable(self):
-        class _FakeOwnedApp:
-            def __init__(self):
-                self.process = types.SimpleNamespace(pid=4242, poll=lambda: None)
-                self.observations = {"capture_complete": True, "output_limit": False, "session": {}}
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_a):
-                return False
-
-            def request(self, _method, _path):
-                return {"status": 200}
-
-            def stop(self):
-                return None
-
-            def streams(self):
-                return {}
-
         class _SimpleUI(_FakeDesktopUI):
             def __init__(self, app):
                 super().__init__(lambda: [])
                 self.app = app
                 self.api = types.SimpleNamespace(DESKTOP_COORDS=0, STATE_FOCUSED=200)
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_a):
-                return False
+            def __enter__(self): return self
+            def __exit__(self, *_a): return False
 
         class _Composer(_FakeNode):
             def __init__(self):
                 super().__init__("What would you like to work on?", role=79)
                 self.text_value = ""
-
             def queryComponent(self):
-                return types.SimpleNamespace(
-                    grabFocus=lambda: True,
-                    getExtents=lambda _ct: types.SimpleNamespace(x=10, y=20, width=200, height=40),
-                )
+                return types.SimpleNamespace(grabFocus=lambda: True, getExtents=lambda _ct: types.SimpleNamespace(x=10, y=20, width=200, height=40))
+            def queryText(self): return _FakeText(self.text_value)
+            def getState(self): return types.SimpleNamespace(contains=lambda state: state == 200)
 
-            def queryText(self):
-                return _FakeText(self.text_value)
-
-            def getState(self):
-                return types.SimpleNamespace(contains=lambda state: state == 200)
-
-        binding = {
-            "source_commit": "0" * 40,
-            "artifact": {"kind": "deb", "arch": "x86_64", "version": "1.1.0"},
-            "package_kind": "deb",
-            "arch": "x86_64",
-            "version": "1.1.0",
-            "desktop_bin": "/usr/bin/paintedwolf-code",
-            "pw_bin": "/usr/bin/pw",
-        }
+        binding = dict(_TEST_BINDING)
 
         # 0. Real ProviderFixture.gui([]) must fail constructor validation while the 1-call placeholder succeeds.
         with self.assertRaisesRegex(ValueError, "one to sixteen tool calls"):
@@ -926,46 +827,31 @@ class InstalledImageClipboardTests(unittest.TestCase):
         fake_turn_cm = mock.MagicMock()
         fake_turn_cm.__enter__.return_value = types.SimpleNamespace(observations={"turn_mounted": True})
         fake_turn_cm.__exit__.return_value = False
+        dc = desktop_clipboard
         with (
             tempfile.TemporaryDirectory() as tmp,
-            mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
-            mock.patch.object(desktop_clipboard, "InstalledApp", return_value=_FakeOwnedApp()),
-            mock.patch.object(desktop_clipboard, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
+            mock.patch.object(dc.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(dc, "InstalledApp", return_value=_FakeOwnedApp()),
+            mock.patch.object(dc, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
+            mock.patch.object(dc, "session_environment", return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"}),
+            mock.patch.object(dc, "DesktopUI", side_effect=_SimpleUI),
+            mock.patch.object(dc, "_dismiss_onboarding_if_present", return_value=[]),
             mock.patch.object(
-                desktop_clipboard,
-                "session_environment",
-                return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
+                dc, "_find_installed_composer",
+                side_effect=[CaseUnavailable("installed-app-composer-control-not-found"), ({"pid": 4242, "window_id": "0x123"}, composer)],
             ),
-            mock.patch.object(desktop_clipboard, "DesktopUI", side_effect=_SimpleUI),
-            mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
-            mock.patch.object(
-                desktop_clipboard,
-                "_find_installed_composer",
-                side_effect=[
-                    CaseUnavailable("installed-app-composer-control-not-found"),
-                    ({"pid": 4242, "window_id": "0x123"}, composer),
-                ],
-            ),
-            mock.patch.object(desktop_clipboard.ProviderFixture, "gui", side_effect=_validated_gui) as mock_pf,
-            mock.patch.object(desktop_clipboard.ProviderFixture, "__enter__", autospec=True, side_effect=lambda self: self),
-            mock.patch.object(desktop_clipboard.ProviderFixture, "__exit__", return_value=False),
-            mock.patch.object(desktop_clipboard, "GuiToolTurn", return_value=fake_turn_cm) as mock_turn,
-            mock.patch.object(desktop_clipboard, "_invoke_named_control", return_value="Got it") as mock_got_it,
-            mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=lambda t, _e, _x: staged.__setitem__("text", t)),
-            mock.patch.object(
-                desktop_clipboard,
-                "_send_paste_keystroke",
-                side_effect=lambda *_a, **_kw: (setattr(composer, "text_value", staged["text"]), "0x123")[1],
-            ),
-            mock.patch.object(
-                desktop_clipboard,
-                "verify_image_clipboard_paste",
-                return_value={"image_chip_observed": True, "chip_removed_after_click": True},
-            ),
-            mock.patch.object(desktop_clipboard.time, "sleep", return_value=None),
+            mock.patch.object(dc.ProviderFixture, "gui", side_effect=_validated_gui) as mock_pf,
+            mock.patch.object(dc.ProviderFixture, "__enter__", autospec=True, side_effect=lambda self: self),
+            mock.patch.object(dc.ProviderFixture, "__exit__", return_value=False),
+            mock.patch.object(dc, "GuiToolTurn", return_value=fake_turn_cm) as mock_turn,
+            mock.patch.object(dc, "_invoke_named_control", return_value="Got it") as mock_got_it,
+            mock.patch.object(dc, "_set_x11_clipboard", side_effect=lambda t, _e, _x: staged.__setitem__("text", t)),
+            mock.patch.object(dc, "_send_paste_keystroke", side_effect=lambda *_a, **_kw: (setattr(composer, "text_value", staged["text"]), "0x123")[1]),
+            mock.patch.object(dc, "verify_image_clipboard_paste", return_value={"image_chip_observed": True, "chip_removed_after_click": True}),
+            mock.patch.object(dc.time, "sleep", return_value=None),
         ):
             root = Path(tmp)
-            result = desktop_clipboard.execute_text_and_image_clipboard(binding, root)
+            result = dc.execute_text_and_image_clipboard(binding, root)
             doc = json.loads((root / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text())
 
         self.assertEqual(result["status"], "passed")
@@ -973,7 +859,7 @@ class InstalledImageClipboardTests(unittest.TestCase):
         expected_calls = [{"name": "command", "arguments": {"command": "true"}}]
         mock_pf.assert_called_once_with(expected_calls)
         self.assertEqual(len(created_fixtures), 1)
-        self.assertIsInstance(created_fixtures[0], desktop_clipboard.ProviderFixture)
+        self.assertIsInstance(created_fixtures[0], dc.ProviderFixture)
         self.assertTrue(created_fixtures[0].gui_purpose)
         self.assertEqual(created_fixtures[0].calls, expected_calls)
         mock_turn.assert_called_once()
@@ -983,32 +869,161 @@ class InstalledImageClipboardTests(unittest.TestCase):
         # 2. Non-matching CaseUnavailable re-raises without launching ProviderFixture or GuiToolTurn.
         with (
             tempfile.TemporaryDirectory() as tmp,
-            mock.patch.object(desktop_clipboard.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
-            mock.patch.object(desktop_clipboard, "InstalledApp", return_value=_FakeOwnedApp()),
-            mock.patch.object(desktop_clipboard, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
-            mock.patch.object(
-                desktop_clipboard,
-                "session_environment",
-                return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"},
-            ),
-            mock.patch.object(desktop_clipboard, "DesktopUI", side_effect=_SimpleUI),
-            mock.patch.object(desktop_clipboard, "_dismiss_onboarding_if_present", return_value=[]),
-            mock.patch.object(
-                desktop_clipboard,
-                "_find_installed_composer",
-                side_effect=CaseUnavailable("installed-app-composer-inventory-unavailable"),
-            ),
-            mock.patch.object(desktop_clipboard.ProviderFixture, "gui") as mock_pf2,
-            mock.patch.object(desktop_clipboard, "GuiToolTurn") as mock_turn2,
+            mock.patch.object(dc.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(dc, "InstalledApp", return_value=_FakeOwnedApp()),
+            mock.patch.object(dc, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
+            mock.patch.object(dc, "session_environment", return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"}),
+            mock.patch.object(dc, "DesktopUI", side_effect=_SimpleUI),
+            mock.patch.object(dc, "_dismiss_onboarding_if_present", return_value=[]),
+            mock.patch.object(dc, "_find_installed_composer", side_effect=CaseUnavailable("installed-app-composer-inventory-unavailable")),
+            mock.patch.object(dc.ProviderFixture, "gui") as mock_pf2,
+            mock.patch.object(dc, "GuiToolTurn") as mock_turn2,
         ):
             root = Path(tmp)
-            result2 = desktop_clipboard.execute_text_and_image_clipboard(binding, root)
+            result2 = dc.execute_text_and_image_clipboard(binding, root)
             doc2 = json.loads((root / "clipboard" / "text-and-image-clipboard" / "execution.json").read_text())
 
         self.assertEqual(result2["status"], "unverified")
         self.assertEqual(doc2["observations"]["reason"], "installed-app-composer-inventory-unavailable")
         mock_pf2.assert_not_called()
         mock_turn2.assert_not_called()
+
+    def test_readback_stale_defunct_refresh_window_and_refusal_controls(self):
+        dc = desktop_clipboard
+        marker = "pw-clipboard-marker-12345"
+        env = {"DISPLAY": ":0"}
+        ui = _FakeDesktopUI(lambda: [])
+        clip = {"v": ""}
+
+        def _fake_set(val, _e, _x):
+            clip["v"] = val
+
+        def _run_readback(node, *, ui_arg=ui, find_side_effect=None, extra_run=None):
+            patches = [
+                mock.patch.object(dc, "_set_x11_clipboard", side_effect=_fake_set),
+                mock.patch.object(dc, "_read_x11_clipboard", side_effect=lambda _e, _x: clip["v"]),
+                mock.patch.object(dc, "_activate_x11_window", return_value="0x123"),
+                mock.patch.object(dc, "_require_active_x11_window", return_value=0x123),
+                mock.patch.object(dc, "_verify_point_in_x11_window"),
+                mock.patch.object(dc, "_find_installed_composer", side_effect=find_side_effect),
+            ]
+            if extra_run is not None:
+                patches.append(mock.patch.object(dc.subprocess, "run", side_effect=extra_run))
+            with contextlib.ExitStack() as stack:
+                mocks = [stack.enter_context(p) for p in patches]
+                res = dc._readback_pasted_via_app_copy(node, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=ui_arg, window_id="0x123")
+                return res, mocks[4], mocks[5]
+
+        # 1. Stale NotImplementedError handle refreshes via AT-SPI text without extents.
+        stale_ni = types.SimpleNamespace(
+            queryComponent=mock.Mock(side_effect=NotImplementedError("stale")),
+            queryText=mock.Mock(side_effect=NotImplementedError("stale")),
+        )
+        fresh_text = types.SimpleNamespace(queryText=lambda: _FakeText(marker))
+        (text, ok), _, mock_find = _run_readback(stale_ni, find_side_effect=[({"pid": 42, "window_id": "0x123"}, fresh_text)])
+        self.assertTrue(ok)
+        self.assertEqual(text, marker)
+        self.assertEqual(mock_find.call_args.kwargs.get("allow_settings_nav"), False)
+
+        # 2. Genuine grabFocus() -> False refusal MUST fail closed immediately without calling refresh.
+        refusing = types.SimpleNamespace(queryComponent=lambda: types.SimpleNamespace(grabFocus=lambda: False))
+        with mock.patch.object(dc, "_find_installed_composer") as mock_find_refuse, \
+             mock.patch.object(dc, "_set_x11_clipboard", side_effect=_fake_set), \
+             mock.patch.object(dc, "_read_x11_clipboard", side_effect=lambda _e, _x: clip["v"]), \
+             mock.patch.object(dc, "_activate_x11_window", return_value="0x123"):
+            with self.assertRaisesRegex(CaseFailed, "refused AT-SPI grabFocus"):
+                dc._readback_pasted_via_app_copy(refusing, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=ui, window_id="0x123")
+            mock_find_refuse.assert_not_called()
+
+        # 3. Defunct/retired RuntimeError in queryComponent / grabFocus / getExtents refreshes and enforces same-window click verification.
+        defunct_comp = types.SimpleNamespace(queryComponent=mock.Mock(side_effect=RuntimeError("GLib.Error: Object is defunct")))
+        defunct_ext = types.SimpleNamespace(
+            queryComponent=lambda: types.SimpleNamespace(
+                grabFocus=mock.Mock(side_effect=NotImplementedError()),
+                getExtents=mock.Mock(side_effect=RuntimeError("GLib.Error: defunct")),
+            )
+        )
+        fresh_click_node = types.SimpleNamespace(
+            queryText=lambda: _FakeText(""),
+            queryComponent=lambda: types.SimpleNamespace(
+                grabFocus=mock.Mock(side_effect=NotImplementedError()),
+                getExtents=lambda _ct: types.SimpleNamespace(x=10, y=20, width=100, height=40),
+            ),
+            getState=lambda: types.SimpleNamespace(contains=lambda _s: True),
+        )
+
+        def _copy_run(cmd, **_kw):
+            if "ctrl+c" in cmd:
+                clip["v"] = marker
+            return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+        for broken in (defunct_comp, defunct_ext):
+            (text, ok), mock_verify, mock_find = _run_readback(
+                broken, find_side_effect=[({"pid": 42, "window_id": "0x123"}, fresh_click_node)], extra_run=_copy_run
+            )
+            self.assertTrue(ok)
+            self.assertEqual(text, marker)
+            mock_verify.assert_called_once_with(env, "/usr/bin/xdotool", "0x123", (60, 40))
+            self.assertEqual(mock_find.call_args.kwargs.get("allow_settings_nav"), False)
+
+        # 4. Defunct node fails closed when reacquisition fails, when ui is None, when window_id mismatches, or when refreshed refuses focus.
+        for ui_arg, side_eff, pattern in (
+            (ui, [CaseUnavailable("installed-app-composer-control-not-found")], "queryComponent\\(\\) failed unexpectedly"),
+            (None, [], "queryComponent\\(\\) failed unexpectedly"),
+            (ui, [({"pid": 42, "window_id": "0x999"}, fresh_text)], "different X11 window"),
+            (ui, [({"pid": 42, "window_id": "0x123"}, types.SimpleNamespace(queryText=lambda: _FakeText(""), queryComponent=lambda: types.SimpleNamespace(grabFocus=lambda: False)))], "refused AT-SPI grabFocus"),
+        ):
+            with self.assertRaisesRegex(CaseFailed, pattern):
+                _run_readback(defunct_comp, ui_arg=ui_arg, find_side_effect=side_eff)
+
+    def test_execute_clipboard_polling_refreshes_defunct_atspi_text_and_fails_closed_when_unrecoverable(self):
+        dc = desktop_clipboard
+        staged = {"text": ""}
+
+        class _UI:
+            api = types.SimpleNamespace(DESKTOP_COORDS=0, STATE_FOCUSED=200)
+            def __init__(self, _app): pass
+            def __enter__(self): return self
+            def __exit__(self, *_a): return False
+
+        def _mk_node(text_fn):
+            return types.SimpleNamespace(
+                name="What would you like to work on?", getRole=lambda: 79,
+                queryComponent=lambda: types.SimpleNamespace(
+                    grabFocus=lambda: True, getExtents=lambda _ct: types.SimpleNamespace(x=10, y=20, width=100, height=40)
+                ),
+                queryText=text_fn, getState=lambda: types.SimpleNamespace(contains=lambda _s: True),
+            )
+
+        defunct_node = _mk_node(mock.Mock(side_effect=RuntimeError("GLib.Error: defunct")))
+        fresh_node = _mk_node(lambda: _FakeText(staged["text"]))
+        still_broken = _mk_node(mock.Mock(side_effect=[_FakeText(""), RuntimeError("GLib.Error: still defunct")]))
+
+        def _run_case(find_seq):
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(dc.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"),
+                mock.patch.object(dc, "InstalledApp", return_value=_FakeOwnedApp()),
+                mock.patch.object(dc, "interactive_window", return_value={"window": "0x123", "pid": 4242}),
+                mock.patch.object(dc, "session_environment", return_value={"DISPLAY": ":99"}),
+                mock.patch.object(dc, "DesktopUI", side_effect=_UI),
+                mock.patch.object(dc, "_dismiss_onboarding_if_present", return_value=[]),
+                mock.patch.object(dc, "_find_installed_composer", side_effect=find_seq),
+                mock.patch.object(dc, "_set_x11_clipboard", side_effect=lambda t, _e, _x: staged.__setitem__("text", t)),
+                mock.patch.object(dc, "_send_paste_keystroke", return_value="0x123"),
+                mock.patch.object(dc, "verify_image_clipboard_paste", return_value={"image_chip_observed": True}),
+                mock.patch.object(dc.time, "sleep", return_value=None),
+            ):
+                return dc.execute_text_and_image_clipboard(dict(_TEST_BINDING), Path(tmp))
+
+        # Recovers when defunct handle refreshes to live composer in same window.
+        res_ok = _run_case([({"pid": 4242, "window_id": "0x123"}, defunct_node), ({"pid": 4242, "window_id": "0x123"}, fresh_node)])
+        self.assertEqual(res_ok["status"], "passed")
+        # Fails closed when refresh cannot reacquire or refreshed node is also broken.
+        res_unavail = _run_case([({"pid": 4242, "window_id": "0x123"}, defunct_node), CaseUnavailable("installed-app-composer-control-not-found")])
+        self.assertEqual(res_unavail["status"], "failed")
+        res_twice = _run_case([({"pid": 4242, "window_id": "0x123"}, defunct_node), ({"pid": 4242, "window_id": "0x123"}, still_broken)])
+        self.assertEqual(res_twice["status"], "failed")
 
 
 if __name__ == "__main__":
