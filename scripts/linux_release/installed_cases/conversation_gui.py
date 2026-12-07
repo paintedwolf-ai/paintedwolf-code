@@ -43,49 +43,45 @@ def _wait_session_idle(app, project_id: str, session_id: str, timeout: float = 3
 
 
 def chat_and_workflow_protected_gui(binding: dict) -> tuple[str, dict, dict]:
-    """Run an ordinary command tool turn through protected GUI AT-SPI + profile_observer."""
+    """Exercise a chat turn and the ambient workflow using the installed desktop."""
     app = InstalledApp(binding)
+    checks = {'ordinary_command_tool_turn_observed': False, 'session_settled_idle_observed': False,
+              'multi_step_workflow_behavior_observed': False}
+    facts = {'via': 'protected_gui_atspi', 'sub_assertions': checks}
     with tempfile.TemporaryDirectory(prefix='pw-gui-chat-') as directory:
         project_dir = Path(directory).resolve()
         with ProviderFixture([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}]) as provider:
             try:
                 with app:
-                    window = interactive_window(app)
+                    facts['interactive_window'] = interactive_window(app)
                     health = app.request('GET', '/health')
+                    facts['health_status'] = health.get('status')
                     if health.get('status') != 200:
-                        return 'failed', {
-                            'via': 'protected_gui_atspi',
-                            'reason': 'installed-app-health-failed',
-                            'interactive_window': window,
-                            'health_status': health.get('status'),
-                        }, app.streams()
+                        raise ValueError('installed-app-health-failed')
                     label = 'Read the installed workflow fixture'
-                    workflow_facts = {}
-                    workflow_ok = False
                     with GuiToolTurn(app, provider, project_dir) as turn:
-                        project_id = turn.observations['project_id']
-                        before = conversation_workflow.snapshot(app, turn.session_id, project_id, label)
+                        facts['turn'] = turn.observations
+                        project = turn.observations['project_id']
+                        before = conversation_workflow.snapshot(app, turn.session_id, project, label)
+                        facts['workflow'] = {'before_chat': before}
                         turn.submit()
                         results = turn.wait(timeout=60)
-                        settled_idle, final_status = _wait_session_idle(app, project_id, turn.session_id)
-                        command_ok = bool(results) and all(row.get('outcome') == 'completed' for row in results)
-                        if command_ok and settled_idle:
-                            workflow_ok, workflow_facts = conversation_workflow.verify(
+                        idle, facts['session_final_status'] = _wait_session_idle(app, project, turn.session_id)
+                        command = bool(results) and all(row.get('outcome') == 'completed' for row in results)
+                        checks.update(ordinary_command_tool_turn_observed=command, session_settled_idle_observed=idle)
+                        if command and idle:
+                            complete, facts['workflow'] = conversation_workflow.verify(
                                 turn, provider, label, before, _wait_session_idle)
-                    observations = {
-                        'via': 'protected_gui_atspi', 'interactive_window': window,
-                        'health_status': health.get('status'), 'turn': turn.observations,
-                        'provider_requests': provider.observations, 'session_final_status': final_status,
-                        'workflow': workflow_facts,
-                        'sub_assertions': {
-                            'ordinary_command_tool_turn_observed': command_ok,
-                            'session_settled_idle_observed': settled_idle,
-                            'multi_step_workflow_behavior_observed': workflow_ok,
-                        },
-                    }
-                    return ('passed' if workflow_ok else 'failed'), observations, app.streams()
+                            checks['multi_step_workflow_behavior_observed'] = complete
+            except (ValueError, OSError, TimeoutError, RuntimeError) as error:
+                facts['error'] = str(error)
             finally:
                 app.stop()
+            facts['provider_requests'] = provider.observations
+            facts['provider_errors'] = list(provider.errors)
+    facts['capture_complete'] = app.observations.get('capture_complete') is True and not app.observations.get('output_limit')
+    passed = (all(checks.values()) and not facts['provider_errors'] and facts['capture_complete'] and 'error' not in facts)
+    return ('passed' if passed else 'failed'), facts, app.streams()
 
 
 def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]:
