@@ -2,8 +2,11 @@ package secretmatch
 
 import (
 	"context"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -231,4 +234,242 @@ func itoa(i int) string {
 		i /= 10
 	}
 	return string(b)
+}
+
+// Over-budget puts compute their charge before copying the hit slice.
+func TestScreenCacheOverBudgetPutDoesNotCopyHits(t *testing.T) {
+	c := newScreenCache(4096)
+	oversized := make([]Match, 32)
+	for i := range oversized {
+		oversized[i] = Match{
+			RuleID:       "gitleaks:test-rule",
+			GenericShape: strings.Repeat("a", 64),
+			Fingerprint:  SecretFingerprint(strings.Repeat("f", 64)),
+		}
+	}
+	if screenCacheCharge(oversized) <= c.budget {
+		t.Fatalf("test fixture charge %d must exceed budget %d", screenCacheCharge(oversized), c.budget)
+	}
+	key := screenCacheKeyFor("over-budget-no-copy")
+	allocs := testing.AllocsPerRun(50, func() {
+		c.put(key, oversized)
+	})
+	if allocs != 0 {
+		t.Fatalf("over-budget put performed %.0f allocs/op, want 0", allocs)
+	}
+}
+
+func makeSpanHeavyHits(budget, targetBytes int) []Match {
+	limit := min(targetBytes, budget)
+	matchBytes := int(unsafe.Sizeof(Match{}))
+	hits := make([]Match, 0, 1024)
+	strCharge := 0
+	for i := 0; i < maxScreenCacheMatches; i++ {
+		h := Match{
+			RuleID:       "gitleaks:rule-" + itoa(i),
+			Title:        "Credential title " + itoa(i),
+			Severity:     "critical",
+			Start:        i * 32,
+			End:          i*32 + 24,
+			GenericShape: strings.Repeat("a", 25) + itoa(i),
+			Fingerprint:  SecretFingerprint(strings.Repeat("f", 33) + itoa(i)),
+			Source:       SourceShapeRule,
+		}
+		hStr := retainedAllocBytes(len(h.RuleID)) +
+			retainedAllocBytes(len(h.Title)) +
+			retainedAllocBytes(len(h.Severity)) +
+			retainedAllocBytes(len(h.GenericShape)) +
+			retainedAllocBytes(len(h.Fingerprint)) +
+			retainedAllocBytes(len(h.Source))
+		nextTotal := screenCacheEntryBytes + retainedAllocBytes((len(hits)+1)*matchBytes) + strCharge + hStr
+		if nextTotal > limit {
+			break
+		}
+		hits = append(hits, h)
+		strCharge += hStr
+	}
+	for len(hits) > 1 && screenCacheCharge(hits) > limit {
+		hits = hits[:len(hits)-1]
+	}
+	// Pad the last hit so a full-budget entry leaves < screenCacheEntryBytes spare.
+	if rem := limit - screenCacheCharge(hits); len(hits) > 0 && rem > 64 {
+		last := &hits[len(hits)-1]
+		base := last.GenericShape
+		baseCharge := screenCacheCharge(hits) - retainedAllocBytes(len(base))
+		lo, hi := 0, rem
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if baseCharge+retainedAllocBytes(len(base)+mid) <= limit {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		last.GenericShape = base + strings.Repeat("x", lo)
+	}
+	return hits
+}
+
+// Mixed small+large entries after mass eviction stay within the byte budget.
+func TestScreenCacheRetainedHeapAfterMassEviction(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		budget int
+	}{
+		{name: "ordinary-12MiB", budget: screenCacheBudgetBytes},
+		{name: "ocr-4MiB", budget: ocrScreenCacheBudgetBytes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mode := range []struct {
+				name       string
+				prefill    bool
+				targetFrac int // percentage of budget for the large entry
+			}{
+				{name: "fresh-full", prefill: false, targetFrac: 100},
+				{name: "evict-all", prefill: true, targetFrac: 100},
+				{name: "evict-half", prefill: true, targetFrac: 55},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					var before, after runtime.MemStats
+					runtime.GC()
+					runtime.GC()
+					runtime.ReadMemStats(&before)
+
+					c := newScreenCache(tc.budget)
+					if mode.prefill {
+						fillCount := tc.budget / screenCacheEntryBytes
+						for i := range fillCount {
+							c.put(screenCacheKeyFor("empty-"+itoa(i)), nil)
+						}
+					}
+					targetBytes := tc.budget * mode.targetFrac / 100
+					largeHits := makeSpanHeavyHits(tc.budget, targetBytes)
+					c.put(screenCacheKeyFor("large-entry"), largeHits)
+					largeHits = nil
+
+					runtime.GC()
+					runtime.GC()
+					runtime.ReadMemStats(&after)
+					entries := len(c.entries)
+					peak := c.peakEntries
+					charged := c.charged
+					runtime.KeepAlive(c)
+
+					var delta uint64
+					if after.HeapAlloc > before.HeapAlloc {
+						delta = after.HeapAlloc - before.HeapAlloc
+					}
+					t.Logf("budget=%d charged=%d entries=%d peak=%d heap_delta=%d",
+						tc.budget, charged, entries, peak, delta)
+					if delta > uint64(tc.budget) {
+						t.Fatalf("retained heap delta %d exceeds budget %d (charged=%d entries=%d peak=%d)",
+							delta, tc.budget, charged, entries, peak)
+					}
+					if mode.name == "evict-all" && (entries != 1 || peak != 1) {
+						t.Fatalf("after full eviction entries=%d peak=%d, want 1 and 1", entries, peak)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestScreenCacheConcurrentAccessAndEviction(t *testing.T) {
+	const budget = 160 * screenCacheEntryBytes
+	c := newScreenCache(budget)
+	// Pre-populate past screenCacheCompactMinPeak so concurrent writers trigger compaction.
+	smallCache := newScreenCache(screenCacheCompactMinPeak * 2 * screenCacheEntryBytes)
+	for i := range screenCacheCompactMinPeak * 2 {
+		smallCache.put(screenCacheKeyFor("seed-"+itoa(i)), nil)
+	}
+
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 200 {
+				k := screenCacheKeyFor("k-" + itoa(id) + "-" + itoa(i%40))
+				switch i % 4 {
+				case 0:
+					c.put(k, nil)
+					smallCache.put(k, nil)
+				case 1:
+					hits := []Match{{RuleID: "r-" + itoa(i), GenericShape: "a1b2", Start: 1, End: 5}}
+					c.put(k, hits)
+					if got, ok := c.get(k); ok && len(got) > 0 {
+						got[0].Start = -1
+					}
+				case 2:
+					large := make([]Match, 20)
+					c.put(k, large)
+					smallCache.put(k, make([]Match, 250))
+				case 3:
+					oversized := []Match{{RuleID: "big", GenericShape: strings.Repeat("x", budget)}}
+					c.put(k, oversized)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	for _, sc := range []*screenCache{c, smallCache} {
+		sc.mu.Lock()
+		if sc.charged > sc.budget {
+			t.Errorf("charged %d exceeds budget %d", sc.charged, sc.budget)
+		}
+		if len(sc.entries) != sc.recency.Len() {
+			t.Errorf("entries %d != recency %d", len(sc.entries), sc.recency.Len())
+		}
+		sc.mu.Unlock()
+	}
+}
+
+func TestScreenCacheStoresNoRawSecretContent(t *testing.T) {
+	ctx := context.Background()
+	m := loadBundled(t)
+	secrets := []string{plantAWS, plantGitHub}
+	bodies := []string{
+		bodyWith("aws_key = " + plantAWS),
+		bodyWith("gh = " + plantGitHub),
+	}
+	for _, body := range bodies {
+		if hits := m.ScreenContext(ctx, body); len(hits) == 0 {
+			t.Fatalf("expected catalog hit for secret body")
+		}
+		if hits := m.ScreenOCRContext(ctx, body); len(hits) == 0 {
+			t.Fatalf("expected OCR catalog hit for secret body")
+		}
+	}
+	for name, sc := range map[string]*screenCache{
+		"ordinary": m.screenCache,
+		"ocr":      m.ocr.cache,
+	} {
+		sc.mu.Lock()
+		if len(sc.entries) == 0 {
+			sc.mu.Unlock()
+			t.Fatalf("%s cache unexpectedly empty", name)
+		}
+		for key, el := range sc.entries {
+			entry := el.Value.(*screenCacheEntry)
+			keyStr := string(key[:])
+			for _, sec := range secrets {
+				if strings.Contains(keyStr, sec) {
+					t.Errorf("%s cache key contains raw secret", name)
+				}
+				for _, h := range entry.hits {
+					for _, field := range []string{
+						h.RuleID, h.Title, h.Severity, h.GenericShape,
+						string(h.Fingerprint), h.VarName, h.Container,
+						string(h.Source), h.Reference,
+					} {
+						if strings.Contains(field, sec) {
+							t.Errorf("%s cached Match field %q contains raw secret", name, field)
+						}
+					}
+				}
+			}
+		}
+		sc.mu.Unlock()
+	}
 }
