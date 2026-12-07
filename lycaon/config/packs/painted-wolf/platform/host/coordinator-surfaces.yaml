@@ -38,7 +38,7 @@ implement_dispatch:
   exit: none
   publishes_mid_turn_text: true
   watch_management: true
-  floor: [recall, command, python, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, reject_overlay, shelve_overlay, read_findings, read_review, wait, ask_user, submit_verdict]
+  floor: [recall, command, python, command_output, command_stop, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, reject_overlay, shelve_overlay, read_findings, read_review, wait, ask_user, submit_verdict]
 
 # Report assembly surface.
 implement_synthesis:
@@ -102,7 +102,7 @@ implement_overlay_review:
   exit: none
   publishes_mid_turn_text: true
   watch_management: true
-  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, read_findings, skills_read, command, python, wait, ask_user, summarize]
+  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, read_findings, skills_read, command, python, command_output, command_stop, wait, ask_user, summarize]
 
 # The open-intent surface: read the project on the floor, load everything
 # else per turn.
@@ -188,7 +188,7 @@ implement_park:
   exit: none
   publishes_mid_turn_text: true
   watch_management: true
-  floor: [recall, command, python, task, pack_board, read_findings, wait, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, ask_user]
+  floor: [recall, command, python, command_output, command_stop, task, pack_board, read_findings, wait, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, ask_user]
 
 workflow_compose:
   requires_agent: true

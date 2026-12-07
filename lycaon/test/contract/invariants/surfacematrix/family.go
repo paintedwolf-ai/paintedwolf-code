@@ -43,8 +43,8 @@ var surfaces = []SurfaceRow{
 	},
 	{
 		ID:       "implement_dispatch",
-		Requires: append([]string{"task", "promote_overlay", "reject_overlay", "ask_user"}, orchestration...),
-		Forbids:  []string{"read", "grep", "pack_board", "list_dir", "delegate_dispatch", "command"},
+		Requires: append([]string{"command", "command_output", "command_stop", "task", "promote_overlay", "reject_overlay", "ask_user"}, orchestration...),
+		Forbids:  []string{"read", "grep", "pack_board", "list_dir", "delegate_dispatch"},
 	},
 	{
 		ID: "implement_overlay_promote",
@@ -52,6 +52,13 @@ var surfaces = []SurfaceRow{
 		// task for partial legs, never a direct edit.
 		Requires: append([]string{"promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user", "command"}, orchestration...),
 		Forbids:  []string{"edit", "replace_lines", "delegate_dispatch"},
+	},
+	{
+		ID: "implement_overlay_review",
+		// Review delivered results while sibling workers stay in flight:
+		// read-only command + overlay adjudication, no request_tools.
+		Requires: append([]string{"promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user", "command", "command_output", "command_stop"}, orchestration...),
+		Forbids:  []string{"edit", "replace_lines", "delegate_dispatch", "request_tools"},
 	},
 	{
 		ID: "implement_synthesis",
@@ -62,9 +69,9 @@ var surfaces = []SurfaceRow{
 	{
 		ID: "implement_park",
 		// The wait loop re-enters on every worker event, so the park floor
-		// stays closed: nothing loadable, no request_tools.
-		Requires: append([]string{"task", "pack_board"}, orchestration...),
-		Forbids:  []string{"read", "grep", "promote_overlay", "delegate_dispatch", "request_tools", "command"},
+		// stays closed except for reading: nothing loadable, no request_tools.
+		Requires: append([]string{"command", "command_output", "command_stop", "task", "pack_board"}, orchestration...),
+		Forbids:  []string{"read", "grep", "promote_overlay", "delegate_dispatch", "request_tools"},
 	},
 	{
 		ID: "implement_investigate",
