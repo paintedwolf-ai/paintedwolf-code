@@ -274,7 +274,7 @@ func CloseToolCallGroupsForPrompt(messages []Message) []Message {
 // attempts are removed, unanswered tool calls are closed, and surviving groups are made
 // contiguous — all before diet, fit, or provider assembly. Derived mid-turn notes stay
 // present so loop guards read durable publication; provider assembly applies
-// DropDerivedMidTurnNotes before sending messages to the model.
+// FilterProviderPromptHistory before sending messages to the model.
 func FilterPromptHistory(messages []Message) []Message {
 	if len(messages) == 0 {
 		return messages
@@ -286,6 +286,11 @@ func FilterPromptHistory(messages []Message) []Message {
 		}
 	}
 	return EnsureToolCallGroupContiguityForPrompt(CloseToolCallGroupsForPrompt(orderDraftRecovery(dropConsumedPolicyFeedback(out))))
+}
+
+// FilterProviderPromptHistory projects durable history for provider assembly.
+func FilterProviderPromptHistory(messages []Message) []Message {
+	return DropDerivedMidTurnNotes(FilterPromptHistory(messages))
 }
 
 // RehydrateTranscriptProjectionFields restores transcript projection fields that
