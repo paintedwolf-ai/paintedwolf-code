@@ -98,14 +98,17 @@ func preRunRecipientsReviewed(ctx context.Context, ids []string) bool {
 func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolContext) []preRunEgressTarget {
 	var out []preRunEgressTarget
 	seen := map[string]bool{}
+	seenHost := map[string]bool{}
 	cmd := preRunEgressCommand(tool, args, tc)
 
 	addTarget := func(ep egressproxy.Endpoint, recipientIDs []string) {
-		key := strings.ToLower(strings.TrimSpace(ep.Host)) + ":" + strconv.Itoa(int(ep.Port))
-		if ep.Host == "" || seen[key] {
+		host := strings.ToLower(strings.TrimSpace(ep.Host))
+		key := host + ":" + strconv.Itoa(int(ep.Port))
+		if host == "" || seen[key] {
 			return
 		}
 		seen[key] = true
+		seenHost[host] = true
 		out = append(out, preRunEgressTarget{
 			ep:           ep,
 			recipientIDs: recipientIDs,
@@ -151,6 +154,10 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 			}
 			ep, err := egressproxy.ParseHTTPEndpoint(raw, egressproxy.TransportHTTPRequest)
 			if err != nil || ep.Host == "" {
+				continue
+			}
+			// If a bare hostname without explicit port was already added via URL, skip the default-port duplicate.
+			if !strings.Contains(raw, ":") && seenHost[strings.ToLower(strings.TrimSpace(ep.Host))] {
 				continue
 			}
 			addTarget(ep, recipientIDsForHostPort(ep.Host, ep.Port))

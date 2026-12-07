@@ -173,6 +173,7 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, approvalGate)
 	exec.Capabilities.SetDirectIPCapabilityRuntime(directIPRT)
 	exec.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureStrict })
+	exec.Secrets.SetSecretExposureSource(func(context.Context, string) (bool, error) { return false, nil })
 
 	writeBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr,

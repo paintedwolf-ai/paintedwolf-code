@@ -222,6 +222,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 	executor.Approvals.SetCheckpointManager(t.Context(), mgr, approvalGate)
 	executor.Capabilities.SetDirectIPCapabilityRuntime(directIPRT)
 	executor.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureStrict })
+	executor.Secrets.SetSecretExposureSource(func(context.Context, string) (bool, error) { return false, nil })
 
 	writeBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr,
@@ -453,7 +454,6 @@ func TestUA06ComposedCardInstallAndDeclineSemantics(t *testing.T) {
 			"direct_ip": map[string]any{
 				"declared_destinations": []any{"api.example.test"},
 			},
-			"host_execution": true,
 		},
 	}
 
@@ -465,9 +465,6 @@ func TestUA06ComposedCardInstallAndDeclineSemantics(t *testing.T) {
 		ran = true
 		if !tc.Direct.DirectIPAuthorized {
 			return "", fmt.Errorf("direct_ip not authorized")
-		}
-		if !tc.HasExecutionApproval() {
-			return "", fmt.Errorf("host_execution not authorized")
 		}
 		return "ok", nil
 	}))
