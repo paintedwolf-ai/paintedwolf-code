@@ -2,7 +2,7 @@
 
 The in-app notice stack: four tiers escalating by how much the user can still do, the condition-to-tier partition, and where a notice renders once its tier is decided.
 
-**See also:** [Den](den.md) · [First run](first-run.md) · [Host contract](host-contract.md) · [Accessibility](accessibility.md)
+**See also:** [Den](den.md) · [First run](providers.md#first-run) · [Host contract](host-contract.md) · [Accessibility](accessibility.md)
 
 **Machine truth:** [`notices/`](../lycaon-den/src/notices) — `notice-store.ts`, `notice-select.ts`, `notice-routing.ts` · [`NotificationStack.tsx`](../lycaon-den/src/components/NotificationStack.tsx) · `notification-tier-invariants.test.ts` · [`critical-stop-model.ts`](../lycaon-den/src/notices/critical-stop-model.ts) · [`CriticalStopStage.tsx`](../lycaon-den/src/components/CriticalStopStage.tsx) · [`notice-actions.ts`](../lycaon-den/src/notices/notice-actions.ts) · host [`user-notices/`](../lycaon/config/packs/painted-wolf/platform/host/user-notices) and [`client-notices/`](../lycaon/config/packs/painted-wolf/platform/host/client-notices) catalogs
 

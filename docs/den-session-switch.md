@@ -2,7 +2,7 @@
 
 How Den moves the user between sessions and projects without stale transcripts, duplicate SSE subscriptions, or races from rapid sidebar clicks.
 
-**See also:** [Den](den.md) (store map + invariant catalog) · [Project space](project-space.md) (stage scope and render gates) · [Projects](projects.md) (`SwitchKind` semantics, launcher and welcome behavior) · [Den chat items](den-chat-items.md) (what the hydrated transcript renders)
+**See also:** [Den](den.md) (store map + invariant catalog) · [Projects](projects.md#project-space-in-den) (stage scope and project identity) · [Den chat items](den-chat-items.md) (what the hydrated transcript renders)
 
 **Machine truth:** `lycaon-den/src/chat/session/` — `session-switch.ts`, `session-lifecycle.ts`, `session-reconcile.ts`, `session-chat-cache.ts`, `session-chrome.ts`, `session-prefetch.ts` · `chat/transcript/projection/message-events.ts` · `components/shell/session-navigation.ts`, `session-creation.ts` · `platform/connection/app-boot.ts` · `shell/den-client-state-invariants.ts`
 
@@ -206,7 +206,7 @@ openProject(projectId):
 - Pass the `SessionSwitchDeps` mapping to `appStore` hydrate actions + `shell.openSession`
 - Thread hydrate `{ shouldApply }` into `resumeChatSession`
 - Use **`beginStageSwitch`** / **`clearToHome`**, not ad-hoc project activation from Shell; Home first-submit is the one buffered commit path
-- **Veil before minting.** A create that has no project id yet (new project, open folder, clone) calls **`beginWorkspaceOpening`** before its request and hands off with `beginStageSwitch` in the same batch as the registry upsert; never `clearToHome` on the way out of a project ([Project space](project-space.md#active-project-state))
+- **Veil before minting.** A create that has no project id yet (new project, open folder, clone) calls **`beginWorkspaceOpening`** before its request and hands off with `beginStageSwitch` in the same batch as the registry upsert; never `clearToHome` on the way out of a project ([Project space in Den](projects.md#project-space-in-den))
 - Skip no-op re-select only when foreground, `currentSession.id`, and unlocked hydration already agree (stuck `phase=switching` must re-hydrate)
 
 Draft materialization calls `createSessionForProject` through `runCreateSession`. Shell controls stage scope and generation fencing; the lifecycle function returns session data without switching shell scope.

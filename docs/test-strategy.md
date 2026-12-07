@@ -556,7 +556,7 @@ Look before editing something large:
 `PW_BUDGETS_INSPECT="lycaon/internal/hitl" ./task budgets` reports those
 files and directories as if the change had touched them. When an artifact
 fails, split it along a real seam
-([Organizing code](architecture.md#organizing-code)) or trim the copy the
+([Greenfield policy](../AGENTS.md#greenfield-policy)) or trim the copy the
 failure names. Raise a category limit only when the whole category should
 change. The worker persona cap also bounds `pw prompts render --check` and
 pack persona validation.

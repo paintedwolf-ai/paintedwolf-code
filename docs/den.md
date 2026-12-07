@@ -2,7 +2,7 @@
 
 Den is the desktop client. It handles interaction, navigation, layout, and rendering while treating the sidecar as the authority for projects, sessions, workflows, tools, approvals, evidence, and durable outcomes.
 
-**See also:** [Architecture](architecture.md#system-shape) · [Host contract](host-contract.md) · [Project space](project-space.md) · [Den session switch](den-session-switch.md) · [Den chat items](den-chat-items.md) · [Accessibility](accessibility.md)
+**See also:** [Architecture](architecture.md#system-shape) · [Host contract](host-contract.md) · [Projects](projects.md#project-space-in-den) · [Den session switch](den-session-switch.md) · [Den chat items](den-chat-items.md) · [Accessibility](accessibility.md)
 
 ---
 
@@ -321,7 +321,7 @@ The rail prepares behind the full-workspace loading cover as its project record 
 
 Stage and conversation columns prepare together under the selected project's preparation group, and so does the session's board with its git read, so the conversation's Git tab shows its change count on the frame the workspace paints. Each surface registers its required content synchronously; the group contains no DOM queries and cannot wait on another project's work. Once the required content or its explicit failure is renderable, the sidebar and columns publish together after a paint boundary. The cover spans the entire shell in either orientation. An opened workspace remains open; subsequent navigation exchanges the affected surface.
 
-A workspace whose project the sidecar has not named yet opens the same way, one beat earlier. New project, open folder, and clone put the veil up at the user's commit, before the request that mints the record, labelled from the request itself. Home is not a surface between the outgoing workspace and the new one: it neither paints nor repaints while the registry learns the project, whether from the response or from the sidecar's earlier `created` event. The veil is keyed per open, so the pre-id cover and the project's own cover each mount already opaque rather than fading in over the other. Stage phases and the abandon path: [Project space](project-space.md#active-project-state).
+A workspace whose project the sidecar has not named yet opens the same way, one beat earlier. New project, open folder, and clone put the veil up at the user's commit, before the request that mints the record, labelled from the request itself. Home is not a surface between the outgoing workspace and the new one: it neither paints nor repaints while the registry learns the project, whether from the response or from the sidecar's earlier `created` event. The veil is keyed per open, so the pre-id cover and the project's own cover each mount already opaque rather than fading in over the other. Stage scope: [Project space in Den](projects.md#project-space-in-den).
 
 ### Submitting an idea from Home
 
@@ -784,7 +784,7 @@ Boot paints from bounded local hints, connects to the sidecar, then reconciles p
 
 When Den owns the bundled engine, boot renders host-reported semantic startup progress (`platform/connection/engine-startup.ts`) instead of guessing readiness from a deadline. Regular heartbeats keep a slow phase visibly alive. Missing heartbeats change the screen to a non-terminal `stalled` state with stop and report actions; only a structured host failure, child exit, protocol violation, or explicit stop ends the attempt. A long startup that continues to report progress also exposes stop and report actions without relabeling progress as failure.
 
-First-run setup is a separate latch. An unavailable provider after onboarding becomes a recoverable configuration notice, not a repeated blocking wizard. See [First run](first-run.md).
+First-run setup is a separate latch. An unavailable provider after onboarding becomes a recoverable configuration notice, not a repeated blocking wizard. See [First run](providers.md#first-run).
 
 ## Quit
 
