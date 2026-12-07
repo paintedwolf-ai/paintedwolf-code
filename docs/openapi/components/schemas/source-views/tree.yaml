@@ -183,6 +183,9 @@ components:
             is enabled on the tree intent.
           items:
             $ref: "../session/worker-workspaces.yaml#/components/schemas/WorkerWorkspaceDescriptor"
+        workers_unavailable:
+          type: "boolean"
+          description: "True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh."
         loading_directories:
           type: "integer"
           minimum: 0
@@ -484,6 +487,9 @@ components:
           type: "integer"
           minimum: 0
           description: "Count of collapsed worker workspaces whose contents were not searched by the active filter (D14)."
+        workers_unavailable:
+          type: "boolean"
+          description: "True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh."
         extent:
           $ref: "views.yaml#/components/schemas/SourceViewExtent"
         span:

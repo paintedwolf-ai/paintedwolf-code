@@ -156,12 +156,24 @@ describe("file acquisition", () => {
     expect(result.document).toBeUndefined();
     expect(getProjectSource).toHaveBeenCalledWith("p1", "wide.txt", { rootId: "r1", sessionId: "s1", includeDeleted: true });
   });
-  it("keeps worker files on the read-only source path with workspace_key and includeDeleted false", async () => {
+  it("refuses to read the project for a worker buffer with jobId alone (no workspaceKey)", async () => {
+    const getProjectSource = vi.fn().mockResolvedValue(source());
+    const openEditorDocument = vi.fn();
+    await expect(
+      readFileBufferSource(stubClient({ getProjectSource }), "p1", { ...buffer, jobId: "job1" }, "s1"),
+    ).rejects.toMatchObject({ code: "worker_workspace_not_found" });
+    await expect(
+      openFileBufferSource(stubClient({ getProjectSource, openEditorDocument }), "p1", { ...buffer, jobId: "job1" }, "s1"),
+    ).rejects.toMatchObject({ code: "worker_workspace_not_found" });
+    expect(getProjectSource).not.toHaveBeenCalled();
+    expect(openEditorDocument).not.toHaveBeenCalled();
+  });
+  it("keeps worker files on the read-only source path with workspaceKey and expectedIncarnation", async () => {
     const getProjectSource = vi.fn().mockResolvedValue(source());
     (await openFileBufferSource(
       stubClient({ getProjectSource }),
       "p1",
-      { ...buffer, jobId: "job1", workspaceKey: "ws-key-1", incarnation: "inc-1" },
+      { ...buffer, workspaceKey: "ws-key-1", incarnation: "inc-1" },
       "s1",
     )).reservation?.release();
     expect(getProjectSource).toHaveBeenCalledOnce();

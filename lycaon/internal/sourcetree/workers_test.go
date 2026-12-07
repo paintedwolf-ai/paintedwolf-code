@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -341,4 +342,250 @@ func TestWorkerWorkspacesMarksAncestorsLocateAndFilter(t *testing.T) {
 		return false
 	})
 	_ = projectRoot
+}
+
+func TestWorkerWorkspacesConcurrentViewsAndExpiredPresentationReleaseLeases(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	root := sourcecatalog.Root{ID: "root", Path: t.TempDir()}
+	testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(root.Path, "main.go"), []byte("package main\n"), 0o600))
+	catalog := sourcecatalog.New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+
+	wsDir := t.TempDir()
+	testutil.FailErr(t, "write worker file", os.WriteFile(filepath.Join(wsDir, "app.ts"), []byte("worker\n"), 0o600))
+	key := uuid.NewString()
+	rootID := uuid.NewString()
+
+	resolver := &stubWorkerResolver{byKey: map[string]struct {
+		branchRoot  string
+		incarnation string
+		roots       []projectroot.RootRef
+		marks       *workerworkspace.ChangeMarks
+		computeErr  error
+	}{
+		key: {
+			branchRoot:  wsDir,
+			incarnation: "inc_shared_1",
+			roots:       []projectroot.RootRef{{ID: rootID, Label: "repo", Path: wsDir, IsPrimary: true}},
+		},
+	}}
+
+	scope := pagedview.Scope{Person: "person", Project: "project", Workspace: "workspace"}
+	view1 := New(t.Context(), scope, []Root{{Root: root, Label: "Source"}}, catalog, nil)
+	view2 := New(t.Context(), scope, []Root{{Root: root, Label: "Source"}}, catalog, nil)
+	defer view2.Close()
+
+	wsList := []WorkerWorkspace{{
+		WorkspaceKey: key,
+		Label:        "worker-shared",
+		State:        workerworkspace.StateReady,
+		Incarnation:  "inc_shared_1",
+		Roots:        []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
+	}}
+	view1.SetWorkerWorkspaceResolver(resolver)
+	view2.SetWorkerWorkspaceResolver(resolver)
+	_, err := view1.ReplaceWorkerWorkspaces(t.Context(), wsList)
+	testutil.FailErr(t, "install view1 workers", err)
+	_, err = view2.ReplaceWorkerWorkspaces(t.Context(), wsList)
+	testutil.FailErr(t, "install view2 workers", err)
+
+	addr := Address{WorkspaceKey: key, Root: key, Path: "."}
+	testutil.FailErr(t, "expand in view1", view1.Toggle(t.Context(), nil, addr, false))
+	if resolver.activeLeases.Load() != 1 {
+		t.Fatalf("after view1 expand: activeLeases=%d, want 1", resolver.activeLeases.Load())
+	}
+	testutil.FailErr(t, "expand in view2", view2.Toggle(t.Context(), nil, addr, false))
+	if resolver.activeLeases.Load() != 2 {
+		t.Fatalf("after view2 expand: activeLeases=%d, want 2", resolver.activeLeases.Load())
+	}
+
+	// Capture a presentation from view1, then expire/close view1 and the presentation.
+	var pres1 *Presentation
+	testutil.WaitFor(t, "view1 presentation ready", func() bool {
+		p, pErr := view1.Capture(t.Context())
+		if pErr != nil {
+			return false
+		}
+		pres1 = p
+		return true
+	})
+	view1.Close()
+	if resolver.activeLeases.Load() != 1 {
+		t.Fatalf("after view1 close: activeLeases=%d, want 1 (view2 still open)", resolver.activeLeases.Load())
+	}
+	pres1.Close()
+
+	// View2 must still be able to serve frames for its own surrogate root.
+	var frame2 Frame
+	testutil.WaitFor(t, "view2 still serves worker rows", func() bool {
+		f, fErr := frameForTest(t, view2, t.Context(), FrameRequest{Limit: 20})
+		if fErr != nil {
+			return false
+		}
+		frame2 = f
+		for _, r := range f.Rows {
+			if r.Address == (Address{WorkspaceKey: key, Root: rootID, Path: "app.ts"}) {
+				return true
+			}
+		}
+		return false
+	})
+	_ = frame2
+
+	view2.Close()
+	if resolver.activeLeases.Load() != 0 {
+		t.Fatalf("after both views and presentation close: activeLeases=%d, want 0", resolver.activeLeases.Load())
+	}
+}
+
+func TestWorkerWorkspacesCollapsedZeroDivergenceAndReplaceOnDemandRoots(t *testing.T) {
+	view, projectRoot := viewFixture(t)
+	testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(projectRoot.Path, "main.go"), []byte("package main\n"), 0o600))
+
+	key := uuid.NewString()
+	rootID := uuid.NewString()
+	wsDir := t.TempDir()
+	testutil.FailErr(t, "write worker file", os.WriteFile(filepath.Join(wsDir, "file.go"), []byte("worker\n"), 0o600))
+
+	resolver := &stubWorkerResolver{byKey: map[string]struct {
+		branchRoot  string
+		incarnation string
+		roots       []projectroot.RootRef
+		marks       *workerworkspace.ChangeMarks
+		computeErr  error
+	}{
+		key: {
+			branchRoot:  wsDir,
+			incarnation: "inc_1",
+			roots:       []projectroot.RootRef{{ID: rootID, Label: "repo", Path: wsDir, IsPrimary: true}},
+		},
+	}}
+	view.SetWorkerWorkspaceResolver(resolver)
+
+	beforeStats := workspace.WorkerChangeStats()
+	_, err := view.ReplaceWorkerWorkspaces(t.Context(), []WorkerWorkspace{{
+		WorkspaceKey: key,
+		Label:        "worker-collapsed",
+		State:        workerworkspace.StateReady,
+		Incarnation:  "inc_1",
+		Roots:        []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
+	}})
+	testutil.FailErr(t, "install collapsed worker", err)
+
+	// ReplaceOnDemandRoots (add, replace, remove) must never hold a collapsed workspace's surrogate root.
+	outside1 := Root{Root: sourcecatalog.Root{ID: uuid.NewString(), Path: t.TempDir(), OnDemand: true}, Label: "Outside1"}
+	outside2 := Root{Root: sourcecatalog.Root{ID: uuid.NewString(), Path: t.TempDir(), OnDemand: true}, Label: "Outside2"}
+	_, err = view.ReplaceOnDemandRoots(t.Context(), []Root{outside1})
+	testutil.FailErr(t, "add outside1", err)
+	_, err = view.ReplaceOnDemandRoots(t.Context(), []Root{outside2})
+	testutil.FailErr(t, "replace with outside2", err)
+	_, err = view.ReplaceOnDemandRoots(t.Context(), nil)
+	testutil.FailErr(t, "clear outside", err)
+
+	_, err = frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
+	testutil.FailErr(t, "read frame", err)
+	filtered, err := view.Filter(t.Context(), "main")
+	testutil.FailErr(t, "filter", err)
+	filtered.Close()
+
+	afterStats := workspace.WorkerChangeStats()
+	if afterStats.ChangedPathsCalls != beforeStats.ChangedPathsCalls || afterStats.ComputeDivergenceCalls != beforeStats.ComputeDivergenceCalls {
+		t.Fatalf("collapsed workspace triggered divergence producers: before=%+v after=%+v", beforeStats, afterStats)
+	}
+	if resolver.resolveCalls.Load() != 0 || resolver.activeLeases.Load() != 0 || resolver.computeCalls.Load() != 0 {
+		t.Fatalf("collapsed workspace acquired lease/compute: resolve=%d active=%d compute=%d",
+			resolver.resolveCalls.Load(), resolver.activeLeases.Load(), resolver.computeCalls.Load())
+	}
+	view.mu.Lock()
+	mounts := len(view.workerMounts)
+	view.mu.Unlock()
+	if mounts != 0 {
+		t.Fatalf("ReplaceOnDemandRoots held %d collapsed workspace mounts, want 0", mounts)
+	}
+}
+
+func TestSectionCoordinatesForZeroOneAndTwoExtraSectionsFilteredAndUnfiltered(t *testing.T) {
+	view, projectRoot := viewFixture(t)
+	testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(projectRoot.Path, "match-project.txt"), []byte("p"), 0o600))
+
+	outsideDir := t.TempDir()
+	testutil.FailErr(t, "write outside file", os.WriteFile(filepath.Join(outsideDir, "match-outside.txt"), []byte("o"), 0o600))
+	outside := Root{Root: sourcecatalog.Root{ID: uuid.NewString(), Path: outsideDir, OnDemand: true}, Label: "match-outside-root"}
+
+	wsKey := uuid.NewString()
+	wsRoot := uuid.NewString()
+	ws := WorkerWorkspace{
+		WorkspaceKey: wsKey,
+		Label:        "match-worker",
+		State:        workerworkspace.StateReady,
+		Incarnation:  "inc_sec_1",
+		Roots:        []workerworkspace.Root{{CapturedRootID: wsRoot, Label: "repo", IsPrimary: true}},
+	}
+
+	assertSections := func(label string, got []Section, want []SectionKind) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s: sections = %+v, want kinds %v", label, got, want)
+		}
+		for i := range want {
+			if got[i].Kind != want[i] {
+				t.Fatalf("%s: sections[%d].Kind = %q, want %q (all=%+v)", label, i, got[i].Kind, want[i], got)
+			}
+			if i > 0 && got[i].Start <= got[i-1].Start {
+				t.Fatalf("%s: non-monotonic section starts: %+v", label, got)
+			}
+		}
+	}
+
+	// 0 extra sections: [project]
+	f0, err := frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
+	testutil.FailErr(t, "0 extra unfiltered", err)
+	assertSections("0 extra unfiltered", f0.Sections, []SectionKind{SectionProject})
+	flt0, err := view.Filter(t.Context(), "match")
+	testutil.FailErr(t, "0 extra filter", err)
+	ff0, err := flt0.Frame(t.Context(), FrameRequest{Limit: 50})
+	flt0.Close()
+	testutil.FailErr(t, "0 extra filtered frame", err)
+	assertSections("0 extra filtered", ff0.Sections, []SectionKind{SectionProject})
+
+	// 1 extra section (outside only): [project, outside]
+	_, err = view.ReplaceOnDemandRoots(t.Context(), []Root{outside})
+	testutil.FailErr(t, "add outside", err)
+	f1o, err := frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
+	testutil.FailErr(t, "1 extra outside unfiltered", err)
+	assertSections("1 extra outside unfiltered", f1o.Sections, []SectionKind{SectionProject, SectionOutside})
+	flt1o, err := view.Filter(t.Context(), "match")
+	testutil.FailErr(t, "1 extra outside filter", err)
+	ff1o, err := flt1o.Frame(t.Context(), FrameRequest{Limit: 50})
+	flt1o.Close()
+	testutil.FailErr(t, "1 extra outside filtered frame", err)
+	assertSections("1 extra outside filtered", ff1o.Sections, []SectionKind{SectionProject, SectionOutside})
+
+	// 1 extra section (workers only): [project, workers]
+	_, err = view.ReplaceOnDemandRoots(t.Context(), nil)
+	testutil.FailErr(t, "clear outside", err)
+	_, err = view.ReplaceWorkerWorkspaces(t.Context(), []WorkerWorkspace{ws})
+	testutil.FailErr(t, "add worker", err)
+	f1w, err := frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
+	testutil.FailErr(t, "1 extra workers unfiltered", err)
+	assertSections("1 extra workers unfiltered", f1w.Sections, []SectionKind{SectionProject, SectionWorkers})
+	flt1w, err := view.Filter(t.Context(), "match")
+	testutil.FailErr(t, "1 extra workers filter", err)
+	ff1w, err := flt1w.Frame(t.Context(), FrameRequest{Limit: 50})
+	flt1w.Close()
+	testutil.FailErr(t, "1 extra workers filtered frame", err)
+	assertSections("1 extra workers filtered", ff1w.Sections, []SectionKind{SectionProject, SectionWorkers})
+
+	// 2 extra sections: [project, outside, workers]
+	_, err = view.ReplaceOnDemandRoots(t.Context(), []Root{outside})
+	testutil.FailErr(t, "re-add outside", err)
+	f2, err := frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
+	testutil.FailErr(t, "2 extra unfiltered", err)
+	assertSections("2 extra unfiltered", f2.Sections, []SectionKind{SectionProject, SectionOutside, SectionWorkers})
+	flt2, err := view.Filter(t.Context(), "match")
+	testutil.FailErr(t, "2 extra filter", err)
+	ff2, err := flt2.Frame(t.Context(), FrameRequest{Limit: 50})
+	flt2.Close()
+	testutil.FailErr(t, "2 extra filtered frame", err)
+	assertSections("2 extra filtered", ff2.Sections, []SectionKind{SectionProject, SectionOutside, SectionWorkers})
 }

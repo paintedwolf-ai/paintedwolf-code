@@ -221,10 +221,13 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
       bufferLoadRequests.isCurrent(requestKey, reopenToken) && projectFilesState(projectId()).byKey[settledKey] != null;
     void (async () => {
       try {
-        const isWorker = Boolean(buf.workspaceKey || buf.jobId);
+        if (buf.jobId && !buf.workspaceKey) {
+          throw new Error("This worker workspace is not available.");
+        }
+        const isWorker = Boolean(buf.workspaceKey);
         const wt = isWorker ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
         const res = await c.getProjectSource(projectId(), buf.path, {
-          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, expectedIncarnation: buf.incarnation } : {}),
+          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
           rootId: buf.rootId || undefined,
           fileId: isWorker ? undefined : outsideFileId(projectId(), buf),
           sessionId: sourceSessionId(),

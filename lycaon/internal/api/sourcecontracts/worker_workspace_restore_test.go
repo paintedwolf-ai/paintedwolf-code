@@ -1,12 +1,14 @@
 package sourcecontracts
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
@@ -18,12 +20,14 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -195,5 +199,94 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	rec = postRestore(sess.ID, "not-a-uuid")
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("malformed key restore = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.T) {
+	database := testdbfixture.Open(t, "ww04_restore_opaque.db")
+	dataDir := db.DataDir(database)
+	reg := branchgen.New()
+	branchesDir := enginepaths.WorkerBranchesRootUnder(dataDir)
+	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
+
+	queue := worker.NewSQLServices(database, 1).Queue
+	queue.Branches.SetWorkerWorkspaceManager(mgr)
+
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+		d.Core.Database = database
+		d.Core.Store = store.NewSQL(database)
+		d.Core.Projects = project.NewSQLRegistry(database)
+		d.Workflow.Branches = queue.Branches
+		d.Workflow.BranchIncarnations = reg
+	})
+
+	primary := t.TempDir()
+	large := bytes.Repeat([]byte("L"), workspacebaseline.MaxContentBytes+1)
+	testutil.FailErr(t, "write app.go", os.WriteFile(filepath.Join(primary, "app.go"), []byte("package project\n"), 0o600))
+	testutil.FailErr(t, "write big-keep.bin", os.WriteFile(filepath.Join(primary, "big-keep.bin"), large, 0o600))
+	testutil.FailErr(t, "write big-missing.bin", os.WriteFile(filepath.Join(primary, "big-missing.bin"), large, 0o600))
+
+	p := contractfixture.CreateProjectForTest(t, srv, primary)
+	rootID := p.Roots[0].ID
+	sess := contractfixture.CreateSessionForProject(t, srv, p.ID)
+
+	roots := []projectroot.RootRef{{ID: rootID, Label: p.Roots[0].Label, Path: primary, IsPrimary: true}}
+	branchRoot := workertest.NewBranch(t, database)
+	testutil.FailErr(t, "write branch job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot), workspace.JobMeta{
+		Roots:            []workspace.JobMetaRoot{{ID: rootID, Label: p.Roots[0].Label, Path: primary, IsPrimary: true}},
+		SnapshotComplete: true,
+	}))
+	testutil.FailErr(t, "seed branch app.go", os.WriteFile(filepath.Join(branchRoot, "app.go"), []byte("package project\n"), 0o600))
+	testutil.FailErr(t, "seed branch big-keep.bin", os.WriteFile(filepath.Join(branchRoot, "big-keep.bin"), large, 0o600))
+	testutil.FailErr(t, "seed branch big-missing.bin", os.WriteFile(filepath.Join(branchRoot, "big-missing.bin"), large, 0o600))
+
+	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID: "job-opaque-restore", Prompt: "opaque", Brief: "opaque", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary, WorkspaceRoot: branchRoot,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue worker", err)
+	workertest.BindBranch(t, database, jobID, branchRoot)
+
+	blobs := sourceblob.New(filepath.Join(dataDir, enginepaths.SourceContentDirName))
+	baselineStore := workspacebaseline.New(database, blobs, filepath.Join(dataDir, enginepaths.WorkerBaselinesDirName))
+	baselinePath, err := baselineStore.Capture(t.Context(), jobID, workspacebaseline.Branch(roots, branchRoot))
+	testutil.FailErr(t, "capture baseline", err)
+
+	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(branchRoot, "app.go"), []byte("package worker\n"), 0o600))
+	overlay, err := baselineStore.CaptureOverlay(t.Context(), jobID, baselinePath, roots, branchRoot)
+	testutil.FailErr(t, "capture overlay", err)
+
+	baselineID, err := workspacebaseline.ID(baselinePath)
+	testutil.FailErr(t, "baseline id", err)
+	overlayID, err := workspacebaseline.ID(overlay.Path)
+	testutil.FailErr(t, "overlay id", err)
+
+	_, err = database.ExecContext(t.Context(),
+		`UPDATE worker_jobs SET workspace_baseline_id = ?, workspace_overlay_id = ? WHERE id = ?`,
+		baselineID, overlayID, jobID,
+	)
+	testutil.FailErr(t, "record baseline and overlay ids", err)
+
+	// Remove big-missing.bin from project so it has no stand-in; keep big-keep.bin so it is substituted.
+	testutil.FailErr(t, "remove big-missing.bin from project", os.Remove(filepath.Join(primary, "big-missing.bin")))
+	testutil.FailErr(t, "evict branch", workspace.EvictJobTree(t.Context(), branchRoot))
+
+	workspaceKey := workerworkspace.Key(p.ID, "", jobID)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/sessions/"+sess.ID+"/worker-workspaces/"+workspaceKey+"/restore", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST restore = %d %s", rec.Code, rec.Body.String())
+	}
+	var resp wire.RestoreWorkerWorkspaceResponse
+	testutil.FailErr(t, "decode restore response", json.Unmarshal(rec.Body.Bytes(), &resp))
+	if !resp.Restored || resp.Incarnation == "" {
+		t.Fatalf("restore response = %+v, want restored=true with incarnation", resp)
+	}
+	if !slices.Equal(resp.SubstitutedFiles, []string{"big-keep.bin"}) {
+		t.Fatalf("substituted_files = %v, want [big-keep.bin]", resp.SubstitutedFiles)
+	}
+	if !slices.Equal(resp.UnavailableFiles, []string{"big-missing.bin"}) {
+		t.Fatalf("unavailable_files = %v, want [big-missing.bin]", resp.UnavailableFiles)
 	}
 }

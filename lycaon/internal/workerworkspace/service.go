@@ -68,6 +68,7 @@ type Descriptor struct {
 	Incarnation    string
 	Roots          []Root
 	BranchRoot     string
+	ChildSessionID string
 	LaneGeneration int64
 }
 
@@ -91,6 +92,12 @@ type Stats struct {
 	FamilyJobsRead int64
 }
 
+// BackgroundRunner runs tracked detached work on the host's lifetime context
+// so engine shutdown can cancel and await in-flight restores.
+type BackgroundRunner interface {
+	Go(parent context.Context, fn func(ctx context.Context))
+}
+
 // Dependencies supplies the stores and services used by Service.
 type Dependencies struct {
 	Database       db.Handle
@@ -101,6 +108,7 @@ type Dependencies struct {
 	Projects       project.Registry
 	Incarnations   *branchgen.Registry
 	ChangeProducer ChangeProducer
+	Background     BackgroundRunner
 }
 
 // Service lists and resolves worker workspaces for a session family.
@@ -112,12 +120,19 @@ type Service struct {
 	projects       project.Registry
 	incarnations   *branchgen.Registry
 	changeProducer ChangeProducer
+	background     BackgroundRunner
+
+	lifeCtx    context.Context
+	lifeCancel context.CancelFunc
+	flights    sync.WaitGroup
 
 	familyLookups  atomic.Int64
 	familyJobsRead atomic.Int64
 
-	restoreMu sync.Mutex
-	restores  map[string]*restoreFlight
+	restoreMu       sync.Mutex
+	closed          bool
+	restores        map[string]*restoreFlight
+	restoreJoinHook func()
 }
 
 type restoreFlight struct {
@@ -150,6 +165,7 @@ func New(deps Dependencies) *Service {
 	if producer == nil {
 		producer = workspace.ComputeWorkerTreeChanges
 	}
+	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	return &Service{
 		queries:        q,
 		sessions:       deps.Sessions,
@@ -158,8 +174,26 @@ func New(deps Dependencies) *Service {
 		projects:       deps.Projects,
 		incarnations:   inc,
 		changeProducer: producer,
+		background:     deps.Background,
+		lifeCtx:        lifeCtx,
+		lifeCancel:     lifeCancel,
 		restores:       make(map[string]*restoreFlight),
 	}
+}
+
+// Close cancels the service's lifetime context and waits for all in-flight
+// restore goroutines to exit. Safe to call more than once.
+func (s *Service) Close() {
+	if s == nil {
+		return
+	}
+	s.restoreMu.Lock()
+	s.closed = true
+	if s.lifeCancel != nil {
+		s.lifeCancel()
+	}
+	s.restoreMu.Unlock()
+	s.flights.Wait()
 }
 
 // Stats returns cumulative family lookup and job-read counters (V2).
@@ -444,6 +478,7 @@ func (s *Service) buildLaneBinding(
 		Incarnation:    incarnation,
 		Roots:          roots,
 		BranchRoot:     branchRoot,
+		ChildSessionID: strings.TrimSpace(latest.ChildSessionID),
 		LaneGeneration: laneGen,
 	}
 	return laneBinding{descriptor: desc, bindingTask: &taskCopy}, nil

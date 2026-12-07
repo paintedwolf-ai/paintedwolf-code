@@ -5,7 +5,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -51,16 +50,17 @@ func TestBuildChangeMarksHandlesAddedChangedRenamedDeletedAndAncestors(t *testin
 }
 
 func TestChangeCoalescerBurstOf20YieldsAtMostTwoComputations(t *testing.T) {
-	started := make(chan struct{}, 1)
+	started := make(chan struct{})
 	release := make(chan struct{})
+	rerunDone := make(chan struct{})
 	var runs atomic.Int64
-	var once sync.Once
+	var startOnce sync.Once
+	var rerunOnce sync.Once
 
-	updates := make(chan *ChangeMarks, 10)
 	c := NewChangeCoalescer(t.Context(), func(ctx context.Context) (*ChangeMarks, error) {
 		n := runs.Add(1)
 		if n == 1 {
-			once.Do(func() { close(started) })
+			startOnce.Do(func() { close(started) })
 			select {
 			case <-release:
 			case <-ctx.Done():
@@ -68,17 +68,22 @@ func TestChangeCoalescerBurstOf20YieldsAtMostTwoComputations(t *testing.T) {
 			}
 		}
 		return BuildChangeMarks(workspace.WorkerTreeChangeSet{
-			Files: []workspace.WorkerFileChange{{RootID: "r1", Path: "a.go", Kind: workspace.WorkerChangeChanged}},
+			Files:   []workspace.WorkerFileChange{{RootID: "r1", Path: "a.go", Kind: workspace.WorkerChangeChanged}},
 			Deleted: int(n),
 		}), nil
 	}, func(m *ChangeMarks) {
-		updates <- m
+		if m.Summary.Deleted >= 2 {
+			rerunOnce.Do(func() { close(rerunDone) })
+		}
 	})
-	defer c.Close()
 
 	// Trigger first computation and wait until it is in flight.
 	c.Trigger()
-	<-started
+	select {
+	case <-started:
+	case <-t.Context().Done():
+		t.Fatal("context canceled before first computation started")
+	}
 
 	// Fire a burst of 20 triggers while computation 1 is in flight (V2).
 	for range 20 {
@@ -86,21 +91,16 @@ func TestChangeCoalescerBurstOf20YieldsAtMostTwoComputations(t *testing.T) {
 	}
 	close(release)
 
-	// Wait for coalescer to settle.
-	deadline := time.After(3 * time.Second)
-	for {
-		select {
-		case m := <-updates:
-			if m.Summary.Deleted >= 2 {
-				goto settled
-			}
-		case <-deadline:
-			t.Fatalf("timed out waiting for coalesced rerun; runs=%d", runs.Load())
-		}
+	// Wait for the coalesced rerun to publish, then Close() waits for all
+	// goroutines to finish before checking the exact computation count.
+	select {
+	case <-rerunDone:
+	case <-t.Context().Done():
+		t.Fatalf("context canceled waiting for coalesced rerun; runs=%d", runs.Load())
 	}
-settled:
-	time.Sleep(50 * time.Millisecond)
-	if got := runs.Load(); got > 2 {
-		t.Fatalf("burst of 20 triggers yielded %d computations, want <= 2", got)
+	c.Close()
+
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("burst of 20 triggers yielded %d computations, want 2", got)
 	}
 }
