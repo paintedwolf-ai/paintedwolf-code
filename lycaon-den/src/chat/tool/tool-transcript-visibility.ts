@@ -1,5 +1,5 @@
 import type { Message } from "../../api/types.ts";
-import { COORDINATOR_INTERNAL_TOOLS, LONG_RUNNING_COORDINATOR_TOOLS } from "./tool-presentation.generated.ts";
+import { COORDINATOR_INTERNAL_TOOLS, LONG_RUNNING_COORDINATOR_TOOLS, TOOL_CHAT_ITEMS } from "./tool-presentation.generated.ts";
 
 export const FORM_PROGRAM_TOOLS: ReadonlySet<string> = new Set([
   "command",
@@ -66,6 +66,8 @@ function toolTranscriptVisibility(
   shownInFlight: boolean,
 ): ToolTranscriptVisibility {
   if (isCoordinatorInternalTool(toolName)) return "hidden";
+  // A question shows while its sender waits for the answer.
+  if (TOOL_CHAT_ITEMS[toolName.toLowerCase()] === "question") return "visible";
   if (shownInFlight || isLifecycleVisibleTool(toolName)) return "visible";
   if (!resultMsg) return "verbose_only";
   const result = resultMsg.tool_result;

@@ -3,6 +3,7 @@ import {
   activityCandidate, activityHeadline, activitySpanEntryKey, runHasWork, type ActivityCandidate,
 } from "../../tool/activity-span-model.ts";
 import { toolPartStableId } from "../../tool/tool-part-model.ts";
+import { TOOL_CHAT_ITEMS } from "../../tool/tool-presentation.generated.ts";
 import {
   TIER, UNORDERED, callOrd, compareTranscriptOrdSortKeys, transcriptItemOrdKey,
   type TranscriptOrdSortKey, type TranscriptOrder,
@@ -194,6 +195,11 @@ export function projectActivityGroups(
     if (item.kind === "checkpoint") {
       const { kind, key, parentMessageId, call, meta } = item;
       slices[slices.length - 1]!.approvals.push({ kind, key, parentMessageId, call, toolCallId: item.toolCallId, meta });
+      continue;
+    }
+    // A question stops its sender, so its call stands alone and ends the interval before it.
+    if (item.kind === "tool" && TOOL_CHAT_ITEMS[item.part.tool.trim().toLowerCase()] === "question") {
+      pushBoundary(item, transcriptItemOrdKey(item, order));
       continue;
     }
     if (item.kind === "tool" || item.kind === "index_warming" || item.kind === "turn_load") {

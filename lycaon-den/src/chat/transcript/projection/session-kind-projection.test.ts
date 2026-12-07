@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "../../../api/types.ts";
-import { asWorkerChildSession, checkInTools, checkInTranscript, transcriptCatalog } from "../testdata/catalog/transcript-catalog.ts";
+import { asWorkerChildSession, checkInTools, checkInTranscript, questionTranscript, transcriptCatalog } from "../testdata/catalog/transcript-catalog.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 import type { DisplayTranscriptItem } from "./transcript-item-model.ts";
 
@@ -19,11 +19,12 @@ describe("one projection for every session", () => {
     }
   }
 
-  it("draws tool calls only inside activity groups and never as standalone rows", () => {
+  it("draws only question calls outside activity groups", () => {
+    const questions = new Set(checkInTools("question").map(({ tool }) => tool));
     for (const { messages } of transcriptCatalog()) {
-      const kinds = new Set(project(asWorkerChildSession(messages), false).map((item) => item.kind));
-      expect(kinds.has("tool")).toBe(false);
-      expect(kinds.has("checkpoint")).toBe(false);
+      const items = project(asWorkerChildSession(messages), false);
+      expect(items.filter((item) => item.kind === "tool" && !questions.has(item.part.tool))).toEqual([]);
+      expect(items.some((item) => item.kind === "checkpoint")).toBe(false);
     }
   });
 
@@ -121,6 +122,34 @@ describe("check-in notes", () => {
       const items = project(messages, false);
       expect(items.some((item) => item.kind === "assistant" && item.note)).toBe(false);
       expect(items.map((item) => item.kind)).toEqual(["user", "activity_group"]);
+    });
+  }
+});
+
+describe("check-in questions", () => {
+  const tools = checkInTools("question");
+
+  it("has a question tool in the catalog", () => {
+    expect(tools.length).toBeGreaterThan(0);
+  });
+
+  for (const tool of tools) {
+    it(`ends the interval at a ${tool.tool} call and draws its answer as the chat's question card`, () => {
+      const messages = asWorkerChildSession(questionTranscript(tool));
+      const answer = messages.find((message) => message.workflow_feedback)!;
+      const items = project(messages, false);
+      expect(items.map((item) => item.kind)).toEqual(["user", "activity_group", "tool", "workflow_feedback", "activity_group"]);
+      const call = items[2]!;
+      expect(call.kind === "tool" && call.part.tool).toBe(tool.tool);
+      expect(items[3]).toMatchObject({ kind: "workflow_feedback", key: answer.id, meta: answer.workflow_feedback });
+      expect(items.filter((item) => item.kind === "user")).toHaveLength(1);
+    });
+
+    it(`shows a ${tool.tool} call while its sender waits for the answer`, () => {
+      const waiting = questionTranscript(tool).filter((message) =>
+        !(message.role === "tool" && message.tool_result?.tool === tool.tool) && !message.workflow_feedback && !message.id.startsWith("w1"));
+      const items = project(waiting, false);
+      expect(items.at(-1)).toMatchObject({ kind: "tool", part: { tool: tool.tool, status: "running" } });
     });
   }
 });

@@ -324,7 +324,8 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "workflow_feedback") {
+    // A worker's decision answer carries the same typed question card as the chat's.
+    if (msg.kind === "workflow_feedback" || msg.workflow_feedback) {
       const meta = msg.workflow_feedback;
       const prompt = (meta?.prompt ?? msg.content).trim();
       if (prompt) {

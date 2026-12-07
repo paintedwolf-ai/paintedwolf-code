@@ -39,7 +39,13 @@ function builder() {
     const assistant = calls(id, toolCalls);
     return [assistant, ...toolCalls.map((call, index) => result(`${id}-r${index}`, assistant, call, tools[index]![2]))];
   };
-  return { user, calls, result, note, answer, turn, next };
+  /** The coordinator's answer to a question, as the host records it on the worker's session. */
+  const decision = (id: string, prompt: string, answer: string): Message => ({
+    id, ord: next(), role: "user", origin: "user", authority: "user", trust_tier: "trusted", content: answer,
+    workflow_feedback: { phase_id: "", prompt, response_type: "single_choice", options: [answer, "Stop"], answer, resolved_by: "coordinator" },
+    created_at: AT,
+  });
+  return { user, calls, result, note, answer, turn, decision, next };
 }
 
 /** Every catalog tool whose call reads as the given chat item, with the argument that carries its words. */
@@ -47,6 +53,18 @@ export function checkInTools(item: ToolChatItem): { tool: string; textKey: strin
   return Object.entries(TOOL_CHAT_ITEMS)
     .filter(([, chatItem]) => chatItem === item)
     .map(([tool]) => ({ tool, textKey: TOOL_CHICKLET_TITLE_KEYS[tool]![0]! }));
+}
+
+/** A worker round that asks one question between two tool turns and gets its answer. */
+export function questionTranscript(tool: { tool: string; textKey: string }): Message[] {
+  const b = builder();
+  return [
+    b.user("u1", "Implement the change"),
+    ...b.turn("w0", [["read", { path: "a.go" }]]),
+    ...b.turn("ask", [[tool.tool, { [tool.textKey]: "Which approach?" }]]),
+    b.decision("answer", "Which approach?", "Keep the API"),
+    ...b.turn("w1", [["command", { command: "go test" }]]),
+  ];
 }
 
 /** A worker round with `count` check-ins of `tool`, each between two tool turns. */
@@ -78,7 +96,9 @@ export function transcriptCatalog(): CatalogTranscript[] {
   const workers = builder();
   const closeout = builder();
   const [noteTool] = checkInTools("note");
+  const [questionTool] = checkInTools("question");
   return [
+    ...(questionTool ? [{ name: "check-in questions", messages: questionTranscript(questionTool) }] : []),
     ...(noteTool ? [{ name: "check-in notes", messages: checkInTranscript(noteTool, 2) }] : []),
     {
       name: "tool-only turns",
