@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -47,6 +48,50 @@ func TestRedirectBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 				testutil.FailErr(t, "bind reviewed redirect", err)
 				if bound.Resolved.Abs != path || len(tc.Files.GrantedWriteRoots) != 1 || tc.Files.GrantedWriteRoots[0] != path {
 					t.Fatalf("bound path %q with grants %v", bound.Resolved.Abs, tc.Files.GrantedWriteRoots)
+				}
+			}
+		})
+	}
+}
+
+func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
+	h := newHarness(t, nil)
+	shared, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve shared temp", err)
+	t.Setenv("TMPDIR", shared)
+	path := filepath.Join(shared, "input.txt")
+	testutil.FailErr(t, "seed input file", os.WriteFile(path, []byte("hello"), 0o600))
+	rawPath := shared + string(filepath.Separator) + "." + string(filepath.Separator) + "input.txt"
+	declined := errors.New("declined")
+	for _, outcome := range []string{"declined", "grant missing", "approved"} {
+		t.Run(outcome, func(t *testing.T) {
+			p := h.publication()
+			p.ReviewRead = func(_ context.Context, tc tools.ToolContext, operator, target string) (tools.ToolContext, error) {
+				if operator != "<" || target != path {
+					t.Fatalf("reviewed operator %q, target %q; want %q", operator, target, path)
+				}
+				if outcome == "declined" {
+					return tc, declined
+				}
+				if outcome == "approved" {
+					tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: target}}
+				}
+				return tc, nil
+			}
+			bound, tc, err := p.bindInput(t.Context(), "<", rawPath)
+			switch outcome {
+			case "declined":
+				if !errors.Is(err, declined) {
+					t.Fatalf("declined input redirect returned %v", err)
+				}
+			case "grant missing":
+				if err == nil {
+					t.Fatal("input redirect bound without the installed read grant")
+				}
+			case "approved":
+				testutil.FailErr(t, "bind reviewed input redirect", err)
+				if bound.Resolved.Abs != path || len(tc.Files.ApprovedFileAccess) != 1 || tc.Files.ApprovedFileAccess[0].Path != path {
+					t.Fatalf("bound path %q with grants %v", bound.Resolved.Abs, tc.Files.ApprovedFileAccess)
 				}
 			}
 		})
