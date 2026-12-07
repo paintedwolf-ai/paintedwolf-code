@@ -27,6 +27,7 @@ import stat
 import subprocess
 import tempfile
 import threading
+import time
 
 from .records import CaseFailed, CaseUnavailable, retain
 
