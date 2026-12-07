@@ -13,7 +13,6 @@ import {
 } from "../documents/files-buffer-state.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
-import { clearWorkerWorkspacesForTests, recordWorkerWorkspaces } from "../source/worker-workspaces.ts";
 import {
   completeFilesEditorAttach,
   notifyFilesEditorViewChanged,
@@ -140,7 +139,7 @@ describe("offerFilesViewFacet", () => {
         state: "ready",
         incarnation: "inc-2",
         worker_name: "worker-a",
-        roots: [{ captured_root_id: "r1", display_prefix: "" }],
+        roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
       },
     ]);
     const bufferKey = openFilesBuffer("p1", {
@@ -193,7 +192,7 @@ describe("offerFilesViewFacet", () => {
         state: "ready",
         incarnation: "inc-1",
         worker_name: "worker-a",
-        roots: [{ captured_root_id: "r1", display_prefix: "" }],
+        roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
       },
     ]);
     const calls: Array<[string, ReplaceProjectViewRequest]> = [];
@@ -203,7 +202,7 @@ describe("offerFilesViewFacet", () => {
         return { ok: true };
       }),
     });
-    const stop = startViewReporting(() => client);
+    const stop = startViewReporter(() => client);
     const bufferKey = openFilesBuffer("p1", {
       rootId: "r1",
       rootLabel: "app",
@@ -249,7 +248,7 @@ describe("offerFilesViewFacet", () => {
           state: "ready",
           incarnation: "inc-2",
           worker_name: "worker-a",
-          roots: [{ captured_root_id: "r1", display_prefix: "" }],
+          roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
         },
       ]);
       await vi.advanceTimersByTimeAsync(200);
