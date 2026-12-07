@@ -1,155 +1,190 @@
-"""Resilient macOS DMG wrapper retries transient hdiutil Resource busy errors while preserving Tauri layout and unrelated mounts/files."""
+"""Unit tests for transient-busy retry in `scripts/macos_dmg_bundle.py`."""
+
+from __future__ import annotations
+
+import os
 from pathlib import Path
 import plistlib
 import subprocess
 import tempfile
 import unittest
 
-import macos_dmg_bundle
+import scripts.macos_dmg_bundle as macos_dmg_bundle
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _proc(rc: int = 0, stdout: bytes = b'', stderr: bytes = b'') -> subprocess.CompletedProcess[bytes]:
-    return subprocess.CompletedProcess(args=[], returncode=rc, stdout=stdout, stderr=stderr)
+class MacosDmgBundleTest(unittest.TestCase):
+    def test_extract_create_target_paths_handles_positional_and_dash_o(self) -> None:
+        self.assertEqual(
+            macos_dmg_bundle.extract_create_target_paths(
+                ["create", "-srcfolder", "/tmp/src", "-format", "UDRW", "/tmp/rw.1.app.dmg"]
+            ),
+            [Path("/tmp/rw.1.app.dmg")],
+        )
+        self.assertEqual(
+            macos_dmg_bundle.extract_create_target_paths(
+                ["create", "-srcfolder", "/tmp/src", "-o", "/tmp/out_no_ext"]
+            ),
+            [Path("/tmp/out_no_ext"), Path("/tmp/out_no_ext.dmg")],
+        )
 
-
-class MacOSDMGBundleTests(unittest.TestCase):
-    def test_parse_owned_image_mounts_ignores_unrelated_same_name_mount(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            owned = Path(tmp) / 'rw.123.Painted Wolf Code.dmg'
-            unrelated = Path(tmp) / 'other-user-image.dmg'
-            payload = plistlib.dumps({
-                'images': [
+    def test_parse_owned_image_mounts_ignores_unrelated_same_name_volume(self) -> None:
+        owned_image = "/tmp/bundle/macos/rw.101.Painted Wolf Code_1.0.3_aarch64.dmg"
+        unrelated_image = "/Users/someone/Downloads/Painted Wolf Code.dmg"
+        plist_payload = plistlib.dumps(
+            {
+                "images": [
                     {
-                        'image-path': str(unrelated),
-                        'system-entities': [{'mount-point': '/Volumes/Painted Wolf Code'}],
+                        "image-path": unrelated_image,
+                        "system-entities": [
+                            {
+                                "dev-entry": "/dev/disk7",
+                                "mount-point": "/Volumes/Painted Wolf Code",
+                            }
+                        ],
                     },
                     {
-                        'image-path': str(owned),
-                        'system-entities': [{'mount-point': '/Volumes/Painted Wolf Code 1'}],
+                        "image-path": owned_image,
+                        "system-entities": [
+                            {
+                                "dev-entry": "/dev/disk9",
+                                "mount-point": "/Volumes/Painted Wolf Code 1",
+                            }
+                        ],
                     },
-                ],
-            })
-            self.assertEqual(
-                macos_dmg_bundle.parse_owned_image_mounts(payload, owned),
-                ['/Volumes/Painted Wolf Code 1'],
-            )
+                ]
+            }
+        )
+        self.assertEqual(
+            macos_dmg_bundle.parse_owned_image_mounts(plist_payload, {owned_image}),
+            ["/dev/disk9"],
+        )
 
-    def test_transient_resource_busy_retries_while_preserving_unrelated_same_name_mount_and_preexisting_files(self):
+    def test_retries_transient_resource_busy_and_preserves_unrelated_mounts_and_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            dmg_dir = root / 'dmg'
-            dmg_dir.mkdir()
-            preexisting_rw = dmg_dir / 'rw.999.Painted Wolf Code.dmg'
-            preexisting_rw.write_bytes(b'unowned-keep-me')
-            created_rw = dmg_dir / 'rw.1001.Painted Wolf Code.dmg'
-            out_dmg = dmg_dir / 'Painted Wolf Code_1.0.3_aarch64.dmg'
+            macos_dir = Path(tmp) / "macos"
+            macos_dir.mkdir(parents=True)
+            target_dmg = macos_dir / "rw.50751.Painted Wolf Code_1.0.3_aarch64.dmg"
+            preexisting_rw = macos_dir / "rw.99999.unrelated.dmg"
+            preexisting_rw.write_bytes(b"preexisting-unowned")
+            unrelated_image = "/Users/someone/Downloads/Painted Wolf Code.dmg"
 
             calls: list[list[str]] = []
             sleeps: list[float] = []
-            attempts = 0
+            create_attempts = 0
 
-            def fake_run(argv, cwd=None):
-                nonlocal attempts
-                cmd = list(argv)
-                calls.append(cmd)
-                if cmd[:3] == ['hdiutil', 'info', '-plist']:
-                    # Unrelated mount shares the exact same display name "/Volumes/Painted Wolf Code",
-                    # while only our newly created rw.1001 image is mounted at "/Volumes/Painted Wolf Code 1".
-                    images = [
+            def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                nonlocal create_attempts
+                calls.append(list(cmd))
+                if cmd[1] == "create":
+                    create_attempts += 1
+                    if create_attempts == 1:
+                        target_dmg.write_bytes(b"partial-rw-from-attempt-1")
+                        return subprocess.CompletedProcess(
+                            cmd,
+                            1,
+                            stdout="",
+                            stderr="hdiutil: create failed - Resource busy\n",
+                        )
+                    target_dmg.write_bytes(b"complete-rw-from-attempt-2")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="created\n", stderr="")
+                if cmd[1:3] == ["info", "-plist"]:
+                    payload = plistlib.dumps(
                         {
-                            'image-path': str(root / 'unrelated-other.dmg'),
-                            'system-entities': [{'mount-point': '/Volumes/Painted Wolf Code'}],
-                        },
-                    ]
-                    if attempts == 1:
-                        images.append({
-                            'image-path': str(created_rw),
-                            'system-entities': [{'mount-point': '/Volumes/Painted Wolf Code 1'}],
-                        })
-                    return _proc(0, stdout=plistlib.dumps({'images': images}))
-                if cmd[:2] == ['hdiutil', 'detach']:
-                    return _proc(0)
-                if cmd[:3] == ['bun', 'run', 'tauri']:
-                    attempts += 1
-                    if attempts < 3:
-                        created_rw.write_bytes(b'partial-owned')
-                        return _proc(1, stderr=b'error running bundle_dmg.sh: hdiutil: create failed - Resource busy\n')
-                    out_dmg.write_bytes(b'tauri-configured-dmg')
-                    return _proc(0)
-                raise AssertionError(f'unexpected command: {cmd}')
+                            "images": [
+                                {
+                                    "image-path": unrelated_image,
+                                    "system-entities": [
+                                        {
+                                            "dev-entry": "/dev/disk7",
+                                            "mount-point": "/Volumes/Painted Wolf Code",
+                                        }
+                                    ],
+                                },
+                                {
+                                    "image-path": str(target_dmg),
+                                    "system-entities": [
+                                        {
+                                            "dev-entry": "/dev/disk9",
+                                            "mount-point": "/Volumes/Painted Wolf Code 1",
+                                        }
+                                    ],
+                                },
+                            ]
+                        }
+                    ).decode("utf-8")
+                    return subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr="")
+                if cmd[1] == "detach":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                raise AssertionError(f"unexpected command: {cmd}")
 
-            res = macos_dmg_bundle.run_tauri_dmg_bundle(
-                ['bun', 'run', 'tauri', 'bundle', '--bundles', 'dmg'],
-                dmg_dir,
-                cwd=root,
-                max_attempts=4,
-                backoff_seconds=(2, 5, 10),
-                run_fn=fake_run,
-                sleep_fn=sleeps.append,
+            result = macos_dmg_bundle.run_hdiutil_create_with_retry(
+                ["create", "-srcfolder", tmp, "-format", "UDRW", str(target_dmg)],
+                hdiutil_bin="/usr/bin/hdiutil",
+                max_attempts=3,
+                backoff_seconds=(1.0, 2.0),
+                runner=fake_runner,
+                sleeper=sleeps.append,
             )
 
-            self.assertEqual(res.returncode, 0)
-            self.assertEqual(attempts, 3)
-            self.assertEqual(sleeps, [2, 5])
-            self.assertTrue(out_dmg.exists())
-            # Newly created failed rw.1001 image was detached and removed; preexisting rw.999 survived untouched.
-            self.assertFalse(created_rw.exists())
-            self.assertTrue(preexisting_rw.exists())
-            self.assertEqual(preexisting_rw.read_bytes(), b'unowned-keep-me')
-            detached_targets = [c[2] for c in calls if c[:2] == ['hdiutil', 'detach']]
-            self.assertEqual(detached_targets, ['/Volumes/Painted Wolf Code 1'])
-            self.assertNotIn('/Volumes/Painted Wolf Code', detached_targets)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(create_attempts, 2)
+            self.assertEqual(sleeps, [1.0])
+            self.assertEqual(target_dmg.read_bytes(), b"complete-rw-from-attempt-2")
+            self.assertEqual(preexisting_rw.read_bytes(), b"preexisting-unowned")
+            self.assertIn(["/usr/bin/hdiutil", "detach", "/dev/disk9"], calls)
+            self.assertNotIn(["/usr/bin/hdiutil", "detach", "/dev/disk7"], calls)
 
-    def test_non_transient_error_fails_immediately_without_retry(self):
+    def test_does_not_delete_preexisting_target_file_on_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            dmg_dir = Path(tmp) / 'dmg'
-            dmg_dir.mkdir()
+            target_dmg = Path(tmp) / "existing.dmg"
+            target_dmg.write_bytes(b"preexisting-target")
             sleeps: list[float] = []
-            attempts = 0
 
-            def fake_run(argv, cwd=None):
-                nonlocal attempts
-                if argv[:3] == ['bun', 'run', 'tauri']:
-                    attempts += 1
-                    return _proc(1, stderr=b'hdiutil: create failed - No space left on device\n')
-                raise AssertionError(f'unexpected command: {argv}')
-
-            with self.assertRaisesRegex(RuntimeError, 'attempt 1/4.*No space left on device'):
-                macos_dmg_bundle.run_tauri_dmg_bundle(
-                    ['bun', 'run', 'tauri', 'bundle', '--bundles', 'dmg'],
-                    dmg_dir,
-                    run_fn=fake_run,
-                    sleep_fn=sleeps.append,
+            def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                return subprocess.CompletedProcess(
+                    cmd, 1, stdout="", stderr="hdiutil: create failed - Resource busy\n"
                 )
-            self.assertEqual(attempts, 1)
-            self.assertEqual(sleeps, [])
 
-    def test_exhausting_retries_on_persistent_resource_busy_fails(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            dmg_dir = Path(tmp) / 'dmg'
-            dmg_dir.mkdir()
-            sleeps: list[float] = []
-            attempts = 0
+            result = macos_dmg_bundle.run_hdiutil_create_with_retry(
+                ["create", "-ov", "-srcfolder", tmp, str(target_dmg)],
+                hdiutil_bin="/usr/bin/hdiutil",
+                max_attempts=2,
+                backoff_seconds=(1.0,),
+                runner=fake_runner,
+                sleeper=sleeps.append,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(sleeps, [1.0])
+            self.assertEqual(target_dmg.read_bytes(), b"preexisting-target")
 
-            def fake_run(argv, cwd=None):
-                nonlocal attempts
-                if argv[:3] == ['bun', 'run', 'tauri']:
-                    attempts += 1
-                    return _proc(1, stderr=b'hdiutil: create failed - Resource busy\n')
-                raise AssertionError(f'unexpected command: {argv}')
+    def test_non_transient_failure_returns_immediately(self) -> None:
+        calls: list[list[str]] = []
+        sleeps: list[float] = []
 
-            with self.assertRaisesRegex(RuntimeError, 'attempt 3/3.*Resource busy'):
-                macos_dmg_bundle.run_tauri_dmg_bundle(
-                    ['bun', 'run', 'tauri', 'bundle', '--bundles', 'dmg'],
-                    dmg_dir,
-                    max_attempts=3,
-                    backoff_seconds=(1, 2),
-                    run_fn=fake_run,
-                    sleep_fn=sleeps.append,
-                )
-            self.assertEqual(attempts, 3)
-            self.assertEqual(sleeps, [1, 2])
+        def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            calls.append(list(cmd))
+            return subprocess.CompletedProcess(
+                cmd, 2, stdout="", stderr="hdiutil: create failed - No such file or directory\n"
+            )
+
+        result = macos_dmg_bundle.run_hdiutil_create_with_retry(
+            ["create", "-srcfolder", "/nonexistent", "/tmp/out.dmg"],
+            max_attempts=4,
+            backoff_seconds=(1.0, 2.0, 4.0),
+            runner=fake_runner,
+            sleeper=sleeps.append,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sleeps, [])
+
+    def test_hdiutil_shim_is_executable(self) -> None:
+        shim = REPO_ROOT / "scripts" / "macos-build-tools" / "hdiutil"
+        self.assertTrue(shim.is_file(), f"missing shim at {shim}")
+        self.assertTrue(os.access(shim, os.X_OK), f"shim not executable: {shim}")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()
