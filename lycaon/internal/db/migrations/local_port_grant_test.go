@@ -176,7 +176,7 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 			}
 		}
 		allow := byChat[chatID]
-		if lp.Port == 0 {
+		if lp.AnyPort {
 			if lp.Listen {
 				allow.listenAll = true
 			}
@@ -405,6 +405,7 @@ func TestLocalPortGrantMigrationRandomizedI7Property(t *testing.T) {
 
 		type mergeKey struct {
 			chatID, cpID string
+			anyPort      bool
 			port         int
 		}
 		seenMerge := map[mergeKey]bool{}
@@ -424,7 +425,7 @@ func TestLocalPortGrantMigrationRandomizedI7Property(t *testing.T) {
 			if !lp.Valid() || delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryLocalPort {
 				t.Fatalf("trial %d: invalid rewritten local_port %+v (category=%q)", trial, lp, delta.Grant.Predicate.Category)
 			}
-			mk := mergeKey{chatID: chatID, cpID: cpID, port: lp.Port}
+			mk := mergeKey{chatID: chatID, cpID: cpID, anyPort: lp.AnyPort, port: lp.Port}
 			if seenMerge[mk] {
 				t.Fatalf("trial %d: duplicate rewritten row for %+v (listen+connect did not merge)", trial, mk)
 			}
@@ -441,7 +442,7 @@ func TestLocalPortGrantMigrationRandomizedI7Property(t *testing.T) {
 					oldOK := legacyOracleAllows(seedRows, chatID, port, dir.listen, dir.connect)
 					var newListen, newConnect bool
 					for _, lp := range rewritten[chatID] {
-						if lp.Port == 0 || lp.Port == port {
+						if lp.AnyPort || lp.Port == port {
 							if lp.Listen {
 								newListen = true
 							}
@@ -462,5 +463,47 @@ func TestLocalPortGrantMigrationRandomizedI7Property(t *testing.T) {
 				}
 			}
 		}
+	}
+
+	// I7 refusal cases: rows with explicit port 0 or missing port (without any_port: true)
+	// must be refused by the migration, never silently widened to any_port.
+	refusedCases := []struct {
+		name  string
+		delta string
+	}{
+		{
+			name:  "legacy local_listen_chat port 0",
+			delta: `{"kind":"local_listen_chat","chat_session_id":"chat-1","listen_ports":[0],"grant":{"id":"bad_l0","scope":"chat","predicate":{"category":"local_listen","pattern":"0"}}}`,
+		},
+		{
+			name:  "legacy loopback_connect_chat port 0",
+			delta: `{"kind":"loopback_connect_chat","chat_session_id":"chat-1","connect_ports":[0],"grant":{"id":"bad_c0","scope":"chat","predicate":{"category":"loopback_connect","pattern":"0"}}}`,
+		},
+		{
+			name:  "generic_grant local_port missing port without any_port",
+			delta: `{"kind":"generic_grant","grant":{"id":"bad_missing","scope":"chat","chat_session_id":"chat-1","predicate":{"category":"local_port","pattern":"any (listen)","local_port":{"listen":true}}}}`,
+		},
+		{
+			name:  "generic_grant local_port port 0 without any_port",
+			delta: `{"kind":"generic_grant","grant":{"id":"bad_zero","scope":"chat","chat_session_id":"chat-1","predicate":{"category":"local_port","pattern":"0 (connect)","local_port":{"port":0,"connect":true}}}}`,
+		},
+		{
+			name:  "generic_grant local_port both any_port and specific port",
+			delta: `{"kind":"generic_grant","grant":{"id":"bad_both","scope":"chat","chat_session_id":"chat-1","predicate":{"category":"local_port","pattern":"8080 (listen)","local_port":{"port":8080,"any_port":true,"listen":true}}}}`,
+		},
+	}
+	for _, tc := range refusedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openLocalPortMigrationFixture(t)
+			_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES ('chat-1', 'bad_row', 'cp-bad', ?, '2026-10-01T00:00:00Z')`, tc.delta)
+			testutil.FailErr(t, "insert bad row", err)
+			tx, err := db.BeginTx(t.Context(), nil)
+			testutil.FailErr(t, "begin bad migration tx", err)
+			if err := migrations.LocalPortGrant().Apply(t.Context(), tx); err == nil {
+				_ = tx.Rollback()
+				t.Fatalf("migration unexpectedly accepted %s", tc.name)
+			}
+			_ = tx.Rollback()
+		})
 	}
 }

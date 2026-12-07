@@ -346,7 +346,7 @@ func grantLoopbackConnect(h *wiring.Harness, chatSessionID string, ports []uint1
 	}
 	gate := h.Server.Admin.Capabilities.Installation.Gate
 	if len(ports) == 0 {
-		lp := hitl.LocalPort{Port: 0, Connect: true}
+		lp := hitl.LocalPort{AnyPort: true, Connect: true}
 		_, err := gate.ApplyGrant(hitl.ApprovalGrant{
 			ID:            grantIDPrefix,
 			Scope:         hitl.ApprovalGrantScopeChat,

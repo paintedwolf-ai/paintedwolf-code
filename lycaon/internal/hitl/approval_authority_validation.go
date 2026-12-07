@@ -191,10 +191,12 @@ func (d ApprovalAuthorityDelta) validate() error {
 				return fmt.Errorf("generic grant path predicate is invalid")
 			}
 		}
-		if lp := d.Grant.Predicate.LocalPort; lp != nil {
-			if d.Grant.Predicate.Category != ApprovalGrantCategoryLocalPort || !lp.Valid() {
+		if d.Grant.Predicate.Category == ApprovalGrantCategoryLocalPort {
+			if d.Grant.Predicate.LocalPort == nil || !d.Grant.Predicate.LocalPort.Valid() {
 				return fmt.Errorf("generic grant local_port predicate is invalid")
 			}
+		} else if d.Grant.Predicate.LocalPort != nil {
+			return fmt.Errorf("generic grant local_port predicate is invalid")
 		}
 		if sock := d.Grant.Predicate.Socket; sock != nil {
 			if (d.Grant.Predicate.Category != ApprovalGrantCategorySocketPath && d.Grant.Predicate.Category != ApprovalGrantCategorySocketCapability) || !sock.Valid() {
