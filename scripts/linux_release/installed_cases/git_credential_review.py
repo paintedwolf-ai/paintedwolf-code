@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import tempfile
 import time
@@ -48,7 +49,9 @@ def pending_review(turn, call_id):
             LIMIT 2""", (turn.session_id,)).fetchall()
     if not found:
         return None
-    if len(found) != 1 or found[0][1] != call_id:
+    if (len(found) != 1 or not isinstance(found[0][1], str) or
+            not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", found[0][1]) or
+            (call_id is not None and found[0][1] != call_id)):
         raise CaseFailed("pending checkpoint did not match the installed fixture operation")
     return found[0]
 
@@ -101,24 +104,30 @@ def operation(turn, provider, remote, decision, ref):
     turn.submit()
     reviews = {}
     deadline = time.monotonic() + 100
+    host_id = None
     while time.monotonic() < deadline:
         host_ids = fixture_call_ids(turn.app, turn.session_id, "command", args) - before
-        if not host_ids:
-            time.sleep(0.15)
-            continue
-        if len(host_ids) != 1:
+        if len(host_ids) > 1 or (host_id and host_ids and host_id not in host_ids):
             raise CaseFailed("multiple installed Git invocations matched one fixture command")
-        host_id = next(iter(host_ids))
-        results = [row for row in invocations(turn.app, turn.session_id, ["command"], include_result=True)
-                   if row["tool_call_id"] == host_id]
-        if results:
-            break
+        if host_ids:
+            host_id = next(iter(host_ids))
+            results = [row for row in invocations(turn.app, turn.session_id, ["command"], include_result=True)
+                       if row["tool_call_id"] == host_id]
+            if results:
+                break
         pending = pending_review(turn, host_id)
         if pending and pending[0] not in reviews:
+            # The host may persist the approval before the transcript. Only the
+            # exact loopback command and port can establish the first call ID.
+            if host_id is None and pending[2] != "loopback_connect":
+                raise CaseFailed("credential checkpoint preceded the matching Git operation")
             reviews[pending[0]] = choose_review(turn.app, pending, remote, command, decision)
+            host_id = pending[1]
         time.sleep(0.15)
     else:
-        raise CaseUnavailable("installed Git operation did not settle within its deadline")
+        observations = {"operation": decision, "call": host_id, "requests": remote.counts(),
+                        "controls": [item["action"] for item in reviews.values()]}
+        raise CaseUnavailable("installed Git operation timed out: " + json.dumps(observations, sort_keys=True))
     kinds = [review["kind"] for review in reviews.values()]
     expected = ["loopback_connect"] if decision == "clean" else ["loopback_connect", "secret"]
     if len(results) != 1 or kinds != expected:
