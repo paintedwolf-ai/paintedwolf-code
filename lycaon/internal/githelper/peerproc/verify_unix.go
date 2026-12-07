@@ -1,14 +1,12 @@
-//go:build linux
+//go:build linux || darwin
 
-// Package peerproc verifies Linux Git helper peer identity and ancestry from
-// /proc without importing net or runtime/cgo, so launchguard can share it.
+// Package peerproc verifies Git helper peer identity and ancestry. The
+// Linux implementation has no net or cgo dependency so launchguard can use it.
 package peerproc
 
 import (
 	"errors"
 	"os"
-	"path/filepath"
-	"strconv"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
 )
@@ -56,25 +54,6 @@ func descendsFromServedGit(peer int, gitBinary string, servedPID int, servedStar
 		pid, err = parentProcess(pid)
 	}
 	return errors.New("git helper peer does not descend from the served git process")
-}
-
-func processExecutable(pid int) (string, error) {
-	return os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe"))
-}
-
-func parentProcess(pid int) (int, error) {
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return 0, err
-	}
-	record, err := osprocess.ParseLinuxStat(raw)
-	if err != nil {
-		return 0, err
-	}
-	if record.PID != pid {
-		return 0, errors.New("process record names a different pid")
-	}
-	return record.ParentPID, nil
 }
 
 func sameFile(a, b string) bool {
