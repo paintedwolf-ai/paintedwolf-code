@@ -24,9 +24,10 @@ const (
 
 // ApprovalGrantPredicate is a host-derived reuse predicate.
 type ApprovalGrantPredicate struct {
-	Category string          `json:"category"`
-	Pattern  string          `json:"pattern"`
-	Path     *pathgrant.Path `json:"path,omitempty" yaml:"path,omitempty"`
+	Category  string          `json:"category"`
+	Pattern   string          `json:"pattern"`
+	Path      *pathgrant.Path `json:"path,omitempty" yaml:"path,omitempty"`
+	LocalPort *LocalPort      `json:"local_port,omitempty" yaml:"local_port,omitempty"`
 }
 
 // ApprovalGrantCategoryPath covers filesystem path access grants.
@@ -66,13 +67,8 @@ const ApprovalGrantCategoryTrustDestination = "trust_destination"
 // Command-network grants cover the exact command while retaining mediated observation.
 const ApprovalGrantCategoryEgressCommand = "egress_command"
 
-// ApprovalGrantCategoryLocalListen marks chat-scoped local listener authority
-// held by the local-listen runtime. Egress mode is untouched by this category.
-const ApprovalGrantCategoryLocalListen = "local_listen"
-
-// ApprovalGrantCategoryLoopbackConnect marks chat-scoped connections to
-// TCP or UDP services on this machine.
-const ApprovalGrantCategoryLoopbackConnect = "loopback_connect"
+// ApprovalGrantCategoryLocalPort covers local-network port grants (listen and/or connect).
+const ApprovalGrantCategoryLocalPort = "local_port"
 
 // ApprovalGrantWitness is the attached jail a grant was offered under.
 type ApprovalGrantWitness struct {

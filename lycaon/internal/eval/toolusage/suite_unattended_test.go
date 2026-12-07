@@ -108,7 +108,7 @@ func TestFixtureApprovalsDoNotConsumeInterventionBudget(t *testing.T) {
 	observe := client.unattendedObserver(t.Context(), &result, UnattendedPolicy{MaxInterventions: 1}, nil, func(CaseReport) error { return nil })
 	checkpoint := wire.CheckpointEvent{Kind: wire.CheckpointKindToolApproval, Status: wire.CheckpointStatusPending,
 		ToolApproval: &wire.ToolApprovalPayload{ToolCallID: "prepared", Plan: wire.ApprovalPlan{
-			Subject: wire.ApprovalSubject{Kind: wire.ApprovalSubjectKindLoopbackConnect,
+			Subject: wire.ApprovalSubject{Kind: wire.ApprovalSubjectKindLocalPort,
 				Targets: []wire.ApprovalTarget{{Kind: "loopback_connect", Details: map[string]any{"connect_ports": []any{float64(12345)}}}}},
 			Options: []wire.ApprovalOption{{ID: "owned-once", Kind: wire.ApprovalOptionKindCurrentAction,
 				Rung: wire.ApprovalOptionRungOnce, DecisionAction: wire.ApprovalOptionDecisionApprove}},

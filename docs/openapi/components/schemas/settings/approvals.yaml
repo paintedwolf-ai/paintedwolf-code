@@ -290,6 +290,10 @@ components:
           x-go-pointer: true
           $ref: "#/components/schemas/ApprovalGrantPath"
           description: Canonical path predicate for category path grants.
+        local_port:
+          x-go-pointer: true
+          $ref: "#/components/schemas/ApprovalGrantLocalPort"
+          description: Canonical local-port predicate for category local_port grants.
         action_count:
           type: integer
           minimum: 1
@@ -363,6 +367,24 @@ components:
         tree:
           type: boolean
           description: True when the grant covers the folder and every descendant; false for exact path only.
+    ApprovalGrantLocalPort:
+      x-go-generate: true
+      type: object
+      required:
+      - port
+      additionalProperties: false
+      properties:
+        port:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: Local TCP/UDP port number; 0 means any local port.
+        listen:
+          type: boolean
+          description: True when the grant permits binding/accepting on this port.
+        connect:
+          type: boolean
+          description: True when the grant permits connecting to this port on loopback.
     ApprovalGrantScope:
       type: string
       enum:
@@ -390,12 +412,9 @@ components:
       # Exact-action direct-IP lease. Chat-scoped only: it is never created from
       # Settings and never persists to a project or device grant.
       - direct_ip
-      # Chat-scoped local listener authority (bind + accept), optionally
-      # port-narrowed. The egress mode of granted commands is unchanged. Never
-      # created from Settings and never outlives the chat.
-      - local_listen
-      # Chat-scoped local TCP and UDP connections with mediated egress.
-      - loopback_connect
+      # Local-network port authority (listen and/or loopback connect),
+      # optionally port-narrowed. Egress mode is unchanged.
+      - local_port
       # Chat lease over one command's mediated network: every host that exact
       # command reaches, still observed and recorded, until the chat is deleted.
       - egress_command

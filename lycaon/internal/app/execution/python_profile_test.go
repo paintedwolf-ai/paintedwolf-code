@@ -65,7 +65,7 @@ func TestInstalledPythonOnlyProfileLoopbackReview(t *testing.T) {
 	if !ports.GrantChat(tc.Identity.SessionID, []uint16{port}, "profile-review", "profile-checkpoint", nil) {
 		t.Fatal("could not record the approved receiver")
 	}
-	rt.Host.Executor.Capabilities.SetLoopbackConnectGate(&session.LoopbackCheckpointBroker{Runtime: ports})
+	rt.Host.Executor.Capabilities.SetLoopbackConnectGate((&session.LocalNetworkCheckpointBroker{Loopback: ports}).LoopbackGate())
 	testutil.FailErr(t, "register native HTTP", rt.Host.RegisterHTTP(httpaction.Deps{Boundary: rt.Host.Boundary}))
 	rt.Host.Commands.PortablePython().SetDefaultTLS(pyhttpfixture.Authority(t, srv).TLS)
 	args := map[string]any{"code": "import requests, sys; print(requests.get(sys.argv[1]).status_code)", "args": []any{srv.URL}}
@@ -88,7 +88,7 @@ func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
 	owner := h.OwnerCtx(t, ctx)
 	checkpoints := h.Sessions.Checkpoints.(*hitl.Checkpoints)
 	ports := h.Server.Admin.Capabilities.Installation.Loopback
-	rt.Host.Executor.Capabilities.SetLoopbackConnectGate(&session.LoopbackCheckpointBroker{Checkpoints: checkpoints, Runtime: ports, Posture: func(string) gate.Posture { return gate.PostureStrict }})
+	rt.Host.Executor.Capabilities.SetLoopbackConnectGate((&session.LocalNetworkCheckpointBroker{Checkpoints: checkpoints, Loopback: ports, Posture: func(string) gate.Posture { return gate.PostureStrict }}).LoopbackGate())
 	testutil.FailErr(t, "register native HTTP", rt.Host.RegisterHTTP(httpaction.Deps{Boundary: rt.Host.Boundary}))
 	var hits [2]atomic.Int32
 	var targets [2]*httptest.Server
@@ -121,11 +121,11 @@ func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
 			testutil.FailErr(t, "read local connect checkpoint", err)
 			for _, card := range pending {
 				plan := card.ToolApproval.Plan
-				if plan.Subject.Kind != wire.ApprovalSubjectKindLoopbackConnect || plan.Presentation.Tool != "python" || len(plan.Subject.Targets) != 1 {
+				if plan.Subject.Kind != wire.ApprovalSubjectKindLocalPort || plan.Presentation.Tool != "python" || len(plan.Subject.Targets) != 1 {
 					t.Fatalf("local connect card kind=%q tool=%q targets=%d", plan.Subject.Kind, plan.Presentation.Tool, len(plan.Subject.Targets))
 				}
-				reviewed = append(reviewed, fmt.Sprint(plan.Subject.Targets[0].Details["connect_ports"]))
-				_, err = checkpoints.Authority.ResolveApprovalOption(owner, tc.Identity.SessionID, card.ID, "approve_loopback_connect_once")
+				reviewed = append(reviewed, fmt.Sprint(plan.Subject.Targets[0].Details["port"]))
+				_, err = checkpoints.Authority.ResolveApprovalOption(owner, tc.Identity.SessionID, card.ID, "approve_local_port_once")
 				testutil.FailErr(t, "approve current Python invocation", err)
 			}
 			return false

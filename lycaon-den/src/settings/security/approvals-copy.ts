@@ -146,6 +146,8 @@ export const APPROVALS_COPY = {
                   ? "write locations"
                   : kind === "package_set"
                     ? "packages"
+                    : kind === "local_port"
+                      ? "local ports"
                   : "items";
         return `Show all ${count} ${noun}`;
       },

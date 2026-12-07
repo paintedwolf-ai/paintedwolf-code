@@ -1,0 +1,271 @@
+package migrations_test
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/db/migrations"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func openLocalPortMigrationFixture(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "local_port_grant.db"))
+	testutil.FailErr(t, "open local port fixture", err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`
+PRAGMA foreign_keys = ON;
+CREATE TABLE sessions (id TEXT PRIMARY KEY);
+INSERT INTO sessions VALUES ('chat-1'), ('chat-2');
+CREATE TABLE chat_grants (
+    chat_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    checkpoint_id TEXT NOT NULL,
+    delta_json TEXT NOT NULL CHECK (
+        json_valid(delta_json) AND
+        json_extract(delta_json, '$.kind') IN (
+            'generic_grant',
+            'socket_chat',
+            'direct_ip_chat',
+            'local_listen_chat',
+            'loopback_connect_chat',
+            'ask_quiet'
+        )
+    ),
+    created_at TEXT NOT NULL,
+    expires_at TEXT,
+    authority_format TEXT NOT NULL DEFAULT '' CHECK (authority_format IN ('', 'native_approval_authority_v1')),
+    authority_digest TEXT NOT NULL DEFAULT '' CHECK ((authority_format = '') = (authority_digest = '') AND (authority_digest = '' OR length(authority_digest) = 64)),
+    authority_body TEXT NOT NULL DEFAULT '' CHECK ((authority_format = '') = (authority_body = '') AND (authority_body = '' OR json_valid(authority_body))),
+    PRIMARY KEY (chat_session_id, id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX idx_chat_grants_id ON chat_grants(id);
+CREATE TABLE checkpoints (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    payload_json TEXT,
+    authority_format TEXT NOT NULL DEFAULT '',
+    authority_digest TEXT NOT NULL DEFAULT '',
+    authority_body TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE approval_operations (
+    checkpoint_id TEXT PRIMARY KEY,
+    option_json TEXT NOT NULL,
+    authority_format TEXT NOT NULL DEFAULT '',
+    authority_digest TEXT NOT NULL DEFAULT '',
+    authority_body TEXT NOT NULL DEFAULT ''
+);`)
+	testutil.FailErr(t, "create local port fixture schema", err)
+	return db
+}
+
+type portAllowance struct {
+	listenAll  bool
+	connectAll bool
+	listen     map[int]bool
+	connect    map[int]bool
+}
+
+func (a portAllowance) permits(port int, listen, connect bool) bool {
+	if listen && !a.listenAll && !a.listen[port] {
+		return false
+	}
+	if connect && !a.connectAll && !a.connect[port] {
+		return false
+	}
+	return true
+}
+
+func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.T) {
+	db := openLocalPortMigrationFixture(t)
+
+	// Seed chat_grants:
+	// 1. cp-both: listen 8765 + connect 8765 -> MUST merge into 1 grant with listen=true, connect=true.
+	// 2. cp-listen: listen [3000, 3001] -> 2 listen-only grants (connect=false).
+	// 3. cp-connect: connect [9090] -> 1 connect-only grant (listen=false).
+	// 4. cp-any: listen [] (unrestricted) -> 1 listen-only grant on port 0.
+	// 5. cp-other: socket_chat and ask_quiet -> preserved untouched.
+	listenBoth := `{"kind":"local_listen_chat","chat_session_id":"chat-1","listen_ports":[8765],"grant":{"id":"grant_l_8765","scope":"chat","predicate":{"category":"local_listen","pattern":"8765"}}}`
+	connectBoth := `{"kind":"loopback_connect_chat","chat_session_id":"chat-1","connect_ports":[8765],"grant":{"id":"grant_c_8765","scope":"chat","predicate":{"category":"loopback_connect","pattern":"8765"}}}`
+	listenMulti := `{"kind":"local_listen_chat","chat_session_id":"chat-1","listen_ports":[3000,3001],"grant":{"id":"grant_l_multi","scope":"chat","predicate":{"category":"local_listen","pattern":"3000,3001"}}}`
+	connectSingle := `{"kind":"loopback_connect_chat","chat_session_id":"chat-2","connect_ports":[9090],"grant":{"id":"grant_c_9090","scope":"chat","predicate":{"category":"loopback_connect","pattern":"9090"}}}`
+	listenAny := `{"kind":"local_listen_chat","chat_session_id":"chat-2","grant":{"id":"grant_l_any","scope":"chat","predicate":{"category":"local_listen","pattern":"any"}}}`
+	socketDelta := `{"kind":"socket_chat","chat_session_id":"chat-1","grant":{"id":"grant_sock","scope":"chat","predicate":{"category":"socket_path","pattern":"/tmp/a.sock"}}}`
+	quietDelta := `{"kind":"ask_quiet","chat_session_id":"chat-1","ask_quiet":{"id":"quiet_1","key":"k","label":"l"}}`
+
+	inserts := []struct {
+		chat, id, cp, delta string
+	}{
+		{"chat-1", "grant_l_8765", "cp-both", listenBoth},
+		{"chat-1", "grant_c_8765", "cp-both", connectBoth},
+		{"chat-1", "grant_l_multi", "cp-listen", listenMulti},
+		{"chat-2", "grant_c_9090", "cp-connect", connectSingle},
+		{"chat-2", "grant_l_any", "cp-any", listenAny},
+		{"chat-1", "grant_sock", "cp-sock", socketDelta},
+		{"chat-1", "quiet_1", "cp-q", quietDelta},
+	}
+	for _, ins := range inserts {
+		_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES (?, ?, ?, ?, '2026-10-01T00:00:00Z')`,
+			ins.chat, ins.id, ins.cp, ins.delta)
+		testutil.FailErr(t, "insert "+ins.id, err)
+	}
+
+	// Seed checkpoint and approval_operation with native_approval_authority_v1 body.
+	cpPayload := `{"approval_plan":{"subject":{"kind":"local_listen","title":"Allow local server","targets":[{"kind":"local_listen","label":"8765"}]},"options":[{"id":"opt-chat","authority":[{"kind":"local_listen_chat","chat_session_id":"chat-1","listen_ports":[8765],"grant":{"id":"grant_l_8765","scope":"chat","predicate":{"category":"local_listen","pattern":"8765"}}},{"kind":"loopback_connect_chat","chat_session_id":"chat-1","connect_ports":[8765],"grant":{"id":"grant_c_8765","scope":"chat","predicate":{"category":"loopback_connect","pattern":"8765"}}}]}]}}`
+	nativeBody := `["native_approval_authority",1,["array",[["object",[[["utf8","authority"],["array",[["object",[[["utf8","chat_session_id"],["utf8","chat-1"]],[["utf8","grant"],["object",[[["utf8","id"],["utf8","grant_l_8765"]],[["utf8","predicate"],["object",[[["utf8","category"],["utf8","local_listen"]],[["utf8","pattern"],["utf8","8765"]]]]],[["utf8","scope"],["utf8","chat"]]]]],[["utf8","kind"],["utf8","local_listen_chat"]],[["utf8","listen_ports"],["array",[["number","8765"]]]]]],[["object",[[["utf8","chat_session_id"],["utf8","chat-1"]],[["utf8","grant"],["object",[[["utf8","id"],["utf8","grant_c_8765"]],[["utf8","predicate"],["object",[[["utf8","category"],["utf8","loopback_connect"]],[["utf8","pattern"],["utf8","8765"]]]]],[["utf8","scope"],["utf8","chat"]]]]],[["utf8","kind"],["utf8","loopback_connect_chat"]],[["utf8","connect_ports"],["array",[["number","8765"]]]]]]]],[["utf8","id"],["utf8","opt-chat"]]]]]]]`
+	origSum := sha256.Sum256([]byte(nativeBody))
+	origDigest := hex.EncodeToString(origSum[:])
+
+	_, err := db.Exec(`INSERT INTO checkpoints (id, kind, payload_json, authority_format, authority_digest, authority_body) VALUES ('cp-both', 'tool_approval', ?, 'native_approval_authority_v1', ?, ?)`,
+		cpPayload, origDigest, nativeBody)
+	testutil.FailErr(t, "insert checkpoint", err)
+
+	opOption := `{"id":"opt-chat","authority":[{"kind":"local_listen_chat","chat_session_id":"chat-1","listen_ports":[8765],"grant":{"id":"grant_l_8765","scope":"chat","predicate":{"category":"local_listen","pattern":"8765"}}},{"kind":"loopback_connect_chat","chat_session_id":"chat-1","connect_ports":[8765],"grant":{"id":"grant_c_8765","scope":"chat","predicate":{"category":"loopback_connect","pattern":"8765"}}}]}`
+	_, err = db.Exec(`INSERT INTO approval_operations (checkpoint_id, option_json, authority_format, authority_digest, authority_body) VALUES ('cp-both', ?, 'native_approval_authority_v1', ?, ?)`,
+		opOption, origDigest, nativeBody)
+	testutil.FailErr(t, "insert approval_operation", err)
+
+	// Run migration.
+	tx, err := db.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin migration tx", err)
+	testutil.FailErr(t, "apply LocalPortGrant", migrations.LocalPortGrant().Apply(t.Context(), tx))
+	testutil.FailErr(t, "commit migration tx", tx.Commit())
+
+	// Verify cp-both merged into ONE row with listen=true, connect=true.
+	rows, err := db.Query(`SELECT chat_session_id, id, checkpoint_id, delta_json FROM chat_grants`)
+	testutil.FailErr(t, "query rewritten chat_grants", err)
+	defer func() { _ = rows.Close() }()
+
+	cpBothCount := 0
+	byChat := map[string]*portAllowance{
+		"chat-1": {listen: map[int]bool{}, connect: map[int]bool{}},
+		"chat-2": {listen: map[int]bool{}, connect: map[int]bool{}},
+	}
+	for rows.Next() {
+		var chatID, id, cpID, deltaJSON string
+		testutil.FailErr(t, "scan rewritten row", rows.Scan(&chatID, &id, &cpID, &deltaJSON))
+		var delta hitl.ApprovalAuthorityDelta
+		testutil.FailErr(t, "unmarshal rewritten delta", json.Unmarshal([]byte(deltaJSON), &delta))
+		if delta.Kind == hitl.AuthorityLocalListenChat || delta.Kind == hitl.AuthorityLoopbackConnectChat {
+			t.Fatalf("retired kind %q survived in chat_grants row %s", delta.Kind, id)
+		}
+		if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
+			continue
+		}
+		lp := delta.Grant.Predicate.LocalPort
+		if !lp.Valid() {
+			t.Fatalf("invalid rewritten local_port on %s: %+v", id, lp)
+		}
+		if cpID == "cp-both" {
+			cpBothCount++
+			if lp.Port != 8765 || !lp.Listen || !lp.Connect {
+				t.Fatalf("cp-both rewritten local_port = %+v, want {Port:8765 Listen:true Connect:true}", lp)
+			}
+		}
+		allow := byChat[chatID]
+		if lp.Port == 0 {
+			if lp.Listen {
+				allow.listenAll = true
+			}
+			if lp.Connect {
+				allow.connectAll = true
+			}
+		} else {
+			if lp.Listen {
+				allow.listen[lp.Port] = true
+			}
+			if lp.Connect {
+				allow.connect[lp.Port] = true
+			}
+		}
+	}
+	testutil.FailErr(t, "iterate rewritten rows", rows.Err())
+	if cpBothCount != 1 {
+		t.Fatalf("cp-both merged row count = %d, want 1", cpBothCount)
+	}
+
+	// I7 property: rewritten port rows never allow a direction or port the old rows did not.
+	oldByChat := map[string]portAllowance{
+		"chat-1": {
+			listen:  map[int]bool{8765: true, 3000: true, 3001: true},
+			connect: map[int]bool{8765: true},
+		},
+		"chat-2": {
+			listenAll: true,
+			listen:    map[int]bool{},
+			connect:   map[int]bool{9090: true},
+		},
+	}
+	probePorts := []int{80, 3000, 3001, 8080, 8765, 9090, 9999}
+	for chatID, oldAllow := range oldByChat {
+		newAllow := byChat[chatID]
+		for _, port := range probePorts {
+			for _, dir := range []struct {
+				name            string
+				listen, connect bool
+			}{
+				{"listen", true, false},
+				{"connect", false, true},
+				{"both", true, true},
+			} {
+				oldOK := oldAllow.permits(port, dir.listen, dir.connect)
+				newOK := newAllow.permits(port, dir.listen, dir.connect)
+				if newOK && !oldOK {
+					t.Fatalf("I7 violation for %s port %d (%s): new allowed=%v, old allowed=%v", chatID, port, dir.name, newOK, oldOK)
+				}
+				if oldOK && !newOK {
+					t.Fatalf("coverage lost for %s port %d (%s): new allowed=%v, old allowed=%v", chatID, port, dir.name, newOK, oldOK)
+				}
+			}
+		}
+	}
+
+	// Verify checkpoint and approval_operation native authority_body + digest were rewritten.
+	var newCpBody, newCpDigest, newOpBody, newOpDigest string
+	testutil.FailErr(t, "read checkpoint native", db.QueryRow(`SELECT authority_body, authority_digest FROM checkpoints WHERE id = 'cp-both'`).Scan(&newCpBody, &newCpDigest))
+	testutil.FailErr(t, "read op native", db.QueryRow(`SELECT authority_body, authority_digest FROM approval_operations WHERE checkpoint_id = 'cp-both'`).Scan(&newOpBody, &newOpDigest))
+	if newCpDigest == origDigest || newOpDigest == origDigest {
+		t.Fatal("native authority digest did not change after rewrite")
+	}
+	wantCpSum := sha256.Sum256([]byte(newCpBody))
+	if newCpDigest != hex.EncodeToString(wantCpSum[:]) {
+		t.Fatalf("checkpoint authority_digest mismatch: got %s, want %x", newCpDigest, wantCpSum)
+	}
+	wantOpSum := sha256.Sum256([]byte(newOpBody))
+	if newOpDigest != hex.EncodeToString(wantOpSum[:]) {
+		t.Fatalf("approval_operation authority_digest mismatch: got %s, want %x", newOpDigest, wantOpSum)
+	}
+
+	// Verify CHECK constraint refuses both retired kinds afterwards.
+	for _, retired := range []string{"local_listen_chat", "loopback_connect_chat"} {
+		_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES ('chat-1', ?, 'cp-new', ?, '2026-10-02T00:00:00Z')`,
+			"bad_"+retired, fmt.Sprintf(`{"kind":%q}`, retired))
+		if err == nil {
+			t.Fatalf("CHECK constraint accepted retired kind %q", retired)
+		}
+	}
+
+	// Verify requireAuthorityVocabularyCoverage covers every declared AuthorityDeltaKind.
+	covered := map[hitl.AuthorityDeltaKind]bool{
+		hitl.AuthorityCurrentAction:       true,
+		hitl.AuthorityGenericGrant:        true,
+		hitl.AuthoritySocketPermit:        true,
+		hitl.AuthoritySocketChat:          true,
+		hitl.AuthorityDirectIPPermit:      true,
+		hitl.AuthorityDirectIPChat:        true,
+		hitl.AuthorityWriteRootChat:       true,
+		hitl.AuthorityReadPathChat:        true,
+		hitl.AuthorityLocalListenChat:     true,
+		hitl.AuthorityLoopbackConnectChat: true,
+		hitl.AuthorityGrantedPath:         true,
+		hitl.AuthorityAskQuiet:            true,
+		hitl.AuthorityTrustDestination:    true,
+	}
+	requireAuthorityVocabularyCoverage(t, covered)
+}

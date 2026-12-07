@@ -13,10 +13,10 @@ func TestSecretServiceConnectionAddsOnlyUncoveredPorts(t *testing.T) {
 		want      []uint16
 	}{
 		{name: "no connection authority", want: ports},
-		{name: "chat connections", authority: []ApprovalAuthorityDelta{{Kind: AuthorityLoopbackConnectChat, ChatSessionID: "chat"}}},
-		{name: "partial ports", authority: []ApprovalAuthorityDelta{{Kind: AuthorityLoopbackConnectChat, ChatSessionID: "chat", ConnectPorts: []uint16{8080}}}, want: []uint16{9090}},
-		{name: "other chat", authority: []ApprovalAuthorityDelta{{Kind: AuthorityLoopbackConnectChat, ChatSessionID: "other"}}, want: ports},
-		{name: "listener only", authority: []ApprovalAuthorityDelta{{Kind: AuthorityLocalListenChat, ChatSessionID: "chat"}}, want: ports},
+		{name: "chat connections", authority: []ApprovalAuthorityDelta{{Kind: AuthorityGenericGrant, Grant: &ApprovalGrant{ID: "g1", Scope: ApprovalGrantScopeChat, ChatSessionID: "chat", Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryLocalPort, LocalPort: &LocalPort{Port: 0, Connect: true}}}}}},
+		{name: "partial ports", authority: []ApprovalAuthorityDelta{{Kind: AuthorityGenericGrant, Grant: &ApprovalGrant{ID: "g2", Scope: ApprovalGrantScopeChat, ChatSessionID: "chat", Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryLocalPort, LocalPort: &LocalPort{Port: 8080, Connect: true}}}}}, want: []uint16{9090}},
+		{name: "other chat", authority: []ApprovalAuthorityDelta{{Kind: AuthorityGenericGrant, Grant: &ApprovalGrant{ID: "g3", Scope: ApprovalGrantScopeChat, ChatSessionID: "other", Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryLocalPort, LocalPort: &LocalPort{Port: 0, Connect: true}}}}}, want: ports},
+		{name: "listener only", authority: []ApprovalAuthorityDelta{{Kind: AuthorityGenericGrant, Grant: &ApprovalGrant{ID: "g4", Scope: ApprovalGrantScopeChat, ChatSessionID: "chat", Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryLocalPort, LocalPort: &LocalPort{Port: 0, Listen: true}}}}}, want: ports},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := uncoveredServicePorts(ports, test.authority, "chat"); !slices.Equal(got, test.want) {

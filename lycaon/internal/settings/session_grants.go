@@ -196,6 +196,7 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 		grant.Predicate.Category == string(ApprovalCategorySocketPath) ||
 		grant.Predicate.Category == hitl.ApprovalGrantCategorySocketCapability ||
 		grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP ||
+		grant.Predicate.Category == string(ApprovalCategoryLocalPort) ||
 		grant.Predicate.Category == string(ApprovalCategoryHostResource) ||
 		grant.Predicate.Category == string(ApprovalCategoryAgentPolicy) {
 		// Typed overlays match through their own cover functions.
@@ -482,5 +483,6 @@ func copySecretGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 	grant.SecretNames = append([]string(nil), grant.SecretNames...)
 	grant.SecretRecipients = append([]secretmatch.Recipient(nil), grant.SecretRecipients...)
 	grant.Predicate.Path = clonePathPredicate(grant.Predicate.Path)
+	grant.Predicate.LocalPort = grant.Predicate.LocalPort.Clone()
 	return grant
 }

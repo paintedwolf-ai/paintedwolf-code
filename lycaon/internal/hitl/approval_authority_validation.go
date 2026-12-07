@@ -187,6 +187,11 @@ func (d ApprovalAuthorityDelta) validate() error {
 				return fmt.Errorf("generic grant path predicate is invalid")
 			}
 		}
+		if lp := d.Grant.Predicate.LocalPort; lp != nil {
+			if d.Grant.Predicate.Category != ApprovalGrantCategoryLocalPort || !lp.Valid() {
+				return fmt.Errorf("generic grant local_port predicate is invalid")
+			}
+		}
 	case AuthoritySocketPermit, AuthoritySocketChat:
 		if strings.TrimSpace(d.ActionDigest) == "" || len(d.Sockets) == 0 {
 			return fmt.Errorf("socket authority is incomplete")

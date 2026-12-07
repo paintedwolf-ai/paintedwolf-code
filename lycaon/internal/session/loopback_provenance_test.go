@@ -660,15 +660,15 @@ func TestSandboxPortBrokersDescribeHoldersOnApprovalCards(t *testing.T) {
 	}
 	res := fixture.resolver(ctx)
 
-	loopbackBroker := &LoopbackCheckpointBroker{Provenance: res}
-	connectCard, err := loopbackBroker.buildCard(t.Context(), tools.LoopbackConnectAsk{
-		ProjectID:  "proj-current",
-		ProjectDir: "/workspace/current",
-		SessionID:  "session-current",
-		ToolName:   "bash",
-		Command:    "python3 client.py",
-		Ports:      []uint16{8000},
-	}, "session-current", "session-current", []uint16{8000})
+	portBroker := &LocalNetworkCheckpointBroker{Provenance: res}
+	connectCard, err := portBroker.buildPortCard(t.Context(), localPortCardInput{
+		ProjectID:        "proj-current",
+		ProjectDir:       "/workspace/current",
+		ToolName:         "bash",
+		Command:          "python3 client.py",
+		ConnectRequested: true,
+		ConnectPorts:     []uint16{8000},
+	}, "session-current", "session-current")
 	if err != nil {
 		t.Fatalf("build loopback card: %v", err)
 	}
@@ -684,15 +684,14 @@ func TestSandboxPortBrokersDescribeHoldersOnApprovalCards(t *testing.T) {
 		t.Fatalf("expected container_mismatch=true on target details, got %#v", connectCard.Plan.Subject.Targets[0].Details)
 	}
 
-	listenBroker := &ListenCheckpointBroker{Provenance: res}
-	listenCard, err := listenBroker.buildListenCard(t.Context(), tools.LocalListenAsk{
-		ProjectID:  "proj-current",
-		ProjectDir: "/workspace/current",
-		SessionID:  "session-current",
-		ToolName:   "bash",
-		Command:    "postgres -D data",
-		Ports:      []uint16{5432},
-	}, "session-current", "session-current", []uint16{5432})
+	listenCard, err := portBroker.buildPortCard(t.Context(), localPortCardInput{
+		ProjectID:       "proj-current",
+		ProjectDir:      "/workspace/current",
+		ToolName:        "bash",
+		Command:         "postgres -D data",
+		ListenRequested: true,
+		ListenPorts:     []uint16{5432},
+	}, "session-current", "session-current")
 	if err != nil {
 		t.Fatalf("build listen card: %v", err)
 	}

@@ -64,8 +64,8 @@ func TestEffectPermitMigrationPreservesDeclaredAuthorityVocabulary(t *testing.T)
 		{"read path chat", hitl.ApprovalSubjectReadPathSet, []hitl.ApprovalOption{chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityReadPathChat, ReadPaths: []string{"/fixture/data"}}, false)}, nil},
 		{"granted path", hitl.ApprovalSubjectWriteRootSet, []hitl.ApprovalOption{chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrantedPath, GrantedPath: &hitl.GrantedPathDelta{Path: "/fixture/data", Access: pathgrant.AccessWrite, Tree: true}}, false)}, nil},
 		{"trust destination", hitl.ApprovalSubjectDestinationSet, []hitl.ApprovalOption{chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityTrustDestination, TrustDestination: &hitl.TrustDestinationDelta{ProviderID: "fixture-provider", DestinationID: "fixture-destination", Label: "Fixture"}}, false)}, nil},
-		{"local listener", hitl.ApprovalSubjectLocalListen, []hitl.ApprovalOption{once, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityLocalListenChat, ListenPorts: []uint16{8080}}, false)}, nil},
-		{"loopback connection", hitl.ApprovalSubjectLoopbackConnect, []hitl.ApprovalOption{once, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityLoopbackConnectChat, ConnectPorts: []uint16{8080}}, false)}, nil},
+		{"local listener", hitl.ApprovalSubjectLocalPort, []hitl.ApprovalOption{once, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityLocalListenChat, ListenPorts: []uint16{8080}}, false)}, nil},
+		{"loopback connection", hitl.ApprovalSubjectLocalPort, []hitl.ApprovalOption{once, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityLoopbackConnectChat, ConnectPorts: []uint16{8080}}, false)}, nil},
 		{"quiet", hitl.ApprovalSubjectAction, quietOptions, quietDecision},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {

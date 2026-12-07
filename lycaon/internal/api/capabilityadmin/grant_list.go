@@ -123,8 +123,6 @@ func (s *Inventory) approvalGrants(chat string) []hitl.ApprovalGrant {
 		}
 	}
 	domainGrants = append(domainGrants, s.directIPGrantsForList(chat)...)
-	domainGrants = append(domainGrants, s.localListenGrantsForList(chat)...)
-	domainGrants = append(domainGrants, s.loopbackGrantsForList(chat)...)
 
 	for i := range domainGrants {
 		grant := &domainGrants[i]

@@ -13,6 +13,19 @@ import (
 func uncoveredServicePorts(ports []uint16, authority []ApprovalAuthorityDelta, chatSessionID string) []uint16 {
 	missing := append([]uint16(nil), ports...)
 	for _, delta := range authority {
+		if delta.Kind == AuthorityGenericGrant && delta.Grant != nil &&
+			delta.Grant.Predicate.Category == ApprovalGrantCategoryLocalPort &&
+			delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Connect {
+			if delta.Grant.Scope == ApprovalGrantScopeChat && delta.Grant.ChatSessionID != chatSessionID {
+				continue
+			}
+			if delta.Grant.Predicate.LocalPort.Port == 0 {
+				return nil
+			}
+			port := uint16(delta.Grant.Predicate.LocalPort.Port)
+			missing = slices.DeleteFunc(missing, func(p uint16) bool { return p == port })
+			continue
+		}
 		if delta.Kind != AuthorityLoopbackConnectChat || delta.ChatSessionID != chatSessionID {
 			continue
 		}
@@ -26,33 +39,37 @@ func uncoveredServicePorts(ports []uint16, authority []ApprovalAuthorityDelta, c
 	return missing
 }
 
-// secretServiceConnection carries the exact local ports named alongside setup.
-func secretServiceConnection(action ProposedAction, permission *SecretPermission, option ApprovalOption) ApprovalAuthorityDelta {
-	parts := make([]string, 0, len(permission.ConnectPorts))
-	for _, port := range permission.ConnectPorts {
-		parts = append(parts, strconv.Itoa(int(port)))
-	}
-	ports := strings.Join(parts, ", ")
-	key := strings.Join([]string{action.Scope.ProjectID, action.Scope.ChatSession(), ports, string(option.Rung)}, "\x00")
-	grant := ApprovalGrant{
-		ID: serviceConnectionID(key), Scope: ApprovalGrantScopeChat, ChatSessionID: action.Scope.ChatSession(),
-		ProjectID: action.Scope.ProjectID, ProjectDir: action.Scope.ProjectDir,
-		Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryLoopbackConnect, Pattern: ports},
-		Title:     "Connect to approved local services", Coverage: "local connections on ports " + ports,
-		GrantedAt: time.Now().UTC(), ExpiresWhen: ExpiresWhenChatDeleted, ReaskWhen: "a different local port is needed",
-		Source: "checkpoint",
-	}
+// secretServiceConnections returns one local_port generic_grant delta per port named alongside setup.
+func secretServiceConnections(action ProposedAction, permission *SecretPermission, option ApprovalOption) []ApprovalAuthorityDelta {
+	subjects := LocalPortsFromDirections(false, nil, true, permission.ConnectPorts)
 	ttl := 0
 	if option.Rung == ApprovalRungDay {
 		ttl = DayRungTTLSeconds
 	}
-	return ApprovalAuthorityDelta{Kind: AuthorityLoopbackConnectChat, ChatSessionID: action.Scope.ChatSession(),
-		Grant: &grant, ConnectPorts: append([]uint16(nil), permission.ConnectPorts...), TTLSeconds: ttl}
+	deltas := make([]ApprovalAuthorityDelta, 0, len(subjects))
+	for _, lp := range subjects {
+		lpCopy := lp
+		key := strings.Join([]string{action.Scope.ProjectID, action.Scope.ChatSession(), lpCopy.Pattern(), string(option.Rung)}, "\x00")
+		grant := ApprovalGrant{
+			ID: serviceConnectionID(key), Scope: ApprovalGrantScopeChat, ChatSessionID: action.Scope.ChatSession(),
+			ProjectID: action.Scope.ProjectID, ProjectDir: action.Scope.ProjectDir,
+			Predicate:  ApprovalGrantPredicate{Category: ApprovalGrantCategoryLocalPort, Pattern: lpCopy.Pattern(), LocalPort: &lpCopy},
+			Title:      "Connect to approved local services", Coverage: lpCopy.Coverage(),
+			GrantedAt:  time.Now().UTC(), TTLSeconds: ttl, ExpiresWhen: ExpiresWhenChatDeleted, ReaskWhen: "a different local port is needed",
+			Source:     "checkpoint",
+		}
+		deltas = append(deltas, ApprovalAuthorityDelta{Kind: AuthorityGenericGrant, Grant: &grant})
+	}
+	return deltas
 }
 
 func secretServiceConnectionTarget(ports []uint16) ApprovalTarget {
-	return ApprovalTarget{Kind: "loopback_connect", Label: "Local connections on ports " + servicePortLabel(ports),
-		Details: map[string]any{"connect_ports": ports}}
+	subjects := LocalPortsFromDirections(false, nil, true, ports)
+	if len(subjects) == 1 {
+		return ApprovalTarget{Kind: "local_port", Label: subjects[0].TargetLabel(), Details: subjects[0].TargetDetails()}
+	}
+	return ApprovalTarget{Kind: "local_port", Label: "Local connections on ports " + servicePortLabel(ports),
+		Details: map[string]any{"ports": ports, "connect": true}}
 }
 
 func serviceConnectionID(key string) string {
@@ -79,7 +96,7 @@ func attachSecretServiceConnections(action ProposedAction, screen *SecretScreen,
 		if option.Disabled || option.Group != "" || option.Kind == ApprovalOptionCurrentAction || option.DecisionAction != ApprovalOptionApprove {
 			continue
 		}
-		option.Authority = append(append([]ApprovalAuthorityDelta(nil), option.Authority...), secretServiceConnection(action, permission, *option))
+		option.Authority = append(append([]ApprovalAuthorityDelta(nil), option.Authority...), secretServiceConnections(action, permission, *option)...)
 		option.Coverage += "; local connections on ports " + servicePortLabel(screen.ConnectPorts) + " until this chat is deleted"
 		if option.Rung == ApprovalRungDay {
 			option.Coverage += " or one day passes"

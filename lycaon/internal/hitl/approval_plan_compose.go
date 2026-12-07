@@ -203,12 +203,10 @@ func (p ApprovalPlan) OptionContinues(option ApprovalOption) bool {
 			if delta.Kind == AuthorityDirectIPPermit || delta.Kind == AuthorityDirectIPChat {
 				return true
 			}
-		case ApprovalSubjectLocalListen:
-			if delta.Kind == AuthorityLocalListenChat || delta.Kind == AuthorityCurrentAction {
-				return true
-			}
-		case ApprovalSubjectLoopbackConnect:
-			if delta.Kind == AuthorityLoopbackConnectChat || delta.Kind == AuthorityCurrentAction {
+		case ApprovalSubjectLocalPort:
+			if delta.Kind == AuthorityCurrentAction ||
+				delta.Kind == AuthorityLocalListenChat || delta.Kind == AuthorityLoopbackConnectChat ||
+				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategoryLocalPort && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Valid()) {
 				return true
 			}
 		case ApprovalSubjectWriteRootSet:
@@ -237,6 +235,8 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			required["socket"] = true
 		case "direct_ip":
 			required["direct_ip"] = true
+		case "local_port":
+			required["local_port"] = true
 		case "local_listen":
 			required["local_listen"] = true
 		case "loopback_connect":
@@ -269,13 +269,23 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 					covered["read_path"] = true
 				}
 			}
+			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Valid() {
+				covered["local_port"] = true
+				if delta.Grant.Predicate.LocalPort.Listen {
+					covered["local_listen"] = true
+				}
+				if delta.Grant.Predicate.LocalPort.Connect {
+					covered["loopback_connect"] = true
+				}
+			}
 			if delta.Kind == AuthorityCurrentAction {
 				covered["secret"] = true
+				covered["local_port"] = true
+				// Current-action covers both local-network axes on this spawn.
+				covered["local_listen"] = true
+				covered["loopback_connect"] = true
 			}
 			covered["action"] = true
-			// Current-action covers both local-network axes on this spawn.
-			covered["local_listen"] = true
-			covered["loopback_connect"] = true
 		case AuthoritySocketPermit, AuthoritySocketChat:
 			covered["socket"] = true
 		case AuthorityDirectIPPermit, AuthorityDirectIPChat:

@@ -314,7 +314,7 @@ describe("Service secret permissions", () => {
     approval.plan.subject = {
       kind: "action_set", title: "Use the local service",
       targets: [
-        { kind: "loopback_connect", label: "Local connections on port 8080" },
+        { kind: "local_port", label: "Port 8080 · connect", details: { port: 8080, connect: true } },
         { kind: "secret", label: "Service password" },
       ],
     };
@@ -551,14 +551,15 @@ describe("loopback port holder attribution", () => {
     const cp = checkpoint();
     cp.tool_approval = toolApprovalFixture({
       subject: {
-        kind: "loopback_connect",
+        kind: "local_port",
         title: "Allow a local service connection",
         targets: [
           {
-            kind: "loopback_connect",
-            label: "local destination port 8000",
+            kind: "local_port",
+            label: "Port 8000 · connect",
             details: {
-              connect_ports: [8000],
+              port: 8000,
+              connect: true,
               holders: [
                 {
                   kind: "other_session",

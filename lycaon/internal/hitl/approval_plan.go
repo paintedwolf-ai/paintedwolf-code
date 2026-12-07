@@ -34,8 +34,7 @@ const (
 	ApprovalSubjectProcessControl  ApprovalSubjectKind = "process_control"
 	ApprovalSubjectCredentialStore ApprovalSubjectKind = "credential_store"
 	ApprovalSubjectHostExecution   ApprovalSubjectKind = "host_execution"
-	ApprovalSubjectLocalListen     ApprovalSubjectKind = "local_listen"
-	ApprovalSubjectLoopbackConnect ApprovalSubjectKind = "loopback_connect"
+	ApprovalSubjectLocalPort       ApprovalSubjectKind = "local_port"
 	ApprovalSubjectDestinationSet  ApprovalSubjectKind = "destination_set"
 	ApprovalSubjectWriteRootSet    ApprovalSubjectKind = "write_root_set"
 	ApprovalSubjectReadPathSet     ApprovalSubjectKind = "read_path_set"
@@ -46,7 +45,7 @@ const (
 // approvalSubjectKinds is the closed reviewed-unit vocabulary.
 var approvalSubjectKinds = []ApprovalSubjectKind{
 	ApprovalSubjectAction, ApprovalSubjectActionSet, ApprovalSubjectSocketSet, ApprovalSubjectDirectIP, ApprovalSubjectProcessControl, ApprovalSubjectCredentialStore, ApprovalSubjectHostExecution,
-	ApprovalSubjectLocalListen, ApprovalSubjectLoopbackConnect, ApprovalSubjectDestinationSet,
+	ApprovalSubjectLocalPort, ApprovalSubjectDestinationSet,
 	ApprovalSubjectWriteRootSet, ApprovalSubjectReadPathSet, ApprovalSubjectSecret,
 	ApprovalSubjectPackageSet,
 }
