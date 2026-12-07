@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -53,7 +52,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if err != nil {
 		return err
 	}
-	branchgen.Process().Advance(root)
+	m.advanceIncarnation(root)
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
 }
 

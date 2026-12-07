@@ -119,7 +119,7 @@ func New(deps Dependencies) *Service {
 	}
 	inc := deps.Incarnations
 	if inc == nil {
-		inc = branchgen.Process()
+		inc = branchgen.New()
 	}
 	return &Service{
 		queries:      q,

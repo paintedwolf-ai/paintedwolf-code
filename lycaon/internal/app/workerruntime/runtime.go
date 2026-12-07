@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -28,6 +29,7 @@ type Runtime struct {
 	Executor        *worker.LocalWorkerExecutor
 	Cancel          *worker.CancelService
 	Workspace       *workspace.Manager
+	Incarnations    *branchgen.Registry
 	Recovery        *recovery.Coordinator
 	InjectRenderer  *prompts.InjectRenderer
 	PlaybookMatcher *prompts.PlaybookMatcher

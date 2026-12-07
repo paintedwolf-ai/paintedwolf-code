@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
-	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
@@ -301,8 +300,6 @@ func TestWorkerSourceD21ErrorRowsAndReadOnlyMutations(t *testing.T) {
 			t.Fatalf("details.restorable = %v, want true", e.Details["restorable"])
 		}
 	})
-
-	_ = branchgen.Process()
 }
 
 func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testing.T) {
@@ -315,7 +312,16 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 	core, err := layeredfs.New(layeredfs.Config{ViewID: "view-h4", BackingDir: t.TempDir(), Roots: roots})
 	testutil.FailErr(t, "new core", err)
 	t.Cleanup(func() { _ = core.ReleaseView() })
-	tracker, err := observation.NewTracker(observation.TrackerConfig{ViewID: "view-h4", Facts: observation.UnknownVisibilityFacts("test")})
+	tracker, err := observation.NewTracker(observation.TrackerConfig{
+		ViewID: "view-h4",
+		Facts: observation.VisibilityFacts{
+			AdapterName:                       "fuse-linux",
+			UntouchedVisibility:               observation.VisibilityLive,
+			SupportsInvalidation:              true,
+			SupportsNegativeLookupInvalidation: true,
+			AttributionCompleteness:           observation.CompletenessComplete,
+		},
+	})
 	testutil.FailErr(t, "new tracker", err)
 	engine, err := consumer.NewEngine(consumer.EngineConfig{
 		ViewID: "view-h4", Roots: roots, MountedRootPaths: map[string]string{rootID: branchRoot},
@@ -343,7 +349,18 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 		}
 	}
 
-	if obs, neg := len(tracker.Observations()), tracker.NegativeLookupCount(); obs != 0 || neg != 0 {
-		t.Fatalf("human reads polluted worker tracker: observations=%d negative_lookups=%d", obs, neg)
+	if obs := len(tracker.Observations()); obs != 0 {
+		t.Fatalf("human reads polluted worker observations: count=%d", obs)
+	}
+	// Prove zero negative lookups via the existing production CoherenceTracker
+	// reader: RecordWorkerMutation(TrunkModify) emits InvalidateNegativeName if
+	// and only if the path was recorded as a negative lookup.
+	for _, missingPath := range []string{"does-not-exist.go", "missing.png"} {
+		events := tracker.Coherence().RecordWorkerMutation(layeredfs.QualifiedPath{RootID: rootID, Rel: missingPath}, observation.TrunkModify)
+		for _, ev := range events {
+			if ev.Kind == observation.InvalidateNegativeName {
+				t.Fatalf("human miss for %q polluted worker negative lookups: %+v", missingPath, ev)
+			}
+		}
 	}
 }

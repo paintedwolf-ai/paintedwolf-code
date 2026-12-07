@@ -1,14 +1,16 @@
 // Package branchgen tracks opaque incarnation tokens for worker branch trees.
 //
-// Each Registry carries a random engine-start nonce and a monotonic sequence
-// counter per branch root. Tokens advance once per committed tree replacement
-// or eviction (create, stacked create, rebuild, recovered rebuild, restore,
-// eviction, destroy, or lane-generation change). Cold restarts retire every
-// prior token through the new nonce.
+// Each Registry carries a random engine-start nonce and a per-branch-root
+// generation counter. Tokens encode the engine nonce, a digest of the
+// canonical branch root path, and the per-root counter (plus optional lane
+// generation), so moving a binding to a new root always yields a distinct
+// token even when both roots' counters read 1. Cold restarts retire every
+// prior token through a new Registry nonce.
 package branchgen
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
@@ -21,16 +23,10 @@ import (
 type Registry struct {
 	nonce  string
 	mu     sync.RWMutex
-	seq    uint64
 	byRoot map[string]uint64
 }
 
-var processRegistry = New()
-
-// Process returns the process-wide incarnation registry.
-func Process() *Registry { return processRegistry }
-
-// New creates an isolated incarnation registry with a fresh random nonce.
+// New creates an incarnation registry with a fresh random engine-start nonce.
 func New() *Registry {
 	var raw [12]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -50,26 +46,32 @@ func normalizeKey(branchRoot string) string {
 	return filepath.Clean(trimmed)
 }
 
-func (r *Registry) formatToken(gen uint64, laneGeneration int64) string {
-	if laneGeneration > 0 {
-		return "inc_" + r.nonce + "_" + strconv.FormatUint(gen, 10) + "_g" + strconv.FormatInt(laneGeneration, 10)
-	}
-	return "inc_" + r.nonce + "_" + strconv.FormatUint(gen, 10)
+func rootDigest(cleanRoot string) string {
+	sum := sha256.Sum256([]byte(cleanRoot))
+	return hex.EncodeToString(sum[:8])
 }
 
-// Advance increments the incarnation for branchRoot and returns the new token.
-// Call only at commit points that created, replaced, or removed a tree.
+func (r *Registry) formatToken(cleanRoot string, gen uint64, laneGeneration int64) string {
+	base := "inc_" + r.nonce + "_" + rootDigest(cleanRoot) + "_" + strconv.FormatUint(gen, 10)
+	if laneGeneration > 0 {
+		return base + "_g" + strconv.FormatInt(laneGeneration, 10)
+	}
+	return base
+}
+
+// Advance increments the incarnation counter for branchRoot and returns the
+// new token. Call only at commit points that created, replaced, or removed a
+// tree.
 func (r *Registry) Advance(branchRoot string) string {
 	key := normalizeKey(branchRoot)
 	if key == "" {
 		return ""
 	}
 	r.mu.Lock()
-	r.seq++
-	gen := r.seq
+	gen := r.byRoot[key] + 1
 	r.byRoot[key] = gen
 	r.mu.Unlock()
-	return r.formatToken(gen, 0)
+	return r.formatToken(key, gen, 0)
 }
 
 // Token returns the current opaque incarnation token for branchRoot.
@@ -78,8 +80,8 @@ func (r *Registry) Token(branchRoot string) string {
 }
 
 // TokenForLane returns the current opaque incarnation token for branchRoot at
-// laneGeneration. Any workspace commit on branchRoot or change in
-// laneGeneration yields a distinct token.
+// laneGeneration. Any workspace commit on branchRoot, move to a different
+// branch root, or change in laneGeneration yields a distinct token.
 func (r *Registry) TokenForLane(branchRoot string, laneGeneration int64) string {
 	key := normalizeKey(branchRoot)
 	if key == "" {
@@ -89,15 +91,14 @@ func (r *Registry) TokenForLane(branchRoot string, laneGeneration int64) string 
 	gen, ok := r.byRoot[key]
 	r.mu.RUnlock()
 	if ok {
-		return r.formatToken(gen, laneGeneration)
+		return r.formatToken(key, gen, laneGeneration)
 	}
 	r.mu.Lock()
 	gen, ok = r.byRoot[key]
 	if !ok {
-		r.seq++
-		gen = r.seq
+		gen = 1
 		r.byRoot[key] = gen
 	}
 	r.mu.Unlock()
-	return r.formatToken(gen, laneGeneration)
+	return r.formatToken(key, gen, laneGeneration)
 }

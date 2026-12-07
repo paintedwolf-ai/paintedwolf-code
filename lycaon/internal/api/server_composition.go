@@ -70,11 +70,12 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		RepoSetCache: deps.Workflow.RepoSetCache, SessionStore: deps.Core.Store, Sessions: deps.Core.Sessions, Worktrees: deps.Source.Worktrees, DataDir: s.dataDir,
 	})
 	workerWorkspaces := workerworkspace.New(workerworkspace.Dependencies{
-		Database: deps.Core.Database,
-		Sessions: deps.Core.Store.Sessions,
-		Workers:  deps.Workflow.Workers,
-		Branches: deps.Workflow.Branches,
-		Projects: deps.Core.Projects,
+		Database:     deps.Core.Database,
+		Sessions:     deps.Core.Store.Sessions,
+		Workers:      deps.Workflow.Workers,
+		Branches:     deps.Workflow.Branches,
+		Projects:     deps.Core.Projects,
+		Incarnations: deps.Workflow.BranchIncarnations,
 	})
 	var attachmentStore func(context.Context, string) (blobstore.Store, bool)
 	var tryRunPromotion func(context.Context, string)

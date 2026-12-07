@@ -27,7 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
-	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -115,8 +114,9 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	testutil.FailErr(t, "enqueue other", err)
 	workertest.BindBranch(t, database, jobOther, branchOther)
 
+	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects,
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: reg,
 	})
 	descs, err := svc.Descriptors(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID)
 	testutil.FailErr(t, "descriptors", err)
@@ -151,8 +151,9 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	testutil.FailErr(t, "backdate LAST_USED", os.Chtimes(lastUsedPath, oldStamp, oldStamp))
 	before := workspace.BranchLastUsed(branch)
 
+	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects,
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: reg,
 	})
 	key := workerworkspace.Key(p.ID, "", jobID)
 	for i := range 50 {
@@ -169,7 +170,7 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	}
 }
 
-func TestRestoreSingleFlightAndNoOpAndCancellation(t *testing.T) {
+func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	database, repos, projects, q, p, primary, sess := newTestEnv(t)
 	branch := workertest.NewBranch(t, database)
 	writeBranchMeta(t, branch, p, true)
@@ -180,12 +181,13 @@ func TestRestoreSingleFlightAndNoOpAndCancellation(t *testing.T) {
 	testutil.FailErr(t, "enqueue", err)
 	workertest.BindBranch(t, database, jobID, branch)
 
+	reg := branchgen.New()
 	counter := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
 	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter, Projects: projects,
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter, Projects: projects, Incarnations: reg,
 	})
 	key := workerworkspace.Key(p.ID, "", jobID)
-	beforeTok := branchgen.Process().Token(branch)
+	beforeTok := reg.Token(branch)
 
 	// Two concurrent Restores on a present tree share one EnsureWorkerBranch call and are a no-op.
 	var wg sync.WaitGroup
@@ -199,7 +201,6 @@ func TestRestoreSingleFlightAndNoOpAndCancellation(t *testing.T) {
 		}(i)
 	}
 	<-counter.entered
-	// Give the second goroutine a brief moment to join the in-flight restore.
 	time.Sleep(25 * time.Millisecond)
 	close(counter.gate)
 	wg.Wait()
@@ -228,48 +229,125 @@ func TestRestoreSingleFlightAndNoOpAndCancellation(t *testing.T) {
 	testutil.FailErr(t, "evict after canceled acquisition", workspace.EvictJobTree(t.Context(), branch))
 }
 
-func TestEvictionRebuildAndLaneSwitchAdvanceIncarnation(t *testing.T) {
+func TestAllIncarnationCommitPoints(t *testing.T) {
 	database, repos, projects, q, p, primary, sess := newTestEnv(t)
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(primary, "a.go"), []byte("package a\n"), 0o600))
 
+	reg := branchgen.New()
 	branchesDir := filepath.Join(t.TempDir(), enginepaths.WorkerBranchesDirName)
-	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
+	q.Branches.SetWorkerWorkspaceManager(mgr)
 	roots := []projectroot.RootRef{{ID: p.Roots[0].ID, Label: p.Roots[0].Label, Path: primary, IsPrimary: true}}
 
 	// 1. Create advances incarnation.
 	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-inc")
 	testutil.FailErr(t, "create branch", err)
-	tokCreate := branchgen.Process().Token(b.Root)
+	tokCreate := reg.Token(b.Root)
+	if tokCreate == "" {
+		t.Fatal("create did not produce incarnation token")
+	}
 
-	// 2. Evict advances incarnation.
+	// Publish a checkpoint so we can test stacked create, recovered rebuild, and Restore.
+	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
+	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	testutil.FailErr(t, "publish checkpoint", err)
+	if !handled {
+		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
+	}
+	_, cpID, hasCP := workspace.BranchCheckpoint(b.Root)
+	if !hasCP || cpID == "" {
+		t.Fatal("expected published checkpoint ID")
+	}
+
+	// 2. Stacked create advances incarnation with a distinct token from parent.
+	stacked, _, err := mgr.CreateStackedWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-stacked", cpID)
+	testutil.FailErr(t, "stacked create", err)
+	tokStacked := reg.Token(stacked.Root)
+	if tokStacked == "" || tokStacked == tokCreate {
+		t.Fatalf("stacked create token = %q, parent = %q", tokStacked, tokCreate)
+	}
+
+	// 3. Evict advances incarnation.
 	testutil.FailErr(t, "evict", mgr.EvictWorkerBranch(t.Context(), b.Root))
-	tokEvict := branchgen.Process().Token(b.Root)
+	tokEvict := reg.Token(b.Root)
 	if tokEvict == tokCreate {
 		t.Fatalf("evict did not advance incarnation: %q", tokEvict)
 	}
 
-	// 3. Failed rebuild does NOT advance incarnation.
+	// 4. Failed rebuild does NOT advance incarnation.
 	_, err = mgr.RebuildWorkerWorkspace(t.Context(), b.Root, func(context.Context, workspace.SandboxLayout, string) error {
 		return errors.New("boom")
 	})
 	if err == nil {
 		t.Fatal("expected rebuild error")
 	}
-	if tokAfterFail := branchgen.Process().Token(b.Root); tokAfterFail != tokEvict {
+	if tokAfterFail := reg.Token(b.Root); tokAfterFail != tokEvict {
 		t.Fatalf("failed rebuild advanced incarnation: %q != %q", tokAfterFail, tokEvict)
 	}
 
-	// 4. Successful rebuild at the same path advances incarnation.
+	// 5. Direct rebuild at the same path advances incarnation.
 	_, err = mgr.RebuildWorkerWorkspace(t.Context(), b.Root, func(_ context.Context, _ workspace.SandboxLayout, root string) error {
 		return os.WriteFile(filepath.Join(root, "a.go"), []byte("rebuilt\n"), 0o600)
 	})
 	testutil.FailErr(t, "rebuild", err)
-	tokRebuild := branchgen.Process().Token(b.Root)
+	tokRebuild := reg.Token(b.Root)
 	if tokRebuild == tokEvict {
 		t.Fatalf("successful rebuild did not advance incarnation: %q", tokRebuild)
 	}
 
-	// 5. Lane switch through workerlane advances incarnation.
+	// 6. Recovered rebuild from checkpoint advances incarnation.
+	testutil.FailErr(t, "evict before recovered rebuild", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	tokEvict2 := reg.Token(b.Root)
+	if tokEvict2 == tokRebuild {
+		t.Fatalf("second evict did not advance incarnation: %q", tokEvict2)
+	}
+	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), b.Root, "job-inc")
+	testutil.FailErr(t, "recovered rebuild", err)
+	if !rebuilt {
+		t.Fatal("expected RebuildRecoveredBranch to rebuild from checkpoint")
+	}
+	tokRecovered := reg.Token(b.Root)
+	if tokRecovered == tokEvict2 {
+		t.Fatalf("recovered rebuild did not advance incarnation: %q", tokRecovered)
+	}
+
+	// 7. Restore that produces a tree advances incarnation; no-op Restore does not.
+	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID: "job-inc", Prompt: "r", Brief: "r", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary, WorkspaceRoot: b.Root,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue restore job", err)
+	workertest.BindBranch(t, database, jobID, b.Root)
+
+	testutil.FailErr(t, "evict before restore", mgr.EvictWorkerBranch(t.Context(), b.Root))
+	tokEvict3 := reg.Token(b.Root)
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: reg,
+	})
+	key := workerworkspace.Key(p.ID, "", jobID)
+	restored, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	testutil.FailErr(t, "restore evicted tree", err)
+	if restored.Restore == nil || !restored.Restore.Restored {
+		t.Fatalf("expected restored=true, got %+v", restored.Restore)
+	}
+	if restored.Incarnation == tokEvict3 {
+		t.Fatalf("restore producing a tree did not advance incarnation: %q", restored.Incarnation)
+	}
+	tokRestored := restored.Incarnation
+	restored.Release()
+
+	noopRestore, err := svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	testutil.FailErr(t, "no-op restore", err)
+	if noopRestore.Restore == nil || noopRestore.Restore.Restored {
+		t.Fatalf("expected restored=false on present tree, got %+v", noopRestore.Restore)
+	}
+	if noopRestore.Incarnation != tokRestored {
+		t.Fatalf("no-op restore changed incarnation: %q != %q", noopRestore.Incarnation, tokRestored)
+	}
+	noopRestore.Release()
+
+	// 8. Lane switch through workerlane advances incarnation.
 	records := workerrecords.New(database)
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	wRec, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-1"}, workerrecords.WorkerSpec{
@@ -282,7 +360,7 @@ func TestEvictionRebuildAndLaneSwitchAdvanceIncarnation(t *testing.T) {
 		Facts: workerlane.Facts{Write: true}, Roots: roots, ActiveRootID: p.Roots[0].ID,
 	})
 	testutil.FailErr(t, "admit gen 1", err)
-	inc1 := branchgen.Process().TokenForLane(b1.Root, b1.Generation)
+	inc1 := reg.TokenForLane(b1.Root, b1.Generation)
 
 	b2, err := lanes.Admit(t.Context(), workerlane.Request{
 		Actor: actor, Op: workerrecords.Op{ID: "admit-2"}, WorkerID: wRec.WorkerID,
@@ -290,12 +368,8 @@ func TestEvictionRebuildAndLaneSwitchAdvanceIncarnation(t *testing.T) {
 		Roots: roots, ActiveRootID: p.Roots[0].ID,
 	})
 	testutil.FailErr(t, "admit gen 2", err)
-	inc2 := branchgen.Process().TokenForLane(b2.Root, b2.Generation)
+	inc2 := reg.TokenForLane(b2.Root, b2.Generation)
 	if inc2 == inc1 {
 		t.Fatalf("lane switch did not advance incarnation: %q == %q", inc1, inc2)
 	}
-
-	_ = projects
-	_ = q
-	_ = workspacebaseline.MaterializeReport{}
 }

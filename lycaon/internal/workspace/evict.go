@@ -6,7 +6,6 @@ import (
 	"os"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
-	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
@@ -62,7 +61,6 @@ func removeEvictedTree(ctx context.Context, branchRoot string) error {
 	if err := os.Remove(enginepaths.StatManifestForBranchRoot(branchRoot)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
-	branchgen.Process().Advance(branchRoot)
 	return nil
 }
 
@@ -106,7 +104,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err := markSnapshotComplete(enginepaths.MetaDirForBranchRoot(binding.Root)); err != nil {
 		return SandboxLayout{}, err
 	}
-	branchgen.Process().Advance(binding.Root)
+	m.advanceIncarnation(binding.Root)
 	TouchBranchUse(binding.Root)
 	return layout, nil
 }

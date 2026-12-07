@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -167,9 +168,10 @@ type Manager struct {
 	// stateRoot holds the placement registry; branchRoot sits directly under it.
 	stateRoot  string
 	filesystem Filesystem
-	selector   *adapter.Selector
-	recovery   *recovery.Coordinator
-	viewsMu    sync.Mutex
+	selector     *adapter.Selector
+	recovery     *recovery.Coordinator
+	incarnations *branchgen.Registry
+	viewsMu      sync.Mutex
 	views      map[string]branchViewState
 	privateGit *privategit.Manager
 
@@ -192,16 +194,37 @@ func NewManager(branchRoot string, selector *adapter.Selector, filesystem Filesy
 		workerplacement.Publish(registry)
 	}
 	return &Manager{
-		branchRoot: branchRoot,
-		stateRoot:  stateRoot,
-		selector:   selector,
-		filesystem: filesystem,
-		views:      make(map[string]branchViewState),
+		branchRoot:   branchRoot,
+		stateRoot:    stateRoot,
+		selector:     selector,
+		filesystem:   filesystem,
+		incarnations: branchgen.New(),
+		views:        make(map[string]branchViewState),
 	}
 }
 
 // BranchBase is the directory this manager keeps branches under.
 func (m *Manager) BranchBase() string { return m.branchRoot }
+
+// WithIncarnations binds an explicit incarnation registry constructed at
+// composition so the workspace manager and resolvers share one engine nonce.
+func (m *Manager) WithIncarnations(reg *branchgen.Registry) *Manager {
+	if reg != nil {
+		m.incarnations = reg
+	}
+	return m
+}
+
+// Incarnations returns the incarnation registry bound to this manager.
+func (m *Manager) Incarnations() *branchgen.Registry {
+	return m.incarnations
+}
+
+func (m *Manager) advanceIncarnation(branchRoot string) {
+	if m != nil && m.incarnations != nil {
+		m.incarnations.Advance(branchRoot)
+	}
+}
 
 // WithRecovery settles and rebuilds this manager's worker views through coord.
 func (m *Manager) WithRecovery(coord *recovery.Coordinator) *Manager {

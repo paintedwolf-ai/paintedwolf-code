@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -312,7 +311,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 		m.recordBranchViews(binding.Root, choice, view)
 		err = markSnapshotCompleteWithClaim(binding.Root, choice, view, cv, hints)
 		if err == nil {
-			branchgen.Process().Advance(binding.Root)
+			m.advanceIncarnation(binding.Root)
 		}
 		parkIdleView(view)
 		return err
