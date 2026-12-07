@@ -10,8 +10,7 @@ import (
 const (
 	maxPreviewLines         = 4
 	maxPreviewLineGraphemes = 240
-	// Reuse the package's existing single-line byte cap from python.go.
-	maxPreviewLineBytes = pythonTitleMaxBytes
+	maxPreviewLineBytes     = maxPreviewLineGraphemes * 4
 )
 
 func init() {
