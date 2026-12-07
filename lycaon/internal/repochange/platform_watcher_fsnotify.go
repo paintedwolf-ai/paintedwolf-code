@@ -78,7 +78,8 @@ type fsnotifyPlatformWatcher struct {
 	// streamPaths maps each registered path to the path the stream reports
 	// for it; guarded by mux.mu.
 	streamPaths map[string]string
-	closed      bool
+	// closed is written under mux.ops and mux.mu, so either lock reads it.
+	closed bool
 }
 
 func newPlatformWatcher(string) (platformWatcher, error) { return sharedFsnotify.subscribe() }
@@ -202,8 +203,8 @@ func (w *fsnotifyPlatformWatcher) Close() error {
 	if w.closed {
 		return nil
 	}
-	w.closed = true
 	m.mu.Lock()
+	w.closed = true
 	var released []string
 	for path, stream := range w.streamPaths {
 		if m.unrouteLocked(w, path, stream) {
