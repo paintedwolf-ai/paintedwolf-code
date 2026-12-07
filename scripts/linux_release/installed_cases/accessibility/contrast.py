@@ -9,7 +9,7 @@ import re
 import statistics
 import tempfile
 
-from .records import CaseFailed, CaseUnavailable
+from ..records import CaseFailed, CaseUnavailable
 
 _RGB_TRIPLET_RE = re.compile(r"^\s*(?:rgb\s*\(\s*)?(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)?\s*$", re.IGNORECASE)
 _HEX_COLOR_RE = re.compile(r"^\s*#([0-9a-fA-F]{6})\s*$")
@@ -53,7 +53,7 @@ def wcag_contrast_ratio(fg: tuple[int, int, int], bg: tuple[int, int, int]) -> f
 
 
 def _is_large_text(attrs: dict[str, str]) -> bool:
-    from . import desktop_a11y as a11y
+    from .. import desktop_a11y as a11y
 
     size = a11y.parse_pt_size(attrs.get("size"))
     if size is None:
@@ -130,8 +130,8 @@ def _sample_box_background_rgb(png_bytes: bytes, extents: dict[str, int] | None)
 
 def _capture_single_frame(session: dict, *, diag_out: dict | None = None) -> bytes | None:
     """Capture a single root screenshot PNG for actual rendered background sampling."""
-    from . import desktop_a11y as a11y
-    from . import desktop_a11y_media as media
+    from .. import desktop_a11y as a11y
+    from .. import desktop_a11y_media as media
 
     with tempfile.TemporaryDirectory(prefix="pw-contrast-frame-") as tmpdir:
         out_path = Path(tmpdir) / "surface.png"
@@ -156,7 +156,7 @@ def measure_surface_contrast(
     screenshot_bytes: bytes | None = None,
 ) -> dict:
     """Measure paired foreground + actual background WCAG contrast across visible text nodes."""
-    from . import desktop_a11y as a11y
+    from .. import desktop_a11y as a11y
 
     metrics = a11y._collect_surface_metrics(ui)
     text_samples = metrics["text_samples"]
@@ -216,7 +216,7 @@ def measure_surface_contrast(
 
 
 def _set_high_contrast(session: dict, binding: dict, value: str, recoveries: list[dict]) -> None:
-    from . import desktop_a11y as a11y
+    from .. import desktop_a11y as a11y
 
     recovery: dict = {}
     a11y._gsettings_set(
@@ -230,17 +230,21 @@ def _set_high_contrast(session: dict, binding: dict, value: str, recoveries: lis
 @contextlib.contextmanager
 def _repeatable_turn_animator(app):
     """Trigger the same live running-tool spinner/pulse interaction for reduced-motion comparison."""
-    from .provider import ProviderFixture
-    from .ui_adapter import GuiToolTurn
+    from .activity import HeldGuiCompletion, settled_spinner
+    from ..ui_adapter import GuiToolTurn
 
     with tempfile.TemporaryDirectory(prefix="pw-rm-project-") as tmpdir:
         project_dir = Path(tmpdir).resolve()
-        with ProviderFixture.gui([{"name": "command", "arguments": {"command": "sleep 3.0"}}]) as provider:
+        with HeldGuiCompletion.gui([{"name": "command", "arguments": {"command": "pwd"}}]) as provider:
             with GuiToolTurn(app, provider, project_dir) as turn:
                 turn.submit()
                 try:
-                    yield turn
+                    if not provider.received.wait(timeout=20):
+                        raise CaseUnavailable("installed-activity-request-not-observed")
+                    with settled_spinner(app) as bounds:
+                        yield bounds
                 finally:
+                    provider.release.set()
                     try:
                         turn.wait(timeout=30.0)
                     except Exception:
@@ -248,12 +252,17 @@ def _repeatable_turn_animator(app):
 
 
 def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) -> dict:
-    from . import desktop_a11y as a11y
+    from .. import desktop_a11y as a11y
+
+    from ..desktop_a11y_media import wait_for_portal_boolean
 
     original_hc = a11y._gsettings_get(session, "org.gnome.desktop.a11y.interface", "high-contrast")
     try:
         _set_high_contrast(session, binding, "false", recoveries)
-        portal_default = a11y._portal_read(session, "org.gnome.desktop.a11y.interface", "high-contrast")
+        portal_default = wait_for_portal_boolean(
+            session, "org.gnome.desktop.a11y.interface", "high-contrast", False,
+            "portal-did-not-reflect-default-contrast-toggle",
+        )
         app_def = a11y.InstalledApp(binding)
         try:
             with app_def:
@@ -264,11 +273,10 @@ def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) ->
             app_def.stop()
 
         _set_high_contrast(session, binding, "true", recoveries)
-        portal_hc = a11y._portal_read(session, "org.gnome.desktop.a11y.interface", "high-contrast")
-        if "true" not in portal_hc.lower():
-            failure = CaseFailed("portal-did-not-reflect-high-contrast-toggle")
-            failure.observations = {"portal_default": portal_default, "portal_high_contrast": portal_hc}
-            raise failure
+        portal_hc = wait_for_portal_boolean(
+            session, "org.gnome.desktop.a11y.interface", "high-contrast", True,
+            "portal-did-not-reflect-high-contrast-toggle",
+        )
 
         app_hc = a11y.InstalledApp(binding)
         try:
@@ -284,8 +292,9 @@ def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) ->
         except CaseUnavailable:
             pass
 
-    if high_contrast["min_contrast"] < 3.0 or high_contrast["median_contrast"] < 4.5:
-        failure = CaseFailed("high-contrast-wcag-threshold-not-met")
+    if default_contrast["aa_fail_count"] or high_contrast["aa_fail_count"]:
+        reason = "default-contrast-wcag-threshold-not-met" if default_contrast["aa_fail_count"] else "high-contrast-wcag-threshold-not-met"
+        failure = CaseFailed(reason)
         failure.observations = {
             "default_contrast": default_contrast,
             "high_contrast": high_contrast,
@@ -309,13 +318,18 @@ def _run_contrast_phase(binding: dict, session: dict, recoveries: list[dict]) ->
 
 def _run_contrast_and_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
     """Verify paired fg+bg WCAG contrast (default vs high-contrast) and reduced-motion OFF vs ON."""
-    from . import desktop_a11y as a11y
-    from . import desktop_a11y_media as media
+    from .. import desktop_a11y as a11y
+    from .. import desktop_a11y_media as media
 
     a11y.require_owned_guest(binding)
     session = a11y.graphical_session()
-    recoveries: list[dict] = []
-    contrast_obs = _run_contrast_phase(binding, session, recoveries)
+    startup = a11y._ensure_dconf_session_environment(session, binding=binding, restart_portal=True)
+    recoveries: list[dict] = [{"portal_session_start": startup}]
+    try:
+        contrast_obs = _run_contrast_phase(binding, session, recoveries)
+    except (CaseFailed, CaseUnavailable) as error:
+        error.observations = {**getattr(error, "observations", {}), "portal_session_start": startup}
+        raise
 
     using_default_animator = not callable(binding.get("reduced_motion_animator"))
     motion_binding = (
@@ -323,7 +337,13 @@ def _run_contrast_and_reduced_motion(binding: dict) -> tuple[dict, dict[str, byt
         if using_default_animator
         else binding
     )
-    motion_obs, streams = media._run_reduced_motion(motion_binding)
+    try:
+        motion_obs, streams = media._run_reduced_motion(motion_binding)
+    except (CaseFailed, CaseUnavailable) as error:
+        error.observations = {**getattr(error, "observations", {}), "contrast": contrast_obs,
+                              "sub_assertions": {"contrast_fg_bg_verified": True, "reduced_motion_comparison_verified": False},
+                              "dconf_env_recoveries": recoveries}
+        raise
     observations = {
         "contrast": contrast_obs,
         "reduced_motion": {

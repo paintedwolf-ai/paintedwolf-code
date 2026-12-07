@@ -14,6 +14,24 @@ from .records import CaseFailed, CaseUnavailable
 _DECORATION_NAMES = frozenset({"Close", "Close window", "Minimize", "Maximize", "Restore"})
 
 
+def wait_for_portal_boolean(session: dict, namespace: str, key: str, expected: bool, reason: str) -> str:
+    from . import desktop_a11y as a11y
+
+    literal = "true" if expected else "false"
+    forms = {f"(<{literal}>,)", f"(<<{literal}>>,)"}
+    deadline = time.monotonic() + 5
+    while True:
+        observed = a11y._portal_read(session, namespace, key)
+        if observed.strip() in forms:
+            return observed
+        if time.monotonic() >= deadline:
+            error = CaseFailed(reason)
+            error.observations = {"setting": key, "expected": expected, "portal_read": observed,
+                                  "gsettings_read": a11y._gsettings_get(session, namespace, key)}
+            raise error
+        time.sleep(0.1)
+
+
 def _collect_focusable_controls(ui: DesktopUI, *, limit: int = 8) -> list[tuple[str, str, object]]:
     """Return distinct visible named focusable app controls from the live installed app."""
     roles = {
@@ -216,11 +234,13 @@ def count_changed_pixels(frame_a: bytes, frame_b: bytes) -> int:
         return sum(1 for ba, bb in zip(frame_a, frame_b) if ba != bb) + abs(len(frame_a) - len(frame_b))
 
 
-def _capture_frame_diffs(session: dict, *, frames: int = 4, interval: float = 0.35) -> list[dict]:
+def _capture_frame_diffs(session: dict, *, region=None, frames: int = 4, interval: float = 0.35) -> list[dict]:
     """Capture consecutive root frames and compute pairwise changed-pixel counts."""
     from . import desktop_a11y as a11y
 
-    captured: list[bytes] = []
+    from .accessibility.activity import crop_frame
+
+    captured = []
     with tempfile.TemporaryDirectory(prefix="pw-rm-frames-") as tmpdir:
         for idx in range(frames):
             out_path = Path(tmpdir) / f"frame-{idx}.png"
@@ -230,12 +250,14 @@ def _capture_frame_diffs(session: dict, *, frames: int = 4, interval: float = 0.
             res = a11y._run_session_command(session, cmd, timeout=10.0)
             if res.returncode != 0 or not out_path.is_file():
                 raise CaseUnavailable("reduced-motion-screenshot-capture-failed")
-            captured.append(out_path.read_bytes())
+            data = out_path.read_bytes()
+            captured.append(crop_frame(data, region) if region is not None else data)
             if idx + 1 < frames:
                 time.sleep(interval)
     diffs: list[dict] = []
     for prev, curr in zip(captured, captured[1:]):
-        changed = count_changed_pixels(prev, curr)
+        changed = (sum(left != right for left, right in zip(prev, curr))
+                   if region is not None else count_changed_pixels(prev, curr))
         diffs.append({"identical_bytes": prev == curr, "changed_pixels": changed})
     return diffs
 
@@ -264,17 +286,15 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
 
     try:
         set_animations("true")
-        portal_default = a11y._portal_read(session, "org.gnome.desktop.interface", "enable-animations")
+        portal_default = wait_for_portal_boolean(
+            session, "org.gnome.desktop.interface", "enable-animations", True,
+            "portal-did-not-reflect-default-motion-toggle",
+        )
         set_animations("false")
-        portal_reduced = a11y._portal_read(session, "org.gnome.desktop.interface", "enable-animations")
-        if "false" not in portal_reduced.lower():
-            failure = CaseFailed("portal-did-not-reflect-reduced-motion-toggle")
-            failure.observations = {
-                "portal_default": portal_default,
-                "portal_reduced_motion": portal_reduced,
-                **({"dconf_env_recoveries": recoveries} if recoveries else {}),
-            }
-            raise failure
+        portal_reduced = wait_for_portal_boolean(
+            session, "org.gnome.desktop.interface", "enable-animations", False,
+            "portal-did-not-reflect-reduced-motion-toggle",
+        )
 
         # Require an active repeatable animated-surface hook AND screenshot tool;
         # portal toggle + static launch alone must NEVER claim passed.
@@ -301,8 +321,8 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         try:
             with app_on:
                 witness_on = a11y.interactive_window(app_on)
-                with animator(app_on):
-                    anim_on_diffs = a11y._capture_frame_diffs(app_on.observations.get("session", session))
+                with animator(app_on) as region:
+                    anim_on_diffs = a11y._capture_frame_diffs(app_on.observations.get("session", session), region=region)
         finally:
             app_on.stop()
 
@@ -321,8 +341,8 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         try:
             with app_off:
                 witness_off = a11y.interactive_window(app_off)
-                with animator(app_off):
-                    anim_off_diffs = a11y._capture_frame_diffs(app_off.observations.get("session", session))
+                with animator(app_off) as region:
+                    anim_off_diffs = a11y._capture_frame_diffs(app_off.observations.get("session", session), region=region)
                 streams = app_off.streams()
         finally:
             app_off.stop()
@@ -332,7 +352,7 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         except CaseUnavailable:
             pass
 
-    steady_off = anim_off_diffs[1:-1] if len(anim_off_diffs) >= 3 else anim_off_diffs
+    steady_off = anim_off_diffs if region is not None or len(anim_off_diffs) < 3 else anim_off_diffs[1:-1]
     if any(d["changed_pixels"] > 0 for d in steady_off):
         failure = CaseFailed("installed-app-continued-animating-under-reduced-motion")
         failure.observations = {

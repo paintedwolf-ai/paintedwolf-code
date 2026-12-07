@@ -11,11 +11,10 @@ from unittest.mock import MagicMock, patch
 from linux_release.installed_cases import (
     desktop,
     desktop_a11y as a11y,
-    desktop_a11y_contrast as contrast,
     desktop_a11y_media as media,
-    provider,
     ui_adapter,
 )
+from linux_release.installed_cases.accessibility import contrast
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 BINDING = {
@@ -49,6 +48,22 @@ def _read_execution(root: Path, case: str) -> dict:
 
 
 class InstalledDesktopA11yContrastTests(unittest.TestCase):
+    def setUp(self):
+        recovery = patch.object(a11y, "_ensure_dconf_session_environment", return_value={"uid": 1000})
+        self.portal_session = recovery.start()
+        self.addCleanup(recovery.stop)
+
+    def test_motion_failure_retains_measured_contrast_subcase(self):
+        measured = {"high_contrast": {"min_contrast": 9.1}}
+        with patch.object(a11y, "require_owned_guest"), patch.object(a11y, "graphical_session", return_value={"User": "1000"}), \
+                patch.object(contrast, "_run_contrast_phase", return_value=measured), \
+                patch.object(media, "_run_reduced_motion", side_effect=CaseFailed("motion baseline unavailable")):
+            with self.assertRaises(CaseFailed) as captured:
+                contrast._run_contrast_and_reduced_motion(BINDING)
+        self.portal_session.assert_called_once_with({"User": "1000"}, binding=BINDING, restart_portal=True)
+        self.assertEqual(captured.exception.observations["contrast"], measured)
+        self.assertFalse(captured.exception.observations["sub_assertions"]["reduced_motion_comparison_verified"])
+
     def test_color_parsing_and_wcag_contrast_math(self):
         self.assertEqual(contrast.parse_rgb_color("255,255,255"), (255, 255, 255))
         self.assertEqual(contrast.parse_rgb_color("65535, 32768, 0"), (255, 128, 0))
@@ -165,9 +180,9 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
     def test_contrast_negative_controls_fail_closed(self):
         hc_state = {"value": "false"}
         low_hc = {
-            "text_sample_count": 1, "measured_count": 1, "background_sources": ["atspi_bg_color"],
-            "min_contrast": 2.1, "median_contrast": 2.1, "max_contrast": 2.1,
-            "aa_pass_count": 0, "aa_fail_count": 1, "samples": [],
+            "text_sample_count": 3, "measured_count": 3, "background_sources": ["atspi_bg_color"],
+            "min_contrast": 3.6, "median_contrast": 7.0, "max_contrast": 12.0,
+            "aa_pass_count": 2, "aa_fail_count": 1, "samples": [],
         }
         ok_def = {
             "text_sample_count": 1, "measured_count": 1, "background_sources": ["atspi_bg_color"],
@@ -205,6 +220,15 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
             self.assertEqual(res["status"], "failed")
             self.assertEqual(_read_execution(root, "contrast-and-reduced-motion")["observations"]["reason"], "portal-did-not-reflect-high-contrast-toggle")
 
+    def test_portal_boolean_waits_for_the_requested_typed_value(self):
+        from linux_release.installed_cases import desktop_a11y_media as media
+
+        with patch.object(a11y, "_portal_read", side_effect=["(<<false>>,)", "('true',)", "(<<true>>,)"]), \
+                patch.object(media.time, "sleep") as sleep:
+            observed = media.wait_for_portal_boolean({}, "namespace", "high-contrast", True, "stale")
+        self.assertEqual(observed, "(<<true>>,)")
+        self.assertEqual(sleep.call_count, 2)
+
     def test_repeatable_turn_animator_submits_and_waits_cleanly(self):
         fake_provider = MagicMock()
         fake_provider.__enter__.return_value = fake_provider
@@ -212,10 +236,11 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
         fake_turn = MagicMock()
         fake_turn.__enter__.return_value = fake_turn
         fake_turn.__exit__.return_value = False
-        with patch.object(provider.ProviderFixture, "gui", return_value=fake_provider) as gui_mock, \
-                patch.object(ui_adapter, "GuiToolTurn", return_value=fake_turn):
+        with patch("linux_release.installed_cases.accessibility.activity.HeldGuiCompletion.gui", return_value=fake_provider) as gui_mock, \
+                patch.object(ui_adapter, "GuiToolTurn", return_value=fake_turn), \
+                patch("linux_release.installed_cases.accessibility.activity.settled_spinner", return_value=nullcontext((10, 20, 29, 36))):
             with contrast._repeatable_turn_animator(MagicMock()) as entered:
-                self.assertIs(entered, fake_turn)
+                self.assertEqual(entered, (10, 20, 29, 36))
                 fake_turn.submit.assert_called_once()
         gui_mock.assert_called_once()
         fake_turn.wait.assert_called_once_with(timeout=30.0)
