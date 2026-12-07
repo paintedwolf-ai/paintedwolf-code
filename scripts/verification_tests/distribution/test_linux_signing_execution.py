@@ -202,6 +202,41 @@ class RpmEnvelopeTests(SigningKeyFixture):
         with self.assertRaisesRegex(ValueError, "regular local package"):
             openpgp.verify_rpm(alias, self.catalog.parent / "rehearsal-public.asc", fingerprint(self.catalog))
 
+    def test_rpm6_openpgp_tag_signature_enforces_sha512_and_refuses_unsigned(self):
+        for label, openpgp_packet, expected_error in [
+            ("sha512", self.packet("SHA512"), None),
+            ("sha256", self.packet("SHA256"), "SHA-512"),
+            ("unsigned", "", "no OpenPGP signature"),
+        ]:
+            with self.subTest(label=label):
+                tools = self.case / f"tools-rpm6-{label}"
+                tools.mkdir()
+                (tools / "openpgp").write_text(openpgp_packet)
+                log = tools / "calls"
+                rpm_shim = tools / "rpm"
+                rpm_shim.write_text(f"""#!/bin/sh
+echo "rpm $*" >> '{log}'
+case "$*" in
+  *--querytags*) printf 'RSAHEADER\\nOPENPGP\\n' ;;
+  *OPENPGP*) cat '{tools}/openpgp' ;;
+  *-qp*) printf '(none)|(none)|(none)|(none)' ;;
+esac
+""")
+                rpm_shim.chmod(0o755)
+                rpmkeys_shim = tools / "rpmkeys"
+                rpmkeys_shim.write_text(f"#!/bin/sh\necho \"rpmkeys $*\" >> '{log}'\n")
+                rpmkeys_shim.chmod(0o755)
+                package = self.case / f"fixture-rpm6-{label}.rpm"
+                package.write_bytes(b"rpm6 fixture")
+                with patch.dict(os.environ, {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}):
+                    if expected_error is None:
+                        openpgp.verify_rpm(package, self.catalog.parent / "rehearsal-public.asc", fingerprint(self.catalog))
+                        self.assertIn("--checksig", log.read_text())
+                    else:
+                        with self.assertRaisesRegex(ValueError, expected_error):
+                            openpgp.verify_rpm(package, self.catalog.parent / "rehearsal-public.asc", fingerprint(self.catalog))
+                        self.assertNotIn("--checksig", log.read_text())
+
 
 class CatalogAndCredentialTests(unittest.TestCase):
     def test_fixture_catalog_cannot_enter_production_or_select_an_ambiguous_generation(self):
