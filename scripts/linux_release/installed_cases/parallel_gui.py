@@ -34,7 +34,14 @@ class AtspiSurface:
 
     def fill_search(self, text: str) -> None:
         # The query field is an editable combo box that refuses AT-SPI text replacement, so it is typed into.
-        self.ui.fill(self.ui.api.ROLE_COMBO_BOX, 'Search query', text, prefer_keyboard=True)
+        try:
+            self.ui.fill(self.ui.api.ROLE_COMBO_BOX, 'Search query', text, prefer_keyboard=True)
+        except CaseUnavailable as error:
+            started = time.monotonic()
+            nodes = sum(1 for _, window in self.ui.windows() for _ in self.ui.descendants(window))
+            error.observations = {**getattr(error, 'observations', {}),
+                                  'window_traversal': {'nodes': nodes, 'seconds': time.monotonic() - started}}
+            raise
 
     def _showing(self, root):
         pending, seen = [root], 0
