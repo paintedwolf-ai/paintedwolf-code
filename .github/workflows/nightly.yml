@@ -1,5 +1,5 @@
 name: Nightly short sidecar diagnostic
-run-name: Paired short sidecar censuses on TF06 and TF02
+run-name: Short sidecar child lease ownership
 on:
   workflow_dispatch:
 
@@ -36,8 +36,9 @@ jobs:
           setup: verification
           ci-input-profile: verification
           runtime-engines: 'true'
-      - name: Compare both revisions and both measurement modes
+      - name: Record compiled owners at each child concurrency high-water mark
         env:
+          PW_REHEARSAL_CHILD_OWNERS: '1'
           PERF_ROOT: ${{ steps.setup.outputs.artifact-root }}/perf
         run: |
           set -euo pipefail
@@ -53,6 +54,7 @@ jobs:
             ./task perf:sidecar || status=$?
             if [[ -f "$PERF_ROOT/sidecar.json" ]]; then
               mv "$PERF_ROOT/sidecar.json" "$reports/$label.json"
+              mv "$PERF_ROOT/sidecar.json.owners.jsonl" "$reports/$label-owners.jsonl"
             else
               failed=1
             fi
@@ -60,10 +62,7 @@ jobs:
               '{source: $source, tree: $tree, task_status: $status}' > "$reports/$label-source.json"
             if (( status != 0 )); then failed=1; fi
           done <<'CASES'
-          tf06-original 3f73be215a6a009f07bd5d06ccb33d0072f618f5 ed0926ea7e671d0e731614f98cc6107c92b42913
-          tf06-dual 94d97057df9d9597c87323cb17c376915844bb25 24a7e95d9886a8f9188042c0e3bf0f778cf39da6
-          tf02-dual 1141ee204af60f45151f50d561ce407e9263f97c e0e5e475db51080ed0431f05b5445ecc0bf1c3bc
-          tf02-original 2496cf1cf07518b568e85010a7dffae746d1f48d ffb7c065d36c5fb65871ed6949b2c4348a9e6a08
+          child-owners 27ea7b977eaf2ffd3f8e8ee507745c76f23ad9f0 84c1f3139282f14d5bf9cd6a37e630b469d1edc5
           CASES
           exit "$failed"
       - name: Retain every source and short workload result
