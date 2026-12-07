@@ -26,8 +26,10 @@ import tempfile
 import time
 
 from .app import InstalledApp, process_identity
+from .approval import approve_host_execution
 from .crash import kill_engine
 from .desktop_ui import DesktopUI, interactive_window
+from .gui_host_approval import approve_gui_host_once
 from .lifecycle import (
     SCRIPT as LIFECYCLE_SCRIPT,
     capture as capture_lifecycle,
@@ -48,8 +50,7 @@ PROCESSES_GUI_CASES = frozenset({
     ("processes", "host-execution-lifetime"),
 })
 
-_CANCEL_BUTTON_LABELS = ("Stop", "Cancel", "Stop generating", "Cancel turn")
-_HOST_APPROVE_LABELS = ("Approve", "Allow once", "Run on host", "Allow")
+_CANCEL_BUTTON_LABELS = ("Stop response", "Stop", "Cancel", "Stop generating", "Cancel turn")
 
 
 def _open_turn(app: InstalledApp, provider: ProviderFixture, workspace: Path):
@@ -200,17 +201,15 @@ def _run_lifetime_phase(
     try:
         with tempfile.TemporaryDirectory(prefix="pw-proc-life-") as tmp:
             workspace = Path(tmp).resolve()
-            script_path = workspace / "lifecycle_fixture.py"
-            script_path.write_text(LIFECYCLE_SCRIPT, encoding="utf-8")
             mode = "detached" if (not host_execution or sigkill_engine) else "primary"
-            command = f"{shlex.quote(sys.executable)} {shlex.quote(str(script_path))} {mode}"
-            arguments: dict = {"command": command}
-            if sigkill_engine:
-                arguments["background"] = True
-                arguments["wait_ms"] = 1
             if host_execution:
-                arguments["capability_request"] = {"host_execution": True}
-            provider = ProviderFixture([{"name": "command", "arguments": arguments}])
+                # Bind the fixture bytes into the command covered by the one-shot decision.
+                command = shlex.join([str(Path(sys.executable).resolve()), "-I", "-c", LIFECYCLE_SCRIPT, mode])
+                arguments = {"command": command, "capability_request": {"host_execution": True}}
+            else:
+                script_path = workspace / "lifecycle_fixture.py"
+                script_path.write_text(LIFECYCLE_SCRIPT, encoding="utf-8")
+                arguments = {"command": shlex.join([sys.executable, str(script_path), mode])}
             release_file = workspace / "qualification-release"
 
             unrelated, outside_id = _spawn_unrelated_sleeper()
@@ -221,14 +220,18 @@ def _run_lifetime_phase(
                 with app:
                     observations["interactive_window"] = interactive_window(app)
                     _assert_engine_healthy(app, observations, key="engine_health_before")
+                    make_provider = ProviderFixture if app.observations.get("private_api_available") is True else ProviderFixture.gui
+                    provider = make_provider([{"name": "command", "arguments": arguments}])
                     turn, via_gui = _open_turn(app, provider, workspace)
                     observations["via_gui"] = via_gui
                     with provider, turn:
                         turn.submit()
                         if host_execution:
-                            observations["approval_button_clicked"] = _click_any_ui_button(
-                                app, _HOST_APPROVE_LABELS, timeout=15.0
-                            )
+                            if via_gui:
+                                observations["host_execution_approval"] = approve_gui_host_once(turn, arguments)
+                            else:
+                                approve_host_execution(turn, arguments)
+                                observations["host_execution_approval"] = turn.observations["host_execution_approval"]
                         witness = _wait_for_json_witness(workspace / "qualification-observation.json", timeout=30.0)
                         observations["lifecycle_witness"] = witness
                         if mode == "detached" and (
@@ -246,6 +249,8 @@ def _run_lifetime_phase(
                                 raise CaseFailed("installed engine identity unavailable for SIGKILL crash cleanup")
                             observations["engine_crash"] = kill_engine(engine_id)
                             turn.session_id = None
+                            if via_gui:
+                                turn.provider_label = None
                         else:
                             release_file.write_text("release\n", encoding="utf-8")
                             turn.wait(timeout=60.0)
@@ -320,7 +325,7 @@ def host_execution_lifetime_gui(binding: dict) -> tuple[str, dict, dict]:
 
 
 def background_cancel_gui(binding: dict) -> tuple[str, dict, dict]:
-    """Drive processes/background-cancel with background=True via AT-SPI Stop/Cancel and verify termination."""
+    """Drive processes/background-cancel via AT-SPI Stop response and verify termination."""
     observations: dict = {"via": "protected_gui_atspi", "sub_assertions": {}}
     owned_for_cleanup: list[dict] = []
     app = InstalledApp(binding)
@@ -333,7 +338,7 @@ def background_cancel_gui(binding: dict) -> tuple[str, dict, dict]:
             provider = ProviderFixture([
                 {
                     "name": "command",
-                    "arguments": {"command": command, "background": True, "wait_ms": 1},
+                    "arguments": {"command": command},
                 }
             ])
             release_file = workspace / "qualification-release"
