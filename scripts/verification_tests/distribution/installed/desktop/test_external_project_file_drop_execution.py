@@ -18,7 +18,12 @@ class ExternalProjectDrop(unittest.TestCase):
         tile = repository.Gtk.EventBox.return_value
         tile.get_window.return_value.get_origin.return_value = (1, 10, 20)
         tile.get_allocated_width.return_value, tile.get_allocated_height.return_value = 100, 30
-        repository.GLib.idle_add.side_effect = lambda func: func()
+        source_window = repository.Gtk.Window.return_value
+        source_window.is_active.side_effect = (False, True)
+        def mapped(callback):
+            self.assertTrue(callback(tile, None))
+            self.assertFalse(callback(tile, None))
+        tile.add_tick_callback.side_effect = mapped
         path = Path("/tmp/source file.md")
         with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": repository}), mock.patch("builtins.print") as output:
             gtk_source.serve(path)
@@ -39,6 +44,8 @@ class ExternalProjectDrop(unittest.TestCase):
             for payload in (b"", b"x" * 4097):
                 with self.assertRaises(CaseUnavailable):
                     drop._message(io.BytesIO(payload))
+        cmd = drop.drag_command("xdotool", (120, 95), (1104, 1008))
+        self.assertEqual(cmd[8:11], ["mousemove", "136", "110"])
         with self.assertRaises(CaseUnavailable):
             drop.drag_command("xdotool", (0, 0), (0, 0))
 
