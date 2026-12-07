@@ -9,20 +9,19 @@ from linux_release.installed_cases.records import CaseUnavailable
 
 class InstalledActivityRegionTests(unittest.TestCase):
     def test_crop_rejects_blank_and_outside_regions_and_excludes_clock(self):
-        image = MagicMock(width=60, height=20)
-        decoder = MagicMock()
-        decoder.Image.open.return_value = nullcontext(image)
-        crop = image.crop.return_value.convert.return_value
-        crop.getextrema.return_value = [(4, 255)] * 3
-        crop.save.side_effect = lambda stream, format: stream.write(b"rendered icon")
-        with patch.dict("sys.modules", {"PIL": decoder}):
-            self.assertEqual(region.crop_frame(b"root frame", (0, 0, 20, 20)), b"rendered icon")
-            image.crop.assert_called_once_with((0, 0, 20, 20))
-            crop.getextrema.return_value = [(210, 210), (250, 250), (12, 12)]
+        painted = {(7, 8): (100, 100, 100)}
+        grid = (60, 20, lambda xy: painted.get(xy, (255, 255, 255)))
+        with patch("linux_release.installed_cases.desktop_a11y_contrast._decode_png_rgb_grid", return_value=grid):
+            before = region.crop_frame(b"root frame", (0, 0, 20, 20))
+            painted[(43, 9)] = (185, 185, 185)
+            self.assertEqual(region.crop_frame(b"root frame", (0, 0, 20, 20)), before)
             with self.assertRaisesRegex(CaseUnavailable, "blank"):
                 region.crop_frame(b"root frame", (20, 0, 40, 20))
             with self.assertRaisesRegex(CaseUnavailable, "outside"):
                 region.crop_frame(b"root frame", (-1, 0, 19, 20))
+        with patch("linux_release.installed_cases.desktop_a11y_contrast._decode_png_rgb_grid", return_value=None):
+            with self.assertRaisesRegex(CaseUnavailable, "decode-unavailable"):
+                region.crop_frame(b"root frame", (0, 0, 20, 20))
 
     def test_owned_busy_status_uses_leading_icon_slot(self):
         ui = MagicMock()
