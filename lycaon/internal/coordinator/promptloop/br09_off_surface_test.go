@@ -157,3 +157,140 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 		t.Fatalf("missing tool result for c2 in history: %+v", out.history)
 	}
 }
+
+func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "LoadHintConfigStock", err)
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	rejectFmt := guidance.NewStaticRejectFormatter(hints)
+
+	// Host-cycle turn where wrapup gates are loaded and batch is ready for synthesis
+	// (e.g. a synthesis-bound turn), while a worker is still in flight.
+	// CountsForSession returns ONLY worker/overlay counts (WrapupGatesLoaded=false,
+	// BatchReadyForSynthesis=false). The turn's full state has WrapupGatesLoaded=true,
+	// BatchReadyForSynthesis=true. After workers settle, ResolveTurnProfile routes to
+	// implement_synthesis (not implement_investigate), so direct_work_returns MUST be false.
+	hostCycleHistory := []api.Message{{
+		Role:    api.MessageRoleUser,
+		Kind:    api.MessageKindHostLoopWake,
+		Content: surface.HostLoopWakeSentinel,
+	}}
+	cases := []struct {
+		name      string
+		runCtx    api.CoordinatorRunContext
+		history   []api.Message
+		fullState surface.ImplementSessionState
+		counts    surface.ImplementSessionState
+		wantDWR   bool
+	}{
+		{
+			name:    "wrapup_synthesis_ready_does_not_promise_direct_work",
+			history: hostCycleHistory,
+			fullState: surface.ImplementSessionState{
+				WorkersInFlight:        1,
+				WrapupGatesLoaded:      true,
+				BatchReadyForSynthesis: true,
+				BatchPhase:             "synthesize",
+			},
+			counts: surface.ImplementSessionState{
+				WorkersInFlight: 1,
+				BatchPhase:      "synthesize",
+			},
+			wantDWR: false,
+		},
+		{
+			name:    "wrapup_open_repair_returns_to_investigate",
+			history: hostCycleHistory,
+			fullState: surface.ImplementSessionState{
+				WorkersInFlight:           1,
+				WrapupGatesLoaded:         true,
+				OpenRepairSinceUserIntent: true,
+			},
+			counts: surface.ImplementSessionState{
+				WorkersInFlight: 1,
+			},
+			wantDWR: true,
+		},
+		{
+			name:    "declared_orchestrate_mode_never_promises_direct_work",
+			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyOrchestrate},
+			history: hostCycleHistory,
+			fullState: surface.ImplementSessionState{
+				WorkersInFlight: 1,
+			},
+			counts: surface.ImplementSessionState{
+				WorkersInFlight: 1,
+			},
+			wantDWR: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := &api.Session{ID: "s-" + tc.name, AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild}
+			// Independently resolve post-settlement turn with full non-worker routing state.
+			settled := tc.fullState
+			settled.WorkersInFlight = 0
+			settled.WorkersDelivered = 0
+			settled.DeliveredJobIDs = nil
+			settled.PendingOverlayIDs = nil
+			postProfile := surface.ResolveTurnProfile(tc.runCtx, sess, tc.history, settled)
+			postAdmits := surface.SurfaceAdmitsProductWrites(postProfile.SurfaceID)
+			if postAdmits != tc.wantDWR {
+				t.Fatalf("independent post-settlement surface %q admits=%v, want %v", postProfile.SurfaceID, postAdmits, tc.wantDWR)
+			}
+
+			plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surface.SurfaceImplementPark}, 1)
+			testutil.FailErr(t, "CompileToolPlan", err)
+
+			loop := NewPromptLoopForTest(PromptLoopDeps{
+				Context: ContextDeps{
+					OrchestrateCounts: func(context.Context, *api.Session) surface.ImplementSessionState {
+						return tc.counts
+					},
+				},
+				Projection: ProjectionDeps{
+					AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+				},
+				Closeout: CloseoutDeps{
+					RejectFmt: rejectFmt,
+				},
+			})
+			st := &promptLoopTurnState{
+				coordinatorFrame:    inject.CoordinatorTurnFrame{RunContext: tc.runCtx},
+				turnToolPlan:        plan,
+				turnImplState:       tc.fullState,
+				turnImplStateLoaded: true,
+			}
+			baseTC := tools.ToolContext{
+				Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
+				Turn: tools.InvocationTurn{
+					TurnSurfaceID: surface.SurfaceImplementPark,
+					TurnToolPlan:  plan,
+				},
+			}
+			out, execErr := loop.Batch.executeToolCallsInTurn(
+				t.Context(), sess, sess.ID,
+				[]api.ToolCall{{ID: "c-write", Name: "write", Args: map[string]any{"path": "src/a.go", "content": "x"}}},
+				baseTC, tc.history, "go", "", surface.SurfaceImplementPark, st,
+			)
+			testutil.FailErr(t, "executeToolCallsInTurn", execErr)
+
+			var body string
+			for _, msg := range out.history {
+				if msg.ToolResult != nil && msg.ToolResult.ToolCallID == "c-write" {
+					body = msg.Content
+					break
+				}
+			}
+			if !strings.Contains(body, "Code: COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
+				t.Fatalf("missing COORDINATOR_ORCHESTRATE_WRITE_DENIED:\n%s", body)
+			}
+			hasReturnClause := strings.Contains(body, "You work directly again when no worker is running and no result is waiting.")
+			if hasReturnClause != postAdmits {
+				t.Fatalf("delivered refusal return clause=%v disagrees with independent post-settlement surface %q (admits=%v):\n%s",
+					hasReturnClause, postProfile.SurfaceID, postAdmits, body)
+			}
+		})
+	}
+}

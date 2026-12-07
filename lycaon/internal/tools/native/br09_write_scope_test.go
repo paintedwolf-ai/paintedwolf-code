@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -99,6 +100,41 @@ func TestBR09AssertMkdirWritePathOnOrchestrateVsInvestigate(t *testing.T) {
 	invCtx.Turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate
 	if _, err := assertMkdirWritePath(t.Context(), boundary, invCtx, filepath.Join("Books"), coordinatorProfileID); err != nil {
 		t.Fatalf("implement_investigate mkdir should be admitted, got %v", err)
+	}
+}
+
+func TestBR09SurfaceAdmitsProductWritesMatchesActualWriteScopeForAllSurfaces(t *testing.T) {
+	dir := t.TempDir()
+	profiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		t.Fatalf("LoadToolProfiles: %v", err)
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
+	boundary.SetPathScopes(sandbox.PathScopeRegistry{
+		toolcontract.CoordinatorProductWriteScope: {Write: []string{"**"}},
+	})
+	cat, err := surfacecatalog.Load()
+	if err != nil {
+		t.Fatalf("surfacecatalog.Load: %v", err)
+	}
+	checked := 0
+	for _, surfID := range cat.SurfaceIDs() {
+		if surfID == "no_folder_allowlist" {
+			continue
+		}
+		checked++
+		tctx := tools.ToolContext{
+			Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
+			Turn:     tools.InvocationTurn{TurnSurfaceID: surfID},
+		}
+		admitted := AssertToolWriteScope(t.Context(), boundary, tctx, dir, "src/app.go", "src/app.go", "write") == nil
+		want := surface.SurfaceAdmitsProductWrites(surfID)
+		if admitted != want {
+			t.Fatalf("surface %q: AssertToolWriteScope admitted=%v, SurfaceAdmitsProductWrites=%v", surfID, admitted, want)
+		}
+	}
+	if checked < 20 {
+		t.Fatalf("checked only %d surfaces, expected full coordinator catalog", checked)
 	}
 }
 

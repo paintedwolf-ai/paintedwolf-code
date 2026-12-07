@@ -53,6 +53,8 @@ type promptLoopTurnState struct {
 	agentEnabledNoticeDelivered bool
 	coordinatorFrame            inject.CoordinatorTurnFrame
 	machine                     inject.Machine
+	turnImplState               surface.ImplementSessionState
+	turnImplStateLoaded         bool
 
 	turnStreamState
 	turnBatchState
