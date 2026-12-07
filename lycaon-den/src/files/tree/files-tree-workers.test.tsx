@@ -399,7 +399,7 @@ describe("FilesTree Workers section UI", () => {
     // Simulate applySourceViewIntent persisting the replayed disclosure on viewState.
     vi.mocked(fixture.client.applySourceViewIntent).mockImplementation(async (_project, _id, req) => {
       const base = await fixture.client.getSourceView("p1", "view-1");
-      if (req.kind === "tree" && req.command.kind === "disclose") {
+      if (base.kind === "tree" && req.kind === "tree" && req.command.kind === "disclose") {
         return { ...base, intent: { ...base.intent, disclosures: req.command.disclosures } };
       }
       return base;
