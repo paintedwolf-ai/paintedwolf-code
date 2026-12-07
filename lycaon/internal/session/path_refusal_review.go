@@ -115,6 +115,10 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 		singleReview = &reviews[0]
 		unlock := singleReview.gate.LockPublish(singleReview.invokingSessionID, singleReview.key)
 		defer unlock()
+		if b.hasActiveAsk(singleReview.invokingSessionID, singleReview.key) {
+			published = true
+			return
+		}
 		if begin, existing := singleReview.gate.Begin(singleReview.invokingSessionID, singleReview.key, ""); begin == approvalstate.SandboxAskJoin {
 			if !checkpointTerminal(ctx, b.Checkpoints, existing) {
 				published = true
