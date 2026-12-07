@@ -126,6 +126,20 @@ Every release tag clears the same gate:
 6. The [desktop self-upgrade gate](#desktop-self-upgrade-release-gate) passes on
    the signed candidate before publication.
 
+## Local models
+
+Local model weights are not in the normal installers; each size (Small, Medium,
+Large) is a signed bundle published on its own, once that size passes its own
+go/no-go, so a failing size never holds back the others. After a bundle's
+immutable objects are published, `scripts/generation/publish_bundle.py --print-pin`
+emits its pin, which is added to
+[`release-pins.json`](../../lycaon/internal/llm/providers/nativegen/release-pins.json);
+the app offers only pinned sizes and checks the pinned digest, then the
+signature, before loading. Staging supplies the matching public authority
+through `BIALY_GENERATION_AUTHORITY`. The offline installer carries one
+authenticated size, selected at staging. Sizes without a pin stay available
+for hardware assessment and signed offline import.
+
 ## Halts and recovery
 
 A halt stops new installs and stops clients from discovering the bad version; it
