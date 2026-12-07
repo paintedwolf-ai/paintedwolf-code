@@ -329,8 +329,13 @@ def _cancel_state(env, monitor):
                     roles.append({'role':frame.getRoleName(), 'showing':frame.getState().contains(pyatspi.STATE_SHOWING)})
     except Exception as issue:
         roles.append({'error': type(issue).__name__})
+    try:
+        active_executable = Path('/proc',str(active_pid),'exe').resolve(strict=True).name if active_pid else None
+    except OSError:
+        active_executable = None
     return {'backend_owners': owners, 'active_pid':active_pid, 'active_is_backend':active_pid in known,
-            'active_executable':Path('/proc',str(active_pid),'exe').resolve().name if active_pid else None,
+            'active_executable':active_executable,
+            'open_calls': len(re.findall(r'member=OpenFile\b', monitor_log)),
             'responses':re.findall(r'member=Response\s+uint32 (\d+)',monitor_log)[-8:], 'portal_windows':roles[:12]}
 
 
