@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import tempfile
 import time
+import struct
+import zlib
 import uuid
 
 from .app import InstalledApp
@@ -75,23 +77,33 @@ def document_script(name, token):
             + "\n" + FORMATS[name] + "\nassert observed == token\nprint(observed)")
 
 
+def oversize_png():
+    # A real 4097-by-1 one-bit row crosses the documented edge cap by one pixel.
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (bytes.fromhex("89504e470d0a1a0a")
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 4097, 1, 1, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(514))) + chunk(b"IEND", b""))
+
+
 def call(code):
     return {"name": "python", "arguments": {"code": code}}
 
 
-def one_turn(turn, provider, label, code, marker=None, stop=None):
-    seen = {r["message_id"] for r in invocations(turn.app, turn.session_id, ["python"])}
-    provider.calls = [call(code)]
+def one_turn(turn, provider, label, code=None, marker=None, stop=None, visual=False):
+    name = "view_image" if visual else "python"
+    seen = {r["message_id"] for r in invocations(turn.app, turn.session_id, [name])}
+    provider.calls = [{"name": name, "arguments": {"path": "wide.png"}}] if visual else [call(code)]
     turn.submit()
     deadline = time.monotonic() + 100
     while time.monotonic() < deadline:
-        found = [r for r in invocations(turn.app, turn.session_id, ["python"], include_result=True)
+        found = [r for r in invocations(turn.app, turn.session_id, [name], include_result=True)
                  if r["message_id"] not in seen]
         if found:
             break
         time.sleep(0.25)
     else:
-        return {"label": label, "passed": False, "error": "No new installed Python result"}
+        return {"label": label, "passed": False, "error": f"No new installed {name} result"}
     row = found[0]
     try:
         body = json.loads(row["content"])
@@ -122,7 +134,7 @@ def observe(binding):
     with tempfile.TemporaryDirectory(prefix="pw-document-project-") as directory:
         with ProviderFixture.gui([call("print(1)")]) as provider:
             try:
-                with app, GuiToolTurn(app, provider, Path(directory)) as turn:
+                with app, GuiToolTurn(app, provider, Path(directory), vision=True) as turn:
                     observations["session_id"] = turn.session_id
                     for name in FORMATS:
                         marker = token + "-" + name
@@ -139,6 +151,12 @@ def observe(binding):
                         marker = token + "-after-" + name
                         observations["cases"].append(one_turn(turn, provider, marker,
                             document_script("pdf", marker), marker=marker))
+                    (turn.workspace / "wide.png").write_bytes(oversize_png())
+                    observations["cases"].append(one_turn(turn, provider, "oversized-input",
+                        stop="IMAGE_DIMENSIONS_EXCEEDED", visual=True))
+                    marker = token + "-after-oversize"
+                    observations["cases"].append(one_turn(turn, provider, "after-oversized-input",
+                        document_script("pdf", marker), marker=marker))
                     observations["final_health"] = app.request("GET", "/health")["status"]
             except (OSError, ValueError) as error:
                 observations["error"] = str(error)
