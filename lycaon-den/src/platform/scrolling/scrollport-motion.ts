@@ -655,6 +655,17 @@ class ScrollportMotion {
     this.extent.invalidateGeometry();
     this.extent.measureGeometry(() => {
       this.input.reconcileLease();
+      const trace = (window as Window & { __denTailBoundaryTrace?: { active: boolean; leases?: string[] } }).__denTailBoundaryTrace;
+      if (trace?.active && this.viewport.classList.contains("den-chat-stream")) {
+        const leases = trace.leases ??= [];
+        if (leases.length < 120) leases.push(JSON.stringify({
+          time: Math.round(performance.now()), offset: this.viewport.scrollTop,
+          held: this.extent.extentHoldAppliedPx, last: this.extent.lastMeasuredTail,
+          active: this.extent.hasActiveLease("direct_input"), pending: !!this.pendingCorrectionLease,
+          contraction: this.extent.hasActiveLease("undeclared_contraction"), thumb: this.input.isThumbGestureActive(),
+          clamped: this.clampDetected, intended: this.intendedOffsetY,
+        }));
+      }
       if (!this.pendingCorrectionLease) this.input.reconcileGrowingViewportTail();
       const clampedOnLayout = this.isNativelyClamped(this.viewport.scrollTop);
       if (clampedOnLayout) {

@@ -21,7 +21,7 @@ permissions:
 
 # Keep this nonpublishing replay separate from the scheduled nightly.
 concurrency:
-  group: r11-approval-viewport-repeated-${{ inputs.suite }}
+  group: r11-approval-lease-observations-${{ inputs.suite }}
   cancel-in-progress: false
 
 jobs:

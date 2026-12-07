@@ -235,7 +235,7 @@ webE2e("composer asks and approvals cannot publish space below the transcript", 
   await expectTranscriptTailBounded(page);
   const trace = await stopTailBoundaryTrace(page);
   expect(trace.overflow.length).toBeGreaterThan(2);
-  expect(Math.max(...trace.overflow), JSON.stringify(trace.samples.filter((sample) => sample.overflow > 2)))
+  expect(Math.max(...trace.overflow), JSON.stringify({samples:trace.samples.filter((sample) => sample.overflow > 2), leases:(trace as typeof trace & {leases?: string[]}).leases}))
     .toBeLessThanOrEqual(2);
 });
 
@@ -317,7 +317,7 @@ webE2e("approval resolution cannot leave the viewport below the transcript", asy
   await expectTranscriptTailBounded(page);
   const trace = await stopTailBoundaryTrace(page);
   expect(trace.overflow.length).toBeGreaterThan(2);
-  expect(Math.max(...trace.overflow), JSON.stringify(trace.samples.filter((sample) => sample.overflow > 2)))
+  expect(Math.max(...trace.overflow), JSON.stringify({samples:trace.samples.filter((sample) => sample.overflow > 2), leases:(trace as typeof trace & {leases?: string[]}).leases}))
     .toBeLessThanOrEqual(2);
 
   await apiSeedSessionTranscript(
@@ -387,7 +387,7 @@ webE2e("delayed transcript content cannot publish scroll space past its end", as
 
   const trace = await stopTailBoundaryTrace(page);
   expect(trace.overflow.length).toBeGreaterThan(2);
-  expect(Math.max(...trace.overflow), JSON.stringify(trace.samples.filter((sample) => sample.overflow > 2)))
+  expect(Math.max(...trace.overflow), JSON.stringify({samples:trace.samples.filter((sample) => sample.overflow > 2), leases:(trace as typeof trace & {leases?: string[]}).leases}))
     .toBeLessThanOrEqual(2);
 });
 
