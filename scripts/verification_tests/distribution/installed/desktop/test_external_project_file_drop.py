@@ -48,7 +48,7 @@ class ExternalProjectDrop(unittest.TestCase):
             row = ui.find.return_value.parent
             row.getRole.return_value = ui.api.ROLE_LIST_ITEM
             ui.windows.return_value = [(1, object())]
-            ui.descendants.return_value = []
+            ui.descendants.side_effect = lambda target, *args: [row] if target is row else []
             calls = []
 
             def message(_stream):
@@ -56,7 +56,7 @@ class ExternalProjectDrop(unittest.TestCase):
                 if len(calls) == 1:
                     return {"event": "ready", "x": "1" if problem == "coordinate" else 1, "y": 2}
                 path, = (root / "drag input").iterdir()
-                row.name = path.name if problem == "basename" else str(path.relative_to(root))
+                row.name = {"basename": path.name, "absolute": str(path)}.get(problem, str(path.relative_to(root)))
                 return {"event": "offered", "uri": "wrong" if problem == "uri" else path.as_uri()}
 
             with (
@@ -75,7 +75,7 @@ class ExternalProjectDrop(unittest.TestCase):
         result = self.run_drop()
         self.assertTrue(result["source_offered_uri"] and result["attachment_removed"])
         self.assertTrue(result["file"].startswith("drag input/drop-"))
-        for problem, error in (("uri", CaseFailed), ("basename", CaseFailed),
+        for problem, error in (("uri", CaseFailed), ("basename", CaseFailed), ("absolute", CaseFailed),
                                ("coordinate", CaseUnavailable), ("timeout", CaseUnavailable)):
             with self.subTest(problem=problem), self.assertRaises(error):
                 self.run_drop(problem)
