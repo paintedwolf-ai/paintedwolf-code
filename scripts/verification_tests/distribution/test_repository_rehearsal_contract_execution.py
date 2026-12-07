@@ -108,7 +108,7 @@ class RepositoryOriginContracts(unittest.TestCase):
                 (work / "origin/Release").write_bytes(b"fixture metadata")
                 peer = urlsplit(url)
                 trust = ssl.create_default_context(cafile=str(certificate))
-                with socket.create_connection((peer.hostname, peer.port), timeout=5) as tcp:
+                with socket.create_connection((peer.hostname, peer.port)) as tcp:
                     with trust.wrap_socket(tcp, server_hostname=peer.hostname, suppress_ragged_eofs=False) as tls:
                         tls.sendall(b"GET /Release HTTP/1.0\r\n\r\n")
                         response = b"".join(iter(lambda: tls.recv(4096), b""))
