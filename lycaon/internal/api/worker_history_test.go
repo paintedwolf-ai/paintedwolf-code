@@ -334,8 +334,7 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	testutil.FailErr(t, "create other session", err)
 
 	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
-	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-audit"}, workerrecords.CreateSpec{
-		ProjectID:      env.projectID,
+	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-audit"}, workerrecords.WorkerSpec{
 		Name:           "audit",
 		AgentType:      "implementer",
 		ScopeMode:      "write",
@@ -376,32 +375,39 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 		testutil.FailErr(t, "enqueue "+task.ID, err)
 	}
 
-	_, err = env.records.StartRound(ctx, coord, workerrecords.Op{ID: "r1"}, created.WorkerID, workerrecords.RoundStart{
+	settleRound := func(jobID string) {
+		t.Helper()
+		now := timelayout.Format(time.Now().UTC())
+		resID := uuid.NewString()
+		_, err := env.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resID, jobID, now)
+		testutil.FailErr(t, "insert result "+resID, err)
+		_, err = db.New(env.sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+			SettledAt: db.NullString(now),
+			JobID:     jobID,
+		})
+		testutil.FailErr(t, "settle "+jobID, err)
+	}
+
+	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "r1"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID: job1, ExecutionTarget: "local",
 	})
-	testutil.FailErr(t, "start round 1", err)
-	_, err = env.records.SettleRound(ctx, coord, workerrecords.Op{ID: "s1"}, created.WorkerID, workerrecords.RoundSettlement{
-		JobID: job1, ResultID: uuid.NewString(), SettledAt: timelayout.Now(),
-	})
-	testutil.FailErr(t, "settle round 1", err)
+	testutil.FailErr(t, "admit round 1", err)
+	settleRound(job1)
 	_, err = env.records.StartRound(ctx, coord, workerrecords.Op{ID: "r2"}, created.WorkerID, workerrecords.RoundStart{
 		JobID: job2, ExecutionTarget: "local", Instruction: "Second pass",
 	})
 	testutil.FailErr(t, "start round 2", err)
-	_, err = env.records.SettleRound(ctx, coord, workerrecords.Op{ID: "s2"}, created.WorkerID, workerrecords.RoundSettlement{
-		JobID: job2, ResultID: uuid.NewString(), SettledAt: timelayout.Now(),
-	})
-	testutil.FailErr(t, "settle round 2", err)
+	settleRound(job2)
 
 	// Persist round 1 (by SourceToolCallID) and round 2 (by host "task:" call ID) worker summaries.
-	testutil.FailErr(t, "append round summaries", env.store.Transcript.Append(ctx, env.sessionID,
+	testutil.FailErr(t, "append round summaries", env.store.Transcript.AppendMessages(ctx, env.sessionID,
 		wire.Message{
 			ID: uuid.NewString(), Role: wire.MessageRoleTool, Content: "round 1 envelope",
 			ToolResult: &wire.ToolResult{Tool: "task", ToolCallID: "call-r1", Content: "round 1 envelope"},
 			WorkerSummary: &wire.WorkerSummaryMeta{
 				WorkerID: job1, ChildSessionID: env.childID, AgentType: "implementer",
 				Status: wire.WorkerSummaryStatusComplete, Envelope: "Round 1 completed cleanly.",
-				Grounding: &wire.CitationGrounding{Verified: 2, Total: 2},
+				Grounding: &wire.CitationGrounding{Traced: true},
 			},
 			CreatedAt: base.Add(10 * time.Second),
 		},
@@ -462,7 +468,7 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	if len(hist.Rounds) != 2 {
 		t.Fatalf("rounds = %d, want 2", len(hist.Rounds))
 	}
-	if hist.Rounds[0].WorkerSummary == nil || hist.Rounds[0].WorkerSummary.Envelope != "Round 1 completed cleanly." || hist.Rounds[0].WorkerSummary.Grounding == nil || hist.Rounds[0].WorkerSummary.Grounding.Verified != 2 {
+	if hist.Rounds[0].WorkerSummary == nil || hist.Rounds[0].WorkerSummary.Envelope != "Round 1 completed cleanly." || hist.Rounds[0].WorkerSummary.Grounding == nil || !hist.Rounds[0].WorkerSummary.Grounding.Traced {
 		t.Fatalf("round 1 worker_summary = %+v", hist.Rounds[0].WorkerSummary)
 	}
 	if hist.Rounds[1].WorkerSummary == nil || hist.Rounds[1].WorkerSummary.Envelope != "Round 2 host-pair summary." || hist.Rounds[1].WorkerSummary.Status != wire.WorkerSummaryStatusPartial {
