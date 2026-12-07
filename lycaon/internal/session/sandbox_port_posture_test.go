@@ -152,7 +152,7 @@ func TestPortBrokersProvenanceNuances(t *testing.T) {
 
 		b := newPortBrokers(gate.PostureStrict, fixedProvenance{owned: map[uint16]bool{8000: true}})
 		checkpoints := &cannedWriteRootCheckpoints{approve: false}
-		b.loopback.Checkpoints = checkpoints
+		b.network.Checkpoints = checkpoints
 		first := b.connect(t, "chat-strict", 8000)
 		if first.Authorized || !first.Raised || checkpoints.requested == nil {
 			t.Fatalf("strict connect to an owned service: %+v, want a denied ask", first)
@@ -587,12 +587,13 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "approvals.yaml")
 	approvalStore, err := settings.NewApprovalStoreAt(storePath)
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	gateStore := settings.NewRuleApprovalGate(approvalStore)
+	gateStore := settings.NewRuleApprovalGate(approvalStore, settings.Sources{})
+	ruleGate := gateStore.(*settings.RuleApprovalGate)
 
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
-	listenRT.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionListen)
-	loopbackRT.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionConnect)
+	listenRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionListen)
+	loopbackRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
 
 	broker := &LocalNetworkCheckpointBroker{
 		Listen:   listenRT,

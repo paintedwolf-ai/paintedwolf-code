@@ -25,7 +25,7 @@ func authorityKnownType(t reflect.Type) bool {
 	case reflect.TypeFor[socketref.Binding](), reflect.TypeFor[socketref.Enforcement](), reflect.TypeFor[string](), reflect.TypeFor[bool](), reflect.TypeFor[int](), reflect.TypeFor[uint16](), authorityTimeType,
 		reflect.TypeFor[ApprovalOption](), reflect.TypeFor[ApprovalOptionKind](), reflect.TypeFor[ApprovalOptionRung](), reflect.TypeFor[ApprovalOptionDecision](),
 		reflect.TypeFor[ApprovalGrantScope](), reflect.TypeFor[ApprovalAuthorityDelta](), reflect.TypeFor[AuthorityDeltaKind](),
-		reflect.TypeFor[ApprovalGrant](), reflect.TypeFor[ApprovalGrantPredicate](), reflect.TypeFor[ApprovalGrantWitness](),
+		reflect.TypeFor[ApprovalGrant](), reflect.TypeFor[ApprovalGrantPredicate](), reflect.TypeFor[LocalPort](), reflect.TypeFor[ApprovalGrantWitness](),
 		reflect.TypeFor[ApprovalSocketTarget](), reflect.TypeFor[ApprovedWriteRootCreation](), reflect.TypeFor[DirectIPLease](),
 		reflect.TypeFor[ApprovalControlPlaneAccess](), reflect.TypeFor[confine.ControlPlaneAccessBinding](),
 		reflect.TypeFor[confine.ControlPlaneSubject](), reflect.TypeFor[confine.FilesystemAccess](), reflect.TypeFor[GrantedPathDelta](), reflect.TypeFor[pathgrant.Access](), reflect.TypeFor[AskQuietDelta](), reflect.TypeFor[TrustDestinationDelta](),

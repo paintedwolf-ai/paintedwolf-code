@@ -21,7 +21,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // provenanceFixture is a host whose socket table, launch lineage, and
