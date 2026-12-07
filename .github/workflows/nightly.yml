@@ -19,9 +19,9 @@ on:
 permissions:
   contents: read
 
-# One run at a time: a newer run replaces a pending one, and a running one finishes.
+# Keep this nonpublishing replay separate from the scheduled nightly.
 concurrency:
-  group: nightly
+  group: r11-readiness-nightly-${{ inputs.suite }}
   cancel-in-progress: false
 
 jobs:
