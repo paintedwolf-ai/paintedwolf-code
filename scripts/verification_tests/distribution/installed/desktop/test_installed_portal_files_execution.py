@@ -602,6 +602,41 @@ class PortalFileDriverTests(unittest.TestCase):
                 desktop_portal_files._click_open_folder(_BrokenUI())
             self.assertEqual(ctx.exception.observations, {"visible_push_buttons": ["Settings"]})
 
+    def test_picker_activates_only_the_exact_fixture_folder_and_accept_control(self):
+        for accept_action in (True, False):
+            with self.subTest(accept_action=accept_action):
+                def node(name, x, *, children=(), role=0):
+                    accessible = _FakeNode(role, name, children=list(children))
+                    extent = SimpleNamespace(x=x, y=10, width=8, height=4)
+                    accessible.queryComponent = lambda: SimpleNamespace(getExtents=lambda _: extent)
+                    return accessible
+                accept = node("Select", 120, role=1)
+                accept.queryAction = lambda: _FakeAction(succeed=accept_action)
+                portal = node("xdg-desktop-portal-gtk", 0, children=[
+                    node("Home", 20), node("probe-extra", 40), node("probe", 80), accept,
+                ])
+                desktop_node = node("Desktop", 0, children=[node("Other application", 10), portal])
+                atspi = SimpleNamespace(Registry=SimpleNamespace(getDesktop=lambda _: desktop_node),
+                                        DESKTOP_COORDS=0, ROLE_PUSH_BUTTON=1)
+                with mock.patch.dict(sys.modules, {"pyatspi": atspi}), \
+                        mock.patch.object(desktop_portal_files.subprocess, "run") as run, \
+                        mock.patch.object(desktop_portal_files.time, "sleep"):
+                    result = desktop_portal_files._select_portal_folder_via_ui({}, "99", Path("/tmp/probe"))
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(commands[0], ["xdotool", "windowactivate", "--sync", "99"])
+                positions = [cmd[3] for cmd in commands if cmd[1] == "mousemove"]
+                self.assertEqual(positions, ["24", "84"] if accept_action else ["24", "84", "124"])
+                self.assertEqual(result, {"clicked_button": "Select", "target_dir": "/tmp/probe"})
+
+    def test_picker_with_no_accessible_accept_button_uses_the_portal_keyboard(self):
+        atspi = SimpleNamespace(Registry=SimpleNamespace(getDesktop=lambda _: _FakeNode(0, "Desktop")))
+        with mock.patch.dict(sys.modules, {"pyatspi": atspi}), \
+                mock.patch.object(desktop_portal_files.subprocess, "run") as run, \
+                mock.patch.object(desktop_portal_files.time, "sleep"):
+            result = desktop_portal_files._select_portal_folder_via_ui({}, "42", Path("/tmp/probe"))
+        self.assertIsNone(result["clicked_button"])
+        self.assertEqual(run.call_args.args[0], ["xdotool", "key", "--clearmodifiers", "Return"])
+
     def test_parse_accepted_folder_uris_and_small_screen_return_driver(self):
         accepted_log = (
             'signal time=2.0 sender=:1.8 -> destination=:1.4 serial=30 '
@@ -630,6 +665,12 @@ class PortalFileDriverTests(unittest.TestCase):
         fake_app = _FakeApp()
         fake_app.observations["session"] = {"Display": ":0", "Type": "x11"}
 
+        selected = []
+        def select_folder(_env, _wid, path):
+            self.assertTrue(path.is_dir())
+            selected.append(path)
+            return {"clicked_button": "Select"}
+
         class _FakeMonitor:
             def __init__(self, _env):
                 pass
@@ -638,7 +679,7 @@ class PortalFileDriverTests(unittest.TestCase):
             def __exit__(self, *args):
                 return False
             def snapshot(self):
-                return accepted_log
+                return accepted_log.replace("file:///home/paintedwolf-test/d253-pick-folder", selected[-1].as_uri())
 
         def fake_run(cmd, **kwargs):
             if cmd[0] == "/usr/bin/xrandr" and "--current" in cmd:
@@ -662,7 +703,7 @@ class PortalFileDriverTests(unittest.TestCase):
             mock.patch.object(desktop_portal_files, "_dismiss_onboarding", return_value=[]),
             mock.patch.object(desktop_portal_files, "_navigate_to_home_for_open_folder", return_value=[]),
             mock.patch.object(desktop_portal_files, "_click_open_folder", return_value="Open a folder\u2026"),
-            mock.patch.object(desktop_portal_files, "_select_portal_folder_via_ui", return_value={"clicked_button": "Select"}),
+            mock.patch.object(desktop_portal_files, "_select_portal_folder_via_ui", side_effect=select_folder),
             mock.patch.object(desktop_portal_files, "_verify_app_alive_and_focused", return_value={"health": 200}),
             mock.patch.object(desktop_portal_files.subprocess, "run", side_effect=fake_run),
             mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
@@ -671,4 +712,5 @@ class PortalFileDriverTests(unittest.TestCase):
         self.assertTrue(res["small_screen_constrained"])
         self.assertEqual(res["viewport"], "800x600")
         self.assertEqual(res["response_code"], 0)
-        self.assertEqual(res["returned_folder_path"], "/home/paintedwolf-test/d253-pick-folder")
+        self.assertEqual(res["returned_folder_path"], str(selected[0]))
+        self.assertFalse(selected[0].exists())
