@@ -68,15 +68,16 @@ function PathAccessRow(props: {
   const showRequested = () =>
     Boolean(props.subject.requested && props.subject.requested !== props.subject.path);
 
-  createEffect(() => {
-    // Track pickIndex so the chosen segment stays scrolled into view inside the 3-line box.
-    const idx = pickIndex();
-    if (!boxEl) return;
-    const chosen = boxEl.querySelector<HTMLButtonElement>(`[data-seg="${idx}"]`);
-    if (!chosen) return;
-    const target = Math.max(0, chosen.offsetTop - boxEl.offsetTop - boxEl.clientHeight / 2);
-    boxEl.scrollTop = target;
-  });
+  createEffect(
+    () => pickIndex(),
+    (idx) => {
+      if (!boxEl) return;
+      const chosen = boxEl.querySelector<HTMLButtonElement>(`[data-seg="${idx}"]`);
+      if (!chosen) return;
+      const target = Math.max(0, chosen.offsetTop - boxEl.offsetTop - boxEl.clientHeight / 2);
+      boxEl.scrollTop = target;
+    },
+  );
 
   return (
     <div class="den-approval-path-row" data-testid={`approval-path-subject-${props.index}`}>
@@ -116,7 +117,7 @@ function PathAccessRow(props: {
                 data-seg={j}
                 data-rung={rungForSeg()}
                 aria-label={fullPath()}
-                aria-pressed={isPicked()}
+                aria-pressed={isPicked() ? "true" : "false"}
                 title={fullPath()}
                 disabled={props.disabled || isLocked()}
                 onClick={() => props.onSelectRung(rungForSeg())}
@@ -152,7 +153,7 @@ function PathAccessRow(props: {
           <span class="den-approval-path-steps">
             <DenButton
               variant="secondary"
-              size="compact"
+              compact
               class="den-approval-path-step"
               data-testid={`approval-path-wider-${props.index}`}
               aria-keyshortcuts="Alt+ArrowUp"
@@ -163,7 +164,7 @@ function PathAccessRow(props: {
             </DenButton>
             <DenButton
               variant="secondary"
-              size="compact"
+              compact
               class="den-approval-path-step"
               data-testid={`approval-path-narrower-${props.index}`}
               aria-keyshortcuts="Alt+ArrowDown"
