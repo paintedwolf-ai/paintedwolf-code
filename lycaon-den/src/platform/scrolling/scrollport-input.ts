@@ -13,6 +13,7 @@ type InputPorts = {
   measureGeometry<T>(run: () => T): T;
   nativeMaxOffsetY(): number;
   reconcilePinnedTail(): void;
+  commitTailBound(offset: number): void;
   scheduleTailBoundReconcile(attempts: number): void;
   handOffHeldRange(offset: number, caller: string): void;
   directInputFloor(): number;
@@ -38,6 +39,7 @@ export class ScrollportInput {
   private nativeInputQuietAt = 0;
   private pointerReseatArmed = false;
   private directInputLease: ExtentLease | undefined;
+  private lastViewportTail: { height: number; offset: number } | undefined;
   private disposed = false;
   constructor(readonly host: HTMLElement, readonly viewport: HTMLElement, private readonly ports: InputPorts) {}
 
@@ -221,6 +223,18 @@ export class ScrollportInput {
       this.releaseDirectInputLease("direct_input:expired");
       if (hadHold) this.ports.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
     }
+  }
+
+  reconcileGrowingViewportTail(height: number, tail: number): void {
+    const previous = this.lastViewportTail;
+    this.lastViewportTail = { height, offset: tail };
+    if (!previous || !this.directInputLease || this.thumbGestureActive || height <= previous.height) return;
+    const offset = this.viewport.scrollTop;
+    if (offset <= tail || offset > previous.offset + SCROLL_EPSILON_PX) return;
+    // Growing into an unchanged content end must not turn a wheel's old offset into blank range.
+    if (Math.abs(height + tail - previous.height - previous.offset) > SCROLL_EPSILON_PX) return;
+    this.directInputLease.lower(tail, "direct_input:viewport_grew_at_tail");
+    this.ports.commitTailBound(tail);
   }
 
   private dispatchDirectInput(): void {
