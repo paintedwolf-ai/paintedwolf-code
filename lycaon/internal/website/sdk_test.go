@@ -3,6 +3,7 @@ package website
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -253,6 +254,19 @@ func TestMergeSDKRejectsOverlayDrift(t *testing.T) {
 		overlay.UnitKinds["absent/kind"] = SDKOverlayUnitKind{UnitIDForm: "x", Description: "stale"}
 		if _, err := MergeSDK(root, overlay); err == nil || !strings.Contains(err.Error(), "absent/kind") {
 			t.Fatalf("stale unit kind accepted: %v", err)
+		}
+	})
+	t.Run("every drifted row in one report", func(t *testing.T) {
+		overlay := completeSDKOverlay(t, root)
+		fact, gate := firstKey(t, overlay.OARFacts), firstKey(t, overlay.Gates)
+		delete(overlay.OARFacts, fact)
+		delete(overlay.Gates, gate)
+		overlay.Packs["absent/pack"] = SDKOverlayEntry{Description: "stale"}
+		_, err := MergeSDK(root, overlay)
+		for _, id := range []string{fact, gate, "absent/pack"} {
+			if err == nil || !strings.Contains(err.Error(), strconv.Quote(id)) {
+				t.Errorf("report omits %q: %v", id, err)
+			}
 		}
 	})
 	if _, err := MergeSDK(root, nil); err == nil {

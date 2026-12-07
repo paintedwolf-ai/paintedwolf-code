@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"gopkg.in/yaml.v3"
 )
 
@@ -181,10 +182,10 @@ func MergeCustomization(overlay *CustomizationOverlay, workflows []rawWorkflowYA
 		if w.Attach != nil {
 			attachPolicy = strings.TrimSpace(w.Attach.Policy)
 		}
-		// IsCatalogVisible equivalent: not ambient-attach (session_create).
-		userFacing := attachPolicy != "session_create"
+		// Workflows that attach when a session is created never appear in the catalog.
+		userFacing := attachPolicy != string(workflowdef.AttachPolicySessionCreate)
 		tier := "catalog"
-		if attachPolicy == "session_create" {
+		if !userFacing {
 			tier = "system"
 		}
 		desc := strings.TrimSpace(w.Description)
@@ -201,18 +202,20 @@ func MergeCustomization(overlay *CustomizationOverlay, workflows []rawWorkflowYA
 			UserFacing:  userFacing,
 		})
 	}
-	// Flag overlay descriptions that no longer match a workflow (stale docs copy).
+	// Overlay copy for a workflow the engine no longer ships is stale.
+	shipped := make(map[string]bool, len(workflows))
+	for _, w := range workflows {
+		shipped[w.ID] = true
+	}
+	var stale []string
 	for id := range overlay.Workflows {
-		found := false
-		for _, w := range workflows {
-			if w.ID == id {
-				found = true
-				break
-			}
+		if !shipped[id] {
+			stale = append(stale, id)
 		}
-		if !found {
-			return nil, fmt.Errorf("overlay workflow %q has no matching bundled workflow — remove it from data/customization.overlay.yaml", id)
-		}
+	}
+	if len(stale) > 0 {
+		sort.Strings(stale)
+		return nil, fmt.Errorf("data/customization.overlay.yaml workflows: remove rows for %s", quoteAll(stale))
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].UserFacing != rows[j].UserFacing {

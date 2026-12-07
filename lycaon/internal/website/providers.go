@@ -1,6 +1,7 @@
 package website
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -135,23 +136,26 @@ func MergeProviders(catalog *llm.ProviderConfig, overlay *ProvidersOverlay) (*We
 		return nil, fmt.Errorf("overlay is nil")
 	}
 
-	seenOverlay := map[string]struct{}{}
+	ids := make([]string, 0, len(catalog.Providers))
+	for _, entry := range catalog.Providers {
+		ids = append(ids, entry.ID)
+	}
+	if err := overlayDrift("data/providers.overlay.yaml providers", ids, overlay.Providers, func(OverlayProvider) bool { return true }); err != nil {
+		return nil, err
+	}
+
+	var errs []error
 	usedWebsiteIDs := map[string]string{}
 	providers := make([]WebsiteProvider, 0, len(catalog.Providers)+len(overlay.ExtraProviders))
-
 	for _, entry := range catalog.Providers {
-		meta, ok := overlay.Providers[entry.ID]
-		if !ok {
-			return nil, fmt.Errorf("overlay missing engine provider %q — add it to data/providers.overlay.yaml", entry.ID)
-		}
-		seenOverlay[entry.ID] = struct{}{}
-
+		meta := overlay.Providers[entry.ID]
 		websiteID := entry.ID
 		if meta.WebsiteID != "" {
 			websiteID = meta.WebsiteID
 		}
 		if prev, exists := usedWebsiteIDs[websiteID]; exists {
-			return nil, fmt.Errorf("duplicate website id %q from engine providers %q and %q", websiteID, prev, entry.ID)
+			errs = append(errs, fmt.Errorf("duplicate website id %q from engine providers %q and %q", websiteID, prev, entry.ID))
+			continue
 		}
 		usedWebsiteIDs[websiteID] = entry.ID
 
@@ -163,18 +167,16 @@ func MergeProviders(catalog *llm.ProviderConfig, overlay *ProvidersOverlay) (*We
 		if group == "" {
 			group = deriveGroup(entry)
 		}
-		if group != "local" && group != "cloud" && group != "custom" {
-			return nil, fmt.Errorf("provider %q: invalid group %q", entry.ID, group)
+		if !validGroup(group) {
+			errs = append(errs, fmt.Errorf("provider %q: invalid group %q", entry.ID, group))
+			continue
 		}
-
-		// An AI provider the app never asks a key for must not carry an API-keys
-		// link: the docs would render "create a key" steps for a credential
-		// that does not exist (Vertex is ambient-only; local kinds are
-		// keyless). Fail closed rather than publish the wrong instructions.
+		// A key link for a provider the app asks no key for would render setup
+		// steps for a credential that does not exist.
 		if meta.KeyURL != "" && !entry.RequiresKey() {
-			return nil, fmt.Errorf("provider %q: overlay sets key_url but the app shows no key field for it (requires_api_key is false) — drop key_url from data/providers.overlay.yaml", entry.ID)
+			errs = append(errs, fmt.Errorf("provider %q: overlay sets key_url but the app shows no key field for it — drop key_url from data/providers.overlay.yaml", entry.ID))
+			continue
 		}
-
 		providers = append(providers, WebsiteProvider{
 			ID:             websiteID,
 			Name:           name,
@@ -189,24 +191,24 @@ func MergeProviders(catalog *llm.ProviderConfig, overlay *ProvidersOverlay) (*We
 		})
 	}
 
-	for id := range overlay.Providers {
-		if _, ok := seenOverlay[id]; !ok {
-			return nil, fmt.Errorf("overlay entry %q has no matching engine provider — remove it or add the provider to lycaon/config/packs/painted-wolf/platform/host/providers.yaml", id)
-		}
-	}
-
 	for _, extra := range overlay.ExtraProviders {
 		if extra.ID == "" {
-			return nil, fmt.Errorf("extra_providers entry missing id")
+			errs = append(errs, fmt.Errorf("extra_providers entry missing id"))
+			continue
 		}
 		if prev, exists := usedWebsiteIDs[extra.ID]; exists {
-			return nil, fmt.Errorf("extra provider id %q collides with engine provider %q", extra.ID, prev)
+			errs = append(errs, fmt.Errorf("extra provider id %q collides with engine provider %q", extra.ID, prev))
+			continue
 		}
 		usedWebsiteIDs[extra.ID] = "extra"
-		if extra.Group != "local" && extra.Group != "cloud" && extra.Group != "custom" {
-			return nil, fmt.Errorf("extra provider %q: invalid group %q", extra.ID, extra.Group)
+		if !validGroup(extra.Group) {
+			errs = append(errs, fmt.Errorf("extra provider %q: invalid group %q", extra.ID, extra.Group))
+			continue
 		}
 		providers = append(providers, extra)
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
 	}
 
 	sort.SliceStable(providers, func(i, j int) bool {
@@ -224,6 +226,10 @@ func MergeProviders(catalog *llm.ProviderConfig, overlay *ProvidersOverlay) (*We
 		Groups:    overlay.Groups,
 		Providers: providers,
 	}, nil
+}
+
+func validGroup(group string) bool {
+	return group == "local" || group == "cloud" || group == "custom"
 }
 
 func deriveGroup(entry llm.ProviderEntry) string {

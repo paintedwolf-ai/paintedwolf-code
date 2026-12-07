@@ -4,6 +4,7 @@
 package website
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -239,76 +240,43 @@ func LoadSDKOverlay(path string) (*SDKOverlay, error) {
 }
 
 // MergeSDK combines engine vocabularies with overlay prose, failing closed on
-// drift in either direction.
+// drift in either direction. It reports every drifted section at once.
 func MergeSDK(moduleRoot string, overlay *SDKOverlay) (*WebsiteSDK, error) {
 	if overlay == nil {
 		return nil, fmt.Errorf("overlay is nil")
 	}
 	out := &WebsiteSDK{}
-
-	gateKit, err := mergeGateKit(overlay)
-	if err != nil {
-		return nil, err
+	var errs []error
+	collect := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
 	}
-	out.GateKit = gateKit
-
-	postures, err := loadPostureCatalog(moduleRoot)
-	if err != nil {
-		return nil, err
+	var err error
+	out.GateKit, err = mergeGateKit(overlay)
+	collect(err)
+	out.Postures, err = loadPostureCatalog(moduleRoot)
+	collect(err)
+	out.UnitKinds, err = mergeUnitKinds(overlay)
+	collect(err)
+	out.Packs, err = mergeStockPacks(overlay)
+	collect(err)
+	out.WorkflowDiagnostics, err = loadWorkflowDiagCopy(moduleRoot)
+	collect(err)
+	collect(mergeOARSDK(out, overlay))
+	collect(mergeExtensionDiagnosticsSDK(out, overlay))
+	out.Tools, err = loadNativeToolCatalog(moduleRoot)
+	collect(err)
+	out.Anchors, err = loadAnchorCatalog(moduleRoot)
+	collect(err)
+	out.Surfaces, err = mergeCoordinatorSurfaces(moduleRoot, overlay)
+	collect(err)
+	collect(mergeWorkflowManifestSDK(out, overlay))
+	out.Tutorial, err = loadTutorialPack(moduleRoot)
+	collect(err)
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
 	}
-	out.Postures = postures
-
-	unitKinds, err := mergeUnitKinds(overlay)
-	if err != nil {
-		return nil, err
-	}
-	out.UnitKinds = unitKinds
-
-	packs, err := mergeStockPacks(overlay)
-	if err != nil {
-		return nil, err
-	}
-	out.Packs = packs
-
-	diags, err := loadWorkflowDiagCopy(moduleRoot)
-	if err != nil {
-		return nil, err
-	}
-	out.WorkflowDiagnostics = diags
-	if err := mergeOARSDK(out, overlay); err != nil {
-		return nil, err
-	}
-	if err := mergeExtensionDiagnosticsSDK(out, overlay); err != nil {
-		return nil, err
-	}
-
-	tools, err := loadNativeToolCatalog(moduleRoot)
-	if err != nil {
-		return nil, err
-	}
-	out.Tools = tools
-
-	anchors, err := loadAnchorCatalog(moduleRoot)
-	if err != nil {
-		return nil, err
-	}
-	out.Anchors = anchors
-
-	surfaces, err := mergeCoordinatorSurfaces(moduleRoot, overlay)
-	if err != nil {
-		return nil, err
-	}
-	out.Surfaces = surfaces
-
-	if err := mergeWorkflowManifestSDK(out, overlay); err != nil {
-		return nil, err
-	}
-
-	tutorial, err := loadTutorialPack(moduleRoot)
-	if err != nil {
-		return nil, err
-	}
-	out.Tutorial = tutorial
 	return out, nil
 }
 
@@ -330,66 +298,46 @@ func publicGateKit() (static, prefixes, bundledOnly []string) {
 	return static, prefixes, bundledOnly
 }
 
-// mergeGateKit validates website prose against the gate kit while preserving
-// its static, parameterized, and bundled-only partitions.
+// mergeGateKit attaches website prose to the gate kit while preserving its
+// static, parameterized, and bundled-only partitions.
 func mergeGateKit(overlay *SDKOverlay) (SDKGateKit, error) {
 	static, prefixes, bundledOnly := publicGateKit()
-	seen := map[string]bool{}
+	ids := append(append([]string(nil), static...), prefixes...)
+	if err := overlayDrift("data/sdk.overlay.yaml gates", ids, overlay.Gates, hasDescription); err != nil {
+		return SDKGateKit{}, err
+	}
 	kit := SDKGateKit{BundledOnly: bundledOnly}
 	for _, id := range static {
-		gate, err := overlayGate(overlay, id)
-		if err != nil {
-			return SDKGateKit{}, err
-		}
-		seen[id] = true
-		kit.Static = append(kit.Static, gate)
+		kit.Static = append(kit.Static, SDKGate{ID: id, Description: overlay.Gates[id].Description})
 	}
 	for _, id := range prefixes {
-		gate, err := overlayGate(overlay, id)
-		if err != nil {
-			return SDKGateKit{}, err
-		}
-		seen[id] = true
-		kit.Parameterized = append(kit.Parameterized, gate)
-	}
-	for id := range overlay.Gates {
-		if !seen[id] {
-			return SDKGateKit{}, fmt.Errorf("overlay gate %q is not in the engine gate kit — remove it from data/sdk.overlay.yaml", id)
-		}
+		kit.Parameterized = append(kit.Parameterized, SDKGate{ID: id, Description: overlay.Gates[id].Description})
 	}
 	return kit, nil
 }
 
 func mergeUnitKinds(overlay *SDKOverlay) ([]SDKUnitKind, error) {
 	roots := extpacks.UnitKindRoots()
-	seen := make(map[string]bool, len(roots))
+	usable := func(entry SDKOverlayUnitKind) bool {
+		return strings.TrimSpace(entry.Description) != "" && strings.TrimSpace(entry.UnitIDForm) != ""
+	}
+	if err := overlayDrift("data/sdk.overlay.yaml unit_kinds", roots, overlay.UnitKinds, usable); err != nil {
+		return nil, err
+	}
 	out := make([]SDKUnitKind, 0, len(roots))
 	for _, id := range roots {
-		entry, ok := overlay.UnitKinds[id]
-		if !ok || strings.TrimSpace(entry.Description) == "" {
-			return nil, fmt.Errorf("unit kind %q has no description in data/sdk.overlay.yaml", id)
-		}
-		if strings.TrimSpace(entry.UnitIDForm) == "" {
-			return nil, fmt.Errorf("unit kind %q has no unit_id_form in data/sdk.overlay.yaml", id)
-		}
-		scope := extpacks.ProjectScope(id)
-		scopeToken := scope.String()
-		if scopeToken == "" {
+		scope := extpacks.ProjectScope(id).String()
+		if scope == "" {
 			return nil, fmt.Errorf("unit kind %q has no project-scope class in extpacks", id)
 		}
-		seen[id] = true
+		entry := overlay.UnitKinds[id]
 		out = append(out, SDKUnitKind{
 			ID:           id,
 			UnitIDForm:   entry.UnitIDForm,
-			ProjectScope: scopeToken,
+			ProjectScope: scope,
 			Ownable:      !extpacks.ProviderScoped(id),
 			Description:  entry.Description,
 		})
-	}
-	for id := range overlay.UnitKinds {
-		if !seen[id] {
-			return nil, fmt.Errorf("overlay unit kind %q is not an engine kind root — remove it from data/sdk.overlay.yaml", id)
-		}
 	}
 	return out, nil
 }
@@ -399,28 +347,23 @@ func mergeStockPacks(overlay *SDKOverlay) ([]SDKPack, error) {
 	if err != nil {
 		return nil, fmt.Errorf("discover stock packs: %w", err)
 	}
-	seen := make(map[string]bool, len(stock))
+	ids := make([]string, 0, len(stock))
+	for _, pack := range stock {
+		ids = append(ids, pack.Manifest.ID)
+	}
+	if err := overlayDrift("data/sdk.overlay.yaml packs", ids, overlay.Packs, hasDescription); err != nil {
+		return nil, err
+	}
 	out := make([]SDKPack, 0, len(stock))
 	for _, pack := range stock {
-		id := pack.Manifest.ID
-		entry, ok := overlay.Packs[id]
-		if !ok || strings.TrimSpace(entry.Description) == "" {
-			return nil, fmt.Errorf("stock pack %q has no description in data/sdk.overlay.yaml", id)
-		}
-		seen[id] = true
 		out = append(out, SDKPack{
-			ID:          id,
+			ID:          pack.Manifest.ID,
 			Name:        pack.Manifest.Name,
 			Feature:     pack.Manifest.Feature,
 			Requires:    pack.Manifest.DependencyIDs(),
 			Units:       len(pack.Units),
-			Description: entry.Description,
+			Description: overlay.Packs[pack.Manifest.ID].Description,
 		})
-	}
-	for id := range overlay.Packs {
-		if !seen[id] {
-			return nil, fmt.Errorf("overlay pack %q is not a stock pack — remove it from data/sdk.overlay.yaml", id)
-		}
 	}
 	return out, nil
 }
@@ -430,20 +373,15 @@ func mergeCoordinatorSurfaces(moduleRoot string, overlay *SDKOverlay) ([]SDKSurf
 	if err != nil {
 		return nil, err
 	}
-	seen := make(map[string]bool, len(surfaces))
-	for i := range surfaces {
-		id := surfaces[i].ID
-		entry, ok := overlay.Surfaces[id]
-		if !ok || strings.TrimSpace(entry.Description) == "" {
-			return nil, fmt.Errorf("coordinator surface %q has no description in data/sdk.overlay.yaml", id)
-		}
-		seen[id] = true
-		surfaces[i].Description = strings.TrimSpace(entry.Description)
+	ids := make([]string, 0, len(surfaces))
+	for _, s := range surfaces {
+		ids = append(ids, s.ID)
 	}
-	for id := range overlay.Surfaces {
-		if !seen[id] {
-			return nil, fmt.Errorf("overlay coordinator surface %q is not an engine surface — remove it from data/sdk.overlay.yaml", id)
-		}
+	if err := overlayDrift("data/sdk.overlay.yaml surfaces", ids, overlay.Surfaces, hasDescription); err != nil {
+		return nil, err
+	}
+	for i := range surfaces {
+		surfaces[i].Description = strings.TrimSpace(overlay.Surfaces[surfaces[i].ID].Description)
 	}
 	return surfaces, nil
 }
@@ -498,25 +436,22 @@ func loadTutorialPack(moduleRoot string) ([]SDKTutorialFile, error) {
 // mergeWorkflowManifestSDK projects the loader's reflected field inventory with
 // one line of docs copy per field path.
 func mergeWorkflowManifestSDK(out *WebsiteSDK, overlay *SDKOverlay) error {
-	pathSet := map[string]bool{}
-	for _, f := range workflowdef.ManifestFieldInventory() {
-		pathSet[f.Path] = true
-		entry, ok := overlay.WorkflowManifest[f.Path]
-		if !ok || strings.TrimSpace(entry.Description) == "" {
-			return fmt.Errorf("workflow manifest field %q has no description in data/sdk.overlay.yaml", f.Path)
-		}
+	inventory := workflowdef.ManifestFieldInventory()
+	paths := make([]string, 0, len(inventory))
+	for _, f := range inventory {
+		paths = append(paths, f.Path)
+	}
+	if err := overlayDrift("data/sdk.overlay.yaml workflow_manifest", paths, overlay.WorkflowManifest, hasDescription); err != nil {
+		return err
+	}
+	for _, f := range inventory {
 		out.WorkflowManifest = append(out.WorkflowManifest, SDKManifestField{
 			Section:     f.Section,
 			Key:         f.Key,
 			Path:        f.Path,
 			Type:        f.Type,
-			Description: entry.Description,
+			Description: overlay.WorkflowManifest[f.Path].Description,
 		})
-	}
-	for path := range overlay.WorkflowManifest {
-		if !pathSet[path] {
-			return fmt.Errorf("overlay workflow manifest field %q is not a field the loader parses — remove it from data/sdk.overlay.yaml", path)
-		}
 	}
 	return nil
 }
@@ -709,14 +644,22 @@ func loadCoordinatorSurfaces(moduleRoot string) ([]SDKSurface, error) {
 }
 
 func mergeOARSDK(out *WebsiteSDK, overlay *SDKOverlay) error {
-	factSet := map[string]bool{}
-	for _, f := range oar.FactCatalogue() {
-		factSet[f.Name] = true
-		entry, ok := overlay.OARFacts[f.Name]
-		if !ok || strings.TrimSpace(entry.Description) == "" {
-			return fmt.Errorf("OAR fact %q has no description in data/sdk.overlay.yaml", f.Name)
-		}
-		// Render every tier; tier conveys portability.
+	facts, functions := oar.FactCatalogue(), oar.ObservationFunctionCatalogue()
+	factNames := make([]string, 0, len(facts))
+	for _, f := range facts {
+		factNames = append(factNames, f.Name)
+	}
+	functionNames := make([]string, 0, len(functions))
+	for _, f := range functions {
+		functionNames = append(functionNames, f.Name)
+	}
+	if err := errors.Join(
+		overlayDrift("data/sdk.overlay.yaml oar_facts", factNames, overlay.OARFacts, hasDescription),
+		overlayDrift("data/sdk.overlay.yaml oar_functions", functionNames, overlay.OARFunctions, hasDescription),
+	); err != nil {
+		return err
+	}
+	for _, f := range facts {
 		out.OAR.Facts = append(out.OAR.Facts, SDKFact{
 			Name:          f.Name,
 			Type:          f.Type,
@@ -724,67 +667,35 @@ func mergeOARSDK(out *WebsiteSDK, overlay *SDKOverlay) error {
 			Tier:          string(f.Tier),
 			Profile:       f.Profile,
 			PublishedName: f.PublishedName,
-			Description:   entry.Description,
+			Description:   overlay.OARFacts[f.Name].Description,
 		})
 	}
-	for name := range overlay.OARFacts {
-		if !factSet[name] {
-			return fmt.Errorf("overlay OAR fact %q is not in the engine fact catalogue — remove it from data/sdk.overlay.yaml", name)
-		}
-	}
-
-	fnSet := map[string]bool{}
-	for _, f := range oar.ObservationFunctionCatalogue() {
-		fnSet[f.Name] = true
-		entry, ok := overlay.OARFunctions[f.Name]
-		if !ok || strings.TrimSpace(entry.Description) == "" {
-			return fmt.Errorf("OAR function %q has no description in data/sdk.overlay.yaml", f.Name)
-		}
+	for _, f := range functions {
 		out.OAR.Functions = append(out.OAR.Functions, SDKFactFunction{
 			Name:          f.Name,
 			Signature:     f.Signature,
 			Tier:          string(f.Tier),
 			Profile:       f.Profile,
 			PublishedName: f.PublishedName,
-			Description:   entry.Description,
+			Description:   overlay.OARFunctions[f.Name].Description,
 		})
-	}
-	for name := range overlay.OARFunctions {
-		if !fnSet[name] {
-			return fmt.Errorf("overlay OAR function %q is not a registered observation function — remove it from data/sdk.overlay.yaml", name)
-		}
 	}
 	return nil
 }
 
 func mergeExtensionDiagnosticsSDK(out *WebsiteSDK, overlay *SDKOverlay) error {
-	extDiagSet := map[string]bool{}
-	for _, code := range extpacks.AllDiagnosticCodes() {
-		extDiagSet[code] = true
-		entry, ok := overlay.ExtensionDiagnostics[code]
-		if !ok || strings.TrimSpace(entry.Description) == "" {
-			return fmt.Errorf("extension diagnostic %q has no description in data/sdk.overlay.yaml", code)
-		}
+	codes := extpacks.AllDiagnosticCodes()
+	if err := overlayDrift("data/sdk.overlay.yaml extension_diagnostics", codes, overlay.ExtensionDiagnostics, hasDescription); err != nil {
+		return err
+	}
+	for _, code := range codes {
 		out.ExtensionDiagnostics = append(out.ExtensionDiagnostics, SDKDiagnostic{
 			Code:        code,
-			Description: entry.Description,
+			Description: overlay.ExtensionDiagnostics[code].Description,
 			Severity:    string(extpacks.SeverityForCode(code)),
 		})
 	}
-	for code := range overlay.ExtensionDiagnostics {
-		if !extDiagSet[code] {
-			return fmt.Errorf("overlay extension diagnostic %q is not an engine code — remove it from data/sdk.overlay.yaml", code)
-		}
-	}
 	return nil
-}
-
-func overlayGate(overlay *SDKOverlay, id string) (SDKGate, error) {
-	entry, ok := overlay.Gates[id]
-	if !ok || strings.TrimSpace(entry.Description) == "" {
-		return SDKGate{}, fmt.Errorf("gate %q has no description in data/sdk.overlay.yaml", id)
-	}
-	return SDKGate{ID: id, Description: entry.Description}, nil
 }
 
 // loadPostureCatalog projects session-postures.yaml in declaration order, the
