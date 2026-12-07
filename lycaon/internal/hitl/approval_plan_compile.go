@@ -141,7 +141,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectHostExecution,
 			Title:   firstNonEmpty(title, HostExecutionTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectHostExecution), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectHostExecution), Label: firstNonEmpty(action.Presentation.Command, action.Invocation.Tool)}},
 		}
 		presentation.Impact = HostExecutionWhat
 		presentation.IfWrong = HostExecutionIfWrong
@@ -150,7 +150,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectProcessControl,
 			Title:   firstNonEmpty(title, ProcessControlTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectProcessControl), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectProcessControl), Label: firstNonEmpty(action.Presentation.Command, action.Invocation.Tool)}},
 		}
 		presentation.Impact = ProcessControlWhat
 		presentation.IfWrong = ProcessControlIfWrong
@@ -159,7 +159,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectCredentialStore,
 			Title:   firstNonEmpty(title, CredentialStoreTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectCredentialStore), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectCredentialStore), Label: firstNonEmpty(action.Presentation.Command, action.Invocation.Tool)}},
 		}
 		presentation.Impact = CredentialStoreWhat
 		presentation.IfWrong = CredentialStoreIfWrong
@@ -422,6 +422,15 @@ func secretApprovalOptions(secret *SecretScreen, offers []ApprovalGrantOffer) []
 }
 
 func genericApprovalSubject(action ProposedAction, title string) ApprovalSubject {
+	if action.Invocation.Tool == "network" {
+		if dest := networkApprovalDestinationLabel(action.Invocation.Args, title); dest != "" {
+			return ApprovalSubject{
+				Kind:    ApprovalSubjectAction,
+				Title:   firstNonEmpty(title, "Allow network: "+dest),
+				Targets: []ApprovalTarget{{Kind: "destination", Label: dest, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+			}
+		}
+	}
 	label := strings.TrimSpace(action.Presentation.Command)
 	if label == "" {
 		if len(action.Invocation.Files) > 0 {
@@ -437,6 +446,18 @@ func genericApprovalSubject(action ProposedAction, title string) ApprovalSubject
 		Kind: ApprovalSubjectAction, Title: firstNonEmpty(title, "Approve "+action.Invocation.Tool),
 		Targets: []ApprovalTarget{{Kind: "action", Label: label, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
 	}
+}
+
+func networkApprovalDestinationLabel(args map[string]any, title string) string {
+	host, _ := args["host"].(string)
+	host = strings.TrimSpace(host)
+	if host != "" {
+		return host
+	}
+	if trimmed, ok := strings.CutPrefix(strings.TrimSpace(title), "Allow network:"); ok {
+		return strings.TrimSpace(trimmed)
+	}
+	return ""
 }
 
 func socketApprovalSubject(title string, sockets []SocketCapabilityTarget) ApprovalSubject {

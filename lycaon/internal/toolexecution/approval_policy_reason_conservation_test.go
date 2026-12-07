@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/egressgate"
@@ -240,13 +241,21 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 		testutil.FailErr(t, "save rules", store.PutProject(root, settings.ApprovalConfig{Rules: rules}))
 	}
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	ua06Tools := map[string]bool{
+		"command":      true,
+		"http_request": true,
+		"read":         true,
+	}
+	if catalogProgs, cErr := commandprogram.CatalogNativePrograms(); cErr == nil {
+		for _, p := range catalogProgs {
+			if p.Tool != "" {
+				ua06Tools[p.Tool] = true
+			}
+		}
+	}
 	profiles := append(fixtureToolProfiles(t), sandbox.ToolProfile{
-		ID: "ua06",
-		Tools: map[string]bool{
-			"command":      true,
-			"http_request": true,
-			"read":         true,
-		},
+		ID:    "ua06",
+		Tools: ua06Tools,
 	})
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), profiles)
 	registry := tools.NewDefaultRegistry()
@@ -380,22 +389,29 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		seed = parsed
 	}
 	rng := rand.New(rand.NewSource(seed))
+	catalogPrograms, err := commandprogram.CatalogNativePrograms()
+	testutil.FailErr(t, "CatalogNativePrograms", err)
+	if len(catalogPrograms) == 0 {
+		t.Fatal("CatalogNativePrograms returned no cataloged native programs")
+	}
 
 	for iter := 0; iter < 32; iter++ {
 		var (
-			withToolPolicy bool
-			isHTTP         bool
-			numWriteRoots  int
-			numReadPaths   int
-			withDirectIP   bool
-			withKnownHost  bool
-			withHostExec   bool
-			withPkgInstall bool
-			chooseRung     hitl.ApprovalOptionRung
-			toolName       string
-			args           map[string]any
-			inRunHopURLs   []string
-			readDenyPaths  []string
+			withToolPolicy   bool
+			isHTTP           bool
+			numWriteRoots    int
+			numReadPaths     int
+			withDirectIP     bool
+			withKnownHost    bool
+			withHostExec     bool
+			withPkgInstall   bool
+			chooseRung       hitl.ApprovalOptionRung
+			toolName         string
+			loweredTool      string
+			policyIdentities []string
+			args             map[string]any
+			inRunHopURLs     []string
+			readDenyPaths    []string
 		)
 
 		if iter == 0 {
@@ -406,6 +422,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			withKnownHost = true
 			chooseRung = hitl.ApprovalRungOnce
 			toolName = "http_request"
+			policyIdentities = []string{"http_request"}
 			gutenbergRaw := "https://www.gutenberg.org/files/1342/1342-0.txt"
 			inRunHopURLs = []string{gutenbergRaw}
 			args = map[string]any{
@@ -435,6 +452,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			if isHTTP {
 				toolName = "http_request"
 			}
+			policyIdentities = []string{toolName}
 
 			host := fmt.Sprintf("host-%d.example.test", iter)
 			urlForms := []string{
@@ -474,7 +492,12 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			} else if withPkgInstall {
 				args["command"] = "uv pip install pytest==9.2.0"
 			} else {
-				args["command"] = fmt.Sprintf("echo iter-%d", iter)
+				prog := catalogPrograms[rng.Intn(len(catalogPrograms))]
+				args["command"] = fmt.Sprintf("%s iter-%d", prog.Command, iter)
+				loweredTool = prog.Tool
+				if loweredTool != "" && loweredTool != toolName {
+					policyIdentities = append(policyIdentities, loweredTool)
+				}
 			}
 
 			capReq := map[string]any{}
@@ -514,23 +537,46 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 
 		var rules []settings.ApprovalRule
 		if withToolPolicy {
-			rules = append(rules, settings.ApprovalRule{
-				Category: settings.ApprovalCategoryTool,
-				Pattern:  toolName,
-				Effect:   settings.ApprovalEffectAsk,
-			})
+			if len(policyIdentities) > 1 && rng.Intn(3) == 0 {
+				// Ask on every tool identity the call runs as.
+				for _, id := range policyIdentities {
+					rules = append(rules, settings.ApprovalRule{
+						Category: settings.ApprovalCategoryTool,
+						Pattern:  id,
+						Effect:   settings.ApprovalEffectAsk,
+					})
+				}
+			} else {
+				targetIdentity := policyIdentities[rng.Intn(len(policyIdentities))]
+				rules = append(rules, settings.ApprovalRule{
+					Category: settings.ApprovalCategoryTool,
+					Pattern:  targetIdentity,
+					Effect:   settings.ApprovalEffectAsk,
+				})
+			}
 		}
 
-		// 1. Approve path: at most 1 card, handler runs, pre-approved hops raise 0 cards,
-		// and chat-rung approvals install path grants.
+		// 1. Approve path: at most 1 card, handler runs, pre-approved hops and
+		// lowered native tool-policy checks raise 0 cards, and chat-rung
+		// approvals install path grants.
 		h := newUA06Harness(t, rules)
 		h.readDenyPaths = readDenyPaths
 		h.mgr.chooseRung = chooseRung
 		handlerRan := false
+		if loweredTool != "" && loweredTool != toolName {
+			testutil.FailErr(t, "register "+loweredTool, h.registry.Register(loweredTool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				return "lowered-ok", nil
+			}))
+		}
 		testutil.FailErr(t, "register "+toolName, h.registry.Register(toolName, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 			handlerRan = true
 			if withDirectIP && !withHostExec && !tc.Direct.DirectIPAuthorized {
 				return "", fmt.Errorf("expected direct_ip authorized on handler")
+			}
+			if loweredTool != "" && loweredTool != toolName {
+				if _, loweredErr := h.executor.Invoke(ctx, loweredTool, map[string]any{"lowered": loweredTool}, tc); loweredErr != nil {
+					return "", fmt.Errorf("lowered %s in-run invoke failed: %w", loweredTool, loweredErr)
+				}
 			}
 			if len(inRunHopURLs) > 0 {
 				hopCtx := egressgate.WithReviewedRecipients(ctx)
@@ -579,11 +625,15 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 				t.Fatalf("composed curl subject kind = %q, want %q", plan.Subject.Kind, hitl.ApprovalSubjectActionSet)
 			}
 			var targetKinds []string
+			var destLabels []string
 			for _, tgt := range plan.Subject.Targets {
 				targetKinds = append(targetKinds, tgt.Kind)
+				if tgt.Kind == "destination" {
+					destLabels = append(destLabels, tgt.Label)
+				}
 			}
-			if !slices.Contains(targetKinds, "direct_ip") || len(plan.Subject.Targets) < 3 {
-				t.Fatalf("composed curl plan missing expected targets: %+v", plan.Subject.Targets)
+			if !slices.Contains(targetKinds, "direct_ip") || !slices.Contains(destLabels, "www.gutenberg.org") || len(plan.Subject.Targets) < 3 {
+				t.Fatalf("composed curl plan missing expected targets (want direct_ip + destination:www.gutenberg.org + action): %+v", plan.Subject.Targets)
 			}
 			// Redirect to another origin still asks from egressgate.
 			redirectURL, parseErr := url.Parse("https://other-origin.example/redirect.txt")
@@ -631,21 +681,23 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			}
 		}
 
-		// 3. Outright policy refusal (D10): refuses before anything is asked (0 cards).
-		if iter%4 == 0 {
+		// 3. Outright policy refusal (D10): refuses before anything is asked (0 cards),
+		// ranging over every tool identity the call runs as (called tool and lowered native tool).
+		if iter%4 == 0 || (loweredTool != "" && iter%2 == 1) {
+			denyIdentity := policyIdentities[rng.Intn(len(policyIdentities))]
 			hDeny := newUA06Harness(t, []settings.ApprovalRule{
-				{Category: settings.ApprovalCategoryTool, Pattern: toolName, Effect: settings.ApprovalEffectDeny},
+				{Category: settings.ApprovalCategoryTool, Pattern: denyIdentity, Effect: settings.ApprovalEffectDeny},
 			})
 			hDeny.readDenyPaths = readDenyPaths
 			testutil.FailErr(t, "register "+toolName, hDeny.registry.Register(toolName, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-				t.Fatalf("seed=%d iter=%d: denied call ran handler", seed, iter)
+				t.Fatalf("seed=%d iter=%d denyIdentity=%s: denied call ran handler", seed, iter, denyIdentity)
 				return "", nil
 			}))
 			if _, denyErr := hDeny.executor.Invoke(t.Context(), toolName, args, hDeny.toolContext(fmt.Sprintf("i5-deny-%d", iter))); denyErr == nil {
-				t.Fatalf("seed=%d iter=%d: denied call succeeded", seed, iter)
+				t.Fatalf("seed=%d iter=%d denyIdentity=%s: denied call succeeded", seed, iter, denyIdentity)
 			}
 			if got := hDeny.mgr.cardCount(); got != 0 {
-				t.Fatalf("seed=%d iter=%d: outright policy deny raised %d cards before refusing, want 0", seed, iter, got)
+				t.Fatalf("seed=%d iter=%d denyIdentity=%s: outright policy deny raised %d cards before refusing, want 0", seed, iter, denyIdentity, got)
 			}
 		}
 	}
