@@ -14,11 +14,28 @@ import (
 // pathRunGrantCap bounds the unnamed path grants one chat derives while commands run.
 const pathRunGrantCap = 32
 
+// PathGrantsSource returns active path grants for a chat session and project.
+type PathGrantsSource func(session, project string) []pathgrant.Path
+
 // SandboxPathGrantRuntime stores one independent read or write grant set.
 type SandboxPathGrantRuntime struct {
 	guard              sandboxAskGuard[PathChatGrant]
+	pathGrantsMu       sync.RWMutex
+	pathGrants         PathGrantsSource
+	pathAccess         pathgrant.Access
 	controlPlaneMu     sync.Mutex
 	controlPlaneAccess scopedstore.LRU[controlPlaneAccessSlot]
+}
+
+// SetPathGrantsSource connects this runtime to the gate's unified path grant store.
+func (r *SandboxPathGrantRuntime) SetPathGrantsSource(fn PathGrantsSource, access pathgrant.Access) {
+	if r == nil {
+		return
+	}
+	r.pathGrantsMu.Lock()
+	defer r.pathGrantsMu.Unlock()
+	r.pathGrants = fn
+	r.pathAccess = access
 }
 
 // PathChatGrant is one revocable chat path authority.
@@ -204,23 +221,43 @@ func (r *SandboxPathGrantRuntime) SessionWriteRoots(rootSessionID string) []stri
 	if r == nil {
 		return nil
 	}
+	seen := map[string]struct{}{}
 	var roots []string
-	now := time.Now()
-	r.guard.readGrants(rootSessionID, func(grants []PathChatGrant) {
-		if len(grants) == 0 {
+	addRoot := func(path string) {
+		if path == "" {
 			return
 		}
-		seen := map[string]struct{}{}
-		roots = make([]string, 0, len(grants))
+		if _, exists := seen[path]; exists {
+			return
+		}
+		seen[path] = struct{}{}
+		roots = append(roots, path)
+	}
+	r.pathGrantsMu.RLock()
+	source := r.pathGrants
+	access := r.pathAccess
+	r.pathGrantsMu.RUnlock()
+	if source != nil {
+		for _, grant := range source(rootSessionID, "") {
+			switch access {
+			case pathgrant.AccessWrite:
+				if grant.Access == pathgrant.AccessWrite {
+					addRoot(grant.Path)
+				}
+			case pathgrant.AccessRead:
+				if grant.Access == pathgrant.AccessRead && !grant.Tree {
+					addRoot(grant.Path)
+				}
+			}
+		}
+	}
+	now := time.Now()
+	r.guard.readGrants(rootSessionID, func(grants []PathChatGrant) {
 		for _, grant := range grants {
 			if !grant.Live(now) {
 				continue
 			}
-			if _, exists := seen[grant.Root]; exists {
-				continue
-			}
-			seen[grant.Root] = struct{}{}
-			roots = append(roots, grant.Root)
+			addRoot(grant.Root)
 		}
 	})
 	return roots

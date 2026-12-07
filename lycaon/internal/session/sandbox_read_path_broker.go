@@ -205,8 +205,7 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 	}
 	chatGrant := readPathChatGrant(grantAction, proposed)
 	chatDelta := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityReadPathChat, Grant: &chatGrant,
-		ChatSessionID: rootSessionID, ReadPaths: []string{proposed},
+		Kind: hitl.AuthorityGenericGrant, Grant: &chatGrant,
 	}
 	options := []hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
 		ID: chatGrant.ID, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
@@ -243,13 +242,17 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 func readPathChatGrant(action hitl.ProposedAction, path string) hitl.ApprovalGrant {
 	path = pathgrant.Canonical(path)
 	raw := strings.Join([]string{
-		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryReadPath,
-		path, action.Scope.ChatSession(),
+		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryPath,
+		path, string(pathgrant.AccessRead), "exact", action.Scope.ChatSession(),
 	}, "\x00")
 	sum := sha256.Sum256([]byte(raw))
 	return hitl.ApprovalGrant{
 		ID: "grant_" + hex.EncodeToString(sum[:8]), Scope: hitl.ApprovalGrantScopeChat,
-		Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryReadPath, Pattern: path},
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath,
+			Pattern:  path,
+			Path:     &pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: false},
+		},
 		ChatSessionID: action.Scope.ChatSession(), ProjectID: action.Scope.ProjectID, ProjectDir: action.Scope.ProjectDir,
 		Title: hitl.TitleAllowForThisChat, Coverage: "reading `" + path + "`",
 		GrantedAt: time.Now().UTC(), ExpiresWhen: hitl.ExpiresWhenChatDeleted,

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,9 +24,13 @@ const (
 
 // ApprovalGrantPredicate is a host-derived reuse predicate.
 type ApprovalGrantPredicate struct {
-	Category string `json:"category"`
-	Pattern  string `json:"pattern"`
+	Category string          `json:"category"`
+	Pattern  string          `json:"pattern"`
+	Path     *pathgrant.Path `json:"path,omitempty" yaml:"path,omitempty"`
 }
+
+// ApprovalGrantCategoryPath covers filesystem path access grants.
+const ApprovalGrantCategoryPath = "path"
 
 // ApprovalGrantCategoryActionSet is the lease-only category for exact planned calls.
 const ApprovalGrantCategoryActionSet = "action_set"
@@ -60,13 +65,6 @@ const ApprovalGrantCategoryTrustDestination = "trust_destination"
 
 // Command-network grants cover the exact command while retaining mediated observation.
 const ApprovalGrantCategoryEgressCommand = "egress_command"
-
-// ApprovalGrantCategoryWriteRoot marks chat-scoped write-root authority
-// held by the write-root runtime and exposed through the shared grant inventory.
-const ApprovalGrantCategoryWriteRoot = "write_root"
-
-// ApprovalGrantCategoryReadPath marks chat-scoped protected-read authority.
-const ApprovalGrantCategoryReadPath = "read_path"
 
 // ApprovalGrantCategoryLocalListen marks chat-scoped local listener authority
 // held by the local-listen runtime. Egress mode is untouched by this category.
@@ -111,8 +109,6 @@ type ApprovalGrant struct {
 	// SecretRecipients is the complete reviewed set for a secret-use permission.
 	SecretRecipients []secretmatch.Recipient `json:"secret_recipients,omitempty"`
 	SecretNames      []string                `json:"secret_names,omitempty"`
-	// GrantedPath is the filesystem access carried by the lease.
-	GrantedPath *GrantedPathDelta `json:"granted_path,omitempty"`
 	// Socket fields retain the approved and resolved targets.
 	ApprovedPath string            `json:"approved_path,omitempty"`
 	ResolvedPath string            `json:"resolved_path,omitempty"`
@@ -125,6 +121,8 @@ type ApprovalGrant struct {
 	GrantedByPolicy   *authzledger.PolicyIdentity `json:"granted_by_policy,omitempty"`
 	// OwnerOperationID confines rollback to the operation that installed the grant.
 	OwnerOperationID string `json:"-"`
+	// DirectoryIdentity binds a created-directory chat grant to its realized inode.
+	DirectoryIdentity string `json:"-" yaml:"-"`
 }
 
 // Granted reports whether the grant names the person or policy that approved it.

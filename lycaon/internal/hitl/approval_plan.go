@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -238,14 +239,7 @@ type AskQuietDelta struct {
 }
 
 // GrantedPathDelta is one filesystem access an approval installs.
-type GrantedPathDelta struct {
-	// Path is absolute.
-	Path string `json:"path" yaml:"path"`
-	// Write distinguishes mutation authority from read authority.
-	Write bool `json:"write,omitempty" yaml:"write,omitempty"`
-	// Tree covers Path and every descendant. Exact grants cover Path only.
-	Tree bool `json:"tree,omitempty" yaml:"tree,omitempty"`
-}
+type GrantedPathDelta = pathgrant.Path
 
 // ApprovalOption is one exact affirmative choice on a plan.
 type ApprovalOption struct {

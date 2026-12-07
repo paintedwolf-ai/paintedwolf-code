@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -19,7 +20,11 @@ import (
 
 func grantedPathOption(t *testing.T, path string, write bool) hitl.ApprovalOption {
 	t.Helper()
-	return grantedPathOptionAccess(t, hitl.GrantedPathDelta{Path: path, Write: write})
+	access := pathgrant.AccessRead
+	if write {
+		access = pathgrant.AccessWrite
+	}
+	return grantedPathOptionAccess(t, hitl.GrantedPathDelta{Path: path, Access: access})
 }
 
 func grantedPathOptionAccess(t *testing.T, access hitl.GrantedPathDelta) hitl.ApprovalOption {
@@ -27,8 +32,8 @@ func grantedPathOptionAccess(t *testing.T, access hitl.GrantedPathDelta) hitl.Ap
 	expires := time.Now().UTC().Add(time.Hour)
 	grant := hitl.ApprovalGrant{
 		ID: "grant_fs", Scope: hitl.ApprovalGrantScopeChat,
-		Predicate: hitl.ApprovalGrantPredicate{Category: "path", Pattern: access.Path},
-		ExpiresAt: &expires, GrantedPath: &access,
+		Predicate: hitl.ApprovalGrantPredicate{Category: "path", Pattern: access.Path, Path: &access},
+		ExpiresAt: &expires,
 	}
 	return hitl.ApprovalOption{
 		ID: grant.ID, Kind: hitl.ApprovalOptionLease, Scope: grant.Scope,
@@ -214,7 +219,7 @@ func TestInstallGrantedPathTreeCoversDescendants(t *testing.T) {
 
 	folder := "/srv/sdk"
 	_, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOptionAccess(t, hitl.GrantedPathDelta{
-		Path: folder, Tree: true,
+		Path: folder, Access: pathgrant.AccessRead, Tree: true,
 	}))
 	testutil.FailErr(t, "install tree", err)
 	for _, path := range []string{folder, folder + "/release.go", folder + "/pkg/client.go"} {

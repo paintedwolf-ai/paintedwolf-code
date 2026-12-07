@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) []hitl.GrantedPathDelta {
@@ -15,8 +16,12 @@ func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) [
 		if !target.OutsideRoots || !filepath.IsAbs(target.Path) {
 			continue
 		}
+		mode := pathgrant.AccessRead
+		if target.Mode == gate.ModeWrite {
+			mode = pathgrant.AccessWrite
+		}
 		access = append(access, hitl.GrantedPathDelta{
-			Path: grantedpath.Normalize(target.Path), Write: target.Mode == gate.ModeWrite,
+			Path: grantedpath.Normalize(target.Path), Access: mode,
 		})
 	}
 	return access
@@ -26,8 +31,12 @@ func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) [
 // prepared effect review, without becoming a reusable grant or covering other gates.
 func currentActionCoversTarget(action hitl.ProposedAction, target *gate.FileTarget) bool {
 	path := grantedpath.Normalize(target.Path)
+	want := pathgrant.AccessRead
+	if target.Mode == gate.ModeWrite {
+		want = pathgrant.AccessWrite
+	}
 	for _, access := range action.Invocation.ApprovedFileAccess {
-		if access.Path == path && (!access.Tree) && (target.Mode != gate.ModeWrite || access.Write) {
+		if access.Path == path && (!access.Tree) && access.Access.Permits(want) {
 			return true
 		}
 	}

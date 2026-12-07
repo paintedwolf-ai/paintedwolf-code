@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -45,9 +46,16 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 			row.SecretNames = append([]string(nil), grant.SecretNames...)
 			row.SecretRecipients = hitl.WireSecretRecipients(grant.SecretRecipients)
 		}
-		if grant.Predicate.Category == string(settings.ApprovalCategoryWriteRoot) {
-			if _, err := os.Lstat(grant.Predicate.Pattern); err != nil {
-				row.Unavailable = true
+		if grant.Predicate.Category == string(settings.ApprovalCategoryPath) && grant.Predicate.Path != nil {
+			row.Path = &wire.ApprovalGrantPath{
+				Path:   grant.Predicate.Path.Path,
+				Access: string(grant.Predicate.Path.Access),
+				Tree:   grant.Predicate.Path.Tree,
+			}
+			if grant.Predicate.Path.Access == pathgrant.AccessWrite && grant.Predicate.Path.Tree {
+				if _, err := os.Lstat(grant.Predicate.Path.Path); err != nil {
+					row.Unavailable = true
+				}
 			}
 		}
 		if grant.Predicate.Category == string(settings.ApprovalCategorySocketPath) ||

@@ -57,11 +57,15 @@ func (g Grant) covers(canonicalAbs string, mode Mode, now time.Time) bool {
 // DurableSource returns durable grants for one project.
 type DurableSource func(projectID string) []Grant
 
+// PathGrantsSource returns active path grants for a chat session and project.
+type PathGrantsSource func(session, project string) []pathgrant.Path
+
 // Runtime combines session-tree and durable grants.
 type Runtime struct {
-	mu      sync.RWMutex
-	byRoot  scopedstore.Map[map[string]Grant]
-	durable DurableSource
+	mu         sync.RWMutex
+	byRoot     scopedstore.Map[map[string]Grant]
+	durable    DurableSource
+	pathGrants PathGrantsSource
 }
 
 // NewRuntime constructs an empty runtime.
@@ -75,6 +79,16 @@ func (r *Runtime) SetDurableSource(fn DurableSource) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.durable = fn
+}
+
+// SetPathGrantsSource connects this runtime to the gate's unified path grant store.
+func (r *Runtime) SetPathGrantsSource(fn PathGrantsSource) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pathGrants = fn
 }
 
 // Grant installs filesystem access.
@@ -164,6 +178,7 @@ func (r *Runtime) Covers(rootSession, projectID, abs string, mode Mode) (Grant, 
 	r.mu.RLock()
 	set, _ := r.byRoot.Load(rootSession)
 	durable := r.durable
+	pathGrants := r.pathGrants
 	now := time.Now()
 	for _, g := range set {
 		if g.covers(clean, mode, now) {
@@ -172,6 +187,18 @@ func (r *Runtime) Covers(rootSession, projectID, abs string, mode Mode) (Grant, 
 		}
 	}
 	r.mu.RUnlock()
+	if pathGrants != nil {
+		want := mode.access()
+		for _, p := range pathGrants(rootSession, projectID) {
+			if pathgrant.CoversCanonicalTarget(p, clean, want) {
+				grantMode := ModeRead
+				if p.Access == pathgrant.AccessWrite {
+					grantMode = ModeWrite
+				}
+				return Grant{Path: pathgrant.Canonical(p.Path), Mode: grantMode, Tree: p.Tree}, true
+			}
+		}
+	}
 	if durable != nil {
 		for _, g := range durable(projectID) {
 			g.Path = Normalize(g.Path)

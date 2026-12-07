@@ -100,11 +100,7 @@ func lookupGrantedAccess(tctx tools.ToolContext, rootSession, abs string, write 
 		reqAccess = pathgrant.AccessWrite
 	}
 	for _, access := range accesses {
-		grantAccess := pathgrant.AccessRead
-		if access.Write {
-			grantAccess = pathgrant.AccessWrite
-		}
-		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: access.Path, Access: grantAccess, Tree: access.Tree}, abs, reqAccess) {
+		if pathgrant.CoversCanonicalTarget(access, abs, reqAccess) {
 			return Access{Path: pathgrant.Canonical(access.Path), Tree: access.Tree}, true
 		}
 	}
@@ -130,11 +126,7 @@ func ReliesOnPreparedAccess(tctx tools.ToolContext, abs string) bool {
 	}
 	prepared := false
 	for _, access := range tctx.Files.PreparedFileAccess {
-		grantAccess := pathgrant.AccessRead
-		if access.Write {
-			grantAccess = pathgrant.AccessWrite
-		}
-		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: access.Path, Access: grantAccess, Tree: access.Tree}, abs, pathgrant.AccessWrite) {
+		if pathgrant.CoversCanonicalTarget(access, abs, pathgrant.AccessWrite) {
 			prepared = true
 			break
 		}

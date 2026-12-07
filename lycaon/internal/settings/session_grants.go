@@ -1,12 +1,14 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostscope"
@@ -113,10 +115,24 @@ func (s *sessionGrants) liveLocked(sessionID string, set map[string]hitl.Approva
 			delete(s.byID, id)
 			continue
 		}
+		if grant.DirectoryIdentity != "" && grant.Predicate.Path != nil && !stillCreatedDirectory(grant.Predicate.Path.Path, grant.DirectoryIdentity) {
+			delete(set, id)
+			delete(s.byID, id)
+			continue
+		}
 		out = append(out, copySecretGrant(grant))
 	}
 	s.bySession.Store(sessionID, set)
 	return out
+}
+
+func stillCreatedDirectory(path, id string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	current, err := fspath.EntryIdentity(path)
+	return err == nil && id == current
 }
 
 func (s *sessionGrants) hasExactActionSet(sessionID string) bool {
@@ -176,12 +192,11 @@ func (s *sessionGrants) forget(sessionID string) {
 }
 
 func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	if grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability || grant.GrantedPath != nil ||
+	if grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability || grant.Predicate.Path != nil ||
 		grant.Predicate.Category == string(ApprovalCategorySocketPath) ||
 		grant.Predicate.Category == hitl.ApprovalGrantCategorySocketCapability ||
 		grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP ||
 		grant.Predicate.Category == string(ApprovalCategoryHostResource) ||
-		grant.Predicate.Category == string(ApprovalCategoryWriteRoot) ||
 		grant.Predicate.Category == string(ApprovalCategoryAgentPolicy) {
 		// Typed overlays match through their own cover functions.
 		return false
@@ -309,7 +324,8 @@ func grantedPathCoversTarget(
 		reqAccess = pathgrant.AccessWrite
 	}
 	matches := func(grant hitl.ApprovalGrant) bool {
-		if grant.GrantedPath == nil || strings.TrimSpace(grant.GrantedPath.Path) == "" {
+		p := grant.Predicate.Path
+		if p == nil || strings.TrimSpace(p.Path) == "" {
 			return false
 		}
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
@@ -318,18 +334,14 @@ func grantedPathCoversTarget(
 		if !GrantScopeApplies(grant, action) {
 			return false
 		}
-		grantAccess := pathgrant.AccessRead
-		if grant.GrantedPath.Write {
-			grantAccess = pathgrant.AccessWrite
-		}
 		// Sensitive targets require an exact path grant.
 		if target.Sensitive || target.ProtectedSubject {
-			if grant.GrantedPath.Tree {
+			if p.Tree {
 				return false
 			}
-			return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: grant.GrantedPath.Path, Access: grantAccess, Tree: false}, targetPath, reqAccess)
+			return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: p.Path, Access: p.Access, Tree: false}, targetPath, reqAccess)
 		}
-		return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: grant.GrantedPath.Path, Access: grantAccess, Tree: grant.GrantedPath.Tree}, targetPath, reqAccess)
+		return pathgrant.CoversCanonicalTarget(*p, targetPath, reqAccess)
 	}
 	if g.grants != nil {
 		for _, grant := range g.grants.live(action.Scope.ChatSession()) {
@@ -355,7 +367,7 @@ func writeRootGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, action h
 	tree := confine.ClassifyBlockedWrite(root).Kind == confine.WriteSubjectOrdinary
 	now := time.Now()
 	matches := func(grant hitl.ApprovalGrant) bool {
-		if grant.Predicate.Category != string(ApprovalCategoryWriteRoot) {
+		if grant.Predicate.Category != string(ApprovalCategoryPath) || grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
 			return false
 		}
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
@@ -364,7 +376,14 @@ func writeRootGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, action h
 		if !GrantScopeApplies(grant, action) {
 			return false
 		}
-		return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: grant.Predicate.Pattern, Access: pathgrant.AccessWrite, Tree: tree}, root, pathgrant.AccessWrite)
+		p := *grant.Predicate.Path
+		if !tree {
+			if p.Tree {
+				return false
+			}
+			return pathgrant.CoversCanonicalTarget(p, root, pathgrant.AccessWrite)
+		}
+		return pathgrant.CoversCanonicalTarget(p, root, pathgrant.AccessWrite)
 	}
 	if g != nil && g.grants != nil {
 		for _, grant := range g.grants.live(action.Scope.ChatSession()) {
@@ -445,5 +464,6 @@ func copySecretGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 	grant.SecretFingerprints = append([]string(nil), grant.SecretFingerprints...)
 	grant.SecretNames = append([]string(nil), grant.SecretNames...)
 	grant.SecretRecipients = append([]secretmatch.Recipient(nil), grant.SecretRecipients...)
+	grant.Predicate.Path = clonePathPredicate(grant.Predicate.Path)
 	return grant
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"gopkg.in/yaml.v3"
 )
@@ -40,8 +41,6 @@ const (
 	ApprovalCategoryHostResource ApprovalCategory = "host_resource"
 	// ApprovalCategoryHost gates outbound hostnames.
 	ApprovalCategoryHost ApprovalCategory = "host"
-	// ApprovalCategoryWriteRoot is a bounded sandbox write-root lease.
-	ApprovalCategoryWriteRoot ApprovalCategory = "write_root"
 	// ApprovalCategorySocketPath is a durable exact AF_UNIX local-service lease.
 	ApprovalCategorySocketPath ApprovalCategory = hitl.ApprovalGrantCategorySocketPath
 	// ApprovalCategorySecret grants exact secret identities.
@@ -86,6 +85,14 @@ type ApprovalRuleLayers struct {
 	Project []ApprovalRule
 }
 
+// legacyGrantedPath decodes the v1.0.3-rc1 granted_path YAML shape so
+// normalizeApprovalConfig can rewrite it into ApprovalGrant.Path (D11).
+type legacyGrantedPath struct {
+	Path  string `yaml:"path" json:"path"`
+	Write bool   `yaml:"write,omitempty" json:"write,omitempty"`
+	Tree  bool   `yaml:"tree,omitempty" json:"tree,omitempty"`
+}
+
 // ApprovalGrant is one host-minted reusable approval lease.
 type ApprovalGrant struct {
 	ElevatedEffects []api.ElevatedAccessEffect `yaml:"elevated_effects,omitempty" json:"elevated_effects,omitempty"`
@@ -102,8 +109,10 @@ type ApprovalGrant struct {
 	ExpiresWhen     string                     `yaml:"expires_when" json:"expires_when"`
 	ReaskWhen       string                     `yaml:"reask_when" json:"reask_when"`
 	Witness         hitl.ApprovalGrantWitness  `yaml:"witness" json:"witness"`
-	// GrantedPath stores durable filesystem access.
-	GrantedPath *hitl.GrantedPathDelta `yaml:"granted_path,omitempty" json:"granted_path,omitempty"`
+	// Path stores durable filesystem access.
+	Path *pathgrant.Path `yaml:"path,omitempty" json:"path,omitempty"`
+	// LegacyGrantedPath decodes pre-UA03 granted_path YAML entries; cleared on load.
+	LegacyGrantedPath *legacyGrantedPath `yaml:"granted_path,omitempty" json:"-"`
 	// ApprovedPath and ResolvedPath are first-class socket_path fields.
 	ApprovedPath     string            `yaml:"approved_path,omitempty" json:"approved_path,omitempty"`
 	ResolvedPath     string            `yaml:"resolved_path,omitempty" json:"resolved_path,omitempty"`
@@ -186,6 +195,8 @@ func NewApprovalStore() (*ApprovalStore, error) {
 	return NewApprovalStoreAt(globalPath)
 }
 
+const legacyCategoryWriteRoot ApprovalCategory = "write_root"
+
 func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 	out := make([]ApprovalRule, 0, len(cfg.Rules))
 	for _, r := range cfg.Rules {
@@ -194,6 +205,12 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 		r.Effect = ApprovalEffect(strings.TrimSpace(string(r.Effect)))
 		if r.Category == "" || r.Pattern == "" || r.Effect == "" {
 			continue
+		}
+		if r.Category == legacyCategoryWriteRoot && filepath.IsAbs(r.Pattern) {
+			if canonical := pathgrant.Canonical(r.Pattern); canonical != "" {
+				r.Category = ApprovalCategoryPath
+				r.Pattern = canonical
+			}
 		}
 		out = append(out, r)
 	}
@@ -209,6 +226,7 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 		grant.ProjectDir = strings.TrimSpace(grant.ProjectDir)
 		grant.OwnerOperationID = strings.TrimSpace(grant.OwnerOperationID)
 		grant.GrantedByPersonID = strings.TrimSpace(grant.GrantedByPersonID)
+		grant = normalizePathGrant(grant)
 		if grant.ID == "" || grant.Category == "" || grant.Pattern == "" || grant.Scope == "" {
 			continue
 		}
@@ -216,6 +234,49 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 	}
 	cfg.Grants = grants
 	return cfg
+}
+
+func normalizePathGrant(grant ApprovalGrant) ApprovalGrant {
+	switch grant.Category {
+	case legacyCategoryWriteRoot:
+		if grant.Path != nil || grant.LegacyGrantedPath != nil {
+			return grant
+		}
+		if canonical := pathgrant.Canonical(grant.Pattern); canonical != "" {
+			grant.Category = ApprovalCategoryPath
+			grant.Pattern = canonical
+			grant.Path = &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: true}
+		}
+	case ApprovalCategoryPath:
+		switch {
+		case grant.LegacyGrantedPath != nil:
+			if grant.Path != nil {
+				return grant
+			}
+			if canonical := pathgrant.Canonical(grant.LegacyGrantedPath.Path); canonical != "" {
+				access := pathgrant.AccessRead
+				if grant.LegacyGrantedPath.Write {
+					access = pathgrant.AccessWrite
+				}
+				grant.Path = &pathgrant.Path{Path: canonical, Access: access, Tree: grant.LegacyGrantedPath.Tree}
+				grant.Pattern = canonical
+				grant.LegacyGrantedPath = nil
+			}
+		case grant.Path != nil:
+			if canonical := pathgrant.Canonical(grant.Path.Path); canonical != "" {
+				cp := *grant.Path
+				cp.Path = canonical
+				grant.Path = &cp
+				grant.Pattern = canonical
+			}
+		default:
+			if canonical := resolveGrantPath(grant.Pattern, grant.ProjectDir); canonical != "" {
+				grant.Pattern = canonical
+				grant.Path = &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: false}
+			}
+		}
+	}
+	return grant
 }
 
 // Grants expire on both load and write.
@@ -621,22 +682,22 @@ func (s *ApprovalStore) GlobalGrants() []ApprovalGrant {
 	return out
 }
 
-// WriteRootsForProject returns active write-root grants for a project.
+// WriteRootsForProject returns active write-tree path grants for a project.
 func (s *ApprovalStore) WriteRootsForProject(projectID string) []string {
 	grants := s.GlobalGrants()
 	out := make([]string, 0, len(grants))
 	for _, grant := range grants {
-		if grant.Category != ApprovalCategoryWriteRoot {
+		if grant.Category != ApprovalCategoryPath || grant.Path == nil || grant.Path.Access != pathgrant.AccessWrite || !grant.Path.Tree {
 			continue
 		}
 		if grant.Scope == hitl.ApprovalGrantScopeDevice {
-			out = append(out, grant.Pattern)
+			out = append(out, grant.Path.Path)
 			continue
 		}
 		if grant.ProjectID != projectID {
 			continue
 		}
-		out = append(out, grant.Pattern)
+		out = append(out, grant.Path.Path)
 	}
 	return out
 }
@@ -882,7 +943,6 @@ var allowedPolicyCategories = map[ApprovalCategory]bool{
 	ApprovalCategoryMCP:          true,
 	ApprovalCategoryPath:         true,
 	ApprovalCategoryHost:         true,
-	ApprovalCategoryWriteRoot:    true,
 	ApprovalCategoryHostResource: true,
 }
 
@@ -891,7 +951,6 @@ var allowedDurableGrantCategories = map[ApprovalCategory]bool{
 	ApprovalCategoryMCP:               true,
 	ApprovalCategoryPath:              true,
 	ApprovalCategoryHost:              true,
-	ApprovalCategoryWriteRoot:         true,
 	ApprovalCategorySocketPath:        true,
 	ApprovalCategoryHostResource:      true,
 	ApprovalCategorySecret:            true,
@@ -927,21 +986,26 @@ func validateApprovalConfig(cfg ApprovalConfig) error {
 		if r.Pattern == "" {
 			return fmt.Errorf("approval pattern is required")
 		}
-		if r.Category == ApprovalCategoryWriteRoot {
-			if !filepath.IsAbs(r.Pattern) {
-				return fmt.Errorf("write_root pattern must be an absolute directory")
-			}
-		}
 	}
 	for _, grant := range cfg.Grants {
 		if !allowedDurableGrantCategories[grant.Category] {
 			return fmt.Errorf("invalid grant category %q", grant.Category)
+		}
+		if grant.LegacyGrantedPath != nil {
+			return fmt.Errorf("grant %q has invalid legacy granted_path", grant.ID)
 		}
 		if grant.Scope != hitl.ApprovalGrantScopeProject && grant.Scope != hitl.ApprovalGrantScopeDevice {
 			return fmt.Errorf("invalid durable grant scope %q", grant.Scope)
 		}
 		if grant.ID == "" || grant.Pattern == "" || grant.Title == "" {
 			return fmt.Errorf("grant id, pattern, and title are required")
+		}
+		if grant.Category == ApprovalCategoryPath {
+			if grant.Path == nil || strings.TrimSpace(grant.Path.Path) == "" || !filepath.IsAbs(grant.Path.Path) || !grant.Path.Access.Valid() {
+				return fmt.Errorf("path grant %q requires a canonical path predicate", grant.ID)
+			}
+		} else if grant.Path != nil {
+			return fmt.Errorf("grant %q carries a path predicate for non-path category %q", grant.ID, grant.Category)
 		}
 		if err := grant.ToDomain().ValidateDurableIdentity(); err != nil {
 			return err
@@ -1014,5 +1078,14 @@ func cloneSecretPermissionGrant(grant ApprovalGrant) ApprovalGrant {
 	grant.SecretFingerprints = append([]string(nil), grant.SecretFingerprints...)
 	grant.SecretNames = append([]string(nil), grant.SecretNames...)
 	grant.SecretRecipients = append([]secretmatch.Recipient(nil), grant.SecretRecipients...)
+	grant.Path = clonePathPredicate(grant.Path)
 	return grant
+}
+
+func clonePathPredicate(p *pathgrant.Path) *pathgrant.Path {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	return &cp
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
 
@@ -63,15 +64,46 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 		}
 		grant := *delta.Grant
 		grant.OwnerOperationID = checkpointID
+		var undos []func()
+		undoDirectories := func() {
+			for i := len(undos) - 1; i >= 0; i-- {
+				undos[i]()
+			}
+		}
+		if len(delta.CreateDirectories) > 0 {
+			if grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
+				return nil, fmt.Errorf("directory creation requires a write path predicate")
+			}
+			for _, dir := range delta.CreateDirectories {
+				if dir.Path != grant.Predicate.Path.Path {
+					undoDirectories()
+					return nil, fmt.Errorf("directory is not an exact write-root target")
+				}
+				id, undo, err := realizeApprovedDirectory(ctx, dir)
+				if err != nil {
+					undoDirectories()
+					return nil, err
+				}
+				grant.DirectoryIdentity = id
+				if undo != nil {
+					undos = append(undos, undo)
+				}
+			}
+		}
 		created, err := s.Gate.ApplyGrant(grant)
 		if err != nil {
+			undoDirectories()
 			return nil, err
 		}
 		if !created {
+			undoDirectories()
 			return nil, nil
 		}
 		id := delta.Grant.ID
-		return func() { _, _ = s.Gate.RevokeGrantInstalledBy(id, checkpointID) }, nil
+		return func() {
+			_, _ = s.Gate.RevokeGrantInstalledBy(id, checkpointID)
+			undoDirectories()
+		}, nil
 	case hitl.AuthoritySocketPermit:
 		if s.Sockets == nil {
 			return nil, fmt.Errorf("socket approval authority is not configured")
@@ -128,7 +160,7 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 			return nil, fmt.Errorf("granted-path approval authority is not configured")
 		}
 		mode := grantedpath.ModeRead
-		if delta.GrantedPath.Write {
+		if delta.GrantedPath.Access == pathgrant.AccessWrite {
 			mode = grantedpath.ModeWrite
 		}
 		created, err := s.GrantedPaths.Grant(delta.ChatSession(), grantedpath.Grant{

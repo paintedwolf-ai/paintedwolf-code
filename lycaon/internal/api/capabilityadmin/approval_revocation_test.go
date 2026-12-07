@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -73,7 +74,7 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 			}
 			delta := hitl.ApprovalAuthorityDelta{
 				Kind: kind, Grant: &grant, ChatSessionID: "chat-a",
-				GrantedPath: &hitl.GrantedPathDelta{Path: path, Write: true},
+				GrantedPath: &hitl.GrantedPathDelta{Path: path, Access: pathgrant.AccessWrite},
 				ReadPaths:   []string{path}, WriteRoots: []string{path},
 				ListenPorts: []uint16{19001}, ConnectPorts: []uint16{19002},
 				Sockets:       []hitl.ApprovalSocketTarget{{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding}},

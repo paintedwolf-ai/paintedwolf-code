@@ -151,7 +151,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		if matched && rule.Effect == settings.ApprovalEffectAsk {
 			approvalMatches = []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
 			userRule = &gate.UserRule{
-				Category: string(settings.ApprovalCategoryWriteRoot),
+				Category: string(settings.ApprovalCategoryPath),
 				Pattern:  rule.Pattern,
 				Subject:  proposed,
 			}
@@ -351,13 +351,15 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 		details["protected_paths_within"] = protectedWithin
 	}
 	target := hitl.ApprovalTarget{Kind: card.targetKind, Label: proposed, Details: details}
-	chatGrant := writeRootChatGrant(grantAction, proposed)
+	grantRoot := proposed
+	if creation != nil {
+		grantRoot = creation.Path
+	}
+	chatGrant := writeRootChatGrant(grantAction, grantRoot, subject.Kind == confine.WriteSubjectOrdinary)
 	chatDelta := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityWriteRootChat, Grant: &chatGrant,
-		ChatSessionID: rootSessionID, WriteRoots: []string{proposed},
+		Kind: hitl.AuthorityGenericGrant, Grant: &chatGrant,
 	}
 	if creation != nil {
-		chatDelta.WriteRoots = []string{creation.Path}
 		chatDelta.CreateDirectories = []hitl.ApprovedWriteRootCreation{*creation}
 	}
 	if len(grantOffers) == 0 {
@@ -370,15 +372,7 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 	}
 	options := make([]hitl.ApprovalOption, 0, len(grantOffers))
 	for _, offer := range grantOffers {
-		if len(offer.Authority) > 0 {
-			options = append(options, hitl.GrantOption(offer))
-			continue
-		}
-		// Every rung continues the held write through the chat's runtime root;
-		// only the Day rung bounds that root to its 24 hours.
-		continuing := chatDelta
-		continuing.TTLSeconds = offer.TTLSeconds
-		options = append(options, hitl.ContinuingLeaseOption(offer, continuing))
+		options = append(options, hitl.GrantOption(offer))
 	}
 	if creation == nil && !broad {
 		options = append(options, hitl.QuietOptions(grantAction, decision, nil, func(key string) bool {
@@ -443,16 +437,24 @@ func (b *WriteRootCheckpointBroker) recordRuleDeny(
 	})
 }
 
-func writeRootChatGrant(action hitl.ProposedAction, root string) hitl.ApprovalGrant {
+func writeRootChatGrant(action hitl.ProposedAction, root string, tree bool) hitl.ApprovalGrant {
 	root = pathgrant.Canonical(root)
+	shape := "exact"
+	if tree {
+		shape = "tree"
+	}
 	raw := strings.Join([]string{
-		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryWriteRoot,
-		root, action.Scope.ChatSession(),
+		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryPath,
+		root, string(pathgrant.AccessWrite), shape, action.Scope.ChatSession(),
 	}, "\x00")
 	sum := sha256.Sum256([]byte(raw))
 	return hitl.ApprovalGrant{
 		ID: "grant_" + hex.EncodeToString(sum[:8]), Scope: hitl.ApprovalGrantScopeChat,
-		Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryWriteRoot, Pattern: root},
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath,
+			Pattern:  root,
+			Path:     &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: tree},
+		},
 		ChatSessionID: action.Scope.ChatSession(), ProjectID: action.Scope.ProjectID, ProjectDir: action.Scope.ProjectDir,
 		Title: hitl.TitleAllowForThisChat, Coverage: "writes within `" + root + "`",
 		GrantedAt: time.Now().UTC(), ExpiresWhen: hitl.ExpiresWhenChatDeleted,
