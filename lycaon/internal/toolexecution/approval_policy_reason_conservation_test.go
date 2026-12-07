@@ -152,7 +152,7 @@ func (m *recordingCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID 
 func (m *recordingCheckpointMgr) pickOption(plan *hitl.ApprovalPlan) (hitl.ApprovalOption, bool) {
 	if m.chooseRung != "" {
 		for _, opt := range plan.Options {
-			if !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == m.chooseRung {
+			if !opt.Disabled && opt.Kind != hitl.ApprovalOptionQuiet && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == m.chooseRung {
 				return opt, true
 			}
 		}
@@ -161,7 +161,7 @@ func (m *recordingCheckpointMgr) pickOption(plan *hitl.ApprovalPlan) (hitl.Appro
 		return opt, true
 	}
 	for _, opt := range plan.Options {
-		if !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove {
+		if !opt.Disabled && opt.Kind != hitl.ApprovalOptionQuiet && opt.DecisionAction == hitl.ApprovalOptionApprove {
 			return opt, true
 		}
 	}
