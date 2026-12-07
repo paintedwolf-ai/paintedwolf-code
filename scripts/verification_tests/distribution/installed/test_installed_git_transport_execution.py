@@ -105,7 +105,7 @@ class GitTransportHelperTests(unittest.TestCase):
                     self.assertEqual(r.read(), b"ok")
 
         with self.assertRaises(CaseUnavailable):
-            gt._verify_app_credential_cancel(BINDING, Path("/opt/git"), Path("/opt"))
+            gt._verify_app_credential_cancel(BINDING, Path("/opt/git"), Path("/opt"), Path("/project"))
         with self.assertRaises(CaseUnavailable):
             gt._verify_https_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
         with self.assertRaises(CaseUnavailable):
@@ -197,7 +197,12 @@ class GitTransportExecutionTests(unittest.TestCase):
             self.assertIn("unverified", subs["installed_app_credential_cancel"])
 
             # Full pass only when installed-app witness also passes
-            full = run_case("full", app_hook=lambda *a: {"passed": True})
+            def check_project(binding, git_bin, bare, project):
+                self.assertEqual(project.name, "postcancel-clone")
+                self.assertTrue((project / "canary.txt").is_file())
+                return {"passed": True}
+
+            full = run_case("full", app_hook=check_project)
             self.assertEqual(full["status"], "passed")
             self.assertEqual(full["observations"]["sub_assertions"]["installed_app_credential_cancel"], "passed")
 
