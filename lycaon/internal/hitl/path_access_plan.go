@@ -426,8 +426,9 @@ func pathAccessDurationOptions(
 				Source:        "checkpoint",
 			}
 			delta := ApprovalAuthorityDelta{
-				Kind:  AuthorityGenericGrant,
-				Grant: &grant,
+				Kind:       AuthorityGenericGrant,
+				Grant:      &grant,
+				TTLSeconds: ttlSeconds,
 			}
 			if entries := creations[subj.Path]; len(entries) > 0 {
 				delta.CreateDirectories = append([]ApprovedWriteRootCreation(nil), entries...)
