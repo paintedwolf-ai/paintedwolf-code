@@ -33,9 +33,19 @@ class ServerTests(unittest.TestCase):
                          ["result"]["content"][0]["text"], self.fixture.mcp_marker)
         self.assertEqual(self.rpc("ping")["result"], {})
         self.assertEqual(self.rpc("tools/call", {"name":"read_sample","arguments":{}})["error"]["code"], -32601)
-        with urlopen(self.fixture.origin + "/public",timeout=2) as response:
-            self.assertEqual(response.read().decode(), self.fixture.http_marker)
-        self.assertIn("public-read", self.fixture.events)
+        with tempfile.TemporaryDirectory() as directory:
+            bare = Path(directory)
+            (bare/"info").mkdir()
+            refs = b"a" * 40 + b"\trefs/heads/main\n"
+            (bare/"info/refs").write_bytes(refs)
+            (bare/"HEAD").write_bytes(b"ref: refs/heads/main\n")
+            self.fixture.serve_repository(bare)
+            with urlopen(self.fixture.origin + "/repo.git/info/refs?service=git-upload-pack",timeout=2) as response:
+                self.assertEqual(response.read(), refs)
+            self.assertIn("public-refs", self.fixture.events)
+            (bare/"info/refs").write_bytes(b"short\trefs/heads/main\n")
+            with self.assertRaises(ValueError):
+                self.fixture.serve_repository(bare)
 
     def test_invalid_requests_and_credentials_are_refused(self):
         for path, data, headers, code in [("/mcp",b"not json",{},400),("/other",b"{}",{},403),
@@ -71,10 +81,10 @@ class ServerTests(unittest.TestCase):
 class OperationTests(unittest.TestCase):
     def exercise(self, name, outcome="completed", credential=False, pending_id="fixture-call"):
         turn = MagicMock()
-        fixture = SimpleNamespace(http_marker="public marker",mcp_marker="mcp marker",events=[])
+        fixture = SimpleNamespace(ref="a"*40,mcp_marker="mcp marker",events=[])
         provider = SimpleNamespace(calls=[])
         args = {"command":"curl public"} if name=="command" else server.ARGS
-        marker = fixture.http_marker if name=="command" else fixture.mcp_marker
+        marker = fixture.mcp_marker
         row = {"message_id":"result","tool_call_id":"fixture-call","outcome":outcome,"content":marker}
         ident = {"fixture-call"}
         db = MagicMock()
@@ -83,6 +93,7 @@ class OperationTests(unittest.TestCase):
         reads = [[],[row]] if name == "command" else [[row]]
         with patch.object(case,"fixture_call_ids",side_effect=[set()] + [ident]*len(reads)), \
                 patch.object(case,"invocations",side_effect=reads), patch.object(case,"_database",return_value=nullcontext(db)), \
+                patch.object(case,"program_receipt",return_value={"state":"completed","status":0,"ref_in_stdout":True}), \
                 patch.object(case,"pending_review",return_value=pending), patch.object(case.time,"sleep"), \
                 patch.object(case,"choose_review",return_value={"id":"checkpoint"}), \
                 patch.object(case,"_wait_session_idle",return_value=(True,"idle")):
@@ -101,13 +112,15 @@ class OperationTests(unittest.TestCase):
         app.observations = {"capture_complete":True}
         app.request.return_value = {"status":200}
         fixture = MagicMock()
-        fixture.events = ["initialize","tools/list","tools/call","public-read"]
+        fixture.events = ["initialize","tools/list","tools/call","public-refs"]
         fixture.port, fixture.origin = 12345, "http://127.0.0.1:12345"
         provider = SimpleNamespace(errors=[])
         for statuses, expect in [([True,True],"passed"),([CaseUnavailable("pending"),True],"unverified"),
                                   ([CaseFailed("incorrect result"),True],"failed")]:
             with self.subTest(expect=expect), patch.object(case,"require_owned_guest"), \
                     patch.object(case,"InstalledApp",return_value=app), patch.object(case,"Fixture",return_value=nullcontext(fixture)), \
+                    patch.object(case,"_installed_git_binary",return_value=("git","root")), \
+                    patch.object(case,"_seed_bare_repo",return_value=("bare","canary")), \
                     patch.object(case,"device_provider",return_value=nullcontext()), \
                     patch.object(case.ProviderFixture,"gui",return_value=nullcontext(provider)), \
                     patch.object(case,"interactive_window",return_value={"visible":True}), patch.object(case,"GuiToolTurn"), \

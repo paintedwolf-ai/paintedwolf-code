@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import threading
 import uuid
+from urllib.parse import urlsplit
 
 from ..records import CaseUnavailable
 
@@ -22,9 +23,19 @@ DEFINITION = {"name": "read_sample", "description": "Read the public qualificati
 class Fixture:
     def __init__(self):
         self.mcp_marker = "Public sample " + uuid.uuid4().hex[:10]
-        self.http_marker = "Public connection " + uuid.uuid4().hex[:10]
+        self.ref = None
+        self.git_routes = {}
         self.events = []
         self.lock = threading.Lock()
+
+    def serve_repository(self, bare):
+        refs = (bare / "info/refs").read_bytes()
+        lines = [row.split(b"\t") for row in refs.splitlines()]
+        main = [value for value, name in lines if name == b"refs/heads/main"]
+        if len(main) != 1 or len(main[0]) != 40 or not all(c in b"0123456789abcdef" for c in main[0]):
+            raise ValueError("local qualification repository did not yield one public main ref")
+        self.ref = main[0].decode("ascii")
+        self.git_routes = {"/repo.git/info/refs": refs, "/repo.git/HEAD": (bare / "HEAD").read_bytes()}
 
     def record(self, event):
         with self.lock:
@@ -96,9 +107,9 @@ class Fixture:
                     self.respond(403)
                 elif self.path == "/mcp":
                     self.respond(405)
-                elif self.path == "/public":
-                    fixture.record("public-read")
-                    self.respond(200, fixture.http_marker.encode(), "text/plain")
+                elif (path := urlsplit(self.path).path) in fixture.git_routes:
+                    fixture.record("public-refs" if path.endswith("/refs") else "public-head")
+                    self.respond(200, fixture.git_routes[path], "text/plain")
                 else:
                     self.respond(404)
 
