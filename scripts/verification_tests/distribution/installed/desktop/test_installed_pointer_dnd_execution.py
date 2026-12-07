@@ -96,6 +96,7 @@ class _FakeDesktopUI:
             ROLE_DOCUMENT_TEXT=12,
             ROLE_PARAGRAPH=13,
             STATE_EDITABLE=99,
+            STATE_FOCUSED=100,
             DESKTOP_COORDS=0,
         )
 
@@ -104,6 +105,9 @@ class _FakeDesktopUI:
 
     def __exit__(self, *args):
         return False
+
+    def _active_x11_window(self, *_args):
+        return "0x555"
 
     def visible(self, node) -> bool:
         return True
@@ -194,13 +198,6 @@ class PointerAndDragDropDriverTests(unittest.TestCase):
         self.assertEqual(obs["reason"], "installed-desktop-pointer-tools-unavailable")
 
     def test_helpers_resolve_descendant_window_and_dispatch_xdotool(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            proc = Path(tmp)
-            for pid, comm, ppid in ((100, "pw-launch", 1), (200, "painted-wolf-code", 100)):
-                (proc / str(pid)).mkdir()
-                (proc / str(pid) / "stat").write_text(f"{pid} ({comm}) S {ppid} 1 1 0\n")
-            self.assertEqual(dpd._descendant_pids([100], proc_root=proc), [100, 200])
-
         calls: list[list[str]] = []
 
         def fake_run(cmd, **kwargs):
@@ -212,7 +209,8 @@ class PointerAndDragDropDriverTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         with (
-            mock.patch.object(dpd, "_descendant_pids", return_value=[100, 200]),
+            mock.patch.object(dpd.DesktopUI, "_activate_x11_window_with_reason", return_value=("0x777", None)),
+            mock.patch.object(dpd.DesktopUI, "_x11_point_in_window", return_value=True),
             mock.patch.object(dpd.subprocess, "run", side_effect=fake_run),
         ):
             wid = dpd._pointer_click_and_type(300, 520, "pw-ptr-1", {"DISPLAY": ":93"}, "/usr/bin/xdotool", pids=[100])
