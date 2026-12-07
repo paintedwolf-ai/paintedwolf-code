@@ -429,7 +429,7 @@ func collectPreInvokeApprovals(
 					} else if contract, ok := toolcontract.Lookup(evalTool); ok {
 						evalTC.Invocation.Contract = contract
 					}
-					evalTC.Execution = tools.ExecutionContext{}
+					evalTC.Execution = tools.InvocationExecution{}
 				}
 				evalConfReq := e.Boundary.actionConfineRequest(prepCtx, evalTC)
 				var capturedApproval *hitl.ApprovalResult
