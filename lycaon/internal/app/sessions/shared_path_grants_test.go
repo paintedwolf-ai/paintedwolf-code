@@ -71,6 +71,14 @@ func (c *i6Checkpoints) PollCheckpoint(_ context.Context, id string) (*hitl.Chec
 	}, nil
 }
 
+func (c *i6Checkpoints) ApprovalReviewSuppressed(_ context.Context, _, _ string) (bool, error) {
+	return false, nil
+}
+
+func (c *i6Checkpoints) SessionApprovalDenied(_ context.Context, _ string) (bool, error) {
+	return false, nil
+}
+
 // TestUA04_I6_NativeAndCommandWriteCardsShareGrants verifies Invariant I6:
 //   - Approve on a native write card, then run a command writing the same place: no card.
 //   - Approve on a command write card, then run a native write to the same place: no card.
