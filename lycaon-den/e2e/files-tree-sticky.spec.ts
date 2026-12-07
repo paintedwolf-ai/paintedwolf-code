@@ -39,17 +39,43 @@ test("sticky tree rows stay joined and fold indentation during scrolling at ever
     const frame = scroller.closest('[data-testid="files-tree-scroll-frame"]')!;
     const findings: { levels: number; tick: number; kind: string; actual: number; expected: number }[] = [];
     const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    const rowHeight = Math.round(frame.querySelector<HTMLElement>('.den-files-tree__row[data-isdir]')?.getBoundingClientRect().height || 26);
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const clamp = (y: number) => Math.max(0, Math.min(maxScroll, y));
+    // Explicitly bracket both sides (±2px) of every nested folder join/fold
+    // boundary (levels 1..13), the z-after unpin boundary (row ~91), and reverse
+    // unfold transitions so no transient sticky gap or indentation step is skipped.
+    const positions: number[] = [];
+    for (let k = 1; k <= 13; k++) {
+      positions.push(clamp(k * rowHeight - 2), clamp(k * rowHeight + 2));
+    }
+    const unpinRow = 13 + 6 * 13;
+    positions.push(
+      clamp((unpinRow - 1) * rowHeight),
+      clamp(unpinRow * rowHeight - 2),
+      clamp(unpinRow * rowHeight + 2),
+      clamp((unpinRow + 1) * rowHeight),
+      clamp(3250),
+    );
+    for (const k of [13, 11, 9, 7, 5, 3, 1]) {
+      positions.push(clamp(k * rowHeight + 2), clamp(k * rowHeight - 2));
+    }
+    positions.push(0);
     let foldedFrames = 0;
+    let foldTransitions = 0;
     for (const levels of [3, 4, 5, 6, 7, 8, 9, 10, 0, 5]) {
       await prefs.saveEditorTreeVisibleLevels(levels);
       scroller.scrollTop = 0;
       await nextFrame(); await nextFrame();
-      for (let tick = 0; tick < 50; tick++) {
-        scroller.scrollTop += tick < 25 ? 130 : -130;
+      let prevFold = Number(tree.dataset.foldLevels);
+      for (let tick = 0; tick < positions.length; tick++) {
+        scroller.scrollTop = positions[tick]!;
         await nextFrame();
         const band = frame.querySelector<HTMLElement>('[data-testid="files-tree-sticky"]');
         const fold = Number(tree.dataset.foldLevels);
         if (fold > 0) foldedFrames++;
+        if (fold !== prevFold) foldTransitions++;
+        prevFold = fold;
         if (levels === 0 && (band || fold)) findings.push({ levels, tick, kind: "disabled", actual: fold, expected: 0 });
         if (!band) continue;
         const bounds = [...band.querySelectorAll('.den-files-tree-sticky__slot')]
@@ -68,10 +94,11 @@ test("sticky tree rows stay joined and fold indentation during scrolling at ever
         }
       }
     }
-    return { findings: findings.slice(0, 30), foldedFrames };
+    return { findings: findings.slice(0, 30), foldedFrames, foldTransitions };
   });
   await info.attach("sticky scrolling", { body: JSON.stringify(results), contentType: "application/json" });
   expect(results.foldedFrames).toBeGreaterThan(0);
+  expect(results.foldTransitions).toBeGreaterThan(0);
   expect(results.findings).toEqual([]);
   await page.getByTestId("files-tree-scroll").evaluate(element => { element.scrollTop = 520; });
   await expect(page.getByTestId("files-tree-sticky-elision")).toBeVisible();
