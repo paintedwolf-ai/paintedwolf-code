@@ -51,33 +51,32 @@ webE2e.describe("plan full lifecycle", () => {
     // The host starts a coordinator turn for expand. Ground it in the bound plan
     // before the fixture's editor write advances to human approval.
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
-    const planRunId = await (async () => {
-      try {
-        const run = await apiStartWorkflowRun(request, sessionId, {
-          workflow_id: "plan",
-          request: "Plan a ready endpoint for the fixture project.",
-          parameters: { research_depth: "none" },
-        });
-        expect(run.workflow_id).toBe("plan");
-        // Research depth none starts directly in plan writing.
-        expect(run.current_phase).toBe("expand");
-        expect(run.blueprint_path).toBeTruthy();
-        const blueprintPath = run.blueprint_path!;
-        const writer = manualHarnessTools(request, sessionId);
-        const read = await writer.invoke("command", { command: `cat ${shellWord(blueprintPath)}` });
-        await writer.completed(read);
+    let planRunId: string;
+    try {
+      const run = await apiStartWorkflowRun(request, sessionId, {
+        workflow_id: "plan",
+        request: "Plan a ready endpoint for the fixture project.",
+        parameters: { research_depth: "none" },
+      });
+      expect(run.workflow_id).toBe("plan");
+      // Research depth none starts directly in plan writing.
+      expect(run.current_phase).toBe("expand");
+      expect(run.blueprint_path).toBeTruthy();
+      const blueprintPath = run.blueprint_path!;
+      const writer = manualHarnessTools(request, sessionId);
+      const read = await writer.invoke("command", { command: `cat ${shellWord(blueprintPath)}` });
+      await writer.completed(read);
 
-        await apiUpdatePlanContent(
-          request,
-          project.id,
-          blueprintPath,
-          PLAN_STUB_VALID_CONTENT,
-        );
-        return run.id;
-      } finally {
-        await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "The plan is ready for review." });
-      }
-    })();
+      await apiUpdatePlanContent(
+        request,
+        project.id,
+        blueprintPath,
+        PLAN_STUB_VALID_CONTENT,
+      );
+      planRunId = run.id;
+    } finally {
+      await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "The plan is ready for review." });
+    }
     // The bound-file write advances expand to approval asynchronously.
     await expect
       .poll(async () => (await apiGetWorkflowRun(request, planRunId)).current_phase, {
