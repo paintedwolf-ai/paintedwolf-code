@@ -278,7 +278,7 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 	if _, ok := grantedRT.Covers(chatID, projectID, filepath.Join(deviceDir, "b.txt"), grantedpath.ModeWrite); ok {
 		t.Fatal("device write grant still active after revoke")
 	}
-	if len(writeRT.SessionWriteRoots(chatID)) != 0 {
+	if len(writeRT.SessionWriteRoots(chatID, projectID)) != 0 {
 		t.Fatal("write root view still active after revoke")
 	}
 	if ok, _ := listenRT.SessionPorts(chatID); ok {
