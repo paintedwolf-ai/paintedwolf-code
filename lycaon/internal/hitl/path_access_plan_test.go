@@ -29,7 +29,7 @@ func testPathAction(sessionID, projectDir string) hitl.ProposedAction {
 	return hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{filepath.Join(projectDir, "x")}},
 		Scope: hitl.ActionScope{
-			ProjectID:     "project-1",
+			ProjectID:     testdbseed.DefaultProjectID,
 			ProjectDir:    projectDir,
 			SessionID:     sessionID,
 			RootSessionID: sessionID,
@@ -118,7 +118,7 @@ func TestPathAccessPlanInvariantI9RefusesInvalidRungsAndTemplates(t *testing.T) 
 		action := testPathAction("chat-1", t.TempDir())
 		plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action)
 		testutil.FailErr(t, "PathAccessPlan", err)
-		plan.PathSubjects[0].Path = filepath.Join(base, "dir", ".", "..", "dir", "notes.txt")
+		plan.PathSubjects[0].Path = base + string(filepath.Separator) + "dir" + string(filepath.Separator) + "." + string(filepath.Separator) + "notes.txt"
 		if err := plan.Validate(); err == nil {
 			t.Fatal("Validate admitted a non-canonical path")
 		}

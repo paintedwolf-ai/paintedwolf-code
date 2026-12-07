@@ -29,8 +29,17 @@ func TestDecisionCausingCommandWriteRoot(t *testing.T) {
 		Title: TitleAllowForThisChat, Coverage: "c", ExpiresWhen: ExpiresWhenChatDeleted, ReaskWhen: "r",
 		DecisionAction: ApprovalOptionApprove,
 		Authority: []ApprovalAuthorityDelta{{
-			Kind: AuthorityWriteRootChat, ChatSessionID: "s1", WriteRoots: []string{"/Users/me/go"},
-			Grant: &ApprovalGrant{ID: "g1"},
+			Kind: AuthorityGenericGrant,
+			Grant: &ApprovalGrant{
+				ID:            "g1",
+				Scope:         ApprovalGrantScopeChat,
+				ChatSessionID: "s1",
+				Predicate: ApprovalGrantPredicate{
+					Category: ApprovalGrantCategoryPath,
+					Pattern:  "/Users/me/go",
+					Path:     &pathgrant.Path{Path: "/Users/me/go", Access: pathgrant.AccessWrite, Tree: true},
+				},
+			},
 		}},
 	}
 	plan, err := NewApprovalPlanWithPathSubjects(

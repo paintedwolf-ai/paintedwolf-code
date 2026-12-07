@@ -202,6 +202,9 @@ func (p ApprovalPlan) OptionContinues(option ApprovalOption) bool {
 	if p.Subject.Kind == ApprovalSubjectActionSet {
 		return actionSetOptionContinues(p.Subject.Targets, option.Authority)
 	}
+	if p.Subject.Kind == ApprovalSubjectPathAccess {
+		return pathAccessOptionContinues(p.PathSubjects, option.Authority)
+	}
 	for _, delta := range option.Authority {
 		switch p.Subject.Kind {
 		case ApprovalSubjectAction, ApprovalSubjectDestinationSet, ApprovalSubjectSecret, ApprovalSubjectPackageSet, ApprovalSubjectProcessControl, ApprovalSubjectCredentialStore, ApprovalSubjectHostExecution:
@@ -224,17 +227,36 @@ func (p ApprovalPlan) OptionContinues(option ApprovalOption) bool {
 			if delta.Kind == AuthorityLoopbackConnectChat || delta.Kind == AuthorityCurrentAction {
 				return true
 			}
-		case ApprovalSubjectPathAccess:
-			if delta.Kind == AuthorityCurrentAction || delta.Kind == AuthorityWriteRootChat || delta.Kind == AuthorityReadPathChat ||
-				delta.Kind == AuthorityGrantedPath ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil) ||
-				delta.Kind == AuthorityControlPlanePermit {
-				return true
-			}
-		case ApprovalSubjectActionSet:
+		case ApprovalSubjectPathAccess, ApprovalSubjectActionSet:
 		}
 	}
 	return false
+}
+
+func pathAccessOptionContinues(subjects []ApprovalPathSubject, authority []ApprovalAuthorityDelta) bool {
+	if len(subjects) == 0 {
+		return false
+	}
+	for _, delta := range authority {
+		if delta.Kind == AuthorityCurrentAction || delta.Kind == AuthorityControlPlanePermit {
+			return true
+		}
+	}
+	pathDeltas := make([]*pathgrant.Path, 0, len(authority))
+	for _, delta := range authority {
+		if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+			pathDeltas = append(pathDeltas, delta.Grant.Predicate.Path)
+		}
+	}
+	if len(pathDeltas) < len(subjects) {
+		return false
+	}
+	for i, subj := range subjects {
+		if !pathDeltas[i].Access.Permits(subj.Access) {
+			return false
+		}
+	}
+	return true
 }
 
 func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuthorityDelta) bool {

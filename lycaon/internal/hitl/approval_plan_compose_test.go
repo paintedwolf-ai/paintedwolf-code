@@ -181,7 +181,7 @@ func TestCapabilityCompositionRefusesIncompatibleDurations(t *testing.T) {
 	option := plan.Options[0]
 	option.Rung = ApprovalRungDay
 	var err error
-	read.Request.ApprovalPlan, err = NewApprovalPlan(*read.Request.ProposedAction, plan.Stage, plan.Subject, plan.Presentation, plan.Reasons, []ApprovalOption{option}, FaceContext{})
+	read.Request.ApprovalPlan, err = NewApprovalPlanWithPathSubjects(*read.Request.ProposedAction, plan.Stage, plan.Subject, plan.Presentation, plan.Reasons, []ApprovalOption{option}, plan.PathSubjects, FaceContext{})
 	testutil.FailErr(t, "build incompatible review", err)
 	if _, _, err := ComposeCapabilityApprovals(*write.Request.ProposedAction, []*PreparedApproval{write, read}); !errors.Is(err, ErrNoCommonApprovalDuration) {
 		t.Fatalf("incompatible durations were combined: %v", err)
@@ -193,8 +193,8 @@ func TestCapabilityCompositionRetainsBoundedQuietChoice(t *testing.T) {
 	plan := write.Request.ApprovalPlan
 	quiet := quietOption("session", []QuietSubject{{Key: "outside_roots:write", Label: "writing outside roots"}})
 	var err error
-	write.Request.ApprovalPlan, err = NewApprovalPlan(*write.Request.ProposedAction, plan.Stage, plan.Subject, plan.Presentation, plan.Reasons,
-		append(plan.Options, quiet), FaceContext{})
+	write.Request.ApprovalPlan, err = NewApprovalPlanWithPathSubjects(*write.Request.ProposedAction, plan.Stage, plan.Subject, plan.Presentation, plan.Reasons,
+		append(plan.Options, quiet), plan.PathSubjects, FaceContext{})
 	testutil.FailErr(t, "build quietable path review", err)
 	combined, _, err := ComposeCapabilityApprovals(*write.Request.ProposedAction, []*PreparedApproval{write, read})
 	testutil.FailErr(t, "compose quietable reviews", err)
@@ -214,8 +214,8 @@ func TestCapabilityCompositionSkipsQuietWhenTaskLeasePresent(t *testing.T) {
 	plan := write.Request.ApprovalPlan
 	quiet := quietOption("session", []QuietSubject{{Key: "outside_roots:write", Label: "writing outside roots"}})
 	var err error
-	write.Request.ApprovalPlan, err = NewApprovalPlan(*write.Request.ProposedAction, plan.Stage, plan.Subject, plan.Presentation, plan.Reasons,
-		append(plan.Options, quiet), FaceContext{})
+	write.Request.ApprovalPlan, err = NewApprovalPlanWithPathSubjects(*write.Request.ProposedAction, plan.Stage, plan.Subject, plan.Presentation, plan.Reasons,
+		append(plan.Options, quiet), plan.PathSubjects, FaceContext{})
 	testutil.FailErr(t, "build path review with quiet candidate", err)
 	combined, _, err := ComposeCapabilityApprovals(*write.Request.ProposedAction, []*PreparedApproval{write, read})
 	testutil.FailErr(t, "compose path reviews", err)

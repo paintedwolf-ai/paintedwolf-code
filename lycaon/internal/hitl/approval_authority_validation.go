@@ -347,7 +347,7 @@ func (p *ApprovalPlan) validatePathSubjects() error {
 		}
 	}
 	for _, option := range p.Options {
-		if option.Kind == ApprovalOptionCurrentAction || option.Kind == ApprovalOptionQuiet {
+		if option.Disabled || option.Kind == ApprovalOptionCurrentAction || option.Kind == ApprovalOptionQuiet {
 			continue
 		}
 		subjIdx := 0
