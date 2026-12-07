@@ -337,8 +337,153 @@ class BrowserGenerationObserverTests(unittest.TestCase):
         self.assertEqual(ctx.exception.observations["observer_phase"], "browser-sandbox-validation")
         self.assertEqual(ctx.exception.observations["error_type"], "ValueError")
         self.assertTrue(ctx.exception.observations["selected_generation_id_present"])
+        self.assertFalse(ctx.exception.observations["launch_root_present"])
         self.assertEqual(ctx.exception.observations["observed_browser_count"], 0)
         self.assertEqual(ctx.exception.streams, {"app-stderr": b"err"})
+
+    def test_guardian_launch_root_validation_observation_and_gui_forwarding(self):
+        launch_root = {"pid": 40, "parent_pid": 10, "start_time_ticks": 90}
+        engine = {"pid": 123, "parent_pid": 80, "start_time_ticks": 456}
+        broker_agent = {"pid": 45, "parent_pid": 40, "start_time_ticks": 95}
+        bwrap = {"pid": 200, "parent_pid": 45, "start_time_ticks": 500}
+        chrome = {"pid": 201, "parent_pid": 200, "start_time_ticks": 505}
+        doc = {
+            "engine": engine,
+            "browsers": [
+                {
+                    "identity": chrome,
+                    "ancestors": [chrome, bwrap, broker_agent],
+                    "namespaces": {"user": 11, "mnt": 12, "pid": 13, "net": 14},
+                    "uids": [1000, 1000, 1000, 1000],
+                    "no_new_privs": 1,
+                    "seccomp": 2,
+                    "capabilities": {"CapInh": 0, "CapPrm": 0, "CapEff": 0, "CapBnd": 0, "CapAmb": 0},
+                }
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "complete owned ancestry"):
+            browser_boundary.validate(doc, engine, HOST, 1000)
+        for bad_guardian in ({"pid": 1, "parent_pid": 1, "start_time_ticks": 1}, {"pid": 40}):
+            with self.assertRaisesRegex(ValueError, "malformed guardian identity"):
+                browser_boundary.validate(doc, engine, HOST, 1000, guardian=bad_guardian)
+        identities = browser_boundary.validate(doc, engine, HOST, 1000, guardian=launch_root)
+        self.assertEqual(identities, [{"pid": 201, "start_ticks": "505"}])
+
+        gen_id = "8" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            binding, _, _ = self._make_sealed_install(Path(tmp), gen_id)
+            captured_payload: list[dict] = []
+
+            def fake_pid(pid):
+                return engine if pid == engine["pid"] else launch_root
+
+            def fake_run(cmd, **_kwargs):
+                captured_payload.append(json.loads(cmd[5]))
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(doc).encode())
+
+            with mock.patch.object(browser_boundary, "process_identity", side_effect=fake_pid), \
+                    mock.patch.object(browser_boundary.subprocess, "run", side_effect=fake_run):
+                observed = browser_boundary.observe(
+                    binding, engine, selected_generation_id=gen_id, guardian=launch_root
+                )
+            self.assertEqual(observed, doc)
+            self.assertEqual(captured_payload[0]["guardian"], launch_root)
+
+            def drifted_guardian(pid):
+                if pid == engine["pid"]:
+                    return engine
+                return {"pid": 40, "parent_pid": 10, "start_time_ticks": 999}
+
+            with mock.patch.object(browser_boundary, "process_identity", side_effect=drifted_guardian):
+                with self.assertRaisesRegex(ValueError, "lost its guardian identity"):
+                    browser_boundary.observe(
+                        binding, engine, selected_generation_id=gen_id, guardian=launch_root
+                    )
+
+        class FakeProvider:
+            @classmethod
+            def gui(cls, _calls):
+                return cls()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        class FakeApp:
+            def __init__(self, _binding):
+                self.observations = {
+                    "engine_identity": engine,
+                    "launch_identity": launch_root,
+                    "selected_generation_id": gen_id,
+                    "capture_complete": True,
+                    "output_limit": False,
+                }
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def request(self, _method, _path):
+                return {"status": 200}
+
+            def stop(self):
+                return None
+
+            def streams(self):
+                return {}
+
+        class FakeGuiTurn:
+            session_id = "sess-gui-2"
+            observations = {"project_id": "proj-2"}
+
+            def __init__(self, _app, _provider, _project):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def submit(self):
+                return None
+
+            def wait(self, timeout=90):
+                return [{"tool": "page_open", "content": json.dumps({"id": "pg2", "live_pages": ["pg2"]})}]
+
+        obs_calls: list[dict] = []
+        val_calls: list[dict] = []
+
+        def fake_observe(_binding, _engine, **kwargs):
+            obs_calls.append(kwargs)
+            return doc
+
+        def fake_validate(_doc, _engine, _host, _uid, **kwargs):
+            val_calls.append(kwargs)
+            return [{"pid": 201, "start_ticks": "505"}]
+
+        with mock.patch.object(desktop_browser_gui, "ProviderFixture", FakeProvider), \
+                mock.patch.object(desktop_browser_gui, "InstalledApp", FakeApp), \
+                mock.patch.object(desktop_browser_gui, "interactive_window", return_value={"window_id": "0x1"}), \
+                mock.patch.object(desktop_browser_gui, "GuiToolTurn", FakeGuiTurn), \
+                mock.patch.object(desktop_browser_gui, "_parse_gui_page_open", return_value={"page": {"id": "pg2"}}), \
+                mock.patch.object(desktop_browser_gui, "_wait_session_idle", return_value=(True, "idle")), \
+                mock.patch.object(desktop_browser_gui, "namespace_observer", return_value=HOST), \
+                mock.patch.object(desktop_browser_gui, "observe", side_effect=fake_observe), \
+                mock.patch.object(desktop_browser_gui, "validate", side_effect=fake_validate), \
+                mock.patch.object(desktop_browser_gui, "state", return_value=None), \
+                mock.patch.object(desktop_browser_gui, "cleanup"):
+            status, _facts, _streams = desktop_browser_gui.browser_sandbox_protected_gui(
+                {"install_root": "/opt/painted-wolf-code"}
+            )
+
+        self.assertEqual(status, "passed")
+        self.assertEqual(obs_calls, [{"selected_generation_id": gen_id, "guardian": launch_root}])
+        self.assertEqual(val_calls, [{"guardian": launch_root}])
 
 
 class WorkspaceTrashRightClickTests(unittest.TestCase):
