@@ -559,6 +559,9 @@ components:
         worker_name:
           type: string
           description: Canonical worker name on the session roster.
+        parent_worker_name:
+          type: string
+          description: Canonical name of the parent worker when another worker started this job.
         round:
           type: integer
           minimum: 1
@@ -763,6 +766,9 @@ components:
         failure:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerFailure
+        worker_summary:
+          x-go-pointer: true
+          $ref: session/worker-reports.yaml#/components/schemas/WorkerSummaryMeta
         created_at:
           x-go-type: "string"
           type: string

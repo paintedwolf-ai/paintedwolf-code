@@ -2439,15 +2439,27 @@ CREATE INDEX IF NOT EXISTS idx_checkpoints_rejected_tool_approval
     WHERE kind = 'tool_approval' AND status = 'rejected';
 
 -- The same scope drives hydration and attention, including completed workers
--- whose human checkpoint is still pending.
+-- and nested descendants whose human checkpoint is still pending.
 CREATE VIEW IF NOT EXISTS pending_checkpoint_scopes AS
-SELECT id AS checkpoint_id, session_id, created_at FROM checkpoints WHERE status = 'pending'
-UNION
-SELECT c.id AS checkpoint_id, w.parent_session_id AS session_id, c.created_at
-FROM checkpoints c
-JOIN worker_jobs w ON w.child_session_id = c.session_id AND w.project_id = c.project_id
-JOIN sessions parent ON parent.id = w.parent_session_id AND parent.project_id = c.project_id
-WHERE c.status = 'pending';
+WITH RECURSIVE scopes(checkpoint_id, session_id, project_id, created_at) AS (
+    SELECT c.id AS checkpoint_id, c.session_id AS session_id, c.project_id AS project_id, c.created_at AS created_at
+    FROM checkpoints c
+    WHERE c.status = 'pending'
+    UNION
+    SELECT sc.checkpoint_id AS checkpoint_id, parent.id AS session_id, parent.project_id AS project_id, sc.created_at AS created_at
+    FROM scopes sc
+    JOIN sessions child ON child.id = sc.session_id AND child.project_id = sc.project_id
+    JOIN sessions parent ON parent.project_id = sc.project_id AND (
+        parent.id = child.parent_session_id
+        OR EXISTS (
+            SELECT 1 FROM worker_jobs w
+            WHERE w.child_session_id = child.id
+              AND w.parent_session_id = parent.id
+              AND w.project_id = sc.project_id
+        )
+    )
+)
+SELECT checkpoint_id, session_id, created_at FROM scopes;
 
 -- Approval authority operation state.
 

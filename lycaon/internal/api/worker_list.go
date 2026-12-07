@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -10,8 +11,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -48,12 +51,24 @@ func (s *Workers) handleListWorkers(w http.ResponseWriter, r *http.Request) {
 		s.responses.InvalidQueryParam(w, "status", "must name a worker status")
 		return
 	}
+	scope, _, err := httpio.SingleQueryValue(r, "scope")
+	if err != nil {
+		s.responses.InvalidQuery(w, err)
+		return
+	}
+	if scope != "" && scope != "direct" && scope != "family" {
+		s.responses.InvalidQueryParam(w, "scope", "must be direct or family")
+		return
+	}
 	query, err := httpio.ReadPageQuery(r, workerListLimit)
 	if err != nil {
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	page, err := s.workers.ListSessionPage(r.Context(), worker.SessionPageQuery{ProjectID: projectID, SessionID: sessionID, Status: wire.WorkerStatus(status), Cursor: query.Cursor, Limit: query.Limit})
+	page, err := s.workers.ListSessionPage(r.Context(), worker.SessionPageQuery{
+		ProjectID: projectID, SessionID: sessionID, Status: wire.WorkerStatus(status),
+		Family: scope == "family", Cursor: query.Cursor, Limit: query.Limit,
+	})
 	if errors.Is(err, pagecursor.ErrInvalid) || errors.Is(err, pagecursor.ErrExpired) {
 		s.responses.PageCursorError(w, r, "cursor", err)
 		return
@@ -237,7 +252,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	rounds := make([]wire.WorkerHistoryRound, 0, len(page.Rounds))
 	for _, r := range page.Rounds {
 		roundsByOrd[r.Ordinal] = r
-		rounds = append(rounds, s.projectHistoryRound(r, dispMap))
+		rounds = append(rounds, s.projectHistoryRound(ctx, actor, r, dispMap))
 	}
 	messages := make([]wire.WorkerHistoryMessage, 0, len(page.Messages))
 	for i := len(page.Messages) - 1; i >= 0; i-- {
@@ -263,7 +278,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	}, nil
 }
 
-func (s *Workers) projectHistoryRound(r workerrecords.Round, dispMap map[string]workerrecords.Disposition) wire.WorkerHistoryRound {
+func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.Actor, r workerrecords.Round, dispMap map[string]workerrecords.Disposition) wire.WorkerHistoryRound {
 	out := wire.WorkerHistoryRound{
 		Ordinal:             int(r.Ordinal),
 		WorkerID:            r.JobID,
@@ -291,14 +306,50 @@ func (s *Workers) projectHistoryRound(r workerrecords.Round, dispMap map[string]
 			out.ResultDisposition = wire.WorkerResultUnaccounted
 		}
 	}
+	parentSessionID := actor.SessionID
+	sourceCallID := ""
 	if s.workers != nil {
 		if task, ok := s.workers.Get(r.JobID); ok && task != nil {
 			out.Status = task.Status
 			out.Result = task.Result
 			out.Failure = task.Failure
+			if strings.TrimSpace(task.ParentSessionID) != "" {
+				parentSessionID = task.ParentSessionID
+			}
+			sourceCallID = task.SourceToolCallID
 		}
 	}
+	out.WorkerSummary = s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
 	return out
+}
+
+func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, jobID, sourceToolCallID string) *wire.WorkerSummaryMeta {
+	if s.database == nil || strings.TrimSpace(parentSessionID) == "" || strings.TrimSpace(jobID) == "" {
+		return nil
+	}
+	q := db.New(s.database)
+	candidates := make([]string, 0, 2)
+	if id := strings.TrimSpace(sourceToolCallID); id != "" {
+		candidates = append(candidates, id)
+	}
+	hostCallID := workerresults.HostTaskCallPrefix + strings.TrimSpace(jobID)
+	if len(candidates) == 0 || candidates[0] != hostCallID {
+		candidates = append(candidates, hostCallID)
+	}
+	for _, callID := range candidates {
+		raw, err := q.GetWorkerSummaryByToolCallID(ctx, db.GetWorkerSummaryByToolCallIDParams{
+			SessionID:  parentSessionID,
+			ToolCallID: db.NullString(callID),
+		})
+		if err != nil || strings.TrimSpace(raw) == "" {
+			continue
+		}
+		var meta wire.WorkerSummaryMeta
+		if json.Unmarshal([]byte(raw), &meta) == nil {
+			return &meta
+		}
+	}
+	return nil
 }
 
 func lookupHistoryRound(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, workerID string, ordinal int64, cache map[int64]workerrecords.Round) (workerrecords.Round, bool, error) {

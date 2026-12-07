@@ -1,6 +1,5 @@
 import type {
   CitationGrounding,
-  Message,
   WorkerSummaryMeta,
   WorkerTask,
 } from "../../api/types.ts";
@@ -31,40 +30,11 @@ export function workerEvidenceJobId(
   jobIdFallback?: string,
 ): string | undefined {
   return (
-    worker?.id?.trim() ||
-    meta?.worker_id?.trim() ||
     jobIdFallback?.trim() ||
+    meta?.worker_id?.trim() ||
+    worker?.id?.trim() ||
     undefined
   );
-}
-
-export function workerSummaryMetaForJob(
-  messages: readonly Message[],
-  jobId: string,
-  worker?: WorkerTask,
-): WorkerSummaryMeta | undefined {
-  const id = jobId.trim();
-  if (!id) return undefined;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const meta = messages[i]?.worker_summary;
-    if (meta?.worker_id?.trim() === id) return meta;
-  }
-  const recordId = worker?.worker_record_id?.trim();
-  const childId = worker?.child_session_id?.trim();
-  const workerName = worker?.worker_name?.trim();
-  if (!recordId && !childId && !workerName) return undefined;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const meta = messages[i]?.worker_summary;
-    if (!meta) continue;
-    if (
-      (recordId && meta.worker_record_id?.trim() === recordId) ||
-      (childId && meta.child_session_id?.trim() === childId) ||
-      (workerName && meta.worker_name?.trim() === workerName)
-    ) {
-      return meta;
-    }
-  }
-  return undefined;
 }
 
 /** Sealed result handle reviewed by a reviewer worker round. */

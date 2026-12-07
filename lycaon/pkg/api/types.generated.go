@@ -10403,6 +10403,7 @@ type WorkerHistoryRound struct {
 	ReviewOf            string                  `json:"review_of,omitempty"`
 	Result              *WorkerResult           `json:"result,omitempty"`
 	Failure             *WorkerFailure          `json:"failure,omitempty"`
+	WorkerSummary       *WorkerSummaryMeta      `json:"worker_summary,omitempty"`
 	CreatedAt           string                  `json:"created_at"`
 	SettledAt           string                  `json:"settled_at,omitempty"`
 }

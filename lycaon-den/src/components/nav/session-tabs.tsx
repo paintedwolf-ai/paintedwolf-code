@@ -6,14 +6,12 @@ import { gitChangeBadgeCount } from "../../chat/actions/board-git-coalesce.ts";
 import { sessionModeView } from "../../chat/session/session-mode-state.ts";
 import { chatTabRailBindings } from "../../chat/composer/chat-tab-rail-bindings.ts";
 import { liveProgressItems, isProgressArchivedInTranscript } from "../../chat/progress/progress-model.ts";
-import { pendingWorkerApprovals } from "../../chat/worker/worker-approval-model.ts";
+import { workersTabBadge } from "../../chat/worker/worker-badge-model.ts";
 import {
-  liveWorkerRows,
   sessionWorkerRows,
   type OpenWorkerOptions,
 } from "../../chat/worker/workers-model.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
-import { verboseModePref } from "../../settings/system/debug-prefs.ts";
 import { isResolved, valueOf } from "../../store/load-state.ts";
 import { catalogWorkflowRun } from "../../workflow/workflow-run-stack.ts";
 import { tabBadge } from "../chatview/tabs.ts";
@@ -56,13 +54,10 @@ export function createSessionTabs(options: SessionTabsOptions): SessionTabs {
 
   // Memoize roster and transcript scans across stream envelopes.
   const workers = createMemo(() => sessionWorkers(appStore, options.sessionId()));
-  const workerApprovals = createMemo(() =>
-    pendingWorkerApprovals(workers(), appStore.state.pendingCheckpoints),
+  const workersBadge = createMemo(() =>
+    workersTabBadge(workers(), appStore.state.pendingCheckpoints, appStore.state.board),
   );
-  const liveWorkers = createMemo(() => liveWorkerRows(workers()));
-  const rosterWorkers = createMemo(() =>
-    sessionWorkerRows(workers(), { verboseMode: verboseModePref() }),
-  );
+  const rosterWorkers = createMemo(() => sessionWorkerRows(workers()));
   const progressSteps = createMemo(() => appStore.state.progress?.steps ?? []);
   const progressLiveItems = createMemo(() => liveProgressItems(progressSteps()));
   const progressArchivedInTranscript = createMemo(() =>
@@ -176,7 +171,6 @@ export function createSessionTabs(options: SessionTabsOptions): SessionTabs {
       onSelect={options.onOpenWorker}
       onCancel={(id) => bindings()?.onCancelWorker(id)}
       busyWorkerId={() => bindings()?.cancellingWorkerId() ?? null}
-      verboseMode={verboseModePref()}
     />
   );
 
@@ -216,8 +210,8 @@ export function createSessionTabs(options: SessionTabsOptions): SessionTabs {
       id: "workers",
       label: "Workers",
       icon: icons.workers,
-      badge: tabBadge(workerApprovals().length || liveWorkers().length),
-      active: workerApprovals().length > 0,
+      badge: workersBadge()?.label,
+      active: workersBadge()?.active === true,
       empty: !sessionHydrating() && rosterWorkers().length === 0,
       panel: workersPanel,
     },

@@ -782,6 +782,29 @@ func (q *Queries) GetWorkerJobMessageOrdBounds(ctx context.Context, arg GetWorke
 	return i, err
 }
 
+const getWorkerSummaryByToolCallID = `-- name: GetWorkerSummaryByToolCallID :one
+SELECT COALESCE(worker_summary_json, '') AS worker_summary_json
+FROM messages
+WHERE session_id = ?1
+  AND tool_result_call_id = ?2
+  AND worker_summary_json IS NOT NULL
+  AND worker_summary_json != ''
+ORDER BY ord DESC
+LIMIT 1
+`
+
+type GetWorkerSummaryByToolCallIDParams struct {
+	SessionID  string         `json:"session_id"`
+	ToolCallID sql.NullString `json:"tool_call_id"`
+}
+
+func (q *Queries) GetWorkerSummaryByToolCallID(ctx context.Context, arg GetWorkerSummaryByToolCallIDParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerSummaryByToolCallID, arg.SessionID, arg.ToolCallID)
+	var worker_summary_json string
+	err := row.Scan(&worker_summary_json)
+	return worker_summary_json, err
+}
+
 const insertCompactionSpillRef = `-- name: InsertCompactionSpillRef :exec
 INSERT INTO compaction_spill_refs (session_id, project_id, rel_path)
 VALUES (?, ?, ?)

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -89,5 +90,45 @@ func TestPendingCheckpointScopeAgeAndIsolation(t *testing.T) {
 	testutil.FailErr(t, "read remaining scope ages", err)
 	if !ages["parent"].Equal(oldest.Add(2 * time.Minute)) {
 		t.Fatalf("parent oldest after child resolution = %s", ages["parent"])
+	}
+}
+
+func TestParentCheckpointQueryIncludesGrandchildAndResolvesFamilyRoot(t *testing.T) {
+	database := testdbfixture.Open(t, "grandchild-checkpoints.db")
+	testdbseed.InsertSession(t, database, "root", "p")
+	testdbseed.InsertChildSession(t, database, "child", "root")
+	testdbseed.InsertChildSession(t, database, "grandchild", "child")
+	testdbseed.InsertSession(t, database, "other", "p")
+
+	store := hitl.NewSQLStore(database)
+	for _, id := range []string{"grandchild", "other"} {
+		testutil.FailErr(t, "insert checkpoint", store.Insert(t.Context(), hitl.StoredCheckpoint{
+			ID: "cp-" + id, ProjectID: "p", SessionID: id,
+			Kind: api.CheckpointKindToolApproval, Status: hitl.DecisionStatusPending,
+			Type: hitl.DecisionTypeApprove, CreatedAt: time.Now().UTC(),
+		}))
+	}
+
+	fromRoot, err := store.ListPendingForParent(t.Context(), "root", nil)
+	testutil.FailErr(t, "read root family pending checkpoints", err)
+	if len(fromRoot) != 1 || fromRoot[0].ID != "cp-grandchild" {
+		t.Fatalf("root family scope = %+v, want [cp-grandchild]", fromRoot)
+	}
+
+	fromChild, err := store.ListPendingForParent(t.Context(), "child", nil)
+	testutil.FailErr(t, "read child family pending checkpoints", err)
+	if len(fromChild) != 1 || fromChild[0].ID != "cp-grandchild" {
+		t.Fatalf("child family scope = %+v, want [cp-grandchild]", fromChild)
+	}
+
+	// Attention candidates read the same pending_checkpoint_scopes view and must see root for grandchild's pending checkpoint.
+	candidates, err := db.New(database).ListAttentionCandidateSessions(t.Context())
+	testutil.FailErr(t, "list attention candidates", err)
+	gotIDs := make(map[string]bool, len(candidates))
+	for _, c := range candidates {
+		gotIDs[c.ID] = true
+	}
+	if !gotIDs["root"] || !gotIDs["other"] {
+		t.Fatalf("attention candidates = %+v, want root and other", candidates)
 	}
 }

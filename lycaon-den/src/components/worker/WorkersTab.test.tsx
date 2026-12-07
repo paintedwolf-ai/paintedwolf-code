@@ -64,34 +64,32 @@ describe("WorkersTab", () => {
     expect(screen.queryByTestId("workers-tab-row")).toBeNull();
   });
 
-  it("lists all session workers and hides failed ones when verbose is off", () => {
+  it("lists all real session workers including failed, canceled, and nested workers in normal mode", () => {
     const onSelect = vi.fn();
+    const nested: WorkerTask = {
+      id: "job-nested",
+      parent_session_id: "child-1",
+      child_session_id: "grandchild-1",
+      worker_name: "sub-audit",
+      parent_worker_name: "audit",
+      agent_type: "reviewer",
+      status: "canceled",
+      brief: "Nested audit",
+      created_at: "2026-01-01T00:04:00Z",
+    } as WorkerTask;
     render(() => (
       <WorkersTab
-        workers={[running, mergePending, merged, failed]}
+        workers={[running, mergePending, merged, failed, nested]}
         selectedId={null}
         onSelect={onSelect}
         onCancel={noop}
-        verboseMode={false}
       />
     ));
-    expect(screen.getAllByTestId("workers-tab-row")).toHaveLength(3);
+    expect(screen.getAllByTestId("workers-tab-row")).toHaveLength(5);
+    expect(screen.getByTestId("workers-tab").textContent).toContain("Broken dispatch");
+    expect(screen.getByTestId("workers-tab").textContent).toContain("sub-audit · started by audit");
     fireEvent.click(at(screen.getAllByRole("button", { pressed: false }), 0));
     expect(onSelect).toHaveBeenCalled();
-  });
-
-  it("lists failed workers when verbose is on", () => {
-    render(() => (
-      <WorkersTab
-        workers={[merged, failed]}
-        selectedId={null}
-        onSelect={noop}
-        onCancel={noop}
-        verboseMode
-      />
-    ));
-    expect(screen.getAllByTestId("workers-tab-row")).toHaveLength(2);
-    expect(screen.getByTestId("workers-tab").textContent).toMatch(/Broken dispatch/i);
   });
 
   it("shows pending child checkpoint status on the worker row", () => {
