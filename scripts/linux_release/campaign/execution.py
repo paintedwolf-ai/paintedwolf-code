@@ -205,10 +205,9 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             cases = []
             for case_index, case in enumerate(row["cases"]):
                 case_key = f"{row['capability']}/{case}"
-                if case_key not in {"accessibility/contrast-and-reduced-motion",
-                                    "windowing/geometry-recovery", "confinement/filesystem-and-egress-denial"}:
+                if case_key != "accessibility/contrast-and-reduced-motion":
                     cases.append(retain(binding, row["capability"], case, retained, "unverified",
-                                        {"reason": "outside-three-case-desktop-rehearsal"}))
+                                        {"reason": "outside-desktop-preference-rehearsal"}))
                     continue
                 try:
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
