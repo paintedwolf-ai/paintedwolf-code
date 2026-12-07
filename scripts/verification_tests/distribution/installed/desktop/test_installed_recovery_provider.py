@@ -79,3 +79,39 @@ class RecoveryProviderTests(unittest.TestCase):
             with self.assertRaisesRegex(CaseFailed, "refused opening"):
                 fixture.save_and_use(object(), object(), ("fixture","recovery-id"))
         ui.fill.assert_not_called()
+
+
+class RecoveryKeyFieldTests(unittest.TestCase):
+    def test_card_scope_checks_instance_and_save_key(self):
+        from linux_release.installed_cases.recovery_key_field import DesktopUI, RecoveryKeyField
+
+        app = SimpleNamespace(observations={"session": {}})
+        with patch.object(DesktopUI, "__init__", return_value=None):
+            ui = RecoveryKeyField(app, "recovery-selected")
+        ui.api = SimpleNamespace(ROLE_ARTICLE=1, ROLE_PUSH_BUTTON=2)
+        nodes = []
+        for role, name in [(0,"window"),(1,"card"),(1,"wrong card"),(2,"Save key"),(0,"recovery-selected"),(0,"other")]:
+            node = MagicMock()
+            node.getRole.return_value = role
+            node.name = name
+            nodes.append(node)
+        window, matched, wrong, save, public_id, other = nodes
+        ui.visible = lambda node: True
+        ui.descendants = lambda node, deadline: {window:[matched,wrong,other],matched:[public_id,save],wrong:[other,save]}[node]
+        with patch.object(DesktopUI, "windows", return_value=[("owner",window)]):
+            self.assertEqual(list(ui.windows()), [("owner",matched)])
+
+    def test_key_follows_owned_focused_node_and_refuses_failed_input(self):
+        from linux_release.installed_cases.recovery_key_field import RecoveryKeyField
+
+        ui = object.__new__(RecoveryKeyField)
+        ui.api = SimpleNamespace(ROLE_PASSWORD_TEXT=4)
+        ui._find_owned = MagicMock(return_value=("owner","selected-node"))
+        ui.click = MagicMock()
+        ui._fill_via_keyboard_fallback = MagicMock(return_value="focus-not-confirmed")
+        with self.assertRaisesRegex(ValueError, "focus-not-confirmed"):
+            ui.save_fixture_key("API key")
+        ui.click.assert_not_called()
+        ui._fill_via_keyboard_fallback.return_value = None
+        ui.save_fixture_key("API key")
+        ui.click.assert_called_once_with("Save key")
