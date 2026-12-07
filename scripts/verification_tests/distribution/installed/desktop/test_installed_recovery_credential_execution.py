@@ -80,7 +80,7 @@ class RecoveryCredentialTests(unittest.TestCase):
     def test_authenticated_turn_occurs_after_the_snapshot_and_after_restoration(self):
         obs, streams = self.run_fixture()
         self.assertEqual(self.events,["snapshot","store_credential","custody","stopped","negative_control",
-                                      "public_restore","restored","reconnect","custody"])
+                                      "public_restore","restored","custody","reconnect"])
         self.assertEqual(obs["sub_assertions"],{"restart_credential_custody":"passed","recovery_point_restore":"passed"})
         self.assertEqual(streams,{})
 
@@ -89,3 +89,10 @@ class RecoveryCredentialTests(unittest.TestCase):
                      {"revisions":[(5,"old")]},{"revisions":[(4,"old"),(5,"old"),(5,"new")]}]:
             with self.subTest(args=args), self.assertRaises(CaseFailed):
                 self.run_fixture(**args)
+
+    def test_failure_keeps_only_bounded_recovery_phase(self):
+        with self.assertRaises(CaseFailed) as raised:
+            self.run_fixture(health=503)
+        self.assertEqual(raised.exception.observations, {
+            "recovery_progress":{"phase":"first installed launch","released_revision":4}})
+        self.assertEqual(raised.exception.streams, {})
