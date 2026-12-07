@@ -66,6 +66,7 @@ export const APPROVALS_COPY = {
       narrower: "Narrower",
       requestedAs: "Requested as",
       exactNote: "Key and credential files are granted one at a time.",
+      exactFolderNote: "This folder holds key or credential files and is granted only as named.",
       sharedGrantNote: "Commands and file tools share this grant. Asks again outside it.",
     },
     apply: "Apply",

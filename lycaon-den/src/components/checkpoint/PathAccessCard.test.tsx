@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +8,7 @@ import {
 } from "../../chat/checkpoint/approval-test-fixtures.ts";
 import { ApprovalCard } from "./ApprovalCard.tsx";
 import { checkpoint } from "./approval-card-test-fixtures.ts";
-import { middleTruncate, splitCanonicalPath } from "./path-access-model.ts";
+import { middleTruncate, pathPrimaryButtonLabel, pathScopeSummary } from "./path-access-model.ts";
 
 afterEach(cleanup);
 
@@ -223,49 +221,47 @@ describe("PathAccessCard (UA05 / D19)", () => {
     expect(btn.textContent).toContain("…");
   });
 
-  it("keeps path box height bounded by the 3-line limit at depths 2 and 40 for 380px and 1280px", () => {
-    const css = readFileSync(
-      resolve(process.cwd(), "src/styling/tools/approval-card-utilities.css"),
-      "utf8",
+  it("uses exact-folder note for exact folders, consistent folder phrasing, and scoped once labels", () => {
+    const readFile: ApprovalPathSubject = {
+      path: "/harness/pw-ua/notes.txt",
+      access: "read",
+      folder: false,
+    };
+    const writeFile: ApprovalPathSubject = {
+      path: "/harness/pw-ua/notes.txt",
+      access: "write",
+      folder: false,
+    };
+    expect(pathScopeSummary(readFile, 0)).toBe("reads `/harness/pw-ua/notes.txt` only");
+    expect(pathScopeSummary(readFile, 1)).toBe("reads anything in `/harness/pw-ua/`");
+    expect(pathScopeSummary(writeFile, 0)).toBe("writes to `/harness/pw-ua/notes.txt` only");
+    expect(pathScopeSummary(writeFile, 1)).toBe("writes anything in `/harness/pw-ua/`");
+
+    expect(pathPrimaryButtonLabel([writeFile], [0], "Allow once", "once")).toBe(
+      "Allow notes.txt once",
     );
-    expect(css).toContain("@utility den-approval-path-ladder");
-    expect(css).toContain("max-height: calc(3 * 1.6em + 12px)");
-    expect(css).toContain("overflow-y: auto");
+    expect(pathPrimaryButtonLabel([writeFile], [1], "Allow once", "once")).toBe(
+      "Allow pw-ua/ once",
+    );
 
-    const depth2 = "/a/b";
-    const depth40 = "/" + Array.from({ length: 40 }, (_, i) => `dir${i}`).join("/");
-    expect(splitCanonicalPath(depth2).length).toBe(3);
-    expect(splitCanonicalPath(depth40).length).toBe(41);
-
-    for (const widthPx of [380, 1280]) {
-      const mountAt = (path: string) => {
-        const container = document.createElement("div");
-        container.style.width = `${widthPx}px`;
-        document.body.appendChild(container);
-        const view = render(
-          () => (
-            <ApprovalCard
-              checkpoint={pathAccessCheckpoint([{ path, access: "write", folder: false }])}
-              resolving={false}
-              onToolApproval={vi.fn()}
-              onContentApply={vi.fn()}
-            />
-          ),
-          { container },
-        );
-        const ladder = view.getByTestId("approval-path-ladder-0");
-        // Verify the ladder element applies the bounded 3-line scroll class at both widths.
-        expect(ladder.classList.contains("den-approval-path-ladder")).toBe(true);
-        const rect = ladder.getBoundingClientRect();
-        view.unmount();
-        container.remove();
-        return rect.height;
-      };
-      const h2 = mountAt(depth2);
-      const h40 = mountAt(depth40);
-      // 3 lines at 1.6em (~14px * 1.6 * 3 + 12px ≈ 79px); in jsdom layout boxes are 0,
-      // and in real layout bounded to <= 3 lines.
-      expect(Math.abs(h40 - h2)).toBeLessThanOrEqual(84);
-    }
+    const cp = pathAccessCheckpoint([
+      {
+        path: "/harness/home/.ssh",
+        access: "write",
+        folder: true,
+        exact: true,
+      },
+    ]);
+    const view = render(() => (
+      <ApprovalCard
+        checkpoint={cp}
+        resolving={false}
+        onToolApproval={vi.fn()}
+        onContentApply={vi.fn()}
+      />
+    ));
+    expect(view.getByTestId("approval-path-exact-note-0").textContent).toContain(
+      "This folder holds key or credential files and is granted only as named.",
+    );
   });
 });

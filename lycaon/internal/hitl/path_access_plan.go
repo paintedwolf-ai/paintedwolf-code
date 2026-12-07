@@ -499,7 +499,7 @@ func pathAccessTemplateCoverage(subjects []ApprovalPathSubject) string {
 func pathCoverageFor(p pathgrant.Path) string {
 	if p.Access == pathgrant.AccessWrite {
 		if p.Tree {
-			return "writes anywhere in `" + p.Path + "`"
+			return "writes anything in `" + p.Path + "`"
 		}
 		return CoverageWritesTo(p.Path)
 	}
