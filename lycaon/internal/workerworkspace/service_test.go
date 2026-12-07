@@ -331,6 +331,9 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	testutil.FailErr(t, "enqueue restore job", err)
 	workertest.BindBranch(t, database, jobID, b.Root)
 
+	// Settle the recovered view before evicting it again to test Restore.
+	_, err = workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	testutil.FailErr(t, "publish recovered view", err)
 	testutil.FailErr(t, "evict before restore", mgr.EvictWorkerBranch(t.Context(), b.Root))
 	tokEvict3 := reg.Token(b.Root)
 	svc := workerworkspace.New(workerworkspace.Dependencies{
