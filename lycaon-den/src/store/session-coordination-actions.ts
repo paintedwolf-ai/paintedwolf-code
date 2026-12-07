@@ -2,6 +2,7 @@ import { loadFailed, loaded } from "./load-state.ts";
 import { upsertPendingCheckpoint } from "../chat/checkpoint/checkpoint-model.ts";
 import { checkpointAppliesToSessionView } from "../chat/checkpoint/checkpoint-session-scope.ts";
 import { reconcileWorkersFromBoard } from "./workers-board-sync.ts";
+import { reconcileStoreSlot } from "./store-reconcile.ts";
 import type { StoreSetter } from "solid-js";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
 
@@ -60,12 +61,12 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
           draft.workerEventEpochs[workerSessionId] =
             (draft.workerEventEpochs[workerSessionId] ?? 0) + 1;
         }
-        draft.board = board;
+        reconcileStoreSlot(draft, "board", board, "id");
         // Board snapshots carry the enriched active run (ui.pending_feedback).
-        draft.boardLoad = loaded(true);
+        reconcileStoreSlot(draft, "boardLoad", loaded(true));
         if (board?.active_workflow_run) {
           draft.workflowEventEpoch++;
-          draft.activeWorkflowRun = board.active_workflow_run;
+          reconcileStoreSlot(draft, "activeWorkflowRun", board.active_workflow_run, "id");
         }
         const nextWorkers = reconcileWorkersFromBoard(draft.workers, board);
         if (nextWorkers !== draft.workers) {
@@ -75,7 +76,7 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
     },
     setBoardLoad(sessionId, epoch, eventEpoch, load) {
       if (state.currentSession?.id !== sessionId || state.sessionViewEpoch !== epoch || state.boardEventEpoch !== eventEpoch) return;
-      setState((draft) => { draft.boardLoad = load; });
+      setState((draft) => { reconcileStoreSlot(draft, "boardLoad", load); });
     },
     setBoardSnapshot(
       sessionId,
@@ -96,16 +97,16 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
           return;
         }
         if ((draft.workerEventEpochs[sid] ?? 0) !== expectedWorkerEventEpoch) {
-          draft.boardLoad = loadFailed("Project activity changed during loading.", draft.boardLoad);
+          reconcileStoreSlot(draft, "boardLoad", loadFailed("Project activity changed during loading.", draft.boardLoad));
           return;
         }
         draft.boardEventEpoch = expectedBoardEventEpoch + 1;
-        draft.boardLoad = loaded(true);
+        reconcileStoreSlot(draft, "boardLoad", loaded(true));
         draft.workerEventEpochs[sid] = expectedWorkerEventEpoch + 1;
-        draft.board = board;
+        reconcileStoreSlot(draft, "board", board, "id");
         if (board?.active_workflow_run) {
           draft.workflowEventEpoch++;
-          draft.activeWorkflowRun = board.active_workflow_run;
+          reconcileStoreSlot(draft, "activeWorkflowRun", board.active_workflow_run, "id");
         }
         const nextWorkers = reconcileWorkersFromBoard(draft.workers, board);
         if (nextWorkers !== draft.workers) {
@@ -117,7 +118,7 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
       setState((draft) => {
         if (draft.currentSession?.id?.trim() !== sessionId.trim() || draft.sessionViewEpoch !== epoch) return;
         draft.workflowEventEpoch++;
-        draft.activeWorkflowRun = input.activeWorkflowRun;
+        reconcileStoreSlot(draft, "activeWorkflowRun", input.activeWorkflowRun, "id");
         draft.workflowRuns = input.workflowRuns;
         draft.workflowCatalog = input.workflowCatalog;
         draft.blueprints = input.blueprints;
@@ -151,10 +152,14 @@ export function createSessionCoordinationActions(state: AppState, setState: Stor
         draft.workflowEventEpoch++;
         // Run updates preserve the host-selected active run.
         if (draft.activeWorkflowRun?.id === runId) {
-          draft.activeWorkflowRun =
+          reconcileStoreSlot(
+            draft,
+            "activeWorkflowRun",
             !run.ui && draft.activeWorkflowRun.ui
               ? { ...run, ui: draft.activeWorkflowRun.ui }
-              : run;
+              : run,
+            "id",
+          );
         }
       });
     },

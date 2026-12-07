@@ -12,6 +12,7 @@ import {
   loaded,
   unloaded,
 } from "./load-state.ts";
+import { reconcileStoreSlot } from "./store-reconcile.ts";
 
 export type ProjectsStoreState = {
   /** Projects from the cache or registry. */
@@ -110,7 +111,7 @@ export function createProjectsStore(
       const client = getClient();
       if (!client) {
         setRegistryView((draft) => {
-          draft.registry = loadFailed(new Error("backend not connected"), draft.registry);
+          reconcileStoreSlot(draft, "registry", loadFailed(new Error("backend not connected"), draft.registry));
         });
         return;
       }
@@ -140,7 +141,9 @@ export function createProjectsStore(
         } catch (err) {
           if (!isCurrent()) return state.projects;
           if (version !== registryVersion) continue;
-          setRegistryView((draft) => { draft.registry = loadFailed(err, draft.registry); });
+          setRegistryView((draft) => {
+            reconcileStoreSlot(draft, "registry", loadFailed(err, draft.registry));
+          });
           throw err;
         }
       }
@@ -152,7 +155,7 @@ export function createProjectsStore(
       const next = sortRecentFirst(projects.map(withHold));
       setRegistryView((draft) => {
         draft.projects = next;
-        draft.registry = loaded(null);
+        reconcileStoreSlot(draft, "registry", loaded(null));
       });
       void syncCachedProjectsToDisk(projects).catch(() => undefined);
     },

@@ -1,4 +1,4 @@
-import { createStore } from "solid-js";
+import { createStore, markRaw } from "solid-js";
 import type { SidecarConnectionStatus } from "../platform/connection/backend.ts";
 import { persistAppStateInBackground } from "./app-state-background-write.ts";
 
@@ -80,7 +80,14 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
     // Navigation guards and callers read the new state before Solid flushes effects.
     current = { ...current, ...patch };
     publish((draft) => {
-      Object.assign(draft, patch);
+      for (const [key, value] of Object.entries(patch) as [keyof ShellStoreState, ShellStoreState[keyof ShellStoreState]][]) {
+        // `published.foreground` is a replacement-notified token for `current.foreground`, not a leaf-tracked container.
+        if (key === "foreground") {
+          draft.foreground = value ? markRaw({ ...(value as NonNullable<ShellForeground>) }) : null;
+        } else {
+          (draft as Record<string, unknown>)[key] = value;
+        }
+      }
     });
   }
 

@@ -178,6 +178,13 @@ const materializedWindowCache = new WeakMap<TranscriptWindow, CachedWindowDeriva
 const contiguousWindowCache = new WeakMap<TranscriptWindow, CachedWindowDerivation<Message[]>>();
 const presentedSpanCache = new WeakMap<TranscriptWindow, CachedWindowDerivation<TranscriptOrdSpan | undefined>>();
 
+/** Drop cached window derivations for an in-place reconciled window proxy. */
+export function invalidateTranscriptWindowCache(tw: TranscriptWindow): void {
+  materializedWindowCache.delete(tw);
+  contiguousWindowCache.delete(tw);
+  presentedSpanCache.delete(tw);
+}
+
 function readCachedWindowDerivation<T>(
   cache: WeakMap<TranscriptWindow, CachedWindowDerivation<T>>,
   tw: TranscriptWindow,
@@ -850,12 +857,16 @@ export function applyTranscriptPage(
 }
 
 /** Patch a row in whichever loaded window holds it; no-op if not resident. */
-export function patchRowInWindow(tw: TranscriptWindow, message: Message): boolean {
+export function patchRowInWindow(
+  tw: TranscriptWindow,
+  message: Message,
+  writeRow: (rows: Message[], idx: number, next: Message) => void = (rows, idx, next) => { rows[idx] = next; },
+): boolean {
   const tryPatch = (rows: Message[]): boolean => {
     const idx = rows.findIndex((m) => m.id === message.id);
     if (idx < 0) return false;
     if ((rows[idx]?.seq ?? 0) > (message.seq ?? 0)) return true;
-    rows[idx] = message;
+    writeRow(rows, idx, message);
     tw.revision = nextWindowPatchRevision++;
     return true;
   };
