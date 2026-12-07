@@ -89,7 +89,7 @@ class InstalledL4bDriversTests(unittest.TestCase):
         import struct
         png_header = b'\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR'
         small = png_header + struct.pack('!II', 16, 16) + bytes(9)
-        expected = png_header + struct.pack('!II', browser_capture.WIDTH, browser_capture.HEIGHT) + bytes(9)
+        expected = png_header + struct.pack('!II', *browser_capture.RASTER_SIZE) + bytes(9)
         provider = SimpleNamespace(images=[small])
         turn = MagicMock()
         with patch.object(browser_capture.time, 'monotonic', side_effect=[0, 1, 11]), \
