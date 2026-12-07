@@ -153,7 +153,7 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 			details["create"] = append([]string(nil), s.Create...)
 		}
 		if s.Access == pathgrant.AccessWrite {
-			if protectedWithin := confine.ProtectedWritePathsWithin(s.Path); len(protectedWithin) > 0 {
+			if protectedWithin := confine.ProtectedPathsWithin(s.Path); len(protectedWithin) > 0 {
 				details["protected_paths_within"] = protectedWithin
 			}
 		}
