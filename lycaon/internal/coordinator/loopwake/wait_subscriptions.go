@@ -96,7 +96,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 ) (handled, preserveSleep bool) {
 	wake, legID, completingJobID, env := pending.wake, pending.legID, pending.completingJobID, pending.env
 	if owed, err := l.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
-		l.Nudges.deferNudge(ctx, sessionID, pending)
+		l.Nudges.deferForReadRetry(ctx, sessionID, pending)
 		return true, true
 	} else if !owed {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")

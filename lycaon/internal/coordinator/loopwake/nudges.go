@@ -30,17 +30,19 @@ type Nudges struct {
 	pendingDrain  sync.Map
 	pendingQueues sync.Map
 
-	kickDedup     sync.Map
-	nudgeSeq      atomic.Uint64
-	Admission     *Admission
-	Turns         *HostTurns
-	Policy        *HostWakePolicy
-	Observations  *PromptObservations
-	Facts         *SessionFacts
-	Deliveries    *WaitDeliveries
-	Subscriptions *WaitSubscriptions
-	Waits         *Waits
-	Cycles        *WorkerCycles
+	kickDedup      sync.Map
+	retryTimers    sync.Map // sessionID -> *completionRetryState
+	retryBaseDelay time.Duration
+	nudgeSeq       atomic.Uint64
+	Admission      *Admission
+	Turns          *HostTurns
+	Policy         *HostWakePolicy
+	Observations   *PromptObservations
+	Facts          *SessionFacts
+	Deliveries     *WaitDeliveries
+	Subscriptions  *WaitSubscriptions
+	Waits          *Waits
+	Cycles         *WorkerCycles
 }
 
 func (l *Nudges) setDeps(deps NudgesDeps) { l.depsMu.Lock(); l.deps = deps; l.depsMu.Unlock() }
@@ -131,7 +133,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	defer finishClaim()
 	wake, inform, legID, completingJobID, env := pending.wake, pending.inform, pending.legID, pending.completingJobID, pending.env
 	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
-		l.deferNudge(ctx, sessionID, pending)
+		l.deferForReadRetry(ctx, sessionID, pending)
 		return
 	} else if !owed {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
@@ -282,6 +284,7 @@ func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
 	if l == nil {
 		return
 	}
+	l.cancelReadRetry(sessionID)
 	if value, ok := l.pendingQueues.LoadAndDelete(sessionID); ok {
 		value.(*sessionNudgeQueue).close(reason)
 	}
@@ -452,6 +455,99 @@ func (l *Nudges) deferNudge(ctx context.Context, sessionID string, d pendingLoop
 		q = l.sessionPendingQueue(sessionID)
 	}
 	q.deferWorker(d)
+}
+
+const (
+	defaultReadRetryBaseDelay = 50 * time.Millisecond
+	maxReadRetryDelay         = 2 * time.Second
+)
+
+type completionRetryState struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	armed   bool
+	attempt int
+	stopped bool
+}
+
+// deferForReadRetry preserves a worker-completion wake after a transient
+// live-state read failure and schedules a bounded-backoff automatic retry so
+// an already-asleep coordinator wakes once the store recovers even when no
+// further worker completions or user messages arrive.
+func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pendingLoopWake) {
+	l.deferNudge(ctx, sessionID, d)
+	l.scheduleReadRetry(sessionID)
+}
+
+func (l *Nudges) scheduleReadRetry(sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if l == nil || sessionID == "" {
+		return
+	}
+	val, _ := l.retryTimers.LoadOrStore(sessionID, &completionRetryState{})
+	st := val.(*completionRetryState)
+	st.mu.Lock()
+	if st.stopped || st.armed {
+		st.mu.Unlock()
+		return
+	}
+	base := l.retryBaseDelay
+	if base <= 0 {
+		base = defaultReadRetryBaseDelay
+	}
+	delay := base
+	for i := 0; i < st.attempt && delay < maxReadRetryDelay; i++ {
+		delay *= 2
+		if delay > maxReadRetryDelay {
+			delay = maxReadRetryDelay
+		}
+	}
+	st.attempt++
+	st.armed = true
+	st.timer = time.AfterFunc(delay, func() {
+		finish, open := l.lifetimes.enter(sessionID)
+		if !open {
+			return
+		}
+		defer finish()
+		st.mu.Lock()
+		st.armed = false
+		st.timer = nil
+		stopped := st.stopped
+		st.mu.Unlock()
+		if stopped {
+			return
+		}
+		ctx := context.Background()
+		l.flushDeferredNudges(ctx, sessionID)
+		l.schedulePendingDrain(ctx, sessionID, false)
+		if !l.sessionPendingQueue(sessionID).hasDeferred() {
+			st.mu.Lock()
+			if !st.armed {
+				st.attempt = 0
+			}
+			st.mu.Unlock()
+		}
+	})
+	st.mu.Unlock()
+}
+
+func (l *Nudges) cancelReadRetry(sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if l == nil || sessionID == "" {
+		return
+	}
+	if val, ok := l.retryTimers.LoadAndDelete(sessionID); ok {
+		st := val.(*completionRetryState)
+		st.mu.Lock()
+		st.stopped = true
+		st.armed = false
+		if st.timer != nil {
+			st.timer.Stop()
+			st.timer = nil
+		}
+		st.mu.Unlock()
+	}
 }
 func (l *Nudges) flushDeferredNudges(ctx context.Context, sessionID string) {
 	if l == nil {
