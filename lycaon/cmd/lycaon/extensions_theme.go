@@ -58,7 +58,7 @@ func compileStockTheme(stem string) (theme.Compiled, error) {
 	if stem != "daylight" && stem != "charcoal" {
 		return theme.Compiled{}, fmt.Errorf("unknown stock theme %q; use daylight or charcoal", stem)
 	}
-	body, err := config.ReadEmbedded(config.Pack("painted-wolf/platform/contributions/themes/" + stem + ".yaml"))
+	body, err := config.ReadEmbedded(config.Pack("platform/contributions/themes/" + stem + ".yaml"))
 	if err != nil {
 		return theme.Compiled{}, fmt.Errorf("read stock theme %q: %w", stem, err)
 	}
