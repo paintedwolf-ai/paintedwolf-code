@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -522,7 +523,10 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 	}
 	_, err := q.Enqueue(t.Context(), task)
 	testutil.FailErr(t, "enqueue forensic task", err)
-	testutil.FailErr(t, "complete forensic task", q.Complete(t.Context(), task.ID, *task.Result))
+	claimed, err := q.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test-runner"})
+	testutil.FailErr(t, "claim forensic task", err)
+	_, err = q.Complete(t.Context(), claimed, *task.Result)
+	testutil.FailErr(t, "complete forensic task", err)
 
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
