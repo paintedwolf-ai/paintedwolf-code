@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -10,12 +11,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func cloneImplementSessionState(state surface.ImplementSessionState) surface.ImplementSessionState {
+	state.PendingOverlayIDs = slices.Clone(state.PendingOverlayIDs)
+	state.PendingOverlayPaths = slices.Clone(state.PendingOverlayPaths)
+	return state
+}
+
 // seedState initializes the per-build reading from an incoming frame.
 func (e *promptSurface) seedState(state *surface.ImplementSessionState) {
 	if e == nil || state == nil {
 		return
 	}
-	e.state = *state
+	e.state = cloneImplementSessionState(*state)
 	e.stateLoaded = true
 }
 
@@ -26,13 +33,13 @@ func (e *promptSurface) sessionState(ctx context.Context, sess *api.Session) sur
 		return surface.ImplementSessionState{}
 	}
 	if e.stateLoaded {
-		return e.state
+		return cloneImplementSessionState(e.state)
 	}
 	if e.deps.ImplementSessionState != nil && sess != nil {
-		e.state = e.deps.ImplementSessionState(ctx, sess)
+		e.state = cloneImplementSessionState(e.deps.ImplementSessionState(ctx, sess))
 	}
 	e.stateLoaded = true
-	return e.state
+	return cloneImplementSessionState(e.state)
 }
 
 // invalidateState drops the memoised session state reading and profile so the
@@ -53,7 +60,7 @@ func (e *promptSurface) stampCurrentState(frame *inject.CoordinatorTurnFrame) {
 	if e == nil || frame == nil || !e.stateLoaded {
 		return
 	}
-	s := e.state
+	s := cloneImplementSessionState(e.state)
 	frame.SessionState = &s
 }
 

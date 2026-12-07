@@ -43,7 +43,8 @@ func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
 		return &frame
 	}
 	if st.coordinatorFrameReady {
-		return &st.coordinatorFrame
+		frame := st.coordinatorFrame
+		return &frame
 	}
 	return nil
 }
