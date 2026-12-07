@@ -157,16 +157,16 @@ type WorkflowDependencies struct {
 	Branches           *worker.BranchService
 	BranchIncarnations *branchgen.Registry
 	Workflows          *workflow.RunManager
-	WorkflowCatalog   workflowcatalog.Resolver
-	WorkflowRuns      *runstate.Repository
-	WorkflowComposer  *workflowcomposition.Composer
-	WorkflowPersister *workflowcomposition.Persister
-	Blueprints        *blueprint.Manager
-	Orchestrator      orchestration.Orchestrator
-	Workers           worker.WorkerQueue
-	WorkerCancel      *worker.CancelService
-	Board             *board.SnapshotBuilder
-	RepoSetCache      *git.RepoSetCache
+	WorkflowCatalog    workflowcatalog.Resolver
+	WorkflowRuns       *runstate.Repository
+	WorkflowComposer   *workflowcomposition.Composer
+	WorkflowPersister  *workflowcomposition.Persister
+	Blueprints         *blueprint.Manager
+	Orchestrator       orchestration.Orchestrator
+	Workers            worker.WorkerQueue
+	WorkerCancel       *worker.CancelService
+	Board              *board.SnapshotBuilder
+	RepoSetCache       *git.RepoSetCache
 }
 
 type SourceDependencies struct {

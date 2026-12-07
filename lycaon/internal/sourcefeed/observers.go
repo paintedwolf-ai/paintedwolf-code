@@ -10,7 +10,7 @@ import (
 // in-process projections.
 type Notice struct {
 	FileWritesOnly bool
-	// WorkspaceKind distinguishes project vs worker source events (D29).
+	// WorkspaceKind distinguishes project vs worker source events.
 	WorkspaceKind api.SourceWorkspaceKind
 	// WorkerIDs lists distinct worker job IDs carried by worker-kind changes.
 	WorkerIDs []string

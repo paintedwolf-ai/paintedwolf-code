@@ -115,7 +115,7 @@ func (c *navCountingBranches) EnsureWorkerBranch(ctx context.Context, jobID stri
 }
 
 func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) {
-	database := testdbfixture.Open(t, "ww04_nav.db")
+	database := testdbfixture.Open(t, "worker_workspace_nav.db")
 	primary := t.TempDir()
 	branch := workertest.NewBranch(t, database)
 	goneBranch := workertest.NewBranch(t, database)
@@ -264,7 +264,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 		t.Fatalf("shared worker navigation = %+v, want resolved against project trunk", sharedOut)
 	}
 
-	// 5. Zero rebuilds throughout navigation resolution and link activation (D17).
+	// 5. Zero rebuilds throughout navigation resolution and link activation.
 	if got := branchCounter.calls.Load(); got != 0 {
 		t.Fatalf("navigation called EnsureWorkerBranch %d times, want 0", got)
 	}

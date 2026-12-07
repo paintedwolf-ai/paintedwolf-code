@@ -85,7 +85,7 @@ func TestChangeCoalescerBurstOf20YieldsAtMostTwoComputations(t *testing.T) {
 		t.Fatal("context canceled before first computation started")
 	}
 
-	// Fire a burst of 20 triggers while computation 1 is in flight (V2).
+	// Fire a burst of 20 triggers while computation 1 is in flight.
 	for range 20 {
 		c.Trigger()
 	}

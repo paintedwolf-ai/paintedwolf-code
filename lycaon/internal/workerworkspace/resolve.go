@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -23,7 +23,7 @@ const (
 	IntentRestore Intent = "restore"
 )
 
-// FaultKind classifies typed resolution failures per D21.
+// FaultKind classifies typed worker workspace resolution failures.
 type FaultKind string
 
 const (
@@ -35,7 +35,7 @@ const (
 	FaultUnavailable       FaultKind = "unavailable"
 )
 
-// Fault is a typed worker workspace resolution error matching D21.
+// Fault is a typed worker workspace resolution error.
 type Fault struct {
 	Kind       FaultKind
 	Restorable bool
@@ -82,7 +82,7 @@ func (r *Resolved) Release() {
 }
 
 // Revalidate verifies that the leased branch's incarnation has not advanced
-// since acquisition (D22). A mismatch returns a FaultReplaced error.
+// since acquisition. A mismatch returns a FaultReplaced error.
 func (r *Resolved) Revalidate() error {
 	if r == nil || r.Lease == nil || r.incarnations == nil {
 		return nil
@@ -201,7 +201,7 @@ func (s *Service) resolveRestore(ctx context.Context, b *laneBinding) (*Resolved
 	}
 	// Acquire a non-touching lease on the now-present tree so callers hold a
 	// proper lease, and verify the lease matches the incarnation produced by
-	// the restore flight (D10, D22).
+	// the restore flight.
 	lease, err := worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{Touch: false})
 	if err != nil {
 		return nil, mapBranchLeaseError(err)
@@ -266,7 +266,7 @@ func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (R
 				})
 				return
 			}
-			go s.runRestoreFlight(s.lifeCtx, key, flight, binding)
+			go s.runRestoreFlight(context.WithoutCancel(ctx), key, flight, binding)
 		}
 	}
 	s.restoreMu.Unlock()
@@ -288,7 +288,7 @@ func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (R
 func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *restoreFlight, binding laneBinding) {
 	defer s.flights.Done()
 	runCtx, cancel := context.WithCancel(flightCtx)
-	stopLife := context.AfterFunc(s.lifeCtx, cancel)
+	stopLife := context.AfterFunc(s.lifeCtx, cancel) //nolint:contextcheck // Service shutdown triggers cancellation.
 	defer stopLife()
 	defer cancel()
 	defer func() {
@@ -329,8 +329,8 @@ func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *res
 	}
 }
 
-// ResolveForJob resolves a specific job's private working lane if it is a
-// member of the session family. Used by navigation resolution (D17).
+// ResolveForJob resolves a specific job's worker workspace if it is a
+// member of the session family. Used by navigation resolution.
 func (s *Service) ResolveForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (*Resolved, *wire.WorkerTask, error) {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" || s == nil || s.workers == nil {

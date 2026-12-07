@@ -20,7 +20,7 @@ import (
 
 // validateSourceReadSelectors checks worker_id retirement, workspace_key
 // formatting, and mutual exclusions against file_id, worktree_id, and
-// include_deleted (D21, D25, D26).
+// include_deleted.
 func validateSourceReadSelectors(r *http.Request, includeDeleted bool) (workspaceKey, expectedIncarnation, invalidField, invalidReason string) {
 	q := r.URL.Query()
 	if q.Has("worker_id") {

@@ -57,7 +57,7 @@ paths:
         in: query
         required: false
         description: |
-          Worker workspace key (UUIDv5) of a private working lane in the
+          Worker workspace key (UUIDv5) for a worker's own copy of the project in the
           request's session family. Strict resolution with no project fallback.
         schema:
           type: string
@@ -246,6 +246,13 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - name: workspace_key
+        in: query
+        required: false
+        description: Worker workspace selector; always refused with 403 source_read_only.
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -457,7 +464,7 @@ paths:
       - name: workspace_key
         in: query
         required: false
-        description: Worker workspace key (UUIDv5) of a private working lane in the session family
+        description: Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family
         schema:
           type: string
           format: uuid

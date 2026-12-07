@@ -3,17 +3,17 @@ components:
     WorkerWorkspaceState:
       type: string
       enum: [preparing, recovering, volume_unavailable, ready, cleared, gone]
-      description: Lifecycle state of a session family's private worker working lane (D9).
+      description: Lifecycle state of a worker's own copy of the project in a session family.
     WorkerWorkspaceChangeKind:
       type: string
       enum: [added, changed, renamed]
-      description: Structured change kind for a file in a worker workspace (D11).
+      description: Structured change kind for a file in a worker workspace.
     WorkerWorkspaceChangeSummary:
       x-go-generate: true
       type: object
       additionalProperties: false
       required: [changed, deleted]
-      description: Summary of changed and deleted files in a disclosed worker workspace (D11).
+      description: Summary of changed and deleted files in a disclosed worker workspace.
       properties:
         changed:
           type: integer
@@ -40,13 +40,13 @@ components:
           type: boolean
         display_prefix:
           type: string
-          description: Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath (D15).
+          description: Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath.
     WorkerWorkspaceDescriptor:
       x-go-generate: true
       type: object
       additionalProperties: false
       required: [workspace_key, binding_job_id, state, roots]
-      description: Summary of one private worker working lane in a session family (D8, D9).
+      description: Summary of one worker's own copy of the project in a session family.
       properties:
         workspace_key:
           type: string
@@ -81,7 +81,7 @@ components:
       type: object
       additionalProperties: false
       required: [descriptor, restored, incarnation, unavailable_files, substituted_files]
-      description: Outcome of an explicit person-initiated worker workspace restore (D10).
+      description: Outcome of an explicit person-initiated worker workspace restore.
       properties:
         descriptor:
           $ref: '#/components/schemas/WorkerWorkspaceDescriptor'

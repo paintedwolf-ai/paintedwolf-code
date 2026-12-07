@@ -44,7 +44,7 @@ var tinyPNG = []byte{
 
 func setupWorkerSourceFixture(t *testing.T) (*hostapi.Server, *wire.Project, wire.Session, string, string, string, string) {
 	t.Helper()
-	database := testdbfixture.Open(t, "ww04_http.db")
+	database := testdbfixture.Open(t, "worker_workspace_http.db")
 	queue := worker.NewSQLServices(database, 1).Queue
 	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
@@ -161,7 +161,7 @@ func TestWorkerSourceReadPipelineAndEncodings(t *testing.T) {
 	}
 }
 
-func TestWorkerSourceD21ErrorRowsAndReadOnlyMutations(t *testing.T) {
+func TestWorkerSourceErrorRowsAndReadOnlyMutations(t *testing.T) {
 	srv, p, sess, primary, branchRoot, jobID, workspaceKey := setupWorkerSourceFixture(t)
 	otherSess := contractfixture.CreateSessionForProject(t, srv, p.ID)
 	rootID := p.Roots[0].ID
@@ -223,7 +223,7 @@ func TestWorkerSourceD21ErrorRowsAndReadOnlyMutations(t *testing.T) {
 		decodeErr(t, rec, http.StatusConflict, wire.ApiErrorCodeWorkerWorkspaceReplaced)
 	})
 
-	// Every mutation endpoint and editor admission refuses workspace_key with 403 source_read_only (D25, H4).
+	// Every mutation endpoint and editor admission refuses workspace_key with 403 source_read_only.
 	t.Run("mutations and editor admission refuse workspace_key with 403 source_read_only", func(t *testing.T) {
 		opID := uuid.NewString()
 		cases := []struct {
@@ -232,8 +232,11 @@ func TestWorkerSourceD21ErrorRowsAndReadOnlyMutations(t *testing.T) {
 			path   string
 			body   any
 		}{
-			{"PUT /source", http.MethodPut, "/v1/projects/" + p.ID + "/source", wire.PutProjectSourceRequest{
-				OperationID: opID, Path: "a.txt", RootID: rootID, WorkspaceKey: workspaceKey, Content: "x", Encoding: wire.SourceEncodingUTF8, BaseSHA256: "abc",
+			{"PUT /source query", http.MethodPut, "/v1/projects/" + p.ID + "/source?workspace_key=" + workspaceKey, wire.PutProjectSourceRequest{
+				OperationID: opID, Path: "a.txt", RootID: rootID, Content: "x", Encoding: wire.SourceEncodingUTF8, BaseSHA256: "abc",
+			}},
+			{"PUT /source body", http.MethodPut, "/v1/projects/" + p.ID + "/source", map[string]any{
+				"operation_id": opID, "path": "a.txt", "root_id": rootID, "workspace_key": workspaceKey, "content": "x", "encoding": wire.SourceEncodingUTF8, "base_sha256": "abc",
 			}},
 			{"POST /source create", http.MethodPost, "/v1/projects/" + p.ID + "/source", wire.CreateProjectSourceEntryRequest{
 				OperationID: opID, Path: "new.txt", Kind: "file", RootID: rootID, WorkspaceKey: workspaceKey,
@@ -318,11 +321,11 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 	tracker, err := observation.NewTracker(observation.TrackerConfig{
 		ViewID: "view-h4",
 		Facts: observation.VisibilityFacts{
-			AdapterName:                       "fuse-linux",
-			UntouchedVisibility:               observation.VisibilityLive,
-			SupportsInvalidation:              true,
+			AdapterName:                        "fuse-linux",
+			UntouchedVisibility:                observation.VisibilityLive,
+			SupportsInvalidation:               true,
 			SupportsNegativeLookupInvalidation: true,
-			AttributionCompleteness:           observation.CompletenessComplete,
+			AttributionCompleteness:            observation.CompletenessComplete,
 		},
 	})
 	testutil.FailErr(t, "new tracker", err)

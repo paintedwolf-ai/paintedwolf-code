@@ -16,7 +16,7 @@ export function explicitSourceEncoding(
   return encoding === "utf-16le" || encoding === "utf-16be" ? encoding : undefined;
 }
 
-export function workerWorkspaceUnavailableError(): LycaonApiError {
+function workerWorkspaceUnavailableError(): LycaonApiError {
   return new LycaonApiError("This worker workspace is not available.", 404, "worker_workspace_not_found");
 }
 
@@ -29,7 +29,7 @@ export async function readFileBufferSource(
 ) {
   const decodeAs = explicitSourceEncoding(buffer.encoding);
   const { path, jobId, rootId, workspaceKey, incarnation } = buffer;
-  // A worker buffer without a workspaceKey must never fall back to reading the project (D26).
+  // A worker buffer without a workspaceKey must never fall back to reading the project.
   if (jobId && !workspaceKey) {
     throw workerWorkspaceUnavailableError();
   }

@@ -378,7 +378,7 @@ const (
 	NavigationUnavailable NavigationStatus = "unavailable"
 )
 
-// NavigationUnavailableReason classifies why a worker-scoped navigation target is unavailable (D17).
+// NavigationUnavailableReason classifies why a worker-scoped navigation target is unavailable.
 type NavigationUnavailableReason string
 
 const (
@@ -387,7 +387,7 @@ const (
 	NavigationUnavailableReasonVolumeUnavailable NavigationUnavailableReason = "volume_unavailable"
 )
 
-// WorkerWorkspaceState classifies the lifecycle state of a private worker working lane (D9).
+// WorkerWorkspaceState classifies the lifecycle state of a worker's own copy of the project.
 type WorkerWorkspaceState string
 
 const (
@@ -399,7 +399,7 @@ const (
 	WorkerWorkspaceStateGone              WorkerWorkspaceState = "gone"
 )
 
-// WorkerWorkspaceChangeKind classifies a changed file inside a worker workspace (D11).
+// WorkerWorkspaceChangeKind classifies a changed file inside a worker workspace.
 type WorkerWorkspaceChangeKind string
 
 const (
@@ -408,7 +408,7 @@ const (
 	WorkerWorkspaceChangeKindRenamed WorkerWorkspaceChangeKind = "renamed"
 )
 
-// SourceTreeSectionKind identifies one of the three static Files tree sections (D7).
+// SourceTreeSectionKind identifies one of the three static Files tree sections.
 type SourceTreeSectionKind string
 
 const (

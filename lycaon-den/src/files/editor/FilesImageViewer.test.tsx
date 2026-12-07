@@ -128,4 +128,37 @@ describe("FilesImageViewer workspace binding", () => {
     expect(document.activeElement).toBe(viewport);
   });
 
+  it("refuses to read project image bytes when a worker buffer lacks workspaceKey", async () => {
+    const buffer = loadedBuffer({ path: "logo.png", kind: "image" });
+    setFilesStore("p1", (state) => {
+      state.byKey[buffer.key]!.jobId = "job-1";
+      state.byKey[buffer.key]!.workspaceKey = undefined;
+    });
+    const getProjectSourceRaw = vi.fn(async () => new Blob(["image"], { type: "image/png" }));
+    render(() => <FilesImageViewer projectId="p1" buffer={buffer} roots={ROOTS}
+      client={stubClient({ getProjectSourceRaw })}
+      onInnerLayerChange={vi.fn()} onRevealSegment={vi.fn()} />);
+    await screen.findByText("This worker workspace is not available.");
+    expect(getProjectSourceRaw).not.toHaveBeenCalled();
+  });
+
+  it("passes workspaceKey and expectedIncarnation when loading a worker image", async () => {
+    const buffer = loadedBuffer({ path: "logo.png", kind: "image" });
+    setFilesStore("p1", (state) => {
+      state.byKey[buffer.key]!.jobId = "job-1";
+      state.byKey[buffer.key]!.workspaceKey = "ws-key-1";
+      state.byKey[buffer.key]!.incarnation = "inc-1";
+    });
+    const getProjectSourceRaw = vi.fn(async () => new Blob(["image"], { type: "image/png" }));
+    render(() => <FilesImageViewer projectId="p1" buffer={buffer} roots={ROOTS}
+      client={stubClient({ getProjectSourceRaw })}
+      onInnerLayerChange={vi.fn()} onRevealSegment={vi.fn()} />);
+    await waitFor(() => expect(getProjectSourceRaw).toHaveBeenCalledOnce());
+    expect(getProjectSourceRaw).toHaveBeenLastCalledWith("p1", "logo.png", expect.objectContaining({
+      rootId: "r1",
+      workspaceKey: "ws-key-1",
+      expectedIncarnation: "inc-1",
+    }));
+  });
+
 });
