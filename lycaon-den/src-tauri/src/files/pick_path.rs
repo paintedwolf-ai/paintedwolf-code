@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 use crate::files::picked_file::{self, GrantMode};
+mod error;
+pub use error::PathPickError;
+#[cfg(target_os = "linux")]
+pub(super) use error::PortalNotice;
 
 #[derive(Deserialize)]
 pub struct PickOptions {
@@ -44,7 +48,7 @@ pub struct PickedPath {
 pub async fn pick_path(
     window: tauri::WebviewWindow,
     options: PickOptions,
-) -> Result<Option<PickedPath>, String> {
+) -> Result<Option<PickedPath>, PathPickError> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
         select_path(options, |options| {
             #[cfg(target_os = "linux")]
@@ -160,8 +164,8 @@ fn run_picker(options: PickOptions) -> Option<PathBuf> {
 /// One request and selection contract surrounds either native panel adapter.
 fn select_path(
     options: PickOptions,
-    choose: impl FnOnce(PickOptions) -> Result<Option<PathBuf>, String>,
-) -> Result<Option<(PathBuf, Option<GrantMode>)>, String> {
+    choose: impl FnOnce(PickOptions) -> Result<Option<PathBuf>, PathPickError>,
+) -> Result<Option<(PathBuf, Option<GrantMode>)>, PathPickError> {
     options.validate()?;
     let mode = options.target.grant_mode();
     let Some(path) = choose(options)? else { return Ok(None); };
