@@ -342,11 +342,6 @@
 .tabs__panel--hidden {
   opacity: 0;
 }
-@media (prefers-reduced-motion: reduce) {
-  .tabs__panel {
-    transition: none;
-  }
-}
 /* Embedded strips use the panel frame. */
 .tabs__panel .progress-strip {
   border: 0;

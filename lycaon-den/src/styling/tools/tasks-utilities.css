@@ -120,11 +120,6 @@ flex: 0 0 auto;
   transform-origin: 22% 50%;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .den-tool-chicklet-caret {
-    transition: none;
-  }
-}
 
 
 @utility den-worker-group {
