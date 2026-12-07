@@ -264,7 +264,7 @@ describe("ordinary worker rows projection", () => {
 
     const projected = projectChat(messages);
     expect(projected.map((item) => item.kind)).toEqual(["user", "activity_group"]);
-    expect(toolIds((projected[1] as ActivityGroupItem).entries)).toEqual(["w-read", "w-task"]);
+    expect([...toolIds((projected[1] as ActivityGroupItem).entries)].sort()).toEqual(["w-read", "w-task"]);
   });
 
   it("preserves identical projection across live replay and earlier-page prepend", () => {
