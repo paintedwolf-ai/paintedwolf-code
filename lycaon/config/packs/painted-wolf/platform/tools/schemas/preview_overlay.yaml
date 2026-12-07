@@ -1,8 +1,8 @@
 description: >-
-  Merge preview of a result handle without landing. Returns a change summary,
-  non-clean paths, and proposed resolutions that fit. `spill_path` holds the
-  complete assessment and `changed.paths_ref` lists every changed path, one per
-  line (both host-data-relative). Example: {"overlay_id":"<result handle>"}.
+  Preview a result handle without landing. Returns a change summary, non-clean
+  paths, and fitting resolutions. `spill_path` holds the full assessment;
+  `changed.paths_ref` lists all changed paths, one per line.
+  Example: {"overlay_id":"<result handle>"}.
 schema:
   type: object
   properties:
@@ -11,7 +11,7 @@ schema:
       description: The result handle from the worker's result notice or the roster.
     path:
       type: string
-      description: Optional — filter to one session-folder-relative path or folder in the result's changed paths; a folder covers everything below it, summarised by its next level (not an addressed path)
+      description: Optional — filter to one relative path or folder in the changed paths; a folder covers all descendants, grouped by next segment
     detail:
       type: string
       enum: [hunks, full]
