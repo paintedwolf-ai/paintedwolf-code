@@ -57,8 +57,8 @@ type PositionRect = { top: number; left: number | null; exact: boolean };
  * horizontal place of undrawn text is unknown.
  */
 export function positionRect(view: EditorView, pos: number): PositionRect | null {
-  const { from, to } = view.viewport;
-  if (pos >= from && pos <= to) {
+  // A long or folded line can leave an undrawn gap inside the viewport.
+  if (view.visibleRanges.some(({ from, to }) => pos >= from && pos <= to)) {
     const rect = view.coordsAtPos(pos);
     return rect ? { top: rect.top, left: rect.left, exact: true } : null;
   }

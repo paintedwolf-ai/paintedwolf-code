@@ -960,10 +960,14 @@ describe("createTranscriptVirtualizer", () => {
         expect(shifts).toEqual([]);
 
         virtualizer.resizeItem(0, 172);
+        // The core can retry the same offset before the rendered window catches up.
+        virtualizer.options.scrollToFn(1_100, {}, virtualizer);
+        expect(reveals).toEqual([1_000]);
+        virtualizer.scrollToOffset(1_200);
       });
 
       expect(shifts).toEqual([100]);
-      expect(reveals).toEqual([1_000]);
+      expect(reveals).toEqual([1_000, 1_200]);
     });
   });
 });
