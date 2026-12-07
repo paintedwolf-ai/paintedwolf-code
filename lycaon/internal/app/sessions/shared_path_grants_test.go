@@ -111,8 +111,8 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			}
 			evalRes, err := ruleGate.Evaluate(t.Context(), nativeAction)
 			testutil.FailErr(t, "Evaluate native write", err)
-			if evalRes.Decision.Primary != gate.ActionAsk {
-				t.Fatalf("expected native write to %s to require approval before grant, got %+v", targetFile, evalRes.Decision)
+			if !evalRes.Required() {
+				t.Fatalf("expected native write to %s to require approval before grant, got %+v", targetFile, evalRes)
 			}
 
 			// Approve the matching rung offer on the native write card.
@@ -243,7 +243,7 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 			}
 			evalRes, err := ruleGate.Evaluate(t.Context(), nativeAction)
 			testutil.FailErr(t, "Evaluate native write after command grant", err)
-			if evalRes.Decision.Primary == gate.ActionAsk {
+			if evalRes.Required() {
 				t.Fatalf("native write to %s raised a card after command write approval: %+v", targetFile, evalRes)
 			}
 
