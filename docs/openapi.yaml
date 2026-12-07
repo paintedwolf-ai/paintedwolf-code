@@ -22492,6 +22492,10 @@ components:
           $ref: '#/components/schemas/BlueprintMeta'
         completion_report:
           $ref: '#/components/schemas/CompletionReportMeta'
+        worker_assignment:
+          $ref: '#/components/schemas/WorkerAssignmentMeta'
+        decision_answer:
+          $ref: '#/components/schemas/WorkerDecisionAnswerMeta'
         index_warming:
           $ref: '#/components/schemas/IndexWarmingMeta'
         tool_calls:
@@ -22591,6 +22595,8 @@ components:
         - host_loop_wake
         - host_secret_redaction_notice
         - user_continuation
+        - worker_assignment
+        - worker_decision_answer
     MessageRole:
       type: string
       enum:
@@ -24512,6 +24518,38 @@ components:
             type: string
             format: uuid
           description: Optional 2–4 session-tree visuals for a compare preference
+    WorkerDecisionResolver:
+      type: string
+      description: Who chose a worker decision's answer. user is a person's choice relayed by the coordinator.
+      enum:
+        - coordinator
+        - user
+    WorkerDecisionAnswerMeta:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - resolved_by
+        - chosen
+      properties:
+        request_tool_call_id:
+          type: string
+          description: The worker's request_decision tool call this row answers. Absent when the decision was not raised by that tool.
+        resolved_by:
+          $ref: '#/components/schemas/WorkerDecisionResolver'
+        chosen:
+          type: string
+          description: The chosen option, or the answer as written when it is not an offered option.
+    WorkerAssignmentMeta:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - text
+      properties:
+        text:
+          type: string
+          description: The coordinator's own brief or instruction for the round, without the host's assignment guidance.
     CitationVerdict:
       type: string
       enum:

@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const workerMessageKindsShape = "0000000000000000000000000000000000000000000000000000000000000000"
+const workerMessageKindsShape = "374b12661d8af3966aa12e04cb724a42295bb50671c0b399a3156a303a563008"
 
 var workerMessageKindsStep = Step{
 	ID:       "worker-message-kinds",
