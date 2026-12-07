@@ -37,7 +37,7 @@ type PathAccessPlanOption func(*pathAccessPlanConfig)
 
 type pathAccessPlanConfig struct {
 	decision        *gate.Decision
-	reuseCeiling    gate.ReuseScope
+	reuseCeiling    gate.Scope
 	hasReuseCeiling bool
 	tool            string
 	command         string
@@ -60,7 +60,7 @@ func WithPathDecision(decision *gate.Decision) PathAccessPlanOption {
 }
 
 // WithPathReuseCeiling caps the durable durations selectable on the card.
-func WithPathReuseCeiling(ceiling gate.ReuseScope) PathAccessPlanOption {
+func WithPathReuseCeiling(ceiling gate.Scope) PathAccessPlanOption {
 	return func(cfg *pathAccessPlanConfig) {
 		cfg.reuseCeiling = ceiling
 		cfg.hasReuseCeiling = true
@@ -314,7 +314,7 @@ func pathAccessGateFacts(decision *gate.Decision, subjects []ApprovalPathSubject
 func pathAccessDurationOptions(
 	subjects []ApprovalPathSubject,
 	action ProposedAction,
-	ceiling gate.ReuseScope,
+	ceiling gate.Scope,
 	creations map[string][]ApprovedWriteRootCreation,
 ) []ApprovalOption {
 	type durationSpec struct {
@@ -340,17 +340,8 @@ func pathAccessDurationOptions(
 		{id: "path_access_device", rung: ApprovalRungDevice, scope: ApprovalGrantScopeDevice, ttl: DeviceLeaseDuration, title: TitleAllowOnThisDevice, expires: ExpiresIn30DaysOrRevoked},
 	}
 
-	once := ApprovalOption{
-		ID:             "path_access_once",
-		Kind:           ApprovalOptionCurrentAction,
-		Rung:           ApprovalRungOnce,
-		Title:          TitleAllowOnce,
-		Coverage:       CoverageOnlyExactAction,
-		ExpiresWhen:    ExpiresAfterThisAction,
-		ReaskWhen:      ReaskWhenNextAction,
-		DecisionAction: ApprovalOptionApprove,
-		Authority:      []ApprovalAuthorityDelta{{Kind: AuthorityCurrentAction}},
-	}
+	once := CurrentActionOption()
+	once.ID = "path_access_once"
 	options := make([]ApprovalOption, 0, 1+len(specs))
 	options = append(options, once)
 
@@ -443,7 +434,7 @@ func pathAccessDurationOptions(
 	return options
 }
 
-func reuseScopeAllows(scope ApprovalGrantScope, ceiling gate.ReuseScope) bool {
+func reuseScopeAllows(scope ApprovalGrantScope, ceiling gate.Scope) bool {
 	rank := func(s string) int {
 		switch s {
 		case string(gate.ScopeNone):
