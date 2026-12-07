@@ -10,7 +10,13 @@ import { replayForegroundBufferedMessages } from "../chat/transcript/projection/
 import type { CodeScanEvent, Message, Project, QueueDraft, WorkerTask } from "../api/types.ts";
 import { WorkerTranscriptRetention } from "../chat/worker/worker-transcript.ts";
 import { loadFailed, loaded, unloaded, valueOf } from "./load-state.ts";
-import { reconcileStoreSlot, reconcileTranscriptWindow } from "./store-reconcile.ts";
+import {
+  applySessionMergeFields,
+  reconcileStoreSlot,
+  reconcileTranscriptRow,
+  reconcileTranscriptWindow,
+  replaceTranscriptMessages,
+} from "./store-reconcile.ts";
 import { reconcilePendingOnQueueDraft } from "../chat/send/pending-sends.ts";
 import { pendingFromEvent } from "../chat/checkpoint/checkpoint-model.ts";
 import {
@@ -74,14 +80,6 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   modelPolicyRevision: 0,
   projectTrustRevision: 0,
 };
-
-function replaceTranscriptMessages(
-  draft: Pick<AppState, "messages" | "transcriptToolCallRows">,
-  messages: Message[],
-): void {
-  reconcileStoreSlot(draft, "messages", messages, "id");
-  draft.transcriptToolCallRows = indexTranscriptToolCallRows(messages);
-}
 
 function noteLiveTranscriptMessage(
   draft: Pick<AppState, "transcriptSessionId" | "messages" | "turnLoads">,
@@ -491,17 +489,14 @@ export function createAppStore(
           const existing = draft.messages[idx]!;
           // Events are full-row snapshots; the newest seq is the row.
           if (latestMessageSnapshot(existing, message) === existing) return;
-          const writeRow = (rows: Message[], rowIdx: number, nextRow: Message) => {
-            reconcileStoreSlot(rows, rowIdx, nextRow, "id");
-          };
           if (messageLiveFieldsEqual(existing, message)) {
             // Sequence and ordinal changes do not invalidate rendered content.
-            patchRowInWindow(draft.transcript, message, writeRow);
+            patchRowInWindow(draft.transcript, message, reconcileTranscriptRow);
             updateTranscriptToolCallRows(draft.transcriptToolCallRows, message, existing);
             reconcileStoreSlot(draft.messages, idx, message, "id");
             return;
           }
-          if (!patchRowInWindow(draft.transcript, message, writeRow)) {
+          if (!patchRowInWindow(draft.transcript, message, reconcileTranscriptRow)) {
             // Missing sparse rows cannot be appended at the live tip.
             observedRevisions.note(draft.transcriptSessionId, message);
             return;
@@ -743,19 +738,7 @@ export function createAppStore(
         const status = isEnterableSessionStatus(event.status)
           ? event.status
           : draft.currentSession.status;
-        draft.currentSession.status = status;
-        const nextTitle = event.title?.trim();
-        if (nextTitle) Object.assign(draft.currentSession, { title: nextTitle });
-        if (event.ui !== undefined) reconcileStoreSlot(draft.currentSession, "ui", event.ui);
-        if (typeof event.untrusted_content === "boolean") {
-          draft.currentSession.untrusted_content = event.untrusted_content;
-        }
-        if (typeof event.current_turn === "number") {
-          draft.currentSession.current_turn = event.current_turn;
-        }
-        // The host omits a false prompt_pending.
-        draft.currentSession.prompt_pending = event.prompt_pending === true;
-        draft.currentSession.updated_at = new Date().toISOString();
+        applySessionMergeFields(draft.currentSession, event, status);
         // host_error is published by SSE dispatch (any session), not here.
         if (status === "idle") {
           draft.coordinatorLoopProgress = undefined;

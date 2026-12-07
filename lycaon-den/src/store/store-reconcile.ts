@@ -1,8 +1,11 @@
 import { $PROXY, reconcile, snapshot } from "solid-js";
+import type { Message, Session } from "../api/types.ts";
+import { indexTranscriptToolCallRows } from "../chat/session/transcript-tool-call-rows.ts";
 import {
   invalidateTranscriptWindowCache,
   type TranscriptWindow,
 } from "../chat/transcript/layout/transcript-window.ts";
+import type { AppState, SessionStatePatch } from "./app-state-model.ts";
 
 function isStoreProxy(value: unknown): boolean {
   return value !== null && typeof value === "object" && Boolean((value as Record<PropertyKey, unknown>)[$PROXY]);
@@ -79,4 +82,39 @@ export function reconcileTranscriptWindow(
   }
   reconcile(incoming, "id")(target);
   invalidateTranscriptWindowCache(target);
+}
+
+/** Reconciles a single message row in place within a store array draft. */
+export function reconcileTranscriptRow(rows: Message[], idx: number, nextRow: Message): void {
+  reconcileStoreSlot(rows, idx, nextRow, "id");
+}
+
+/** Reconciles materialized transcript messages in place and rebuilds the tool-call row index. */
+export function replaceTranscriptMessages(
+  draft: Pick<AppState, "messages" | "transcriptToolCallRows">,
+  messages: Message[],
+): void {
+  reconcileStoreSlot(draft, "messages", messages, "id");
+  draft.transcriptToolCallRows = indexTranscriptToolCallRows(messages);
+}
+
+/** Applies a session update event directly to leaves on a `currentSession` draft. */
+export function applySessionMergeFields(
+  session: Session,
+  event: SessionStatePatch,
+  status: Session["status"],
+): void {
+  session.status = status;
+  const nextTitle = event.title?.trim();
+  if (nextTitle) Object.assign(session, { title: nextTitle });
+  if (event.ui !== undefined) reconcileStoreSlot(session, "ui", event.ui);
+  if (typeof event.untrusted_content === "boolean") {
+    session.untrusted_content = event.untrusted_content;
+  }
+  if (typeof event.current_turn === "number") {
+    session.current_turn = event.current_turn;
+  }
+  // The host omits a false prompt_pending.
+  session.prompt_pending = event.prompt_pending === true;
+  session.updated_at = new Date().toISOString();
 }
