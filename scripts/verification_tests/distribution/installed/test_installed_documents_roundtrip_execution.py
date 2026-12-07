@@ -173,7 +173,7 @@ class RoundtripTests(unittest.TestCase):
 
 
 class ExecuteTests(unittest.TestCase):
-    def execute(self, case, failing=(), capability='documents', binding=None):
+    def execute(self, case, failing=(), capability='documents', binding=None, suite_passed=True):
         binding = {'artifact': {}} if binding is None else binding
 
         def diagnostics(selected, program, arguments, timeout):
@@ -181,6 +181,7 @@ class ExecuteTests(unittest.TestCase):
             return {'stdout': role.encode(), 'stderr': b'', 'exit_code': int(role in failing), 'timed_out': False, 'output_limit': False}
         with patch.object(documents, 'require_owned_guest') as guest, \
                 patch.object(documents, 'visual_roundtrip', return_value=({'visual': 1}, {'pixels': b'p'})) as roundtrip, \
+                patch.object(documents, 'qualify', return_value=({'passed': suite_passed}, {})), \
                 patch.object(documents, 'run', side_effect=diagnostics) as run, \
                 patch.object(documents, 'retain', side_effect=lambda *args: args):
             result = documents.execute(binding, capability, case, Path('/unused'))
@@ -196,15 +197,19 @@ class ExecuteTests(unittest.TestCase):
     def test_the_document_case_runs_both_diagnostics_then_the_public_round_trip(self):
         result, roundtrip, run = self.execute('ocr-and-documents')
         status, facts, streams = result[4:]
-        self.assertEqual(status, 'unverified')
+        self.assertEqual(status, 'passed')
         self.assertEqual([call.args[1:3] for call in run.call_args_list],
                          [('pw', ['diagnostics', 'ocr-engine']), ('pw', ['diagnostics', 'document-core'])])
         for role in ('ocr-engine', 'document-core'):
             self.assertEqual(facts[role], {'exit_code': 0, 'timed_out': False, 'output_limit': False})
             self.assertEqual(streams[role + '-stdout'], role.encode())
         self.assertEqual((facts['native_visual'], streams['pixels']), ({'visual': 1}, b'p'))
-        self.assertIn('full-document-format-workflow', facts['remaining_requirements'])
+        self.assertTrue(facts['document_suite']['passed'])
         roundtrip.assert_called_once_with({'artifact': {}}, False)
+
+    def test_incomplete_document_suite_fails_the_case(self):
+        result, _, _ = self.execute('ocr-and-documents', suite_passed=False)
+        self.assertEqual(result[4], 'failed')
 
     def test_a_failing_diagnostic_fails_the_case_without_the_round_trip(self):
         result, roundtrip, _ = self.execute('ocr-and-documents', failing=('document-core',))
