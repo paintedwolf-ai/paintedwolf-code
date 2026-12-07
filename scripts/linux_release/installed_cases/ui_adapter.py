@@ -40,11 +40,11 @@ def _visible_controls(ui: DesktopUI, deadline: float) -> tuple[dict[str, object]
         for _, window in ui.windows(deadline):
             for node in ui.descendants(window, deadline):
                 try:
-                    if not ui.visible(node):
-                        continue
                     role = node.getRole()
+                    if role != push_role and (radio_role is None or role != radio_role):
+                        continue
                     name = (node.name or '').strip()
-                    if not name:
+                    if not name or not ui.visible(node):
                         continue
                     if role == push_role and name not in buttons:
                         buttons[name] = node

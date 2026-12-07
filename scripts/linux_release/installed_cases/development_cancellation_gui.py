@@ -47,54 +47,6 @@ def _probe(turn, provider: PlannedCommandFixture, phase: str, script: str, host_
     return {**observation, 'message_id': receipt}
 
 
-def _action_card_stop(ui, command):
-    deadline = time.monotonic() + 20
-    opened = set()
-    facts = []
-    while time.monotonic() < deadline:
-        try:
-            rows = []
-            for _, window in ui.windows(deadline):
-                for node in ui.descendants(window, deadline):
-                    if node.getRole() != ui.api.ROLE_PUSH_BUTTON:
-                        continue
-                    name = node.name or ''
-                    parts = name.split(', ')
-                    group = parts[:2] == ['Running programs', 'running']
-                    target = command in parts or command + ' &' in parts
-                    if (group or target or name == 'Stop') and ui.visible(node):
-                        rows.append((node, group, target, name == 'Stop'))
-                    if len(facts) < 24 and (name.startswith('Running programs') or 'development-stop.py' in name):
-                        fact = {'group': parts[0] == 'Running programs', 'running': 'running' in parts,
-                                'target': target, 'fixture': 'development-stop.py' in name,
-                                'parts_count': len(parts), 'showing': ui.visible(node)}
-                        if fact not in facts:
-                            facts.append(fact)
-            cards = [n for n, _, target, _ in rows if target]
-            groups = [n for n, group, _, _ in rows if group]
-            if len(cards) == 1 and cards[0].getState().contains(ui.api.STATE_EXPANDED):
-                matching = [n for n in ui.descendants(cards[0].parent, deadline)
-                            if n.getRole() == ui.api.ROLE_PUSH_BUTTON and n.name == 'Stop' and ui.visible(n)]
-                if len(matching) == 1:
-                    return matching[0]
-            key, candidates = ('card', cards) if cards else ('group', groups)
-            if len(candidates) == 1 and key not in opened:
-                candidate = candidates[0]
-                if not candidate.getState().contains(ui.api.STATE_EXPANDED):
-                    action = candidate.queryAction()
-                    if action.nActions == 1 and action.doAction(0) is True:
-                        opened.add(key)
-        except CaseUnavailable:
-            break
-        except Exception as error:
-            if not retry_inventory(ui.app, error):
-                raise
-        time.sleep(0.1)
-    error = CaseFailed('owned running command did not expose its public Stop action')
-    error.observations = {'cancellation_disclosures': {'opened': sorted(opened), 'facts': facts}}
-    raise error
-
-
 def _cancel(turn, provider: PlannedCommandFixture) -> dict:
     workspace = turn.workspace
     fixture = workspace / 'development-stop.py'
@@ -111,19 +63,50 @@ def _cancel(turn, provider: PlannedCommandFixture) -> dict:
             raise CaseFailed('installed development command lacked its live confined process')
         _idle(turn.app, turn)
         with DesktopUI(turn.app) as ui:
-            stop = _action_card_stop(ui, command)
+            ui.click('Activity')
+            labels = {'Stop ' + command, 'Stop ' + command + ' &'}
+            deadline = time.monotonic() + 18
+            facts = []
+            stop = None
+            while stop is None and time.monotonic() < deadline:
+                matches = []
+                try:
+                    for _, window in ui.windows(deadline):
+                        for node in ui.descendants(window, deadline):
+                            if node.getRole() != ui.api.ROLE_PUSH_BUTTON:
+                                continue
+                            name = node.name or ''
+                            if name.startswith('Stop ') and ui.visible(node):
+                                fact = {'owned_file': str(fixture) in name, 'exact': name in labels,
+                                        'base_interpreter': name.startswith('Stop ' + Path(sys.executable).resolve().name + ' '),
+                                        'absolute_interpreter': name.startswith('Stop ' + str(Path(sys.executable).resolve()) + ' '),
+                                        'primary': name.endswith(' primary')}
+                                if fact not in facts: facts.append(fact)
+                                if name in labels: matches.append(node)
+                    if len(matches) == 1: stop = matches[0]
+                except CaseUnavailable:
+                    break
+                except Exception as error:
+                    if not retry_inventory(ui.app, error): raise
+                if stop is None: time.sleep(.1)
+            if stop is None:
+                error = CaseFailed('owned Activity command did not expose its exact Stop control')
+                error.observations = {'activity_stop_controls': facts}
+                raise error
             if state(members[0]) is None or time.monotonic() - started >= 30:
                 raise CaseFailed('installed background process ceased before the measured Stop action')
             action = stop.queryAction()
             if action.nActions != 1 or action.doAction(0) is not True:
-                raise CaseFailed('installed action card refused to stop its background command')
+                raise CaseFailed('installed Activity refused to stop its background command')
         if _wait_processes_gone(members, timeout=10):
             raise CaseFailed('installed Stop left its exact background process running')
         (workspace / 'qualification-release').touch(exist_ok=False)
         if (workspace / 'completed.flag').exists():
             raise CaseFailed('stopped installed development command published completion output')
+        with DesktopUI(turn.app) as ui:
+            ui.click('Open chat')
         return {'session_id': turn.session_id, 'message_id': receipt, 'confined_namespace': witness['namespace'],
-                'stopped_via_action_card': True, 'process_reaped': True, 'completion_absent': True}
+                'stopped_via_project_activity': True, 'process_reaped': True, 'completion_absent': True}
     finally:
         cleanup(members)
 
