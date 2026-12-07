@@ -191,6 +191,9 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                             checkbox.queryAction.return_value.doAction.assert_called_once_with(0)
                         else:
                             checkbox.queryAction.assert_not_called()
+                        ui.fill.assert_called_once_with(
+                            ui.api.ROLE_ENTRY, 'Commit message… (⏎ commit · ⇧⏎ newline)', word, prefer_keyboard=False,
+                        )
                         self.assertEqual(ui.click.call_args_list, [mock.call('Git'), mock.call('Stage & commit')])
 
     def test_git_region_requires_a_unique_visible_signing_checkbox(self):

@@ -182,7 +182,7 @@ def _desktop_commit(ui, git, fixture: Path, message: str, *, signed: bool) -> di
         checkbox = _find_signing_checkbox(ui, panel)
         if not checkbox.getState().contains(ui.api.STATE_CHECKED):
             raise CaseFailed('installed Git signing checkbox did not enter its checked state')
-    ui.fill(ui.api.ROLE_ENTRY, 'Commit message…', message,
+    ui.fill(ui.api.ROLE_ENTRY, 'Commit message… (⏎ commit · ⇧⏎ newline)', message,
             prefer_keyboard=ui._x11_session_env() is not None)
     ui.click('Stage & commit')
     deadline = time.monotonic() + 20
