@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const watchMatchReceiptShape = "891c96c8f6860d843b2a9b84f46be1225a1e6b7ee42358e50732e4586ee2126e"
+const watchMatchReceiptShape = "1fd3e7d9a9bad325bee7eb89d6ae0bbc1045740c366484a377a5303ca12c67ba"
 
 var watchMatchReceiptStep = Step{
 	ID:       "watch-match-receipt",
