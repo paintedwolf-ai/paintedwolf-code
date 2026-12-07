@@ -23,7 +23,7 @@ const WALK_VERSION: FileVersionView = {
   fileId: "file-a",
   rootId: "root",
   path: "a.ts",
-  op: "edit",
+  op: "write",
   ts: "2026-12-07T00:00:00Z",
   sha256: "sha-after",
   sizeBytes: 31,
