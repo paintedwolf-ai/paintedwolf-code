@@ -42,6 +42,10 @@ func (l *PromptLoop) ExecuteBatchForContract(
 		coordinatorFrame: inject.CoordinatorTurnFrame{RunContext: runCtx},
 		turnToolPlan:     plan,
 	}
+	if l.Context != nil && l.Context.Deps.ImplementSessionState != nil {
+		st.turnImplState = l.Context.Deps.ImplementSessionState(ctx, sess)
+		st.turnImplStateLoaded = true
+	}
 	baseTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: sess.AgentType},
 		Turn: tools.InvocationTurn{
@@ -191,6 +195,8 @@ func (l *toolBatch) refreshOrchestrateTurnState(
 	sess *api.Session,
 	runCtx api.CoordinatorRunContext,
 	history []api.Message,
+	baseImplState surface.ImplementSessionState,
+	baseLoaded bool,
 	tc *tools.ToolContext,
 ) {
 	if l == nil || tc == nil || sess == nil {
@@ -202,10 +208,22 @@ func (l *toolBatch) refreshOrchestrateTurnState(
 	if l.Context == nil || (l.Context.Deps.OrchestrateCounts == nil && l.Context.Deps.ImplementSessionState == nil) {
 		return
 	}
-	implState := l.Context.orchestrateSessionState(ctx, sess)
-	tc.Turn.WorkersInFlight = implState.WorkersInFlight
-	tc.Turn.ResultsPending = surface.ResultsPending(implState)
-	tc.Turn.DirectWorkReturns = surface.DirectWorkReturns(surface.FlowTable{}, runCtx, history, implState, sess)
+	live := l.Context.orchestrateSessionState(ctx, sess)
+	merged := live
+	if baseLoaded {
+		merged = baseImplState
+		merged.WorkersInFlight = live.WorkersInFlight
+		merged.WorkersDelivered = live.WorkersDelivered
+		merged.DeliveredJobIDs = live.DeliveredJobIDs
+		merged.PendingOverlayIDs = live.PendingOverlayIDs
+		if live.BatchPhase != "" {
+			merged.BatchPhase = live.BatchPhase
+			merged.BatchSeq = live.BatchSeq
+		}
+	}
+	tc.Turn.WorkersInFlight = merged.WorkersInFlight
+	tc.Turn.ResultsPending = surface.ResultsPending(merged)
+	tc.Turn.DirectWorkReturns = surface.DirectWorkReturns(surface.FlowTable{}, runCtx, history, merged, sess)
 }
 
 type toolBatchOutcome struct {
@@ -303,13 +321,19 @@ func (l *toolBatch) executeToolCallsInTurn(
 		l.Nudges.publishWorkerProgress(context.WithoutCancel(ctx), sess, st.workerRunID(), st.progress().EndBatch(), false)
 	}()
 
+	var baseImpl surface.ImplementSessionState
+	var baseImplLoaded bool
+	if st != nil {
+		baseImpl = st.turnImplState
+		baseImplLoaded = st.turnImplStateLoaded
+	}
 	for _, run := range partitionToolBatchRuns(l.Context.Deps.Tools, toolCalls) {
 		if len(run) == 1 {
 			tctx, refreshErr := l.toolContextForCall(ctx, sess, baseToolCtx, machine)
 			if refreshErr != nil {
 				return result, refreshErr
 			}
-			l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, &tctx)
+			l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &tctx)
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, run[0], tctx, taskAllowlist, assistantMessageID, frame.RunContext, st != nil && st.proseFinish)
 			result.progress.observe(out.advanced, out.toolMsg.ToolResult)
 			if out.planItemCompleted {
@@ -350,7 +374,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		commit := newParallelBatchCommit(
 			result.history, run, &lastToolTS, result.turnTools, result.taskEnqueuedThisTurn, st, sess, sessionID,
 		)
-		l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, &baseToolCtx)
+		l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &baseToolCtx)
 		outcomes := l.runConcurrentToolBatch(ctx, sess, sessionID, userPrompt, result.history, run, baseToolCtx, taskAllowlist, assistantMessageID, frame.RunContext, machine, commit, st != nil && st.proseFinish)
 
 		for _, out := range outcomes {
@@ -452,7 +476,9 @@ func (l *toolBatch) runConcurrentToolBatch(
 				outcomes[i] = toolCallOutcome{index: i, err: refreshErr}
 				return
 			}
-			l.refreshOrchestrateTurnState(ctx, sess, runCtx, history, &tctx)
+			tctx.Turn.WorkersInFlight = baseToolCtx.Turn.WorkersInFlight
+			tctx.Turn.ResultsPending = baseToolCtx.Turn.ResultsPending
+			tctx.Turn.DirectWorkReturns = baseToolCtx.Turn.DirectWorkReturns
 			tctx.Effects.Out = &tools.ToolInvocationOut{}
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, history, call, tctx, taskAllowlist, assistantMessageID, runCtx, proseTurn)
 			outcomes[i] = toolCallOutcome{

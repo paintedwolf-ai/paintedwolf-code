@@ -99,7 +99,12 @@ func (l *promptContext) coordinatorToolsForTurn(
 	}
 	surfaceID := ""
 	if guard.IsCoordinatorProfile(profileID) {
-		surfaceID = l.resolveTurnProfile(ctx, sess, history, frame).SurfaceID
+		implState := l.implementSessionState(ctx, sess)
+		if st != nil {
+			st.turnImplState = implState
+			st.turnImplStateLoaded = true
+		}
+		surfaceID = surface.ResolveTurnProfile(frame.RunContext, sess, history, implState).SurfaceID
 	}
 	out := TurnTools{ProfileID: profileID, SurfaceID: surfaceID}
 	if l.Deps.Policy == nil {
