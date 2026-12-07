@@ -18,14 +18,18 @@ import uuid
 
 from .app import InstalledApp
 from .approval import approve_host_execution
+from .conversation_gui import _wait_session_idle
+from .development.nix_receipt import command_receipt
 from .lifecycle import handle, mirror
+from .nix_gui_approval import approve_nix_host_once, offline_nix_command
 from .nix_cancellation import scenario as nix_cancellation_scenario
 from .nix_fixture import load as load_nix_fixture
 from .nix_remote import scenario as nix_remote_scenario
-from .nix_workflows import SCRIPT as NIX_SCRIPT, SOCKET as NIX_SOCKET, daemon_facts, witness
+from .nix_workflows import SOCKET as NIX_SOCKET, daemon_facts, witness
 from .products import require_owned_guest
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
+from .ui_adapter import GuiToolTurn
 from .workflow import ToolTurn, accepted, wait_settled
 
 CASES = frozenset({
@@ -150,40 +154,40 @@ def _exercise_nix_daemon_or_dev_shell(binding: dict, mode: str) -> tuple[str, di
         "phases": [],
     }
     with tempfile.TemporaryDirectory(prefix="paintedwolf-pkg-dev-nix-") as directory:
-        project = Path(directory)
-        script = project / "nix-workflow.py"
-        script.write_text(NIX_SCRIPT, encoding="utf-8")
         with InstalledApp(binding) as app:
-            if app.observations.get("private_api_available") is False:
-                raise CaseUnavailable("installed-development-case-requires-private-api-or-atspi-turn-adapter")
+            public = app.observations.get("private_api_available") is False
+            provider_type = ProviderFixture.gui if public else ProviderFixture
+            turn_type = GuiToolTurn if public else ToolTurn
             for approved in (False, True):
+                project = Path(directory).resolve() / ("approved" if approved else "ordinary")
+                project.mkdir(mode=0o700)
                 nonce = uuid.uuid4().hex
-                arguments = {
-                    "command": shlex.join([
-                        str(Path(sys.executable).resolve()),
-                        str(script),
-                        str(program),
-                        NIX_SOCKET,
-                        nonce,
-                        mode,
-                        target,
-                        store_path,
-                    ]),
-                }
+                arguments = {"command": offline_nix_command(program, nonce, mode, target, store_path)}
                 if approved:
                     arguments["capability_request"] = {"host_execution": True}
-                with ProviderFixture([{"name": "command", "arguments": arguments}]) as provider:
-                    with ToolTurn(app, provider, project) as turn:
+                with provider_type([{"name": "command", "arguments": arguments}]) as provider:
+                    with turn_type(app, provider, project) as turn:
                         turn.submit()
                         if approved:
-                            approve_host_execution(turn, arguments)
+                            if public:
+                                approve_nix_host_once(turn, arguments)
+                            else:
+                                approve_host_execution(turn, arguments)
                         results = turn.wait(timeout=240)
                         rows = [row for row in results if row.get("tool") == "command"]
-                        if (len(rows) != 1 or rows[0].get("outcome") != "completed"
-                                or rows[0].get("invocation", {}).get("invoked") is not True):
+                        if len(rows) != 1 or rows[0].get("outcome") != "completed":
                             raise CaseFailed("installed development Nix command did not complete its invocation")
+                        if public:
+                            invocation = command_receipt(app, turn.observations["project_id"],
+                                                         turn.session_id, rows[0].get("tool_call_id"))
+                            turn.observations["command_invocation"] = invocation
+                            if not _wait_session_idle(app, turn.observations["project_id"], turn.session_id)[0]:
+                                raise CaseFailed("installed development Nix GUI session did not settle")
+                        else:
+                            if rows[0].get("invocation", {}).get("invoked") is not True:
+                                raise CaseFailed("installed development Nix command was not invoked")
+                            wait_settled(app, turn.session_id)
                         observed = witness(turn, nonce)
-                        wait_settled(app, turn.session_id)
                         observations["phases"].append({
                             "approved": approved,
                             "native": observed,
