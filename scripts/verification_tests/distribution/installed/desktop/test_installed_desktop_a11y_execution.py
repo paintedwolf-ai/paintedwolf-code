@@ -760,19 +760,23 @@ class InstalledDesktopA11yTests(unittest.TestCase):
         self.assertGreater(a11y.count_changed_pixels(b"aaaa", b"aaab"), 0)
 
         # Portal ignores toggle -> failed (negative control).
-        stale_portal = iter(["(<<true>>,)", "(<<true>>,)"])
         def stale_run(argv, **_kwargs):
             if argv[0] == "gsettings" and argv[1] == "get":
                 return subprocess.CompletedProcess(argv, 0, "true\n", "")
             if argv[0] == "gsettings":
                 return subprocess.CompletedProcess(argv, 0, "", "")
-            return subprocess.CompletedProcess(argv, 0, next(stale_portal) + "\n", "")
+            return subprocess.CompletedProcess(argv, 0, "(<<true>>,)\n", "")
 
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
              patch.object(a11y.subprocess, "run", side_effect=stale_run):
-            result = a11y.execute(BINDING, "accessibility", "reduced-motion", Path(tmp))
+            root = Path(tmp)
+            result = a11y.execute(BINDING, "accessibility", "reduced-motion", root)
             self.assertEqual(result["status"], "failed")
+            self.assertEqual(
+                _read_execution(root, "reduced-motion")["observations"]["reason"],
+                "portal-did-not-reflect-reduced-motion-toggle",
+            )
 
         # Unknown accessibility case remains unverified.
         with tempfile.TemporaryDirectory() as tmp:
@@ -781,6 +785,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
 
     def test_overflow_and_reduced_motion_require_graphical_session_and_never_pass_empty_session(self):
         seen_sessions: list[dict] = []
+        animations = "true"
 
         def recording_session_env(session: dict) -> dict:
             seen_sessions.append(dict(session))
@@ -789,17 +794,26 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             return dict(session)
 
         def fake_run(argv, **_kwargs):
-            if argv[0] == "gsettings" and argv[1] == "get":
-                return subprocess.CompletedProcess(argv, 0, "true\n", "")
-            return subprocess.CompletedProcess(argv, 0, "(<<false>>,)\n", "")
+            nonlocal animations
+            if argv[:2] == ["gsettings", "get"]:
+                return subprocess.CompletedProcess(argv, 0, f"{animations}\n", "")
+            if argv[:2] == ["gsettings", "set"]:
+                animations = argv[-1]
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 0, f"(<<{animations}>>,)\n", "")
 
         # When graphical_session() returns a populated session, neither driver passes {} to session_environment.
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(a11y, "session_environment", side_effect=recording_session_env), \
              patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
              patch.object(a11y.subprocess, "run", side_effect=fake_run):
-            result = a11y.execute(BINDING, "accessibility", "reduced-motion", Path(tmp))
+            root = Path(tmp)
+            result = a11y.execute(BINDING, "accessibility", "reduced-motion", root)
             self.assertEqual(result["status"], "unverified")
+            self.assertEqual(
+                _read_execution(root, "reduced-motion")["observations"]["reason"],
+                "installed-app-reduced-motion-animation-observation-not-yet-wired",
+            )
             self.assertTrue(seen_sessions)
             self.assertTrue(all(s.get("id") == "1" for s in seen_sessions))
 
