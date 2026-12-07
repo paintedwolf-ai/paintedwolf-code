@@ -48,6 +48,9 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"worker_result":          true,
 	"leg_id":                 true,
 	"progress_closure_armed": true,
+	// Coordinating mode transition/standing facts supplied by turn orientation and prompt assembly.
+	"direct_work_returns":    true,
+	"product_writes_allowed": true,
 	"promoted_paths":         true,
 	"drafted_synthesis":      true,
 	// JSON projections of typed citation evaluation in guidance.CloseoutRepairHintData.
