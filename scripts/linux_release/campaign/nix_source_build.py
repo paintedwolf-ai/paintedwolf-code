@@ -6,7 +6,7 @@ import re
 
 from scripts.release_preparation import content_digest, read_stamp
 from .artifact_bundle import download, Limits
-from .provenance import artifact_for_run
+from .provenance import MissingArtifact, artifact_for_run
 
 SYSTEMS = {"amd64": "x86_64-linux", "arm64": "aarch64-linux"}
 SETTINGS = {"substituters": ["https://cache.nixos.org/"], "builders": "", "require_sigs": True}
@@ -52,8 +52,11 @@ def select(api, native, source, architecture, directory):
     repository, run_id = native["repository"], native["run_id"]
     head = api(f"repos/{repository}/actions/runs/{run_id}")["head_sha"]
     system = SYSTEMS[architecture]
-    artifact = artifact_for_run(api, repository, native["repository_id"], run_id, head,
-                                "preparation-stamp-prepared-nix-" + system)
+    try:
+        artifact = artifact_for_run(api, repository, native["repository_id"], run_id, head,
+                                    "preparation-stamp-prepared-nix-" + system)
+    except MissingArtifact:
+        return None
     download({**artifact, "repository": repository}, directory, limits=LIMITS)
     proof = admit(directory, source["source_commit"], source["source_tree"], system, source["version"])
     if proof is None:

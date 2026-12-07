@@ -80,6 +80,11 @@ class NativeNixSourceBuild(unittest.TestCase):
                 (root / "source-build.json").unlink()
                 self.stamp(root, proof=False)
                 self.assertIsNone(builds.select(api, native, source, "arm64", root))
+                select.side_effect = builds.MissingArtifact("older producer")
+                self.assertIsNone(builds.select(api, native, source, "arm64", root))
+                select.side_effect = ValueError("ambiguous artifact")
+                with self.assertRaisesRegex(ValueError, "ambiguous artifact"):
+                    builds.select(api, native, source, "arm64", root)
 
     def test_root_contract_can_only_join_the_same_native_package_run_and_case(self):
         binding = dict(artifact=dict(id="native.deb", architecture="arm64"), source_commit=SOURCE, execution_nonce="nonce")
