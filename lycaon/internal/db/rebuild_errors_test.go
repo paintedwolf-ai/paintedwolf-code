@@ -49,7 +49,7 @@ func injectRebuildFault(t *testing.T, source, phase string, cause error) {
 			_, err = conn.ExecContext(context.Background(), `PRAGMA max_page_count=8`, nil)
 			return err
 		}
-		if u.RawQuery == "_pragma=synchronous(full)" {
+		if u.RawQuery == rebuildMaintenanceDSNQuery {
 			return cause
 		}
 		return nil
