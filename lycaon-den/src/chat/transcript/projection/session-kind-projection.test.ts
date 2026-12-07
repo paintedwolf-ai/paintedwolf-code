@@ -19,12 +19,11 @@ describe("one projection for every session", () => {
     }
   }
 
-  it("draws only question calls outside activity groups", () => {
-    const questions = new Set(checkInTools("question").map(({ tool }) => tool));
+  it("draws tool calls only inside activity groups and never as standalone rows", () => {
     for (const { messages } of transcriptCatalog()) {
-      const items = project(asWorkerChildSession(messages), false);
-      expect(items.filter((item) => item.kind === "tool" && !questions.has(item.part.tool))).toEqual([]);
-      expect(items.some((item) => item.kind === "checkpoint")).toBe(false);
+      const kinds = new Set(project(asWorkerChildSession(messages), false).map((item) => item.kind));
+      expect(kinds.has("tool")).toBe(false);
+      expect(kinds.has("checkpoint")).toBe(false);
     }
   });
 
@@ -134,22 +133,25 @@ describe("check-in questions", () => {
   });
 
   for (const tool of tools) {
-    it(`ends the interval at a ${tool.tool} call and draws its answer as the chat's question card`, () => {
+    it(`keeps a ${tool.tool} call in its group and ends the interval at the answer's question card`, () => {
       const messages = asWorkerChildSession(questionTranscript(tool));
       const answer = messages.find((message) => message.workflow_feedback)!;
       const items = project(messages, false);
-      expect(items.map((item) => item.kind)).toEqual(["user", "activity_group", "tool", "workflow_feedback", "activity_group"]);
-      const call = items[2]!;
-      expect(call.kind === "tool" && call.part.tool).toBe(tool.tool);
-      expect(items[3]).toMatchObject({ kind: "workflow_feedback", key: answer.id, meta: answer.workflow_feedback });
+      expect(items.map((item) => item.kind)).toEqual(["user", "activity_group", "workflow_feedback", "activity_group"]);
+      const group = items[1]!;
+      expect(group.kind === "activity_group" &&
+        group.entries.some((entry) => entry.kind === "tool" && entry.part.tool === tool.tool)).toBe(true);
+      expect(items[2]).toMatchObject({ kind: "workflow_feedback", key: answer.id, meta: answer.workflow_feedback });
       expect(items.filter((item) => item.kind === "user")).toHaveLength(1);
     });
 
-    it(`shows a ${tool.tool} call while its sender waits for the answer`, () => {
+    it(`draws a waiting ${tool.tool} call as a running tool row in its group`, () => {
       const waiting = questionTranscript(tool).filter((message) =>
         !(message.role === "tool" && message.tool_result?.tool === tool.tool) && !message.workflow_feedback && !message.id.startsWith("w1"));
-      const items = project(waiting, false);
-      expect(items.at(-1)).toMatchObject({ kind: "tool", part: { tool: tool.tool, status: "running" } });
+      const group = project(waiting, true).at(-1)!;
+      expect(group.kind === "activity_group" && group.entries.at(-1)).toMatchObject({
+        kind: "tool", part: { tool: tool.tool, status: "running" },
+      });
     });
   }
 });
