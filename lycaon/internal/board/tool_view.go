@@ -26,7 +26,7 @@ type boardToolView struct {
 	WorkersOmitted    int                        `json:"workers_omitted,omitempty"`
 	OverlayMergePlan  *boardToolOverlayMergePlan `json:"overlay_merge_plan,omitempty"`
 	ActiveWorkflowRun *api.WorkflowRun           `json:"active_workflow_run,omitempty"`
-	ForensicWorkers   *api.BoardForensicWorkers  `json:"forensic_workers,omitempty"`
+	ForensicWorkers   *boardToolForensicWorkers  `json:"forensic_workers,omitempty"`
 	Cost              *api.CostSummary           `json:"cost"`
 	PackContentHash   string                     `json:"pack_content_hash"`
 	DetailLevel       api.BoardDetailLevel       `json:"detail_level"`
@@ -101,7 +101,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 		WorkersHasMore:    view.WorkersHasMore,
 		WorkersOmitted:    view.WorkersOmitted,
 		ActiveWorkflowRun: view.ActiveWorkflowRun,
-		ForensicWorkers:   view.ForensicWorkers,
+		ForensicWorkers:   buildBoardToolForensicWorkers(view.ForensicWorkers, lookup),
 		Cost:              view.Cost,
 		PackContentHash:   view.PackContentHash,
 		DetailLevel:       view.DetailLevel,

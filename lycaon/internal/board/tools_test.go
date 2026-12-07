@@ -468,3 +468,136 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 		t.Fatalf("pack_board output = %d bytes, expected bounded output <= 24576", len(raw))
 	}
 }
+
+func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T) {
+	const sentinelPath = ".build/arm64-apple-macosx/debug/SENTINEL_BEYOND_SAMPLE_3500.o"
+	rawPaths := make([]string, 0, 3574)
+	diffStats := make([]api.WorkerDiffStat, 0, 100)
+	for i := range 3566 {
+		p := fmt.Sprintf(".build/arm64-apple-macosx/debug/Obj%04d.o", i)
+		if i == 3500 {
+			p = sentinelPath
+		}
+		rawPaths = append(rawPaths, p)
+		if i < 100 {
+			diffStats = append(diffStats, api.WorkerDiffStat{Path: p, Insertions: 1, Deletions: 0})
+		}
+	}
+	inScope := []string{
+		"Sources/App/Main.swift", "Sources/App/Router.swift",
+		"Sources/Core/Model.swift", "Sources/Core/Store.swift",
+		"Sources/Core/Sync.swift", "Sources/Core/View.swift",
+		"Tests/AppTests/RouterTests.swift", "Package.swift",
+	}
+	rawPaths = append(rawPaths, inScope...)
+
+	q := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID)
+	task := api.WorkerTask{
+		ID:              "job-forensic-3574",
+		ParentSessionID: "sess-forensic",
+		WorkerName:      "swift-builder",
+		AgentType:       "implementer",
+		Status:          api.WorkerStatusComplete,
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Brief:           "Implement router updates",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: append([]string{"Sources", "Tests", "Package.swift"}, rawPaths[:60]...)},
+		Files:           rawPaths[:60],
+		TouchedPaths:    rawPaths[:60],
+		Result: &api.WorkerResult{
+			Status:  "open",
+			Summary: "Implemented router updates.",
+			CompletionReport: &api.WorkerCompletionReport{
+				LegStatus:     "complete",
+				Brief:         "Implemented router updates.",
+				FilesModified: rawPaths[:60],
+			},
+			ChangeReport: &api.WorkerChangeReport{
+				ChangedPaths:   rawPaths,
+				WorkspaceDirty: true,
+				MutationTools:  []string{"edit"},
+				ReceiptCount:   4,
+				DiffStat:       diffStats,
+			},
+		},
+	}
+	_, err := q.Enqueue(t.Context(), task)
+	testutil.FailErr(t, "enqueue forensic task", err)
+	testutil.FailErr(t, "complete forensic task", q.Complete(t.Context(), task.ID, *task.Result))
+
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
+		Builder: &SnapshotBuilder{
+			Workers: q,
+			Repo:    repotest.NewProvider(t),
+		},
+	}))
+
+	dir := t.TempDir()
+	raw, err := reg.Run(t.Context(), "pack_board", map[string]any{"detail_level": "forensic"}, tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-forensic"},
+	})
+	testutil.FailErr(t, "pack_board forensic", err)
+
+	if strings.Contains(raw, sentinelPath) {
+		t.Fatalf("forensic pack_board leaked sentinel path %q beyond sample", sentinelPath)
+	}
+	if len(raw) > 24576 {
+		t.Fatalf("forensic pack_board output = %d bytes, expected strictly bounded <= 24576", len(raw))
+	}
+
+	var decoded struct {
+		Board           string `json:"board"`
+		ForensicWorkers struct {
+			Notice string `json:"notice"`
+			Tasks  []struct {
+				ID                  string `json:"id"`
+				WorkerName          string `json:"worker_name"`
+				AgentType           string `json:"agent_type"`
+				Status              string `json:"status"`
+				Files               []string `json:"files"`
+				FilesOmitted        int      `json:"files_omitted"`
+				TouchedPaths        []string `json:"touched_paths"`
+				TouchedPathsOmitted int      `json:"touched_paths_omitted"`
+				Scope               struct {
+					Mode         string   `json:"mode"`
+					Paths        []string `json:"paths"`
+					PathsOmitted int      `json:"paths_omitted"`
+				} `json:"scope"`
+				Result struct {
+					CompletionReport struct {
+						FilesModified        []string `json:"files_modified"`
+						FilesModifiedOmitted int      `json:"files_modified_omitted"`
+					} `json:"completion_report"`
+					ChangeReport map[string]any `json:"change_report"`
+				} `json:"result"`
+			} `json:"tasks"`
+		} `json:"forensic_workers"`
+	}
+	testutil.FailErr(t, "decode forensic pack_board", json.Unmarshal([]byte(raw), &decoded))
+	if strings.Contains(decoded.Board, sentinelPath) {
+		t.Fatalf("forensic board text leaked sentinel path")
+	}
+	if len(decoded.ForensicWorkers.Tasks) != 1 {
+		t.Fatalf("forensic tasks = %d, want 1", len(decoded.ForensicWorkers.Tasks))
+	}
+	ft := decoded.ForensicWorkers.Tasks[0]
+	if ft.ID != task.ID || ft.AgentType != "implementer" || ft.Status != "complete" {
+		t.Fatalf("forensic metadata not preserved: id=%q agent=%q status=%q", ft.ID, ft.AgentType, ft.Status)
+	}
+	if _, leaked := ft.Result.ChangeReport["changed_paths"]; leaked {
+		t.Fatalf("forensic change_report leaked changed_paths")
+	}
+	if ft.Result.ChangeReport["changed"] == nil {
+		t.Fatalf("forensic change_report missing changed summary")
+	}
+	if ft.Result.ChangeReport["workspace_dirty"] != true || ft.Result.ChangeReport["receipt_count"] != float64(4) {
+		t.Fatalf("forensic change_report metadata missing: %+v", ft.Result.ChangeReport)
+	}
+	if len(ft.Result.CompletionReport.FilesModified)+ft.Result.CompletionReport.FilesModifiedOmitted != 60 {
+		t.Fatalf("forensic files_modified not bounded with exact omitted: len=%d omitted=%d", len(ft.Result.CompletionReport.FilesModified), ft.Result.CompletionReport.FilesModifiedOmitted)
+	}
+	if len(ft.Files)+ft.FilesOmitted != 60 || len(ft.Scope.Paths)+ft.Scope.PathsOmitted != 63 {
+		t.Fatalf("forensic files/scope.paths not bounded: files=%d+%d scope=%d+%d", len(ft.Files), ft.FilesOmitted, len(ft.Scope.Paths), ft.Scope.PathsOmitted)
+	}
+}
