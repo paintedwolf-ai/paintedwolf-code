@@ -333,9 +333,8 @@
 }
 
 .den-files-tree__worker-meta {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-width: 0;
-  max-width: 48%;
   overflow: hidden;
   text-overflow: ellipsis;
   margin-left: 6px;
@@ -367,9 +366,8 @@
 }
 
 .den-files-tree__worker-link {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-width: 0;
-  max-width: 34%;
   overflow: hidden;
   text-overflow: ellipsis;
   background: none;
@@ -393,7 +391,7 @@
 }
 
 .den-files-tree__worker-error {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

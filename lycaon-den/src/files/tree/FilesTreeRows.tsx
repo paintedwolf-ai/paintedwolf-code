@@ -8,11 +8,14 @@ import { useTree } from "./files-tree-context.ts";
 import { isImeComposition } from "../../platform/interaction/ime-composition.ts";
 import {
   restoreSubstitutedCountCopy,
+  restoreSubstitutedShortCountCopy,
   restoreUnavailableCountCopy,
+  restoreUnavailableShortCountCopy,
   workerChangeAccessibleLabel,
   workerRestoreState,
   workerWorkspaceChangeSummaryCopy,
   workerWorkspaceLabel,
+  workerWorkspaceShortStateCopy,
   workerWorkspaceStateCopy,
 } from "../source/worker-workspaces.ts";
 import {
@@ -116,9 +119,16 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
           >
             Workers couldn't be loaded
           </span>
+        </div>
+      </Match>
+      <Match when={props.row.kind === "workers-unavailable-action"}>
+        <div
+          class="den-files-tree__workers-unavailable"
+          data-testid="files-tree-workers-unavailable-action-row"
+        >
           <button
             type="button"
-            class="den-files-tree__worker-action"
+            class="den-files-tree__worker-action den-files-tree__worker-action--flush"
             data-testid="files-tree-workers-retry"
             onClick={() => ctx.retryWorkers()}
           >
@@ -207,6 +217,10 @@ function WorkspaceEntryRow(props: {
     return summary ? `${label()}, ${summary}` : label();
   };
   const bindingJobId = () => descriptor()?.binding_job_id ?? "";
+  const unavailableCount = () => restore().report?.unavailableFiles.length ?? 0;
+  const substitutedCount = () => restore().report?.substitutedFiles.length ?? 0;
+  const hasRestoreReport = () => unavailableCount() > 0 || substitutedCount() > 0;
+  const readyIdle = () => !restore().restoring && !restore().error && state() === "ready";
 
   return (
     <div
@@ -280,10 +294,10 @@ function WorkspaceEntryRow(props: {
             data-testid="files-tree-workspace-state"
             data-tip={workerWorkspaceStateCopy(state())}
           >
-            {workerWorkspaceStateCopy(state())}
+            {workerWorkspaceShortStateCopy(state())}
           </span>
         </Show>
-        <Show when={!restore().restoring && state() === "ready" && changesUnavailable()}>
+        <Show when={readyIdle() && !hasRestoreReport() && changesUnavailable()}>
           <span
             class="den-files-tree__worker-meta"
             data-testid="files-tree-workspace-changes-unavailable"
@@ -292,17 +306,17 @@ function WorkspaceEntryRow(props: {
             Changes not shown
           </span>
         </Show>
-        <Show when={!restore().restoring && state() === "ready" && !changesUnavailable() && (changeSummary()?.changed ?? 0) > 0}>
+        <Show when={readyIdle() && !hasRestoreReport() && !changesUnavailable() && (changeSummary()?.changed ?? 0) > 0}>
           <span
             class="den-files-tree__worker-meta"
             data-testid="files-tree-workspace-changed-count"
-            data-tip={`${changeSummary()?.changed ?? 0} changed`}
+            data-tip={workerWorkspaceChangeSummaryCopy(changeSummary(), false)}
           >
             {changeSummary()?.changed ?? 0} changed
           </span>
         </Show>
       </button>
-      <Show when={!sticky() && !restore().restoring && state() === "ready" && !changesUnavailable() && (changeSummary()?.deleted ?? 0) > 0}>
+      <Show when={!sticky() && readyIdle() && !hasRestoreReport() && !changesUnavailable() && (changeSummary()?.changed ?? 0) === 0 && (changeSummary()?.deleted ?? 0) > 0}>
         <button
           type="button"
           class="den-files-tree__worker-link"
@@ -317,34 +331,36 @@ function WorkspaceEntryRow(props: {
           {changeSummary()?.deleted ?? 0} deleted
         </button>
       </Show>
-      <Show when={!sticky() && !restore().restoring && state() === "ready" && (restore().report?.unavailableFiles.length ?? 0) > 0}>
+      <Show when={!sticky() && readyIdle() && unavailableCount() > 0}>
         <button
           type="button"
           class="den-files-tree__worker-link"
           tabindex={-1}
           data-testid="files-tree-workspace-restore-unavailable"
-          data-tip={restoreUnavailableCountCopy(restore().report?.unavailableFiles.length ?? 0)}
+          aria-label={restoreUnavailableCountCopy(unavailableCount())}
+          data-tip={restoreUnavailableCountCopy(unavailableCount())}
           onClick={(e) => {
             e.stopPropagation();
             if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "restore-report");
           }}
         >
-          {restoreUnavailableCountCopy(restore().report?.unavailableFiles.length ?? 0)}
+          {restoreUnavailableShortCountCopy(unavailableCount())}
         </button>
       </Show>
-      <Show when={!sticky() && !restore().restoring && state() === "ready" && (restore().report?.substitutedFiles.length ?? 0) > 0}>
+      <Show when={!sticky() && readyIdle() && unavailableCount() === 0 && substitutedCount() > 0}>
         <button
           type="button"
           class="den-files-tree__worker-link"
           tabindex={-1}
           data-testid="files-tree-workspace-restore-substituted"
-          data-tip={restoreSubstitutedCountCopy(restore().report?.substitutedFiles.length ?? 0)}
+          aria-label={restoreSubstitutedCountCopy(substitutedCount())}
+          data-tip={restoreSubstitutedCountCopy(substitutedCount())}
           onClick={(e) => {
             e.stopPropagation();
             if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "restore-report");
           }}
         >
-          {restoreSubstitutedCountCopy(restore().report?.substitutedFiles.length ?? 0)}
+          {restoreSubstitutedShortCountCopy(substitutedCount())}
         </button>
       </Show>
       <Show when={!sticky() && restore().error}>

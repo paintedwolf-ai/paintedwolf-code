@@ -388,6 +388,7 @@ export function FilesEditorHeaderChrome(props: {
         rootId={props.buffer.rootId}
         rootLabel={props.buffer.rootLabel}
         path={props.buffer.path}
+        workerLabel={props.buffer.workspaceKey ? (props.buffer.workerLabel?.trim() || "Worker") : undefined}
         testId="files-editor-crumb"
         onRevealSegment={props.onRevealSegment}
         fileSegment={(seg) => (
