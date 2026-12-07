@@ -193,6 +193,15 @@ export const TOOL_PATH_ENTRY_KINDS: Readonly<
   write: "file",
 };
 
+/** How a coordination tool's call reads in the chat: a note or a question. */
+export type ToolChatItem = "note" | "question";
+
+/** Chat item each coordination tool declares; other tools declare none. */
+export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {
+  message_coordinator: "note",
+  request_decision: "question",
+};
+
 /** Action card name each tool declares; worker tools keep their own card. */
 export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   answer_decision: "Answer decision",

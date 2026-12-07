@@ -31,6 +31,7 @@ var declaredReaderFactScalarNames = []string{
 	"card_may_edit",
 	"card_may_run",
 	"card_only_tools",
+	"check_ins",
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
@@ -126,6 +127,7 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"card_may_edit":                      {Name: "card_may_edit", Type: "bool", States: "The surface card can reach edit tools."},
 	"card_may_run":                       {Name: "card_may_run", Type: "bool", States: "The surface card can reach command mutation or terminal execution."},
 	"card_only_tools":                    {Name: "card_only_tools", Type: "[]string", States: "Surface card tool list when the surface offers a fixed read-only floor."},
+	"check_ins":                          {Name: "check_ins", Type: "[]map[string]any", States: "Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators."},
 	"command_external_hidden":            {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":             {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                   {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
@@ -245,6 +247,7 @@ type ReaderFacts struct {
 	CardMayEdit                    bool
 	CardMayRun                     bool
 	CardOnlyTools                  []string
+	CheckIns                       []map[string]any
 	CommandExternalHidden          bool
 	CommandExternalShown           bool
 	CommandOnFloor                 bool
@@ -324,7 +327,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 98+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 99+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -352,6 +355,7 @@ func (f ReaderFacts) Map() map[string]any {
 	} else {
 		out["card_only_tools"] = []string(nil)
 	}
+	out["check_ins"] = f.CheckIns
 	out["command_external_hidden"] = f.CommandExternalHidden
 	out["command_external_shown"] = f.CommandExternalShown
 	out["command_on_floor"] = f.CommandOnFloor
