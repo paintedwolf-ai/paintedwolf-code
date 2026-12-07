@@ -49,6 +49,22 @@ def _read_execution(root: Path, case: str) -> dict:
 
 
 class InstalledDesktopA11yContrastTests(unittest.TestCase):
+    def setUp(self):
+        recovery = patch.object(a11y, "_ensure_dconf_session_environment", return_value={"uid": 1000})
+        self.portal_session = recovery.start()
+        self.addCleanup(recovery.stop)
+
+    def test_motion_failure_retains_measured_contrast_subcase(self):
+        measured = {"high_contrast": {"min_contrast": 9.1}}
+        with patch.object(a11y, "require_owned_guest"), patch.object(a11y, "graphical_session", return_value={"User": "1000"}), \
+                patch.object(contrast, "_run_contrast_phase", return_value=measured), \
+                patch.object(media, "_run_reduced_motion", side_effect=CaseFailed("motion baseline unavailable")):
+            with self.assertRaises(CaseFailed) as captured:
+                contrast._run_contrast_and_reduced_motion(BINDING)
+        self.portal_session.assert_called_once_with({"User": "1000"}, binding=BINDING, restart_portal=True)
+        self.assertEqual(captured.exception.observations["contrast"], measured)
+        self.assertFalse(captured.exception.observations["sub_assertions"]["reduced_motion_comparison_verified"])
+
     def test_color_parsing_and_wcag_contrast_math(self):
         self.assertEqual(contrast.parse_rgb_color("255,255,255"), (255, 255, 255))
         self.assertEqual(contrast.parse_rgb_color("65535, 32768, 0"), (255, 128, 0))

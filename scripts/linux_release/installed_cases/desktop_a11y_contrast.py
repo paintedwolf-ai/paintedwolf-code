@@ -318,8 +318,13 @@ def _run_contrast_and_reduced_motion(binding: dict) -> tuple[dict, dict[str, byt
 
     a11y.require_owned_guest(binding)
     session = a11y.graphical_session()
-    recoveries: list[dict] = []
-    contrast_obs = _run_contrast_phase(binding, session, recoveries)
+    startup = a11y._ensure_dconf_session_environment(session, binding=binding, restart_portal=True)
+    recoveries: list[dict] = [{"portal_session_start": startup}]
+    try:
+        contrast_obs = _run_contrast_phase(binding, session, recoveries)
+    except (CaseFailed, CaseUnavailable) as error:
+        error.observations = {**getattr(error, "observations", {}), "portal_session_start": startup}
+        raise
 
     using_default_animator = not callable(binding.get("reduced_motion_animator"))
     motion_binding = (
@@ -327,7 +332,13 @@ def _run_contrast_and_reduced_motion(binding: dict) -> tuple[dict, dict[str, byt
         if using_default_animator
         else binding
     )
-    motion_obs, streams = media._run_reduced_motion(motion_binding)
+    try:
+        motion_obs, streams = media._run_reduced_motion(motion_binding)
+    except (CaseFailed, CaseUnavailable) as error:
+        error.observations = {**getattr(error, "observations", {}), "contrast": contrast_obs,
+                              "sub_assertions": {"contrast_fg_bg_verified": True, "reduced_motion_comparison_verified": False},
+                              "dconf_env_recoveries": recoveries}
+        raise
     observations = {
         "contrast": contrast_obs,
         "reduced_motion": {
