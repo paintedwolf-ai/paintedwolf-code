@@ -602,7 +602,7 @@ func TestSyncTaskCheckpointSkipsWhenMarkedAndRebuildsAfterClear(t *testing.T) {
 	if got := applied.Load(); got != int64(len(manifest.Entries)) {
 		t.Fatalf("first sync applied %d entries, want %d", got, len(manifest.Entries))
 	}
-	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-a") {
+	if !session.WorkspaceAtCheckpointForTest(task, "chk-a") {
 		t.Fatal("WorkspaceAtCheckpoint = false after successful sync")
 	}
 
@@ -613,7 +613,7 @@ func TestSyncTaskCheckpointSkipsWhenMarkedAndRebuildsAfterClear(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(task))
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-a") {
+	if session.WorkspaceAtCheckpointForTest(task, "chk-a") {
 		t.Fatal("WorkspaceAtCheckpoint = true after ClearWorkspaceCheckpointMark")
 	}
 
@@ -650,13 +650,13 @@ func TestSyncTaskCheckpointRebuildsWhenWorkspaceRemovedOrRecreatedAtSamePath(t *
 
 	applied := countAppliedEntries(t)
 	testutil.FailErr(t, "initial sync", session.SyncTaskCheckpointToWorkspace(task, roots))
-	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-recreate") {
+	if !session.WorkspaceAtCheckpointForTest(task, "chk-recreate") {
 		t.Fatal("expected mark after initial sync")
 	}
 
 	// Case 1: workspace directory removed behind host's back.
 	testutil.FailErr(t, "remove workspace", os.RemoveAll(overlay))
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-recreate") {
+	if session.WorkspaceAtCheckpointForTest(task, "chk-recreate") {
 		t.Fatal("WorkspaceAtCheckpoint = true after workspace removal")
 	}
 	applied.Store(0)
@@ -668,7 +668,7 @@ func TestSyncTaskCheckpointRebuildsWhenWorkspaceRemovedOrRecreatedAtSamePath(t *
 	// Case 2: workspace directory removed and recreated empty at the exact same path.
 	testutil.FailErr(t, "remove workspace for recreate", os.RemoveAll(overlay))
 	testutil.FailErr(t, "recreate empty workspace at same path", os.MkdirAll(overlay, 0o755))
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-recreate") {
+	if session.WorkspaceAtCheckpointForTest(task, "chk-recreate") {
 		t.Fatal("WorkspaceAtCheckpoint = true after workspace directory recreated at same path")
 	}
 	applied.Store(0)
@@ -684,7 +684,7 @@ func TestSyncTaskCheckpointRebuildsWhenWorkspaceRemovedOrRecreatedAtSamePath(t *
 	testutil.FailErr(t, "remove workspace for decoy", os.RemoveAll(overlay))
 	testutil.FailErr(t, "recreate workspace for decoy", os.MkdirAll(overlay, 0o755))
 	testutil.FailErr(t, "write decoy a.txt", os.WriteFile(filepath.Join(overlay, "a.txt"), []byte("stale-decoy\n"), 0o644))
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-recreate") {
+	if session.WorkspaceAtCheckpointForTest(task, "chk-recreate") {
 		t.Fatal("WorkspaceAtCheckpoint = true after workspace recreated with decoy content")
 	}
 	applied.Store(0)
@@ -732,7 +732,7 @@ func TestSyncTaskCheckpointInterruptedSwitchABForcesRebuildForA(t *testing.T) {
 	// Establish workspace cleanly at checkpoint A and verify it is marked.
 	bind("chk-A")
 	testutil.FailErr(t, "sync A", session.SyncTaskCheckpointToWorkspace(task, roots))
-	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-A") {
+	if !session.WorkspaceAtCheckpointForTest(task, "chk-A") {
 		t.Fatal("expected workspace marked at chk-A")
 	}
 
@@ -758,11 +758,11 @@ func TestSyncTaskCheckpointInterruptedSwitchABForcesRebuildForA(t *testing.T) {
 
 	// Neither A nor B may be trusted as marked after an interrupted A->B sync.
 	bind("chk-A")
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-A") {
+	if session.WorkspaceAtCheckpointForTest(task, "chk-A") {
 		t.Fatal("stale mark for chk-A survived interrupted A->B sync")
 	}
 	bind("chk-B")
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-B") {
+	if session.WorkspaceAtCheckpointForTest(task, "chk-B") {
 		t.Fatal("partial sync for chk-B erroneously marked workspace at chk-B")
 	}
 
@@ -823,7 +823,7 @@ func TestSyncTaskCheckpointConcurrentAccessSerializesMarkAndSync(t *testing.T) {
 						t.Errorf("concurrent clear: %v", err)
 					}
 				}
-				_ = session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-conc-A")
+				_ = session.WorkspaceAtCheckpointForTest(task, "chk-conc-A")
 				if err := session.SyncTaskCheckpointToWorkspace(task, roots); err != nil {
 					t.Errorf("concurrent sync: %v", err)
 				}
@@ -836,7 +836,7 @@ func TestSyncTaskCheckpointConcurrentAccessSerializesMarkAndSync(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(overlay, "shared.txt")); err != nil || string(raw) != "conc-A\n" {
 		t.Fatalf("shared.txt after concurrent sync = %q, %v", raw, err)
 	}
-	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-conc-A") {
+	if !session.WorkspaceAtCheckpointForTest(task, "chk-conc-A") {
 		t.Fatal("expected workspace cleanly marked at chk-conc-A after concurrent sync")
 	}
 }
@@ -866,17 +866,17 @@ func TestSyncTaskCheckpointRestartInvalidatesSurvivingWorkspaceWithMutatedNonAnc
 
 	applied := countAppliedEntries(t)
 	testutil.FailErr(t, "initial sync", session.SyncTaskCheckpointToWorkspace(task, roots))
-	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-restart") {
+	if !session.WorkspaceAtCheckpointForTest(task, "chk-restart") {
 		t.Fatal("expected workspace marked before restart")
 	}
 
 	// Simulate engine restart while workspace directory, anchor file, and on-disk mark all survive,
 	// and a nested non-anchor file is mutated in-place while the process is down.
-	session.WorkspaceCheckpointMarkTestHooks.SimulateRestart()
+	session.SimulateEngineRestartForTest()
 	nestedPath := filepath.Join(overlay, "nested", "sub", "non-anchor.txt")
 	testutil.FailErr(t, "mutate nested non-anchor while down", os.WriteFile(nestedPath, []byte("corrupt-while-down\n"), 0o644))
 
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-restart") {
+	if session.WorkspaceAtCheckpointForTest(task, "chk-restart") {
 		t.Fatal("WorkspaceAtCheckpoint = true across engine restart")
 	}
 
@@ -923,12 +923,12 @@ func TestSyncTaskCheckpointRefusesMutationOnNonENOENTInvalidationFailure(t *test
 
 	bind("chk-inval-A")
 	testutil.FailErr(t, "sync A", session.SyncTaskCheckpointToWorkspace(task, roots))
-	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-inval-A") {
+	if !session.WorkspaceAtCheckpointForTest(task, "chk-inval-A") {
 		t.Fatal("expected mark at chk-inval-A")
 	}
 
 	// Make the mark directory read-only so os.Remove returns a non-ENOENT permission error.
-	markPath := session.WorkspaceCheckpointMarkTestHooks.MarkPath(task)
+	markPath := session.WorkspaceCheckpointMarkPathForTest(task)
 	markDir := filepath.Dir(markPath)
 	testutil.FailErr(t, "chmod mark dir read-only", os.Chmod(markDir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(markDir, 0o700) })
@@ -948,7 +948,7 @@ func TestSyncTaskCheckpointRefusesMutationOnNonENOENTInvalidationFailure(t *test
 
 	// The old mark A must also be immediately unusable (in-memory generation dropped).
 	bind("chk-inval-A")
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(task, "chk-inval-A") {
+	if session.WorkspaceAtCheckpointForTest(task, "chk-inval-A") {
 		t.Fatal("old mark remained usable after failed on-disk removal")
 	}
 
