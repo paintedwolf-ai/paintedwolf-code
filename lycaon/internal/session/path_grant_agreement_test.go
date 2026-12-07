@@ -21,14 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-type rejectingAgreementCheckpoints struct {
-	unusedWriteRootCheckpoints
-}
-
-func (rejectingAgreementCheckpoints) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}, nil
-}
-
 // TestCrossGatePathAgreement verifies that settings lease, write-root runtime
 // broker, native grantedpath + projectpaths gate, and confine boundary give the
 // same verdict for the same grant and target — including the four probe rows
@@ -173,6 +165,7 @@ func TestCrossGatePathAgreement(t *testing.T) {
 						Category: string(settings.ApprovalCategoryPath),
 						Pattern:  tc.grantPath,
 					},
+					Witness:   hitl.BoundaryWitness(false),
 					GrantedAt: now,
 				})
 				testutil.FailErr(t, "ApplyGrant exact path", err)
@@ -239,7 +232,7 @@ func TestCrossGatePathAgreement(t *testing.T) {
 				wrRT := approvalstate.NewSandboxPathGrantRuntime()
 				wrRT.GrantSessionWriteRoot(sessionID, tc.grantPath)
 				broker := &WriteRootCheckpointBroker{
-					Checkpoints: rejectingAgreementCheckpoints{},
+					Checkpoints: &cannedWriteRootCheckpoints{approve: false},
 					Runtime:     wrRT,
 				}
 				res, err := broker.Authorize(context.Background(), command.SandboxWriteRootAsk{
