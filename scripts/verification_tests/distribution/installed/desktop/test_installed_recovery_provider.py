@@ -98,10 +98,20 @@ class RecoveryKeyFieldTests(unittest.TestCase):
         window, matched, wrong, save, public_id, other = nodes
         public_id.getAttributes.return_value = ["tag:code"]
         public_id.queryText.return_value.getText.return_value = "recovery-selected"
+        window.parent = None
+        matched.parent = wrong.parent = window
+        save.parent = public_id.parent = matched
+        other.parent = wrong
+        ui._same_accessible = lambda l, r: l is r
         ui.visible = lambda node: True
         ui.descendants = lambda node, deadline: {window:[matched,wrong,other],matched:[public_id,save],wrong:[other,save]}[node]
         with patch.object(DesktopUI, "windows", return_value=[("owner",window)]):
             self.assertEqual(list(ui.windows()), [("owner",matched)])
+            self.assertEqual(list(ui.windows()), [("owner",matched)])
+            save.parent = wrong
+            self.assertEqual(list(ui.windows()), [])
+            other.parent = other
+            self.assertFalse(ui.contains(window, other))
 
     def test_key_follows_owned_focused_node_and_refuses_failed_input(self):
         from linux_release.installed_cases.recovery_key_field import RecoveryKeyField
