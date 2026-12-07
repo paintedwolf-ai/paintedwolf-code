@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
+import { createRoot } from "solid-js";
 import { filesControllerFixture, controllerSource } from "../../test/files-controller-fixture.ts";
 import { createBufferLoading } from "./files-buffer-loading.ts";
 import { openFileBufferSource } from "../source/files-source-read.ts";
@@ -44,33 +45,41 @@ it("preserves a historical version selected on an existing file-keyed tab when a
     path: "a.ts",
     intent: "permanent",
   });
-  const load = createBufferLoading({
-    ...f.scope,
-    live: () => true,
-    filesWorkspaceId: () => "workspace",
-    dropFileVersionState: vi.fn(),
-    loadVersionHistory: vi.fn(),
-    setSaveError: vi.fn(),
-    refreshProjectWorkspace: () => false,
+  let dispose!: () => void;
+  const load = createRoot((end) => {
+    dispose = end;
+    return createBufferLoading({
+      ...f.scope,
+      live: () => true,
+      filesWorkspaceId: () => "workspace",
+      dropFileVersionState: vi.fn(),
+      loadVersionHistory: vi.fn(),
+      setSaveError: vi.fn(),
+      refreshProjectWorkspace: () => false,
+    });
   });
-  load.loadBuffer(f.state().byKey[provisionalKey]!);
+  try {
+    load.loadBuffer(f.state().byKey[provisionalKey]!);
 
-  // Walk opens the file-keyed tab and selects its historical version while the provisional load is still in flight.
-  const fileKey = openFilesBuffer(f.projectId, {
-    rootId: "root",
-    rootLabel: "Root",
-    fileId: "file-a",
-    path: "a.ts",
-    intent: "transient",
-  });
-  setSelectedFileVersion(f.projectId, fileKey, WALK_VERSION);
+    // Walk opens the file-keyed tab and selects its historical version while the provisional load is still in flight.
+    const fileKey = openFilesBuffer(f.projectId, {
+      rootId: "root",
+      rootLabel: "Root",
+      fileId: "file-a",
+      path: "a.ts",
+      intent: "transient",
+    });
+    setSelectedFileVersion(f.projectId, fileKey, WALK_VERSION);
 
-  resolveOpen({
-    source: { ...controllerSource('export const updated = "a.ts";\n'), file_id: "file-a", path: "a.ts" },
-    offline: false,
-  });
-  await vi.waitFor(() => expect(f.state().byKey[provisionalKey]).toBeUndefined());
-  expect(selectedFileVersion(f.projectId, fileKey)).toEqual(WALK_VERSION);
+    resolveOpen({
+      source: { ...controllerSource('export const updated = "a.ts";\n'), file_id: "file-a", path: "a.ts" },
+      offline: false,
+    });
+    await vi.waitFor(() => expect(f.state().byKey[provisionalKey]).toBeUndefined());
+    expect(selectedFileVersion(f.projectId, fileKey)).toEqual(WALK_VERSION);
+  } finally {
+    dispose();
+  }
 });
 
 it("clears stale version selection when a provisional path load rekeys to an absent file-keyed tab", async () => {
@@ -89,17 +98,25 @@ it("clears stale version selection when a provisional path load rekeys to an abs
     path: "a.ts",
     intent: "permanent",
   });
-  const load = createBufferLoading({
-    ...f.scope,
-    live: () => true,
-    filesWorkspaceId: () => "workspace",
-    dropFileVersionState: vi.fn(),
-    loadVersionHistory: vi.fn(),
-    setSaveError: vi.fn(),
-    refreshProjectWorkspace: () => false,
+  let dispose!: () => void;
+  const load = createRoot((end) => {
+    dispose = end;
+    return createBufferLoading({
+      ...f.scope,
+      live: () => true,
+      filesWorkspaceId: () => "workspace",
+      dropFileVersionState: vi.fn(),
+      loadVersionHistory: vi.fn(),
+      setSaveError: vi.fn(),
+      refreshProjectWorkspace: () => false,
+    });
   });
-  load.loadBuffer(f.state().byKey[provisionalKey]!);
+  try {
+    load.loadBuffer(f.state().byKey[provisionalKey]!);
 
-  await vi.waitFor(() => expect(f.state().byKey[fileKey]?.loading).toBe(false));
-  expect(selectedFileVersion(f.projectId, fileKey)).toBeNull();
+    await vi.waitFor(() => expect(f.state().byKey[fileKey]?.loading).toBe(false));
+    expect(selectedFileVersion(f.projectId, fileKey)).toBeNull();
+  } finally {
+    dispose();
+  }
 });

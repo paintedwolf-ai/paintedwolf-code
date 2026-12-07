@@ -82,6 +82,7 @@ export class SourceViewSession<K extends Kind> {
    * when the view is next attached.
    */
   private dirty = true;
+  private pendingComparisonEvent?: SourceViewEvent;
   private timer?: ReturnType<typeof setTimeout>;
   private refreshDue = 0;
   private subscribedId?: string;
@@ -90,6 +91,7 @@ export class SourceViewSession<K extends Kind> {
   private presentedFrames: readonly FrameOf<K>[] = [];
   private readonly invalidated = () => {
     if (this.errorValue) return;
+    this.pendingComparisonEvent = undefined;
     this.dirty = true;
     if (this.value) traceSourceViewState(this.value, "invalidated");
     this.scheduleRefresh();
@@ -110,6 +112,9 @@ export class SourceViewSession<K extends Kind> {
       return;
     }
     this.invalidated();
+    if (event.kind === "comparison" && !event.invalidated) {
+      this.pendingComparisonEvent = event;
+    }
   };
 
   constructor(readonly client: SourceViewsClient, readonly projectId: string,
@@ -609,6 +614,18 @@ export class SourceViewSession<K extends Kind> {
     const checked = this.checkedState(state);
     this.summaryVersion++;
     this.value = checked;
+    const pending = this.pendingComparisonEvent;
+    if (
+      pending &&
+      checked.kind === "comparison" &&
+      checked.state === "ready" &&
+      checked.id === pending.view_id &&
+      checked.intent_revision === pending.intent_revision &&
+      checked.projection_revision === pending.projection_revision
+    ) {
+      this.dirty = false;
+      this.pendingComparisonEvent = undefined;
+    }
     traceSourceViewState(checked, "installed");
     this.errorValue = undefined;
     if (this.subscribedId !== state.id) {
