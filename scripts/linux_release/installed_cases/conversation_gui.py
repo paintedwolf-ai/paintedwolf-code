@@ -92,7 +92,8 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
     """Run a protected GUI turn, restart InstalledApp, and verify durable session via profile_observer."""
     with tempfile.TemporaryDirectory(prefix='pw-gui-restart-') as directory:
         root = Path(directory).resolve()
-        project_dir, other_project = root / 'original-chat', root / 'other-project'
+        project_dir = root / ('original-' + root.name)
+        other_project = root / ('other-' + root.name)
         project_dir.mkdir()
         other_project.mkdir()
         app1 = InstalledApp(binding)
