@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 from linux_release.installed_cases import (
     browser_capture,
+    ui_adapter,
     conversation,
     profile_observer,
     security,
@@ -160,6 +161,35 @@ class InstalledL4bDriversTests(unittest.TestCase):
         self.assertEqual(len(stray.exception.observations['outside_destination']['copies']), 1)
         with self.assertRaisesRegex(CaseFailed, 'unexpected files'):
             self._drive_capture_and_download(save=True, extra=True)
+
+    def test_gui_turn_waits_on_a_repeated_tool_once(self):
+        provider = SimpleNamespace(calls=[{'name': 'capture_page', 'arguments': {}}] * 2)
+        turn = ui_adapter.GuiToolTurn(MagicMock(), provider, Path('/tmp/proj'))
+        turn.session_id = 'session'
+        rows = [{'tool_call_id': 'a', 'tool': 'capture_page', 'outcome': 'completed', 'content': '{}'}]
+        with patch.object(ui_adapter, 'invocations', return_value=rows) as observed:
+            self.assertEqual(turn.wait(timeout=1), rows)
+        self.assertEqual(observed.call_args.args[2], ['capture_page'])
+        self.assertTrue(observed.call_args.kwargs['include_result'])
+
+    def test_installed_browser_capture_keeps_facts_on_a_contract_error(self):
+        provider = SimpleNamespace(images=[], errors=['image bound exceeded'])
+        provider_cm = MagicMock()
+        provider_cm.__enter__.return_value = provider
+        turn = MagicMock()
+        turn.__enter__.return_value = turn
+        turn.observations = {'session_id': 's'}
+        turn.wait.side_effect = ValueError('profile observer encountered an undeclared tool identity or outcome')
+        with patch.object(browser_capture.VisualProvider, 'gui', return_value=provider_cm), \
+                patch.object(browser_capture, 'InstalledApp', return_value=_fake_app()), \
+                patch.object(browser_capture, 'interactive_window', return_value={'id': 1}), \
+                patch.object(browser_capture, 'GuiToolTurn', return_value=turn):
+            with self.assertRaises(ValueError) as raised:
+                browser_capture.capture_and_download({'artifact': 'deb'})
+        facts = raised.exception.observations
+        self.assertIn('undeclared tool identity', facts['contract_error'])
+        self.assertEqual(facts['provider_errors'], ['image bound exceeded'])
+        self.assertEqual(facts['turn'], {'session_id': 's'})
 
     def test_installed_browser_stray_copy_scan_finds_only_unallowed_matches(self):
         import hashlib

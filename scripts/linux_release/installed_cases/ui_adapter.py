@@ -463,7 +463,8 @@ class GuiToolTurn:
             ui.click('Send message')
 
     def wait(self, timeout: float = 90.0) -> list[dict]:
-        names = [call['name'] for call in self.provider.calls]
+        # A turn may call one tool more than once; the observer reads each tool once.
+        names = list(dict.fromkeys(call['name'] for call in self.provider.calls))
         need_result = bool({'page_open', 'capture_page'}.intersection(names))
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
