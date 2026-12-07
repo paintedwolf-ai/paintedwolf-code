@@ -347,15 +347,16 @@ type workerResultDispositionState struct {
 	acknowledged bool
 }
 
-// workerResultDispositionStates enumerates every supported (disposition, acknowledged)
-// combination: pending is open/unacknowledged, and each settled disposition
-// (landed, rejected, shelved, none) is swept both unacknowledged and acknowledged.
+// workerResultDispositionStates enumerates all 5 dispositions × 2 acknowledged
+// states (10 pairs): acknowledgement (accounted_at) is recorded independently
+// of overlay disposition, so (pending, acknowledged=true) is also reachable.
 var workerResultDispositionStates = []workerResultDispositionState{
 	{disposition: "pending", acknowledged: false},
 	{disposition: "landed", acknowledged: false},
 	{disposition: "rejected", acknowledged: false},
 	{disposition: "shelved", acknowledged: false},
 	{disposition: "none", acknowledged: false},
+	{disposition: "pending", acknowledged: true},
 	{disposition: "landed", acknowledged: true},
 	{disposition: "rejected", acknowledged: true},
 	{disposition: "shelved", acknowledged: true},
