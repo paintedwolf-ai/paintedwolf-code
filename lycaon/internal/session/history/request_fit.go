@@ -68,7 +68,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		model = req.Model
 	}
 	projection := projectRequest(req.Messages, history)
-	projected := messageview.PreserveRequestIntent(m.ApplyView(ctx, sess, projection.history), projection.history)
+	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(m.ApplyView(ctx, sess, projection.history), projection.history))
 	view := m.requestView(ctx, sess)
 	key := m.cutoffKey(ctx, sess, cfg, view)
 	note := func(rows []api.Message) {
