@@ -239,8 +239,12 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
         'ExecStart=/usr/bin/gnome-shell'
     ]:
         raise ValueError('hosted X11 Shell unit differs from the profiled Ubuntu unit')
-    fresh(Path('/etc/systemd/user') / (unit + '.d') / '90-paintedwolf-motion-fixture.conf',
-          '[Service]\nExecStart=\nExecStart=/usr/bin/gnome-shell --force-animations\n')
+    config_home = home / '.config'
+    dropin = config_home / 'systemd' / 'user' / (unit + '.d') / '90-paintedwolf-motion-fixture.conf'
+    run(['runuser', '-u', USER, '--', 'mkdir', '-p', str(dropin.parent)], timeout=10)
+    fresh(dropin, f'[Service]\nEnvironment=HOME={home} XDG_CONFIG_HOME={config_home}\n'
+          'ExecStart=\nExecStart=/usr/bin/gnome-shell --force-animations\n')
+    os.chown(dropin, account.pw_uid, account.pw_gid)
     run(['systemctl', 'restart', 'gdm3'])
     probe = ('import json; from linux_release.campaign.environment import graphical_session; '
              'print(json.dumps(graphical_session()))')
@@ -290,6 +294,9 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
     shell_args = Path(f'/proc/{shell_pid}/cmdline').read_bytes().split(b'\0')
     if b'--force-animations' not in shell_args:
         raise ValueError('the selected X11 Shell did not activate the motion fixture')
+    shell_env = Path(f'/proc/{shell_pid}/environ').read_bytes().split(b'\0')
+    if f'HOME={home}'.encode() not in shell_env or f'XDG_CONFIG_HOME={config_home}'.encode() not in shell_env:
+        raise ValueError('the selected X11 Shell is reading a different user preference store')
 
     session_id = session.get('id')
     session_lock_state: dict[str, object] = {
