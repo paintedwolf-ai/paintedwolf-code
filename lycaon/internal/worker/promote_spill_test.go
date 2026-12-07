@@ -504,7 +504,7 @@ func TestPromotePathsManifestReachabilityAndFlat25(t *testing.T) {
 	}
 	rawManifest, err := os.ReadFile(tooloutput.DiskPath(hostDir, proj.Changed.PathsRef))
 	testutil.FailErr(t, "read .paths manifest", err)
-	rows, err := worker.ParsePromotePathsManifest(string(rawManifest))
+	rows, err := parsePromotePathsManifest(string(rawManifest))
 	testutil.FailErr(t, "parse .paths manifest", err)
 	if len(rows) != 25 {
 		t.Fatalf("manifest rows=%d want 25", len(rows))
@@ -557,7 +557,7 @@ func TestPromotePathsManifestRoundTripEscapingDecision001(t *testing.T) {
 			t.Fatalf("line %d has %d tab-separated fields, want 4: %q", i, len(fields), line)
 		}
 	}
-	parsed, err := worker.ParsePromotePathsManifest(formatted)
+	parsed, err := parsePromotePathsManifest(formatted)
 	testutil.FailErr(t, "ParsePromotePathsManifest", err)
 	if len(parsed) != len(rows) {
 		t.Fatalf("parsed=%d want %d", len(parsed), len(rows))
@@ -628,7 +628,7 @@ func TestPromotePathsManifestRealFilesystemBoundaryDecision001(t *testing.T) {
 	if len(lines) != len(out.PathStatus) {
 		t.Fatalf("physical lines=%d want %d", len(lines), len(out.PathStatus))
 	}
-	parsed, err := worker.ParsePromotePathsManifest(string(raw))
+	parsed, err := parsePromotePathsManifest(string(raw))
 	testutil.FailErr(t, "ParsePromotePathsManifest", err)
 	gotPaths := make(map[string]bool, len(parsed))
 	for _, r := range parsed {
@@ -924,7 +924,7 @@ func TestTwoFilteredPreviewsOfSameOverlayDoNotOverwriteSpills(t *testing.T) {
 	} {
 		rawPaths, err := os.ReadFile(tooloutput.DiskPath(hostDir, check.proj.Changed.PathsRef))
 		testutil.FailErr(t, "read .paths "+check.name, err)
-		rows, err := worker.ParsePromotePathsManifest(string(rawPaths))
+		rows, err := parsePromotePathsManifest(string(rawPaths))
 		testutil.FailErr(t, "parse .paths "+check.name, err)
 		if len(rows) != 26 {
 			t.Fatalf("%s manifest rows=%d want 26", check.name, len(rows))
@@ -1213,4 +1213,60 @@ func TestOverlayToolResultFileAndDirStatusCounts(t *testing.T) {
 	if proj.DirStatusCounts[api.WorkerPromotePathOutcomeApplied] != 1 || proj.DirStatusCounts[api.WorkerPromotePathOutcome("dropped")] != 1061 {
 		t.Fatalf("dir_status_counts=%v want applied=1 dropped=1061", proj.DirStatusCounts)
 	}
+}
+
+func decodePromoteManifestPath(s string) (string, error) {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		if i >= len(s) {
+			return "", fmt.Errorf("dangling escape in promote path manifest")
+		}
+		switch s[i] {
+		case '\\':
+			b.WriteByte('\\')
+		case 't':
+			b.WriteByte('\t')
+		case 'n':
+			b.WriteByte('\n')
+		case 'r':
+			b.WriteByte('\r')
+		default:
+			return "", fmt.Errorf("unknown escape \\%c in promote path manifest", s[i])
+		}
+	}
+	return b.String(), nil
+}
+
+func parsePromotePathsManifest(raw string) ([]worker.PromotePathManifestRow, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	lines := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
+	rows := make([]worker.PromotePathManifestRow, 0, len(lines))
+	for i, line := range lines {
+		parts := strings.Split(line, "\t")
+		if len(parts) != 4 {
+			return nil, fmt.Errorf("manifest line %d: expected 4 tab-separated fields, got %d", i+1, len(parts))
+		}
+		if parts[2] != "0" && parts[2] != "1" {
+			return nil, fmt.Errorf("manifest line %d: invalid in_scope %q", i+1, parts[2])
+		}
+		decoded, err := decodePromoteManifestPath(parts[3])
+		if err != nil {
+			return nil, fmt.Errorf("manifest line %d: %w", i+1, err)
+		}
+		rows = append(rows, worker.PromotePathManifestRow{
+			Outcome: api.WorkerPromotePathOutcome(parts[0]),
+			Kind:    workercompletion.ChangedEntryKind(parts[1]),
+			InScope: parts[2] == "1",
+			Path:    decoded,
+		})
+	}
+	return rows, nil
 }

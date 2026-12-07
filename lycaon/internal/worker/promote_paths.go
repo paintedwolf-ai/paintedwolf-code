@@ -299,12 +299,6 @@ func buildPromoteSpillResult(out api.WorkerMergeResult, assessment PromoteAssess
 	return spill
 }
 
-// WritePromoteSpill persists a full overlay assessment under the project host data dir.
-// Returns the host-data-relative wire path (promote-spills/<id>.json) for agent read.
-func WritePromoteSpill(hostDataDir, overlayID string, result api.WorkerMergeResult) (string, error) {
-	return WritePromoteSpillWithCap(hostDataDir, overlayID, result, 0)
-}
-
 // WritePromoteSpillWithCap persists a full overlay assessment with an optional byte cap override.
 func WritePromoteSpillWithCap(hostDataDir, overlayID string, result api.WorkerMergeResult, maxSpillBytes int) (string, error) {
 	hostDataDir = strings.TrimSpace(hostDataDir)

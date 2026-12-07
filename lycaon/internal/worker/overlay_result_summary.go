@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -118,9 +119,9 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 	digestCandidates := out.ConflictDigest
 	readyCandidates := buildNonCleanReadyCandidates(out.ReadyResolutions)
 
-	promoteAfter, promoteAfterOmitted := capHandleList(out.PromoteAfter, MaxOverlayHandleList)
-	blockedBy, blockedByOmitted := capHandleList(out.BlockedBy, MaxOverlayHandleList)
-	overlapIDs, overlapOmitted := capHandleList(out.OverlapOverlayIDs, MaxOverlayHandleList)
+	promoteAfter, promoteAfterOmitted := capHandleList(out.PromoteAfter)
+	blockedBy, blockedByOmitted := capHandleList(out.BlockedBy)
+	overlapIDs, overlapOmitted := capHandleList(out.OverlapOverlayIDs)
 
 	proj := OverlayToolResult{
 		ResultHandle:             out.ResultHandle,
@@ -140,7 +141,9 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		SpillPath:                out.SpillPath,
 		Error:                    out.Error,
 		NotCleanOmitted:          len(notCleanCandidates),
+		ConflictDigest:           nil,
 		ConflictDigestOmitted:    len(digestCandidates),
+		ReadyResolutions:         nil,
 		ReadyResolutionsOmitted:  len(readyCandidates),
 	}
 
@@ -182,10 +185,23 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		}
 	}
 	if curBytes == 0 {
-		raw, _ := json.Marshal(applySpillRefs(proj))
-		curBytes = len(raw)
+		if raw, err := json.Marshal(applySpillRefs(proj)); err == nil {
+			curBytes = len(raw)
+		}
 	}
 
+	proj = fillOverlayResultPriorities(proj, curBytes, notCleanCandidates, digestCandidates, readyCandidates, fitCandidate)
+	return persistOverlayResultSpill(out, proj, hostDataDir, spillID, pathStatuses, changedEntries)
+}
+
+func fillOverlayResultPriorities(
+	proj OverlayToolResult,
+	curBytes int,
+	notCleanCandidates []api.WorkerPromotePathStatus,
+	digestCandidates []api.WorkerPromoteConflictDigest,
+	readyCandidates []api.WorkerReadyResolution,
+	fitCandidate func(OverlayToolResult) (OverlayToolResult, int, bool),
+) OverlayToolResult {
 	// Priority 3: not_clean (conflicts first).
 	for _, row := range notCleanCandidates {
 		if curBytes+24 > MaxOverlayResultBytes {
@@ -195,7 +211,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 			continue
 		}
 		cand := proj
-		cand.NotClean = append(proj.NotClean[:len(proj.NotClean):len(proj.NotClean)], row)
+		cand.NotClean = append(slices.Clone(proj.NotClean), row)
 		cand.NotCleanOmitted = len(notCleanCandidates) - len(cand.NotClean)
 		if next, n, ok := fitCandidate(cand); ok {
 			proj = next
@@ -212,7 +228,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 			continue
 		}
 		cand := proj
-		cand.ConflictDigest = append(proj.ConflictDigest[:len(proj.ConflictDigest):len(proj.ConflictDigest)], row)
+		cand.ConflictDigest = append(slices.Clone(proj.ConflictDigest), row)
 		cand.ConflictDigestOmitted = len(digestCandidates) - len(cand.ConflictDigest)
 		if next, n, ok := fitCandidate(cand); ok {
 			proj = next
@@ -229,14 +245,23 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 			continue
 		}
 		cand := proj
-		cand.ReadyResolutions = append(proj.ReadyResolutions[:len(proj.ReadyResolutions):len(proj.ReadyResolutions)], row)
+		cand.ReadyResolutions = append(slices.Clone(proj.ReadyResolutions), row)
 		cand.ReadyResolutionsOmitted = len(readyCandidates) - len(cand.ReadyResolutions)
 		if next, n, ok := fitCandidate(cand); ok {
 			proj = next
 			curBytes = n
 		}
 	}
+	return proj
+}
 
+func persistOverlayResultSpill(
+	out api.WorkerMergeResult,
+	proj OverlayToolResult,
+	hostDataDir, spillID string,
+	pathStatuses []api.WorkerPromotePathStatus,
+	changedEntries []workercompletion.ChangedEntry,
+) (OverlayToolResult, error) {
 	needSpill := strings.TrimSpace(out.SpillPath) != "" || hasOverlayOmission(proj)
 	if !needSpill {
 		return proj, nil
@@ -419,14 +444,14 @@ func shrinkPriority1ToFit(proj OverlayToolResult, applySpill func(OverlayToolRes
 	return proj
 }
 
-func capHandleList(in []string, max int) ([]string, int) {
+func capHandleList(in []string) ([]string, int) {
 	if len(in) == 0 {
 		return nil, 0
 	}
-	if len(in) <= max {
+	if len(in) <= MaxOverlayHandleList {
 		return append([]string(nil), in...), 0
 	}
-	return append([]string(nil), in[:max]...), len(in) - max
+	return append([]string(nil), in[:MaxOverlayHandleList]...), len(in) - MaxOverlayHandleList
 }
 
 func cloneSourceEvidence(ev *api.WorkerSourceEvidence) *api.WorkerSourceEvidence {
@@ -455,6 +480,7 @@ func effectivePathStatuses(out api.WorkerMergeResult) []api.WorkerPromotePathSta
 			byPath[c.Path] = api.WorkerPromotePathStatus{
 				Path:         c.Path,
 				Status:       api.WorkerPromotePathOutcomeConflict,
+				Reason:       c.Reason,
 				HunkCount:    len(c.Hunks),
 				ConflictTier: c.ConflictTier,
 			}
@@ -644,35 +670,6 @@ func EncodePromoteManifestPath(p string) string {
 	return b.String()
 }
 
-// DecodePromoteManifestPath reverses EncodePromoteManifestPath.
-func DecodePromoteManifestPath(s string) (string, error) {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		if s[i] != '\\' {
-			b.WriteByte(s[i])
-			continue
-		}
-		i++
-		if i >= len(s) {
-			return "", fmt.Errorf("dangling escape in promote path manifest")
-		}
-		switch s[i] {
-		case '\\':
-			b.WriteByte('\\')
-		case 't':
-			b.WriteByte('\t')
-		case 'n':
-			b.WriteByte('\n')
-		case 'r':
-			b.WriteByte('\r')
-		default:
-			return "", fmt.Errorf("unknown escape \\%c in promote path manifest", s[i])
-		}
-	}
-	return b.String(), nil
-}
-
 // FormatPromotePathsManifest formats rows as one physical line per entry:
 // outcome\tkind\tin_scope\tescaped_path\n.
 func FormatPromotePathsManifest(rows []PromotePathManifestRow) string {
@@ -696,40 +693,6 @@ func FormatPromotePathsManifest(rows []PromotePathManifestRow) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
-}
-
-// ParsePromotePathsManifest parses a promote-spills/<id>.paths manifest.
-func ParsePromotePathsManifest(raw string) ([]PromotePathManifestRow, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	lines := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
-	rows := make([]PromotePathManifestRow, 0, len(lines))
-	for i, line := range lines {
-		parts := strings.Split(line, "\t")
-		if len(parts) != 4 {
-			return nil, fmt.Errorf("manifest line %d: expected 4 tab-separated fields, got %d", i+1, len(parts))
-		}
-		if parts[2] != "0" && parts[2] != "1" {
-			return nil, fmt.Errorf("manifest line %d: invalid in_scope %q", i+1, parts[2])
-		}
-		decoded, err := DecodePromoteManifestPath(parts[3])
-		if err != nil {
-			return nil, fmt.Errorf("manifest line %d: %w", i+1, err)
-		}
-		rows = append(rows, PromotePathManifestRow{
-			Outcome: api.WorkerPromotePathOutcome(parts[0]),
-			Kind:    workercompletion.ChangedEntryKind(parts[1]),
-			InScope: parts[2] == "1",
-			Path:    decoded,
-		})
-	}
-	return rows, nil
-}
-
-// WritePromoteSpillPaths persists the line-per-path manifest beside the JSON spill.
-func WritePromoteSpillPaths(hostDataDir, overlayID string, rows []PromotePathManifestRow) (string, error) {
-	return WritePromoteSpillPathsWithCap(hostDataDir, overlayID, rows, 0)
 }
 
 // WritePromoteSpillPathsWithCap persists the line-per-path manifest with an optional byte cap override.
@@ -778,7 +741,7 @@ func BoundRejectPathList(paths []string) (sample []string, omitted int) {
 		if joinedBytes+addLen > MaxRejectPathListBytes {
 			continue
 		}
-		cand := append(sample[:len(sample):len(sample)], p)
+		cand := append(slices.Clone(sample), p)
 		raw, err := json.Marshal(cand)
 		if err != nil || len(raw) > MaxRejectPathListBytes {
 			continue
