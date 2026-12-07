@@ -396,6 +396,7 @@ else:
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             commit(root, "Prepare independent native fixture")
             env = {**os.environ, "SYSTEM":"aarch64-linux", "PATH":str(root) + os.pathsep + os.environ["PATH"],
+                   "GITHUB_RUN_ID":"7", "GITHUB_RUN_ATTEMPT":"2",
                    "NIX_CONFIG":job["env"]["NIX_CONFIG"], "CACHE":"https://cache.nixos.org/", "RUNNER_TEMP":str(root)}
             subprocess.run(["bash", "-c", build], env=env, cwd=root, check=True, capture_output=True)
             record = json.loads((root / "prepared/source-build.json").read_text())

@@ -29,7 +29,7 @@ class NativeNixSourceBuild(unittest.TestCase):
     def stamp(self, root, *, proof=True, result=OUTPUT, **changes):
         rows = [entry("outputs.txt", (result + "\n").encode())]
         if proof:
-            fields = dict(format_version=1, system=SYSTEM, source_commit=SOURCE, source_tree=TREE,
+            fields = dict(format_version=1, system=SYSTEM, source_commit=SOURCE, source_tree=TREE, run_id=5, run_attempt=1,
                           settings=builds.SETTINGS, output_preexisting=False, local_build_log=True,
                           output=OUTPUT, derivation=DRV)
             raw = json.dumps({**fields, **changes}).encode()
@@ -77,6 +77,11 @@ class NativeNixSourceBuild(unittest.TestCase):
                 select.assert_called_once_with(api, "owner/repo", 3, 5, "c"*40, "preparation-stamp-prepared-nix-" + SYSTEM)
                 fetch.assert_called_once_with({**stamp, "repository": "owner/repo"}, root, limits=builds.LIMITS)
                 self.assertEqual((proof["native_artifact_id"], proof["run_id"], proof["stamp"]), (11, 5, stamp))
+                self.assertEqual(proof["run_attempt"], 1)
+                for changed in ({"run_id": 6}, {"run_attempt": 3}):
+                    self.stamp(root, **changed)
+                    with self.assertRaisesRegex(ValueError, "another producer"):
+                        builds.select(api, native, source, "arm64", root)
                 (root / "source-build.json").unlink()
                 self.stamp(root, proof=False)
                 self.assertIsNone(builds.select(api, native, source, "arm64", root))

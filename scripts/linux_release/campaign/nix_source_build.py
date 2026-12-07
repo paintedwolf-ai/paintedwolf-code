@@ -32,8 +32,9 @@ def admit(root: Path, source, tree, system, version):
         raise ValueError("Nix source build proof differs from the stamped closure")
     record = json.loads(raw)
     fields = {"format_version", "source_commit", "source_tree", "system", "settings",
-              "output_preexisting", "local_build_log", "output", "derivation"}
+              "output_preexisting", "local_build_log", "output", "derivation", "run_id", "run_attempt"}
     if (not isinstance(record, dict) or set(record) != fields or type(record["format_version"]) is not int
+            or any(type(record[k]) is not int or record[k] < 1 for k in ("run_id", "run_attempt"))
             or record["format_version"] != 1 or record["source_commit"] != source or record["source_tree"] != tree
             or record["system"] != system or record["settings"] != SETTINGS or record["settings"]["require_sigs"] is not True
             or record["output_preexisting"] is not False or record["local_build_log"] is not True
@@ -61,5 +62,6 @@ def select(api, native, source, architecture, directory):
     proof = admit(directory, source["source_commit"], source["source_tree"], system, source["version"])
     if proof is None:
         return None
-    return {**proof, "run_id": run_id, "run_attempt": native["run_attempt"],
-            "native_artifact_id": native["artifact_id"], "stamp": artifact}
+    if proof["run_id"] != run_id or proof["run_attempt"] > native["run_attempt"]:
+        raise ValueError("Nix source build belongs to another producer run or a later attempt")
+    return {**proof, "native_artifact_id": native["artifact_id"], "stamp": artifact}

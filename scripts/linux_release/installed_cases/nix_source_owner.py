@@ -41,6 +41,6 @@ def binding_observation(binding, contract):
             or selected["partial"] is not False or selected["source"]["source_commit"] != proof["source_commit"]
             or selected["source"]["source_tree"] != proof["source_tree"] or proof["source_commit"] != binding["source_commit"]
             or proof["system"] != SYSTEMS[artifact["architecture"]] or proof["run_id"] != native["run_id"]
-            or proof["run_attempt"] != native["run_attempt"] or proof["native_artifact_id"] != native["artifact_id"]):
+            or not 1 <= proof["run_attempt"] <= native["run_attempt"] or proof["native_artifact_id"] != native["artifact_id"]):
         raise CaseFailed("Nix source build differs from the selected installed native package campaign")
     return proof
