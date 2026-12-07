@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FileBufferKey } from "../components/project-files-model.ts";
 import { emptyFilesState, type ProjectFilesState } from "../documents/files-buffer-state.ts";
@@ -69,6 +69,7 @@ describe("createFilesTabMeasurements", () => {
       scrollActiveTabIntoView = measured.scrollActiveTabIntoView;
       return end;
     });
+    flush();
 
     try {
       // 1. External scroll cancels the 120ms reveal fallback timer before it can snap scrollLeft back.
