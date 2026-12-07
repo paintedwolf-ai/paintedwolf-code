@@ -1,6 +1,7 @@
 """Real installed-product clipboard driver using X11 CLIPBOARD + AT-SPI composer observation."""
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 import secrets
@@ -10,8 +11,11 @@ import tempfile
 import time
 
 from .app import InstalledApp, session_environment
+from .desktop_clipboard_image import verify_image_clipboard_paste
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
+from .ui_adapter import GuiToolTurn
 from .x11 import ownership as _x11_ownership
 
 _ONBOARDING_LAYOUT_LABELS = ("Files and chat", "Chat only")
@@ -434,6 +438,20 @@ def _readback_pasted_via_app_copy(
     if focused is False:
         raise CaseFailed("installed app composer refused AT-SPI grabFocus() during copy readback")
     fresh_point = _composer_center(ui, composer) if ui is not None else None
+    if focused is not True and fresh_point is None and ui is not None:
+        # WebKitGTK may replace the AT-SPI accessible node during reactive re-render after paste.
+        try:
+            _, refreshed = _find_installed_composer(ui, timeout=2.0, allow_settings_nav=False)
+            refreshed_text = _read_atspi_text(refreshed)
+            if marker in refreshed_text:
+                return refreshed_text, True
+            composer = refreshed
+            focused = _focus_composer(composer)
+            if focused is False:
+                raise CaseFailed("installed app composer refused AT-SPI grabFocus() during copy readback")
+            fresh_point = _composer_center(ui, composer)
+        except CaseUnavailable:
+            pass
     if fresh_point is not None:
         _verify_point_in_x11_window(env, xdotool_bin, target_wid, fresh_point)
     if focused is not True:
@@ -442,12 +460,8 @@ def _readback_pasted_via_app_copy(
         cx, cy = fresh_point
         click_res = subprocess.run(
             [xdotool_bin, "mousemove", str(cx), str(cy), "click", "1"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            env=env,
-            timeout=5,
-            check=False,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            env=env, timeout=5, check=False,
         )
         if click_res.returncode != 0:
             raise CaseUnavailable(
@@ -547,7 +561,37 @@ def _is_editable_text_node(ui: DesktopUI, node) -> bool:
     return int(node.getRole()) in editable_roles
 
 
-def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0):
+_NON_COMPOSER_INPUT_MARKERS = (
+    "filter",
+    "search",
+    "name (optional)",
+    "api key",
+    "base url",
+    "endpoint",
+    "passphrase",
+    "password",
+)
+_PREFERRED_COMPOSER_MARKERS = (
+    "what would you like to work on",
+    "describe your idea",
+    "ask anything",
+    "chat input",
+    "message",
+    "prompt",
+    "composer",
+)
+
+
+def _is_composer_candidate_node(node, *, allow_settings_inputs: bool = False) -> bool:
+    name = (getattr(node, "name", "") or "").strip().lower()
+    if "filter" in name or "search" in name:
+        return False
+    if not allow_settings_inputs and any(marker in name for marker in _NON_COMPOSER_INPUT_MARKERS):
+        return False
+    return True
+
+
+def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0, *, allow_settings_nav: bool = True):
     deadline = time.monotonic() + timeout
     nav_roles = {
         int(getattr(ui.api, "ROLE_PUSH_BUTTON", 43)),
@@ -558,7 +602,7 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0):
     last_clicked: tuple[str, float] | None = None
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         now = time.monotonic()
-        scan_deadline = min(deadline, now + 5.0)
+        scan_deadline = now + 5.0
         try:
             candidates = []
             buttons: dict[str, object] = {}
@@ -567,28 +611,32 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0):
                     if not ui.visible(node):
                         continue
                     if _is_editable_text_node(ui, node):
-                        candidates.append((identity, node))
+                        if _is_composer_candidate_node(node, allow_settings_inputs=allow_settings_nav):
+                            candidates.append((identity, node))
                     elif int(node.getRole()) in nav_roles:
                         name = (node.name or "").strip()
                         if name and name not in buttons:
                             buttons[name] = node
             if candidates:
-                # Prefer a non-search composer entry if multiple editable nodes exist.
                 for identity, node in candidates:
-                    name = (node.name or "").lower()
-                    if "search" not in name and "filter" not in name:
+                    name = (node.name or "").strip().lower()
+                    if any(marker in name for marker in _PREFERRED_COMPOSER_MARKERS):
                         return identity, node
                 return candidates[0]
-            # If on the settled welcome shell with no open project, navigate to Add AI provider form
-            # (never toggle-closing Settings when AI providers / Add AI provider is already visible).
             nav_target = None
-            for lbl in ("Add AI provider", "AI providers"):
-                if lbl in buttons:
-                    nav_target = (lbl, buttons[lbl])
-                    break
-            if nav_target is None and not settings_clicked and "Settings" in buttons:
-                nav_target = ("Settings", buttons["Settings"])
-                settings_clicked = True
+            if allow_settings_nav:
+                for lbl in ("Add AI provider", "AI providers"):
+                    if lbl in buttons:
+                        nav_target = (lbl, buttons[lbl])
+                        break
+                if nav_target is None and not settings_clicked and "Settings" in buttons:
+                    nav_target = ("Settings", buttons["Settings"])
+                    settings_clicked = True
+            else:
+                for lbl in ("Home", "New chat", "Back", "Close"):
+                    if lbl in buttons:
+                        nav_target = (lbl, buttons[lbl])
+                        break
             if nav_target is not None:
                 lbl, node = nav_target
                 if last_clicked is None or last_clicked[0] != lbl or (now - last_clicked[1]) >= 1.0:
@@ -664,40 +712,19 @@ def _focus_composer(node) -> bool | None:
 
 
 def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
-    """Exercise X11 CLIPBOARD paste into the real installed app's composer via AT-SPI.
-
-    Per Decisions 080/083:
-    - Never uses host-to-host xclip -> xclip proxies; requires the running installed
-      app's composer AT-SPI queryText() to contain the pasted unique marker.
-    - Fails closed (CaseFailed) if the running app's composer does not receive the
-      pasted text marker.
-    - Separates text_clipboard_paste from image_clipboard_paste in sub_assertions
-      and returns 'unverified' (never 'passed') until image-clipboard paste is also
-      genuinely observed in the installed app.
-    """
-    xclip_bin = shutil.which("xclip")
-    xdotool_bin = shutil.which("xdotool")
+    """Exercise X11 CLIPBOARD text + image paste into the installed app's active composer via AT-SPI."""
+    xclip_bin, xdotool_bin = shutil.which("xclip"), shutil.which("xdotool")
     if not xclip_bin or not xdotool_bin:
         return retain(
-            binding,
-            "clipboard",
-            "text-and-image-clipboard",
-            root,
-            "unverified",
-            {
-                "reason": "installed-desktop-clipboard-tools-unavailable",
-                "xclip_present": bool(xclip_bin),
-                "xdotool_present": bool(xdotool_bin),
-            },
+            binding, "clipboard", "text-and-image-clipboard", root, "unverified",
+            {"reason": "installed-desktop-clipboard-tools-unavailable",
+             "xclip_present": bool(xclip_bin), "xdotool_present": bool(xdotool_bin)},
         )
 
     marker = f"pw-clipboard-marker-{secrets.token_hex(8)}"
     observations: dict = {
         "marker_length": len(marker),
-        "sub_assertions": {
-            "text_clipboard_paste": "not_run",
-            "image_clipboard_paste": "unverified",
-        },
+        "sub_assertions": {"text_clipboard_paste": "not_run", "image_clipboard_paste": "unverified"},
     }
     app = InstalledApp(binding)
     status = "failed"
@@ -710,9 +737,28 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 raise CaseFailed(f"installed app engine /health returned {health['status']}")
 
             env = _clipboard_env(app)
-            with DesktopUI(app) as ui:
+            with contextlib.ExitStack() as stack:
+                ui = stack.enter_context(DesktopUI(app))
                 observations["onboarding_dismissed"] = _dismiss_onboarding_if_present(ui)
-                identity, composer = _find_installed_composer(ui)
+                try:
+                    identity, composer = _find_installed_composer(
+                        ui, timeout=4.0, allow_settings_nav=False
+                    )
+                except CaseUnavailable as first_err:
+                    if str(first_err) != "installed-app-composer-control-not-found":
+                        raise
+                    project_dir = Path(
+                        stack.enter_context(tempfile.TemporaryDirectory(prefix="pw-clipboard-project-"))
+                    ).resolve()
+                    provider = stack.enter_context(
+                        ProviderFixture.gui([{"name": "command", "arguments": {"command": "true"}}])
+                    )
+                    turn = stack.enter_context(GuiToolTurn(app, provider, project_dir))
+                    observations["session_setup"] = dict(turn.observations)
+                    _invoke_named_control(ui, ("Got it",), timeout=2.0)
+                    identity, composer = _find_installed_composer(
+                        ui, timeout=20.0, allow_settings_nav=False
+                    )
                 observations["composer"] = {
                     "pid": identity.get("pid"),
                     "role": int(composer.getRole()),
@@ -751,16 +797,24 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 )
                 observations["paste_target_window_id"] = target_wid
 
-                deadline = time.monotonic() + 2.0
-                observed_text = ""
-                matched = False
-                observation_channel = "none"
+                deadline = time.monotonic() + 3.0
+                observed_text, matched, observation_channel, refreshed_once = "", False, "none", False
                 while time.monotonic() < deadline:
                     observed_text = _read_atspi_text(composer)
                     if marker in observed_text:
-                        matched = True
-                        observation_channel = "atspi_text"
+                        matched, observation_channel = True, "atspi_text"
                         break
+                    if not observed_text and not refreshed_once:
+                        refreshed_once = True
+                        try:
+                            _, fresh_composer = _find_installed_composer(ui, timeout=1.5, allow_settings_nav=False)
+                            composer = fresh_composer
+                            observed_text = _read_atspi_text(composer)
+                            if marker in observed_text:
+                                matched, observation_channel = True, "atspi_text"
+                                break
+                        except CaseUnavailable:
+                            pass
                     time.sleep(0.1)
 
                 if not matched:
@@ -789,14 +843,28 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     )
                 observations["sub_assertions"]["text_clipboard_paste"] = "passed"
 
-        # Text clipboard paste into the real installed app passed, but image-clipboard
-        # paste observation into the running app is not yet wired without a private API
-        # or attachment AT-SPI witness. Per Decision 080/083, never credit a partial pass.
-        observations["reason"] = "image-clipboard-paste-unverified-after-text-paste-passed"
-        observations["sub_assertions"]["image_clipboard_paste"] = (
-            "unverified: installed-app-image-clipboard-attachment-observation-not-yet-wired"
-        )
-        status = "unverified"
+                try:
+                    observations["image_clipboard"] = verify_image_clipboard_paste(
+                        ui,
+                        env,
+                        xclip_bin,
+                        lambda: _send_paste_keystroke(
+                            env,
+                            xdotool_bin,
+                            window_id=target_wid,
+                            pids=candidate_pids,
+                            focus_callback=lambda: _focus_composer(composer),
+                            click_point=click_point,
+                            geometry_callback=lambda: _composer_center(ui, composer),
+                            focus_state_callback=lambda: _composer_has_atspi_focus(ui, composer),
+                        ),
+                    )
+                except CaseFailed:
+                    observations["sub_assertions"]["image_clipboard_paste"] = "failed"
+                    raise
+                observations["sub_assertions"]["image_clipboard_paste"] = "passed"
+
+        status = "passed"
     except CaseUnavailable as error:
         observations["error_type"], observations["reason"] = type(error).__name__, str(error)
         observations["failure_observations"] = getattr(error, "observations", {})
