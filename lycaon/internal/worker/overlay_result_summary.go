@@ -38,6 +38,8 @@ type OverlayToolResult struct {
 	Mode                      string                               `json:"mode"`
 	Status                    api.WorkerMergeStatus                `json:"merge_status,omitempty"`
 	StatusCounts              map[api.WorkerPromotePathOutcome]int `json:"status_counts,omitempty"`
+	FileStatusCounts          map[api.WorkerPromotePathOutcome]int `json:"file_status_counts,omitempty"`
+	DirStatusCounts           map[api.WorkerPromotePathOutcome]int `json:"dir_status_counts,omitempty"`
 	PromoteOrder              api.WorkerPromoteOrderKind           `json:"promote_order,omitempty"`
 	PromoteAfter              []string                             `json:"promote_after,omitempty"`
 	PromoteAfterOmitted       int                                  `json:"promote_after_omitted,omitempty"`
@@ -109,8 +111,8 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 	}
 
 	pathStatuses := effectivePathStatuses(out)
-	statusCounts := buildStatusCounts(pathStatuses)
 	changedEntries := effectiveChangedEntries(out, pathStatuses)
+	statusCounts, fileStatusCounts, dirStatusCounts := buildStatusCountsByKind(pathStatuses, changedEntries)
 	changedSummary := workercompletion.SummarizeChangedEntriesUnder(changedEntries, out.SuggestedPaths, out.FilterFolder)
 	notCleanCandidates := buildNotCleanCandidates(pathStatuses)
 	digestCandidates := out.ConflictDigest
@@ -125,6 +127,8 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		Mode:                     out.Mode,
 		Status:                   out.Status,
 		StatusCounts:             statusCounts,
+		FileStatusCounts:         fileStatusCounts,
+		DirStatusCounts:          dirStatusCounts,
 		PromoteOrder:             out.PromoteOrder,
 		PromoteAfter:             promoteAfter,
 		PromoteAfterOmitted:      promoteAfterOmitted,
@@ -472,15 +476,37 @@ func effectivePathStatuses(out api.WorkerMergeResult) []api.WorkerPromotePathSta
 	return rows
 }
 
-func buildStatusCounts(statuses []api.WorkerPromotePathStatus) map[api.WorkerPromotePathOutcome]int {
+func buildStatusCountsByKind(
+	statuses []api.WorkerPromotePathStatus,
+	entries []workercompletion.ChangedEntry,
+) (all, files, dirs map[api.WorkerPromotePathOutcome]int) {
 	if len(statuses) == 0 {
-		return nil
+		return nil, nil, nil
 	}
-	counts := make(map[api.WorkerPromotePathOutcome]int)
+	kindByPath := make(map[string]workercompletion.ChangedEntryKind, len(entries))
+	for _, e := range entries {
+		kind := e.Kind
+		if kind == "" {
+			kind = workercompletion.ChangedEntryKindFile
+		}
+		kindByPath[e.Path] = kind
+	}
+	all = make(map[api.WorkerPromotePathOutcome]int)
 	for _, row := range statuses {
-		counts[row.Status]++
+		all[row.Status]++
+		if kindByPath[row.Path] == workercompletion.ChangedEntryKindDirectory {
+			if dirs == nil {
+				dirs = make(map[api.WorkerPromotePathOutcome]int)
+			}
+			dirs[row.Status]++
+		} else {
+			if files == nil {
+				files = make(map[api.WorkerPromotePathOutcome]int)
+			}
+			files[row.Status]++
+		}
 	}
-	return counts
+	return all, files, dirs
 }
 
 func buildNotCleanCandidates(statuses []api.WorkerPromotePathStatus) []api.WorkerPromotePathStatus {
