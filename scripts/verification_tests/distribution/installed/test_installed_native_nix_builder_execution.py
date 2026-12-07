@@ -50,17 +50,21 @@ class NativeBuilderTests(unittest.TestCase):
 
     def test_sealed_ordinary_and_approved_turns_require_invocation_and_remote_outcome(self):
         app = SimpleNamespace(observations={'sealed':True},streams=lambda:{'stdout':b''})
-        provider = SimpleNamespace(observations={'fixture':True})
+        provider = MagicMock()
+        provider.observations = []
         turns = [MagicMock(),MagicMock()]
-        for turn in turns:
-            turn.observations = {'project_id':'project'}
+        for index, turn in enumerate(turns):
+            turn.app = app
+            turn.observations = {'project_id':f'project-{index}'}
             turn.wait.return_value = [{'tool':'command','outcome':'completed','tool_call_id':'call'}]
-            turn.session_id = 'session'
+            turn.session_id = f'session-{index}'
+            turn.__enter__.return_value = turn
+            turn.open_project.return_value = turn
         def manager(*_):
-            return nullcontext(turns.pop(0))
+            return turns.pop(0)
         with patch.object(native,'native_binding'), patch.object(native,'select',return_value=(FIXTURE,REMOTE)), \
                 patch.object(native,'InstalledApp',return_value=nullcontext(app)), \
-                patch.object(native.ProviderFixture, 'gui',return_value=nullcontext(provider)), \
+                patch.object(native, 'PlannedCommandFixture',return_value=nullcontext(provider)), \
                 patch.object(native,'GuiToolTurn',side_effect=manager), patch.object(native,'approve_remote_once') as approve, \
                 patch.object(native,'command_receipt',return_value={'invoked':True}) as receipt, \
                 patch.object(native,'_wait_session_idle',return_value=(True,{})), \

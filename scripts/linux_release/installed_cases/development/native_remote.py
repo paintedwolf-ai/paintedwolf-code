@@ -13,7 +13,7 @@ from ..conversation_gui import _wait_session_idle
 from ..nix_gui_approval import _approve_once
 from ..nix_remote import SCRIPT, select, successful
 from ..nix_workflows import witness
-from ..provider import ProviderFixture
+from ..development_command import PlannedCommandFixture
 from ..records import CaseFailed
 from ..ui_adapter import GuiToolTurn
 from .nix_receipt import command_receipt
@@ -44,32 +44,43 @@ def approve_remote_once(turn, arguments, nonce):
     return _approve_once(turn, arguments, validate)
 
 
+def run_phase(turn, provider, fixture, mode):
+    nonce = uuid.uuid4().hex
+    arguments = {'command': command(fixture, nonce, mode)}
+    if mode == 'approved':
+        arguments['capability_request'] = {'host_execution': True}
+    provider.select(arguments)
+    start = len(provider.observations)
+    turn.submit()
+    if mode == 'approved':
+        approve_remote_once(turn, arguments, nonce)
+    calls = [row for row in turn.wait(timeout=240) if row.get('tool') == 'command']
+    if len(calls) != 1 or calls[0].get('outcome') != 'completed':
+        raise CaseFailed('installed remote builder command did not complete')
+    project_id = turn.observations['project_id']
+    invocation = command_receipt(turn.app, project_id, turn.session_id, calls[0].get('tool_call_id'))
+    if not _wait_session_idle(turn.app, project_id, turn.session_id)[0]:
+        raise CaseFailed('installed remote builder session did not settle')
+    return {'native': witness(turn, nonce), 'turn': turn.observations, 'invocation': invocation,
+            'provider': provider.observations[start:]}
+
+
 def scenario(binding):
     fixture, remote = select(native_binding(binding))
     namespace = Path('/proc/self/ns/pid').stat().st_ino
     observations = {'endpoint': remote['uri'], 'server': remote['server'], 'derivation': remote['derivation'], 'phases': []}
     with tempfile.TemporaryDirectory(prefix='paintedwolf-native-ssh-') as directory, InstalledApp(binding) as app:
-        for mode in ('ordinary', 'approved'):
-            project = Path(directory).resolve() / mode
-            project.mkdir(mode=0o700)
-            nonce = uuid.uuid4().hex
-            arguments = {'command': command(fixture, nonce, mode)}
-            if mode == 'approved':
-                arguments['capability_request'] = {'host_execution': True}
-            with ProviderFixture.gui([{'name': 'command', 'arguments': arguments}]) as provider:
-                with GuiToolTurn(app, provider, project) as turn:
-                    turn.submit()
-                    if mode == 'approved':
-                        approve_remote_once(turn, arguments, nonce)
-                    calls = [row for row in turn.wait(timeout=240) if row.get('tool') == 'command']
-                    if len(calls) != 1 or calls[0].get('outcome') != 'completed':
-                        raise CaseFailed('installed remote builder command did not complete')
-                    project_id = turn.observations['project_id']
-                    invocation = command_receipt(app, project_id, turn.session_id, calls[0].get('tool_call_id'))
-                    if not _wait_session_idle(app, project_id, turn.session_id)[0]:
-                        raise CaseFailed('installed remote builder session did not settle')
-                    observations['phases'].append({'native': witness(turn, nonce), 'turn': turn.observations,
-                                                   'invocation': invocation, 'provider': provider.observations})
+        ordinary = Path(directory).resolve() / 'ordinary'
+        approved = ordinary.parent / 'approved'
+        ordinary.mkdir(mode=0o700)
+        approved.mkdir(mode=0o700)
+        with PlannedCommandFixture() as provider, GuiToolTurn(app, provider, ordinary) as first:
+            observations['phases'].append(run_phase(first, provider, fixture, 'ordinary'))
+            second = GuiToolTurn(app, provider, approved).open_project()
+            if (second.session_id == first.session_id
+                    or second.observations['project_id'] == first.observations['project_id']):
+                raise CaseFailed('installed remote build did not open a separate project and session')
+            observations['phases'].append(run_phase(second, provider, fixture, 'approved'))
         from ..nix_fixture import load
         if load(native_binding(binding)) != fixture:
             raise ValueError('remote Nix fixture identity changed during the installed run')
