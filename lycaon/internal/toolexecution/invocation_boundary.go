@@ -339,11 +339,13 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	ctx = withReviewedNativeControlPlaneReads(ctx, *tc)
-	if preApproved, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(preInvokeToolPolicyApproved); ok && hitl.CheckpointAuthorizes(preApproved.final) && preApproved.approval != nil {
-		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), preApproved.approval.FileAccess...)
-		priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
-		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
-		recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), preApproved.final)
+	if approvedByTool, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(map[string]preInvokeToolPolicyApproved); ok {
+		if preApproved, found := approvedByTool[tool]; found && hitl.CheckpointAuthorizes(preApproved.final) && preApproved.approval != nil {
+			tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), preApproved.approval.FileAccess...)
+			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
+			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), preApproved.final)
+		}
 	}
 	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)

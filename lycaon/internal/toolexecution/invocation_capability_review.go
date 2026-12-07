@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -40,11 +41,11 @@ type preInvokeToolPolicyApproved struct {
 }
 
 type preparedPreInvokeCollection struct {
-	reviews            []*hitl.PreparedApproval
-	pendingEgress      []preRunEgressApproval
-	toolPolicyReview   *hitl.PreparedApproval
-	toolPolicyApproval *hitl.ApprovalResult
-	secretPermission   *hitl.SecretPermission
+	reviews             []*hitl.PreparedApproval
+	pendingEgress       []preRunEgressApproval
+	toolPolicyReviews   []*hitl.PreparedApproval
+	toolPolicyApprovals map[string]*hitl.ApprovalResult
+	secretPermission    *hitl.SecretPermission
 }
 
 // reviewPreInvokeApprovals runs every pre-run gate in preparation mode, refuses
@@ -109,7 +110,7 @@ func reviewPreInvokeApprovals(
 	}
 	ctx = hitl.WithPreparedApprovalAnswer(ctx, collected.reviews, final)
 	if !hitl.CheckpointAuthorizes(final) {
-		if len(collected.reviews) == 1 && collected.toolPolicyReview == collected.reviews[0] {
+		if len(collected.reviews) > 0 && len(collected.reviews) == len(collected.toolPolicyReviews) {
 			return ctx, toolPolicyDeclineErr(e, final)
 		}
 		denialCode, denialPath := capabilityReviewDenialCodeAndPath(plan)
@@ -129,11 +130,15 @@ func reviewPreInvokeApprovals(
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
 	commitPreRunEgressApprovals(e, ctx, collected.pendingEgress)
-	if collected.toolPolicyReview != nil {
-		ctx = context.WithValue(ctx, preInvokeToolPolicyApprovedKey{}, preInvokeToolPolicyApproved{
-			final:    final,
-			approval: collected.toolPolicyApproval,
-		})
+	if len(collected.toolPolicyApprovals) > 0 {
+		approvedByTool := make(map[string]preInvokeToolPolicyApproved, len(collected.toolPolicyApprovals))
+		for evalTool, approval := range collected.toolPolicyApprovals {
+			approvedByTool[evalTool] = preInvokeToolPolicyApproved{
+				final:    final,
+				approval: approval,
+			}
+		}
+		ctx = context.WithValue(ctx, preInvokeToolPolicyApprovedKey{}, approvedByTool)
 	}
 	if raise.SecretScreenHit && collected.secretPermission != nil {
 		ctx = context.WithValue(ctx, capabilityReviewSecretKey{}, collected.secretPermission)
@@ -379,38 +384,72 @@ func collectPreInvokeApprovals(
 	out.reviews = append(out.reviews, egressReviews...)
 	out.pendingEgress = append(out.pendingEgress, pendingEgress...)
 
-	// 7. Tool policy preflight: only needed in preparation when at least one
-	// earlier pre-run gate already needs approval (so tool policy joins the
-	// same composed card or refuses outright before anything is asked).
-	// When len(out.reviews) == 0, applyPreInvokePolicy runs once in the normal
-	// path without duplicating policy evaluation.
-	if includeToolPolicy && len(out.reviews) > 0 {
-		prepConfReq := e.Boundary.actionConfineRequest(prepCtx, prepTC)
-		prepTC.Files.GrantedWriteRoots = append([]string(nil), prepConfReq.GrantedWriteRoots...)
-		if sockets != nil && sockets.ReviewedApproval != nil {
-			prepTC.Files.ApprovedFileAccess = append(prepTC.Files.ApprovedFileAccess, sockets.ReviewedApproval.FileAccess...)
-			prepTC.RecordCurrentActionReview(inspectArgs, prepConfReq, sockets.ReviewedAction, sockets.ReviewedApproval)
+	// 7. Tool policy preflight: evaluate lowered native tool identities
+	// resolved from the command plan (so any deny refuses outright with zero
+	// cards and any ask joins the one composed card), and evaluate the called
+	// tool itself whenever at least one pre-run gate already needs approval.
+	if includeToolPolicy {
+		var loweredTools []string
+		if tool == "command" {
+			loweredTools = commandprogram.NativeToolIdentities(ctx, commandsurface.PrimaryCommandLine(inspectArgs, nil))
 		}
-		if direct != nil && direct.ReviewedApproval != nil {
-			prepTC.Files.ApprovedFileAccess = append(prepTC.Files.ApprovedFileAccess, direct.ReviewedApproval.FileAccess...)
-			prepTC.RecordCurrentActionReview(inspectArgs, prepConfReq, direct.ReviewedAction, direct.ReviewedApproval)
-		}
-		prepBoundaryApproved := (sockets != nil && sockets.ApprovalSatisfied) ||
-			socketPrepared ||
-			(direct != nil && direct.ApprovalSatisfied) ||
-			directPrepared ||
-			prepTC.Direct.DirectIPAuthorized ||
-			len(prepTC.Socket.AuthorizedSocketDigests) > 0 ||
-			prepTC.HasExecutionApproval() ||
-			executionPrepared
-		var capturedApproval *hitl.ApprovalResult
-		captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
-		_, policyErr := e.applyPreInvokePolicy(captureCtx, tool, profileID, inspectArgs, &prepTC, prepConfReq, prepBoundaryApproved)
-		if review, cErr := collect(policyErr); cErr != nil {
-			return out, cErr
-		} else if review != nil {
-			out.toolPolicyReview = review
-			out.toolPolicyApproval = capturedApproval
+		if len(out.reviews) > 0 || len(loweredTools) > 0 {
+			prepConfReq := e.Boundary.actionConfineRequest(prepCtx, prepTC)
+			prepTC.Files.GrantedWriteRoots = append([]string(nil), prepConfReq.GrantedWriteRoots...)
+			if sockets != nil && sockets.ReviewedApproval != nil {
+				prepTC.Files.ApprovedFileAccess = append(prepTC.Files.ApprovedFileAccess, sockets.ReviewedApproval.FileAccess...)
+				prepTC.RecordCurrentActionReview(inspectArgs, prepConfReq, sockets.ReviewedAction, sockets.ReviewedApproval)
+			}
+			if direct != nil && direct.ReviewedApproval != nil {
+				prepTC.Files.ApprovedFileAccess = append(prepTC.Files.ApprovedFileAccess, direct.ReviewedApproval.FileAccess...)
+				prepTC.RecordCurrentActionReview(inspectArgs, prepConfReq, direct.ReviewedAction, direct.ReviewedApproval)
+			}
+			prepBoundaryApproved := (sockets != nil && sockets.ApprovalSatisfied) ||
+				socketPrepared ||
+				(direct != nil && direct.ApprovalSatisfied) ||
+				directPrepared ||
+				prepTC.Direct.DirectIPAuthorized ||
+				len(prepTC.Socket.AuthorizedSocketDigests) > 0 ||
+				prepTC.HasExecutionApproval() ||
+				executionPrepared
+
+			evalPolicy := func(evalTool string) error {
+				evalConfReq := prepConfReq
+				if evalTool != tool {
+					evalConfReq.HostExecution = false
+					evalConfReq.ProcessControl = false
+					evalConfReq.CredentialStore = false
+				}
+				var capturedApproval *hitl.ApprovalResult
+				captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
+				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, inspectArgs, &prepTC, evalConfReq, prepBoundaryApproved)
+				review, cErr := collect(policyErr)
+				if cErr != nil {
+					return cErr
+				}
+				if review != nil {
+					out.toolPolicyReviews = append(out.toolPolicyReviews, review)
+					if out.toolPolicyApprovals == nil {
+						out.toolPolicyApprovals = map[string]*hitl.ApprovalResult{}
+					}
+					out.toolPolicyApprovals[evalTool] = capturedApproval
+				}
+				return nil
+			}
+
+			for _, lowered := range loweredTools {
+				if lowered == "" || lowered == tool {
+					continue
+				}
+				if err := evalPolicy(lowered); err != nil {
+					return out, err
+				}
+			}
+			if len(out.reviews) > 0 {
+				if err := evalPolicy(tool); err != nil {
+					return out, err
+				}
+			}
 		}
 	}
 
