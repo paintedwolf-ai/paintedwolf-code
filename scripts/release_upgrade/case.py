@@ -1,6 +1,7 @@
 """Exercise native staging, startup activation, and retained store semantics."""
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -21,7 +22,7 @@ def materialize(fixture: Path, config: Path, project: Path):
     subprocess.run([sys.executable, str(SCRIPTS / "upgrade-fixture-files.py"), "materialize", str(fixture), str(config)], check=True, timeout=120)
     shutil.copytree(fixture / "project-root", project)
     (project / "overlay-dir").rename(project / ".paintedwolf")
-    with sqlite3.connect(config / "store.db") as database:
+    with closing(sqlite3.connect(config / "store.db")) as database, database:
         database.execute("UPDATE project_roots SET path = ? WHERE path = 'project-root' OR path LIKE 'project-root/%'", (str(project),))
 
 

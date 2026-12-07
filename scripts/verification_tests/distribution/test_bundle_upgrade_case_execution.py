@@ -182,6 +182,34 @@ class CaseTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "write failed"):
                 driver.finish_case(installation, Path("config"), Path("records"), Path("evidence"), None)
 
+    def test_reader_requires_its_own_live_process_and_observed_schema(self):
+        from io import BytesIO
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        child = Mock(pid=112)
+        child.poll.return_value = None
+        expected = {"version": "1.1.0", "schema_version": 5}
+        record = root / "daemon.json"
+        record.write_text(json.dumps({"pid": 113, "port": 1234}))
+        self.assertIsNone(semantics.owned_endpoint(child, root, expected))
+        record.write_text(json.dumps({"pid": 112, "port": 0}))
+        with self.assertRaisesRegex(ValueError, "invalid port"):
+            semantics.owned_endpoint(child, root, expected)
+        record.write_text(json.dumps({"pid": 112, "port": 1234}))
+        with patch.object(semantics.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = [
+                OSError("not yet bound"), BytesIO(b'{"status":"starting"}'),
+                BytesIO(json.dumps({"status": "ok", **expected, "schema_version": 4}).encode()),
+                BytesIO(json.dumps({"status": "ok", **expected}).encode()),
+            ]
+            self.assertIsNone(semantics.owned_endpoint(child, root, expected))
+            self.assertIsNone(semantics.owned_endpoint(child, root, expected))
+            with self.assertRaisesRegex(ValueError, "version or schema"):
+                semantics.owned_endpoint(child, root, expected)
+            self.assertEqual(semantics.owned_endpoint(child, root, expected), "http://127.0.0.1:1234")
+        child.poll.return_value = 1
+        with self.assertRaisesRegex(ValueError, "exited"):
+            semantics.owned_endpoint(child, root, expected)
+
     def test_semantics_gives_only_its_own_reader_a_new_ephemeral_credential(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -263,14 +291,20 @@ class PriorAppSemanticsTests(unittest.TestCase):
         (self.outbox / header["log"]).write_bytes(log)
         (self.outbox / "header.json").write_text(json.dumps({**header, "synchronized": True, "frames": frames, "logBytes": len(log)}))
 
-    def verify(self):
+    def verify(self, token=None):
         return subprocess.run(["node", str(driver.SCRIPTS / "upgrade-editor-fixture.mjs"), "verify", self.base,
-                               str(self.config), str(self.manifest), str(self.config / "project")],
-                              capture_output=True, text=True)
+                               str(self.config), str(self.manifest), "--token-stdin" if token else str(self.config / "project")],
+                              input=token, capture_output=True, text=True)
 
     def test_an_acknowledged_relay_passes_the_prior_app_check(self):
         self.relay()
         result = self.verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_relay_verifies_using_the_supplied_reader_credential(self):
+        self.relay()
+        (self.config / "api.token").write_text("stale-credential")
+        result = self.verify("fixture-token")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_compacted_relay_passes_the_prior_app_check(self):
