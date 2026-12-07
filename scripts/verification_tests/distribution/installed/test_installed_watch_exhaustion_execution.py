@@ -188,16 +188,32 @@ class WatchExhaustionExecutionTests(unittest.TestCase):
         self.assertEqual(watch_state['value'], 45930)
         self.assertTrue(fake_app.stopped)
 
-    def test_private_api_unavailable_returns_honest_unverified_without_mutating_sysctl(self) -> None:
-        record, obs, watch_state, fake_app = self._run_with_state(
-            exhaustion_watch={'state': 'partial', 'watch_limit_reached': True, 'unwatched_directories': 56},
-            recovery_watch={'state': 'live', 'watch_limit_reached': False, 'unwatched_directories': 0},
-            private_api_available=False,
-        )
+    def test_protected_install_measures_the_notice_and_live_edit_with_sysctl_restored(self) -> None:
+        recovery = {'notice_cleared': True, 'outside_edit_reflected': True, 'same_desktop_process': True}
+        with (
+            patch.object(watch_exhaustion, '_prepare_desktop_watch', return_value={'ui_identity': {'pid': 81}}),
+            patch.object(watch_exhaustion, '_observe_desktop_watch_exhaustion') as pressure,
+            patch.object(watch_exhaustion, '_observe_desktop_watch_recovery', return_value=recovery) as reopen,
+        ):
+            record, obs, state, fake_app = self._run_with_state(
+                exhaustion_watch={}, recovery_watch={}, private_api_available=False,
+            )
+        self.assertEqual(record['status'], 'passed')
+        self.assertTrue(obs['native_watch_notice'])
+        self.assertEqual(obs['native_watch_recovery'], recovery)
+        self.assertEqual(state['writes'], [64, 45930])
+        self.assertTrue(fake_app.stopped)
+        pressure.assert_called_once()
+        reopen.assert_called_once()
+
+    def test_protected_path_does_not_lower_the_limit_when_owned_desktop_verification_fails(self) -> None:
+        with patch.object(watch_exhaustion, '_prepare_desktop_watch', side_effect=CaseUnavailable('not owned')):
+            record, obs, state, fake_app = self._run_with_state(
+                exhaustion_watch={}, recovery_watch={}, private_api_available=False,
+            )
         self.assertEqual(record['status'], 'unverified')
-        self.assertEqual(obs['reason'], 'private-api-unavailable-for-watch-exhaustion')
-        self.assertEqual(watch_state['writes'], [])
-        self.assertEqual(watch_state['value'], 45930)
+        self.assertEqual(obs['reason'], 'not owned')
+        self.assertEqual(state['writes'], [])
         self.assertTrue(fake_app.stopped)
 
     def test_negative_control_broken_app_never_reports_exhaustion_fails_and_records_restore(self) -> None:
