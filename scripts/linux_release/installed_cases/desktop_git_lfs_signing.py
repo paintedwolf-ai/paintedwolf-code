@@ -139,6 +139,21 @@ def _require_ok(result: dict, label: str) -> str:
     return result["stdout"]
 
 
+def _git_panel_observation(ui) -> dict:
+    entries = []
+    try:
+        for _, window in ui.windows():
+            for node in ui.descendants(window):
+                name = node.name
+                if ui.visible(node) and isinstance(name, str) and 0 < len(name) <= 120:
+                    entries.append({'role': int(node.getRole()), 'name': name})
+                    if len(entries) == 36:
+                        return {'visible_controls': entries}
+    except (OSError, ValueError, TypeError, CaseUnavailable):
+        pass
+    return {'visible_controls': entries}
+
+
 def _desktop_commit(ui, git, repo: Path, *, signed: bool) -> dict:
     mode = 'signed' if signed else 'unsigned'
     previous = git('rev-parse', 'HEAD')
@@ -147,8 +162,18 @@ def _desktop_commit(ui, git, repo: Path, *, signed: bool) -> dict:
     fixture.write_text(message + '\n', encoding='utf-8')
     if f'?? {fixture.name}' not in git('status', '--porcelain=v1', '--untracked-files=all').splitlines():
         raise CaseFailed('installed Git fixture did not have its expected working-tree change')
-    ui.click('Git')
-    checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Sign commit')
+    git_chip = ui.find(ui.api.ROLE_PUSH_BUTTON, 'Git')
+    if not git_chip.getState().contains(ui.api.STATE_EXPANDED):
+        ui.click('Git')
+    try:
+        checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Sign commit')
+    except CaseUnavailable as error:
+        error.observations = {
+            **getattr(error, 'observations', {}),
+            'git_chip_expanded': bool(git_chip.getState().contains(ui.api.STATE_EXPANDED)),
+            'git_panel': _git_panel_observation(ui),
+        }
+        raise
     if checkbox.getState().contains(ui.api.STATE_CHECKED):
         raise CaseFailed('installed Git signing control did not default off')
     if signed:

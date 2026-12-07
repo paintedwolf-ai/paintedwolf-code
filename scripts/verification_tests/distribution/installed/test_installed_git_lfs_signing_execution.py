@@ -160,7 +160,9 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
         for signed, unexpected_signature in [(False, False), (False, True), (True, False)]:
             with self.subTest(signed=signed, unexpected_signature=unexpected_signature):
                 ui, checkbox = mock.MagicMock(), mock.MagicMock()
-                ui.find.return_value = checkbox
+                git_chip = mock.MagicMock()
+                git_chip.getState.return_value.contains.return_value = False
+                ui.find.side_effect = [git_chip, checkbox, checkbox]
                 ui._x11_session_env.return_value = None
                 checkbox.getState.return_value.contains.side_effect = [False, True]
                 checkbox.queryAction.return_value.nActions = 1
