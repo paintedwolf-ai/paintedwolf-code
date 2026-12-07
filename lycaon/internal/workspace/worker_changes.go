@@ -107,6 +107,12 @@ func ComputeWorkerTreeChanges(ctx context.Context, branchRoot string, roots []pr
 		if err != nil {
 			return WorkerTreeChangeSet{}, err
 		}
+		renamedSources := make(map[layeredfs.QualifiedPath]struct{})
+		for _, entry := range summary.Entries {
+			if entry.Kind == consumer.DivergenceRenamed && entry.PreviousPath != nil {
+				renamedSources[*entry.PreviousPath] = struct{}{}
+			}
+		}
 		for _, entry := range summary.Entries {
 			if entry.EntryKind == layeredfs.EntryDirectory {
 				continue
@@ -131,6 +137,9 @@ func ComputeWorkerTreeChanges(ctx context.Context, branchRoot string, roots []pr
 					Kind:   WorkerChangeAdded,
 				})
 			case consumer.DivergenceDeleted:
+				if _, wasRenamed := renamedSources[entry.Path]; wasRenamed {
+					continue
+				}
 				inBase, err := view.Core.HasBase(entry.Path)
 				if err != nil {
 					return WorkerTreeChangeSet{}, err
