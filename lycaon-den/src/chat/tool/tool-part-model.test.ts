@@ -101,10 +101,9 @@ describe("tool-part-model", () => {
     expect(isCoordinatorInternalTool("read")).toBe(false);
   });
 
-  it("hides orientation tools in parent chat only", () => {
-    const chat = { verboseMode: true, layout: "chat" as const };
+  it("hides orientation tools", () => {
+    const chat = { verboseMode: true };
     expect(shouldOmitToolPartFromTranscript(undefined, "git_status", chat)).toBe(true);
-    expect(shouldOmitToolPartFromTranscript(undefined, "git_status", { verboseMode: false, layout: "worker" })).toBe(false);
     expect(shouldOmitToolPartFromTranscript(undefined, "find", chat)).toBe(false);
   });
 
@@ -291,7 +290,7 @@ describe("tool-part-model", () => {
       },
       created_at: "t",
     };
-    const chat = { verboseMode: false, layout: "chat" as const };
+    const chat = { verboseMode: false };
     expect(
       shouldOmitToolPartFromTranscript(result, "task", chat),
     ).toBe(false);
@@ -301,7 +300,7 @@ describe("tool-part-model", () => {
   });
 
   it("waits for host activity before showing program tools in quiet chat", () => {
-    const chat = { verboseMode: false, layout: "chat" as const };
+    const chat = { verboseMode: false };
     expect(shouldOmitToolPartFromTranscript(undefined, "read", chat)).toBe(
       true,
     );
@@ -314,7 +313,6 @@ describe("tool-part-model", () => {
     expect(
       shouldOmitToolPartFromTranscript(undefined, "read", {
         verboseMode: true,
-        layout: "chat",
       }),
     ).toBe(false);
     expect(
@@ -327,7 +325,7 @@ describe("tool-part-model", () => {
   });
 
   it("hides only benign rejects for tools that were never shown in-flight", () => {
-    const chat = { verboseMode: false, layout: "chat" as const };
+    const chat = { verboseMode: false };
     const benignRejected: Message = {
       id: "tr-rej-benign",
       role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
@@ -350,7 +348,6 @@ describe("tool-part-model", () => {
     expect(
       shouldOmitToolPartFromTranscript(benignRejected, "read", {
         verboseMode: true,
-        layout: "chat",
       }),
     ).toBe(false);
 
@@ -435,31 +432,8 @@ describe("tool-part-model", () => {
     expect(shouldOmitToolPartFromTranscript(errored, "read", chat)).toBe(false);
   });
 
-  it("worker layout shows benign and in-flight tools regardless of verbose", () => {
-    const worker = { verboseMode: false, layout: "worker" as const };
-    expect(
-      shouldOmitToolPartFromTranscript(undefined, "read", worker),
-    ).toBe(false);
-    expect(
-      shouldOmitToolPartFromTranscript(
-        {
-          id: "tr1",
-          role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
-          content: "Rejected",
-          tool_result: { content: "Rejected", ui_visibility: "benign" },
-          created_at: "t",
-        },
-        "read",
-        worker,
-      ),
-    ).toBe(false);
-    expect(
-      shouldOmitToolPartFromTranscript(undefined, "git_status", worker),
-    ).toBe(false);
-  });
-
   it("hides host-stamped benign PROGRESS_MISSING write rejects when verbose is off", () => {
-    const chat = { verboseMode: false, layout: "chat" as const };
+    const chat = { verboseMode: false };
     const rejected: Message = {
       id: "tr-pm",
       role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
@@ -482,7 +456,6 @@ describe("tool-part-model", () => {
     expect(
       shouldOmitToolPartFromTranscript(rejected, "write", {
         verboseMode: true,
-        layout: "chat",
       }),
     ).toBe(false);
     // Only host-stamped ui_visibility hides the row.

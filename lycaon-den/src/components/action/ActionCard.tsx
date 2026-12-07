@@ -4,7 +4,6 @@ import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { ActionFact, ActionRan } from "../../api/types.ts";
 import { ACTION_FACT_LABELS, formatActionRow, formatFact } from "../../chat/action/action-format.ts";
 import type { CardAction } from "../../chat/action/action-merge.ts";
-import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import {
   getBackgroundProcessSnapshot,
@@ -34,7 +33,6 @@ type Props = {
   part: ToolPartView;
   action: CardAction;
   liveOutcome?: string;
-  layout: TranscriptLayout;
   sessionId?: string;
   projectId?: string;
   client?: LycaonClient | null;
@@ -103,7 +101,6 @@ export function ActionCard(props: Props) {
   return (
     <ToolPartShell
       part={{ ...props.part, title: props.action.ran.text }}
-      layout={props.layout}
       sessionId={props.sessionId}
       projectId={props.projectId}
       client={props.client}

@@ -109,7 +109,6 @@ function projectChat(
   });
   const projector = createTranscriptDisplayProjector();
   return projector(messages, blocks.map((b) => b.items), {
-    layout: "chat",
     sessionId: opts.sessionId ?? "s1",
     verboseMode: opts.verboseMode ?? false,
     turnLoads: opts.turnLoads,
@@ -295,7 +294,6 @@ describe("projectActivityGroups", () => {
       const blocks = buildChatTranscriptBlocks(prefix, [], undefined, { sessionId: "s1", verboseMode: true });
       streamed.push(
         streamProjector(prefix, blocks.map((b) => b.items), {
-          layout: "chat",
           sessionId: "s1",
           verboseMode: true,
         }).flat(),
@@ -418,9 +416,8 @@ describe("projectActivityGroups", () => {
         assistantCallsMsg("a2", 2, [{ id: "c1", name: "read", args: { path: "a.go" } }]),
         toolResultMsg("r3", 3, "a2", "c1", "read"),
       ],
-      { layout: "worker" },
     );
-    const workerDisplay = finalizeTranscriptItems(workerRaw, { layout: "worker" });
-    expect(workerDisplay.map((i) => i.kind)).toEqual(["user", "activity_span"]);
+    const workerDisplay = finalizeTranscriptItems(workerRaw);
+    expect(workerDisplay.map((i) => i.kind)).toEqual(["user", "activity_group"]);
   });
 });

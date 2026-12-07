@@ -37,7 +37,7 @@ function heightKey(presentation: string): string {
 }
 /** Content revisions of the rows the transcript projects from these messages. */
 function revisionsOf(messages: readonly Message[]): Record<string, string> {
-  const items = finalizeTranscriptItems(messagesToTranscriptItems(messages, { layout: "chat" }), { layout: "chat", messages });
+  const items = finalizeTranscriptItems(messagesToTranscriptItems(messages, {}), { messages });
   return Object.fromEntries(items.map((item) => [item.key, transcriptRowContentRevision(item)]));
 }
 function seedTranscriptRowHeightsForTests(

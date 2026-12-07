@@ -59,7 +59,7 @@ export function AssistantChatTurn(props: Props) {
   const rowKey = () => props.item.key;
   const content = () => props.item.text;
   const wireRow = createMemo(() => props.wireRow());
-  const grounding = createMemo(() => wireRow()?.grounding);
+  const grounding = createMemo(() => wireRow()?.grounding ?? props.item.grounding);
   const proseCitations = createMemo(() => buildProseCitationIndex(grounding()));
   const proseNavigation = createMemo(() =>
     buildProseNavigationIndex(wireRow()?.navigation_refs),

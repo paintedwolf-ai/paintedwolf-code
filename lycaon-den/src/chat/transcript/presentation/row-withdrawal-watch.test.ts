@@ -82,20 +82,6 @@ describe("transcript row withdrawal", () => {
     expect(withdrawnRows(before, after, retained("m2"))).toEqual([]);
   });
 
-  it("flattens spans so regrouping is not a withdrawal", () => {
-    const span = {
-      kind: "activity_span",
-      key: "m1",
-      entries: [toolRow("m1", "call_1"), toolRow("m2", "call_2")],
-    } as unknown as TranscriptItem;
-    const before = continuity([span]);
-    const after = continuity([
-      toolRow("m1", "call_1"),
-      toolRow("m2", "call_2"),
-    ]);
-    expect(withdrawnRows(before, after, retained("m1", "m2"))).toEqual([]);
-  });
-
   it("flattens activity groups across entries, approvals, and file-edit folds", () => {
     const group = {
       kind: "activity_group",

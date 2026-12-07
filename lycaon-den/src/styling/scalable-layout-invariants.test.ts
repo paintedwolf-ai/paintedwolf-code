@@ -125,15 +125,11 @@ describe("scalable layout chrome", () => {
     );
   });
 
-  it("aligns disclosure marks and sizes worker cards", () => {
+  it("aligns disclosure marks", () => {
     const tools = read("tool-utilities.css");
-    const workers = read("worker-utilities.css");
 
     expect(tools).toMatch(
       /\.den-tool-part\[data-accordion-row\] \.den-row-mark\s*\{\s*margin-left:\s*auto/,
-    );
-    expect(workers).toMatch(
-      /\.den-worker-part--tool-card\s+\.den-tool-part:not\(\[data-expanded="true"\]\):not\(\[data-accordion-row\]\)\s*\{[\s\S]*?width:\s*auto/,
     );
   });
 

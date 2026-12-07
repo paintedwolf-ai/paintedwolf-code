@@ -1,9 +1,6 @@
-import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 import { Match, Show, Switch, createMemo } from "solid-js";
 import type { Message } from "../../api/types.ts";
 import { type DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
-import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
-import { CheckpointDecisionChicklet } from "../checkpoint/CheckpointDecisionChicklet.tsx";
 import { WorkflowFeedbackCard } from "../workflow/WorkflowFeedbackCard.tsx";
 import { WorkflowExplainChicklet } from "../workflow/WorkflowExplainChicklet.tsx";
 import { WorkflowBoundaryCard } from "../workflow/WorkflowBoundaryCard.tsx";
@@ -17,29 +14,13 @@ import { TranscriptTimeMarker, TranscriptUnreadMarker, TurnTail } from "./Transc
 import { TurnWalkCard } from "./TurnWalkCard.tsx";
 import { type MessageRecoveryHandlers, UserBubble } from "./UserBubble.tsx";
 import { ActivityGroupCard } from "./activity-group/ActivityGroupCard.tsx";
-import {
-  WorkerTranscriptMessageRow,
-  ActivityToolEntry,
-  ActivitySpanRow,
-  FileEditFolds,
-} from "./WorkerTranscriptRows.tsx";
+import { ActivityToolEntry } from "./ActivityToolEntry.tsx";
+import { TranscriptDiffGroup } from "./TranscriptDiffGroup.tsx";
 
 function activityGroupItem(
   item: DisplayTranscriptItem,
 ): Extract<DisplayTranscriptItem, { kind: "activity_group" }> | null {
   return item.kind === "activity_group" ? item : null;
-}
-
-function messageBubbleItem(
-  item: DisplayTranscriptItem,
-): Extract<DisplayTranscriptItem, { kind: "user" | "assistant" }> | null {
-  return item.kind === "user" || item.kind === "assistant" ? item : null;
-}
-
-function activitySpanItem(
-  item: DisplayTranscriptItem,
-): Extract<DisplayTranscriptItem, { kind: "activity_span" }> | null {
-  return item.kind === "activity_span" ? item : null;
 }
 
 function toolItem(
@@ -52,12 +33,6 @@ function workerFileEditItem(
   item: DisplayTranscriptItem,
 ): Extract<DisplayTranscriptItem, { kind: "worker_file_edit" }> | null {
   return item.kind === "worker_file_edit" ? item : null;
-}
-
-function fileEditItem(
-  item: DisplayTranscriptItem,
-): Extract<DisplayTranscriptItem, { kind: "file_edit" }> | null {
-  return item.kind === "file_edit" ? item : null;
 }
 
 function progressCompleteItem(
@@ -108,12 +83,6 @@ function blueprintCardItem(
   return item.kind === "blueprint_card" ? item : null;
 }
 
-function checkpointItem(
-  item: DisplayTranscriptItem,
-): Extract<DisplayTranscriptItem, { kind: "checkpoint" }> | null {
-  return item.kind === "checkpoint" ? item : null;
-}
-
 function workflowBoundaryItem(
   item: DisplayTranscriptItem,
 ): Extract<DisplayTranscriptItem, { kind: "workflow_boundary" }> | null {
@@ -151,7 +120,6 @@ export function TranscriptItemRow(props: {
   messageById: () => ReadonlyMap<string, Message>;
   /** Opening user message per terminal assistant row, resolved once per update. */
   reviewTurns: () => ReadonlyMap<string, string>;
-  layout: TranscriptLayout;
   visibleTurnActive: boolean;
   sessionId?: string | null;
   checkpointClient?: import("../../api/client.ts").LycaonClient | null;
@@ -170,16 +138,10 @@ export function TranscriptItemRow(props: {
   activePendingPhaseId?: string | null;
   recovery?: MessageRecoveryHandlers;
 }) {
-  const notices = useNoticesOptional();
   const item = () => props.item();
-  const layout = () => props.layout;
-  const bubbleText = () => messageBubbleItem(item())?.text ?? "";
   // Keyed host lookups stay memoized in the component body so a streaming
   // update that leaves this row's message unchanged does not re-render it.
-  const chatKey = createMemo(() => {
-    if (layout() !== "chat") return undefined;
-    return (assistantChatItem(item()) ?? userChatItem(item()))?.key;
-  });
+  const chatKey = createMemo(() => (assistantChatItem(item()) ?? userChatItem(item()))?.key);
   const wireRow = createMemo(() => {
     const key = chatKey();
     return key === undefined ? undefined : props.messageById().get(key);
@@ -190,7 +152,7 @@ export function TranscriptItemRow(props: {
   });
   return (
     <Switch>
-      <Match when={layout() === "chat" ? draftChatItem(item()) : null}>
+      <Match when={draftChatItem(item())}>
         {(draft) => (
           <DraftRail
             sessionId={props.sessionId}
@@ -203,7 +165,7 @@ export function TranscriptItemRow(props: {
           />
         )}
       </Match>
-      <Match when={layout() === "chat" ? assistantChatItem(item()) : null}>
+      <Match when={assistantChatItem(item())}>
         {(assistant) => {
           return (
             <>
@@ -237,7 +199,7 @@ export function TranscriptItemRow(props: {
           );
         }}
       </Match>
-      <Match when={layout() === "chat" ? userChatItem(item()) : null}>
+      <Match when={userChatItem(item())}>
         {(user) => {
           const wire = wireRow;
           const pending = () => {
@@ -278,54 +240,20 @@ export function TranscriptItemRow(props: {
           );
         }}
       </Match>
-      <Match when={item().kind === "user" && layout() === "worker"}>
-        <WorkerTranscriptMessageRow
-          role="user"
-          content={bubbleText()}
-          sessionId={props.sessionId}
-          projectId={props.projectId}
-          rootRefs={props.rootRefs}
-          activeRootId={props.activeRootId}
-        />
-      </Match>
-      <Match when={layout() === "worker" ? assistantChatItem(item()) : null}>
-        {(assistant) => (
-          <WorkerTranscriptMessageRow
-            role="assistant"
-            content={assistant().text}
-            grounding={assistant().grounding}
-            navigationRefs={assistant().navigationRefs}
-            messageId={assistant().key}
-            client={props.checkpointClient}
+      <Match when={toolItem(item())}>
+        {(tool) => (
+          <ActivityToolEntry
+            part={tool().part}
+            appStore={props.checkpointAppStore}
+            messages={props.messages}
             sessionId={props.sessionId}
             projectId={props.projectId}
             rootRefs={props.rootRefs}
-            activeRootId={props.activeRootId}
+            client={props.checkpointClient}
           />
         )}
       </Match>
-      <Match when={toolItem(item())}>
-        {(tool) => {
-          const card = () => (
-            <ActivityToolEntry
-              part={tool().part}
-              appStore={props.checkpointAppStore}
-              messages={props.messages}
-              layout={props.layout}
-              sessionId={props.sessionId}
-              projectId={props.projectId}
-              rootRefs={props.rootRefs}
-              client={props.checkpointClient}
-            />
-          );
-          return props.layout === "worker" ? (
-            <div class="den-worker-msg--assistant den-worker-msg">
-              <div class="den-worker-part den-worker-part--tool-card">{card()}</div>
-            </div>
-          ) : card();
-        }}
-      </Match>
-      <Match when={layout() === "chat" ? activityGroupItem(item()) : null}>
+      <Match when={activityGroupItem(item())}>
         {(group) => (
           <ActivityGroupCard
             item={group()}
@@ -339,43 +267,14 @@ export function TranscriptItemRow(props: {
           />
         )}
       </Match>
-      <Match when={layout() === "worker" ? activitySpanItem(item()) : null}>
-        {(span) => (
-          <ActivitySpanRow
-            item={span()}
-            appStore={props.checkpointAppStore}
-            messages={props.messages}
-            layout={props.layout}
-            sessionId={props.sessionId}
-            projectId={props.projectId}
-            rootRefs={props.rootRefs}
-            client={props.checkpointClient}
-          />
-        )}
-      </Match>
       <Match when={workerFileEditItem(item())}>
         {(editItem) => (
-          <FileEditFolds
+          <TranscriptDiffGroup
             folds={editItem().folds}
-            layout={props.layout}
             sessionId={props.sessionId}
             projectId={props.projectId}
             rootRefs={props.rootRefs}
             jobId={null}
-            entryKey={editItem().key}
-          />
-        )}
-      </Match>
-      <Match when={layout() === "worker" ? fileEditItem(item()) : null}>
-        {(editItem) => (
-          <FileEditFolds
-            folds={editItem().folds}
-            omitted={editItem().omitted}
-            layout={props.layout}
-            sessionId={props.sessionId}
-            projectId={props.projectId}
-            rootRefs={props.rootRefs}
-            jobId={props.branchJobId}
             entryKey={editItem().key}
           />
         )}
@@ -479,18 +378,6 @@ export function TranscriptItemRow(props: {
           );
         }}
       </Match>
-      <Match when={layout() === "worker" ? checkpointItem(item()) : null} keyed>
-        {(checkpoint) => (
-          <CheckpointDecisionChicklet
-            projectId={props.projectId}
-            meta={checkpoint.meta}
-            sessionId={props.sessionId}
-            entryKey={checkpoint.key}
-            client={props.checkpointClient}
-            onError={(err) => notices.reportError(err)}
-          />
-        )}
-      </Match>
       <Match when={workflowBoundaryItem(item())}>
         {(boundary) => (
           <WorkflowBoundaryCard
@@ -503,13 +390,13 @@ export function TranscriptItemRow(props: {
           />
         )}
       </Match>
-      <Match when={layout() === "chat" ? timeMarkerItem(item()) : null}>
+      <Match when={timeMarkerItem(item())}>
         {(marker) => <TranscriptTimeMarker item={marker()} />}
       </Match>
-      <Match when={layout() === "chat" ? unreadMarkerItem(item()) : null}>
+      <Match when={unreadMarkerItem(item())}>
         {(marker) => <TranscriptUnreadMarker item={marker()} />}
       </Match>
-      <Match when={layout() === "chat" ? turnTailItem(item()) : null}>
+      <Match when={turnTailItem(item())}>
         {(tail) => <TurnTail item={tail()} />}
       </Match>
       <Match when={fallbackItem(item())}>

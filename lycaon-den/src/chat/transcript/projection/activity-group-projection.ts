@@ -12,7 +12,6 @@ import type {
 } from "./transcript-item-model.ts";
 
 type ActivityGroupProjectionOptions = {
-  verboseMode?: boolean;
   order: TranscriptOrder;
 };
 
@@ -175,7 +174,7 @@ function buildGroupFromSlice(
 /** Project canonically ordered chat items into interval-scoped activity groups. */
 export function projectActivityGroups(
   items: readonly RawTranscriptItem[],
-  { order, verboseMode = false }: ActivityGroupProjectionOptions,
+  { order }: ActivityGroupProjectionOptions,
 ): DisplayTranscriptItem[] {
   const deduped = coalesceCarrierNotes(items, order);
 
@@ -199,7 +198,7 @@ export function projectActivityGroups(
     }
     if (item.kind === "tool" || item.kind === "index_warming" || item.kind === "turn_load") {
       const sliceIndex = slices.length - 1;
-      slices[sliceIndex]!.candidates.push(activityCandidate(item, { layout: "chat", verboseMode }));
+      slices[sliceIndex]!.candidates.push(activityCandidate(item));
       if (item.kind === "tool" && ((item.part.fileEdits?.length ?? 0) > 0 || (item.part.fileEditsOmitted ?? 0) > 0)) {
         deferredFileTools.push({ sliceIndex, item });
       }

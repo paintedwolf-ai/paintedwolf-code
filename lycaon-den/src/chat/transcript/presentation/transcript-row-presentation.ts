@@ -81,23 +81,6 @@ export function transcriptRowPresentation(
       }
       break;
     }
-    case "activity_span": {
-      const spanKey = transcriptDisclosureKey.activitySpan(item.key);
-      if (!isOpen(spanKey)) break;
-      keys.push(spanKey);
-      for (const entry of item.entries) {
-        if (entry.kind === "tool") {
-          keys.push(...toolPresentationKeys(isOpen, entry.part.id));
-        } else if (entry.kind === "turn_load") {
-          // A decision row is a tool card keyed by the row.
-          keys.push(...toolPresentationKeys(isOpen, entry.key));
-        } else {
-          const warmingKey = transcriptDisclosureKey.indexWarming(entry.key);
-          if (isOpen(warmingKey)) keys.push(warmingKey);
-        }
-      }
-      break;
-    }
     case "index_warming":
     case "workflow_feedback":
     case "workflow_explain":
@@ -107,8 +90,7 @@ export function transcriptRowPresentation(
       if (isOpen(key)) keys = [key];
       break;
     }
-    case "worker_file_edit":
-    case "file_edit": {
+    case "worker_file_edit": {
       const groupKey = transcriptDisclosureKey.diffGroup(item.key);
       if (isOpen(groupKey)) {
         keys = [groupKey, ...item.folds.map(fold => transcriptDisclosureKey.diffFile(fold.key)).filter(isOpen)];
@@ -191,21 +173,7 @@ export function transcriptRowPresentationEstimate(
     return total;
   }
 
-  if (item.kind === "activity_span") {
-    if (presentation === TRANSCRIPT_ROW_COLLAPSED_PRESENTATION) {
-      return ACTIVITY_SPAN_BASE_ESTIMATE_PX;
-    }
-    const openChild = item.entries.some((entry) =>
-      entry.kind === "tool" ? isOpen(transcriptDisclosureKey.tool(entry.part.id))
-        : entry.kind === "turn_load" && isOpen(transcriptDisclosureKey.tool(entry.key)),
-    );
-    return (
-      ACTIVITY_SPAN_BASE_ESTIMATE_PX +
-      item.entries.length * ACTIVITY_SPAN_ENTRY_ESTIMATE_PX +
-      (openChild ? 360 : 0)
-    );
-  }
-  if (item.kind === "worker_file_edit" || item.kind === "file_edit") {
+  if (item.kind === "worker_file_edit") {
     const estimate = diffRowEstimate(item.folds.length);
     if (estimate <= 0) return undefined;
     return presentation === TRANSCRIPT_ROW_COLLAPSED_PRESENTATION ? estimate

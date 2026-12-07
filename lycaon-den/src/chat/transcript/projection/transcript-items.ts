@@ -4,11 +4,10 @@ import { blueprintCardViewFromMeta } from "../../../blueprint/blueprint-card-vie
 import { hasLiveCommandActivities } from "../../tool/command-activity-live.ts";
 import { noteToolCallShownInFlight, PROGRAM_ACTIVITY_TOOLS, shouldOmitToolPartFromTranscript, wasToolCallShownInFlight } from "../../tool/tool-transcript-visibility.ts";
 import { foldFileEdits } from "../../file-edit/file-edit-fold.ts";
-import { omitIndexWarmingFromTranscript, projectActivitySpans } from "../../tool/activity-span-model.ts";
+import { omitIndexWarmingFromTranscript } from "../../tool/activity-span-model.ts";
 import { projectActivityGroups } from "./activity-group-projection.ts";
 import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.ts";
 import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
-import type { TranscriptLayout } from "../layout/transcript-layout.ts";
 import { toolPartFromCall, toolPartStableId } from "../../tool/tool-part-model.ts";
 import { isCoordinatorDraftWire } from "./draft-model.ts";
 import { isDenTranscriptMessage, isInternalTranscriptUserMessage, isWorkflowBoundaryMessage } from "./message-transcript.ts";
@@ -30,7 +29,6 @@ function fallbackTranscriptItem(msg: Message): Extract<TranscriptItem, { kind: "
 
 type TranscriptToolBuildOpts = {
   verboseMode: boolean;
-  layout: TranscriptLayout;
   sessionId?: string;
 };
 
@@ -76,7 +74,7 @@ function appendRunningToolsForAssistant(
     if (hasResult) continue;
     if (!call.name?.trim()) continue;
     const sessionId = opts.sessionId;
-    const shownInFlight = sessionId !== undefined && opts.layout === "chat" && !opts.verboseMode &&
+    const shownInFlight = sessionId !== undefined && !opts.verboseMode &&
       PROGRAM_ACTIVITY_TOOLS.has(call.name.toLowerCase()) &&
       (wasToolCallShownInFlight(sessionId, stableId) || hasLiveCommandActivities(sessionId, wireId));
     if (shouldOmitToolPartFromTranscript(undefined, call.name, { ...opts, shownInFlight })) {
@@ -124,6 +122,18 @@ function appendToolResultRow(
   const stableId = toolPartStableId(assistantMessageId, call);
   if (renderedToolKeys.has(stableId)) return;
   const decision = msg.tool_result?.checkpoint_decision;
+  const report = msg.tool_result?.worker_report;
+  if (report) {
+    // The host accepted this close-out: it is the round's answer, not an activity.
+    renderedToolKeys.add(stableId);
+    items.push({
+      kind: "assistant",
+      key: msg.id,
+      text: report.report.brief?.trim() ?? "",
+      grounding: report.grounding,
+    });
+    return;
+  }
   const shownInFlight = opts.sessionId !== undefined && wasToolCallShownInFlight(opts.sessionId, stableId);
   if (!shouldOmitToolPartFromTranscript(msg, call.name, { ...opts, shownInFlight })) {
     const part = toolPartFromCall(
@@ -162,25 +172,21 @@ function applyVerboseTranscriptVisibility(
   if (!shouldShowIndexWarmingInTranscript(opts.verboseMode)) {
     visible = omitIndexWarmingFromTranscript(visible);
   }
-  if (opts.layout !== "worker" && opts.verboseMode !== true) {
+  if (opts.verboseMode !== true) {
     visible = visible.filter((item) => item.kind !== "draft");
   }
   return visible;
 }
 
-/** Apply visibility, then project raw activity into chat groups or worker spans. */
+/** Apply visibility, then project raw activity into interval activity groups. */
 export function finalizeTranscriptItems(
   items: readonly RawTranscriptItem[],
   opts?: TranscriptBuildOptions,
 ): DisplayTranscriptItem[] {
-  const layout = opts?.layout ?? "chat";
   let visible = applyVerboseTranscriptVisibility(items, opts ?? {});
-  if (layout === "worker") {
-    return projectActivitySpans(visible, { layout, verboseMode: opts?.verboseMode });
-  }
-  const order = opts?.order ?? buildTranscriptOrder(opts?.messages ?? [], { layout, verboseMode: opts?.verboseMode });
+  const order = opts?.order ?? buildTranscriptOrder(opts?.messages ?? [], { verboseMode: opts?.verboseMode });
   if (!opts?.order && opts?.messages) visible = sortItemsInOrder(visible, order);
-  return projectActivityGroups(visible, { verboseMode: opts?.verboseMode, order });
+  return projectActivityGroups(visible, { order });
 }
 
 /** Pair tool results with assistant calls by durable parent and call identity. */
@@ -190,12 +196,10 @@ export function messagesToTranscriptItems(
   opts?: TranscriptBuildOptions,
 ): RawTranscriptItem[] {
   const verboseMode = opts?.verboseMode ?? false;
-  const layout = opts?.layout ?? "chat";
   const items: RawTranscriptItem[] = [];
   const renderedToolKeys = new Set<string>();
   const toolOpts: TranscriptToolBuildOpts = {
     verboseMode,
-    layout,
     sessionId: opts?.sessionId,
   };
   const orderedMessages = [...messages].sort(
@@ -249,7 +253,6 @@ export function messagesToTranscriptItems(
     }
 
     const internalCoordinatorRow =
-      layout === "chat" &&
       msg.role === "assistant" &&
       msg.visibility === "internal" &&
       (isCoordinatorDraftWire(msg) || (msg.tool_calls?.length ?? 0) > 0);
@@ -356,9 +359,7 @@ export function messagesToTranscriptItems(
     }
 
     if (msg.role === "assistant") {
-      const slotItem = coordinatorSlotItem(msg, {
-        layout,
-      });
+      const slotItem = coordinatorSlotItem(msg);
       if (slotItem) {
         items.push(slotItem);
         appendRunningToolsForAssistant(

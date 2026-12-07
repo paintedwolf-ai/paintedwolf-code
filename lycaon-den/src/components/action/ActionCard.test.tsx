@@ -43,7 +43,7 @@ function open(container: HTMLElement) {
 
 describe("ActionCard", () => {
   it("states the descriptor's label and row outcome in the row", () => {
-    const { container } = render(() => <ActionCard part={part()} action={descriptor} layout="chat" />);
+    const { container } = render(() => <ActionCard part={part()} action={descriptor} />);
     const row = container.querySelector('[data-testid="action-card"] > button')!;
     expect(row.textContent).toContain(descriptor.label);
     expect(row.textContent).toContain(formatActionRow(descriptor));
@@ -59,7 +59,7 @@ describe("ActionCard", () => {
       ran: { text: "/usr/bin/swift test --filter AuthTests", noun: "command" },
       row: ["result"],
     };
-    const { container } = render(() => <ActionCard part={part()} action={processDescriptor} layout="chat" />);
+    const { container } = render(() => <ActionCard part={part()} action={processDescriptor} />);
     const main = container.querySelector(".den-tool-part-chicklet-main")!;
     const classes = [...main.children].map((child) => child.className);
     expect(classes).toEqual(["den-tool-part-name", "den-tool-part-target", "den-tool-part-outcome"]);
@@ -79,7 +79,7 @@ describe("ActionCard", () => {
       ran: { text: `curl -H 'Authorization: ${ref}' https://example.test`, noun: "command" },
       row: ["result"],
     };
-    const { container } = render(() => <ActionCard part={part()} action={processDescriptor} layout="chat" />);
+    const { container } = render(() => <ActionCard part={part()} action={processDescriptor} />);
     const row = container.querySelector('[data-testid="action-card"] > button')!;
     expect(row.querySelector('[data-testid="tool-part-target"]')?.textContent).toContain(ref);
     expect(row.getAttribute("aria-label")).toContain(ref);
@@ -90,7 +90,7 @@ describe("ActionCard", () => {
     const sessionId = "action-process-settlement";
     const job = { ...part(), status: "running" as const, process: { handle: "p1", running: true } };
     const action: ActionDescriptor = { ...descriptor, status: "running", facts: [], row: [] };
-    const card = render(() => <ActionCard part={job} action={action} layout="chat" sessionId={sessionId} />);
+    const card = render(() => <ActionCard part={job} action={action} sessionId={sessionId} />);
     const shell = card.getByTestId("action-card");
     const exit: BackgroundProcessEvent = { session_id: sessionId, process_id: "p1", stream: "exit", end_offset: 0, running: false, exit_code: 1 };
     applyBackgroundProcessEvent({ ...exit, process_id: "unrelated", activity: { state: "failed", outcome: "Failed · exit 1" } });
@@ -125,7 +125,7 @@ describe("ActionCard", () => {
       facts: [{ kind: "source_observation", source_coverage: [{ folder: "/srv/shared", coverage: "not_observed", reason: "time_budget" }] }],
       row: ["source_observation"],
     };
-    const { container } = render(() => <ActionCard part={part()} action={action} layout="chat" />);
+    const { container } = render(() => <ActionCard part={part()} action={action} />);
     const row = container.querySelector('[data-testid="action-card"] > button')!;
     expect(row.textContent).toContain("File observation incomplete");
     open(container);
@@ -147,7 +147,7 @@ describe("ActionCard", () => {
       row: [],
       opener: undefined,
     };
-    const { container } = render(() => <ActionCard part={part()} action={action} layout="chat" sessionId="chat" projectId="project" client={client} />);
+    const { container } = render(() => <ActionCard part={part()} action={action} sessionId="chat" projectId="project" client={client} />);
     const row = container.querySelector('[data-testid="action-card"] > button')!;
     expect(row.textContent).not.toContain("File observation incomplete");
     expect(get).toHaveBeenCalledWith("project", "chat", "window", expect.any(AbortSignal));
@@ -170,7 +170,7 @@ describe("ActionCard", () => {
       row: [],
       opener: undefined,
     };
-    const { container } = render(() => <ActionCard part={part()} action={action} layout="chat" sessionId="chat" projectId="project" client={client} />);
+    const { container } = render(() => <ActionCard part={part()} action={action} sessionId="chat" projectId="project" client={client} />);
     await get.mock.results[0]?.value.catch(() => {});
     invalidateSourceHistory({ projectId: "project" });
     expect(get).toHaveBeenCalledTimes(1);
@@ -180,7 +180,7 @@ describe("ActionCard", () => {
   it("opens to what ran, the summary, facts, preview and records, in that order and nothing else", () => {
     const summary = <div data-testid="supplied-summary">supplied summary</div>;
     const evidence = { project_id: "project", record_id: "record" };
-    const { container } = render(() => <ActionCard part={part()} action={descriptor} layout="chat" slots={{ summary, evidence }} />);
+    const { container } = render(() => <ActionCard part={part()} action={descriptor} slots={{ summary, evidence }} />);
     open(container);
     const body = container.querySelector('[data-testid="action-card-body"]')!;
     const regions = [...body.children].map((child) => child.getAttribute("data-testid"));
@@ -194,21 +194,21 @@ describe("ActionCard", () => {
   });
 
   it("hands the evidence page the documents its own links open, and only those that exist", () => {
-    const withOutput = render(() => <ActionCard part={part()} action={descriptor} layout="chat" projectId="project" slots={{ evidence: { project_id: "project", record_id: "with-output" } }} />);
+    const withOutput = render(() => <ActionCard part={part()} action={descriptor} projectId="project" slots={{ evidence: { project_id: "project", record_id: "with-output" } }} />);
     open(withOutput.container);
     fireEvent.click(withOutput.getByTestId("briefing-evidence-link"));
     expect(briefingRecordLinks("with-output").map((link) => [link.label, link.document.pane])).toEqual([["Input", "action:row:input"], ["Output", "action:row:output"]]);
     withOutput.unmount();
 
     const silent = { ...part(), output: undefined };
-    const withoutOutput = render(() => <ActionCard part={silent} action={descriptor} layout="chat" projectId="project" slots={{ evidence: { project_id: "project", record_id: "without-output" } }} />);
+    const withoutOutput = render(() => <ActionCard part={silent} action={descriptor} projectId="project" slots={{ evidence: { project_id: "project", record_id: "without-output" } }} />);
     open(withoutOutput.container);
     fireEvent.click(withoutOutput.getByTestId("briefing-evidence-link"));
     expect(briefingRecordLinks("without-output").map((link) => link.label)).toEqual(["Input"]);
   });
 
   it("shows nothing in its body that the descriptor and slots did not supply", () => {
-    const { container } = render(() => <ActionCard part={part()} action={descriptor} layout="chat" />);
+    const { container } = render(() => <ActionCard part={part()} action={descriptor} />);
     open(container);
     const body = container.querySelector('[data-testid="action-card-body"]')!;
     const allowed = [
@@ -233,7 +233,7 @@ describe("ActionCard", () => {
     const network: CardAction = { ...descriptor, facts: [{ kind: "network", hosts: ["a.test", "b.test"], egress: "proxy_only" }], row: ["network"], preview: undefined };
     const { container } = render(() => (
       <NetworkActionContext value={actions}>
-        <ActionCard part={{ ...reached("a.test", "allow"), foldMembers: [reached("b.test", "deny")] }} action={network} layout="chat" />
+        <ActionCard part={{ ...reached("a.test", "allow"), foldMembers: [reached("b.test", "deny")] }} action={network} />
       </NetworkActionContext>
     ));
     open(container);
@@ -251,7 +251,7 @@ describe("ActionCard", () => {
     };
     const shown = (["direct", "local_only", "proxy_only"] as const).map((egress) => {
       const action: CardAction = { ...descriptor, facts: [{ kind: "network", egress }], row: ["network"], preview: undefined };
-      const { container, unmount } = render(() => <ActionCard part={unobserved} action={action} layout="chat" />);
+      const { container, unmount } = render(() => <ActionCard part={unobserved} action={action} />);
       open(container);
       const value = container.querySelector('[data-testid="action-facts"] > [data-kind="network"] dd')?.textContent?.trim() ?? "";
       unmount();
@@ -264,13 +264,13 @@ describe("ActionCard", () => {
   it("shows a live process's own state and Stop in place of its recorded process fact", () => {
     const running: CardAction = { ...descriptor, facts: [{ kind: "process", state: "running", port: 5173 }], row: ["process"] };
     const live: ToolPartView = { ...part(), process: { handle: "job-1", running: true } };
-    const { container } = render(() => <ActionCard part={live} action={running} layout="chat" sessionId="s" />);
+    const { container } = render(() => <ActionCard part={live} action={running} sessionId="s" />);
     open(container);
     const body = container.querySelector('[data-testid="action-card-body"]')!;
     expect(body.querySelector('[data-testid="action-facts"]')).toBeNull();
     expect(body.querySelector('[data-testid="background-process-running"]')?.textContent).toBe("Running · listening on 5173");
     expect(body.querySelector('[data-testid="background-process-stop"]')).not.toBeNull();
-    const recorded = render(() => <ActionCard part={live} action={running} layout="chat" />);
+    const recorded = render(() => <ActionCard part={live} action={running} />);
     open(recorded.container);
     expect(recorded.container.querySelector('[data-testid="action-process"]')).toBeNull();
     expect(recorded.container.querySelector('[data-testid="action-facts"]')?.textContent).toContain("5173");
@@ -279,14 +279,14 @@ describe("ActionCard", () => {
   it("draws only a fold's newest capture", () => {
     const capture = (id: string): ToolPartView => ({ ...part(), id, toolCallId: id, tool: "page_snapshot",
       visual: { id, mime: "image/png", source: "capture", caption: `Capture ${id}`, bytes: "iVBORw0KGgo=" } });
-    const { container } = render(() => <ActionCard part={{ ...capture("one"), foldMembers: [capture("two"), part()] }} action={descriptor} layout="chat" sessionId="s" />);
+    const { container } = render(() => <ActionCard part={{ ...capture("one"), foldMembers: [capture("two"), part()] }} action={descriptor} sessionId="s" />);
     open(container);
     const shown = [...container.querySelectorAll('[data-testid="action-card-body"] [data-testid="transcript-visual-artifact"]')];
     expect(shown.map((node) => node.getAttribute("data-artifact-id"))).toEqual(["two"]);
   });
 
   it("opens a file destination through the project's paths", () => {
-    const { container } = render(() => <ActionCard part={part()} action={{ ...descriptor, opener: { kind: "file", path: "@other/src" } }} layout="chat" projectId="p" />);
+    const { container } = render(() => <ActionCard part={part()} action={{ ...descriptor, opener: { kind: "file", path: "@other/src" } }} projectId="p" />);
     open(container);
     const opener = container.querySelector('[data-testid="action-opener"]')!;
     expect(opener.querySelector('[data-testid="source-path-link"]')?.textContent).toBe("Open in Files");
@@ -294,7 +294,7 @@ describe("ActionCard", () => {
 
   it("keeps its record links mounted when the same descriptor arrives as a new object", () => {
     const [current, setCurrent] = createSignal<CardAction>(descriptor);
-    const { container } = render(() => <ActionCard part={part()} action={current()} layout="chat" projectId="p" />);
+    const { container } = render(() => <ActionCard part={part()} action={current()} projectId="p" />);
     open(container);
     const output = container.querySelector('[data-testid="action-link-output"]');
     const opener = container.querySelector('[data-testid="action-opener"]');
@@ -307,7 +307,7 @@ describe("ActionCard", () => {
   });
 
   it("ends its links with the opener and attaches the output to chat when dragged", () => {
-    const { container } = render(() => <ActionCard part={part()} action={descriptor} layout="chat" projectId="p" sessionId="s" />);
+    const { container } = render(() => <ActionCard part={part()} action={descriptor} projectId="p" sessionId="s" />);
     open(container);
     const links = [...container.querySelectorAll('[data-testid="action-links"] [data-testid]')].map((node) => node.getAttribute("data-testid"));
     expect(links).toEqual(["action-link-input", "action-link-output", "action-opener"]);
@@ -315,7 +315,7 @@ describe("ActionCard", () => {
   });
 
   it("names a fold's further targets beside what ran", () => {
-    const { container } = render(() => <ActionCard part={part()} action={{ ...descriptor, more: 2 }} layout="chat" />);
+    const { container } = render(() => <ActionCard part={part()} action={{ ...descriptor, more: 2 }} />);
     open(container);
     expect(container.querySelector('[data-testid="action-ran"]')?.textContent).toContain("2");
   });
@@ -371,7 +371,7 @@ describe("ActionCard", () => {
         lines_omitted: 3,
       },
     };
-    const { container } = render(() => <ActionCard part={part()} action={diffAction} layout="chat" />);
+    const { container } = render(() => <ActionCard part={part()} action={diffAction} />);
     open(container);
     const preview = container.querySelector('[data-testid="action-preview"]');
     expect(preview?.getAttribute("data-kind")).toBe("diff");
@@ -409,7 +409,7 @@ describe("ActionCard", () => {
       preview: { kind: "output", receipts: [{ program_id: "prog-1", activity_id: "act-1" }] },
     };
     const { container } = render(() => (
-      <ActionCard part={part()} action={receiptAction} layout="chat" sessionId="sess-1" client={client} />
+      <ActionCard part={part()} action={receiptAction} sessionId="sess-1" client={client} />
     ));
     open(container);
     await waitFor(() => {
@@ -454,34 +454,34 @@ describe("ActionCard", () => {
       commandProgram: { id: "prog-cache", state: "completed", activity_revision: rev } as NonNullable<ToolPartView["commandProgram"]>,
     });
 
-    const first = render(() => <ActionCard part={partAtRev(1)} action={settledAction} layout="chat" sessionId="sess-1" client={client} />);
+    const first = render(() => <ActionCard part={partAtRev(1)} action={settledAction} sessionId="sess-1" client={client} />);
     open(first.container);
     await waitFor(() => expect(first.container.querySelector('[data-testid="action-preview"]')?.textContent).toContain("output-v1"));
     expect(getCommandProgramReceipt).toHaveBeenCalledTimes(1);
     first.unmount();
 
     // Remounting at the same settled revision hits the cache.
-    const sameRev = render(() => <ActionCard part={partAtRev(1)} action={settledAction} layout="chat" sessionId="sess-1" client={client} />);
+    const sameRev = render(() => <ActionCard part={partAtRev(1)} action={settledAction} sessionId="sess-1" client={client} />);
     open(sameRev.container);
     await waitFor(() => expect(sameRev.container.querySelector('[data-testid="action-preview"]')?.textContent).toContain("output-v1"));
     expect(getCommandProgramReceipt).toHaveBeenCalledTimes(1);
     sameRev.unmount();
 
     // Remounting at a later revision bypasses the older entry and renders fresh bytes.
-    const nextRev = render(() => <ActionCard part={partAtRev(2)} action={settledAction} layout="chat" sessionId="sess-1" client={client} />);
+    const nextRev = render(() => <ActionCard part={partAtRev(2)} action={settledAction} sessionId="sess-1" client={client} />);
     open(nextRev.container);
     await waitFor(() => expect(nextRev.container.querySelector('[data-testid="action-preview"]')?.textContent).toContain("output-v2"));
     expect(getCommandProgramReceipt).toHaveBeenCalledTimes(2);
     nextRev.unmount();
 
     // Without an authoritative revision token, remounting always fetches fresh output.
-    const unversioned1 = render(() => <ActionCard part={part()} action={settledAction} layout="chat" sessionId="sess-1" client={client} />);
+    const unversioned1 = render(() => <ActionCard part={part()} action={settledAction} sessionId="sess-1" client={client} />);
     open(unversioned1.container);
     await waitFor(() => expect(unversioned1.container.querySelector('[data-testid="action-preview"]')?.textContent).toContain("unversioned-1"));
     expect(getCommandProgramReceipt).toHaveBeenCalledTimes(3);
     unversioned1.unmount();
 
-    const unversioned2 = render(() => <ActionCard part={part()} action={settledAction} layout="chat" sessionId="sess-1" client={client} />);
+    const unversioned2 = render(() => <ActionCard part={part()} action={settledAction} sessionId="sess-1" client={client} />);
     open(unversioned2.container);
     await waitFor(() => expect(unversioned2.container.querySelector('[data-testid="action-preview"]')?.textContent).toContain("unversioned-2"));
     expect(getCommandProgramReceipt).toHaveBeenCalledTimes(4);
@@ -510,7 +510,7 @@ describe("ActionCard", () => {
     for (const tool of retired) {
       const p = { ...part(), tool, output: JSON.stringify({ status: "completed" }) };
       const { container, unmount } = render(() => (
-        <ActionCard part={p} action={pendingAction(p)} layout="chat" />
+        <ActionCard part={p} action={pendingAction(p)} />
       ));
       expect(container.querySelector('[data-testid="action-card"]'), tool).not.toBeNull();
       unmount();

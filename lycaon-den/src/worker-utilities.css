@@ -20,47 +20,6 @@ flex-shrink: 0;
 }
 
 
-@utility den-worker-msg {
-display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-
-@utility den-worker-msg-header {
-display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: var(--text-den-overline);
-  font-weight: 600;
-  color: var(--den-text-muted);
-}
-
-
-@utility den-worker-part {
-font-size: var(--text-den-body);
-  line-height: 1.5;
-  margin: 0;
-}
-
-
-@utility den-worker-part--text {
-word-wrap: break-word;
-  color: var(--den-text);
-  &:not(:has(.markdown-body)) {
-    white-space: pre-wrap;
-  }
-}
-
-
-@utility den-worker-part--tool-card {
-align-self: stretch;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-}
-
-
 /* Rows carry their own seams, so the list spaces nothing and both of
    VirtualCardList's layouts read the same. */
 @utility den-worker-transcript {
@@ -405,21 +364,6 @@ margin-left: 8px;
 }
 
 
-
-.den-worker-msg--user .den-worker-msg-role { color: var(--den-text); }
-
-.den-worker-msg--user .den-worker-part--text {
-  background: var(--den-user-prompt-fill);
-  padding: 8px 10px;
-  border-radius: var(--den-radius);
-  border: 1px solid var(--den-user-prompt-border);
-}
-
-.den-worker-part--tool-card
-  .den-tool-part:not([data-expanded="true"]):not([data-accordion-row]) {
-  align-self: flex-start;
-  width: auto;
-}
 
 .den-worker-transcript-activity .den-worker-transcript {
   padding: 0;

@@ -112,13 +112,13 @@ function leaves(items: readonly DisplayTranscriptItem[], messages: readonly Mess
   };
   const out: Leaf[] = [];
   for (const item of items) {
-    if (item.kind === "activity_span" || item.kind === "activity_group") {
+    if (item.kind === "activity_group") {
       for (const entry of item.entries) {
         if (entry.kind === "tool") out.push({ key: entry.part.id, kind: "call", step: entry.part.assistantMessageId });
       }
     } else if (item.kind === "tool") {
       out.push({ key: item.part.id, kind: "call", step: item.part.assistantMessageId });
-    } else if (item.kind === "file_edit" || item.kind === "worker_file_edit") {
+    } else if (item.kind === "worker_file_edit") {
       out.push({ key: item.key, kind: "diff", step: item.key });
     } else {
       out.push({ key: item.key, kind: "row", step: stepOf(item.key) });
@@ -133,7 +133,7 @@ function disturbances(states: readonly Message[][], verboseMode: boolean): strin
   const found: string[] = [];
   let drawn: Leaf[] = [];
   states.forEach((messages, event) => {
-    const now = leaves(project(messages, undefined, { verboseMode, layout: "chat" })[0]!, messages);
+    const now = leaves(project(messages, undefined, { verboseMode })[0]!, messages);
     const position = new Map(now.map((leaf, index) => [leaf.key, index]));
     const before = new Set(drawn.map((leaf) => leaf.key));
     const surviving = drawn.filter((leaf) => position.has(leaf.key));
@@ -183,7 +183,7 @@ describe("transcript row stability", () => {
         createTranscriptDisplayProjector()(
           [row({ id: "a1", role: "assistant", ord: 1, visibility, tool_calls: [call] })],
           undefined,
-          { layout: "chat" },
+          {},
         )[0]!,
         [],
       ).filter((leaf) => leaf.kind === "call").length;

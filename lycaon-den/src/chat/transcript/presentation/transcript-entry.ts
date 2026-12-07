@@ -157,17 +157,6 @@ function collectTranscriptEntryKeys(item: TranscriptItem, keys: Set<string>): vo
       }
       break;
     }
-    case "activity_span": {
-      keys.add(activitySpanEnterFadeKey(key));
-      // Fold identity comes from the first write, so diffs keep their part keys.
-      for (const part of activitySpanToolParts(item.entries)) {
-        collectToolPartEntryKeys(part, keys);
-      }
-      for (const entry of item.entries) {
-        if (entry.kind === "turn_load") keys.add(entry.key);
-      }
-      break;
-    }
     default:
       break;
   }
@@ -200,12 +189,11 @@ export function transcriptEntryKeysFromMessages(
   const verboseMode = untrack(() => verboseModePref());
   const items = finalizeTranscriptItems(
     messagesToTranscriptItems(messages, {
-      layout: "chat",
       turnLoads,
       sessionId,
       verboseMode,
     }),
-    { layout: "chat", verboseMode, messages },
+    { verboseMode, messages },
   );
   const keys = new Set<string>();
   for (const item of items) collectTranscriptEntryKeys(item, keys);
