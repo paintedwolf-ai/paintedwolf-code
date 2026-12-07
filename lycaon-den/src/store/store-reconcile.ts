@@ -1,4 +1,4 @@
-import { $PROXY, reconcile } from "solid-js";
+import { $PROXY, reconcile, snapshot } from "solid-js";
 import {
   invalidateTranscriptWindowCache,
   type TranscriptWindow,
@@ -15,6 +15,12 @@ function ownShallowCopy<T>(value: T): T {
   return value;
 }
 
+function plainValue<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== "object") return value;
+  // Unwrap store and `currentView` proxies (including nested ones) so `reconcile` never adopts a proxy into itself.
+  return snapshot(value);
+}
+
 /**
  * Reconciles an object or array field on a Solid store draft in place via
  * Solid's own `reconcile`, falling back to an owned shallow copy when the slot
@@ -26,27 +32,28 @@ export function reconcileStoreSlot<T extends object, K extends keyof T>(
   next: T[K],
   idKey: string | null = null,
 ): void {
+  const incoming = plainValue(next);
   const current = target[key];
   if (
     !isStoreProxy(current) ||
-    next === null ||
-    next === undefined ||
-    typeof next !== "object" ||
-    Array.isArray(current) !== Array.isArray(next)
+    incoming === null ||
+    incoming === undefined ||
+    typeof incoming !== "object" ||
+    Array.isArray(current) !== Array.isArray(incoming)
   ) {
     // Shallow-copy plain containers so Solid's store never claims caller-owned objects.
-    target[key] = ownShallowCopy(next);
+    target[key] = ownShallowCopy(incoming);
     return;
   }
   if (idKey !== null && !Array.isArray(current)) {
     const curId = (current as Record<string, unknown>)[idKey];
-    const nextId = (next as Record<string, unknown>)[idKey];
+    const nextId = (incoming as Record<string, unknown>)[idKey];
     if (curId !== undefined && curId !== nextId) {
-      target[key] = ownShallowCopy(next);
+      target[key] = ownShallowCopy(incoming);
       return;
     }
   }
-  reconcile(next as never, idKey)(current as never);
+  reconcile(incoming as never, idKey)(current as never);
 }
 
 /**
@@ -60,12 +67,13 @@ export function reconcileTranscriptWindow(
   preserveRevision = false,
 ): void {
   if (target === next) return;
+  const plainNext = plainValue(next);
   const incoming = preserveRevision
-    ? next
-    : { ...next, revision: Math.max(target.revision ?? 0, next.revision ?? 0) + 1 };
+    ? plainNext
+    : { ...plainNext, revision: Math.max(target.revision ?? 0, plainNext.revision ?? 0) + 1 };
   if (!isStoreProxy(target)) {
     Object.assign(target, incoming);
-    if (preserveRevision && next.revision === undefined) delete target.revision;
+    if (preserveRevision && plainNext.revision === undefined) delete target.revision;
     invalidateTranscriptWindowCache(target);
     return;
   }
