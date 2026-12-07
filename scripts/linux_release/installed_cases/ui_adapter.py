@@ -199,8 +199,31 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
     deadline = time.monotonic() + timeout
     expanded = getattr(ui.api, 'STATE_EXPANDED', None)
     forward = ('AI providers', 'Add a provider', 'Settings')
+    previous = None
+    route = []
+    ui.app.observations['provider_route_states'] = route
+
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         buttons, _ = _visible_controls(ui, min(deadline, time.monotonic() + 5.0))
+        node = buttons.get('Settings')
+        if node is not None:
+            facts = {'expanded': expanded is not None and node.getState().contains(expanded),
+                     'previous': previous is not None,
+                     'same_accessible': previous is not None and ui._same_accessible(previous, node),
+                     'previous_defunct': previous is not None and previous.getState().contains(ui.api.STATE_DEFUNCT),
+                     'controls': sorted(set(buttons) & (SETTLED_SHELL_BUTTONS | {'Add a provider', 'Layout', 'General', 'Debug', 'Close settings', 'Get started', 'Continue'}))}
+            ancestor = node
+            facts['dialog_ancestor'] = False
+            for _ in range(24):
+                if ancestor is None:break
+                if ancestor.getRole() == ui.api.ROLE_DIALOG:
+                    facts['dialog_ancestor'] = True
+                    break
+                ancestor = ancestor.parent
+            if len(route)<10 and (not route or route[-1]!=facts):
+                route.append(facts)
+            if not facts['dialog_ancestor'] and previous is not None and facts['previous_defunct'] and not facts['same_accessible'] and not facts['expanded'] and 'Settings' not in forward and 'AI providers' in forward:
+                forward = ('AI providers', 'Add a provider', 'Settings')
         if 'Add AI provider' in buttons:
             return nav
         for label in forward:
@@ -210,7 +233,11 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
             if label == 'Settings' and expanded is not None and node.getState().contains(expanded):
                 continue
             # The Settings action toggles a fold. Wait for an accepted transition to render.
+            if label == 'Settings' and facts['dialog_ancestor']:
+                continue
             if _activate_control(node):
+                if label == 'Settings':
+                    previous = node
                 nav.append(label)
                 forward = forward[:forward.index(label)]
                 break
@@ -232,6 +259,7 @@ def _open_provider_form(ui) -> list[str]:
                 'onboarding_actions': onboarding[-8:],
                 'settings_navigation': navigation,
                 'visible_route_controls': sorted(buttons.keys() & (SETTLED_SHELL_BUTTONS | {'Add a provider'})),
+                'route_states': ui.app.observations.get('provider_route_states', []),
             }
             error.observations = observations
         raise
