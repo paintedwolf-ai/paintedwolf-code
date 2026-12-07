@@ -140,8 +140,10 @@ def _require_ok(result: dict, label: str) -> str:
 
 
 def _git_region(ui, chip):
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + 4
+    disclosure = {}
     while time.monotonic() < deadline:
+        disclosure['expanded'] = chip.getState().contains(ui.api.STATE_EXPANDED)
         relations = chip.getRelationSet()
         if len(relations) > 32:
             raise CaseUnavailable('installed Git control has an unbounded accessibility relation set')
@@ -151,12 +153,25 @@ def _git_region(ui, chip):
             if relation.getNTargets() != 1:
                 raise CaseUnavailable('installed Git control does not identify a unique panel')
             node = relation.getTarget(0)
-            if (node.get_application() == chip.get_application()
-                    and node.getRole() == ui.api.ROLE_LANDMARK and node.name == 'Git'
-                    and ui.visible(node)):
+            state = node.getState()
+            same_window = node.get_application() == chip.get_application()
+            named_region = node.getRole() == ui.api.ROLE_LANDMARK and node.name == 'Git'
+            showing = state.contains(ui.api.STATE_SHOWING)
+            defunct = state.contains(ui.api.STATE_DEFUNCT)
+            disclosure['controlled_region'] = {
+                'same_application': same_window, 'named_region': named_region,
+                'showing': showing, 'defunct': defunct,
+            }
+            # Non-interactive containers need not report enabled and sensitive.
+            # The signing controls inside this region are checked independently.
+            if same_window and named_region and showing and not defunct:
                 return node
         time.sleep(0.05)
-    return ui.find(ui.api.ROLE_LANDMARK, 'Git')
+    try:
+        return ui.find(ui.api.ROLE_LANDMARK, 'Git')
+    except CaseUnavailable as error:
+        error.observations = {**getattr(error, 'observations', {}), 'git_disclosure': disclosure}
+        raise
 
 
 def _find_signing_checkbox(ui, panel):

@@ -172,6 +172,7 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                 panel.name = 'Git'
                 panel.get_application.return_value = git_chip.get_application.return_value
                 panel.getRole.return_value = ui.api.ROLE_LANDMARK
+                panel.getState.return_value.contains.side_effect = lambda state: state == ui.api.STATE_SHOWING
                 git_chip.getRelationSet.return_value = [region]
                 ui.descendants.return_value = [checkbox]
                 ui.api.ROLE_CHECK_BOX = 7
