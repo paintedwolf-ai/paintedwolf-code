@@ -48,6 +48,20 @@ describe("ScrollportMotion layout reads under direct input", () => {
     expect(fixture.scrollHeightReads()).toBe(0);
   });
 
+  it("bounds a wheel at the content end as the composer gives the viewport more space", () => {
+    stubAnimationFrames();
+    const { host, motion, viewport } = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
+    motion.notifyLayoutMutated();
+    motion.input.noteNativeInput("wheel");
+    for (const height of [700, 775, 875]) {
+      Object.defineProperty(viewport, "clientHeight", { value: height, configurable: true });
+      motion.notifyLayoutMutated();
+      expect(viewport.scrollTop).toBe(2000 - height);
+      expect(extentHoldPx(viewport)).toBe(0);
+    }
+    unbindScrollportMotion(host);
+  });
+
   it("keeps one settle timer and one quiet timer through a wheel stream", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     stubAnimationFrames();
