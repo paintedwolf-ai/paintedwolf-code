@@ -204,10 +204,20 @@ func TestEveryLabeledToolIsDescribed(t *testing.T) {
 	}
 }
 
-func TestWorkerToolsKeepTheirOwnCard(t *testing.T) {
+func TestWorkerToolsAreDescribedAsOrdinaryActions(t *testing.T) {
 	for _, tool := range []string{"task", "delegate_dispatch"} {
-		if ForCall(api.ToolCall{Name: tool}) != nil || ForResult(ResultInput{Result: api.ToolResult{Tool: tool, Content: "x"}}) != nil {
-			t.Fatalf("%s was described", tool)
+		call := ForCall(api.ToolCall{Name: tool, Args: map[string]any{"name": "auditor"}})
+		if call == nil || call.Label != "Start worker" || call.RowTarget != "auditor" {
+			t.Fatalf("%s call descriptor = %+v, want Start worker / auditor", tool, call)
+		}
+		res := ForResult(ResultInput{Result: api.ToolResult{
+			Tool:     tool,
+			ToolArgs: map[string]any{"name": "auditor"},
+			Dispatch: &api.ToolDispatch{WorkerID: "job-1", AgentType: "implementer"},
+			Content:  "x",
+		}})
+		if res == nil || res.Label != "Start worker" || res.RowTarget != "auditor" {
+			t.Fatalf("%s result descriptor = %+v, want Start worker / auditor", tool, res)
 		}
 	}
 }
