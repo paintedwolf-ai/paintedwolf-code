@@ -4,8 +4,10 @@ import (
 	"context"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // DeferredGate requires approval until Seal attaches the policy producers.
@@ -176,6 +178,96 @@ func (d *DeferredGate) ForgetSession(chatSessionID string) {
 		inner.ForgetSession(chatSessionID)
 	}
 }
+
+func (d *DeferredGate) storeInner() hitl.CapabilityGrantStore {
+	store, _ := d.inner().(hitl.CapabilityGrantStore)
+	return store
+}
+
+func (d *DeferredGate) PathGrants(session, project string) []pathgrant.Path {
+	src, ok := d.inner().(interface {
+		PathGrants(session, project string) []pathgrant.Path
+	})
+	if !ok {
+		return nil
+	}
+	return src.PathGrants(session, project)
+}
+
+func (d *DeferredGate) PortGrants(session, project string) []hitl.LocalPort {
+	src, ok := d.inner().(interface {
+		PortGrants(session, project string) []hitl.LocalPort
+	})
+	if !ok {
+		return nil
+	}
+	return src.PortGrants(session, project)
+}
+
+func (d *DeferredGate) FindGrantByID(id string) (hitl.ApprovalGrant, bool) {
+	store := d.storeInner()
+	if store == nil {
+		return hitl.ApprovalGrant{}, false
+	}
+	return store.FindGrantByID(id)
+}
+
+func (d *DeferredGate) RestoreUnavailableSocketGrant(grant hitl.ApprovalGrant) bool {
+	store := d.storeInner()
+	return store != nil && store.RestoreUnavailableSocketGrant(grant)
+}
+
+func (d *DeferredGate) RetireSocketGrant(chatSessionID, grantID, bindingKey string) {
+	if store := d.storeInner(); store != nil {
+		store.RetireSocketGrant(chatSessionID, grantID, bindingKey)
+	}
+}
+
+func (d *DeferredGate) HasOnceGrant(key string) bool {
+	store := d.storeInner()
+	return store != nil && store.HasOnceGrant(key)
+}
+
+func (d *DeferredGate) ConsumeOnceGrant(key string, check func(hitl.ApprovalGrant) error) (hitl.ApprovalGrant, bool, error) {
+	store := d.storeInner()
+	if store == nil {
+		return hitl.ApprovalGrant{}, false, nil
+	}
+	return store.ConsumeOnceGrant(key, check)
+}
+
+func (d *DeferredGate) RevokeOnceGrantByKey(key string) bool {
+	store := d.storeInner()
+	return store != nil && store.RevokeOnceGrantByKey(key)
+}
+
+func (d *DeferredGate) ControlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit {
+	store := d.storeInner()
+	if store == nil {
+		return nil
+	}
+	return store.ControlPlanePermit(identity, binding, actionDigest)
+}
+
+func (d *DeferredGate) ReleaseRun(chatSessionID string) {
+	if store := d.storeInner(); store != nil {
+		store.ReleaseRun(chatSessionID)
+	}
+}
+
+func (d *DeferredGate) ReleaseOnceCategory(chatSessionID, category string) {
+	if store := d.storeInner(); store != nil {
+		store.ReleaseOnceCategory(chatSessionID, category)
+	}
+}
+
+func (d *DeferredGate) Close() {
+	if store := d.storeInner(); store != nil {
+		store.Close()
+	}
+}
+
+var _ hitl.CapabilityGrantStore = (*DeferredGate)(nil)
 
 // GateBuilder collects startup producers before constructing the gate once.
 type GateBuilder struct {
