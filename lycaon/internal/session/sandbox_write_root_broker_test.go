@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -1183,6 +1184,7 @@ func TestSandboxPathGrantsReachConfinementLive(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("live confinement requires darwin or linux")
 	}
+	admissiontest.Enable(t)
 	testutil.RequireConfinement(t, confine.Available())
 	python := "/usr/bin/python3"
 	if _, err := os.Stat(python); err != nil {

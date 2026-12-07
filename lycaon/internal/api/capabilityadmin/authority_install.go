@@ -70,6 +70,14 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 			if grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
 				return nil, fmt.Errorf("directory creation requires a write path predicate")
 			}
+			for _, existing := range s.Gate.ListGrants(grant.ChatSessionID) {
+				if existing.ID == grant.ID && existing.Predicate.Path != nil &&
+					existing.Predicate.Path.Path == grant.Predicate.Path.Path &&
+					existing.Predicate.Path.Access == grant.Predicate.Path.Access &&
+					existing.Predicate.Path.Tree == grant.Predicate.Path.Tree {
+					return nil, nil
+				}
+			}
 			for _, dir := range delta.CreateDirectories {
 				if dir.Path != grant.Predicate.Path.Path {
 					undoDirectories()
