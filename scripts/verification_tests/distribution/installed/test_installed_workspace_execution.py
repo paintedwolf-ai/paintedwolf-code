@@ -174,6 +174,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
                 patch.object(workspace, 'require_find_status') as require_status:
             workspace.verify_search_and_review(Mock(), path, observations)
         require_status.assert_called_once_with(ui, '1 of 1')
+        ui.click.assert_any_call('Review', role=ui.api.ROLE_TOGGLE_BUTTON)
         self.assertEqual(observations['search']['matches'], 1)
         self.assertEqual(observations['review'], {'file': path.name, 'open_diffs': True, 'marked_seen': True})
         ui.find.assert_called_with(ui.api.ROLE_PUSH_BUTTON, 'Mark fixture.txt unseen')

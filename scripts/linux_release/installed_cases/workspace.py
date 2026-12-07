@@ -260,7 +260,7 @@ def verify_search_and_review(app, path: Path, observations: dict) -> None:
         require_find_status(ui, '1 of 1')
         observations['search'] = {'navigation': 'Find next', 'matches': 1, 'selected_match': 1}
         ui.click('Close find')
-        ui.click('Review')
+        ui.click('Review', role=ui.api.ROLE_TOGGLE_BUTTON)
         scope = 'Scope: New since you looked'
         ui.click(scope)
         checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Mark my edits')
