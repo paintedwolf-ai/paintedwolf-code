@@ -225,7 +225,13 @@ class PureWaylandSession:
                     break
                 time.sleep(0.2)
             if "SWAYSOCK" not in self.env or "WAYLAND_DISPLAY" not in self.env:
-                raise CaseUnavailable("headless-sway-failed-to-initialize")
+                raise CaseUnavailable("headless-sway-failed-to-initialize", {
+                    "runtime_bytes": len(os.fsencode(runtime)),
+                    "sway_socket_bytes": len(os.fsencode(runtime / f"sway-ipc.{os.getuid()}.{self._sway_proc.pid}.sock")),
+                    "sway_returncode": self._sway_proc.poll(),
+                    "dbus_socket_present": dbus_sock.is_socket(),
+                    "runtime_entries": sorted(p.name[:96] for p in runtime.iterdir())[:16],
+                })
 
             subprocess.run(
                 [
