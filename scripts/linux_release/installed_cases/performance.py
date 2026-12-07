@@ -20,6 +20,7 @@ from .security_boundary import successful_invocation
 from .workflow import ToolTurn, accepted, wait_settled
 
 SAMPLES = 20
+TIME_BUDGET_SECONDS = 1500  # ten-minute soak plus two idle windows and launch
 BUDGET_PATH = Path(__file__).resolve().parents[3] / 'lycaon/cmd/lycaon-perf/budgets.json'
 SOFTWARE_RENDERER_TOKENS = ('llvmpipe', 'softpipe', 'swrast', 'swiftshader', 'lavapipe')
 GPU_DEVICE_PREFIXES = ('/dev/dri/renderD', '/dev/dri/card', '/dev/nvidia')
