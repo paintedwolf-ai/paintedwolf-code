@@ -3,7 +3,6 @@ package tools
 import (
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/isolation"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
 
 	"net"
 	"os"
@@ -212,6 +211,15 @@ func (r *memorySocketRuntime) ConsumePermit(identity hitl.EffectPermitIdentity, 
 // A resolved capability request without a host permit never reaches the
 // confine request: sockets and direct IP each refuse with their typed code,
 // and a request with neither carries no socket or direct-IP facts.
+type emptyDirectIPRuntime struct{}
+
+func (emptyDirectIPRuntime) IssuePermit(hitl.EffectPermitIdentity, string, string, string) {}
+func (emptyDirectIPRuntime) ConsumePermit(hitl.EffectPermitIdentity, string, string, string) (bool, error) {
+	return false, nil
+}
+func (emptyDirectIPRuntime) Authorized(hitl.EffectPermitIdentity, string) bool { return false }
+func (emptyDirectIPRuntime) LeaseCovers(string, hitl.DirectIPLease) bool       { return false }
+
 func TestConfineRequestForSpawnIgnoresForgedRawRequest(t *testing.T) {
 	dir := shortTempDir(t)
 	sock := filepath.Join(dir, "s.sock")
@@ -223,8 +231,7 @@ func TestConfineRequestForSpawnIgnoresForgedRawRequest(t *testing.T) {
 	g, err = confine.CaptureSocketGrant(ctx, g)
 	testutil.FailErr(t, "capture socket", err)
 	identity := InvocationIdentity{SessionID: "sess", ToolCallID: "call-1"}
-	sockets := approvalstate.NewSocketCapabilityRuntime()
-	t.Cleanup(sockets.Close)
+	sockets := &memorySocketRuntime{}
 
 	tctx := ToolContext{Identity: identity}
 	req, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir})
@@ -245,7 +252,7 @@ func TestConfineRequestForSpawnIgnoresForgedRawRequest(t *testing.T) {
 	tctx.Socket = InvocationSocket{}
 	tctx.Direct = InvocationDirect{
 		DirectIPRequested: true, DirectIPActionDigest: "action-digest", DirectIPRequestDigest: "request",
-		DirectIPConfineDigest: "confinement", DirectIPCapabilityRuntime: approvalstate.NewDirectIPCapabilityRuntime(),
+		DirectIPConfineDigest: "confinement", DirectIPCapabilityRuntime: emptyDirectIPRuntime{},
 	}
 	if _, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir}); reject == nil || reject.Code != isolation.CodeDirectIPAuthorizationChanged {
 		t.Fatalf("direct IP without a permit = %+v, want %s", reject, isolation.CodeDirectIPAuthorizationChanged)
