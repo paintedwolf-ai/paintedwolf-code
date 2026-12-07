@@ -242,8 +242,20 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
             desktop_git_lfs_signing._find_signing_checkbox(ui, object())
         self.assertEqual(failure.exception.observations['git_panel']['signing_checkbox_count'], 2)
         ui.visible.return_value = False
-        with self.assertRaises(CaseUnavailable):
-            desktop_git_lfs_signing._find_signing_checkbox(ui, object())
+        with mock.patch.object(desktop_git_lfs_signing.time, 'monotonic', side_effect=[0, 1, 16]):
+            with self.assertRaises(CaseUnavailable):
+                desktop_git_lfs_signing._find_signing_checkbox(ui, object())
+
+    def test_waits_for_git_status_to_expose_signing(self):
+        ui = mock.MagicMock()
+        checkbox = mock.MagicMock()
+        checkbox.name = 'Sign commit'
+        checkbox.getRole.return_value = 7
+        ui.api.ROLE_CHECK_BOX = 7
+        ui.descendants.side_effect = [[], [checkbox]]
+        with mock.patch.object(desktop_git_lfs_signing.time, 'sleep') as wait:
+            self.assertIs(desktop_git_lfs_signing._find_signing_checkbox(ui, object()), checkbox)
+        wait.assert_called_once_with(0.1)
 
     def test_desktop_signing_fixture_preserves_a_preexisting_global_config(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -175,17 +175,23 @@ def _git_region(ui, chip):
 
 
 def _find_signing_checkbox(ui, panel):
-    controls = []
-    matches = []
-    for node in ui.descendants(panel):
-        name, role = node.name, int(node.getRole())
-        visible = ui.visible(node)
-        if isinstance(name, str) and 0 < len(name) <= 120 and len(controls) < 36:
-            controls.append({'role': role, 'name': name, 'showing': visible})
-        if name == 'Sign commit' and role == ui.api.ROLE_CHECK_BOX and visible:
-            matches.append(node)
-    if len(matches) == 1:
-        return matches[0]
+    controls, matches = [], []
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        controls, matches = [], []
+        for node in ui.descendants(panel, deadline):
+            name, role = node.name, int(node.getRole())
+            visible = ui.visible(node)
+            if isinstance(name, str) and 0 < len(name) <= 120 and len(controls) < 36:
+                controls.append({'role': role, 'name': name, 'showing': visible})
+            if name == 'Sign commit' and role == ui.api.ROLE_CHECK_BOX and visible:
+                matches.append(node)
+        if len(matches) == 1:
+            return matches[0]
+        if matches:
+            break
+        # The region and branch can render before the checkout status arrives.
+        time.sleep(0.1)
     error = CaseUnavailable('installed Git region did not expose one visible signing checkbox')
     error.observations = {'git_panel': {'controls': controls, 'signing_checkbox_count': len(matches)}}
     raise error
