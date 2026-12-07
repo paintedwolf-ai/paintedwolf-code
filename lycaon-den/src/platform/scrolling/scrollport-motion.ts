@@ -41,6 +41,8 @@ class ScrollportMotion {
   private readonly stopOffsetObservation: () => void;
   private readonly pressAnchor: ScrollportPressAnchor;
   private readonly trace: ScrollportTrace;
+  private activeCloseChanges = 0;
+  private closeChangeSettling = false;
   private pendingCorrectionLease: ExtentLease | undefined;
   private pendingCorrectionFloor = 0;
 
@@ -116,11 +118,24 @@ class ScrollportMotion {
     });
   }
 
+  private isDeclaredCloseActive(): boolean {
+    return this.activeCloseChanges > 0 || this.closeChangeSettling;
+  }
+
+  private readonly finishCloseChangeSettle = (): void => {
+    this.closeChangeSettling = false;
+  };
+
   declareHeightChange(shell: HTMLElement, direction: "open" | "close"): DeclaredHeightChange {
     this.input.reconcileLease();
     const closing = direction === "close";
     if (this.extent.extentHoldAppliedPx === 0) {
       this.tail.releaseContractionLease("declareHeightChange");
+      if (closing && !this.input.nativeStreamLive() && !this.input.isThumbGestureActive()) {
+        // A quiet prior wheel's grace lease holds no spacer; drop it so a declared close
+        // follows the painted tail in one motion without a mid-close clamp-and-restore bounce.
+        if (this.input.isDirectInputActive()) this.input.interruptDirectInput();
+      }
       if (closing && !this.input.isDirectInputActive()) {
         if (this.tail.glidingToTail) this.cancelReveal();
         // A declared close holds no range past the painted tail.
@@ -128,6 +143,11 @@ class ScrollportMotion {
       }
     }
     this.trace.beginDisclosure(this.pressAnchor.active || this.tail.glidingToTail);
+    if (closing) {
+      this.activeCloseChanges += 1;
+      this.closeChangeSettling = false;
+      cancelScrollportFrame(this.viewport, this.finishCloseChangeSettle);
+    }
     const change = closing && this.tail.isTailPinned()
       ? undefined
       : this.pressAnchor.declare(shell);
@@ -136,8 +156,15 @@ class ScrollportMotion {
       end: () => {
         if (ended) return;
         ended = true;
+        if (closing) {
+          this.activeCloseChanges = Math.max(0, this.activeCloseChanges - 1);
+        }
         change?.end();
         this.trace.endDisclosure(this.pressAnchor.active || this.tail.glidingToTail);
+        if (closing && this.activeCloseChanges === 0 && !this.disposed) {
+          this.closeChangeSettling = true;
+          scheduleScrollportFrame(this.viewport, "measure", this.finishCloseChangeSettle);
+        }
       },
     };
   }
@@ -214,7 +241,10 @@ class ScrollportMotion {
           !this.extent.canRetainExtent() ||
           this.input.isThumbGestureActive() ||
           (!coveredByLease &&
-            (this.pressAnchor.active || this.tail.isTailPinned() || this.tail.tailRangeReleased))
+            (this.isDeclaredCloseActive() ||
+              this.pressAnchor.active ||
+              this.tail.isTailPinned() ||
+              this.tail.tailRangeReleased))
         ) {
           if (this.pressAnchor.active) this.pressAnchor.end();
           this.intendedOffsetY = nativeOffset;
@@ -588,6 +618,9 @@ class ScrollportMotion {
     this.tail.dispose();
     this.commitHandlers.clear();
     this.stopOffsetObservation();
+    this.activeCloseChanges = 0;
+    this.closeChangeSettling = false;
+    cancelScrollportFrame(this.viewport, this.finishCloseChangeSettle);
     this.clampDetected = false;
     cancelScrollportFrame(this.viewport, this.runLayoutCorrection);
     this.releasePendingCorrection("dispose");
@@ -623,7 +656,10 @@ class ScrollportMotion {
         this.scheduleLayoutCorrection();
       }
       this.tail.noteLayoutContraction(
-        !this.pressAnchor.active && !this.pendingCorrectionLease && !clampedOnLayout,
+        !this.isDeclaredCloseActive() &&
+          !this.pressAnchor.active &&
+          !this.pendingCorrectionLease &&
+          !this.clampDetected,
       );
       this.extent.refreshRetainedExtent("notifyLayoutMutated");
       if (isStreamScrollDebugEnabled()) {

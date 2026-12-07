@@ -399,4 +399,80 @@ describe("ScrollportMotion single measure-phase layout correction", () => {
     expect(commits).toEqual([{ source: "layout_compensation", top: 1998 }]);
     unbindScrollportMotion(fixture.host);
   });
+
+  it("never acquires undeclared_contraction or oscillates when a declared close outlives prior wheel settle", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const frames = stubAnimationFrames();
+    const fixture = createScrollportFixture({
+      clientHeight: 558,
+      initialScrollHeight: 1934,
+      initialScrollTop: 1376,
+    });
+    document.body.append(fixture.host);
+    fixture.motion.tail.setTailPin(() => false);
+
+    const shell = document.createElement("div");
+    fixture.viewport.append(shell);
+    const commits: Array<{ source: string; top: number }> = [];
+    fixture.motion.subscribeCommits((source, pos) => {
+      commits.push({ source, top: pos.top });
+    });
+
+    // Reader wheels within DIRECT_INPUT_SETTLE_MS (600ms) before clicking a disclosure to close.
+    fixture.motion.input.noteNativeInput("wheel");
+    vi.advanceTimersByTime(300);
+
+    // Declared close starts while the prior wheel is already quiet (>150ms) but inside
+    // DIRECT_INPUT_SETTLE_MS (600ms), with zero held range.
+    const closeChange = fixture.motion.declareHeightChange(shell, "close");
+
+    const samples: number[] = [fixture.viewport.scrollTop];
+    for (const [step, height] of [1911, 1862, 1821, 1792, 1721].entries()) {
+      if (step === 2) vi.advanceTimersByTime(400);
+      fixture.setNaturalScrollHeight(height);
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(1, (step + 1) * 16);
+      samples.push(fixture.viewport.scrollTop);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
+    }
+    closeChange.end();
+    frames.flush(2, 128);
+
+    // Strictly monotonic tail-follow with zero layout_compensation bounce.
+    expect(samples).toEqual([1376, 1353, 1304, 1263, 1234, 1163]);
+    expect(commits).toEqual([]);
+    unbindScrollportMotion(fixture.host);
+  });
+
+  it("does not lower an undeclared_contraction lease on repeated notifyLayoutMutated before a pending clamp restores", () => {
+    const frames = stubAnimationFrames();
+    const fixture = createScrollportFixture({
+      clientHeight: 558,
+      initialScrollHeight: 1934,
+      initialScrollTop: 1376,
+    });
+    document.body.append(fixture.host);
+    fixture.motion.tail.setTailPin(() => false);
+
+    // First undeclared contraction acquires the lease at 1376 (hold=72).
+    fixture.setNaturalScrollHeight(1862);
+    fixture.motion.notifyLayoutMutated();
+    frames.flush(1, 16);
+    expect(fixture.viewport.scrollTop).toBe(1376);
+    expect(extentHoldPx(fixture.viewport)).toBe(72);
+
+    // Second contraction clamps scrollTop 1376 -> 1347; two back-to-back layout notifications
+    // arrive before the measure frame restores scrollTop.
+    fixture.setNaturalScrollHeight(1833);
+    expect(fixture.viewport.scrollTop).toBe(1347);
+    fixture.motion.notifyLayoutMutated();
+    expect(extentHoldPx(fixture.viewport)).toBe(101);
+    fixture.motion.notifyLayoutMutated();
+    expect(extentHoldPx(fixture.viewport)).toBe(101);
+
+    frames.flush(1, 32);
+    expect(fixture.viewport.scrollTop).toBe(1376);
+    expect(extentHoldPx(fixture.viewport)).toBe(101);
+    unbindScrollportMotion(fixture.host);
+  });
 });
