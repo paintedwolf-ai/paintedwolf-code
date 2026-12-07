@@ -1,5 +1,5 @@
 import { sessionActivityFor } from "../../../chat/session/session-activity.ts";
-import { For, Match, Switch, createEffect, createSignal, untrack } from "solid-js";
+import { For, Match, Switch, createEffect, createSignal } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ResolveProjectRoot } from "../../../api/project-path.ts";
 import type { Message, WorkerTask } from "../../../api/types.ts";
@@ -105,10 +105,11 @@ export function ActivityGroupCard(props: Props) {
         if (section) sectionEls.set(section, element);
       }
       root.addEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, reconcileSectionOffsets);
+      // The shared resize observer's first delivery seeds the section offset baseline
+      // after layout and before paint, avoiding forced layout during mount effects.
       const cleanups = [...sectionEls.values()].map((element) =>
         observeSharedContentBox(element, reconcileSectionOffsets),
       );
-      untrack(reconcileSectionOffsets, false);
       return () => {
         root.removeEventListener(TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT, reconcileSectionOffsets);
         for (const stop of cleanups) stop();
