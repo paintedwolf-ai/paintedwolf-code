@@ -484,21 +484,79 @@ class ReadPixelsTests(unittest.TestCase):
                     self.assertRaises(ValueError):
                 documents.verify_positive_canary_control({'install_root': '/selected'}, fixture_svg)
 
-        # Real SVG -> PNG -> PGM pipeline via _svg_to_png + _png_to_pgm + inline TSV config.
+        # Deterministic SVG -> PNG -> PGM pipeline via _svg_to_png + _png_to_pgm + inline TSV config
+        # using a valid 1x1 RGB PNG and asserting raw inputs across both loader seams.
+        import struct
+        import zlib
+
+        def _png_chunk(tag: bytes, data: bytes) -> bytes:
+            body = tag + data
+            return struct.pack('>I', len(data)) + body + struct.pack('>I', zlib.crc32(body) & 0xFFFFFFFF)
+
+        controlled_png = (
+            b'\x89PNG\r\n\x1a\n'
+            + _png_chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
+            + _png_chunk(b'IDAT', zlib.compress(b'\x00\xee\xee\xee'))
+            + _png_chunk(b'IEND', b'')
+        )
+        loader_inputs: list[tuple[str, bytes]] = []
+
+        class _ControlledPixbuf:
+            def __init__(self, png_bytes=b''):
+                self._png_bytes = png_bytes
+
+            def get_width(self):
+                return 1
+
+            def get_height(self):
+                return 1
+
+            def get_rowstride(self):
+                return 3
+
+            def get_n_channels(self):
+                return 3
+
+            def get_pixels(self):
+                return b'\xee\xee\xee'
+
+            def save_to_bufferv(self, *_args):
+                return (True, self._png_bytes)
+
+        class _ControlledLoader:
+            def __init__(self, kind):
+                self._kind = kind
+                self._buf = bytearray()
+
+            def write(self, raw):
+                self._buf.extend(raw)
+
+            def close(self):
+                loader_inputs.append((self._kind, bytes(self._buf)))
+
+            def get_pixbuf(self):
+                return _ControlledPixbuf(controlled_png if self._kind == 'svg' else b'')
+
+        controlled_gdk = SimpleNamespace(
+            PixbufLoader=SimpleNamespace(new_with_type=lambda kind: _ControlledLoader(kind))
+        )
         captured: dict = {}
 
         def _capture_ocr(binding, role, args, timeout=45):
             captured['role'] = role
             captured['args'] = list(args)
-            captured['pgm_header'] = Path(args[0]).read_bytes()[:3]
+            captured['pgm_bytes'] = Path(args[0]).read_bytes()
             return _fake_tsv('Painted Wolf Code ' + documents.CANARY)
 
-        with patch.object(documents, 'run', side_effect=_capture_ocr):
+        with patch.object(documents, '_load_gdk_pixbuf', return_value=controlled_gdk), \
+                patch.object(documents, 'run', side_effect=_capture_ocr):
             real_report = documents.verify_positive_canary_control({'install_root': '/selected'}, fixture_svg)
+        self.assertEqual(loader_inputs, [('svg', fixture_svg), ('png', controlled_png)])
         self.assertEqual(captured['role'], 'ocr-observer')
-        self.assertEqual(captured['pgm_header'], b'P5\n')
+        self.assertEqual(captured['pgm_bytes'], b'P5\n1 1\n255\n\xee')
         self.assertIn('tessedit_create_tsv=1', captured['args'])
         self.assertIn('tessedit_create_txt=0', captured['args'])
+        self.assertEqual(real_report['rendered_png_sha256'], hashlib.sha256(controlled_png).hexdigest())
         self.assertTrue(real_report['public_heading_read'])
         self.assertTrue(real_report['fixture_canary_read'])
         self.assertNotIn(documents.CANARY, repr(real_report))

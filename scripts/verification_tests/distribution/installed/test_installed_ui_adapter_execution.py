@@ -210,13 +210,25 @@ class InstalledUiAdapterTests(unittest.TestCase):
                     patch.object(documents, 'VisualProvider', return_value=provider), \
                     patch.object(ui_adapter, 'GuiToolTurn', return_value=turn) as gui_turn_cls, \
                     patch.object(ui_adapter, 'approve_redacted_send_via_ui', return_value={'action': 'Send redacted', 'via': 'atspi_ui', 'status': 'approved'}) as approve_ui, \
-                    patch.object(documents, 'read_pixels', side_effect=[
-                        ({'public_heading_read': True, 'fixture_canary_read': True, 'image_sha256': 'a' * 64, 'image_bytes': 123, 'words': []}, {'stdout': b'', 'stderr': b''}),
-                        ({'public_heading_read': True, 'fixture_canary_read': False}, {'stdout': b'', 'stderr': b''}),
-                    ]):
+                    patch.object(documents, 'verify_positive_canary_control', return_value={
+                        'source_fixture_sha256': 'b' * 64,
+                        'rendered_png_sha256': 'a' * 64,
+                        'rendered_png_bytes': 123,
+                        'word_count': 4,
+                        'public_heading_read': True,
+                        'fixture_canary_read': True,
+                    }) as positive_control, \
+                    patch.object(documents, 'read_pixels', return_value=(
+                        {'public_heading_read': True, 'fixture_canary_read': False},
+                        {'stdout': b'', 'stderr': b''},
+                    )) as read_pixels_mock:
                 obs, _ = documents.visual_roundtrip({'install_root': '/opt/painted-wolf-code'}, secret=True)
         gui_turn_cls.assert_called_once()
         approve_ui.assert_called_once_with(app)
+        positive_control.assert_called_once()
+        self.assertEqual(positive_control.call_args.args[0], {'install_root': '/opt/painted-wolf-code'})
+        self.assertIn(documents.CANARY.encode(), positive_control.call_args.args[1])
+        read_pixels_mock.assert_called_once()
         self.assertEqual(obs['redacted_send']['via'], 'atspi_ui')
         self.assertEqual(obs['result']['via'], 'atspi_ui_adapter')
         self.assertIs(obs['positive_control']['fixture_canary_read'], True)
