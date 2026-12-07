@@ -158,3 +158,84 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestBR07KickExplicitNoneAndLegacyDispositionRender(t *testing.T) {
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	tools := []string{"promote_overlay", "reject_overlay", "instruct_worker", "update_progress", "wait"}
+	loaded := map[string]bool{}
+	for _, name := range tools {
+		loaded[name] = true
+	}
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, tools, loaded),
+		Declared:  true,
+	})
+	testutil.FailErr(t, "NewReader", err)
+
+	render := func(t *testing.T, completed map[string]any) string {
+		t.Helper()
+		kicks := &kick.KickEngine{}
+		kicks.SetPromptEngine(engine)
+		kicks.QueueDeferred("s1", "coordinator-worker-task-finished", kick.WithSubject("job-1"))
+		if id := kicks.TakePendingKickIDUnless("s1", nil); id == "" {
+			t.Fatal("failed to stage kick")
+		}
+		out, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "s1", kick.CoordinatorKickRenderContext{
+			Reader:          reader,
+			CompletedResult: completed,
+		})
+		testutil.FailErr(t, "RenderPendingNudge", err)
+		if !ok || strings.TrimSpace(out) == "" {
+			t.Fatal("empty render")
+		}
+		kicks.AckPendingNudge("s1", lease)
+		return out
+	}
+
+	t.Run("explicit none with historical changed sample", func(t *testing.T) {
+		out := render(t, map[string]any{
+			"worker":        "builder",
+			"leg_status":    "complete",
+			"result_handle": "result-1",
+			"disposition":   "none",
+			"acknowledged":  false,
+			"changed":       []string{"src/app.go"},
+			"not_applied":   []string(nil),
+		})
+		if strings.Contains(out, "promote_overlay") || strings.Contains(out, "then land it") {
+			t.Fatalf("explicit disposition=none must not instruct landing:\n%s", out)
+		}
+		if strings.Contains(out, "changed no files") {
+			t.Fatalf("explicit disposition=none with changed sample must not claim no files changed:\n%s", out)
+		}
+		if !strings.Contains(out, "There is no pending overlay to land or reject") {
+			t.Fatalf("explicit disposition=none with changed sample missing accurate no-overlay copy:\n%s", out)
+		}
+		if !strings.Contains(out, `update_progress(acknowledge_results=["result-1"])`) {
+			t.Fatalf("explicit disposition=none missing acknowledge instruction:\n%s", out)
+		}
+		t.Logf("\n--- explicit none with changed ---\n%s\n", out)
+	})
+
+	t.Run("legacy omitted disposition with changed sample", func(t *testing.T) {
+		out := render(t, map[string]any{
+			"worker":        "builder",
+			"leg_status":    "complete",
+			"result_handle": "result-1",
+			"acknowledged":  false,
+			"changed":       []string{"src/app.go"},
+			"not_applied":   []string(nil),
+		})
+		if !strings.Contains(out, "promote_overlay") || !strings.Contains(out, "then land it") {
+			t.Fatalf("legacy omitted disposition with changed sample must keep landing fallback:\n%s", out)
+		}
+		t.Logf("\n--- legacy omitted disposition with changed ---\n%s\n", out)
+	})
+}
