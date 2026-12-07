@@ -14,19 +14,19 @@ Prose can be reworded between releases; a code cannot. Every refusal, redirect a
 - a tool result on the wire carries ordered `feedback[]` entries (`code`, typed `details`, optional `subject`); `codes[]` is only a compact projection of them for card selection;
 - a tool's own JSON envelope may carry a `hint_code`.
 
-The registry publishes each guidance and OAR code with its `branch_instruction` (authored as `instead`). Posture denials are published by the posture rule files, and prompt-intake and attachment codes by the closed `ApiErrorCode` vocabulary ([Prompt attachments](prompt-attachments.md)). Everything else in a block is presentation. Codes are agent-public: a retired meaning is never reused, and a deprecation names its successor.
+The registry publishes each guidance and OAR code with its `branch_instruction` (authored as `instead`). Posture denials are published by the posture rule files, and prompt-intake and attachment codes by the closed `ApiErrorCode` vocabulary ([Prompt attachments](prompt-attachments.md)). Everything else in a block is presentation. Codes are agent-public: a code's meaning is never reused for something else, and a deprecation names its successor.
 
 A rejection is terminal for that call. The agent adapts its plan or asks the person; replaying the same mutation with the same inputs cannot succeed.
 
 ## Repetition
 
-The loop guard counts model responses, not calls, so calls submitted together cannot react to one another. An identical call is a repeat only while it stays consecutive among effectful calls (a transaction, journaled mutation, durable job or effect attempt). A successful effectful call by another tool resets the count, so rebuilding after an edit is not a repeat; read-only surveys do not reset it.
+The loop guard counts model responses, not calls. An identical call is a repeat only while it stays consecutive among effectful calls: a successful effectful call by another tool resets the count, so rebuilding after an edit is not a repeat, while read-only surveys do not reset it.
 
-Two rules count rejections by code, and they count different things. `DOOM_LOOP_REPEAT` with `data.code` needs consecutive rejections of a byte-identical call. `DOOM_LOOP_CODE_REPEAT` accumulates across every argument shape and survives a success in between, so rewording a rejected call does not reset it. Thresholds live in the policy units and `loopguard`, pinned to each other by a contract test.
+Two rules count rejections by code, and they count different things. `DOOM_LOOP_REPEAT` with `data.code` needs consecutive rejections of a byte-identical call. `DOOM_LOOP_CODE_REPEAT` accumulates across every argument shape and survives a success in between, so rewording a rejected call does not reset it.
 
 ## Posture and surface
 
-Each session posture is one declarative rule file that denies at invoke. A project with no attached folder has its own file, which keeps chat, web research and plan reading available. A posture's read-only boundary is not always a rule: a vet turn resolves to an observe-only coordinator surface that offers no mutating tool, so a write is refused as `COORDINATOR_TOOL_DENIED` before any posture rule runs.
+Each session posture, and a project with no attached folder, is one declarative rule file that denies at invoke. A posture's read-only boundary is not always a rule: a vet turn resolves to an observe-only coordinator surface that offers no mutating tool, so a write is refused as `COORDINATOR_TOOL_DENIED` before any posture rule runs.
 
 The callable set is compiled per turn from the surface, the resources it implies, enabled MCP servers and activated names ([Coordination](coordination.md)). Profile and posture gates still apply at invoke. A tool absent from the schema is not called; a tool blocked at invoke returns a code.
 
@@ -34,7 +34,7 @@ The callable set is compiled per turn from the surface, the resources it implies
 
 The person decides through one checkpoint bus; clients branch on its `kind`, never on titles. A checkpoint records consent for an invocation that has already passed its profile and policy gates.
 
-- `tool_approval` blocks at the stage its immutable plan names. The plan holds the exact subject, the reviewed presentation and host-authored options; an option may install several typed grants at once. Asks come only from structured request fields. Child stdout and stderr can never request or install authority. What a card asks for and how grants are scoped is in [Authorization](authorization.md).
+- `tool_approval` blocks at the stage its immutable plan names. The plan holds the exact subject, the reviewed presentation and host-authored options; an option may install several typed grants at once. Asks come only from structured request fields, never from child output. What a card asks for and how grants are scoped is in [Authorization](authorization.md).
 - `content_apply` blocks after the tool body is computed and before disk. It carries host-authored hunks; partial approval selects hunk ids, and the host composes the final bytes from the stored before-content. A client never submits alternate file content.
 
 A rejected `tool_approval` returns `approval_denied`; a rejected `content_apply` returns `CONTENT_APPLY_REJECTED`, with the person's redirect when they gave one. A checkpoint that ends without a decision (expired or canceled) is not a refusal and can be retried.

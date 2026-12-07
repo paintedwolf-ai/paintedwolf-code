@@ -33,11 +33,11 @@ Evaluation is deterministic over an admitted rule set and a frozen fact snapshot
 
 ## Rule documents
 
-Identity is the document's `namespace` and `id`, independent of file and package names, and the `id` is the stable `Code:`. The documents loaded together form one rule set: duplicate identities across packs are load errors, even when `own` or `disabled` would hide one. Configuration cannot disable or downgrade a rule whose `mandatory` is true. Codes are agent-public; a retired meaning is never reused, and deprecation names its successor.
+Identity is the document's `namespace` and `id`, independent of file and package names, and the `id` is the stable `Code:`. The documents loaded together form one rule set: duplicate identities across packs are load errors, even when `own` or `disabled` would hide one. Configuration cannot disable or downgrade a rule whose `mandatory` is true. Codes are agent-public; a meaning is never reused, and deprecation names its successor.
 
 The world is closed. Unknown fields, facts, values, effects or parameters fail validation, and a rule names every non-core fact it reads in `requires_facts`, so a fact this host does not provide fails the load by name. Host metadata the standard leaves to implementations (provenance channel, rejection category, copy scenarios, audience, deprecation) rides in `x-paintedwolf-` fields, which other engines ignore and which never affect a decision.
 
-Copy members (`what`, `cause`, `why`, `fix`, `instead`, `message`) bind facts through the standard's copy grammar. A `kind: hint` document carries static copy for a code the host raises itself and is never evaluated; a deprecated code whose rule no longer decides stays a hint so its meaning stays known.
+Copy members (`what`, `cause`, `why`, `fix`, `instead`, `message`) bind facts through the standard's copy grammar. A `kind: hint` document carries static copy for a code the host raises itself and is never evaluated; a deprecated code stays a hint after its rule stops deciding, so its meaning stays known.
 
 Some units in pack `policy/` directories are not OAR documents: flat copy units with no `spec_version`, whose `emit` names where the host draws them (appended to a tool result, shown by Den, or placed in an inject block). They bind host data the raising code supplies, which static OAR copy cannot carry. They are copy, not conditions. A rejection a tool returns is always an OAR rule on `tool.rejected`, and a new conditional hint is always authored as an OAR rule.
 

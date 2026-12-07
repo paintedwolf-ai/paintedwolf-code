@@ -26,7 +26,7 @@ A policy unit's identity is its document's namespace and id, never a filename or
 
 ### Dependencies and locks
 
-Desired state records direct intent; the lock records the complete solved graph, one version per package, with sources and integrity, so boot never depends on a live registry. A dependency is enabled while an enabled root requires it. Stock packs ship with the host; an incompatible stock dependency blocks only its dependents.
+Desired state records direct intent; the lock records the complete solved graph, one version per package, with sources and integrity, so boot never needs a live registry. A dependency is enabled while an enabled root requires it. Stock packs ship with the host; an incompatible stock dependency blocks only its dependents.
 
 ## Contribution language
 

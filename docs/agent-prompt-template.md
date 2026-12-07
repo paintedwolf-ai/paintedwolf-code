@@ -67,7 +67,7 @@ Test structured contracts, not prose. System-derived tests render every shipped 
 ## Invariants
 
 - Catalog templates supply instruction text; host code supplies typed facts.
-- Guidance depends on typed facts and offered tools, never on a learned decision.
+- Guidance is a function of typed facts and offered tools, never of a learned decision.
 - One turn frame feeds every current-state render.
 - Anchors schedule both guards and guidance.
 - Each composition layer has a distinct responsibility.

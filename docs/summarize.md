@@ -36,4 +36,4 @@ Every cap is read by production code; a contract test fails on a cap nothing rea
 
 ## Repository map
 
-When the agent cannot yet name a destination, `survey_repo` gives one catalog map of the layout ([Tools](tools.md)); `summarize` is the next step once a path can be named.
+Before the agent can name a destination, `survey_repo` gives one catalog map of the layout ([Tools](tools.md)); `summarize` is the next step once a path can be named.
