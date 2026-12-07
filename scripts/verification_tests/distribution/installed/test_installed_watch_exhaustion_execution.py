@@ -235,10 +235,11 @@ class WatchExhaustionExecutionTests(unittest.TestCase):
             self.assertEqual(watch_exhaustion._prepare_desktop_watch(app, workspace_path), {'ui_identity': {'pid': 81}})
             owned.assert_called_once_with(app.binding)
             dismiss.assert_called_once_with(ui)
-            self.assertTrue((workspace_path / watch_exhaustion.PRIMARY_FILE).is_file())
-            self.assertTrue((workspace_path / watch_exhaustion.SECONDARY_FILE).is_file())
+            self.assertTrue((workspace_path / watch_exhaustion.TARGET_FOLDER / watch_exhaustion.PRIMARY_FILE).is_file())
+            self.assertTrue((workspace_path / watch_exhaustion.TARGET_FOLDER / watch_exhaustion.SECONDARY_FILE).is_file())
             watch_exhaustion._observe_desktop_watch_exhaustion(app, workspace_path)
-            self.assertEqual(ui.click.call_args_list, [call('Files'), call(watch_exhaustion.PRIMARY_FILE)])
+            self.assertEqual(ui.click.call_args_list, [
+                call('Files'), call(f'Expand {watch_exhaustion.TARGET_FOLDER}'), call(watch_exhaustion.PRIMARY_FILE)])
             ui.find.assert_called_with(ui.api.ROLE_STATUS_BAR, watch_exhaustion.WATCH_NOTICE)
             with self.assertRaisesRegex(CaseFailed, 'refused'):
                 watch_exhaustion._observe_desktop_watch_exhaustion(app, workspace_path)
@@ -256,6 +257,7 @@ class WatchExhaustionExecutionTests(unittest.TestCase):
         notice.getRole.return_value = ui.api.ROLE_STATUS_BAR
         with tempfile.TemporaryDirectory() as tmp, patch.object(watch_exhaustion, 'DesktopUI') as desktop:
             desktop.return_value.__enter__.return_value = ui
+            (Path(tmp) / watch_exhaustion.TARGET_FOLDER).mkdir()
             ui.descendants.return_value = [editor, notice]
             with (
                 patch.object(watch_exhaustion.time, 'monotonic', side_effect=[0, 1, 21]),
@@ -267,7 +269,7 @@ class WatchExhaustionExecutionTests(unittest.TestCase):
             result = watch_exhaustion._observe_desktop_watch_recovery(app, Path(tmp), {'ui_identity': {'pid': 81}})
             self.assertEqual(result, {'notice_cleared': True, 'outside_edit_reflected': True, 'same_desktop_process': True})
             self.assertTrue(all(entry.args[0] == 'selected' for entry in ui.descendants.call_args_list))
-            self.assertEqual((Path(tmp) / watch_exhaustion.PRIMARY_FILE).read_text(), content + '\n')
+            self.assertEqual((Path(tmp) / watch_exhaustion.TARGET_FOLDER / watch_exhaustion.PRIMARY_FILE).read_text(), content + '\n')
 
     def test_negative_control_broken_app_never_reports_exhaustion_fails_and_records_restore(self) -> None:
         record, obs, watch_state, _ = self._run_with_state(

@@ -22,6 +22,7 @@ WATCH_NOTICE = (
     'Linux reached its file watch limit. Outside changes may be missing; '
     'free watches or ask an administrator to raise fs.inotify.max_user_watches, then reopen the file.'
 )
+TARGET_FOLDER = 'dir_000'
 PRIMARY_FILE = 'watch-qualification-primary.txt'
 SECONDARY_FILE = 'watch-qualification-secondary.txt'
 OUTSIDE_EDIT = 'Outside edit delivered after the installed watch recovered.'
@@ -117,8 +118,10 @@ def _poll_watch(app, project_id: str, predicate, *, timeout: float = 10.0, inter
 
 def _prepare_desktop_watch(app, ws: Path) -> dict:
     require_owned_guest(app.binding)
-    (ws / PRIMARY_FILE).write_text('Original watched content.\n', encoding='utf-8')
-    (ws / SECONDARY_FILE).write_text('Other editor tab.\n', encoding='utf-8')
+    target = ws / TARGET_FOLDER
+    target.mkdir(exist_ok=True)
+    (target / PRIMARY_FILE).write_text('Original watched content.\n', encoding='utf-8')
+    (target / SECONDARY_FILE).write_text('Other editor tab.\n', encoding='utf-8')
     window = interactive_window(app)
     with DesktopUI(app) as ui:
         dismiss_first_run_gate(ui)
@@ -131,6 +134,8 @@ def _observe_desktop_watch_exhaustion(app, ws: Path):
         raise CaseFailed('installed CLI refused its watch fixture project')
     with DesktopUI(app) as ui:
         ui.click('Files')
+        # Directories sort before root files. Expand the first rendered directory.
+        ui.click(f'Expand {TARGET_FOLDER}')
         ui.click(PRIMARY_FILE)
         ui.find(ui.api.ROLE_ENTRY, 'Contents of ' + PRIMARY_FILE)
         ui.find(ui.api.ROLE_STATUS_BAR, WATCH_NOTICE)
@@ -142,7 +147,7 @@ def _observe_desktop_watch_recovery(app, ws: Path, initial: dict) -> dict:
         ui.find(ui.api.ROLE_ENTRY, 'Contents of ' + SECONDARY_FILE)
         ui.click(PRIMARY_FILE)
         ui.find(ui.api.ROLE_ENTRY, 'Contents of ' + PRIMARY_FILE)
-        (ws / PRIMARY_FILE).write_text(OUTSIDE_EDIT + '\n', encoding='utf-8')
+        (ws / TARGET_FOLDER / PRIMARY_FILE).write_text(OUTSIDE_EDIT + '\n', encoding='utf-8')
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             notice = False
