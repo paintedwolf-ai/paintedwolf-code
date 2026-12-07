@@ -3,6 +3,7 @@ package repochange
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,27 +21,14 @@ type debouncer struct {
 	// flushed records when each dir last delivered, so a consumer that trusts
 	// delivered events can wait for the pipeline to drain first.
 	flushed map[string]time.Time
-	// wait pauses WaitQuiet for one interval; nil defaults to waitTimer.
+	// wait pauses WaitQuiet for one interval; nil falls back to QuietWaitForTest
+	// or waitTimer.
 	wait func(context.Context, time.Duration) bool
 }
 
-// UseQuietWait replaces the process debouncer's timed-wait function and
-// returns a restore function. A nil fn restores the default real-timer wait.
-func UseQuietWait(fn func(context.Context, time.Duration) bool) (restore func()) {
-	return processWatchers().debounce.useWait(fn)
-}
-
-func (d *debouncer) useWait(fn func(context.Context, time.Duration) bool) (restore func()) {
-	d.mu.Lock()
-	previous := d.wait
-	d.wait = fn
-	d.mu.Unlock()
-	return func() {
-		d.mu.Lock()
-		d.wait = previous
-		d.mu.Unlock()
-	}
-}
+// QuietWaitForTest overrides WaitQuiet's timed-wait function when a debouncer
+// has no instance-specific wait configured.
+var QuietWaitForTest atomic.Pointer[func(context.Context, time.Duration) bool]
 
 func (d *debouncer) waitFn() func(context.Context, time.Duration) bool {
 	d.mu.Lock()
@@ -48,6 +36,9 @@ func (d *debouncer) waitFn() func(context.Context, time.Duration) bool {
 	d.mu.Unlock()
 	if fn != nil {
 		return fn
+	}
+	if override := QuietWaitForTest.Load(); override != nil {
+		return *override
 	}
 	return waitTimer
 }
