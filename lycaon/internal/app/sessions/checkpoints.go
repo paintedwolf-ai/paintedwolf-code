@@ -95,12 +95,12 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
 	r.SandboxLoopback = loopbackRT
 	r.Manager.SetSandboxLoopbackRuntime(loopbackRT)
-	if portSource, ok := deps.Execution.Host.Authority.ApprovalGate().(interface {
-		PortGrants(session, project string) []hitl.LocalPort
-	}); ok {
-		listenRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionListen)
-		loopbackRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionConnect)
+	portSource, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.PortGrantReader)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement PortGrantReader", deps.Execution.Host.Authority.ApprovalGate())
 	}
+	listenRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionListen)
+	loopbackRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionConnect)
 	loopbackProv := session.NewLoopbackProvenance(ctx)
 	r.Manager.SetLoopbackProvenance(loopbackProv)
 	releaseOwnedLoopback := confine.SetOwnedLoopbackResolver(ownedLoopbackResolver(loopbackProv, deps.Execution.Host.Authority.ApprovalPosture))
