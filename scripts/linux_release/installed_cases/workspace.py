@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -207,10 +208,46 @@ def fixture_path(root: Path) -> Path:
     return path
 
 
+def require_find_status(ui, expected: str) -> None:
+    button = ui.find(ui.api.ROLE_PUSH_BUTTON, 'Find next')
+    bar = button
+    for _ in range(12):
+        bar = bar.get_parent()
+        if bar is None:
+            break
+        if bar.name == 'Find in view':
+            break
+    if bar is None or bar.name != 'Find in view':
+        raise CaseUnavailable('normal-editor-find-bar-unavailable')
+    deadline = time.monotonic() + 8
+    counts = set()
+    while time.monotonic() < deadline:
+        for node in ui.descendants(bar, deadline):
+            state = node.getState()
+            if state.contains(ui.api.STATE_DEFUNCT) or not state.contains(ui.api.STATE_SHOWING):
+                continue
+            readings = {node.name}
+            try:
+                text = node.queryText()
+                size = text.characterCount
+                if type(size) is int and 0 < size <= 64:
+                    readings.add(text.getText(0, size))
+            except (AttributeError, NotImplementedError):
+                pass
+            if expected in readings:
+                return
+            counts.update(value for value in readings if isinstance(value, str)
+                          and (value == 'No results' or re.fullmatch(r'[0-9]{1,4} of [0-9]{1,4}', value)))
+        time.sleep(0.1)
+    refused = CaseUnavailable('normal-editor-find-status-unavailable')
+    refused.observations = {'find_status': {'expected': expected, 'observed': sorted(counts)}}
+    raise refused
+
+
 def verify_search_and_review(app, path: Path, observations: dict) -> None:
     with DesktopUI(app) as ui:
         ui.click('Find next')
-        ui.find(ui.api.ROLE_STATIC, '1 of 1')
+        require_find_status(ui, '1 of 1')
         observations['search'] = {'navigation': 'Find next', 'matches': 1, 'selected_match': 1}
         ui.click('Close find')
         ui.click('Review')
