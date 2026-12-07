@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -20,6 +21,28 @@ def run(*args):
 
 def rss(pid):
     return int(run('/bin/ps', '-p', str(pid), '-o', 'rss=').strip()) * 1024
+
+
+BOOT_RECORD = re.compile(rb"startup kind=(phase|failed|ready) phase=([a-z_]+) sequence=([0-9]+) elapsed_ms=([0-9]+)")
+
+
+def engine_boot_records(config):
+    deadline = time.monotonic() + 2
+    while True:
+        log = config / "engine.log"
+        if log.is_file() and log.stat().st_size <= 1024 * 1024:
+            records = [
+                {"kind": kind.decode("ascii"), "phase": phase.decode("ascii"),
+                 "sequence": int(sequence), "elapsed_ms": int(elapsed)}
+                for line in log.read_bytes().splitlines()
+                if (match := BOOT_RECORD.fullmatch(line)) is not None
+                for kind, phase, sequence, elapsed in [match.groups()]
+            ]
+            if records and records[-1]["kind"] in ("ready", "failed"):
+                return records
+        if time.monotonic() >= deadline:
+            return []
+        time.sleep(.05)
 
 
 def launch(work, app, version, index):
@@ -48,6 +71,7 @@ def launch(work, app, version, index):
         else:
             raise RuntimeError('Aqua health unavailable: ' + stack.last_observation['state'])
         row['engine_healthy_epoch_s'] = time.time()
+        row['engine_boot_records'] = engine_boot_records(cfg)
         row.update(ready_ms=round((time.monotonic() - start) * 1000, 2),
                    engine_rss_bytes=rss(obs['engine_pid']), gui_rss_bytes=rss(obs['app_pid']),
                    health={k: obs['health'].get(k) for k in ('status','version','schema_version','store_revision')})
