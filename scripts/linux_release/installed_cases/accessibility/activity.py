@@ -4,9 +4,9 @@ from __future__ import annotations
 import threading
 import time
 
-from .desktop_ui import DesktopUI, retry_inventory
-from .provider import ProviderFixture
-from .records import CaseUnavailable
+from ..desktop_ui import DesktopUI, retry_inventory
+from ..provider import ProviderFixture
+from ..records import CaseUnavailable
 
 
 def spinner_bounds(app):
@@ -60,7 +60,7 @@ def settled_spinner_bounds(app):
 
 
 def crop_frame(data, bounds):
-    from .desktop_a11y_contrast import _decode_png_rgb_grid
+    from .contrast import _decode_png_rgb_grid
 
     grid = _decode_png_rgb_grid(data)
     if grid is None:
