@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -47,6 +48,7 @@ func setupWorkerSourceFixture(t *testing.T) (*hostapi.Server, *wire.Project, wir
 	queue := worker.NewSQLServices(database, 1).Queue
 	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
+		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
 	})
 	primary := t.TempDir()

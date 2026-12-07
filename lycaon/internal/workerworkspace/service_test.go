@@ -323,19 +323,22 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	}
 
 	// 7. Restore that produces a tree advances incarnation; no-op Restore does not.
+	bRestore, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-restore")
+	testutil.FailErr(t, "create restore branch", err)
+	testutil.FailErr(t, "write restore edit", os.WriteFile(filepath.Join(bRestore.Root, "a.go"), []byte("package restored\n"), 0o600))
+	_, err = workspace.PublishBranchCheckpoint(t.Context(), bRestore.Root)
+	testutil.FailErr(t, "publish restore checkpoint", err)
+
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		ID: "job-inc", Prompt: "r", Brief: "r", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: b.Root,
+		ID: "job-restore", Prompt: "r", Brief: "r", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary, WorkspaceRoot: bRestore.Root,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue restore job", err)
-	workertest.BindBranch(t, database, jobID, b.Root)
+	workertest.BindBranch(t, database, jobID, bRestore.Root)
 
-	// Settle the recovered view before evicting it again to test Restore.
-	_, err = workspace.PublishBranchCheckpoint(t.Context(), b.Root)
-	testutil.FailErr(t, "publish recovered view", err)
-	testutil.FailErr(t, "evict before restore", mgr.EvictWorkerBranch(t.Context(), b.Root))
-	tokEvict3 := reg.Token(b.Root)
+	testutil.FailErr(t, "evict before restore", mgr.EvictWorkerBranch(t.Context(), bRestore.Root))
+	tokEvict3 := reg.Token(bRestore.Root)
 	svc := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: reg,
 	})
