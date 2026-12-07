@@ -200,6 +200,23 @@ class InstalledL4bDriversTests(unittest.TestCase):
                 patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
             self.assertEqual(security_vault.service_and_password_onboarding({})[0], 'failed')
 
+        # Negative control: vault service outage during app startup propagates CaseUnavailable fail-closed
+        outage_err = CaseUnavailable('vault-identity-service-unavailable')
+        outage_err.observations = {
+            'vault_service_outage': {
+                'custody_mode': 'unavailable',
+                'actionable_retry_visible': True,
+                'credentials_preserved_notice': True,
+            },
+        }
+        outage_app = MagicMock()
+        outage_app.__enter__.side_effect = outage_err
+        with patch.object(security_vault, 'SOCKET', fake_sock), \
+                patch.object(security_vault, 'InstalledApp', return_value=outage_app):
+            with self.assertRaisesRegex(CaseUnavailable, 'vault-identity-service-unavailable') as caught_outage:
+                security_vault.service_and_password_onboarding({})
+        self.assertTrue(caught_outage.exception.observations['vault_service_outage']['credentials_preserved_notice'])
+
         with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
                 patch.object(security_vault, 'InstalledApp', side_effect=[app1, app2]), \
                 patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
