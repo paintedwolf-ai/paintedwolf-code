@@ -22,5 +22,10 @@
   "launch": {
     "cold_interactive_ms": 30000,
     "warm_interactive_ms": 25000
+  },
+  "parallel": {
+    "index_ready_ms": 1000,
+    "search_request_ms": 100,
+    "scan_complete_ms": 30000
   }
 }

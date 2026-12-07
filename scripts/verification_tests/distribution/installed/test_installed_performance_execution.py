@@ -35,7 +35,8 @@ class InstalledPerformanceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     performance.limits()
         for section, name, reader in [('launch', 'warm_interactive_ms', performance.launch_limits),
-                                      ('idle', 'engine_wakeups_per_second', performance.idle_limits)]:
+                                      ('idle', 'engine_wakeups_per_second', performance.idle_limits),
+                                      ('parallel', 'scan_complete_ms', performance.parallel_limits)]:
             document = json.loads(performance.BUDGET_PATH.read_text())
             self.assertGreater(reader()[name], 0)
             for value in [None, True, 0, float('inf'), '25000']:
@@ -87,6 +88,7 @@ class InstalledPerformanceTests(unittest.TestCase):
             self.assertIsNone(result[5]['regression_budget'])
             self.assertEqual(result[5]['launch_limits'], performance.launch_limits())
             self.assertEqual(result[5]['idle_limits'], performance.idle_limits())
+            self.assertEqual(result[5]['parallel_limits'], performance.parallel_limits())
             self.assertEqual(result[5]['remaining_requirements'], ['complete-installed-measurement-table'])
             retain.assert_called_once()
         with patch.object(performance.platform, 'system', return_value='Linux'), \
