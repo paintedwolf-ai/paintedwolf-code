@@ -18091,7 +18091,6 @@ export interface components {
         };
         SourceTreeIntent: {
             disclosures?: components["schemas"]["SourceTreeDisclosure"][];
-            filter?: string;
             review?: components["schemas"]["SourceTreeReviewScope"];
             /**
              * Format: uuid
@@ -18471,14 +18470,6 @@ export interface components {
             kind: "reveal";
             address: components["schemas"]["SourceTreeAddress"];
         };
-        SourceTreeFilter: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "filter";
-            query: string;
-        };
         SourceTreeReview: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18487,7 +18478,7 @@ export interface components {
             kind: "review";
             scope?: components["schemas"]["SourceTreeReviewScope"];
         };
-        SourceTreeCommand: components["schemas"]["SourceTreeToggle"] | components["schemas"]["SourceTreeDisclose"] | components["schemas"]["SourceTreeReveal"] | components["schemas"]["SourceTreeFilter"] | components["schemas"]["SourceTreeReview"] | components["schemas"]["SourceTreeSelectChat"];
+        SourceTreeCommand: components["schemas"]["SourceTreeToggle"] | components["schemas"]["SourceTreeDisclose"] | components["schemas"]["SourceTreeReveal"] | components["schemas"]["SourceTreeReview"] | components["schemas"]["SourceTreeSelectChat"];
         SourceTreeViewUpdate: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18581,7 +18572,7 @@ export interface components {
             projection_revision: string;
             /**
              * Format: int64
-             * @description Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
+             * @description Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none.
              */
             outside_start?: number;
             extent: components["schemas"]["SourceViewExtent"];
@@ -18591,7 +18582,7 @@ export interface components {
              * @description Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
              */
             target?: number;
-            /** @description Reusable prefix proof for this frame. May be absent for filtered or review projections. */
+            /** @description Reusable prefix proof for this frame. May be absent for review projections. */
             prefix?: components["schemas"]["SourceTreeFramePrefix"];
             /** @description Largest supplied prefix proven unchanged in this snapshot. Cached rows below end retain their positions; ancestor bounds beyond end require fresh context. */
             retained_prefix?: components["schemas"]["SourceTreeFramePrefix"];
@@ -34604,7 +34595,6 @@ export type SourceTreeSelectChat = components["schemas"]["SourceTreeSelectChat"]
 export type SourceTreeToggle = components["schemas"]["SourceTreeToggle"];
 export type SourceTreeDisclose = components["schemas"]["SourceTreeDisclose"];
 export type SourceTreeReveal = components["schemas"]["SourceTreeReveal"];
-export type SourceTreeFilter = components["schemas"]["SourceTreeFilter"];
 export type SourceTreeReview = components["schemas"]["SourceTreeReview"];
 export type SourceTreeCommand = components["schemas"]["SourceTreeCommand"];
 export type SourceTreeViewUpdate = components["schemas"]["SourceTreeViewUpdate"];

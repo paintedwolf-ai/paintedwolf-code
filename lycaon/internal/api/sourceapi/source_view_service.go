@@ -79,7 +79,6 @@ type sourceView struct {
 	screening          sourceViewScreening
 	navigation         sourceViewNavigation
 	reviewing          sourceViewReviewing
-	filtering          sourceViewFiltering
 	comparisonData     sourceViewComparisonData
 }
 
@@ -105,14 +104,6 @@ type sourceViewReviewing struct {
 	reviewDirty      bool
 	reviewGeneration string
 	reviewCancel     context.CancelFunc
-}
-
-type sourceViewFiltering struct {
-	filtered         *sourcetree.Filtered
-	filterCancel     context.CancelFunc
-	filterGeneration string
-	filterRunning    bool
-	filterDirty      bool
 }
 
 type sourceViewComparisonData struct {
@@ -295,9 +286,6 @@ func (view *sourceView) close() {
 	view.commands.Close()
 	if view.navigation.tree != nil {
 		view.navigation.tree.Close()
-	}
-	if view.filtering.filtered != nil {
-		view.filtering.filtered.Close()
 	}
 	if view.notifier != nil {
 		view.notifier.Close()
