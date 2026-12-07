@@ -51,6 +51,7 @@
   width: 100%;
   min-height: 0;
   pointer-events: none;
+  transition: none;
 }
 
 .den-notice--error {
