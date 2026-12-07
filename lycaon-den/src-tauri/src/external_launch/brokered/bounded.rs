@@ -9,18 +9,33 @@ use std::time::{Duration, Instant};
 
 use super::{outcome, pair, send, Event, Request};
 
-fn collect(mut stream: UnixStream, limit: usize) -> io::Result<Vec<u8>> {
+fn remaining(deadline: Instant) -> io::Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or_else(|| io::ErrorKind::TimedOut.into())
+}
+
+fn collect(mut stream: UnixStream, deadline: Instant, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    stream
-        .by_ref()
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > limit {
-        return Err(io::Error::other(
-            "external command output exceeds its limit",
-        ));
+    let mut chunk = [0; 1024];
+    loop {
+        stream.set_read_timeout(Some(remaining(deadline)?))?;
+        match stream.read(&mut chunk) {
+            Ok(0) => return Ok(bytes),
+            Ok(n) if n <= limit - bytes.len() => bytes.extend_from_slice(&chunk[..n]),
+            Ok(_) => {
+                return Err(io::Error::other(
+                    "external command output exceeds its limit",
+                ))
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                return Err(io::ErrorKind::TimedOut.into())
+            }
+            Err(error) => return Err(error),
+        }
     }
-    Ok(bytes)
 }
 
 pub(in crate::external_launch) fn output(
@@ -36,8 +51,6 @@ pub(in crate::external_launch) fn output(
     let null = File::open("/dev/null")?;
     let (out, out_write) = UnixStream::pair()?;
     let (err, err_write) = UnixStream::pair()?;
-    out.set_read_timeout(Some(timeout))?;
-    err.set_read_timeout(Some(timeout))?;
     let request = Request {
         version: 1,
         argv,
@@ -57,16 +70,22 @@ pub(in crate::external_launch) fn output(
         ],
     )?;
     drop((remote, out_write, err_write));
-    let stdout = std::thread::spawn(move || collect(out, limit));
-    let stderr = std::thread::spawn(move || collect(err, limit));
+    finish(channel, out, err, deadline, limit)
+}
+
+fn finish(
+    channel: UnixDatagram,
+    out: UnixStream,
+    err: UnixStream,
+    deadline: Instant,
+    limit: usize,
+) -> io::Result<Output> {
+    let stdout = std::thread::spawn(move || collect(out, deadline, limit));
+    let stderr = std::thread::spawn(move || collect(err, deadline, limit));
     let mut events = Vec::new();
     let mut packet = [0; 4096];
     loop {
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .filter(|remaining| !remaining.is_zero())
-            .ok_or(io::ErrorKind::TimedOut)?;
-        channel.set_read_timeout(Some(remaining))?;
+        channel.set_read_timeout(Some(remaining(deadline)?))?;
         let length = match channel.recv(&mut packet) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -96,4 +115,51 @@ pub(in crate::external_launch) fn output(
         stdout,
         stderr,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn stream(bytes: &[u8]) -> UnixStream {
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        writer.write_all(bytes).unwrap();
+        reader
+    }
+
+    #[test]
+    fn captures_each_stream_and_preserves_exit_status() {
+        let (client, server) = UnixDatagram::pair().unwrap();
+        server.send(br#"{"started":7}"#).unwrap();
+        server.send(br#"{"exited":true,"code":3}"#).unwrap();
+        let result = finish(
+            client,
+            stream(b"path"),
+            stream(b"reason"),
+            Instant::now() + Duration::from_secs(1),
+            6,
+        )
+        .unwrap();
+        assert_eq!(result.status.code(), Some(3));
+        assert_eq!(result.stdout, b"path");
+        assert_eq!(result.stderr, b"reason");
+    }
+
+    #[test]
+    fn refuses_an_oversized_stream_and_bounds_a_silent_attached_call() {
+        let error =
+            collect(stream(b"extra"), Instant::now() + Duration::from_secs(1), 4).unwrap_err();
+        assert!(error.to_string().contains("output exceeds"));
+        let (client, _server) = UnixDatagram::pair().unwrap();
+        let error = finish(
+            client,
+            stream(b""),
+            stream(b""),
+            Instant::now() + Duration::from_millis(20),
+            4,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
 }
