@@ -331,9 +331,9 @@ func renderStructuralInjectVariants(
 	return nil
 }
 
-// viewContextVariants are views a prompt can carry: every editor selection
-// shape with a folder, a search hit and findings; a hitless search alone; and
-// nothing in view.
+// viewContextVariants are views a prompt can carry: every editor and worker
+// file selection shape with a project folder, a search hit and findings; a
+// hitless search with a worker folder; and nothing in view.
 func viewContextVariants() []api.ViewContext {
 	at := func(path string, line int) *api.ViewLocation {
 		return &api.ViewLocation{Path: path, DisplayPath: path, Line: line}
@@ -346,12 +346,21 @@ func viewContextVariants() []api.ViewContext {
 				{DisplayPath: "c.go", Selection: &api.ViewSelection{StartLine: 8, EndLine: 8}},
 				{DisplayPath: "d.go"},
 			},
+			WorkerFiles: []api.ViewWorkerFile{
+				{WorkerName: "worker-1", DisplayPath: "a.go", Selection: &api.ViewSelection{StartLine: 1, EndLine: 5}},
+				{WorkerName: "worker-1", DisplayPath: "b.go", Selection: &api.ViewSelection{StartLine: 3, EndLine: 3, Cursor: true}},
+				{WorkerName: "worker-1", DisplayPath: "c.go", Selection: &api.ViewSelection{StartLine: 8, EndLine: 8}},
+				{WorkerName: "worker-1", DisplayPath: "d.go"},
+			},
 			Diffs:    []api.ViewPath{{DisplayPath: "a.go"}},
 			Folder:   &api.ViewPath{DisplayPath: "src/"},
 			Search:   &api.ViewSearch{Query: "main", Hit: at("src/main.go", 10)},
 			Findings: []api.ViewFinding{{RuleID: "R1", Level: api.FindingLevel("high"), Location: at("a.go", 4)}, {RuleID: "R2", Level: api.FindingLevel("low")}},
 		},
-		{Search: &api.ViewSearch{Query: "main"}},
+		{
+			Folder: &api.ViewPath{DisplayPath: "src/", WorkerName: "worker-1"},
+			Search: &api.ViewSearch{Query: "main"},
+		},
 		{},
 	}
 }
