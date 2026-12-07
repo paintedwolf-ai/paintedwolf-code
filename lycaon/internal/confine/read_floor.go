@@ -161,10 +161,11 @@ func workspaceReadAllowBacks(c Confinement) []string {
 }
 
 // protectedReadGrantsSurvivingControlPlane returns approved protected read
-// grants that survive addControlPlaneReadFloor: grants outside the state tree
-// (which addManagedReadRoots would otherwise re-deny beneath wider ordinary
+// grants that survive addControlPlaneReadFloor: grants disjoint from the state
+// tree (which addManagedReadRoots would otherwise re-deny beneath wider ordinary
 // read roots like home) and grants inside an excluded workspace allow-back.
-// Everywhere else inside the state tree, the control-plane floor wins.
+// Grants inside the state tree or spanning over it never override the
+// control-plane floor.
 func protectedReadGrantsSurvivingControlPlane(c Confinement, denied []string) []ProtectedPathGrant {
 	excluded := resolveEach(c.ReadDenyPaths)
 	var out []ProtectedPathGrant
@@ -172,9 +173,21 @@ func protectedReadGrantsSurvivingControlPlane(c Confinement, denied []string) []
 		if underAny(g.ResolvedPath, denied) && !(underSecretReadAllowBack(g.ResolvedPath) && underAny(g.ResolvedPath, excluded)) {
 			continue
 		}
+		if g.Subtree && anyStrictlyUnder(denied, g.ResolvedPath) {
+			continue
+		}
 		out = append(out, g)
 	}
 	return out
+}
+
+func anyStrictlyUnder(paths []string, ancestor string) bool {
+	for _, p := range paths {
+		if PathAtOrUnder(p, ancestor) && !PathEqual(p, ancestor) {
+			return true
+		}
+	}
+	return false
 }
 
 // WorkerReadDenyRoots lists the managed workspaces a worker never reads: every
