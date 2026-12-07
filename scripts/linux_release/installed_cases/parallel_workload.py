@@ -24,6 +24,7 @@ SEARCH_TARGETS = ((17, 23), (23, 17), (5, 41), (39, 0), (1, 49))
 STEP_SECONDS = 120.0
 SCAN_SECONDS = 600.0
 POLL_SECONDS = 0.1
+OUTLINE_ROWS = 1500
 
 
 class Surface(Protocol):
@@ -31,6 +32,7 @@ class Surface(Protocol):
     def fill_search(self, text: str) -> None: ...
     def labels(self) -> list[str]: ...
     def labels_within(self, name: str) -> list[str]: ...
+    def outline(self) -> list[list[str]]: ...
 
 
 def write_fixture(root: Path) -> str:
@@ -73,6 +75,7 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
                   STEP_SECONDS)
     if ready is None:
         result['errors'].append('index-count-not-shown')
+        result['outline'] = surface.outline()
         return result
     result['index_ready_ms'] = (ready - started) * 1000
     surface.press('Search')
@@ -83,12 +86,14 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
         shown = until(lambda: wanted in surface.labels_within('Search results'), STEP_SECONDS)
         if shown is None:
             result['errors'].append(f'search-result-not-shown:module_{directory}/file_{file}.py')
+            result['outline'] = surface.outline()
             return result
         result['search_result_ms'].append((shown - filled) * 1000)
     surface.press('Security scanners')
     finished = until(lambda: 'Full scan finished' in surface.labels(), SCAN_SECONDS)
     if finished is None:
         result['errors'].append('full-scan-not-finished')
+        result['outline'] = surface.outline()
         return result
     result['scan_complete_ms'] = (finished - scan_requested) * 1000
     return result
@@ -140,6 +145,9 @@ class MacSurface:
 
     def labels_within(self, name: str) -> list[str]:
         return json.loads(self._call('within', name) or '[]')
+
+    def outline(self) -> list[list[str]]:
+        return json.loads(self._call('snapshot') or '[]')[:OUTLINE_ROWS]
 
 
 def main() -> None:

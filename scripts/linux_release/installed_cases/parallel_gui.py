@@ -74,6 +74,25 @@ class AtspiSurface:
         return [label for _, window in self.ui.windows() for node in self._showing(window)
                 if (label := self._label(node, False))]
 
+    def outline(self) -> list[list[str]]:
+        """Role, name, text and showing state of the owned windows' nodes, kept when a step never showed."""
+        rows = []
+        for _, window in self.ui.windows():
+            pending = [window]
+            while pending and len(rows) < parallel_workload.OUTLINE_ROWS:
+                node = pending.pop()
+                if node is None:
+                    continue
+                try:
+                    showing = node.getState().contains(self.ui.api.STATE_SHOWING)
+                    rows.append([str(node.getRoleName()), (node.name or '').strip(), self._label(node, True)[:80],
+                                 'showing' if showing else 'hidden'])
+                    pending.extend(node[index] for index in reversed(range(max(0, min(node.childCount, 1024)))))
+                except Exception as error:
+                    if not retry_inventory(self.ui.app, error):
+                        raise
+        return rows
+
     def labels_within(self, name: str) -> list[str]:
         for _, window in self.ui.windows():
             for node in self._showing(window):
