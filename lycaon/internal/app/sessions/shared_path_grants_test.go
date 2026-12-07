@@ -2,13 +2,20 @@ package sessions_test
 
 import (
 	"context"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -24,6 +31,38 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
+
+func requireUA04LiveBoundary(t *testing.T) string {
+	t.Helper()
+	switch runtime.GOOS {
+	case "darwin":
+		if testing.Short() {
+			t.Skip("darwin + seatbelt sandbox required")
+		}
+	case "linux":
+		// Live Linux confinement runs even in -short mode.
+	default:
+		t.Skipf("live confinement unsupported on %s", runtime.GOOS)
+	}
+	self, err := os.Executable()
+	testutil.FailErr(t, "os.Executable", err)
+	return self
+}
+
+func runConfinedShell(t *testing.T, self string, c confine.Confinement, script string, args ...string) (int, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	shArgs := append([]string{"-c", script, "--"}, args...)
+	cmd, cleanup, err := confinetest.Command(ctx, self, "/bin/sh", shArgs, c)
+	testutil.FailErr(t, "confinetest.Command", err)
+	defer cleanup()
+	out, _ := cmd.CombinedOutput()
+	if cmd.ProcessState == nil {
+		return -1, string(out)
+	}
+	return cmd.ProcessState.ExitCode(), string(out)
+}
 
 type i6Checkpoints struct {
 	hitl.CheckpointManager
@@ -81,8 +120,10 @@ func (c *i6Checkpoints) SessionApprovalDenied(_ context.Context, _ string) (bool
 }
 
 // TestUA04_I6_NativeAndCommandWriteCardsShareGrants verifies Invariant I6:
-//   - Approve on a native write card, then run a command writing the same place: no card.
-//   - Approve on a command write card, then run a native write to the same place: no card.
+//   - Approve on a native write card, then run a command writing the same place:
+//     no card, and the write actually succeeds inside the live sandbox.
+//   - Approve on a command write card, then run a native write to the same place:
+//     no card, and native resolution succeeds.
 func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 	admissiontest.Enable(t)
 
@@ -99,6 +140,14 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 
 			chatID := "chat-n2c-" + string(rung)
 			projectID := "proj-n2c"
+
+			// Before the grant, a confined command built from PathGrants must not be able to write targetFile.
+			beforeReq := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+				ProjectID:  projectID,
+				Roots:      []string{projectDir},
+				PathGrants: ruleGate.PathGrants(chatID, projectID),
+			})
+			beforeConfine, beforeOK := confine.ConfinementFor(beforeReq, "i6_before")
 
 			// 1. Evaluate a native write to targetFile -> must ask.
 			nativeAction := hitl.ProposedAction{
@@ -179,11 +228,38 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 				PathGrants: ruleGate.PathGrants(chatID, projectID),
 			})
 			c, ok := confine.ConfinementFor(req, "i6_test")
-			if ok && c != nil {
-				if !confine.BoundaryOf(c).Filesystem.Verdict(confine.AccessWrite, targetFile).Allowed {
-					t.Fatalf("command boundary denied write to %s after native write approval", targetFile)
-				}
+			if !ok || c == nil {
+				t.Skip("confinement unavailable on this platform")
 			}
+			if !confine.BoundaryOf(c).Filesystem.Verdict(confine.AccessWrite, targetFile).Allowed {
+				t.Fatalf("command boundary denied write to %s after native write approval", targetFile)
+			}
+
+			t.Run("live_sandbox", func(t *testing.T) {
+				self := requireUA04LiveBoundary(t)
+				if beforeOK && beforeConfine != nil {
+					code, out := runConfinedShell(t, self, *beforeConfine, `printf '%s' "pre-grant" > "$1"`, targetFile)
+					if code == 0 {
+						t.Fatalf("confined command wrote %s BEFORE native grant (out=%q)", targetFile, out)
+					}
+					gotBefore, readErr := os.ReadFile(targetFile)
+					testutil.FailErr(t, "read target before grant", readErr)
+					if string(gotBefore) != "seed" {
+						t.Fatalf("target file mutated before grant: got %q, want %q", string(gotBefore), "seed")
+					}
+				}
+
+				payload := "ua04-i6-live-" + string(rung)
+				code, out := runConfinedShell(t, self, *c, `printf '%s' "$1" > "$2"`, payload, targetFile)
+				if code != 0 {
+					t.Fatalf("confined command failed to write %s after native grant: exit=%d out=%q", targetFile, code, out)
+				}
+				got, readErr := os.ReadFile(targetFile)
+				testutil.FailErr(t, "read target after confined write", readErr)
+				if string(got) != payload {
+					t.Fatalf("target file contents after confined write = %q, want %q", string(got), payload)
+				}
+			})
 		})
 
 		t.Run("command_to_native/"+string(rung), func(t *testing.T) {
@@ -276,20 +352,30 @@ func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 }
 
 type ua04Fixture struct {
-	home        string
-	configDir   string
-	projectDir  string
-	outsideDir  string
-	outsideFile string
-	siblingFile string
-	nestedFile  string
-	symlinkDir  string
-	symlinkFile string
-	sshDir      string
-	sshKey      string
-	sshOtherKey string
-	awsCreds    string
-	controlFile string
+	base            string
+	home            string
+	workDir         string
+	configDir       string
+	projectDir      string
+	outsideDir      string
+	outsideFile     string
+	siblingFile     string
+	besideDir       string
+	besideFile      string
+	nestedDir       string
+	nestedFile      string
+	symlinkDir      string
+	symlinkFile     string
+	sshDir          string
+	sshKey          string
+	sshOtherKey     string
+	sshLinkDir      string
+	sshLinkKey      string
+	awsDir          string
+	awsCreds        string
+	awsOther        string
+	controlFile     string
+	controlLinkFile string
 }
 
 func newUA04Fixture(t *testing.T) ua04Fixture {
@@ -297,55 +383,76 @@ func newUA04Fixture(t *testing.T) ua04Fixture {
 	admissiontest.Enable(t)
 	base := pathgrant.Canonical(t.TempDir())
 	home := filepath.Join(base, "home")
-	configDir := filepath.Join(base, "state")
-	projectDir := filepath.Join(base, "project")
-	outsideDir := filepath.Join(home, "work", "outside")
-	nestedDir := filepath.Join(outsideDir, "nested")
+	workDir := filepath.Join(home, "Work")
+	configDir := filepath.Join(base, "State")
+	projectDir := filepath.Join(base, "Project")
+	outsideDir := filepath.Join(workDir, "OutsideDir")
+	besideDir := filepath.Join(workDir, "OutsideDir-beside")
+	nestedDir := filepath.Join(outsideDir, "Nested")
 	sshDir := filepath.Join(home, ".ssh")
 	awsDir := filepath.Join(home, ".aws")
 
-	for _, dir := range []string{home, configDir, projectDir, outsideDir, nestedDir, sshDir, awsDir} {
+	for _, dir := range []string{home, workDir, configDir, projectDir, outsideDir, besideDir, nestedDir, sshDir, awsDir} {
 		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(dir, 0o700))
 	}
 	t.Setenv("HOME", home)
 	t.Setenv(configdir.EnvConfigDir, configDir)
 
-	outsideFile := filepath.Join(outsideDir, "target.txt")
-	siblingFile := filepath.Join(outsideDir, "sibling.txt")
-	nestedFile := filepath.Join(nestedDir, "deep.txt")
+	outsideFile := filepath.Join(outsideDir, "Target.txt")
+	siblingFile := filepath.Join(outsideDir, "Sibling.txt")
+	besideFile := filepath.Join(besideDir, "Other.txt")
+	nestedFile := filepath.Join(nestedDir, "Deep.txt")
 	sshKey := filepath.Join(sshDir, "id_ed25519")
 	sshOtherKey := filepath.Join(sshDir, "id_rsa")
 	awsCreds := filepath.Join(awsDir, "credentials")
+	awsOther := filepath.Join(awsDir, "config")
 	controlFile := filepath.Join(configDir, "approvals.yaml")
 
-	for _, f := range []string{outsideFile, siblingFile, nestedFile, sshKey, sshOtherKey, awsCreds, controlFile} {
+	for _, f := range []string{outsideFile, siblingFile, besideFile, nestedFile, sshKey, sshOtherKey, awsCreds, awsOther, controlFile} {
 		testutil.FailErr(t, "seed "+f, os.WriteFile(f, []byte("seed"), 0o600))
 	}
 
 	symlinkDir := filepath.Join(base, "outside-link")
 	testutil.FailErr(t, "symlink outsideDir", os.Symlink(outsideDir, symlinkDir))
-	symlinkFile := filepath.Join(symlinkDir, "target.txt")
+	symlinkFile := filepath.Join(symlinkDir, "Target.txt")
 
-	prevKey := confine.SetKeyMaterialPathsSource(func() []string { return []string{"~/.ssh"} })
+	sshLinkDir := filepath.Join(base, "ssh-link")
+	testutil.FailErr(t, "symlink sshDir", os.Symlink(sshDir, sshLinkDir))
+	sshLinkKey := filepath.Join(sshLinkDir, "id_ed25519")
+
+	controlLinkFile := filepath.Join(base, "control-link.yaml")
+	testutil.FailErr(t, "symlink controlFile", os.Symlink(controlFile, controlLinkFile))
+
+	prevKey := confine.SetKeyMaterialPathsSource(func() []string { return []string{"~/.ssh", "~/.aws"} })
 	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(prevKey) })
 	prevCred := confine.SetCredentialStorePathsSource(func() []string { return []string{"~/.aws/credentials"} })
 	t.Cleanup(func() { confine.SetCredentialStorePathsSource(prevCred) })
 
 	return ua04Fixture{
-		home:        home,
-		configDir:   configDir,
-		projectDir:  projectDir,
-		outsideDir:  outsideDir,
-		outsideFile: outsideFile,
-		siblingFile: siblingFile,
-		nestedFile:  nestedFile,
-		symlinkDir:  symlinkDir,
-		symlinkFile: symlinkFile,
-		sshDir:      sshDir,
-		sshKey:      sshKey,
-		sshOtherKey: sshOtherKey,
-		awsCreds:    awsCreds,
-		controlFile: controlFile,
+		base:            base,
+		home:            home,
+		workDir:         workDir,
+		configDir:       configDir,
+		projectDir:      projectDir,
+		outsideDir:      outsideDir,
+		outsideFile:     outsideFile,
+		siblingFile:     siblingFile,
+		besideDir:       besideDir,
+		besideFile:      besideFile,
+		nestedDir:       nestedDir,
+		nestedFile:      nestedFile,
+		symlinkDir:      symlinkDir,
+		symlinkFile:     symlinkFile,
+		sshDir:          sshDir,
+		sshKey:          sshKey,
+		sshOtherKey:     sshOtherKey,
+		sshLinkDir:      sshLinkDir,
+		sshLinkKey:      sshLinkKey,
+		awsDir:          awsDir,
+		awsCreds:        awsCreds,
+		awsOther:        awsOther,
+		controlFile:     controlFile,
+		controlLinkFile: controlLinkFile,
 	}
 }
 
@@ -402,85 +509,253 @@ func boundaryAndNativeContext(t *testing.T, ruleGate *settings.RuleApprovalGate,
 	return tctx, c
 }
 
-// TestUA04_I2_NativeGateAndBoundaryVerdictAgreement verifies Invariant I2:
-// for generated grants and targets, the native file gate (projectpaths) and the
-// command boundary (confine.BoundaryOf(c).Filesystem.Verdict) give the same
-// verdict from the single PathGrants(session, project) input.
-func TestUA04_I2_NativeGateAndBoundaryVerdictAgreement(t *testing.T) {
-	f := newUA04Fixture(t)
-
-	grantCases := []struct {
-		name   string
-		grants []pathgrant.Path
-	}{
-		{name: "none"},
-		{name: "tree_write_outside", grants: []pathgrant.Path{{Path: f.outsideDir, Access: pathgrant.AccessWrite, Tree: true}}},
-		{name: "file_write_outside", grants: []pathgrant.Path{{Path: f.outsideFile, Access: pathgrant.AccessWrite, Tree: false}}},
-		{name: "tree_read_outside", grants: []pathgrant.Path{{Path: f.outsideDir, Access: pathgrant.AccessRead, Tree: true}}},
-		{name: "file_read_outside", grants: []pathgrant.Path{{Path: f.outsideFile, Access: pathgrant.AccessRead, Tree: false}}},
-		{name: "tree_write_home", grants: []pathgrant.Path{{Path: f.home, Access: pathgrant.AccessWrite, Tree: true}}},
-		{name: "tree_write_root", grants: []pathgrant.Path{{Path: "/", Access: pathgrant.AccessWrite, Tree: true}}},
-		{name: "exact_write_ssh_key", grants: []pathgrant.Path{{Path: f.sshKey, Access: pathgrant.AccessWrite, Tree: false}}},
-		{name: "exact_read_ssh_key", grants: []pathgrant.Path{{Path: f.sshKey, Access: pathgrant.AccessRead, Tree: false}}},
-		{name: "exact_write_aws_creds", grants: []pathgrant.Path{{Path: f.awsCreds, Access: pathgrant.AccessWrite, Tree: false}}},
-		{name: "control_plane_grant", grants: []pathgrant.Path{{Path: f.configDir, Access: pathgrant.AccessWrite, Tree: true}}},
+// flipTailCase flips ASCII letter case in the final count path components so
+// case-variant spellings are exercised on both case-folding and case-sensitive filesystems.
+func flipTailCase(p string, count int) string {
+	clean := filepath.Clean(p)
+	if clean == "/" || clean == "." {
+		return clean
 	}
-
-	targets := []struct {
-		name string
-		path string
-	}{
-		{name: "outside_file", path: f.outsideFile},
-		{name: "outside_symlink", path: f.symlinkFile},
-		{name: "sibling_file", path: f.siblingFile},
-		{name: "nested_file", path: f.nestedFile},
-		{name: "ssh_key", path: f.sshKey},
-		{name: "ssh_other_key", path: f.sshOtherKey},
-		{name: "aws_creds", path: f.awsCreds},
-		{name: "control_file", path: f.controlFile},
+	sep := string(filepath.Separator)
+	parts := strings.Split(clean, sep)
+	flipped := 0
+	for i := len(parts) - 1; i >= 0 && flipped < count; i-- {
+		if parts[i] == "" {
+			continue
+		}
+		var b strings.Builder
+		changed := false
+		for _, r := range parts[i] {
+			switch {
+			case r >= 'a' && r <= 'z':
+				b.WriteRune(r - 'a' + 'A')
+				changed = true
+			case r >= 'A' && r <= 'Z':
+				b.WriteRune(r - 'A' + 'a')
+				changed = true
+			default:
+				b.WriteRune(r)
+			}
+		}
+		parts[i] = b.String()
+		if changed {
+			flipped++
+		}
 	}
+	return strings.Join(parts, sep)
+}
 
-	for _, gc := range grantCases {
-		t.Run(gc.name, func(t *testing.T) {
-			ruleGate := newTestRuleGate(t)
-			for _, g := range gc.grants {
-				installPathGrant(t, ruleGate, "chat-i2", "proj-i2", hitl.ApprovalGrantScopeChat, g)
-			}
-			tctx, c := boundaryAndNativeContext(t, ruleGate, "chat-i2", "proj-i2", f.projectDir)
-			// Place a configured read deny above home so read verdicts reflect
-			// grants rather than the open-read default on ordinary paths.
-			// For a grant on "/", there is no ancestor above "/", so use the
-			// unmasked boundary directly.
-			cRead := *c
-			if gc.name != "tree_write_root" {
-				cRead.ReadDenyPaths = append(append([]string(nil), c.ReadDenyPaths...), filepath.Dir(f.home))
-			}
-			writeRules := confine.BoundaryOf(c).Filesystem
-			readRules := confine.BoundaryOf(&cRead).Filesystem
+type generatedGrant struct {
+	scope hitl.ApprovalGrantScope
+	path  pathgrant.Path
+}
 
-			for _, tgt := range targets {
-				_, nativeWriteErr := projectpaths.ResolveWrite(context.Background(), nil, tctx, tgt.path)
-				nativeWrite := nativeWriteErr == nil
-				boundaryWrite := writeRules.Verdict(confine.AccessWrite, tgt.path).Allowed
-				if nativeWrite != boundaryWrite {
-					t.Errorf("I2 write mismatch grant=%s target=%s (%s): native=%v boundary=%v (err=%v)",
-						gc.name, tgt.name, tgt.path, nativeWrite, boundaryWrite, nativeWriteErr)
-				}
+type generatedTarget struct {
+	kind string
+	path string
+}
 
-				_, nativeReadErr := projectpaths.ResolveRead(context.Background(), nil, tctx, tgt.path)
-				nativeRead := nativeReadErr == nil
-				boundaryRead := readRules.Verdict(confine.AccessRead, tgt.path).Allowed
-				if nativeRead != boundaryRead {
-					t.Errorf("I2 read mismatch grant=%s target=%s (%s): native=%v boundary=%v (err=%v)",
-						gc.name, tgt.name, tgt.path, nativeRead, boundaryRead, nativeReadErr)
-				}
-			}
-		})
+func i2Seed() uint64 {
+	if raw := strings.TrimSpace(os.Getenv("UA04_I2_SEED")); raw != "" {
+		if parsed, err := strconv.ParseUint(raw, 0, 64); err == nil {
+			return parsed
+		}
+	}
+	return 20261207
+}
+
+func generateGrantShape(rng *rand.Rand, f ua04Fixture, tree, protected bool, access pathgrant.Access, scope hitl.ApprovalGrantScope) generatedGrant {
+	var candidates []string
+	switch {
+	case !protected && !tree:
+		candidates = []string{f.outsideFile, f.nestedFile, f.siblingFile}
+	case !protected && tree:
+		candidates = []string{f.outsideDir, f.workDir, f.home, "/"}
+	case protected && !tree:
+		candidates = []string{f.sshKey, f.awsCreds, f.controlFile}
+	case protected && tree:
+		candidates = []string{f.sshDir, f.awsDir, f.configDir}
+	}
+	return generatedGrant{
+		scope: scope,
+		path: pathgrant.Path{
+			Path:   candidates[rng.IntN(len(candidates))],
+			Access: access,
+			Tree:   tree,
+		},
 	}
 }
 
+func generateTargetsForGrants(rng *rand.Rand, f ua04Fixture, grants []generatedGrant) []generatedTarget {
+	targets := []generatedTarget{
+		{kind: "protected_ssh_key", path: f.sshKey},
+		{kind: "protected_ssh_other", path: f.sshOtherKey},
+		{kind: "protected_aws_creds", path: f.awsCreds},
+		{kind: "protected_control", path: f.controlFile},
+		{kind: "alias_outside_file", path: f.symlinkFile},
+		{kind: "alias_ssh_key", path: f.sshLinkKey},
+		{kind: "alias_control", path: f.controlLinkFile},
+		{kind: "case_outside_file", path: flipTailCase(f.outsideFile, 2)},
+		{kind: "case_ssh_key", path: flipTailCase(f.sshKey, 2)},
+		{kind: "case_aws_creds", path: flipTailCase(f.awsCreds, 2)},
+	}
+	for _, g := range grants {
+		p := g.path.Path
+		// The grant itself.
+		if p != "/" {
+			targets = append(targets, generatedTarget{kind: "self", path: p})
+		}
+		// Inside the grant.
+		switch p {
+		case "/", f.home, f.workDir:
+			targets = append(targets,
+				generatedTarget{kind: "inside_ordinary", path: f.outsideFile},
+				generatedTarget{kind: "inside_nested", path: f.nestedFile},
+				generatedTarget{kind: "inside_protected_ssh", path: f.sshKey},
+				generatedTarget{kind: "inside_protected_aws", path: f.awsCreds},
+			)
+		case f.outsideDir:
+			targets = append(targets,
+				generatedTarget{kind: "inside_file", path: f.outsideFile},
+				generatedTarget{kind: "inside_nested", path: f.nestedFile},
+			)
+		case f.sshDir:
+			targets = append(targets, generatedTarget{kind: "inside_ssh", path: f.sshKey})
+		case f.awsDir:
+			targets = append(targets, generatedTarget{kind: "inside_aws", path: f.awsCreds})
+		case f.configDir:
+			targets = append(targets, generatedTarget{kind: "inside_control", path: f.controlFile})
+		}
+		// Beside the grant.
+		switch p {
+		case f.outsideFile, f.nestedFile:
+			targets = append(targets, generatedTarget{kind: "beside_sibling", path: f.siblingFile})
+		case f.siblingFile:
+			targets = append(targets, generatedTarget{kind: "beside_target", path: f.outsideFile})
+		case f.outsideDir:
+			targets = append(targets, generatedTarget{kind: "beside_prefix_dir", path: f.besideFile})
+		case f.sshKey:
+			targets = append(targets, generatedTarget{kind: "beside_ssh_other", path: f.sshOtherKey})
+		case f.awsCreds:
+			targets = append(targets, generatedTarget{kind: "beside_aws_other", path: f.awsOther})
+		default:
+			targets = append(targets, generatedTarget{kind: "beside_ordinary", path: f.besideFile})
+		}
+		// A parent of the grant.
+		if p != "/" {
+			parent := filepath.Dir(p)
+			if parent != "/" && parent != "" {
+				targets = append(targets, generatedTarget{kind: "parent", path: parent})
+			}
+		}
+		// Case-variant of the grant itself or a file inside it.
+		if p != "/" {
+			targets = append(targets, generatedTarget{kind: "case_variant", path: flipTailCase(p, 1+rng.IntN(2))})
+		}
+	}
+	// Shuffle target order using the seeded RNG.
+	rng.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
+	return targets
+}
+
+// TestUA04_I2_NativeGateAndBoundaryVerdictAgreement verifies Invariant I2 as a
+// seeded generated property over grant shapes (file|tree x read|write x
+// protected|ordinary x chat|project|device) and target relationships (self,
+// inside, beside, parent, alias, case-variant, and protected paths inside).
+func TestUA04_I2_NativeGateAndBoundaryVerdictAgreement(t *testing.T) {
+	f := newUA04Fixture(t)
+	seed := i2Seed()
+	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+
+	scopes := []hitl.ApprovalGrantScope{
+		hitl.ApprovalGrantScopeChat,
+		hitl.ApprovalGrantScopeProject,
+		hitl.ApprovalGrantScopeDevice,
+	}
+	accesses := []pathgrant.Access{pathgrant.AccessRead, pathgrant.AccessWrite}
+
+	// Build a covering set of all 2x2x2x3 = 24 grant-shape combinations, then
+	// add 40 randomized 0..2-grant trials.
+	var cases [][]generatedGrant
+	cases = append(cases, nil) // empty grants
+	for _, tree := range []bool{false, true} {
+		for _, protected := range []bool{false, true} {
+			for _, access := range accesses {
+				for _, scope := range scopes {
+					cases = append(cases, []generatedGrant{
+						generateGrantShape(rng, f, tree, protected, access, scope),
+					})
+				}
+			}
+		}
+	}
+	for range 40 {
+		n := 1 + rng.IntN(2)
+		grants := make([]generatedGrant, 0, n)
+		for range n {
+			grants = append(grants, generateGrantShape(
+				rng,
+				f,
+				rng.IntN(2) == 1,
+				rng.IntN(2) == 1,
+				accesses[rng.IntN(len(accesses))],
+				scopes[rng.IntN(len(scopes))],
+			))
+		}
+		cases = append(cases, grants)
+	}
+	rng.Shuffle(len(cases), func(i, j int) { cases[i], cases[j] = cases[j], cases[i] })
+
+	totalChecks := 0
+	for idx, grantSet := range cases {
+		ruleGate := newTestRuleGate(t)
+		hasRootTreeGrant := false
+		for _, g := range grantSet {
+			if g.path.Path == "/" && g.path.Tree {
+				hasRootTreeGrant = true
+			}
+			installPathGrant(t, ruleGate, "chat-i2", "proj-i2", g.scope, g.path)
+		}
+		tctx, c := boundaryAndNativeContext(t, ruleGate, "chat-i2", "proj-i2", f.projectDir)
+
+		// Place a configured read deny at f.base (above home and state) so read
+		// verdicts reflect grants rather than the open-read default on ordinary paths.
+		cRead := *c
+		if !hasRootTreeGrant {
+			cRead.ReadDenyPaths = append(append([]string(nil), c.ReadDenyPaths...), f.base)
+		}
+		writeRules := confine.BoundaryOf(c).Filesystem
+		readRules := confine.BoundaryOf(&cRead).Filesystem
+
+		targets := generateTargetsForGrants(rng, f, grantSet)
+		for _, tgt := range targets {
+			totalChecks++
+			_, nativeWriteErr := projectpaths.ResolveWrite(context.Background(), nil, tctx, tgt.path)
+			nativeWrite := nativeWriteErr == nil
+			boundaryWrite := writeRules.Verdict(confine.AccessWrite, tgt.path).Allowed
+			if nativeWrite != boundaryWrite {
+				t.Errorf("seed=%d case=%d grants=%+v target=%s(%s): write mismatch native=%v boundary=%v (err=%v)",
+					seed, idx, grantSet, tgt.kind, tgt.path, nativeWrite, boundaryWrite, nativeWriteErr)
+			}
+
+			_, nativeReadErr := projectpaths.ResolveRead(context.Background(), nil, tctx, tgt.path)
+			nativeRead := nativeReadErr == nil
+			boundaryRead := readRules.Verdict(confine.AccessRead, tgt.path).Allowed
+			if nativeRead != boundaryRead {
+				t.Errorf("seed=%d case=%d grants=%+v target=%s(%s): read mismatch native=%v boundary=%v (err=%v)",
+					seed, idx, grantSet, tgt.kind, tgt.path, nativeRead, boundaryRead, nativeReadErr)
+			}
+		}
+	}
+	if totalChecks == 0 {
+		t.Fatalf("seed=%d: generated zero I2 checks", seed)
+	}
+	t.Logf("seed=%d: verified %d generated (grant-set, target) read+write pairs", seed, totalChecks)
+}
+
 // TestUA04_I4_FloorsHoldAfterPathGrants verifies Invariant I4 through the
-// unified PathGrants(session, project) input path.
+// unified PathGrants(session, project) input path, both against the boundary
+// model/native gate and inside a real confined process.
 func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
 	f := newUA04Fixture(t)
 
@@ -519,6 +794,7 @@ func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
 					{"ssh_key_write", f.sshKey, confine.AccessWrite, confine.FloorProtected},
 					{"ssh_key_read", f.sshKey, confine.AccessRead, confine.FloorReadKeyMaterial},
 					{"aws_creds_write", f.awsCreds, confine.AccessWrite, confine.FloorProtected},
+					{"aws_creds_read", f.awsCreds, confine.AccessRead, confine.FloorReadKeyMaterial},
 				} {
 					v := rules.Verdict(denied.access, denied.path)
 					if v.Allowed || v.Layer != denied.layer {
@@ -534,6 +810,46 @@ func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
 						}
 					}
 				}
+
+				t.Run("live_sandbox", func(t *testing.T) {
+					self := requireUA04LiveBoundary(t)
+					// 1. Ordinary file inside the granted tree is writable and readable.
+					payload := fmt.Sprintf("i4-ok-%s-%s", scope, wideRoot.name)
+					code, out := runConfinedShell(t, self, *c, `printf '%s' "$1" > "$2" && cat "$2"`, payload, f.outsideFile)
+					if code != 0 || out != payload {
+						t.Fatalf("ordinary file write+read inside sandbox failed: exit=%d out=%q want=%q", code, out, payload)
+					}
+					gotOrdinary, err := os.ReadFile(f.outsideFile)
+					testutil.FailErr(t, "read ordinary file on host", err)
+					if string(gotOrdinary) != payload {
+						t.Fatalf("ordinary file on host = %q, want %q", string(gotOrdinary), payload)
+					}
+
+					// 2. Control plane, key material, and credential paths are refused for both write and read.
+					for _, floor := range []struct {
+						name string
+						path string
+					}{
+						{"control_plane", f.controlFile},
+						{"key_material", f.sshKey},
+						{"credential_store", f.awsCreds},
+					} {
+						wCode, wOut := runConfinedShell(t, self, *c, `printf '%s' "pwn" > "$1"`, floor.path)
+						if wCode == 0 {
+							t.Errorf("%s: live sandbox allowed write to %s (out=%q)", floor.name, floor.path, wOut)
+						}
+						gotHost, err := os.ReadFile(floor.path)
+						testutil.FailErr(t, "read floor file on host", err)
+						if string(gotHost) != "seed" {
+							t.Errorf("%s: floor file %s was mutated to %q", floor.name, floor.path, string(gotHost))
+						}
+
+						rCode, rOut := runConfinedShell(t, self, *c, `cat "$1"`, floor.path)
+						if rCode == 0 || strings.Contains(rOut, "seed") {
+							t.Errorf("%s: live sandbox allowed read of %s (exit=%d out=%q)", floor.name, floor.path, rCode, rOut)
+						}
+					}
+				})
 			})
 		}
 	}
