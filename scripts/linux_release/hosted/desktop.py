@@ -24,7 +24,7 @@ DESKTOP_PARENTS = tuple(Path('/usr/share') / part for part in (
     'icons/hicolor/256x256', 'icons/hicolor/256x256/apps'))
 PACKAGES = ['gdm3', 'gnome-session', 'gnome-shell', 'gnome-settings-daemon', 'gnome-keyring',
             'at-spi2-core', 'python3-pyatspi', 'python3-yaml', 'dbus-x11', 'xclip', 'xdotool', 'libxres1',
-            'gir1.2-gtk-3.0', 'xserver-xorg-core',
+            'xserver-xorg-core',
             'xserver-xorg-video-dummy', 'xserver-xorg-input-libinput', 'x11-xserver-utils',
             'libgl1-mesa-dri', 'mesa-utils', 'fonts-dejavu-core', 'libglib2.0-bin', 'xauth']
 XORG = '''Section "Device"
@@ -139,6 +139,35 @@ def desktop_record(environment: dict, controller: str, checkout: Path, session: 
             'application_qualified': False, 'physical_gpu_qualified': False}
 
 
+def settle_startup_overview(user_session_env: list[str], home: Path) -> str:
+    shell = [*user_session_env, 'gdbus', 'call', '--session', '--dest', 'org.gnome.Shell',
+             '--object-path', '/org/gnome/Shell', '--method']
+    property_args = ['org.gnome.Shell', 'OverviewActive']
+    deadline = time.monotonic() + 30
+    remaining = deadline - time.monotonic()
+    last_state, last_error = None, None
+    while remaining > 0:
+        try:
+            last_state = run(
+                [*shell, 'org.freedesktop.DBus.Properties.Get', *property_args],
+                timeout=min(15, remaining), cwd=home,
+            ).decode(errors='replace').strip()
+            last_error = None
+            if last_state == '(<false>,)':
+                return last_state
+            remaining = deadline - time.monotonic()
+            if last_state == '(<true>,)' and remaining > 0:
+                run([*shell, 'org.freedesktop.DBus.Properties.Set', *property_args, '<false>'],
+                    timeout=min(15, remaining), cwd=home)
+        except (OSError, subprocess.SubprocessError) as error:
+            last_error = error
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(0.5, remaining))
+        remaining = deadline - time.monotonic()
+    raise OSError(f'hosted GNOME startup Overview did not become inactive: {last_state!r}') from last_error
+
+
 def prepare(checkout: Path, output: Path, controller_commit: str | None = None) -> dict:
     validate_host(os.environ, os.getuid(), platform.machine(), release())
     selected = selected_controller(os.environ, controller_commit)
@@ -246,45 +275,7 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
              '--method', 'org.gnome.ScreenSaver.SetActive', 'false'], timeout=15, cwd=home)
     except (OSError, subprocess.SubprocessError):
         pass
-    overview_deadline = time.monotonic() + 30
-    overview_active = ''
-    overview_dismissed = False
-    last_overview_error: Exception | None = None
-    while True:
-        remaining = overview_deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        try:
-            overview_active = run(
-                [*user_session_env, 'gdbus', 'call', '--session',
-                 '--dest', 'org.gnome.Shell',
-                 '--object-path', '/org/gnome/Shell',
-                 '--method', 'org.freedesktop.DBus.Properties.Get',
-                 'org.gnome.Shell', 'OverviewActive'], timeout=min(15.0, remaining), cwd=home
-            ).decode(errors='replace').strip()
-            last_overview_error = None
-            remaining = overview_deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            if overview_active == '(<false>,)':
-                overview_dismissed = True
-                break
-            if overview_active == '(<true>,)':
-                run([*user_session_env, 'gdbus', 'call', '--session',
-                     '--dest', 'org.gnome.Shell',
-                     '--object-path', '/org/gnome/Shell',
-                     '--method', 'org.freedesktop.DBus.Properties.Set',
-                     'org.gnome.Shell', 'OverviewActive', '<false>'], timeout=min(15.0, remaining), cwd=home)
-        except (OSError, subprocess.SubprocessError) as error:
-            last_overview_error = error
-            remaining = overview_deadline - time.monotonic()
-            if remaining <= 0:
-                break
-        time.sleep(min(0.5, remaining))
-    if last_overview_error is not None:
-        raise OSError('hosted GNOME startup Overview dismissal failed') from last_overview_error
-    if not overview_dismissed:
-        raise OSError(f'hosted GNOME startup Overview remained active: {overview_active}')
+    overview_active = settle_startup_overview(user_session_env, home)
     session_id = session.get('id')
     session_lock_state: dict[str, object] = {
         'session_id': session_id,
