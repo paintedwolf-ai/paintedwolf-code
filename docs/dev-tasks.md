@@ -1878,7 +1878,7 @@ The protected `release-signing` environment must allow `main` for the trusted ma
 
 ### Clean-Mac validation
 
-Every check that is decidable from the artifact already runs in the release workflow: `bundle:verify` (arch slices, macOS floor, dylib paths, nested signing, hardened runtime, entitlements, staple, Gatekeeper, and the packaged engine's probes, all blocking). `bundle:smoke` (real LaunchServices launch, Keychain isolation probe, and a document edit) needs a logged-in GUI session, which hosted runners lack, so it is part of this verification instead. This optional verification tests the artifact on a second Mac, ideally one that has never run a dev build:
+Every check that is decidable from the artifact already runs in the release workflow: `bundle:verify` (arch slices, macOS floor, dylib paths, nested signing, hardened runtime, entitlements, staple, Gatekeeper, and the packaged engine's probes, all blocking). Run `./task bundle:smoke -- --dmg PATH` in a logged-in GUI session. Accept the normal Gatekeeper Open prompt if macOS shows it. The check launches the app through LaunchServices and verifies its bundled child engine. It then exercises authentication, the workflow catalog and document editing with the same signed engine in standalone mode on the disposable profile. This optional verification tests the artifact on a second Mac, ideally one that has never run a dev build:
 
 1. Download the DMG from the dry-run's build artifacts or public download.
 2. Re-run the structural audit on the downloaded copy:
