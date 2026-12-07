@@ -12,6 +12,17 @@ RECEIPT = "10000000-0000-4000-8000-000000000003"
 
 
 class NixGuiReceiptTests(unittest.TestCase):
+    def test_unavailable_control_keeps_its_bounded_role_and_inventory_facts(self):
+        from linux_release.installed_cases import package_development as driver
+        error = driver.CaseUnavailable("normal-native-control-observation-deadline")
+        control = {"role": 29, "name": "Other choices", "match_count": 0, "inventory_complete": False}
+        error.observations = {"desktop_control": {**control, "text_value": "private"}, "extra": "ignored"}
+        with patch.object(driver, "require_owned_guest"), patch.object(driver, "_exercise_nix_daemon_or_dev_shell", side_effect=error), \
+                patch.object(driver, "retain", side_effect=lambda *args: args) as retain:
+            driver.execute({"artifact": {"installation":"deb"}}, "development", "nix-store-and-dev-shell", Path("unused"))
+            self.assertEqual(retain.call_args.args[4], "unverified")
+            self.assertEqual(retain.call_args.args[5]["desktop_control"], control)
+
     def test_only_a_single_completed_invocation_for_the_exact_command_qualifies(self):
         connection = sqlite3.connect(":memory:")
         self.addCleanup(connection.close)

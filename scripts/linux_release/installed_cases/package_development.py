@@ -348,6 +348,11 @@ def execute(binding: dict, capability: str, case: str, evidence_root: Path) -> d
             status, observations, streams = _exercise_cancellation_and_no_silent_escalation(binding)
     except CaseUnavailable as error:
         observations = {"installation": family, "reason": str(error)}
+        control = getattr(error, "observations", {}).get("desktop_control")
+        if isinstance(control, dict):
+            # The observer records the requested control and bounded inventory facts, never its text value.
+            observations["desktop_control"] = {key: control[key] for key in
+                ("role", "name", "dialog_name", "match_count", "inventory_complete", "observed_roles") if key in control}
         status = "unverified"
     except (CaseFailed, OSError, ValueError, KeyError) as error:
         observations = {"installation": family, "error": str(error)}
