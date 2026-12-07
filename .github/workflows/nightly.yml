@@ -21,7 +21,7 @@ permissions:
 
 # One run at a time: a newer run replaces a pending one, and a running one finishes.
 concurrency:
-  group: nightly
+  group: r11-e-q09-fixes-${{ inputs.suite }}
   cancel-in-progress: false
 
 jobs:
