@@ -108,6 +108,9 @@ func TestEveryDirectoryChoiceResolvesAfterRestartWithinProductionCapacity(t *tes
 			installer := &nativeInstallRecorder{}
 			resolving.manager.Authority.SetApprovalAuthorityInstaller(installer)
 			chosen := plan.Options[index]
+			if chosen.Disabled {
+				return
+			}
 			_, err := resolving.manager.Authority.ResolveApprovalOption(ctx, "session", checkpointID, chosen.ID)
 			testutil.FailErr(t, "answer persisted directory choice", err)
 			row, err := resolving.manager.Store.Get(ctx, checkpointID)

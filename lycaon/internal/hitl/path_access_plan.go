@@ -528,6 +528,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 
 	type resolvedRung struct {
 		subject ApprovalPathSubject
+		rung    int
 		path    string
 		tree    bool
 	}
@@ -544,6 +545,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 		}
 		resolved[i] = resolvedRung{
 			subject: subj,
+			rung:    rung,
 			path:    ancestors[rung],
 			tree:    rung > 0 || subj.Folder,
 		}
@@ -578,14 +580,22 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 			}
 		}
 
+		chosenPath := chosen.path
+		if rawPath := delta.Grant.Predicate.Path.Path; rawPath != "" && strings.ToValidUTF8(rawPath, "\ufffd") == chosen.subject.Path {
+			rawAncestors := pathAncestors(rawPath)
+			if chosen.rung < len(rawAncestors) {
+				chosenPath = rawAncestors[chosen.rung]
+			}
+		}
+
 		grantCopy := *delta.Grant
 		p := pathgrant.Path{
-			Path:   chosen.path,
+			Path:   chosenPath,
 			Access: chosen.subject.Access,
 			Tree:   chosen.tree,
 		}
 		grantCopy.Predicate.Path = &p
-		grantCopy.Predicate.Pattern = chosen.path
+		grantCopy.Predicate.Pattern = chosenPath
 		grantCopy.Coverage = pathCoverageFor(p)
 		if option.Rung == ApprovalRungDevice {
 			grantCopy.Coverage += DeviceCoverageSuffix
