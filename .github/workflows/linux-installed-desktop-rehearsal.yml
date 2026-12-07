@@ -139,7 +139,7 @@ jobs:
           contract=/var/lib/paintedwolf-installed-rehearsal/contract.json
           go_bin="$(dirname "$(command -v go)")"
           sudo -H -u paintedwolf-test /bin/bash -c 'cd /home/paintedwolf-test/controller && exec "$@"' -- \
-            env "PATH=$go_bin:/usr/bin:/bin" PW_ALLOW_INOTIFY_SYSCTL=1 ./task test:linux:installed -- --diagnose-first-launch \
+            env "PATH=$go_bin:/usr/bin:/bin" ./task test:linux:installed -- --diagnose-first-launch \
             --candidate-inputs /var/lib/paintedwolf-installed-rehearsal \
             --artifact-id "$(jq -r .artifact_id "$contract")" \
             --candidate-run-id "$(jq -r .candidate_provenance.run_id "$contract")" \

@@ -206,7 +206,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             for case_index, case in enumerate(row["cases"]):
                 try:
                     if (row["capability"], case) != ("files", "watch-exhaustion-recovery"):
-                        result = retain(binding, row["capability"], case, retained, "unverified", {"reason": "git signing rehearsal scope"})
+                        result = retain(binding, row["capability"], case, retained, "unverified", {"reason": outside focused installed watch recovery rehearsal"})
                         cases.append(result)
                         continue
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
