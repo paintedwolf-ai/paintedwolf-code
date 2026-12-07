@@ -60,6 +60,7 @@ function sourceResponse(content = "theirs"): ProjectSourceReadResponse {
 }
 
 function makeHarness(bufferOverrides: Partial<FileBuffer> = {}) {
+  resetProjectFilesForTests();
   const key = openFilesBuffer(PROJECT_ID, {
     rootId: "r1",
     rootLabel: "repo",
