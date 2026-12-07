@@ -75,15 +75,15 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 		},
 	})
 	sess := &api.Session{ID: "s1", WorkspacePath: "/tmp/repo"}
-	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_park"}, 1)
+	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "workflow_compose"}, 1)
 	testutil.FailErr(t, "compile tool plan", err)
 	active := loop.Context.activeDeferredTools(sess)
-	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), plan, "implement_park", api.CoordinatorRunContext{}, nil, active, tools.MCPToolPlan{}, false, sess)
+	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), plan, "workflow_compose", api.CoordinatorRunContext{}, nil, active, tools.MCPToolPlan{}, false, sess)
 	if !plan.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass surface: %v", plan.ImmediateNames())
 	}
 	if plan.Addressable("command_output") {
-		t.Fatal("park without jobs must not admit command_output")
+		t.Fatal("workflow_compose without jobs must not admit command_output")
 	}
 }
 

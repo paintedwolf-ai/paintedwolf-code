@@ -119,22 +119,22 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	}
 
 	// Paired witness 3: closed surface without command_output, request_tools, or process_done wait.
-	parkCoord, err := prompts.NewReader(prompts.HostFacts{
+	closedCoord, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		WebSearch: true,
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
-		SurfaceID: "implement_park",
-		Plan:      plans["implement_park"],
-		Offered:   (plans["implement_park"]).ImmediateNames(),
+		SurfaceID: "workflow_compose",
+		Plan:      plans["workflow_compose"],
+		Offered:   (plans["workflow_compose"]).ImmediateNames(),
 	})
-	testutil.FailErr(t, "parkCoord reader", err)
-	parkNoProcessWait := inject.RenderCommandJobsBlock(
-		context.Background(), renderer, parkCoord, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
+	testutil.FailErr(t, "closedCoord reader", err)
+	closedNoProcessWait := inject.RenderCommandJobsBlock(
+		context.Background(), renderer, closedCoord, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
 	)
-	if strings.Contains(parkNoProcessWait, "command_output") || strings.Contains(parkNoProcessWait, "command_stop") || strings.Contains(parkNoProcessWait, "request_tools") || strings.Contains(parkNoProcessWait, "process_done") {
-		t.Fatalf("unoffered/no-process_done witness leaked unavailable controls:\n%s", parkNoProcessWait)
+	if strings.Contains(closedNoProcessWait, "command_output") || strings.Contains(closedNoProcessWait, "command_stop") || strings.Contains(closedNoProcessWait, "request_tools") || strings.Contains(closedNoProcessWait, "process_done") {
+		t.Fatalf("unoffered/no-process_done witness leaked unavailable controls:\n%s", closedNoProcessWait)
 	}
 }
 
