@@ -157,7 +157,7 @@ func (m *recordingCheckpointMgr) pickOption(plan *hitl.ApprovalPlan) (hitl.Appro
 			}
 		}
 	}
-	if opt, ok := plan.Option(plan.RecommendedOptionID); ok && !opt.Disabled {
+	if opt, ok := plan.Option(plan.RecommendedOptionID); ok && !opt.Disabled && opt.Kind != hitl.ApprovalOptionQuiet {
 		return opt, true
 	}
 	for _, opt := range plan.Options {
