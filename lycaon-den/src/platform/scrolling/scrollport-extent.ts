@@ -38,6 +38,7 @@ export class ScrollportExtent {
   private extentHoldUnsupported = false;
   private geometryCache: Partial<Record<"scrollHeight" | "scrollWidth" | "clientHeight" | "clientWidth" | "exactClientHeight", number>> = {};
   private tailOffsetCache: number | undefined;
+  lastMeasuredTail: { height: number; offset: number } | undefined;
   private measureDepth = 0;
   private lastNaturalHeight = 0;
   private readonly leases = new Set<LiveLease>();
@@ -165,13 +166,12 @@ export class ScrollportExtent {
 
   tailOffsetY(): number {
     if (this.measureDepth > 0 && this.tailOffsetCache !== undefined) return this.tailOffsetCache;
-    const naturalTail = Math.max(
-      0,
-      this.contentHeight() - this.exactClientHeight(),
-    );
+    const height = this.exactClientHeight();
+    const naturalTail = Math.max(0, this.contentHeight() - height);
     const resolved = this.ports.resolveTail(naturalTail);
     const tail = resolved === null || resolved === undefined || !Number.isFinite(resolved)
       ? naturalTail : Math.max(0, Math.min(naturalTail, resolved));
+    this.lastMeasuredTail = { height, offset: tail };
     if (this.measureDepth > 0) this.tailOffsetCache = tail;
     return tail;
   }

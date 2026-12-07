@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { flushScrollportFrameForTests } from "./scrollport-frame.ts";
 import {
   bindScrollportNativeInput,
+  setScrollportTailPolicy,
   unbindScrollportMotion,
 } from "./scrollport-motion.ts";
 import {
@@ -48,10 +49,11 @@ describe("ScrollportMotion layout reads under direct input", () => {
     expect(fixture.scrollHeightReads()).toBe(0);
   });
 
-  it("bounds a wheel at the content end as the composer gives the viewport more space", () => {
+  it.each([false, true])("bounds a growing transcript on the first wheel resize, premeasured=%s", (premeasured) => {
     stubAnimationFrames();
     const { host, motion, viewport } = createScrollportFixture({ initialScrollTop: 1325, initialScrollHeight: 2000 });
-    motion.notifyLayoutMutated();
+    setScrollportTailPolicy(host, { resolveTail: (natural) => natural });
+    if (premeasured) expect(motion.extent.tailOffsetY()).toBe(1325);
     motion.input.noteNativeInput("wheel");
     for (const height of [700, 775, 875]) {
       Object.defineProperty(viewport, "clientHeight", { value: height, configurable: true });
