@@ -130,6 +130,49 @@ func TestToolchainsNeverBlockAssemblyAndUseResolvedPath(t *testing.T) {
 	})
 }
 
+func TestToolchainProcessesShareOneLimitAcrossConcurrentFocuses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := newFakeToolchainHost(50 * time.Millisecond)
+		for _, tc := range knownToolchains {
+			fake.versions[tc.binary] = "1.2.3"
+		}
+		probes := newToolchainProbes(fake.host())
+		probes.toolchains(t.Context(), nil)
+		probes.toolchains(t.Context(), []string{"TypeScript"})
+		probes.wg.Wait()
+		if peak := fake.peak.Load(); peak != 4 {
+			t.Fatalf("concurrent version processes = %d, want 4 across both focuses", peak)
+		}
+		if got := probes.toolchains(t.Context(), nil); !slices.Equal(got, []string{"bun 1.2.3", "node 1.2.3", "pnpm 1.2.3", "yarn 1.2.3"}) {
+			t.Fatalf("unfocused priority after probing all toolchains = %v", got)
+		}
+		if got := probes.toolchains(t.Context(), []string{"TypeScript"}); len(got) != 5 {
+			t.Fatalf("focused versions = %v, want all five JavaScript-family answers", got)
+		}
+		t.Logf("examined %d versions, peak child concurrency %d", len(fake.queries), fake.peak.Load())
+	})
+}
+
+func TestToolchainRefreshDeadlineStopsWaitingProbesBeforeLaunch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := newFakeToolchainHost(time.Hour)
+		for _, tc := range knownToolchains {
+			fake.versions[tc.binary] = "1.2.3"
+		}
+		probes := newToolchainProbes(fake.host())
+		probes.toolchains(t.Context(), nil)
+		probes.wg.Wait()
+		if len(fake.queries) != 4 {
+			t.Fatalf("started %d expired or active probes, want 4", len(fake.queries))
+		}
+		for _, answer := range probes.results[pathHash("/resolved/bin")+":"].answers {
+			if answer.backoff != toolchainRetryInterval {
+				t.Fatalf("deadline retry = %v, want %v", answer.backoff, toolchainRetryInterval)
+			}
+		}
+	})
+}
+
 func TestToolchainProbeKeepsAnswersAndRetriesOnlyUnknowns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := newFakeToolchainHost(time.Second)
