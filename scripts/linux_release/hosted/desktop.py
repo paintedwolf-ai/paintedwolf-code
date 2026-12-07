@@ -24,7 +24,7 @@ DESKTOP_PARENTS = tuple(Path('/usr/share') / part for part in (
     'icons/hicolor/256x256', 'icons/hicolor/256x256/apps'))
 PACKAGES = ['gdm3', 'gnome-session', 'gnome-shell', 'gnome-settings-daemon', 'gnome-keyring',
             'at-spi2-core', 'python3-pyatspi', 'python3-yaml', 'dbus-x11', 'xclip', 'xdotool', 'libxres1',
-            'xserver-xorg-core',
+            'gir1.2-gtk-3.0', 'xserver-xorg-core',
             'xserver-xorg-video-dummy', 'xserver-xorg-input-libinput', 'x11-xserver-utils',
             'libgl1-mesa-dri', 'mesa-utils', 'fonts-dejavu-core', 'libglib2.0-bin', 'xauth']
 XORG = '''Section "Device"
