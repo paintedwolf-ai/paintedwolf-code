@@ -30,7 +30,7 @@ class CredentialReviewTests(unittest.TestCase):
                 value = base64.b64encode(("fixture:" + remote.token).encode()).decode()
                 with urlopen(Request(url, headers={"Authorization": "Basic " + value}), timeout=5) as response:
                     self.assertEqual(response.read(), b"refs")
-                self.assertEqual(remote.counts(), {"challenges": 2, "authorization_received": 2, "authorized": 1})
+                self.assertEqual(remote.counts(), {"requests": 3, "challenges": 2, "authorization_received": 2, "authorized": 1})
                 with self.assertRaises(HTTPError) as response:
                     urlopen(remote.origin + "/unrelated", timeout=5)
                 self.assertEqual(response.exception.code, 404)
@@ -98,15 +98,15 @@ class CredentialReviewTests(unittest.TestCase):
         clean["program"] = dict(state="completed", status=0, stop_code="", failure_code="", child_denied=False,
                                 ref_in_stdout=False)
         clean["content"] = "[file#1]\n" + clean["content"] + "\nHost guidance"
-        counts = dict(challenges=1, authorization_received=0, authorized=0)
+        counts = dict(requests=1, challenges=1, authorization_received=0, authorized=0)
         review.verify_result(denied, ref, "decline", counts)
         review.verify_result(clean, ref, "clean", counts)
-        allowed = dict(challenges=1, authorization_received=1, authorized=1)
+        allowed = dict(requests=2, challenges=1, authorization_received=1, authorized=1)
         review.verify_result(clean, ref, "allow", allowed)
         for row, sha, decision, observed in [
                 (clean, ref, "decline", counts), (denied, ref, "decline", allowed),
                 (clean, "b" * 40, "clean", counts), (clean, ref, "allow", counts),
-                (clean, ref, "clean", allowed)]:
+                (clean, ref, "clean", {**counts, "requests": 0}), (clean, ref, "clean", allowed)]:
             with self.assertRaises(CaseFailed):
                 review.verify_result(row, sha, decision, observed)
 
