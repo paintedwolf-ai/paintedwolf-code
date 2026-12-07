@@ -120,11 +120,6 @@
   transform: rotate(0deg);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .den-find-bar__replace-toggle svg {
-    transition: none;
-  }
-}
 
 .den-editor-command-bar--goto .den-editor-command-bar__input {
   width: auto;
