@@ -98,6 +98,17 @@ def _count_portal_cancel_responses(dbus_log: str, *, request_path: str) -> int:
     return sum(1 for path in _CANCEL_RESPONSE_RE.findall(dbus_log) if path == request_path)
 
 
+def _parse_accepted_folder_uris(dbus_log: str) -> list[str]:
+    """Extract returned file:// URIs from portal Request.Response signals with uint32 0 (accepted)."""
+    uris: list[str] = []
+    for match in re.finditer(r"member=Response[\s\S]{0,1200}?uint32 0\b[\s\S]{0,800}", dbus_log):
+        block = match.group(0)
+        for uri in re.findall(r'string "(file://[^"]+)"', block):
+            if uri not in uris:
+                uris.append(uri)
+    return uris
+
+
 def _check_portal_available(env: dict[str, str]) -> None:
     if not shutil.which("dbus-monitor"):
         raise CaseUnavailable("dbus-monitor-unavailable")
@@ -364,13 +375,215 @@ def _verify_app_alive_and_focused(app: InstalledApp) -> dict:
     return {"health": health["status"], "interactive_window": window}
 
 
-def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
-    """Verify small-screen viewport constraint and folder selection returned-path contract.
+def _select_portal_folder_via_ui(env: dict[str, str], portal_wid: str, target_dir: Path) -> dict:
+    """Select target_dir inside an active xdg-desktop-portal-gtk FileChooser dialog."""
+    subprocess.run(
+        ["xdotool", "windowactivate", "--sync", portal_wid],
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+    )
+    time.sleep(0.3)
+    clicked_btn = None
+    try:
+        import pyatspi
 
-    Implemented as a separate hook so live sessions can constrain display geometry and
-    select a real fixture folder while keeping the case honestly unverified until wired.
-    """
-    raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+        desktop = pyatspi.Registry.getDesktop(0)
+        portal_app = None
+        for i in range(desktop.childCount):
+            cand = desktop.getChildAtIndex(i)
+            if cand is not None and "portal" in (cand.name or "").lower():
+                portal_app = cand
+                break
+        if portal_app is not None:
+            # First navigate to Home in the portal sidebar so a real folder row is selectable,
+            # or pick target_dir.name directly if listed.
+            nodes: list = []
+            stack = [portal_app]
+            while stack and len(nodes) < 2500:
+                cur = stack.pop()
+                if cur is None:
+                    continue
+                nodes.append(cur)
+                try:
+                    for j in range(cur.childCount - 1, -1, -1):
+                        stack.append(cur.getChildAtIndex(j))
+                except Exception:
+                    pass
+            home_node = next((n for n in nodes if (getattr(n, "name", "") or "").strip() == "Home"), None)
+            if home_node is not None:
+                try:
+                    ext = home_node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                    if ext.width > 0 and ext.height > 0:
+                        subprocess.run(
+                            ["xdotool", "mousemove", "--sync", str(int(ext.x + ext.width / 2)),
+                             str(int(ext.y + ext.height / 2)), "click", "1"],
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+                        )
+                        time.sleep(0.6)
+                except Exception:
+                    pass
+            # Re-scan for target_dir.name row and Select/Open button
+            nodes2: list = []
+            stack2 = [portal_app]
+            while stack2 and len(nodes2) < 2500:
+                cur = stack2.pop()
+                if cur is None:
+                    continue
+                nodes2.append(cur)
+                try:
+                    for j in range(cur.childCount - 1, -1, -1):
+                        stack2.append(cur.getChildAtIndex(j))
+                except Exception:
+                    pass
+            folder_node = next(
+                (n for n in nodes2 if target_dir.name in (getattr(n, "name", "") or "").strip()),
+                None,
+            )
+            if folder_node is not None:
+                try:
+                    ext = folder_node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                    if ext.width > 0 and ext.height > 0:
+                        subprocess.run(
+                            ["xdotool", "mousemove", "--sync", str(int(ext.x + ext.width / 2)),
+                             str(int(ext.y + ext.height / 2)), "click", "1"],
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+                        )
+                        time.sleep(0.4)
+                except Exception:
+                    pass
+            select_btn = next(
+                (
+                    n for n in nodes2
+                    if n.getRole() == pyatspi.ROLE_PUSH_BUTTON
+                    and (getattr(n, "name", "") or "").strip() in {"Open", "Select", "_Open", "_Select"}
+                ),
+                None,
+            )
+            if select_btn is not None:
+                try:
+                    if select_btn.queryAction().doAction(0):
+                        clicked_btn = (select_btn.name or "").strip()
+                except Exception:
+                    pass
+                if clicked_btn is None:
+                    try:
+                        ext = select_btn.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                        if ext.width > 0 and ext.height > 0:
+                            subprocess.run(
+                                ["xdotool", "mousemove", "--sync", str(int(ext.x + ext.width / 2)),
+                                 str(int(ext.y + ext.height / 2)), "click", "1"],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+                            )
+                            clicked_btn = (select_btn.name or "").strip()
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    if clicked_btn is None:
+        subprocess.run(
+            ["xdotool", "key", "--clearmodifiers", "Return"],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+        )
+    return {"clicked_button": clicked_btn, "target_dir": str(target_dir)}
+
+
+def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
+    """Constrain X11 viewport to 800x600 and verify real portal folder selection return (Response uint32 0)."""
+    import urllib.parse
+
+    xrandr_bin = shutil.which("xrandr")
+    xdotool_bin = shutil.which("xdotool")
+    if not xrandr_bin or not xdotool_bin or not os.environ.get("DISPLAY"):
+        raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+
+    app = InstalledApp(binding)
+    orig_mode: str | None = None
+    env: dict[str, str] = dict(os.environ)
+    try:
+        with app:
+            env.update(session_environment(app.observations.get("session", {})))
+            if not env.get("DISPLAY"):
+                raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+            _check_portal_available(env)
+
+            xr_cur = subprocess.run(
+                [xrandr_bin, "--current"],
+                env=env, capture_output=True, text=True, timeout=5, check=False,
+            )
+            if xr_cur.returncode != 0 or "800x600" not in xr_cur.stdout:
+                raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+            m_orig = re.search(r"current\s+(\d+)\s+x\s+(\d+)", xr_cur.stdout)
+            if m_orig:
+                orig_mode = f"{m_orig.group(1)}x{m_orig.group(2)}"
+
+            xr_set = subprocess.run(
+                [xrandr_bin, "-s", "800x600"],
+                env=env, capture_output=True, text=True, timeout=5, check=False,
+            )
+            if xr_set.returncode != 0:
+                raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+            time.sleep(0.8)
+
+            target_dir = Path.home() / "pw-small-screen-pick-fixture"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            with _DbusPortalMonitor(env) as monitor, DesktopUI(app) as ui:
+                _dismiss_onboarding(ui)
+                _navigate_to_home_for_open_folder(ui)
+                _click_open_folder(ui)
+
+                portal_wid = None
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline:
+                    w_res = subprocess.run(
+                        [xdotool_bin, "search", "--onlyvisible", "--class", "xdg-desktop-portal-gtk"],
+                        env=env, capture_output=True, text=True, timeout=5, check=False,
+                    )
+                    wids = [w.strip() for w in w_res.stdout.splitlines() if w.strip()]
+                    if wids:
+                        portal_wid = wids[-1]
+                        break
+                    time.sleep(0.2)
+                if not portal_wid:
+                    raise CaseFailed("small-screen portal FileChooser window did not appear at 800x600")
+
+                geom_res = subprocess.run(
+                    [xdotool_bin, "getwindowgeometry", "--shell", portal_wid],
+                    env=env, capture_output=True, text=True, timeout=5, check=False,
+                )
+                portal_geom = {
+                    k: v for line in geom_res.stdout.splitlines() if "=" in line for k, v in [line.split("=", 1)]
+                }
+                select_obs = _select_portal_folder_via_ui(env, portal_wid, target_dir)
+
+                returned_uris: list[str] = []
+                resp_deadline = time.monotonic() + 8.0
+                while time.monotonic() < resp_deadline:
+                    returned_uris = _parse_accepted_folder_uris(monitor.snapshot())
+                    if returned_uris:
+                        break
+                    time.sleep(0.2)
+                if not returned_uris:
+                    raise CaseFailed("small-screen portal folder selection did not emit Response uint32 0 with file:// URI")
+
+                uri = returned_uris[0]
+                returned_path = urllib.parse.unquote(urllib.parse.urlparse(uri).path)
+                after_select = _verify_app_alive_and_focused(app)
+                return {
+                    "small_screen_constrained": True,
+                    "viewport": "800x600",
+                    "portal_geometry": portal_geom,
+                    "selection": select_obs,
+                    "response_code": 0,
+                    "returned_folder_uri": uri,
+                    "returned_folder_path": returned_path,
+                    "after_select": after_select,
+                }
+    finally:
+        app.stop()
+        if orig_mode and xrandr_bin and env.get("DISPLAY"):
+            subprocess.run(
+                [xrandr_bin, "-s", orig_mode],
+                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+            )
 
 
 def _verify_portal_loss_fail_closed(binding: dict) -> dict:
