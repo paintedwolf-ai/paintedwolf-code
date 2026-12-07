@@ -79,6 +79,7 @@ class ScrollportMotion {
       measureGeometry: (run) => this.extent.measureGeometry(run),
       nativeMaxOffsetY: () => this.extent.nativeMaxOffsetY(),
       reconcilePinnedTail: () => this.tail.reconcilePinnedTail(),
+      commitTailBound: (offset) => this.commit(offset, "tail_bound"),
       scheduleTailBoundReconcile: (attempts) => this.tail.scheduleTailBoundReconcile(attempts),
       handOffHeldRange: (offset, caller) => this.tail.holdUndeclaredContraction(offset, caller),
       directInputFloor: () => {
@@ -650,6 +651,9 @@ class ScrollportMotion {
     this.extent.invalidateGeometry();
     this.extent.measureGeometry(() => {
       this.input.reconcileLease();
+      if (!this.pendingCorrectionLease) {
+        this.input.reconcileGrowingViewportTail(this.extent.geometry("clientHeight"), this.extent.tailOffsetY());
+      }
       const clampedOnLayout = this.isNativelyClamped(this.viewport.scrollTop);
       if (clampedOnLayout) {
         this.clampDetected = true;
