@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -85,7 +84,7 @@ func TestNativeCommandFileInputsCarryBytesWithoutSourceMetadata(t *testing.T) {
 	tool := &native.VerifyTool{Programs: program.Runtime}
 	program.Configure = func(tc *tools.ToolContext) {
 		tc.Files.ReadRoots = []string{readRoot}
-		tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: pathgrant.Canonical(source), Access: pathgrant.AccessRead}}
+		tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: pathgrant.Canonical(source), Access: pathgrant.AccessRead}}
 	}
 	for _, kind := range []string{"verify", "command"} {
 		t.Run(kind, func(t *testing.T) {

@@ -3,10 +3,8 @@ package capabilityadmin
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -53,8 +51,6 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 		return nil, nil
 	case hitl.AuthoritySocketChat,
 		hitl.AuthorityDirectIPChat,
-		hitl.AuthorityWriteRootChat,
-		hitl.AuthorityReadPathChat,
 		hitl.AuthorityLocalListenChat,
 		hitl.AuthorityLoopbackConnectChat:
 		return s.installChatApprovalDelta(ctx, checkpointID, delta)
@@ -155,31 +151,6 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 		}
 		s.DirectIP.IssuePermit(delta.PermitIdentity(), lease.ActionDigest, lease.RequestDigest, lease.ConfinementDigest)
 		return func() { s.DirectIP.RevokePermit(delta.PermitIdentity(), lease.ActionDigest) }, nil
-	case hitl.AuthorityGrantedPath:
-		if s.GrantedPaths == nil || delta.Grant == nil || delta.GrantedPath == nil {
-			return nil, fmt.Errorf("granted-path approval authority is not configured")
-		}
-		mode := grantedpath.ModeRead
-		if delta.GrantedPath.Access == pathgrant.AccessWrite {
-			mode = grantedpath.ModeWrite
-		}
-		created, err := s.GrantedPaths.Grant(delta.ChatSession(), grantedpath.Grant{
-			ID:                 delta.Grant.ID,
-			SourceCheckpointID: checkpointID,
-			Path:               delta.GrantedPath.Path,
-			Mode:               mode,
-			Tree:               delta.GrantedPath.Tree,
-			// Resolve relative TTLs when approval is applied.
-			ExpiresAt: delta.Grant.ResolveExpiry(time.Now()),
-		})
-		if err != nil {
-			return nil, err
-		}
-		if !created {
-			return nil, nil
-		}
-		chatSessionID, id := delta.ChatSession(), delta.Grant.ID
-		return func() { s.GrantedPaths.RevokeInstalledBy(chatSessionID, id, checkpointID) }, nil
 	case hitl.AuthorityTrustDestination:
 		if s.LLMService == nil || delta.TrustDestination == nil {
 			return nil, fmt.Errorf("provider trust authority is not configured")
@@ -249,18 +220,6 @@ func (s *Installation) RollbackApprovalOption(ctx context.Context, checkpointID 
 		case hitl.AuthorityDirectIPChat:
 			if s.DirectIP != nil && delta.Grant != nil {
 				_, _ = s.DirectIP.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
-			}
-		case hitl.AuthorityGrantedPath:
-			if s.GrantedPaths != nil && delta.Grant != nil {
-				s.GrantedPaths.RevokeInstalledBy(delta.ChatSession(), delta.Grant.ID, checkpointID)
-			}
-		case hitl.AuthorityWriteRootChat:
-			if s.WriteRoots != nil && delta.Grant != nil {
-				_, _ = s.WriteRoots.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
-			}
-		case hitl.AuthorityReadPathChat:
-			if s.ReadPaths != nil && delta.Grant != nil {
-				_, _ = s.ReadPaths.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
 			}
 		case hitl.AuthorityLocalListenChat:
 			if s.Listen != nil && delta.Grant != nil {

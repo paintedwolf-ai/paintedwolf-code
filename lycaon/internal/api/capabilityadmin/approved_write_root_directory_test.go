@@ -3,6 +3,7 @@
 package capabilityadmin
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -10,7 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -18,7 +19,8 @@ func TestApprovedWriteRootDirectoryCreatesBeforeInstallingGrant(t *testing.T) {
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve parent", err)
 	path := filepath.Join(parent, "new")
-	s := &Installation{WriteRoots: approvalstate.NewSandboxPathGrantRuntime(), authorityMu: &sync.Mutex{}}
+	gate, _, writeRT := newPathGateFixture(t)
+	s := &Installation{Gate: gate, WriteRoots: writeRT, authorityMu: &sync.Mutex{}}
 	option := approvedDirectoryOption(t, parent, path)
 	undo, err := s.InstallApprovalOption(t.Context(), "cp", option)
 	testutil.FailErr(t, "install approved directory", err)
@@ -27,7 +29,7 @@ func TestApprovedWriteRootDirectoryCreatesBeforeInstallingGrant(t *testing.T) {
 	if !info.IsDir() || info.Mode().Perm() != 0o700 {
 		t.Fatalf("approved directory mode = %v", info.Mode())
 	}
-	if got := s.WriteRoots.SessionWriteRoots("chat"); len(got) != 1 || got[0] != path {
+	if got := s.WriteRoots.SessionWriteRoots("chat", ""); len(got) != 1 || got[0] != path {
 		t.Fatalf("installed roots = %v", got)
 	}
 	duplicate, err := s.InstallApprovalOption(t.Context(), "cp", option)
@@ -35,14 +37,14 @@ func TestApprovedWriteRootDirectoryCreatesBeforeInstallingGrant(t *testing.T) {
 		t.Fatalf("repeat approval rollback=%t error=%v", duplicate != nil, err)
 	}
 	duplicate()
-	if got := s.WriteRoots.SessionWriteRoots("chat"); len(got) != 1 {
+	if got := s.WriteRoots.SessionWriteRoots("chat", ""); len(got) != 1 {
 		t.Fatalf("repeat approval removed the original authority: %v", got)
 	}
 	undo()
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("uncommitted directory remains: %v", err)
 	}
-	if got := s.WriteRoots.SessionWriteRoots("chat"); len(got) != 0 {
+	if got := s.WriteRoots.SessionWriteRoots("chat", ""); len(got) != 0 {
 		t.Fatalf("rolled-back roots = %v", got)
 	}
 }
@@ -51,13 +53,14 @@ func TestApprovedWriteRootDirectoryFailureLeavesNoGrant(t *testing.T) {
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve parent", err)
 	first, occupied := filepath.Join(parent, "new"), filepath.Join(parent, "occupied")
-	s := &Installation{WriteRoots: approvalstate.NewSandboxPathGrantRuntime(), authorityMu: &sync.Mutex{}}
+	gate, _, writeRT := newPathGateFixture(t)
+	s := &Installation{Gate: gate, WriteRoots: writeRT, authorityMu: &sync.Mutex{}}
 	option := approvedDirectoryOption(t, parent, first, occupied)
 	testutil.FailErr(t, "occupy second approved directory", os.Mkdir(occupied, 0o700))
 	if _, err := s.InstallApprovalOption(t.Context(), "cp", option); err == nil {
 		t.Fatal("occupied directory unexpectedly installed authority")
 	}
-	if got := s.WriteRoots.SessionWriteRoots("chat"); len(got) != 0 {
+	if got := s.WriteRoots.SessionWriteRoots("chat", ""); len(got) != 0 {
 		t.Fatalf("failed directory transaction installed roots: %v", got)
 	}
 	if _, err := os.Lstat(first); !os.IsNotExist(err) {
@@ -72,12 +75,22 @@ func approvedDirectoryOption(t *testing.T, parent string, roots ...string) hitl.
 	t.Helper()
 	parentID, err := fspath.EntryIdentity(parent)
 	testutil.FailErr(t, "identify parent", err)
-	delta := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityWriteRootChat, Grant: &hitl.ApprovalGrant{ID: "grant-dir"},
-		ChatSessionID: "chat", WriteRoots: roots,
+	deltas := make([]hitl.ApprovalAuthorityDelta, 0, len(roots))
+	for i, path := range roots {
+		canonical := pathgrant.Canonical(path)
+		grant := hitl.ApprovalGrant{
+			ID: fmt.Sprintf("grant-dir-%d", i), Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath,
+				Pattern:  canonical,
+				Path:     &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: true},
+			},
+		}
+		deltas = append(deltas, hitl.ApprovalAuthorityDelta{
+			Kind:              hitl.AuthorityGenericGrant,
+			Grant:             &grant,
+			CreateDirectories: []hitl.ApprovedWriteRootCreation{{Path: canonical, ParentIdentity: parentID}},
+		})
 	}
-	for _, path := range roots {
-		delta.CreateDirectories = append(delta.CreateDirectories, hitl.ApprovedWriteRootCreation{Path: path, ParentIdentity: parentID})
-	}
-	return hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}
+	return hitl.ApprovalOption{Authority: deltas}
 }

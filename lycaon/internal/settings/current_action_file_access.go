@@ -8,8 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
-func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) []hitl.GrantedPathDelta {
-	var access []hitl.GrantedPathDelta
+func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) []pathgrant.Path {
+	var access []pathgrant.Path
 	for _, target := range g.declaredFileTargets(action) {
 		// Relative escapes remain invalid tool arguments, not grant subjects.
 		if !target.OutsideRoots || !filepath.IsAbs(target.Path) {
@@ -19,7 +19,7 @@ func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) [
 		if target.Mode == gate.ModeWrite {
 			mode = pathgrant.AccessWrite
 		}
-		access = append(access, hitl.GrantedPathDelta{
+		access = append(access, pathgrant.Path{
 			Path: pathgrant.Canonical(target.Path), Access: mode,
 		})
 	}
