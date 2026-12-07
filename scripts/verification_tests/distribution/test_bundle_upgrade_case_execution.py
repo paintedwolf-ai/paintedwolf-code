@@ -20,7 +20,7 @@ class CaseTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
-        work, config, evidence = root / "work", root / "config", root / "evidence"
+        work, config, evidence = root / "work", root / ".config/paintedwolf", root / "evidence"
         work.mkdir()
         app = work / "Product.app"
         executable = app / "Contents/MacOS/Product"
@@ -79,7 +79,7 @@ class CaseTests(unittest.TestCase):
             stdout.write(f"{phase} verified against {arguments[arguments.index('--base') + 1]}\n".encode())
             if phase == failing_phase:
                 raise subprocess.CalledProcessError(1, arguments)
-        with patch.object(driver, "materialize", side_effect=lambda *_: config.mkdir()), \
+        with patch.object(driver, "materialize", side_effect=lambda *_: config.mkdir(parents=True)), \
              patch.object(driver.subprocess, "Popen"), \
              patch.object(semantics, "owned_endpoint", return_value="http://127.0.0.1:1234"), \
              patch.object(driver.subprocess, "run", side_effect=run), \
@@ -219,11 +219,13 @@ class CaseTests(unittest.TestCase):
             with patch.object(semantics.subprocess, "Popen", return_value=child) as launch, \
                  patch.object(semantics, "owned_endpoint", return_value="http://127.0.0.1:4444"), \
                  patch.object(semantics.subprocess, "run") as verify:
-                driver.verify_semantics(root, root, observed, root, "activated")
-            self.assertEqual(launch.call_args.args[0], ["/owned/pw", "serve", "--db", str(root / "store.db")])
+                config = root / ".config/paintedwolf"
+                driver.verify_semantics(config, root, observed, root, "activated")
+            self.assertEqual(launch.call_args.args[0], ["/owned/pw", "serve", "--db", str(config / "store.db")])
             self.assertEqual(verify.call_args.kwargs['input'].decode(), launch.call_args.kwargs['env']['LYCAON_API_TOKEN'])
             self.assertIn("--token-stdin", verify.call_args.args[0])
-            self.assertFalse((root / "api.token").exists())
+            self.assertEqual(launch.call_args.kwargs["env"]["HOME"], str(root))
+            self.assertFalse((config / "api.token").exists())
             child.terminate.assert_called_once()
             child.wait.assert_called_once_with(timeout=15)
 
