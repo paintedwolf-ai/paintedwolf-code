@@ -44,9 +44,7 @@ Every run records how input was selected: source floor, dependency inventory, se
 
 ## Source scope
 
-Nothing the host reads on its own initiative costs more than the tree it admits, so scanning works in a huge folder that is not a repository. One classifier ([`internal/sourcescope`](../lycaon/internal/sourcescope)) governs every host-initiated walk. Capture decides admission at the directory, before opening it: the excludes floor first, then trusted project declarations in `.paintedwolf/source-scope.yaml`, then ignore files read by the host itself. Traversal has no default size ceiling. A directory an observation cap refuses is never guessed at: it becomes a named boundary, and scans on that generation report `bounded` coverage. Ignore files govern capture only; navigation reads them as walk order, never as exclusion.
-
-A snapshot is a manifest naming each admitted file's content; it copies no bytes. A watcher path is an invalidation, never a scan input: the host publishes a new generation and diffs its manifest against what each scanner last covered. Each publication records its capture quality and boundaries, so an observation is never presented as more than it is. An engine never walks the tree. It reads the files the generation names, and the run re-verifies them afterwards, so a file that changed underneath yields `partial` coverage rather than findings about bytes nobody captured.
+A scan reads only what the source plane captured: the files a published snapshot names, never a walk of its own. That is why coverage can be stated honestly, as `bounded` when capture named a boundary and `partial` when a file changed under the run. Capture and snapshots are described in [Files: source scope](files-live.md#source-scope).
 
 ## Automatic scanning is incremental
 

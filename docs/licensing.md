@@ -24,7 +24,7 @@ The Go backend, the desktop frontend and other first-party application code are 
 
 Each bundled or linked component keeps its own license, and its obligations attach to the component, not to first-party rule YAML. The license inventories are machine sources, not prose:
 
-- [`licensing/bundled-binaries.yaml`](../licensing/bundled-binaries.yaml) lists every staged binary, checkpoint and font with its license and notice text in [`licensing/texts/`](../licensing/texts). Staged trees are gitignored, so this catalog is how they reach the notices.
+- [`licensing/bundled-binaries.yaml`](../licensing/bundled-binaries.yaml) lists every staged binary, checkpoint and font with its license and notice text in [`licensing/texts/`](../licensing/texts).
 - [`licensing/bundled-rules.yaml`](../licensing/bundled-rules.yaml) lists vendored rule and secret-definition sets.
 - Scanner pins and checksums: [`bundled-manifest.yaml`](../lycaon/config/runtime/scanners/bundled-manifest.yaml). Vendored gate rules keep their upstream `LICENSE` in each subtree under `lycaon/config/runtime/scanners/rules/vendor/`, with provenance in [`rules-provenance.yaml`](../lycaon/config/runtime/scanners/rules-provenance.yaml) ([Vendored gate rules](scan-supply-chain.md#vendored-gate-rules)). Vendored secret definitions and word lists carry their upstream `LICENSE` and a pinning manifest beside them.
 - Go modules and Den and Tauri packages: their lockfiles, summarized in [Dependencies](dependencies.md).
@@ -55,7 +55,7 @@ The `craft-icons-and-chrome` skill's specimen assets and guides are first-party 
 
 ## Portable Python image
 
-The Portable Python guest image is a separate distribution from the application and carries its own `THIRD_PARTY_NOTICES.txt`, written when the image is built. Its pinned contents and their licenses are in [`scripts/portable-python/lock.json`](../scripts/portable-python/lock.json).
+The Portable Python guest image is a separate distribution from the application. Its notices are not on the app's Third-party software page; the image carries its own `THIRD_PARTY_NOTICES.txt`, also in each release's compliance pack. Its pinned contents and their licenses are in [`scripts/portable-python/lock.json`](../scripts/portable-python/lock.json).
 
 - **LGPL-3.0:** `fpdf2` and `pygal`. Every release that ships the image includes a compliance pack with their sources, the local patch, the build scripts and the notices, so a recipient can modify a library, rebuild the image and run it ([relink guide](../scripts/portable-python/LGPL_COMPLIANCE.md)).
 - **MPL-2.0:** `certifi`, `pathspec` and `tqdm`, unmodified, with their upstream notices.

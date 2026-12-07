@@ -10,7 +10,7 @@ Nothing about turns, decision receipts or project content is uploaded for traini
 
 ## Every outbound request has a registered purpose
 
-The app's own network clients are bound, at construction, to a purpose in the closed inventory in [`internal/egressclass`](../lycaon/internal/egressclass/egressclass.go). Each purpose declares who chooses the destination, the transport, any fixed endpoints, whether a person starts it and how a failure is reported. An HTTP caller must name a registered purpose, and the git, advisory and updater adapters are checked against the same inventory. No outbound surface exists without a reviewed entry, so the inventory is the list to audit.
+The app's own network clients are bound, at construction, to a purpose in the closed inventory in [`internal/egressclass`](../lycaon/internal/egressclass/egressclass.go). Each purpose declares who chooses the destination, the transport, any fixed endpoints, whether a person starts it and how a failure is reported. The engine's HTTP clients take a purpose when they are built, and the update check, extension-pack Git fetches and advisory downloads have entries of their own. No outbound surface exists without a reviewed entry, so the inventory is the list to audit.
 
 The largest flow is the configured AI provider, which receives prompts and code context under that provider's terms. Web research fans out to the providers in [`web-research-providers.yaml`](../lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml); that catalog owns which are bundled and which are on by default.
 
