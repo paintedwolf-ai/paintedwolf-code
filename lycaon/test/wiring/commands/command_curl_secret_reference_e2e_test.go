@@ -35,7 +35,7 @@ func requestRecorder(t *testing.T, run *secretSinkRun) (*httptest.Server, func()
 	testutil.FailErr(t, "parse server", err)
 	port, err := strconv.ParseUint(parsed.Port(), 10, 16)
 	testutil.FailErr(t, "parse port", err)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{uint16(port)}, "curl-recorder", "test-listener", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{uint16(port)}, "curl-recorder") {
 		t.Fatal("loopback grant failed")
 	}
 	return server, func() []string {

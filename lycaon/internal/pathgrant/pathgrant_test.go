@@ -217,7 +217,13 @@ func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
 	checkPair("prefix-boundary-beta", "Alpha/Beta", AccessWrite, true, "Alpha/BetaTwo/Three.txt", AccessRead)
 	checkPair("prefix-boundary-missing", "Alpha/Missing", AccessWrite, true, "Alpha/MissingDir/Deep.txt", AccessWrite)
 
-	// Decision 002 refusal edges: non-directory component, symlink loop, unreadable folder.
+	assertDecision002RefusalEdges(t, home, homeLink)
+	assertMissingToExistingTransitions(t, home, accesses, checkPair)
+	assertDarwinTmpNonexistentCoverage(t)
+}
+
+func assertDecision002RefusalEdges(t *testing.T, home, homeLink string) {
+	t.Helper()
 	alphaTree := Path{Path: filepath.Join(homeLink, "Alpha"), Access: AccessWrite, Tree: true}
 	rootTree := Path{Path: "/", Access: AccessWrite, Tree: true}
 	underFile := filepath.Join(home, "Alpha/One.txt/x")
@@ -254,10 +260,10 @@ func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
 			t.Fatalf("unreadable folder grant must cover nothing")
 		}
 	}
+}
 
-	// Missing-becomes-existing transition (D2 + D7): check before creation,
-	// create missing grant and target paths, then check every spelling again
-	// against the same oracle.
+func assertMissingToExistingTransitions(t *testing.T, home string, accesses []Access, checkPair func(string, string, Access, bool, string, Access)) {
+	t.Helper()
 	type transition struct {
 		grantRel  string
 		targetRel string
@@ -289,19 +295,23 @@ func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
 			}
 		}
 	}
+}
 
-	if runtime.GOOS == "darwin" {
-		g := Path{Path: "/tmp/pw-ua01-nonexistent-dir", Access: AccessWrite, Tree: true}
-		if !Covers(g, "/private/tmp/pw-ua01-nonexistent-dir/file.txt", AccessWrite) {
-			t.Fatal("expected /tmp tree grant to cover /private/tmp missing descendant")
-		}
-		if !Covers(g, "/private/tmp/pw-ua01-nonexistent-dir/file.txt", AccessRead) {
-			t.Fatal("expected write grant to cover read")
-		}
-		readOnly := Path{Path: "/private/tmp/pw-ua01-nonexistent-dir", Access: AccessRead, Tree: true}
-		if Covers(readOnly, "/tmp/pw-ua01-nonexistent-dir/file.txt", AccessWrite) {
-			t.Fatal("read grant must not cover write")
-		}
+func assertDarwinTmpNonexistentCoverage(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	g := Path{Path: "/tmp/pw-ua01-nonexistent-dir", Access: AccessWrite, Tree: true}
+	if !Covers(g, "/private/tmp/pw-ua01-nonexistent-dir/file.txt", AccessWrite) {
+		t.Fatal("expected /tmp tree grant to cover /private/tmp missing descendant")
+	}
+	if !Covers(g, "/private/tmp/pw-ua01-nonexistent-dir/file.txt", AccessRead) {
+		t.Fatal("expected write grant to cover read")
+	}
+	readOnly := Path{Path: "/tmp/pw-ua01-nonexistent-dir", Access: AccessRead, Tree: true}
+	if Covers(readOnly, "/tmp/pw-ua01-nonexistent-dir/file.txt", AccessWrite) {
+		t.Fatal("read grant must not cover write")
 	}
 }
 

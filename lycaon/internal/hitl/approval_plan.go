@@ -206,9 +206,6 @@ type AskQuietDelta struct {
 	Label           string                     `json:"label"`
 }
 
-// GrantedPathDelta is one filesystem access an approval installs.
-type GrantedPathDelta = pathgrant.Path
-
 // ApprovalOption is one exact affirmative choice on a plan.
 type ApprovalOption struct {
 	ID    string             `json:"id"`

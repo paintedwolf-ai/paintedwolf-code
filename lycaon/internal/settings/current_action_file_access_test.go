@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -45,7 +44,7 @@ func TestApprovalFreezesExactFileAccess(t *testing.T) {
 				t.Fatalf("approval did not retain every target: %+v", result)
 			}
 			for i, access := range result.FileAccess {
-				if access.Path != grantedpath.Normalize(paths[i]) || (access.Access == pathgrant.AccessWrite) != tc.write || access.Tree {
+				if access.Path != pathgrant.Canonical(paths[i]) || (access.Access == pathgrant.AccessWrite) != tc.write || access.Tree {
 					t.Fatalf("target %d authority = %+v", i, access)
 				}
 			}

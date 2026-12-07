@@ -42,7 +42,7 @@ func jsonSecretReceiver(t *testing.T, run *secretSinkRun, matched *atomic.Int32)
 	}))
 	t.Cleanup(server.Close)
 	port := server.Listener.Addr().(*net.TCPAddr).Port
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{uint16(port)}, "json-recorder", "test-listener", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{uint16(port)}, "json-recorder") {
 		t.Fatal("grant JSON recorder")
 	}
 	return server.URL

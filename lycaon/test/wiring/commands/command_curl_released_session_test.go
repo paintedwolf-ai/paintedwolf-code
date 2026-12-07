@@ -39,7 +39,7 @@ func TestCommandCurlContinuesReleasedSessionWithoutStandaloneHTTP(t *testing.T) 
 	testutil.FailErr(t, "parse fixture URL", err)
 	port, err := strconv.ParseUint(target.Port(), 10, 16)
 	testutil.FailErr(t, "parse fixture port", err)
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{uint16(port)}, "released-session", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{uint16(port)}, "released-session") {
 		t.Fatal("loopback grant failed")
 	}
 
