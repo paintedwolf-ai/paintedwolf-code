@@ -887,8 +887,8 @@ class InstalledImageClipboardTests(unittest.TestCase):
             if "ctrl+c" in cmd: clip["v"] = marker
             return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-        # 1. Real two-window inventory with process_identity(pid): rejects mismatched pid, defunct sibling, no-extents node,
-        # and second owned window outside target_wid (x=1100); accepts ONLY composer inside target_wid (x=10) + respects 2.0s deadline.
+        # 1. Real two-window inventory with process_identity(pid): rejects mismatched pid, defunct sibling,
+        # no-extents node, and second owned window outside target_wid; accepts target_wid + 2.0s deadline.
         stale_ni = types.SimpleNamespace(queryComponent=mock.Mock(side_effect=NotImplementedError("stale")), queryText=mock.Mock(side_effect=NotImplementedError("stale")))
         win_wrong_pid = (other_id, [_mk_composer(marker, 10, 20)])
         win_outside = (proc_id, [_mk_composer("wrong-window-marker", 1100, 50), _mk_composer(marker, 10, 20, defunct_ext=True), _mk_composer(marker, 10, 20, no_comp=True)])
@@ -930,7 +930,7 @@ class InstalledImageClipboardTests(unittest.TestCase):
             with mock.patch.object(dc.subprocess, "run", return_value=types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"bad")):
                 with self.assertRaisesRegex(CaseFailed, "queryComponent\\(\\) failed unexpectedly"):
                     dc._readback_pasted_via_app_copy(defunct_comp, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=_MultiWindowUI([win_target]), window_id="0x123", expected_identity=proc_id)
-            # 4c. ui=None re-raises stale_error; mocked unverified node (no extents) raises CaseFailed; refreshed grabFocus->False raises CaseFailed.
+            # 4c. ui=None re-raises stale_error; unverified node / refreshed grabFocus->False fail closed.
             with self.assertRaisesRegex(CaseFailed, "queryComponent\\(\\) failed unexpectedly"):
                 dc._readback_pasted_via_app_copy(defunct_comp, env, "/usr/bin/xclip", "/usr/bin/xdotool", marker, ui=None, window_id="0x123")
             with mock.patch.object(dc.subprocess, "run", side_effect=_x11_run), mock.patch.object(dc, "_find_installed_composer", return_value=(proc_id, _mk_composer(marker, 10, 20, no_comp=True))):
@@ -1014,7 +1014,7 @@ class InstalledImageClipboardTests(unittest.TestCase):
         self.assertEqual(dc._read_atspi_text(types.SimpleNamespace(queryText=lambda: types.SimpleNamespace(characterCount=5, getText=mock.Mock(side_effect=stale_msg)))), "")
         self.assertIsNone(dc._composer_center(ui_api, stale_arm64))
         self.assertIsNone(dc._composer_has_atspi_focus(ui_api, stale_arm64))
-        # Pre-target_wid (_focus_live/_center_live) and post-target_wid (image paste _focus_live/_center_live) both refresh cleanly.
+        # Pre-target_wid and post-target_wid (_focus_live/_center_live) both refresh cleanly.
         live_comp = types.SimpleNamespace(grabFocus=lambda: True, getExtents=lambda _c: types.SimpleNamespace(x=10, y=20, width=100, height=40))
         stale_after_text = _mk_node(lambda: _FakeText(staged["text"]))
         stale_after_text.queryComponent = mock.Mock(side_effect=[live_comp, live_comp, live_comp, live_comp, stale_msg, stale_msg])
