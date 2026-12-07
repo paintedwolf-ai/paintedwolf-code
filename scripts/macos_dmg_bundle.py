@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
-"""Build a signed macOS UDZO disk image from an already-notarized .app bundle.
+"""Run Tauri's macOS DMG bundler with bounded retries on transient hdiutil busy errors.
 
-Decouples DMG creation from Tauri's embedded bundle_dmg.sh so transient macOS
-hdiutil Resource busy failures are retried without re-running Apple notarization.
-Cleanup is strictly scoped to paths and disk images created by this invocation;
-unrelated mounts (even with the same volume display name) and unowned files are
-never detached or deleted.
+Preserves `tauri.conf.json` as the single source of truth for Finder layout
+(`dmg/background.png`, window size, icon positions) while isolating the DMG
+phase from `.app` notarization and scoping cleanup strictly to files and mounts
+created by this invocation.
 """
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 import plistlib
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Callable, Sequence
 
@@ -54,16 +51,16 @@ def parse_owned_image_mounts(plist_bytes: bytes, owned_image_path: Path) -> list
     return mounts
 
 
-def _default_run(argv: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(argv, capture_output=True, check=False)
+def _default_run(argv: Sequence[str], cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(argv, cwd=cwd, capture_output=True, check=False)
 
 
 def detach_owned_image(
     owned_image_path: Path,
-    run_fn: Callable[[Sequence[str]], subprocess.CompletedProcess[bytes]] = _default_run,
+    run_fn: Callable[[Sequence[str], Path | None], subprocess.CompletedProcess[bytes]] = _default_run,
 ) -> list[str]:
     """Detach only mounts backed by owned_image_path created by this invocation."""
-    info = run_fn(['hdiutil', 'info', '-plist'])
+    info = run_fn(['hdiutil', 'info', '-plist'], None)
     if info.returncode != 0:
         return []
     try:
@@ -72,12 +69,32 @@ def detach_owned_image(
         return []
     detached: list[str] = []
     for mp in mounts:
-        res = run_fn(['hdiutil', 'detach', mp, '-quiet'])
+        res = run_fn(['hdiutil', 'detach', mp, '-quiet'], None)
         if res.returncode != 0:
-            res = run_fn(['hdiutil', 'detach', '-force', mp, '-quiet'])
+            res = run_fn(['hdiutil', 'detach', '-force', mp, '-quiet'], None)
         if res.returncode == 0:
             detached.append(mp)
     return detached
+
+
+def _snapshot_files(directory: Path) -> set[Path]:
+    if not directory.is_dir():
+        return set()
+    return {p.resolve() for p in directory.iterdir() if p.is_file()}
+
+
+def _cleanup_invocation_dmgs(
+    dmg_dir: Path,
+    preexisting_files: set[Path],
+    run_fn: Callable[[Sequence[str], Path | None], subprocess.CompletedProcess[bytes]],
+) -> None:
+    """Detach and unlink only .dmg files created after preexisting_files snapshot."""
+    created = _snapshot_files(dmg_dir) - preexisting_files
+    for path in sorted(created):
+        if path.suffix == '.dmg':
+            detach_owned_image(path, run_fn=run_fn)
+            if path.exists() and path.is_file():
+                path.unlink()
 
 
 def _format_cmd_output(res: subprocess.CompletedProcess[bytes]) -> str:
@@ -88,98 +105,71 @@ def _format_cmd_output(res: subprocess.CompletedProcess[bytes]) -> str:
     return ' | '.join(part for part in parts if part)
 
 
-def build_dmg(
-    app_path: Path,
-    output_dmg: Path,
-    volume_name: str,
-    signing_identity: str | None = None,
+def run_tauri_dmg_bundle(
+    command: Sequence[str],
+    dmg_dir: Path,
     *,
+    cwd: Path | None = None,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     backoff_seconds: Sequence[int | float] = DEFAULT_BACKOFF_SECONDS,
-    run_fn: Callable[[Sequence[str]], subprocess.CompletedProcess[bytes]] = _default_run,
+    run_fn: Callable[[Sequence[str], Path | None], subprocess.CompletedProcess[bytes]] = _default_run,
     sleep_fn: Callable[[float], None] = time.sleep,
-) -> Path:
-    """Create a compressed read-only macOS DMG from app_path with bounded busy retries."""
-    if not app_path.is_dir() or app_path.suffix != '.app':
-        raise ValueError(f'expected an existing .app bundle directory, got: {app_path}')
+) -> subprocess.CompletedProcess[bytes]:
+    """Run Tauri's DMG bundle command, retrying only transient hdiutil Resource busy errors."""
+    if not command:
+        raise ValueError('command must be non-empty')
     if max_attempts < 1:
         raise ValueError('max_attempts must be >= 1')
 
-    output_dmg.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='pw-dmg-work-') as work_str:
-        work_dir = Path(work_str)
-        stage_dir = work_dir / 'stage'
-        stage_dir.mkdir()
-        staged_app = stage_dir / app_path.name
-        # Copy with ditto to preserve Developer ID signatures, xattrs, and stapled ticket.
-        ditto = run_fn(['ditto', str(app_path), str(staged_app)])
-        if ditto.returncode != 0:
-            raise RuntimeError(f'ditto failed staging {app_path}: {_format_cmd_output(ditto)}')
-        (stage_dir / 'Applications').symlink_to('/Applications')
-        # Suppress Spotlight indexing on the invocation-owned staging directory and created image.
-        (stage_dir / '.metadata_never_index').write_bytes(b'')
-
-        created_dmg: Path | None = None
-        last_err = ''
-        for attempt in range(1, max_attempts + 1):
-            attempt_dmg = work_dir / f'attempt-{attempt}.dmg'
-            res = run_fn([
-                'hdiutil', 'create',
-                '-fs', 'HFS+',
-                '-volname', volume_name,
-                '-srcfolder', str(stage_dir),
-                '-ov',
-                '-format', 'UDZO',
-                '-imagekey', 'zlib-level=9',
-                str(attempt_dmg),
-            ])
-            if res.returncode == 0:
-                created_dmg = attempt_dmg
-                break
-            last_err = _format_cmd_output(res)
-            # Clean up strictly the image created by this attempt (never unrelated mounts/files).
-            detach_owned_image(attempt_dmg, run_fn=run_fn)
-            if attempt_dmg.exists() and attempt_dmg.is_file():
-                attempt_dmg.unlink()
-            if not is_transient_hdiutil_busy(last_err) or attempt == max_attempts:
-                raise RuntimeError(
-                    f'hdiutil create failed on attempt {attempt}/{max_attempts}: {last_err}'
-                )
-            delay = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)] if backoff_seconds else 0
-            print(
-                f'macos_dmg_bundle: transient hdiutil busy on attempt {attempt}/{max_attempts}; '
-                f'retrying after {delay}s ({last_err})',
-                file=sys.stderr,
+    preexisting_files = _snapshot_files(dmg_dir)
+    last_err = ''
+    for attempt in range(1, max_attempts + 1):
+        res = run_fn(command, cwd)
+        if res.returncode == 0:
+            if res.stdout:
+                sys.stdout.buffer.write(res.stdout)
+                sys.stdout.buffer.flush()
+            if res.stderr:
+                sys.stderr.buffer.write(res.stderr)
+                sys.stderr.buffer.flush()
+            return res
+        last_err = _format_cmd_output(res)
+        # Clean up strictly .dmg files created by this failed attempt.
+        _cleanup_invocation_dmgs(dmg_dir, preexisting_files, run_fn)
+        if not is_transient_hdiutil_busy(last_err) or attempt == max_attempts:
+            if res.stdout:
+                sys.stdout.buffer.write(res.stdout)
+                sys.stdout.buffer.flush()
+            if res.stderr:
+                sys.stderr.buffer.write(res.stderr)
+                sys.stderr.buffer.flush()
+            raise RuntimeError(
+                f'tauri dmg bundle failed on attempt {attempt}/{max_attempts}: {last_err}'
             )
-            if delay > 0:
-                sleep_fn(delay)
-
-        assert created_dmg is not None
-        shutil.move(str(created_dmg), str(output_dmg))
-
-    identity = (signing_identity or '').strip()
-    if identity and identity != '-':
-        sign = run_fn(['codesign', '--force', '--timestamp', '-s', identity, str(output_dmg)])
-        if sign.returncode != 0:
-            raise RuntimeError(f'codesign failed on DMG {output_dmg}: {_format_cmd_output(sign)}')
-    return output_dmg
+        delay = backoff_seconds[min(attempt - 1, len(backoff_seconds) - 1)] if backoff_seconds else 0
+        print(
+            f'macos_dmg_bundle: transient hdiutil busy on attempt {attempt}/{max_attempts}; '
+            f'retrying after {delay}s ({last_err})',
+            file=sys.stderr,
+        )
+        if delay > 0:
+            sleep_fn(delay)
+    raise AssertionError('unreachable')
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description='Create a resilient macOS UDZO DMG from a stapled .app bundle.')
-    parser.add_argument('--app', required=True, type=Path, help='Path to the signed/notarized .app bundle')
-    parser.add_argument('--output', required=True, type=Path, help='Destination .dmg path')
-    parser.add_argument('--volume-name', required=True, help='Mounted volume name (e.g. "Painted Wolf Code")')
-    parser.add_argument('--signing-identity', default='', help='Developer ID identity to sign the DMG (omit or "-" for unsigned)')
+    parser = argparse.ArgumentParser(description='Run Tauri DMG bundler with bounded transient busy retries.')
+    parser.add_argument('--dmg-dir', required=True, type=Path, help='Tauri bundle/dmg output directory')
+    parser.add_argument('--cwd', type=Path, default=None, help='Working directory for the command')
     parser.add_argument('--max-attempts', type=int, default=DEFAULT_MAX_ATTEMPTS)
+    parser.add_argument('command', nargs=argparse.REMAINDER, help='Command to run (after --)')
     args = parser.parse_args(argv)
-    build_dmg(
-        args.app,
-        args.output,
-        args.volume_name,
-        args.signing_identity,
-        max_attempts=args.max_attempts,
-    )
+    cmd = list(args.command)
+    if cmd and cmd[0] == '--':
+        cmd = cmd[1:]
+    if not cmd:
+        parser.error('expected bundler command after --')
+    run_tauri_dmg_bundle(cmd, args.dmg_dir, cwd=args.cwd, max_attempts=args.max_attempts)
     return 0
 
 
