@@ -192,7 +192,7 @@ func (s *sessionGrants) forget(sessionID string) {
 }
 
 func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	if grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability || grant.Predicate.Path != nil ||
+	if grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability ||
 		grant.Predicate.Category == string(ApprovalCategorySocketPath) ||
 		grant.Predicate.Category == hitl.ApprovalGrantCategorySocketCapability ||
 		grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP ||
@@ -257,11 +257,29 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 	return ruleMatches(rule, action)
 }
 
-// pathGrantCoversAction checks exact path grants through pathgrant.Covers.
+// pathGrantCoversAction checks path grants through pathgrant.Covers.
 func pathGrantCoversAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	pattern := resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir)
-	if pattern == "" || len(action.Invocation.Files) == 0 {
+	if len(action.Invocation.Files) == 0 {
 		return false
+	}
+	var pGrant pathgrant.Path
+	if grant.Predicate.Path != nil {
+		pGrant = *grant.Predicate.Path
+		pGrant.Path = resolveGrantPath(pGrant.Path, grant.ProjectDir)
+	} else {
+		pGrant = pathgrant.Path{
+			Path:   resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir),
+			Access: pathgrant.AccessWrite,
+			Tree:   false,
+		}
+	}
+	if pGrant.Path == "" {
+		return false
+	}
+	reqAccess := pathgrant.AccessWrite
+	switch strings.TrimSpace(action.Invocation.Tool) {
+	case "read", "grep", "glob", "ls", "read_path":
+		reqAccess = pathgrant.AccessRead
 	}
 	files, root := action.Invocation.Files, action.Scope.ProjectDir
 	if action.Invocation.ResolvedFiles != nil {
@@ -270,13 +288,12 @@ func pathGrantCoversAction(grant hitl.ApprovalGrant, action hitl.ProposedAction)
 		}
 		files, root = action.Invocation.ResolvedFiles, ""
 	}
-	pGrant := pathgrant.Path{Path: pattern, Access: pathgrant.AccessWrite, Tree: false}
 	for _, file := range files {
 		if action.Invocation.ResolvedFiles != nil && !filepath.IsAbs(file) {
 			return false
 		}
 		target := resolveGrantPath(file, root)
-		if !pathgrant.CoversCanonicalTarget(pGrant, target, pathgrant.AccessWrite) {
+		if !pathgrant.CoversCanonicalTarget(pGrant, target, reqAccess) {
 			return false
 		}
 	}

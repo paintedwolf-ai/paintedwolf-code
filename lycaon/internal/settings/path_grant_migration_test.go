@@ -38,7 +38,10 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
 
 	spellings := func(p string) []string {
 		rel := strings.TrimPrefix(p, realDir)
-		out := []string{p, p + string(filepath.Separator)}
+		out := []string{p}
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			out = append(out, p+string(filepath.Separator))
+		}
 		if rel != p {
 			out = append(out, aliasDir+rel)
 		}

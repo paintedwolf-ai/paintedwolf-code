@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -41,6 +42,7 @@ import (
 type capabilityReviewCheckpoints struct {
 	cannedWriteRootCheckpoints
 	requests      []hitl.CheckpointRequest
+	authority     *settings.RuleApprovalGate
 	write, read   *approvalstate.SandboxPathGrantRuntime
 	sockets       *approvalstate.SocketCapabilityRuntime
 	listen        *approvalstate.SandboxPortGrantRuntime
@@ -80,6 +82,19 @@ func (c *capabilityReviewCheckpoints) RequestCheckpoint(_ context.Context, req h
 
 func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta) {
 	switch delta.Kind {
+	case hitl.AuthorityGenericGrant:
+		if delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+			if delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && c.omitRead {
+				return
+			}
+			if c.authority != nil {
+				grant := *delta.Grant
+				if !grant.Granted() {
+					grant.GrantedByPersonID = testutil.HostOwner().ID
+				}
+				_, _ = c.authority.ApplyGrant(grant)
+			}
+		}
 	case hitl.AuthorityWriteRootChat:
 		for _, path := range delta.WriteRoots {
 			c.write.GrantSessionWriteRoot(delta.ChatSession(), path)
@@ -129,13 +144,19 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	t.Cleanup(func() { testutil.FailErr(t, "close fixture socket", listener.Close()) })
 	// A temporary home can already be writable under the default confinement.
 	write := filepath.Join(filepath.VolumeName(dir)+string(filepath.Separator), "capability-review", filepath.Base(dir), "build-state")
-	read := filepath.Join(t.TempDir(), "protected-config")
+	read := filepath.Join(fspath.CanonicalPath(t.TempDir()), "protected-config")
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create fixture approval store", err)
 	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	ruleGate := authority.(*settings.RuleApprovalGate)
+	writeRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+	readRT := approvalstate.NewSandboxPathGrantRuntime()
+	readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 	c := &capabilityReviewCheckpoints{
 		cannedWriteRootCheckpoints: cannedWriteRootCheckpoints{approve: approve},
-		write:                      approvalstate.NewSandboxPathGrantRuntime(), read: approvalstate.NewSandboxPathGrantRuntime(), sockets: approvalstate.NewSocketCapabilityRuntime(),
+		authority:                  ruleGate,
+		write:                      writeRT, read: readRT, sockets: approvalstate.NewSocketCapabilityRuntime(),
 		listen: approvalstate.NewSandboxPortGrantRuntime(), loopback: approvalstate.NewSandboxPortGrantRuntime(),
 	}
 	broker := &WriteRootCheckpointBroker{Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
@@ -502,7 +523,10 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 				t.Fatalf("unexpected folder review: %+v", plan.Subject.Targets)
 			}
 			option, ok := plan.Option(plan.RecommendedOptionID)
-			if !ok || len(option.Authority) != 1 || !slices.Equal(option.Authority[0].WriteRoots, []string{wantRoot}) {
+			if !ok || len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGenericGrant ||
+				option.Authority[0].Grant == nil || option.Authority[0].Grant.Predicate.Path == nil ||
+				option.Authority[0].Grant.Predicate.Path.Path != wantRoot ||
+				option.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessWrite {
 				t.Fatalf("unexpected proposed write authority: %+v", option)
 			}
 			creation := option.Authority[0].CreateDirectories
@@ -640,7 +664,10 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 					plan.Subject.Targets, wantRoot, tc.directory)
 			}
 			opt, ok := plan.Option(plan.RecommendedOptionID)
-			if !ok || len(opt.Authority) != 1 || !slices.Equal(opt.Authority[0].WriteRoots, []string{wantRoot}) {
+			if !ok || len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGenericGrant ||
+				opt.Authority[0].Grant == nil || opt.Authority[0].Grant.Predicate.Path == nil ||
+				opt.Authority[0].Grant.Predicate.Path.Path != wantRoot ||
+				opt.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessWrite {
 				t.Fatalf("unexpected proposed write authority: %+v", opt)
 			}
 			creation := opt.Authority[0].CreateDirectories

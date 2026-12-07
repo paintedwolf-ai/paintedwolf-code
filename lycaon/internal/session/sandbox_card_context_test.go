@@ -98,7 +98,7 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 }
 
 func assertBrokerRuleDenialAttribution(t *testing.T) {
-	denyRoot := filepath.Join(t.TempDir(), "blocked-write")
+	denyRoot := filepath.Join(fspath.CanonicalPath(t.TempDir()), "blocked-write")
 	denyWriteRule := settings.ApprovalRule{
 		Category: settings.ApprovalCategoryPath,
 		Pattern:  denyRoot,
@@ -296,7 +296,7 @@ func assertBrokerHumanAndExpiredAttribution(t *testing.T) {
 }
 
 func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
-	state := t.TempDir()
+	state := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("LYCAON_CONFIG_DIR", state)
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	target := filepath.Join(state, "authority")

@@ -49,6 +49,11 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		offers := withinReuse(g.packageCoordinateOffers(action, reuse, ownsCard, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
+	predicate := GrantPredicateForAction(action)
+	if action.Invocation.Tool == "write_root" && predicate.Pattern != "" {
+		offers := withinReuse(g.writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
+		return append(offers, g.hostResourceGroupOffers(action, false)...)
+	}
 	// Exact-action reuse takes precedence over family ladders.
 	if reuse.Shape == gate.ReuseExactAction {
 		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
@@ -59,13 +64,8 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
-	predicate := GrantPredicateForAction(action)
 	if action.Invocation.Tool == "network" && opaqueEgressAction(action.Invocation.Args) && predicate.Pattern != "" {
 		offers := withinReuse(g.opaqueEgressOffers(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
-	}
-	if action.Invocation.Tool == "write_root" && predicate.Pattern != "" {
-		offers := withinReuse(g.writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
 	if gate.IsFilesystem(result.Decision.Primary) {
@@ -266,6 +266,10 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 	if root == "" {
 		return nil
 	}
+	subject := gate.ReusePredicate
+	if reuse.Shape == gate.ReuseExactAction {
+		subject = gate.ReuseExactAction
+	}
 	witness := hitl.BoundaryWitness(action.Execution.Contained)
 	makeOffer := func(scope hitl.ApprovalGrantScope) hitl.ApprovalGrantOffer {
 		now := time.Now().UTC()
@@ -312,7 +316,7 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 		grant.ID = hitl.ApprovalGrantID(scope, string(ApprovalCategoryPath), root, idChat, idProject, idWitness, nil)
 		return hitl.ApprovalGrantOffer{
 			ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: coverage,
-			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: gate.ReusePredicate, Grant: grant,
+			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: subject, Grant: grant,
 		}
 	}
 	offers := make([]hitl.ApprovalGrantOffer, 0, 3)

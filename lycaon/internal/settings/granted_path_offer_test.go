@@ -408,7 +408,7 @@ func TestFilesystemLadderCompilesIntoAPlan(t *testing.T) {
 func grantedPathCount(option hitl.ApprovalOption) int {
 	n := 0
 	for _, delta := range option.Authority {
-		if delta.Kind == hitl.AuthorityGrantedPath {
+		if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
 			n++
 		}
 	}

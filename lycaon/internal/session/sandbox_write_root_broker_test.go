@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -90,14 +91,13 @@ func TestWriteRootPlanBindsProjectIDOnDurableGrants(t *testing.T) {
 	if durable == nil {
 		t.Fatalf("day option has no durable grant: %+v", day.Authority)
 	}
-	// The Day rung bounds this chat's runtime root to the same day; the Chat
-	// rung keeps it for the chat.
+	// The Day rung bounds this grant to one day; the Chat rung keeps it for the chat.
 	for _, opt := range plan.Options {
 		if opt.Kind != hitl.ApprovalOptionLease || opt.Group != "" {
 			continue
 		}
 		for _, delta := range opt.Authority {
-			if delta.Kind != hitl.AuthorityWriteRootChat {
+			if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.Path == nil {
 				continue
 			}
 			want := 0
@@ -105,7 +105,7 @@ func TestWriteRootPlanBindsProjectIDOnDurableGrants(t *testing.T) {
 				want = hitl.DayRungTTLSeconds
 			}
 			if delta.TTLSeconds != want {
-				t.Fatalf("%s write-root chat delta ttl = %d, want %d", opt.Rung, delta.TTLSeconds, want)
+				t.Fatalf("%s write-root grant delta ttl = %d, want %d", opt.Rung, delta.TTLSeconds, want)
 			}
 		}
 	}
@@ -156,7 +156,7 @@ func TestWorkerUsesItsChatsApprovedWriteRoot(t *testing.T) {
 
 // A key-material declaration asks; approval grants exactly the declared path.
 func TestWriteRootAuthorizeAsksForKeyMaterial(t *testing.T) {
-	floor := t.TempDir()
+	floor := fspath.CanonicalPath(t.TempDir())
 	confine.SetKeyMaterialPathsSource(func() []string { return []string{floor} })
 	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(nil) })
 
@@ -283,7 +283,7 @@ func TestWriteRootAuthorizeDeniesControlPlaneSilently(t *testing.T) {
 
 // A key-material read declaration asks; approval grants exactly that file.
 func TestReadPathAuthorizeAsksForKeyMaterial(t *testing.T) {
-	floor := t.TempDir()
+	floor := fspath.CanonicalPath(t.TempDir())
 	confine.SetKeyMaterialPathsSource(func() []string { return []string{floor} })
 	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(nil) })
 
@@ -429,7 +429,7 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 	for _, name := range []string{"cacert.pem", "credentials", "id_ed25519", "config.json"} {
 		for _, approved := range []bool{false, true} {
 			t.Run(name+"/approved="+fmt.Sprint(approved), func(t *testing.T) {
-				root := t.TempDir()
+				root := fspath.CanonicalPath(t.TempDir())
 				path := filepath.Join(root, name)
 				checkpoints := &cannedWriteRootCheckpoints{approve: approved}
 				broker := &WriteRootCheckpointBroker{Checkpoints: checkpoints, ReadRuntime: approvalstate.NewSandboxPathGrantRuntime()}
@@ -440,14 +440,17 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 					t.Fatalf("read decision=%+v card=%+v", got, checkpoints.requested)
 				}
 				option := checkpoints.requested.ApprovalPlan.Options[0]
-				if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityReadPathChat ||
-					!slices.Equal(option.Authority[0].ReadPaths, []string{path}) {
+				if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGenericGrant ||
+					option.Authority[0].Grant == nil || option.Authority[0].Grant.Predicate.Path == nil ||
+					option.Authority[0].Grant.Predicate.Path.Path != path ||
+					option.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessRead ||
+					option.Authority[0].Grant.Predicate.Path.Tree {
 					t.Fatalf("read approval authority=%+v", option.Authority)
 				}
 				if approved {
 					// The API applies the selected option before completing a live checkpoint.
 					delta := option.Authority[0]
-					broker.ReadRuntime.GrantChat(delta.ChatSession(), delta.ReadPaths[0], delta.Grant.ID, "cp-1", nil)
+					broker.ReadRuntime.GrantChat(delta.Grant.ChatSessionID, delta.Grant.Predicate.Path.Path, delta.Grant.ID, "cp-1", nil)
 				}
 				paths := broker.SessionReadPaths(t.Context(), "sess", "")
 				if approved && !slices.Equal(paths, []string{path}) || !approved && len(paths) != 0 {

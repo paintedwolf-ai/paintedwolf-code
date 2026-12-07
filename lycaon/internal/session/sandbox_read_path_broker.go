@@ -124,6 +124,9 @@ func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPat
 		return true
 	}
 	for _, denied := range deniedPaths {
+		if canonical := pathgrant.Canonical(denied); canonical != "" {
+			denied = canonical
+		}
 		if confine.PathAtOrUnder(path, denied) || confine.PathAtOrUnder(denied, path) {
 			return true
 		}
