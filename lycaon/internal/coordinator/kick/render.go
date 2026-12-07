@@ -102,6 +102,9 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	}
 	data["siblings_in_flight"] = live.WorkersInFlight
 	data["results_pending"] = live.PendingOverlays
+	if live.DecisionPending || len(meta.workerDecisionRequest) > 0 {
+		data["decision_pending"] = true
+	}
 	if live.DirectWorkReturns {
 		data["direct_work_returns"] = true
 	}
