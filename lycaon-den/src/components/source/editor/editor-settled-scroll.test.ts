@@ -1,7 +1,7 @@
 import { EditorState, type StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isSettlingScroll, keepPositionInView, preserveScrollAnchor, SETTLED_SCROLL_REPEATS, settleGeneration } from "./editor-settled-scroll.ts";
+import { isSettlingScroll, keepPositionInView, positionRect, preserveScrollAnchor, SETTLED_SCROLL_REPEATS, settleGeneration } from "./editor-settled-scroll.ts";
 
 type Measure = { read: (view: EditorView) => number | null; write: (value: number | null, view: EditorView) => void };
 
@@ -29,6 +29,7 @@ function fakeView(targetAt: (scrollTop: number) => number | null) {
     dom: { isConnected: true },
     // Every position is drawn unless a test narrows this.
     viewport: { from: 0, to: 100 },
+    visibleRanges: [{ from: 0, to: 100 }],
     defaultLineHeight: 20,
     scrollDOM,
     plugin: () => null,
@@ -71,6 +72,17 @@ function settle(fake: ReturnType<typeof fakeView>, limit = 500): number {
   }
   return count;
 }
+
+it("estimates a position in a line gap rather than accepting its placeholder coordinates", () => {
+  const { view } = fakeView(() => 100);
+  Object.assign(view, {
+    visibleRanges: [{ from: 0, to: 10 }, { from: 70, to: 100 }],
+    documentTop: 0,
+    lineBlockAt: () => ({ from: 0, length: 100, top: 0, height: 2_000 }),
+  });
+  expect(positionRect(view, 50)).toEqual({ top: 1_000, left: null, exact: false });
+  expect(positionRect(view, 80)).toEqual({ top: 100, left: 0, exact: true });
+});
 
 describe("keeping a position in view", () => {
   it("stops after the target stays visible for two frames", () => {
