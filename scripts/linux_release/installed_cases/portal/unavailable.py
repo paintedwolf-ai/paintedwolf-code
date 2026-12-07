@@ -1,4 +1,4 @@
-"""Observe an installed folder chooser against a private bus without a portal provider."""
+"""Observe a desktop folder refusal and the loss of its isolated portal provider."""
 from contextlib import contextmanager
 from pathlib import Path
 import json
@@ -124,6 +124,8 @@ def open_folder_without_portal(binding: dict) -> dict:
                     raise
                 calls = [json.loads(line) for line in trace.read_text().splitlines()]
                 if (len(calls) != 1 or calls[0]["method"] != "OpenFile"
+                        or not calls[0]["sender"].startswith(":")
+                        or calls[0]["denial"] != "org.freedesktop.portal.Error.NotAllowed"
                         or calls[0]["directory"] is not True or not calls[0]["parent_window"]):
                     raise CaseFailed("installed-folder-chooser-missing-owned-denial-call")
             if not absent():
@@ -148,8 +150,8 @@ def _error_notice(ui: DesktopUI, expected: str = _UNAVAILABLE) -> str:
                     label = (node.name or "").strip()
                     if label and node.getRole() == ui.api.ROLE_LIST_ITEM and ui.visible(node):
                         observed.add(label[:360])
-                    if expected in label and ui.visible(node):
-                        return label[:360]
+                        if expected in label:
+                            return label[:360]
         except Exception as error:
             if isinstance(error, CaseUnavailable) and time.monotonic() >= deadline:
                 break
