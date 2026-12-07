@@ -261,6 +261,10 @@ func (emptyLedger) WorkerLegs(context.Context, string, time.Time) ([]guidance.Ev
 	return nil, nil
 }
 
+func (emptyLedger) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 // decliningCheckpoints is a person who declines every approval card.
 type decliningCheckpoints struct{}
 

@@ -237,6 +237,10 @@ func (seamEvidenceLedger) WorkerLegs(context.Context, string, time.Time) ([]guid
 	return nil, nil
 }
 
+func (seamEvidenceLedger) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 func TestFreezeTurnAuthorityMatchesPromptLoopRequestSeam(t *testing.T) {
 	t.Cleanup(hoststate.HoldAuthorityMemos())
 	coordStates, err := hoststate.CoordinatorStates(t.Context())
