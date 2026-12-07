@@ -162,7 +162,11 @@ func validateBinding(raw *evidenceKindsFile) error {
 		}
 		if mintedFor := normalizeToolName(entry.MintedFor); mintedFor != "" {
 			if schemaTools == nil {
-				schemaTools = declaredSchemaTools()
+				var err error
+				schemaTools, err = declaredSchemaTools()
+				if err != nil {
+					return err
+				}
 			}
 			if _, ok := schemaTools[mintedFor]; !ok {
 				return fmt.Errorf("evidence_kinds.%q: unknown minted_for tool %q", kind, mintedFor)
@@ -474,13 +478,13 @@ func (b *Binding) KindMintedForMap() map[string]string {
 	return out
 }
 
-func declaredSchemaTools() map[string]struct{} {
+func declaredSchemaTools() (map[string]struct{}, error) {
 	out := map[string]struct{}{}
 	fsys := config.Source()
 	for _, dir := range []config.Rel{config.ToolSchemasDir, config.PlatformTools.Join("operation-schemas")} {
 		ents, err := fs.ReadDir(fsys, dir.String())
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("read tool schema dir %s: %w", dir.String(), err)
 		}
 		for _, ent := range ents {
 			if ent.IsDir() {
@@ -496,7 +500,7 @@ func declaredSchemaTools() map[string]struct{} {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 func normalizeToolName(toolName string) string {
