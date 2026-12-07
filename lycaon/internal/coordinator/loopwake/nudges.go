@@ -484,10 +484,7 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string) {
 	if l == nil || sessionID == "" {
 		return
 	}
-	retryCtx := context.Background()
-	if ctx != nil {
-		retryCtx = context.WithoutCancel(ctx)
-	}
+	retryCtx := context.WithoutCancel(ctx)
 	val, _ := l.retryTimers.LoadOrStore(sessionID, &completionRetryState{})
 	st := val.(*completionRetryState)
 	st.mu.Lock()
