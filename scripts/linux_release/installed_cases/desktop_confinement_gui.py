@@ -64,6 +64,10 @@ def hosted_egress_control():
         host = route.getsockname()[0]
 
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(3)
+
         def do_GET(self):
             if self.path != '/control':
                 self.send_error(404)
@@ -106,7 +110,7 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
         raise refusal from None
 
 
-def filesystem_egress_with_peer(binding: dict, peer) -> tuple[str, dict, dict]:
+def filesystem_egress_with_peer(binding: dict, non_loopback_peer: tuple[str, int]) -> tuple[str, dict, dict]:
     """Exercise filesystem and loopback-egress denial through the installed GUI command tool (zero api.token required)."""
     identifier = uuid.uuid4().hex
     outside = Path.home() / ("paintedwolf-outside-" + identifier)
@@ -135,10 +139,9 @@ def filesystem_egress_with_peer(binding: dict, peer) -> tuple[str, dict, dict]:
             listener.listen(1)
             port = listener.getsockname()[1]
             with socket.create_connection(("127.0.0.1", port), timeout=3):
-                peer, _ = listener.accept()
-                peer.close()
+                local_client, _ = listener.accept()
+                local_client.close()
             baseline["local_connect"] = True
-            non_loopback_peer = peer
             peer_control: dict | None = None
             cmd_args = [
                 str(Path(sys.executable).resolve()),
@@ -152,7 +155,7 @@ def filesystem_egress_with_peer(binding: dict, peer) -> tuple[str, dict, dict]:
                 baseline["non_loopback_connect"] = True
                 cmd_args.extend([non_loopback_peer[0], str(non_loopback_peer[1])])
             command = shlex.join(cmd_args)
-            with ProviderFixture([{"name": "command", "arguments": {"command": command}}]) as provider:
+            with ProviderFixture.gui([{"name": "command", "arguments": {"command": command}}]) as provider:
                 with InstalledApp(binding) as app:
                     window = interactive_window(app)
                     health = app.request("GET", "/health")
