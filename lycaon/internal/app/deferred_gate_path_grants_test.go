@@ -68,16 +68,16 @@ func TestBuildWiresDeferredGatePathGrantsToEnforcingRuntimes(t *testing.T) {
 	testutil.FailErr(t, "Build failed", err)
 	t.Cleanup(func() { _ = built.Close() })
 
-	gateHandle := built.approvalGate
+	if built.Sessions == nil || built.Sessions.SandboxWriteRoot == nil || built.Sessions.SandboxReadPath == nil || built.Sessions.GrantedPath == nil {
+		t.Fatalf("built Sessions missing path runtimes: %+v", built.Sessions)
+	}
+	gateHandle := built.Sessions.ApprovalGate
 	deferred, ok := gateHandle.(*settings.DeferredGate)
 	if !ok {
-		t.Fatalf("built approvalGate = %T, want *settings.DeferredGate", gateHandle)
+		t.Fatalf("built Sessions.ApprovalGate = %T, want *settings.DeferredGate", gateHandle)
 	}
 	if !deferred.Sealed() {
 		t.Fatal("expected built DeferredGate to be sealed")
-	}
-	if built.Sessions == nil || built.Sessions.SandboxWriteRoot == nil || built.Sessions.SandboxReadPath == nil || built.Sessions.GrantedPath == nil {
-		t.Fatalf("built Sessions missing path runtimes: %+v", built.Sessions)
 	}
 
 	writeRootRT := built.Sessions.SandboxWriteRoot

@@ -509,7 +509,6 @@ func (b *serveBuilder) serveApp() *ServeApp {
 		projects:             b.storage.Projects,
 		eventPub:             b.events.Publisher,
 		recovery:             b.startup.recovery,
-		approvalGate:         b.execution.Host.Authority.ApprovalGate(),
 	}
 	registerBackgroundRunners(b, app)
 	return app
