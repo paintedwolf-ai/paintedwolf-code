@@ -221,7 +221,8 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     const bufferKey = buf.key;
     const requestKey = bufferRequestIdentity(projectId(), buf);
     let settledKey = bufferKey;
-    const reopenToken = bufferLoadRequests.begin(requestKey, buf);
+    // An explicit reopen is always a new opening that supersedes any in-flight load.
+    const reopenToken = bufferLoadRequests.begin(requestKey, {});
     if (reopenToken == null) return;
     const readGeneration = sharedBufferReadGenerations.begin(requestKey);
     markFilesBufferLoading(projectId(), bufferKey);
