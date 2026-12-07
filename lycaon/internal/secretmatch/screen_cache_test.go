@@ -111,38 +111,42 @@ func TestScreenCacheIncludesShortBodies(t *testing.T) {
 
 // Eviction depends only on cache state.
 func TestScreenCacheEvictsOldestBeyondItsBound(t *testing.T) {
-	c := newScreenCache()
+	oneHit := []Match{{RuleID: "r", Start: 0, End: 1}}
+	entryCharge := screenCacheCharge(oneHit)
+	const capacity = 64
+	c := newScreenCache(capacity * entryCharge)
 	first := screenCacheKeyFor("body 0")
-	for i := range maxScreenCacheEntries + 64 {
+	for i := range capacity + 32 {
 		c.put(screenCacheKeyFor("body "+itoa(i)), []Match{{RuleID: "r", Start: i, End: i + 1}})
 	}
-	if got := len(c.entries); got > maxScreenCacheEntries {
-		t.Errorf("cache holds %d entries, want <= %d", got, maxScreenCacheEntries)
+	if c.charged > c.budget {
+		t.Errorf("charged bytes = %d, want <= %d", c.charged, c.budget)
 	}
-	if got := len(c.order); got != len(c.entries) {
-		t.Errorf("order (%d) and entries (%d) disagree", got, len(c.entries))
+	if got := c.recency.Len(); got != len(c.entries) {
+		t.Errorf("recency (%d) and entries (%d) disagree", got, len(c.entries))
 	}
 	if _, ok := c.get(first); ok {
 		t.Error("the oldest entry survived eviction")
 	}
-	if _, ok := c.get(screenCacheKeyFor("body " + itoa(maxScreenCacheEntries+63))); !ok {
+	if _, ok := c.get(screenCacheKeyFor("body " + itoa(capacity+31))); !ok {
 		t.Error("the newest entry was evicted")
-	}
-	if c.matches != len(c.entries) {
-		t.Errorf("match accounting = %d, want %d", c.matches, len(c.entries))
 	}
 }
 
 // Oversized results do not displace existing entries.
 func TestScreenCacheRefusesAnOversizedResult(t *testing.T) {
-	c := newScreenCache()
+	c := newScreenCache(4096)
 	c.put(screenCacheKeyFor("small"), []Match{{RuleID: "r"}})
-	c.put(screenCacheKeyFor("huge"), make([]Match, maxScreenCacheMatches+1))
-	if _, ok := c.get(screenCacheKeyFor("huge")); ok {
-		t.Error("an oversized result was cached")
+	c.put(screenCacheKeyFor("too-many-spans"), make([]Match, maxScreenCacheMatches+1))
+	c.put(screenCacheKeyFor("over-budget"), []Match{{RuleID: "r", GenericShape: strings.Repeat("x", 4096)}})
+	if _, ok := c.get(screenCacheKeyFor("too-many-spans")); ok {
+		t.Error("a result exceeding maxScreenCacheMatches was cached")
+	}
+	if _, ok := c.get(screenCacheKeyFor("over-budget")); ok {
+		t.Error("a result exceeding the byte budget was cached")
 	}
 	if _, ok := c.get(screenCacheKeyFor("small")); !ok {
-		t.Error("the oversized put evicted an existing entry")
+		t.Error("an oversized put evicted an existing entry")
 	}
 }
 
@@ -173,6 +177,47 @@ func TestCachedHitsAreCopiedPerCaller(t *testing.T) {
 	second := m.screenRaw(ctx, body)
 	if second[0].Start != firstStart {
 		t.Errorf("second caller saw Start=%d after the first mutated its slice; want %d", second[0].Start, firstStart)
+	}
+}
+
+// Exercises the real bundled Matcher screening path across repeated requests
+// with 5,000 interleaved unrelated bodies, observing catalog misses via a
+// test-owned counting closure wrapping m.runCatalog.
+func TestProductionScreenPathResidencyAcrossInterleavedBodies(t *testing.T) {
+	ctx := context.Background()
+	m := loadBundled(t)
+	scans := 0
+	m.catalogScan = func(ctx context.Context, s string) []Match {
+		scans++
+		return m.runCatalog(ctx, s)
+	}
+	live := []string{
+		bodyWith("aws_key = " + plantAWS),
+		bodyWith("gh = " + plantGitHub),
+		bodyWith("port = 8080"),
+	}
+
+	for _, body := range live {
+		_ = m.ScreenLabeledContext(ctx, "", body)
+	}
+	if scans != len(live) {
+		t.Fatalf("initial production catalog scans = %d, want %d", scans, len(live))
+	}
+
+	const interleaved = 5000
+	for i := range interleaved {
+		_ = m.ScreenLabeledContext(ctx, "", "unrelated-body-"+itoa(i))
+	}
+	afterInterleaved := scans
+	if afterInterleaved != len(live)+interleaved {
+		t.Fatalf("catalog scans after interleaved bodies = %d, want %d", afterInterleaved, len(live)+interleaved)
+	}
+
+	for _, body := range live {
+		_ = m.ScreenLabeledContext(ctx, "", body)
+	}
+	if rescans := scans - afterInterleaved; rescans != 0 {
+		t.Fatalf("production path rescanned %d live bodies after %d interleaved bodies, want 0", rescans, interleaved)
 	}
 }
 
