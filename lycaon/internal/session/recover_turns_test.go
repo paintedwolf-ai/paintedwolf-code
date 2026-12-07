@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -354,14 +355,29 @@ func TestListenPlanKeepsChatAuthorityOnChildSession(t *testing.T) {
 
 func TestListenDayGrantExpires(t *testing.T) {
 	t.Parallel()
+	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	gateStore := settings.NewRuleApprovalGate(approvalStore, settings.Sources{}).(*settings.RuleApprovalGate)
 	rt := approvalstate.NewSandboxPortGrantRuntime()
+	rt.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionListen)
+
 	past := time.Now().UTC().Add(-time.Second)
-	rt.GrantChat("chat", []uint16{8000}, "grant_day", "cp1", &past)
+	_, err = gateStore.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_day", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
+		Title:     hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000", ExpiresAt: &past,
+	})
+	testutil.FailErr(t, "ApplyGrant expired", err)
 	if granted, _ := rt.SessionPorts("chat"); granted {
 		t.Fatal("expired day grant still authorizes")
 	}
 	future := time.Now().UTC().Add(time.Hour)
-	rt.GrantChat("chat", []uint16{8000}, "grant_live", "cp2", &future)
+	_, err = gateStore.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_live", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
+		Title:     hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000", ExpiresAt: &future,
+	})
+	testutil.FailErr(t, "ApplyGrant live", err)
 	granted, ports := rt.SessionPorts("chat")
 	if !granted || len(ports) != 1 || ports[0] != 8000 {
 		t.Fatalf("live day grant: granted=%v ports=%v", granted, ports)

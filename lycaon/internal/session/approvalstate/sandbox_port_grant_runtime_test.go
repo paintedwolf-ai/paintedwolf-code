@@ -2,71 +2,59 @@ package approvalstate
 
 import (
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/hitl"
 )
 
-func TestPortGrantRuntimeLeaseSemantics(t *testing.T) {
+func TestPortGrantRuntimeViewSemantics(t *testing.T) {
 	t.Parallel()
-	rt := NewSandboxPortGrantRuntime()
-
-	granted, _ := rt.SessionPorts("chat")
-	if granted {
-		t.Fatal("empty runtime reports a grant")
+	grants := map[string][]hitl.LocalPort{}
+	source := func(session, _ string) []hitl.LocalPort {
+		return grants[session]
 	}
 
-	rt.GrantChat("chat", []uint16{8000}, "grant_a", "cp1", nil)
-	granted, ports := rt.SessionPorts("chat")
-	if !granted || len(ports) != 1 || ports[0] != 8000 {
-		t.Fatalf("port grant: granted=%v ports=%v", granted, ports)
+	listenRT := NewSandboxPortGrantRuntime()
+	listenRT.SetPortGrantsSource(source, PortDirectionListen)
+	connectRT := NewSandboxPortGrantRuntime()
+	connectRT.SetPortGrantsSource(source, PortDirectionConnect)
+
+	if granted, _ := listenRT.SessionPorts("chat"); granted {
+		t.Fatal("empty runtime reports a listen grant")
+	}
+	if granted, _ := connectRT.SessionPorts("chat"); granted {
+		t.Fatal("empty runtime reports a connect grant")
 	}
 
-	rt.GrantChat("chat", []uint16{9000}, "grant_b", "cp2", nil)
-	_, ports = rt.SessionPorts("chat")
-	if len(ports) != 2 || ports[0] != 8000 || ports[1] != 9000 {
-		t.Fatalf("union of port grants: %v", ports)
+	// Listen-only grant is visible only on the listen view.
+	grants["chat"] = []hitl.LocalPort{{Port: 8000, Listen: true}}
+	if granted, ports := listenRT.SessionPorts("chat"); !granted || len(ports) != 1 || ports[0] != 8000 {
+		t.Fatalf("listen grant: granted=%v ports=%v", granted, ports)
+	}
+	if granted, _ := connectRT.SessionPorts("chat"); granted {
+		t.Fatal("listen-only grant leaked into connect view")
 	}
 
-	// One unnarrowed lease covers any port.
-	rt.GrantChat("chat", nil, "grant_c", "cp3", nil)
-	granted, ports = rt.SessionPorts("chat")
-	if !granted || ports != nil {
-		t.Fatalf("unnarrowed lease: granted=%v ports=%v", granted, ports)
+	// Combined + second port unions cleanly in sorted order.
+	grants["chat"] = append(grants["chat"], hitl.LocalPort{Port: 9000, Listen: true, Connect: true})
+	if granted, ports := listenRT.SessionPorts("chat"); !granted || len(ports) != 2 || ports[0] != 8000 || ports[1] != 9000 {
+		t.Fatalf("union of listen grants: granted=%v ports=%v", granted, ports)
+	}
+	if granted, ports := connectRT.SessionPorts("chat"); !granted || len(ports) != 1 || ports[0] != 9000 {
+		t.Fatalf("connect view: granted=%v ports=%v", granted, ports)
 	}
 
-	// Revocation by id restores the narrowed view.
-	if _, ok := rt.RevokeByID("grant_c"); !ok {
-		t.Fatal("revoke grant_c failed")
+	// One unrestricted grant (port 0) covers any port for its direction only.
+	grants["chat"] = append(grants["chat"], hitl.LocalPort{Port: 0, Listen: true})
+	if granted, ports := listenRT.SessionPorts("chat"); !granted || ports != nil {
+		t.Fatalf("unnarrowed listen grant: granted=%v ports=%v", granted, ports)
 	}
-	_, ports = rt.SessionPorts("chat")
-	if len(ports) != 2 {
-		t.Fatalf("after revoke: %v", ports)
+	if granted, ports := connectRT.SessionPorts("chat"); !granted || len(ports) != 1 || ports[0] != 9000 {
+		t.Fatalf("unnarrowed listen leaked into connect: granted=%v ports=%v", granted, ports)
 	}
 
 	// Other session trees are untouched.
-	if granted, _ := rt.SessionPorts("other"); granted {
+	if granted, _ := listenRT.SessionPorts("other"); granted {
 		t.Fatal("grant leaked across session trees")
-	}
-
-	rt.ForgetSession("chat")
-	if granted, _ := rt.SessionPorts("chat"); granted {
-		t.Fatal("ForgetSession left a live lease")
-	}
-}
-
-func TestPortTaskGrantKeepsSeparateInstallers(t *testing.T) {
-	t.Parallel()
-	rt := NewSandboxPortGrantRuntime()
-	if !rt.GrantChat("chat", []uint16{8000}, "grant_a", "cp1", nil) {
-		t.Fatal("initial grant was not stored")
-	}
-	if !rt.GrantChat("chat", []uint16{8000}, "grant_b", "cp2", nil) {
-		t.Fatal("second approval was not recorded")
-	}
-	if _, ok := rt.RevokeByIDInstalledBy("grant_b", "cp2"); !ok {
-		t.Fatal("second installer could not revoke its grant")
-	}
-	grants := rt.ListChatGrants("chat")
-	if len(grants) != 1 || grants[0].ID != "grant_a" || grants[0].SourceCheckpointID != "cp1" {
-		t.Fatalf("first approval changed after rollback: %+v", grants)
 	}
 }
 
@@ -87,11 +75,9 @@ func TestPortGrantRuntimeGuards(t *testing.T) {
 	if action, _ := rt.Begin("chat", key, "call3"); action != SandboxAskMint {
 		t.Fatalf("settled key should mint, got %v", action)
 	}
-	// A new user turn clears the deny-set.
 	if action, _ := rt.Begin("chat", key, "call4"); action != SandboxAskMint {
 		t.Fatalf("cleared deny-set should mint, got %v", action)
 	}
-	// The same tool call never re-enters.
 	if action, _ := rt.Begin("chat", key, "call4"); action != SandboxAskSkipToolCall {
 		t.Fatalf("duplicate tool call should skip, got %v", action)
 	}

@@ -27,18 +27,6 @@ func (s *Grants) revokeGrantByID(ctx context.Context, id string) (bool, error) {
 
 func (s *Grants) revokeRuntimeGrant(ctx context.Context, id string) bool {
 	revoked := s.Inventory.revokeDirectIPGrant(ctx, id)
-	if s.Listen != nil {
-		if _, _, ok := s.Listen.FindByID(id); ok {
-			_, _ = s.Listen.RevokeByID(id)
-			revoked = true
-		}
-	}
-	if s.Loopback != nil {
-		if _, _, ok := s.Loopback.FindByID(id); ok {
-			_, _ = s.Loopback.RevokeByID(id)
-			revoked = true
-		}
-	}
 	if s.Sockets != nil {
 		if tg, root, ok := s.Sockets.FindByID(id); ok {
 			_, _ = s.Sockets.RevokeByID(id)

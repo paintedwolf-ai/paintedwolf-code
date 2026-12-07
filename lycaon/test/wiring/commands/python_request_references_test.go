@@ -156,7 +156,7 @@ func grantPythonReceiver(t *testing.T, run *secretSinkRun, servers ...*httptest.
 	for _, server := range servers {
 		ports = append(ports, uint16(server.Listener.Addr().(*net.TCPAddr).Port))
 	}
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, ports, "python-request", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, ports, "python-request") {
 		t.Fatal("granting fixture receiver failed")
 	}
 }

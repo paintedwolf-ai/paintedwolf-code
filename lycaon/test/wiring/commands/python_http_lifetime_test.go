@@ -162,7 +162,7 @@ assert requests.get(url.partition('?')[0]+'/ack',timeout=1).status_code == 204`,
 			defer server.Close()
 			defer server.CloseClientConnections()
 			port := server.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
-			if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{port}, "lifetime", "fixture", nil) {
+			if !grantLoopbackConnect(run.h, run.session, []uint16{port}, "lifetime") {
 				t.Fatal("loopback grant failed")
 			}
 			script := row.script

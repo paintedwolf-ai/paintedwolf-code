@@ -103,10 +103,6 @@ func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta)
 		for _, socket := range delta.Sockets {
 			c.sockets.IssuePermit(delta.ChatSession(), hitl.EffectPermitIdentity{SessionID: delta.SessionID, ToolCallID: delta.ToolCallID}, delta.ActionDigest, confine.SocketGrant{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding})
 		}
-	case hitl.AuthorityLocalListenChat:
-		c.listen.GrantSessionPorts(delta.ChatSession(), delta.ListenPorts)
-	case hitl.AuthorityLoopbackConnectChat:
-		c.loopback.GrantSessionPorts(delta.ChatSession(), delta.ConnectPorts)
 	default:
 	}
 }

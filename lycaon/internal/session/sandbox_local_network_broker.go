@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -107,7 +108,9 @@ func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools
 		return tools.LocalListenResult{Authorized: true, Ports: covered}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
-		b.Listen.GrantSessionPorts(rootSessionID, nil)
+		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{Port: 0, Listen: true}}); err != nil {
+			return out, err
+		}
 		return tools.LocalListenResult{Authorized: true}, nil
 	}
 	facts := gate.Facts{
@@ -120,7 +123,9 @@ func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools
 	}
 	verdict, _ := gate.Evaluate(facts, b.posture(in.ProjectDir))
 	if verdict != gate.Ask {
-		b.Listen.GrantSessionPorts(rootSessionID, ports)
+		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, hitl.LocalPortsFromDirections(true, ports, false, nil)); err != nil {
+			return out, err
+		}
 		return tools.LocalListenResult{Authorized: true, Ports: ports}, nil
 	}
 	if b.Checkpoints == nil {
@@ -166,7 +171,9 @@ func (b *LocalNetworkCheckpointBroker) AwaitLoopback(ctx context.Context, in too
 		return tools.LoopbackConnectResult{Authorized: true, Ports: covered}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
-		b.Loopback.GrantSessionPorts(rootSessionID, nil)
+		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{Port: 0, Connect: true}}); err != nil {
+			return out, err
+		}
 		return tools.LoopbackConnectResult{Authorized: true}, nil
 	}
 	facts := gate.Facts{
@@ -237,8 +244,9 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 		return tools.LocalNetworkResult{Authorized: true}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
-		b.Listen.GrantSessionPorts(rootSessionID, nil)
-		b.Loopback.GrantSessionPorts(rootSessionID, nil)
+		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{Port: 0, Listen: true, Connect: true}}); err != nil {
+			return out, err
+		}
 		return tools.LocalNetworkResult{Authorized: true}, nil
 	}
 
@@ -262,7 +270,9 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 	}
 	verdict, _ := gate.Evaluate(facts, b.posture(in.ProjectDir))
 	if verdict != gate.Ask {
-		b.Listen.GrantSessionPorts(rootSessionID, listenPorts)
+		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, hitl.LocalPortsFromDirections(true, listenPorts, false, nil)); err != nil {
+			return out, err
+		}
 		derived := selfSpawned && !(loopbackGranted && portLeaseCovers(loopbackCovered, connectPorts))
 		return tools.LocalNetworkResult{Authorized: true, ListenPorts: listenPorts, ConnectPorts: connectPorts, ConnectRequiresOwnedListener: derived}, nil
 	}
@@ -497,4 +507,54 @@ func listenPortInts(ports []uint16) []int {
 		out = append(out, int(p))
 	}
 	return out
+}
+
+func (b *LocalNetworkCheckpointBroker) installAutoPortGrants(
+	ctx context.Context,
+	rootSessionID, projectID, projectDir, toolCallID string,
+	ports []hitl.LocalPort,
+) error {
+	if b == nil || b.Authority == nil || strings.TrimSpace(rootSessionID) == "" {
+		return nil
+	}
+	now := time.Now().UTC()
+	for _, lp := range ports {
+		lpCopy := lp
+		grant := hitl.ApprovalGrant{
+			ID:            hitl.ApprovalGrantID(hitl.ApprovalGrantScopeChat, hitl.ApprovalGrantCategoryLocalPort, lpCopy.Pattern(), rootSessionID, projectID, hitl.ApprovalGrantWitness{}, nil),
+			Scope:         hitl.ApprovalGrantScopeChat,
+			Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: lpCopy.Pattern(), LocalPort: &lpCopy},
+			ChatSessionID: rootSessionID,
+			ProjectID:     projectID,
+			ProjectDir:    projectDir,
+			Title:         hitl.TitleAllowForThisChat,
+			Coverage:      lpCopy.Coverage(),
+			GrantedAt:     now,
+			ExpiresWhen:   hitl.ExpiresWhenChatDeleted,
+			ReaskWhen:     "a port or direction outside this grant is needed",
+			Source:        "auto",
+		}
+		if _, err := b.Authority.ApplyGrant(grant); err != nil {
+			return err
+		}
+		b.persistAutoChatGrant(ctx, toolCallID, grant)
+	}
+	return nil
+}
+
+func (b *LocalNetworkCheckpointBroker) persistAutoChatGrant(ctx context.Context, toolCallID string, grant hitl.ApprovalGrant) {
+	if b == nil || b.Checkpoints == nil {
+		return
+	}
+	recorder, ok := b.Checkpoints.(interface {
+		RecordChatGrant(context.Context, string, hitl.ApprovalGrant) error
+	})
+	if !ok {
+		return
+	}
+	sourceID := "auto"
+	if id := strings.TrimSpace(toolCallID); id != "" {
+		sourceID = "auto:" + id
+	}
+	_ = recorder.RecordChatGrant(ctx, sourceID, grant)
 }

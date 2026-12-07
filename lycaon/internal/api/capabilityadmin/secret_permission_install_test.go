@@ -33,10 +33,13 @@ func TestServicePermissionFailureRollsBackSecretAuthority(t *testing.T) {
 	secret := hitl.ApprovalGrant{ID: "secret", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "task", ProjectID: "project",
 		Predicate:          hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySecret, Pattern: secretmatch.FingerprintDigest([]secretmatch.SecretFingerprint{"value"})},
 		SecretFingerprints: []string{"value"}, SecretRecipients: recipients, Witness: hitl.SecretReleaseWitness(recipients)}
-	connection := hitl.ApprovalGrant{ID: "connection", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "task"}
+	connection := hitl.ApprovalGrant{
+		ID: "connection", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "task",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8080", LocalPort: &hitl.LocalPort{Port: 8080}},
+	}
 	option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
 		{Kind: hitl.AuthorityGenericGrant, Grant: &secret},
-		{Kind: hitl.AuthorityLoopbackConnectChat, Grant: &connection, ChatSessionID: "task", ConnectPorts: []uint16{8080}},
+		{Kind: hitl.AuthorityGenericGrant, Grant: &connection},
 	}}
 	recorder := &secretInstallRecorder{ApprovalGate: authority}
 	server := &Installation{Gate: recorder, authorityMu: &sync.Mutex{}}

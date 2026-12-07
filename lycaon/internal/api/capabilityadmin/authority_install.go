@@ -50,9 +50,7 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 	case hitl.AuthorityCurrentAction:
 		return nil, nil
 	case hitl.AuthoritySocketChat,
-		hitl.AuthorityDirectIPChat,
-		hitl.AuthorityLocalListenChat,
-		hitl.AuthorityLoopbackConnectChat:
+		hitl.AuthorityDirectIPChat:
 		return s.installChatApprovalDelta(ctx, checkpointID, delta)
 	case hitl.AuthorityGenericGrant:
 		if delta.Grant == nil {
@@ -228,14 +226,6 @@ func (s *Installation) RollbackApprovalOption(ctx context.Context, checkpointID 
 		case hitl.AuthorityDirectIPChat:
 			if s.DirectIP != nil && delta.Grant != nil {
 				_, _ = s.DirectIP.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
-			}
-		case hitl.AuthorityLocalListenChat:
-			if s.Listen != nil && delta.Grant != nil {
-				_, _ = s.Listen.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
-			}
-		case hitl.AuthorityLoopbackConnectChat:
-			if s.Loopback != nil && delta.Grant != nil {
-				_, _ = s.Loopback.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
 			}
 		case hitl.AuthorityAskQuiet:
 			if delta.AskQuiet != nil {
