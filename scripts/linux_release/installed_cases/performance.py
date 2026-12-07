@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 
-from .app import InstalledApp, process_identity
+from .app import InstalledApp, process_identity, session_environment
 from .desktop_workflow_latency_gui import workflow_samples_gui
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
@@ -149,8 +149,8 @@ def tree_resources(root_pid: int, engine_identity: dict) -> dict:
     }
 
 
-def _run_probe_command(command: list[str], *, timeout: int = 10) -> str | None:
-    if not shutil.which(command[0]):
+def _run_probe_command(command: list[str], *, timeout: int = 10, env: dict | None = None) -> str | None:
+    if not shutil.which(command[0], path=None if env is None else env.get('PATH')):
         return None
     try:
         completed = subprocess.run(
@@ -161,24 +161,26 @@ def _run_probe_command(command: list[str], *, timeout: int = 10) -> str | None:
             text=True,
             timeout=timeout,
             check=False,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None
     return completed.stdout.strip() if completed.returncode == 0 and completed.stdout else None
 
 
-def _probe_graphical_session() -> dict:
+def _probe_graphical_session(env: dict | None = None) -> dict:
     """Verify an active graphical systemd-logind session (X11 or Wayland)."""
-    display = os.environ.get('DISPLAY', '')
-    wayland = os.environ.get('WAYLAND_DISPLAY', '')
-    session_id = os.environ.get('XDG_SESSION_ID', '')
-    session_type = os.environ.get('XDG_SESSION_TYPE', '').strip().lower()
+    environment = os.environ if env is None else env
+    display = environment.get('DISPLAY', '')
+    wayland = environment.get('WAYLAND_DISPLAY', '')
+    session_id = environment.get('XDG_SESSION_ID', '')
+    session_type = environment.get('XDG_SESSION_TYPE', '').strip().lower()
     session_state = None
     remote = None
-    if session_id and shutil.which('loginctl'):
+    if session_id:
         output = _run_probe_command(
             ['loginctl', 'show-session', session_id, '-p', 'Type', '-p', 'State', '-p', 'Remote'],
-            timeout=5,
+            timeout=5, env=env,
         )
         if output:
             props: dict[str, str] = {}
@@ -192,8 +194,8 @@ def _probe_graphical_session() -> dict:
     active = (
         session_type in {'x11', 'wayland'}
         and bool(display or wayland)
-        and (session_state in {None, 'active', 'online'})
-        and (remote != 'yes')
+        and session_state == 'active'
+        and remote == 'no'
     )
     return {
         'graphical_session_active': active,
@@ -206,7 +208,7 @@ def _probe_graphical_session() -> dict:
     }
 
 
-def _probe_graphics_renderer() -> dict:
+def _probe_graphics_renderer(env: dict | None = None) -> dict:
     """Query host graphics stack (glxinfo/eglinfo/vulkaninfo/nvidia-smi) and distinguish hardware vs software renderers."""
     probes: dict[str, str] = {}
     for name, cmd in [
@@ -215,7 +217,7 @@ def _probe_graphics_renderer() -> dict:
         ('vulkaninfo', ['vulkaninfo', '--summary']),
         ('nvidia_smi', ['nvidia-smi', '--query-gpu=name,driver_version', '--format=csv,noheader']),
     ]:
-        out = _run_probe_command(cmd, timeout=10)
+        out = _run_probe_command(cmd, timeout=10, env=env)
         if out:
             probes[name] = out
 
@@ -343,13 +345,15 @@ def probe_gpu_and_session(
     require_hardware_gpu: bool = False,
     app_software_rendering: bool = False,
     app_gpu_evidence: dict | None = None,
+    app_session: dict | None = None,
 ) -> dict:
     """Measure host GPU availability and app-specific GPU usage as distinct facts (Decision 098)."""
-    session = _probe_graphical_session()
-    renderer = _probe_graphics_renderer()
+    environment = session_environment(app_session) if app_session is not None else None
+    session = _probe_graphical_session(environment)
+    renderer = _probe_graphics_renderer(environment)
     fds = _inspect_process_tree_gpu_fds(root_pid)
     fd_blocked = bool(fds.get('gpu_fd_inspection_blocked_by_non_dumpable'))
-    app_sw_env = _detect_app_software_env()
+    app_sw_env = _detect_app_software_env(environment)
     app_sw_detected = bool(app_software_rendering or app_sw_env)
 
     if renderer['software_renderer_matches']:
@@ -506,7 +510,8 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
         with app:
             identity = app.observations['engine_identity']
             root_pid = (app.observations.get('launch_identity') or {}).get('pid', identity['pid'])
-            gpu_probe = probe_gpu_and_session(root_pid, require_hardware_gpu=_require_hardware_gpu(binding))
+            gpu_probe = probe_gpu_and_session(root_pid, require_hardware_gpu=_require_hardware_gpu(binding),
+                                             app_session=app.observations['session'])
             for index in range(31):
                 samples.append(tree_resources(root_pid, identity))
                 if index < 30:
