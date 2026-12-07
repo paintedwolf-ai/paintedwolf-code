@@ -214,6 +214,33 @@ webE2e.describe("path access card layout and render matrix", () => {
         return { cardHeight, ladderHeight, card };
       };
 
+      const expectChosenInView = async (
+        card: ReturnType<typeof page.locator>,
+        context: string,
+      ) => {
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
+        const ladder = card.getByTestId("approval-path-ladder-0");
+        const chosen = ladder.locator("button[aria-pressed='true']");
+        await expect(chosen, `${context}: chosen segment visible`).toBeVisible();
+        const ladderBox = await ladder.boundingBox();
+        const chosenBox = await chosen.boundingBox();
+        expect(ladderBox, `${context}: ladder box`).not.toBeNull();
+        expect(chosenBox, `${context}: chosen box`).not.toBeNull();
+        expect(
+          chosenBox!.y,
+          `${context}: chosen top (${chosenBox!.y}) >= ladder top (${ladderBox!.y})`,
+        ).toBeGreaterThanOrEqual(ladderBox!.y - 1);
+        expect(
+          chosenBox!.y + chosenBox!.height,
+          `${context}: chosen bottom (${chosenBox!.y + chosenBox!.height}) <= ladder bottom (${ladderBox!.y + ladderBox!.height})`,
+        ).toBeLessThanOrEqual(ladderBox!.y + ladderBox!.height + 1);
+      };
+
       const h2_380 = await injectAndMeasure(
         "depth2-380px",
         380,
@@ -226,6 +253,16 @@ webE2e.describe("path access card layout and render matrix", () => {
         [{ path: DEPTH_40, access: "write", folder: false }],
         `> ${DEPTH_40}`,
       );
+      await expectChosenInView(h40_380.card, "depth40-380px mount/resize");
+      for (let i = 0; i < 15; i++) {
+        await h40_380.card.getByTestId("approval-path-wider-0").click();
+      }
+      await expectChosenInView(h40_380.card, "depth40-380px after Wider");
+      for (let i = 0; i < 15; i++) {
+        await h40_380.card.getByTestId("approval-path-narrower-0").click();
+      }
+      await expectChosenInView(h40_380.card, "depth40-380px after Narrower");
+
       const h2_1280 = await injectAndMeasure(
         "depth2-1280px",
         1280,
@@ -238,6 +275,19 @@ webE2e.describe("path access card layout and render matrix", () => {
         [{ path: DEPTH_40, access: "write", folder: false }],
         `> ${DEPTH_40}`,
       );
+      await expectChosenInView(h40_1280.card, "depth40-1280px mount");
+      await page.setViewportSize({ width: 380, height: 900 });
+      await expectChosenInView(h40_1280.card, "depth40 resized 1280->380");
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await expectChosenInView(h40_1280.card, "depth40 resized 380->1280");
+      for (let i = 0; i < 15; i++) {
+        await h40_1280.card.getByTestId("approval-path-wider-0").click();
+      }
+      await expectChosenInView(h40_1280.card, "depth40-1280px after Wider");
+      for (let i = 0; i < 15; i++) {
+        await h40_1280.card.getByTestId("approval-path-narrower-0").click();
+      }
+      await expectChosenInView(h40_1280.card, "depth40-1280px after Narrower");
 
       console.log(`UA05_HEIGHTS_JSON=${JSON.stringify(heights)}`);
       writeFileSync(testInfo.outputPath("heights.json"), JSON.stringify(heights, null, 2));
