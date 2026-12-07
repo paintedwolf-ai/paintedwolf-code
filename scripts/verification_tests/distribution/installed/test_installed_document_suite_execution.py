@@ -106,3 +106,76 @@ class RecoveryTests(unittest.TestCase):
             manifest.write_text('{"engine_tag":""}')
             with self.assertRaises(ValueError):
                 recovery.verify(ui,None,{"install_root":root},[])
+
+
+class TurnTests(unittest.TestCase):
+    def test_result_is_bound_to_arguments_and_normalized_host_call(self):
+        ui = MagicMock()
+        ui.session_id = "session"
+        ui.observations = {"project_id": "project"}
+        fixture = SimpleNamespace()
+        row = {"tool_call_id":"host","message_id":"m","outcome":"completed","codes":[],"content":'{"text":"good"}'}
+        inputs = {"path": "fixture.png"}
+        with patch.object(turn, "fixture_call_ids", side_effect=[{"old"},{"old"},{"old","host"}]) as ids, \
+                patch.object(turn, "invocations", return_value=[dict(row,tool_call_id="old"),row]), \
+                patch.object(turn.time, "sleep"), patch.object(turn, "_wait_session_idle", return_value=(True,"idle")):
+            facts, body = turn.submit(ui, fixture, "view_image", inputs)
+        self.assertEqual((facts["call_id"], body["text"]), ("host", "good"))
+        self.assertEqual(fixture.calls, [{"name":"view_image","arguments":inputs}])
+        self.assertTrue(fixture.call_id.startswith("document-"))
+        self.assertTrue(all(call.args[-1] == inputs for call in ids.call_args_list))
+
+    def test_duplicate_timeout_and_non_object_results(self):
+        ui=MagicMock()
+        for values in ([set(),{"one","two"}], [set(),set()]):
+            with patch.object(turn, "fixture_call_ids",side_effect=values), \
+                    patch.object(turn.time, "monotonic",side_effect=[0,0,101]), \
+                    patch.object(turn.time, "sleep"), patch.object(turn,"invocations",return_value=[]), self.assertRaises(ValueError):
+                turn.submit(ui,SimpleNamespace(),"python",{})
+        for raw in ("rejected guidance", "[]"):
+            row={"tool_call_id":"one","message_id":"m","outcome":"rejected","codes":["typed"],"content":raw}
+            with patch.object(turn,"fixture_call_ids",side_effect=[set(),{"one"}]), \
+                    patch.object(turn,"invocations",return_value=[row]), patch.object(turn,"_wait_session_idle",return_value=(True,"idle")):
+                facts, body=turn.submit(ui,SimpleNamespace(),"python",{})
+            self.assertEqual(body, {})
+            self.assertEqual(facts["codes"], ["typed"])
+
+    def test_provider_preserves_ordinary_no_tool_completion_and_sets_fixture_call_id(self):
+        fixture = turn.DocumentProvider([{"name":"python","arguments":{}}])
+        fixture.call_id = "document-id"
+        args={"model":"installed-qualification","messages":[{"role":"user","content":"do it"}],
+              "tools":[{"type":"function","function":{"name":"python"}}]}
+        message=fixture.completion(args)["choices"][0]["message"]
+        self.assertEqual(message["tool_calls"][0]["id"], "document-id")
+        args["messages"].extend([message,{"role":"tool","tool_call_id":"document-id","content":"done"}])
+        self.assertEqual(fixture.completion(args)["choices"][0]["finish_reason"], "stop")
+
+
+class SessionTests(unittest.TestCase):
+    def exercise(self, fail=False):
+        app=MagicMock()
+        app.observations={"capture_complete":True}
+        app.streams.return_value={"stdout":b"stream"}
+        app.request.return_value={"status":200}
+        provider=MagicMock()
+        provider.__enter__.return_value.errors=[]
+        def formats_ok(_, __, *, binding, cases):
+            if fail:
+                raise ValueError("format unavailable")
+            cases.extend([{"passed":True}]*16)
+        def raster_ok(_, __, *, binding, combined, decode, cases):
+            cases.extend([{"passed":True}]*24)
+        with patch.object(session,"InstalledApp",return_value=app), \
+                patch.object(session.DocumentProvider,"gui",return_value=provider), \
+                patch.object(session,"GuiToolTurn"), patch.object(recovery,"verify",side_effect=formats_ok), \
+                patch.object(raster,"verify",side_effect=raster_ok):
+            result, streams=session.qualify({},f"(languages: {PROFILE})".encode(),None)
+        self.assertEqual(streams,{"document-stdout":b"stream"})
+        self.assertTrue(result["raster_and_recovery"]["passed"])
+        return result
+
+    def test_actual_count_health_and_later_family_survive_a_failure(self):
+        self.assertTrue(self.exercise()["passed"])
+        result=self.exercise(fail=True)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["formats_and_recovery"]["error"], "format unavailable")
