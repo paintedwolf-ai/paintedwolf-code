@@ -40,7 +40,7 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 }
 
 // missingCallOrigins resolves the owning assistant message's origin for any
-// tool result whose call sits on an earlier transcript page.
+// tool result whose call sits on an earlier transcript page in one batched query.
 func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs []api.Message) map[string]api.MessageOrigin {
 	if m == nil || m.transcriptStore == nil || len(msgs) == 0 {
 		return nil
@@ -51,30 +51,27 @@ func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs
 			present[msg.ID] = true
 		}
 	}
-	var extra map[string]api.MessageOrigin
+	var missing []string
+	seen := make(map[string]bool)
 	for _, msg := range msgs {
 		if msg.ToolResult == nil {
 			continue
 		}
 		assistantID := msg.ToolResult.AssistantMessageID
-		if assistantID == "" || present[assistantID] {
+		if assistantID == "" || present[assistantID] || seen[assistantID] {
 			continue
 		}
-		if extra != nil {
-			if _, seen := extra[assistantID]; seen {
-				continue
-			}
-		}
-		owner, err := m.transcriptStore.GetMessage(ctx, sessionID, assistantID)
-		if err != nil || owner.Origin == "" {
-			continue
-		}
-		if extra == nil {
-			extra = make(map[string]api.MessageOrigin)
-		}
-		extra[assistantID] = owner.Origin
+		seen[assistantID] = true
+		missing = append(missing, assistantID)
 	}
-	return extra
+	if len(missing) == 0 {
+		return nil
+	}
+	origins, err := m.transcriptStore.MessageOrigins(ctx, sessionID, missing)
+	if err != nil {
+		return nil
+	}
+	return origins
 }
 
 // Reopen a legacy note with its recorded carrier, including a pair split at

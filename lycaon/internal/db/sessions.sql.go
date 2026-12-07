@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const bumpSessionTranscriptOrd = `-- name: BumpSessionTranscriptOrd :exec
@@ -384,6 +385,23 @@ func (q *Queries) GetMessageOrdAndTS(ctx context.Context, arg GetMessageOrdAndTS
 		&i.Seq,
 	)
 	return i, err
+}
+
+const getMessageOrigin = `-- name: GetMessageOrigin :one
+SELECT origin FROM messages
+WHERE session_id = ?1 AND id = ?2
+`
+
+type GetMessageOriginParams struct {
+	SessionID string `json:"session_id"`
+	ID        string `json:"id"`
+}
+
+func (q *Queries) GetMessageOrigin(ctx context.Context, arg GetMessageOriginParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getMessageOrigin, arg.SessionID, arg.ID)
+	var origin string
+	err := row.Scan(&origin)
+	return origin, err
 }
 
 const getPromptSubmission = `-- name: GetPromptSubmission :one
@@ -1343,6 +1361,55 @@ func (q *Queries) ListMessageIDsBelowScreenGeneration(ctx context.Context, arg L
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMessageOriginsByIDs = `-- name: ListMessageOriginsByIDs :many
+SELECT id, origin FROM messages
+WHERE session_id = ?1 AND id IN (/*SLICE:ids*/?)
+`
+
+type ListMessageOriginsByIDsParams struct {
+	SessionID string   `json:"session_id"`
+	Ids       []string `json:"ids"`
+}
+
+type ListMessageOriginsByIDsRow struct {
+	ID     string `json:"id"`
+	Origin string `json:"origin"`
+}
+
+func (q *Queries) ListMessageOriginsByIDs(ctx context.Context, arg ListMessageOriginsByIDsParams) ([]ListMessageOriginsByIDsRow, error) {
+	query := listMessageOriginsByIDs
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.SessionID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMessageOriginsByIDsRow
+	for rows.Next() {
+		var i ListMessageOriginsByIDsRow
+		if err := rows.Scan(&i.ID, &i.Origin); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

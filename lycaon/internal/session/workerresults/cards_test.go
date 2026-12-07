@@ -228,3 +228,113 @@ func TestProjectAppendsMissingToolRowForOwningAssistantCall(t *testing.T) {
 		t.Fatalf("completion envelope not projected onto appended tool row: summary=%+v content=%q", toolMsg.WorkerSummary, toolMsg.Content)
 	}
 }
+
+func TestProjectMissingToolRowIsIdempotentAcrossRepeatedProjection(t *testing.T) {
+	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	assistantMsg := api.Message{
+		ID:     "assistant-repeat",
+		Role:   api.MessageRoleAssistant,
+		Origin: api.MessageOriginModel,
+		ToolCalls: []api.ToolCall{{
+			ID:   "call-repeat",
+			Name: "task",
+			Args: map[string]any{"name": "fixer", "agent_type": "implementer", "brief": map[string]any{"goal": "Retry safely"}},
+		}},
+	}
+	testutil.FailErr(t, "append assistant call", messages.Transcript.AppendMessages(t.Context(), parent.ID, assistantMsg))
+	queue := fakeTaskLookup{
+		"job-repeat": {
+			ID:               "job-repeat",
+			ChildSessionID:   "child-repeat",
+			AgentType:        "implementer",
+			Brief:            "Retry safely",
+			SourceToolCallID: "call-repeat",
+			WorkerName:       "fixer",
+		},
+	}
+	cards := NewCards(messages.Transcript, memoryTranscript{messages}, queue, nil)
+	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID:          "job-repeat",
+		ChildSessionID: "child-repeat",
+		AgentType:      "implementer",
+		State:          "complete",
+		Summary:        "Finished once",
+	})
+	summary := &api.WorkerSummaryMeta{
+		WorkerID:       "job-repeat",
+		ChildSessionID: "child-repeat",
+		AgentType:      "implementer",
+		Status:         api.WorkerSummaryStatusComplete,
+		Envelope:       envelope,
+	}
+	testutil.FailErr(t, "first project", cards.Project(t.Context(), parent.ID, "job-repeat", summary))
+	first, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read after first project", err)
+	testutil.FailErr(t, "second project", cards.Project(t.Context(), parent.ID, "job-repeat", summary))
+	second, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read after second project", err)
+	if len(first) != 2 || len(second) != 2 || first[1].ID != second[1].ID {
+		t.Fatalf("repeated projection appended duplicate tool rows: first=%d (%q) second=%d (%q)", len(first), first[1].ID, len(second), second[1].ID)
+	}
+}
+
+func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
+	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	owningArgs := map[string]any{
+		"worker":       "fixer",
+		"instructions": "Run the parser tests and fix failures",
+	}
+	assistantMsg := api.Message{
+		ID:     "assistant-instruct",
+		Role:   api.MessageRoleAssistant,
+		Origin: api.MessageOriginModel,
+		ToolCalls: []api.ToolCall{{
+			ID:   "call-instruct-2",
+			Name: "instruct_worker",
+			Args: owningArgs,
+		}},
+	}
+	testutil.FailErr(t, "append owning instruct_worker call", messages.Transcript.AppendMessages(t.Context(), parent.ID, assistantMsg))
+	queue := fakeTaskLookup{
+		"job-instruct-2": {
+			ID:               "job-instruct-2",
+			ChildSessionID:   "child-instruct",
+			AgentType:        "implementer",
+			Brief:            "Fallback brief that should not overwrite owning args",
+			SourceToolCallID: "call-instruct-2",
+			WorkerName:       "fixer",
+		},
+	}
+	cards := NewCards(messages.Transcript, memoryTranscript{messages}, queue, nil)
+	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID:          "job-instruct-2",
+		ChildSessionID: "child-instruct",
+		AgentType:      "implementer",
+		State:          "complete",
+		Summary:        "Parser tests pass",
+	})
+	summary := &api.WorkerSummaryMeta{
+		WorkerID:       "job-instruct-2",
+		ChildSessionID: "child-instruct",
+		AgentType:      "implementer",
+		Status:         api.WorkerSummaryStatusComplete,
+		Envelope:       envelope,
+	}
+	testutil.FailErr(t, "project completion", cards.Project(t.Context(), parent.ID, "job-instruct-2", summary))
+	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read projected transcript", err)
+	if len(after) != 2 || after[1].ToolResult == nil {
+		t.Fatalf("unexpected transcript after projection: %+v", after)
+	}
+	tr := after[1].ToolResult
+	if tr.AssistantMessageID != assistantMsg.ID || tr.Tool != "instruct_worker" || tr.ToolCallID != "call-instruct-2" {
+		t.Fatalf("appended tool row lost owning call identity: assistant=%q tool=%q call=%q", tr.AssistantMessageID, tr.Tool, tr.ToolCallID)
+	}
+	if tr.ToolArgs["worker"] != "fixer" || tr.ToolArgs["instructions"] != "Run the parser tests and fix failures" {
+		t.Fatalf("appended tool row did not preserve owning call args: %+v", tr.ToolArgs)
+	}
+}

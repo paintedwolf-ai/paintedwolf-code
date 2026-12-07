@@ -8,12 +8,27 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func startRunningRound(t *testing.T, f *workerToolsFixture, jobID string) {
+	t.Helper()
+	testutil.FailErr(t, "insert running job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
+		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		AgentType: "repo-researcher", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
+		Prompt: "survey", Brief: "survey",
+	}))
+	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, f.workerID, workerrecords.RoundSpec{
+		JobID: jobID, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit running round", err)
+}
+
 func TestInstructWorkerQueuedStatesWorkerCardFact(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	// Fixture starts with surveyor running job-1, so instructing it queues onto the active round.
+	startRunningRound(t, f, "job-running")
+
 	effects := &tools.ToolInvocationOut{}
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-queued"},
@@ -33,6 +48,7 @@ func TestInstructWorkerQueuedStatesWorkerCardFact(t *testing.T) {
 func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 	t.Run("graceful cancel states cancellation_requested", func(t *testing.T) {
 		f := newWorkerToolsFixture(t)
+		startRunningRound(t, f, "job-graceful")
 		graceful := workerresults.NewGracefulCancel()
 		testutil.FailErr(t, "register cancel", RegisterWorkerCancelTool(f.reg, CancelToolDeps{
 			Cancel:  &CancelService{Queue: f.queue, Graceful: graceful},
@@ -53,6 +69,7 @@ func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 
 	t.Run("immediate cancel states canceled", func(t *testing.T) {
 		f := newWorkerToolsFixture(t)
+		startRunningRound(t, f, "job-immediate")
 		testutil.FailErr(t, "register cancel", RegisterWorkerCancelTool(f.reg, CancelToolDeps{
 			Cancel:  &CancelService{Queue: f.queue},
 			Workers: f.ops,
