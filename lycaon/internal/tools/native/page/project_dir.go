@@ -2,8 +2,8 @@ package page
 
 import (
 	"context"
-	"os"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"os"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/tools"

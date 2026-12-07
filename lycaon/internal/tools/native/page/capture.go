@@ -69,8 +69,8 @@ type capturePageResult struct {
 	ActionResults []json.RawMessage `json:"action_results,omitempty"`
 	Capture       string            `json:"capture,omitempty"`
 	// Coverage tells the reader whether the frame's text was fully screened.
-	Coverage *browser.MaskCoverage   `json:"coverage,omitempty"`
-	Frames   []capturePageFrame      `json:"frames,omitempty"`
+	Coverage  *browser.MaskCoverage    `json:"coverage,omitempty"`
+	Frames    []capturePageFrame       `json:"frames,omitempty"`
 	Timeline  *timelinearchive.Report  `json:"timeline,omitempty"`
 	Downloads []browser.DownloadRecord `json:"downloads,omitempty"`
 }
