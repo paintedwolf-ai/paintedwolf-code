@@ -383,6 +383,14 @@ func TestPathGrantRecordMigrationDeduplicatesRewritesNativeBodyAndEnforcesCheck(
 		opOption, oldDigest, nativeBody)
 	testutil.FailErr(t, "seed approval_operation", err)
 
+	// A legacy display copy can require normalization even when the lossless body does not.
+	unchangedBody := `["native_approval_authority",1,["array",[["object",[[["utf8","id"],["utf8","opt-1"]]]]]]]`
+	unchangedSum := sha256.Sum256([]byte(unchangedBody))
+	unchangedDigest := hex.EncodeToString(unchangedSum[:])
+	_, err = db.Exec(`INSERT INTO approval_operations (checkpoint_id, option_json, authority_format, authority_digest, authority_body) VALUES ('cp-display-only', ?, 'native_approval_authority_v1', ?, ?)`,
+		opOption, unchangedDigest, unchangedBody)
+	testutil.FailErr(t, "seed display-only approval operation", err)
+
 	tx, err := db.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin migration tx", err)
 	testutil.FailErr(t, "apply PathGrantRecord", migrations.PathGrantRecord().Apply(t.Context(), tx))
@@ -418,6 +426,11 @@ func TestPathGrantRecordMigrationDeduplicatesRewritesNativeBodyAndEnforcesCheck(
 	wantOpSum := sha256.Sum256([]byte(newOpBody))
 	if newOpDigest != hex.EncodeToString(wantOpSum[:]) {
 		t.Fatalf("approval_operation authority_digest mismatch: got %s, want %x", newOpDigest, wantOpSum)
+	}
+
+	testutil.FailErr(t, "read display-only approval operation", db.QueryRow(`SELECT option_json, authority_digest, authority_body FROM approval_operations WHERE checkpoint_id = 'cp-display-only'`).Scan(&newOpOption, &newOpDigest, &newOpBody))
+	if !strings.Contains(newOpOption, `"access":"read"`) || newOpDigest != unchangedDigest || newOpBody != unchangedBody {
+		t.Fatal("display rewrite must preserve the unchanged native authority and digest")
 	}
 
 	// Verify CHECK constraint refuses every retired kind afterwards.

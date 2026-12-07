@@ -9,9 +9,11 @@ import (
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -39,26 +41,44 @@ func (e approvalPlanEvents) PublishCheckpoint(_ context.Context, _, _ string, ev
 func (approvalPlanEvents) PublishAttention(context.Context) {}
 
 type writeRootPlanInstaller struct {
-	runtime *approvalstate.SandboxPathGrantRuntime
+	gate *settings.RuleApprovalGate
 }
 
 func (i writeRootPlanInstaller) InstallApprovalOption(_ context.Context, checkpointID string, option hitl.ApprovalOption) (func(), error) {
 	var installed []string
-	for _, delta := range option.Authority {
-		if delta.Kind != hitl.AuthorityWriteRootChat {
-			continue
-		}
-		for _, root := range delta.WriteRoots {
-			if i.runtime.GrantChat(delta.ChatSession(), root, delta.Grant.ID, checkpointID, nil) {
-				installed = append(installed, delta.Grant.ID)
-			}
+	rollback := func() {
+		for _, id := range installed {
+			_, _ = i.gate.RevokeGrantInstalledBy(id, checkpointID)
 		}
 	}
-	return func() {
-		for _, id := range installed {
-			_, _ = i.runtime.RevokeByIDInstalledBy(id, checkpointID)
+	for _, delta := range option.Authority {
+		if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil ||
+			delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath {
+			continue
 		}
-	}, nil
+		grant := *delta.Grant
+		grant.OwnerOperationID = checkpointID
+		created, err := i.gate.ApplyGrant(grant)
+		if err != nil {
+			rollback()
+			return nil, err
+		}
+		if created {
+			installed = append(installed, grant.ID)
+		}
+	}
+	return rollback, nil
+}
+
+func setupWriteRootAuthority(t *testing.T, mgr *hitl.Checkpoints) *approvalstate.SandboxPathGrantRuntime {
+	t.Helper()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approval store", err)
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	runtime := approvalstate.NewSandboxPathGrantRuntime()
+	runtime.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{gate: ruleGate})
+	return runtime
 }
 
 // TestWriteRootCardAlwaysHasAnOption requires a task overlay when authority minting returns nothing.
@@ -67,8 +87,7 @@ func TestWriteRootCardAlwaysHasAnOption(t *testing.T) {
 	store, rec, owner := newApprovalPlanStore(t, "session-floor")
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
-	runtime := approvalstate.NewSandboxPathGrantRuntime()
-	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{runtime: runtime})
+	runtime := setupWriteRootAuthority(t, mgr)
 	broker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime,
 		Posture: func(string) gate.Posture { return gate.PostureStrict },
@@ -142,8 +161,7 @@ func TestWriteRootBrokerRaisesBalancedCardOutsideRoots(t *testing.T) {
 	store, rec, owner := newApprovalPlanStore(t, "session-balanced-outside-roots")
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
-	runtime := approvalstate.NewSandboxPathGrantRuntime()
-	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{runtime: runtime})
+	runtime := setupWriteRootAuthority(t, mgr)
 	broker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime,
 		Posture: func(string) gate.Posture { return gate.PostureBalanced },
@@ -206,8 +224,7 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	store, rec, owner := newApprovalPlanStore(t, "session")
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
-	runtime := approvalstate.NewSandboxPathGrantRuntime()
-	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{runtime: runtime})
+	runtime := setupWriteRootAuthority(t, mgr)
 	broker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime, Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
@@ -258,7 +275,7 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	_, err := mgr.Authority.ResolveApprovalOption(owner, "session", event.ID, affirmative[0].ID)
 	testutil.FailErr(t, "resolve write-root option", err)
 	approvedRoot := plan.Subject.Targets[0].Label
-	if roots := runtime.SessionWriteRoots("session"); len(roots) != 1 || roots[0] != approvedRoot {
+	if roots := runtime.SessionWriteRoots("session", ""); len(roots) != 1 || roots[0] != approvedRoot {
 		t.Fatalf("write-root authority was not installed before release")
 	}
 	result := <-resultCh
@@ -273,8 +290,7 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 	events := make(chan api.CheckpointEvent, 1)
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
-	runtime := approvalstate.NewSandboxPathGrantRuntime()
-	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{runtime: runtime})
+	runtime := setupWriteRootAuthority(t, mgr)
 	project, outside := t.TempDir(), "/Users/approval-plan-contract/rule-cache"
 
 	denyBroker := &session.WriteRootCheckpointBroker{

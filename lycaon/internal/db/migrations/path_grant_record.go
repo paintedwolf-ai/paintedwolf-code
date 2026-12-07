@@ -130,7 +130,9 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 			if err != nil {
 				return fmt.Errorf("chat_grant %s authority_body: %w", r.id, err)
 			}
-			newBody, newDigest, bodyChanged = nb, nd, bc
+			if bc {
+				newBody, newDigest, bodyChanged = nb, nd, true
+			}
 		}
 		for idx, rawDelta := range rewrittenList {
 			pathKey := genericGrantPathKeyJSON(rawDelta)
@@ -233,7 +235,9 @@ func rewriteCheckpointsTable(ctx context.Context, tx *sql.Tx) error {
 				if err != nil {
 					return fmt.Errorf("checkpoint %s authority_body: %w", item.id, err)
 				}
-				newBody, newDigest, bodyChanged = nb, nd, bc
+				if bc {
+					newBody, newDigest, bodyChanged = nb, nd, true
+				}
 			}
 			if payloadChanged || bodyChanged {
 				if _, err := tx.ExecContext(ctx, `UPDATE checkpoints SET payload_json = ?, authority_digest = ?, authority_body = ? WHERE id = ?`,
@@ -300,7 +304,9 @@ func rewriteApprovalOperationsTable(ctx context.Context, tx *sql.Tx) error {
 				if err != nil {
 					return fmt.Errorf("approval_operation %s authority_body: %w", item.checkpointID, err)
 				}
-				newBody, newDigest, bodyChanged = nb, nd, bc
+				if bc {
+					newBody, newDigest, bodyChanged = nb, nd, true
+				}
 			}
 			if optChanged || bodyChanged {
 				if _, err := tx.ExecContext(ctx, `UPDATE approval_operations SET option_json = ?, authority_digest = ?, authority_body = ? WHERE checkpoint_id = ?`,
