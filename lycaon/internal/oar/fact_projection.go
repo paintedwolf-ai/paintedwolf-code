@@ -202,14 +202,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"worker_summary_present":              gc.Grounding.WorkerSummaryPresent,
 		"worker_artifact_present":             gc.Grounding.WorkerArtifactPresent,
 		"worker_artifact_measured":            gc.Grounding.WorkerArtifactMeasured,
-		"repeat_count":                        gc.Counters.RepeatCount,
-		"fruitless_search_run":                gc.Counters.FruitlessSearchRun,
-		"breaker_count":                       gc.Counters.BreakerCount,
-		"same_code_reject_run":                gc.Counters.SameCodeRejectRun,
-		"same_call_run":                       gc.Counters.SameCallRun,
 		"repeated_rejection_code":             gc.Counters.RepeatedRejectCode,
-		"code_reject_responses":               gc.Counters.CodeRejectResponses,
-		"deferred_unactivated":                gc.Counters.DeferredUnactivated,
 		"worker_attempted_mutation":           gc.Workers.WorkerAttemptedMutation,
 		"batch_ready_ignoring_progress":       gc.Workflow.BatchReadyIgnoringProgress,
 		"synthesis_delay_count":               gc.Workflow.SynthesisDelayCount,
@@ -254,12 +247,28 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"reproduced_source_start_line":        gc.Source.ReproducedSourceStartLine,
 		"reproduced_source_end_line":          gc.Source.ReproducedSourceEndLine,
 	}
+	maps.Copy(out, counterActivation(gc))
 	maps.Copy(out, mcpActivation(gc))
 	maps.Copy(out, executionActivation(gc))
 	maps.Copy(out, rejectObservationActivation(gc))
 	maps.Copy(out, sessionActivation(gc))
 	maps.Copy(out, workflowActivation(gc))
 	return out
+}
+
+// counterActivation projects the per-session counts the engine maintains.
+func counterActivation(gc *GuardContext) map[string]any {
+	return map[string]any{
+		"fire_count":            gc.Counters.FireCount,
+		"breaker_count":         gc.Counters.BreakerCount,
+		"same_code_reject_run":  gc.Counters.SameCodeRejectRun,
+		"same_call_run":         gc.Counters.SameCallRun,
+		"credential_decisions":  gc.Counters.CredentialDecisions,
+		"repeat_count":          gc.Counters.RepeatCount,
+		"fruitless_search_run":  gc.Counters.FruitlessSearchRun,
+		"code_reject_responses": gc.Counters.CodeRejectResponses,
+		"deferred_unactivated":  gc.Counters.DeferredUnactivated,
+	}
 }
 
 func mcpActivation(gc *GuardContext) map[string]any {
@@ -354,13 +363,11 @@ func workflowActivation(gc *GuardContext) map[string]any {
 	}
 }
 
-// sessionActivation projects the core profile, counters, caller identity,
+// sessionActivation projects the core profile, caller identity,
 // content provenance, and argument diagnostics.
 func sessionActivation(gc *GuardContext) map[string]any {
 	return map[string]any{
 		"anchor":                     gc.Anchor,
-		"fire_count":                 gc.Counters.FireCount,
-		"credential_decisions":       gc.Counters.CredentialDecisions,
 		"tool_profile":               gc.Session.PermissionProfile,
 		"principal":                  gc.Session.Principal,
 		"principal_roles":            strList(gc.Session.PrincipalRoles),

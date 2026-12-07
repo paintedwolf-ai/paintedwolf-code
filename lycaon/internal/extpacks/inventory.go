@@ -74,6 +74,20 @@ const (
 	ScopeDeviceOnly
 )
 
+// String returns the stable docs token for a project-scope class.
+func (c ProjectScopeClass) String() string {
+	switch c {
+	case ScopeShared:
+		return "shared"
+	case ScopeAdditive:
+		return "additive"
+	case ScopeDeviceOnly:
+		return "device_only"
+	default:
+		return ""
+	}
+}
+
 // Every inventory root has one project-scope class.
 var projectScopeByKind = map[string]ProjectScopeClass{
 	"workflows": ScopeShared,
@@ -115,6 +129,11 @@ func ProjectScope(kindRoot string) ProjectScopeClass {
 func ProjectDisableAllowed(kindRoot string, deviceResolved bool) bool {
 	class := ProjectScope(kindRoot)
 	return class == ScopeShared || (class == ScopeAdditive && !deviceResolved)
+}
+
+// UnitKindRoots returns the inventoried pack roots.
+func UnitKindRoots() []string {
+	return append([]string(nil), inventoryKindRoots...)
 }
 
 // KindRootForUnitID returns the matching inventory root, or empty for unknown roots.
