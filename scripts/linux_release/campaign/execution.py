@@ -179,8 +179,8 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
     if transaction is not None:
         binding["installation_transaction"] = transaction
         binding["execution_nonce"] = execution_nonce
-        from ..installed_cases.desktop import prepare_first_launch
-        binding["first_launch_transaction"] = prepare_first_launch(binding, retained)
+        # This scoped run gives the first desktop launch to the released recovery corpus.
+        # The independent postinstallation first-launch case remains unverified here.
     facts, observations = collect(environments[environment_id], binding, guest, variant["display"]["protocol"])
     if facts.keys() != set(catalog["recorded_environment_facts"]):
         raise ValueError("installed environment collector differs from the selected catalog")
@@ -206,7 +206,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             for case_index, case in enumerate(row["cases"]):
                 try:
                     if (row["capability"], case) != ("recovery", "credential-preservation"):
-                        result = retain(binding, row["capability"], case, retained, "unverified", {"reason": "document rehearsal scope"})
+                        result = retain(binding, row["capability"], case, retained, "unverified", {"reason": "credential recovery rehearsal scope"})
                         cases.append(result)
                         continue
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
