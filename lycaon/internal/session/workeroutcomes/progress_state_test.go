@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -181,5 +182,52 @@ func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *t
 		next.WorkersDelivered != 2 || !slices.Equal(next.DeliveredJobIDs, delivered) ||
 		next.BatchPhase != batch.PhaseIntegrate || next.BatchSeq != 6 {
 		t.Fatalf("refreshed live counts = %+v", next)
+	}
+}
+
+func TestCountsForSessionAndDeliveredIDsErrors(t *testing.T) {
+	t.Parallel()
+	sess := &api.Session{ID: "coord", ProjectID: "p1"}
+	var nilState *workeroutcomes.State
+	if got := nilState.CountsForSession(t.Context(), sess); got.WorkersInFlight != 0 {
+		t.Fatalf("nil state = %+v", got)
+	}
+
+	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
+		Workers: &liveCountsLedger{tasks: []api.WorkerTask{
+			{ID: "run-1", ProjectID: sess.ProjectID, ParentSessionID: sess.ID, Status: api.WorkerStatusRunning},
+			{ID: "ov-1", ProjectID: sess.ProjectID, ParentSessionID: sess.ID,
+				Status: api.WorkerStatusComplete, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+				WorkspaceRoot: "/tmp/wt", MergeStatus: api.WorkerMergeStatusPending},
+		}},
+		SessionStore:    &progressSessions{},
+		TranscriptStore: &progressSessions{},
+		Workflows:       liveCountsBatch{"phase": batch.PhaseIntegrate, "seq": 3},
+	})
+	if got := state.CountsForSession(t.Context(), nil); got.WorkersInFlight != 0 {
+		t.Fatalf("nil session = %+v", got)
+	}
+
+	state.SetDeliveredWorkers(func(context.Context, string) (int, error) { return 2, nil })
+	got := state.CountsForSession(t.Context(), sess)
+	if got.WorkersInFlight != 1 || !slices.Equal(got.PendingOverlayIDs, []string{"ov-1"}) ||
+		got.WorkersDelivered != 2 || len(got.DeliveredJobIDs) != 0 ||
+		got.BatchPhase != batch.PhaseIntegrate || got.BatchSeq != 3 {
+		t.Fatalf("CountsForSession fallback = %+v", got)
+	}
+
+	ids := []string{"ov-1", "job-2", "job-3"}
+	state.SetDeliveredWorkerIDs(func(context.Context, string) ([]string, error) { return ids, nil })
+	got = state.CountsForSession(t.Context(), sess)
+	if got.WorkersDelivered != len(ids) || !slices.Equal(got.DeliveredJobIDs, ids) {
+		t.Fatalf("CountsForSession delivered IDs = %+v", got)
+	}
+
+	state.SetDeliveredWorkerIDs(func(context.Context, string) ([]string, error) { return nil, errors.New("ledger down") })
+	for _, read := range []func(context.Context, *api.Session) surface.ImplementSessionState{state.CountsForSession, state.ForSession} {
+		got := read(t.Context(), sess)
+		if got.WorkersDelivered != 0 || len(got.DeliveredJobIDs) != 0 || got.WorkersInFlight != 1 {
+			t.Fatalf("counts after delivered IDs failure = %+v", got)
+		}
 	}
 }
