@@ -1461,7 +1461,7 @@ Run each installed recovery case in its own fresh graphical account on the selec
 {"recovery":{"format_version":1,"fixture":"released-corpus-1.0.2"}}
 ```
 
-Both cases prepare the released store and exercise the installed **Restore snapshot** control. The interrupted capture case stops the engine during migration and verifies recovery on restart. The credential preservation case adds a disposable provider in Settings after migration creates the recovery point. It checks authenticated turns before and after restoring that point, without re-entering the credential. Each case leaves the recovered fixture in its disposable account.
+Both cases prepare the released store and exercise the installed **Restore snapshot** control. The interrupted capture case stops the engine during migration and verifies recovery on restart. The credential preservation case gives the released profile a nonsecret loopback provider definition and default model, then uses Settings to save a disposable credential after migration creates the recovery point. It checks authenticated turns before and after restoring that point, without re-entering the credential. Each case leaves the recovered fixture in its disposable account.
 
 Architecture-specific performance limits (#455) and the full matrix (#456) remain tracked there; the campaign closes only after its required rows pass. Local execution records do not carry protected workflow provenance, and the release lane reads the exact-source Qualification record rather than these campaigns, so an accepted report grants nothing to a release.
 
