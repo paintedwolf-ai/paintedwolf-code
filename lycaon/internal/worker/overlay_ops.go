@@ -231,7 +231,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
-	var changedEntries []api.OverlayChangedEntry
+	var changedEntries any
 	if entries, entriesErr := session.InspectOverlayChangedEntries(claimCtx, work.task, work.roots, work.checkpointID); entriesErr == nil {
 		changedEntries = overlayChangedEntriesFromCompletion(entries, work.paths)
 	}

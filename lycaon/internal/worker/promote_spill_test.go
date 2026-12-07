@@ -128,6 +128,11 @@ func TestPreviewForSessionRejectsUnchangedPath(t *testing.T) {
 
 const maxPromoteRejectRenderedBytes = 4096
 
+func appendChangedEntry(out *api.WorkerMergeResult, p string, kind workercompletion.ChangedEntryKind) {
+	entries, _ := out.ChangedEntries.([]workercompletion.ChangedEntry)
+	out.ChangedEntries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: kind})
+}
+
 func makeSyntheticMergeResult(mode string, status api.WorkerMergeStatus, cleanCount, conflictCount, droppedCount int, pathLen int, resolutionPayloadBytes int, hostDataDir, jobID string) api.WorkerMergeResult {
 	total := cleanCount + conflictCount + droppedCount
 	out := api.WorkerMergeResult{
@@ -139,7 +144,7 @@ func makeSyntheticMergeResult(mode string, status api.WorkerMergeStatus, cleanCo
 		SuggestedPaths: []string{"src/**"},
 		Paths:          make([]string, 0, total),
 		PathStatus:     make([]api.WorkerPromotePathStatus, 0, total),
-		ChangedEntries: make([]api.OverlayChangedEntry, 0, total),
+		ChangedEntries: make([]workercompletion.ChangedEntry, 0, total),
 	}
 	pad := ""
 	if pathLen > 32 {
@@ -160,7 +165,7 @@ func makeSyntheticMergeResult(mode string, status api.WorkerMergeStatus, cleanCo
 			out.CleanPaths = append(out.CleanPaths, p)
 		}
 		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: outcome})
-		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
+		appendChangedEntry(&out, p, workercompletion.ChangedEntryKindFile)
 		out.ReadyResolutions = append(out.ReadyResolutions, api.WorkerReadyResolution{
 			Path:      p,
 			Status:    outcome,
@@ -175,7 +180,7 @@ func makeSyntheticMergeResult(mode string, status api.WorkerMergeStatus, cleanCo
 			Path:   p,
 			Status: api.WorkerPromotePathOutcome("dropped"),
 		})
-		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
+		appendChangedEntry(&out, p, workercompletion.ChangedEntryKindFile)
 	}
 	for i := 0; i < conflictCount; i++ {
 		p := fmt.Sprintf("src/conflict/%sc%04d.go", pad, i)
@@ -186,7 +191,7 @@ func makeSyntheticMergeResult(mode string, status api.WorkerMergeStatus, cleanCo
 			HunkCount:    2,
 			ConflictTier: api.WorkerPromoteConflictTierOverlappingEdit,
 		})
-		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
+		appendChangedEntry(&out, p, workercompletion.ChangedEntryKindFile)
 		out.Conflicts = append(out.Conflicts, api.WorkerMergeConflict{
 			Path:         p,
 			Reason:       api.WorkerPromoteReasonThreeWayUnresolved,
@@ -233,7 +238,8 @@ func assertOverlayResultInvariants(t *testing.T, out api.WorkerMergeResult, proj
 		}
 	}
 
-	// I3: status_counts sum equals covered entries, and file_status_counts + dir_status_counts == status_counts per outcome.
+	// I3: status_counts sum equals covered entries, and
+	// file_status_counts + dir_status_counts == status_counts per outcome.
 	sumCounts := 0
 	for outcome, c := range proj.StatusCounts {
 		sumCounts += c
@@ -428,7 +434,7 @@ func TestOversizedResolutionOmittedWholeAndCounted(t *testing.T) {
 		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{
 			Path: item.path, Status: api.WorkerPromotePathOutcomeConflict, HunkCount: 1, ConflictTier: api.WorkerPromoteConflictTierOverlappingEdit,
 		})
-		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: item.path, Kind: "file"})
+		appendChangedEntry(&out, item.path, workercompletion.ChangedEntryKindFile)
 		out.Conflicts = append(out.Conflicts, api.WorkerMergeConflict{Path: item.path, Reason: api.WorkerPromoteReasonThreeWayUnresolved})
 		out.ConflictDigest = append(out.ConflictDigest, api.WorkerPromoteConflictDigest{Path: item.path, ConflictTier: api.WorkerPromoteConflictTierOverlappingEdit, Summary: []string{"L1: conflict"}})
 		out.ReadyResolutions = append(out.ReadyResolutions, api.WorkerReadyResolution{
@@ -480,7 +486,7 @@ func TestPromotePathsManifestReachabilityAndFlat25(t *testing.T) {
 		out.Paths = append(out.Paths, p)
 		out.CleanPaths = append(out.CleanPaths, p)
 		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean})
-		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
+		appendChangedEntry(&out, p, workercompletion.ChangedEntryKindFile)
 	}
 	proj := mustProjectOverlay(t, out)
 	assertOverlayResultInvariants(t, out, proj)
@@ -1029,7 +1035,7 @@ func TestGroupsOmittedTriggersSpillEvenWhenAllPathsFitInSample(t *testing.T) {
 		out.Paths = append(out.Paths, p)
 		out.CleanPaths = append(out.CleanPaths, p)
 		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean})
-		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
+		appendChangedEntry(&out, p, workercompletion.ChangedEntryKindFile)
 	}
 	proj := mustProjectOverlay(t, out)
 	assertOverlayResultInvariants(t, out, proj)
@@ -1111,7 +1117,7 @@ func TestPartialPromotionSpillFailurePreservesAppliedAndWarnsNoWholesaleRetry(t 
 		out.Paths = append(out.Paths, p)
 		out.Applied = append(out.Applied, p)
 		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied})
-		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
+		appendChangedEntry(&out, p, workercompletion.ChangedEntryKindFile)
 	}
 	out.SpillMaxBytes = 64 // force spill failure
 
@@ -1142,7 +1148,7 @@ func TestNearlyFullPromotionReceiptSpillFailureStaysWithin16KiBAndFullSpillID(t 
 		out.Paths = append(out.Paths, p)
 		out.Applied = append(out.Applied, p)
 		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied})
-		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
+		appendChangedEntry(&out, p, workercompletion.ChangedEntryKindFile)
 	}
 	out.SpillMaxBytes = 64
 	proj, err := worker.ProjectOverlayToolResult(out)
@@ -1174,7 +1180,7 @@ func TestOverlayToolResultFileAndDirStatusCounts(t *testing.T) {
 	addEntry := func(p string, outcome api.WorkerPromotePathOutcome, kind string) {
 		out.Paths = append(out.Paths, p)
 		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: outcome})
-		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: kind})
+		appendChangedEntry(&out, p, workercompletion.ChangedEntryKind(kind))
 		if outcome == api.WorkerPromotePathOutcomeApplied {
 			out.Applied = append(out.Applied, p)
 		}
