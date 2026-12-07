@@ -54,7 +54,28 @@ def pending(turn, arguments):
                     'joined_count': payload.get('joined_count', 1),
                     'joined_tool_call_ids': payload.get('joined_tool_call_ids')}
         item = {'id': checkpoint, 'session_id': session, 'kind': kind, 'status': 'pending', 'tool_approval': approval}
-        _, option = selection(item, session, [json.loads(row[0]) for row in calls], arguments)
+        messages = [json.loads(row[0]) for row in calls]
+        try:
+            _, option = selection(item, session, messages, arguments)
+        except ValueError as error:
+            call = messages[0] if len(messages) == 1 else {}
+            args = call.get('args')
+            command = args.get('command') if isinstance(args, dict) else None
+            plan = approval['plan']
+            facts = {
+                'matching_calls': len(messages), 'command_tool': call.get('name') == 'command',
+                'command_matches': command == arguments['command'],
+                'command_bytes': len(command.encode()) if isinstance(command, str) else None,
+                'expected_command_bytes': len(arguments['command'].encode()),
+                'capabilities_match': isinstance(args, dict) and args.get('capability_request') == arguments['capability_request'],
+                'argument_keys_match': isinstance(args, dict) and set(args) == set(arguments),
+                'arguments_referenced': bool(call.get('args_ref')), 'args_truncated': bool(call.get('args_truncated')),
+                'args_malformed': bool(call.get('args_malformed')), 'single': approval['joined_count'] == 1,
+                'joined_ids': bool(approval['joined_tool_call_ids']), 'pre_spawn': plan.get('stage') == 'pre_spawn',
+                'host_execution': plan.get('subject', {}).get('kind') == 'host_execution',
+                'held_release': plan.get('held_release') is not None,
+            }
+            raise ValueError(f'{error}; offline Nix observation {json.dumps(facts, sort_keys=True)}') from error
         label = next(row['title'] for row in approval['plan']['options'] if row['id'] == option)
         if not isinstance(label, str) or not label.strip() or len(label) > 128:
             raise ValueError('offline Nix one-shot option has no bounded visible title')
