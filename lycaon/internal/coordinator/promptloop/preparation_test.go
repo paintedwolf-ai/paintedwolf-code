@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"path/filepath"
@@ -690,14 +691,14 @@ func TestBuildTurnRequestCancellationDoesNotLeakSessionState(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := turn.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 4, false, st); err != context.Canceled {
+	if _, err := turn.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 4, false, st); !errors.Is(err, context.Canceled) {
 		t.Fatalf("first buildTurnRequest err = %v, want context.Canceled", err)
 	}
 	if st.coordinatorFrame.SessionState != nil {
 		t.Fatal("st.coordinatorFrame.SessionState leaked after cancelled BuildMessages")
 	}
 
-	if _, err := turn.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 1, 4, false, st); err != context.Canceled {
+	if _, err := turn.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 1, 4, false, st); !errors.Is(err, context.Canceled) {
 		t.Fatalf("second buildTurnRequest err = %v, want context.Canceled", err)
 	}
 	if len(seenIncoming) != 2 || seenIncoming[0] || seenIncoming[1] {
