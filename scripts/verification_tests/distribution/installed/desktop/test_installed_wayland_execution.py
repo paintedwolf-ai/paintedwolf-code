@@ -1313,6 +1313,10 @@ class PureWaylandDriverTests(unittest.TestCase):
             idx = cmd.index("--scratch-dir")
             sdir = Path(cmd[idx + 1])
             seen_scratch_dirs.append(sdir)
+            # A pid_t and uid_t can each contribute ten decimal digits to Sway's socket name.
+            socket_path = sdir / "run" / "sway-ipc.4294967295.2147483647.sock"
+            self.assertLess(len(bytes(socket_path)), 108)
+            self.assertEqual(sdir.stat().st_mode & 0o777, 0o700)
             (sdir / "sentinel.txt").write_text("alive")
             return _FakeSubproc()
 
@@ -1320,7 +1324,9 @@ class PureWaylandDriverTests(unittest.TestCase):
             with (
                 mock.patch.object(desktop_wayland.shutil, "which", return_value="/usr/bin/tool"),
                 mock.patch.object(desktop_wayland.subprocess, "Popen", side_effect=fake_popen),
+                mock.patch.object(tempfile, "tempdir", str(Path(tmp) / ("managed-run-" * 8))),
             ):
+                Path(tempfile.gettempdir()).mkdir()
                 r1 = desktop_wayland.execute_pure_wayland_case(BINDING, "clipboard", "no-xwayland", Path(tmp) / "r1")
                 r2 = desktop_wayland.execute_pure_wayland_case(BINDING, "clipboard", "no-xwayland", Path(tmp) / "r2")
         self.assertEqual(r1["status"], "passed")
