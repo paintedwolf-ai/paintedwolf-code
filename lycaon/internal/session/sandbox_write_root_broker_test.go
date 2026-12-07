@@ -57,7 +57,7 @@ func TestWriteRootPlanBindsProjectIDOnDurableGrants(t *testing.T) {
 			SessionID: "sess", ProjectID: projectID, ProjectDir: projectDir,
 			ToolName: "command", Command: "docker build .",
 		},
-		"sess", "sess", projectDir, proposed,
+		"sess", "sess", projectDir, pathgrant.Subject{Path: proposed, Access: pathgrant.AccessWrite},
 		confine.WriteSubject{Kind: confine.WriteSubjectOrdinary},
 		decision, nil,
 		nil,
