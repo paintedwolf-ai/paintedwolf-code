@@ -1,17 +1,7 @@
-"""Real installed-product drivers for extended Linux desktop notification cases.
+"""Observe installed desktop notifications on an isolated session D-Bus.
 
-Covers (Decisions 080/081/083):
-1. notifications/activation-token-and-chat
-2. notifications/inhibition-and-service-loss
-3. notifications/missing-actions
-
-Each case launches the real installed app (`InstalledApp`) against an isolated
-session `dbus-daemon` hosting a controlled `org.freedesktop.Notifications`
-service. Where live notification emission requires an active chat/provider turn
-fixture not yet wired without private APIs, verifiable sub-assertions are
-recorded and the overall status is honestly reported as `unverified` (never
-faking a pass), while any app crash, engine `/health != 200`, broken capture,
-or invalid notification payload fails closed (`CaseFailed`).
+Active chat cases require real product delivery, withdrawal or activation. Settings
+test notifications cover inhibition and missing service capabilities.
 """
 from __future__ import annotations
 
@@ -27,10 +17,12 @@ import time
 from .app import InstalledApp
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .notification_chat import notification_chat
+from .notification_delivery import notification_delivery
 from .records import CaseFailed, CaseUnavailable, retain
 
 EXTENDED_NOTIFICATION_CASES = frozenset({
     ("notifications", "activation-token-and-chat"),
+    ("notifications", "delivery-and-replacement"),
     ("notifications", "inhibition-and-service-loss"),
     ("notifications", "missing-actions"),
 })
@@ -553,7 +545,7 @@ def _wait_for_notify_count(bus: _IsolatedNotificationsBus, minimum: int, timeout
 
 
 def execute_extended_notification_case(binding: dict, capability: str, case: str, root: Path) -> dict:
-    """Execute one of the 3 extended notification cases against InstalledApp + isolated D-Bus."""
+    """Execute a declared native notification case against InstalledApp + isolated D-Bus."""
     if (capability, case) not in EXTENDED_NOTIFICATION_CASES:
         return retain(binding, capability, case, root, "unverified", {"reason": "unknown-notification-case"})
 
@@ -647,6 +639,12 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
                     notification_chat(app, bus, observations)
                     observations["after_activation_signal"] = _assert_app_healthy(app, "activation-signal")
                     observations["sub_assertions"]["installed_app_activation_and_chat_navigation"] = "passed"
+                    status = "passed"
+
+                elif case == "delivery-and-replacement":
+                    notification_delivery(app, bus, observations)
+                    observations["after_delivery"] = _assert_app_healthy(app, "delivery-replacement")
+                    observations["sub_assertions"]["installed_app_notification_delivery_and_replacement"] = "passed"
                     status = "passed"
 
     except CaseUnavailable as exc:
