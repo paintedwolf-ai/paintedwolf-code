@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package peerproc
 
@@ -18,6 +18,16 @@ func TestVerifyPositiveAndNegativeControls(t *testing.T) {
 	parent, err := parentProcess(self)
 	if err != nil {
 		t.Fatalf("parentProcess(self): %v", err)
+	}
+	if want := os.Getppid(); parent != want {
+		t.Fatalf("parent process = %d, want %d", parent, want)
+	}
+	executable, err := os.Executable()
+	if err != nil || !sameFile(selfExe, executable) {
+		t.Fatalf("test executable = %q, want %q (err=%v)", selfExe, executable, err)
+	}
+	if _, err := parentProcess(1 << 30); err == nil {
+		t.Fatal("absent process had a parent")
 	}
 	parentExe, err := processExecutable(parent)
 	if err != nil {
