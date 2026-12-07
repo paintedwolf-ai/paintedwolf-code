@@ -34,7 +34,7 @@ const i12DefaultSeed uint64 = 0x55413130493132 // "UA10I12"
 type i12DiscoveredApp struct {
 	gate        *settings.DeferredGate
 	capStore    hitl.CapabilityGrantStore
-	admin       *capabilityadmin.Capabilities
+	admin        *capabilityadmin.Handler
 	pathRuntimes map[string]*approvalstate.SandboxPathGrantRuntime
 	portRuntimes map[string]*approvalstate.SandboxPortGrantRuntime
 	grantedPaths map[string]*grantedpath.Runtime
@@ -51,7 +51,7 @@ func i12Seed(t *testing.T) uint64 {
 	return v
 }
 
-func discoverBuiltConsumers(t *testing.T, built *App) i12DiscoveredApp {
+func discoverBuiltConsumers(t *testing.T, built *ServeApp) i12DiscoveredApp {
 	t.Helper()
 	if built == nil || built.Sessions == nil || built.Server == nil {
 		t.Fatal("built app missing Sessions or Server")
@@ -119,7 +119,7 @@ func discoverPredicateSubjectFields() []string {
 	return fields
 }
 
-func revokeViaCapabilityAdmin(t *testing.T, admin *capabilityadmin.Capabilities, grantID string) {
+func revokeViaCapabilityAdmin(t *testing.T, admin *capabilityadmin.Handler, grantID string) {
 	t.Helper()
 	body := fmt.Sprintf(`{"ids":[%q]}`, grantID)
 	req := httptest.NewRequest(http.MethodPost, "/v1/approval-grants/revoke", strings.NewReader(body))
