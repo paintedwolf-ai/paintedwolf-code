@@ -9,8 +9,7 @@ from .desktop_ui import DesktopUI, interactive_window
 from .interrupted_recovery import published, restored
 from .products import require_owned_guest
 from .provider import ProviderFixture
-from .provider_onboarding import reconnect_credential_turn
-from .recovery_provider import save_and_use, seed_definition
+from .recovery_provider import restored_credential_turn, save_and_use, seed_definition
 from .records import CaseFailed, CaseUnavailable
 from . import recovery_corpus
 
@@ -88,7 +87,7 @@ def observe(binding, directory, manifest, original_revision, original_name, prog
         progress["phase"] = "post-restore credential custody"
         after = vault_custody(directory)
         progress["phase"] = "post-restore authenticated turn"
-        after_turn, _ = reconnect_credential_turn(binding, provider, credential)
+        after_turn = restored_credential_turn(binding, provider, credential, progress)
         if (recovery_corpus.stored(directory, manifest) != (migrated, original_name)
                 or after_turn["default_model"]["provider_id"] != credential["provider_id"]
                 or after_turn["turn"]["tool_call_id"] == credential["turn"]["tool_call_id"]):
@@ -97,5 +96,5 @@ def observe(binding, directory, manifest, original_revision, original_name, prog
             "session_id": manifest["session_id"], "recovered_point": point,
             "negative_control_replaced": True, "provider_id": credential["provider_id"],
             "before_turn": credential["turn"], "after_turn": after_turn["turn"],
-            "vault_before": before, "vault_after": after, "post_restore_window": after_turn["window"],
+            "vault_before": before, "vault_after": after, "post_restore_discovery": after_turn["authenticated_discovery"], "post_restore_window": after_turn["window"],
             "sub_assertions": {"restart_credential_custody": "passed", "recovery_point_restore": "passed"}}, {}
