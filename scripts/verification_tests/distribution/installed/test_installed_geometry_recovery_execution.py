@@ -41,6 +41,19 @@ class _FakeApp:
 
 
 class InstalledGeometryRecoveryTests(unittest.TestCase):
+    def test_geometry_witness_requires_new_logical_state_and_matches_visible_dimensions(self):
+        target = {"x": 140, "y": 180, "width": 960, "height": 640}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "geometry.json"
+            previous = drv._geometry_revision(path)
+            logical = {**target, "version": 1, "width": 908, "height": 588}
+            path.write_text(json.dumps(logical))
+            self.assertEqual(drv._wait_for_persisted_geometry(path, previous), logical)
+            with self.assertRaises(drv.CaseFailed):
+                drv._wait_for_persisted_geometry(path, drv._geometry_revision(path), timeout=0)
+        self.assertFalse(drv._geometry_matches({**target, "width": 1012}, target))
+        self.assertFalse(drv._geometry_matches({**target, "x": 160}, target))
+
     def test_only_owned_windows_enter_geometry_measurement(self):
         env = {"DISPLAY": ":0"}
         pinned, pids = {"102"}, {4242}
