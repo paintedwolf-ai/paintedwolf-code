@@ -4,6 +4,7 @@ import socket
 import subprocess
 from types import SimpleNamespace
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import MagicMock, patch
 
 from linux_release.installed_cases.portal import unavailable
@@ -19,7 +20,7 @@ class PortalLossTests(unittest.TestCase):
                 def start(argv, **kwargs):
                     config, = [arg.split("=", 1)[1] for arg in argv if arg.startswith("--config-file=")]
                     self.assertNotIn("servicedir", Path(config).read_text())
-                    address, = [arg.split("unix:path=", 1)[1] for arg in argv if arg.startswith("--address=")]
+                    address = ET.parse(config).getroot().findtext("listen").removeprefix("unix:path=")
                     listener.bind(address)
                     return daemon
                 with patch.object(unavailable.shutil, "which", side_effect=lambda name: name), \

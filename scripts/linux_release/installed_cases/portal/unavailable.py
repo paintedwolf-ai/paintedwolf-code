@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from xml.sax.saxutils import escape
 
 from ..app import InstalledApp
 from ..desktop_notifications_extended import _discover_real_session_and_atspi_buses
@@ -16,7 +17,7 @@ _UNAVAILABLE = "The desktop file chooser portal is unavailable"
 
 # This user-owned bus has no activation directories or systemd activation.
 _CONFIG = """<busconfig>
-<type>session</type><auth>EXTERNAL</auth>
+<type>session</type><auth>EXTERNAL</auth><listen>{address}</listen>
 <policy context="default"><allow own="*"/><allow send_destination="*"/>
 <allow receive_sender="*"/></policy>
 </busconfig>"""
@@ -32,11 +33,11 @@ def without_portal():
     with tempfile.TemporaryDirectory(prefix="pw-chooser-bus-") as scratch:
         directory = Path(scratch)
         config = directory / "bus.conf"
-        config.write_text(_CONFIG)
         socket = directory / "bus"
         address = "unix:path=" + str(socket)
+        config.write_text(_CONFIG.format(address=escape(address)))
         process = subprocess.Popen(
-            [daemon, "--nofork", "--config-file=" + str(config), "--address=" + address],
+            [daemon, "--nofork", "--config-file=" + str(config)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         try:
