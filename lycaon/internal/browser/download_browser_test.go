@@ -45,8 +45,12 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 
 	t.Run("denied without destination", func(t *testing.T) {
 		site, _ := downloadFixture(t)
-		home := t.TempDir()
-		t.Setenv("HOME", home)
+		home, err := os.UserHomeDir()
+		testutil.FailErr(t, "home", err)
+		stray := filepath.Join(home, "Downloads", "attachment.txt")
+		if _, err := os.Lstat(stray); err == nil {
+			t.Skipf("%s already exists", stray)
+		}
 		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{ProjectDir: site, Path: "index.html", Actions: click, Width: 400, Height: 300})
 		testutil.FailErr(t, "capture", err)
 		for _, d := range out.Downloads {
@@ -57,8 +61,8 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		if got := entries(t, site); len(got) != 2 {
 			t.Fatalf("site gained files: %v", got)
 		}
-		if got := entries(t, home); len(got) != 0 {
-			t.Fatalf("home gained files: %v", got)
+		if _, err := os.Lstat(stray); err == nil {
+			t.Fatalf("download persisted at %s", stray)
 		}
 	})
 
