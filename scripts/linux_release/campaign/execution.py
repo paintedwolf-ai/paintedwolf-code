@@ -154,7 +154,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         raise ValueError("installed driver source differs from the independently selected tree")
     guest = require_owned_guest({"install_root": str(install_root), "artifact": artifact})
     if case_inputs is not None and (not isinstance(case_inputs, dict)
-            or set(case_inputs) - {"native_packages", "nix", "security", "desktop"}
+            or set(case_inputs) - {"native_packages", "nix", "security", "desktop", "recovery"}
             or any(not isinstance(value, dict) for value in case_inputs.values())):
         raise ValueError("installed case inputs require known typed driver-family objects")
     output.mkdir(parents=True, mode=0o700, exist_ok=False)
@@ -205,7 +205,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             cases = []
             for case_index, case in enumerate(row["cases"]):
                 try:
-                    if (row["capability"], case) != ("conversation", "chat-and-workflow"):
+                    if (row["capability"], case) != ("recovery", "credential-preservation"):
                         result = retain(binding, row["capability"], case, retained, "unverified", {"reason": "document rehearsal scope"})
                         cases.append(result)
                         continue

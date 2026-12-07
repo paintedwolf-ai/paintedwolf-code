@@ -35,7 +35,7 @@ permissions:
 # Rehearsals are read-only on ephemeral hosted VMs; serialize per architecture so
 # amd64 and arm64 run concurrently and cannot displace scheduled maintenance jobs.
 concurrency:
-  group: installed-chat-workflow-rehearsal-${{ inputs.architecture }}
+  group: installed-credential-recovery-rehearsal-${{ inputs.architecture }}
   cancel-in-progress: false
 jobs:
   observe:

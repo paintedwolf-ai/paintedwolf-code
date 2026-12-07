@@ -112,6 +112,7 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
                'environment_id': environment, 'variant_id': variants[0]['id']}
     inputs = {'native_packages': {'format_version': 1, 'current_package': str(target),
                                  'installation': {'operation': 'fresh-install', 'expected_absent': True}}}
+    inputs['recovery'] = {'format_version': 1, 'fixture': 'released-corpus-1.0.2'}
     output = Path(account.pw_dir) / 'installed-observations'
     if output.exists() or output.is_symlink():
         raise ValueError('hosted graphical account already owns an installed observation campaign')
