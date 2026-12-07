@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -123,6 +124,21 @@ func run(ctx context.Context, cfg runConfig) (result report, resultErr error) {
 					resultErr = fmt.Errorf("remove the run's release configuration: %w", err)
 				}
 			}
+		}()
+	}
+	if os.Getenv("PW_REHEARSAL_CHILD_OWNERS") == "1" && cfg.output != "" {
+		defer func() {
+			b, err := os.ReadFile(state.stderrPath)
+			if err != nil {
+				return
+			}
+			var lines []string
+			for _, line := range strings.Split(string(b), "\n") {
+				if v, ok := strings.CutPrefix(line, "PW_REHEARSAL_CHILD_OWNERS "); ok {
+					lines = append(lines, v)
+				}
+			}
+			_ = os.WriteFile(cfg.output+".owners.jsonl", []byte(strings.Join(lines, "\n")+"\n"), 0600)
 		}()
 	}
 	if err := state.exec().startSidecar(ctx); err != nil {
