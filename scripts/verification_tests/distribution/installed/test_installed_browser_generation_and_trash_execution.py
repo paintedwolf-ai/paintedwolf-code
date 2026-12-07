@@ -174,17 +174,18 @@ class BrowserGenerationObserverTests(unittest.TestCase):
         self.assertEqual(ctx.exception.observations["observed_browser_count"], 0)
         self.assertEqual(ctx.exception.streams, {"app-stderr": b"err"})
 
-    def test_validate_accepts_guardian_owned_confined_browser_descendant(self):
-        guardian = {"pid": 50, "parent_pid": 40, "start_time_ticks": 100}
+    def test_validate_accepts_launch_root_broker_agent_confined_browser_descendant(self):
+        launch_root = {"pid": 40, "parent_pid": 10, "start_time_ticks": 90}
         engine = {"pid": 123, "parent_pid": 80, "start_time_ticks": 456}
-        bwrap = {"pid": 200, "parent_pid": 50, "start_time_ticks": 500}
+        broker_agent = {"pid": 45, "parent_pid": 40, "start_time_ticks": 95}
+        bwrap = {"pid": 200, "parent_pid": 45, "start_time_ticks": 500}
         chrome = {"pid": 201, "parent_pid": 200, "start_time_ticks": 505}
         doc = {
             "engine": engine,
             "browsers": [
                 {
                     "identity": chrome,
-                    "ancestors": [chrome, bwrap],
+                    "ancestors": [chrome, bwrap, broker_agent],
                     "namespaces": {"user": 11, "mnt": 12, "pid": 13, "net": 14},
                     "uids": [1000, 1000, 1000, 1000],
                     "no_new_privs": 1,
@@ -196,7 +197,7 @@ class BrowserGenerationObserverTests(unittest.TestCase):
         host_ns = {"user": 1, "mnt": 2, "pid": 3, "net": 4}
         with self.assertRaisesRegex(ValueError, "complete owned ancestry"):
             browser_boundary.validate(doc, engine, host_ns, 1000)
-        identities = browser_boundary.validate(doc, engine, host_ns, 1000, guardian=guardian)
+        identities = browser_boundary.validate(doc, engine, host_ns, 1000, guardian=launch_root)
         self.assertEqual(identities, [{"pid": 201, "start_ticks": "505"}])
 
 
