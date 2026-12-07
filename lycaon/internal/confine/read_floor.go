@@ -31,7 +31,7 @@ func addControlPlaneReadFloor(rules *FilesystemRules, c Confinement) {
 	addManagedReadRoots(rules, append(subpathMatches(denied, FloorReadControlPlane), readDenyMatches(c)...), allowed)
 	var matches []fsMatch
 	reachable := append([]string(nil), allowed...)
-	for _, g := range excludedWorkspaceGrants(c) {
+	for _, g := range protectedReadGrantsSurvivingControlPlane(c, denied) {
 		reachable = append(reachable, g.ResolvedPath)
 		if g.Subtree {
 			matches = append(matches, fsMatch{subpath: g.ResolvedPath})
@@ -160,16 +160,19 @@ func workspaceReadAllowBacks(c Confinement) []string {
 	return out
 }
 
-// excludedWorkspaceGrants lists approved reads inside an excluded workspace. The
-// control-plane floor would otherwise take them back; everywhere else inside the
-// state tree it still wins over a grant.
-func excludedWorkspaceGrants(c Confinement) []ProtectedPathGrant {
+// protectedReadGrantsSurvivingControlPlane returns approved protected read
+// grants that survive addControlPlaneReadFloor: grants outside the state tree
+// (which addManagedReadRoots would otherwise re-deny beneath wider ordinary
+// read roots like home) and grants inside an excluded workspace allow-back.
+// Everywhere else inside the state tree, the control-plane floor wins.
+func protectedReadGrantsSurvivingControlPlane(c Confinement, denied []string) []ProtectedPathGrant {
 	excluded := resolveEach(c.ReadDenyPaths)
 	var out []ProtectedPathGrant
 	for _, g := range c.ProtectedReadGrants {
-		if underSecretReadAllowBack(g.ResolvedPath) && underAny(g.ResolvedPath, excluded) {
-			out = append(out, g)
+		if underAny(g.ResolvedPath, denied) && !(underSecretReadAllowBack(g.ResolvedPath) && underAny(g.ResolvedPath, excluded)) {
+			continue
 		}
+		out = append(out, g)
 	}
 	return out
 }
