@@ -257,3 +257,72 @@ func withHost(t *testing.T, deps Deps) Deps {
 	deps.ApprovalDecisions, deps.Gate, deps.Settings = fill.ApprovalDecisions, fill.ApprovalGate, fill.Settings
 	return deps
 }
+
+// TestControlPlaneOnceGrantI8 verifies I8 for control_plane once-grants:
+// one approval installs one once-grant in the unified gate store (never listed
+// in Saved approvals), enforcement succeeds once and refuses a second use, and
+// revocation removes authority at the enforcement point.
+func TestControlPlaneOnceGrantI8(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", stateDir)
+	target := filepath.Join(stateDir, "authority")
+	testutil.FailErr(t, "seed control-plane target", os.WriteFile(target, []byte("cp-data"), 0o600))
+	binding, err := confine.CaptureControlPlaneAccess(target, confine.AccessRead, confine.ControlPlaneAccessScope{})
+	testutil.FailErr(t, "capture control-plane read binding", err)
+
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "create approval store", err)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	t.Cleanup(gate.Close)
+	handler := New(&httpio.Responder{}, withHost(t, Deps{
+		Settings: &settings.Service{Approvals: store}, Gate: gate,
+	}))
+	cpView := approvalstate.NewSandboxPathGrantRuntime()
+	cpView.SetGrantStore(gate)
+
+	identity := confine.ControlPlaneInvocation{
+		ProjectID: "proj-cp", SessionID: "chat-cp", ToolCallID: "call-1", ExecutionID: "exec-1", NativeRead: true,
+	}
+	delta := hitl.ControlPlaneOnceGrantDelta(identity, "cp-action-digest", binding)
+	option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}
+
+	// 1. One approval -> one once-grant, never listed in Saved approvals, consumed once at enforcement point.
+	_, err = handler.Installation.InstallApprovalOption(t.Context(), "checkpoint-cp-1", option)
+	testutil.FailErr(t, "install control-plane once grant", err)
+	if listed := handler.Inventory.approvalGrants("chat-cp"); len(listed) != 0 {
+		t.Fatalf("once control-plane grant leaked into Saved approvals: %+v", listed)
+	}
+	permit := cpView.ControlPlaneAccess(identity, binding, "cp-action-digest")
+	if permit == nil {
+		t.Fatal("control-plane enforcement missing after approval")
+	}
+	f, err := permit.OpenNativeRead(identity, target, confine.ControlPlaneAccessScope{})
+	testutil.FailErr(t, "first control-plane OpenNativeRead", err)
+	_ = f.Close()
+	if f2, err := permit.OpenNativeRead(identity, target, confine.ControlPlaneAccessScope{}); err == nil {
+		_ = f2.Close()
+		t.Fatal("control-plane once grant allowed a second consumption")
+	}
+
+	// 2. Revocation removes authority at the enforcement point before consumption.
+	identity2 := confine.ControlPlaneInvocation{
+		ProjectID: "proj-cp", SessionID: "chat-cp", ToolCallID: "call-2", ExecutionID: "exec-2", NativeRead: true,
+	}
+	delta2 := hitl.ControlPlaneOnceGrantDelta(identity2, "cp-action-digest-2", binding)
+	rollback, err := handler.Installation.InstallApprovalOption(t.Context(), "checkpoint-cp-2", hitl.ApprovalOption{
+		Authority: []hitl.ApprovalAuthorityDelta{delta2},
+	})
+	testutil.FailErr(t, "install second control-plane once grant", err)
+	held := cpView.ControlPlaneAccess(identity2, binding, "cp-action-digest-2")
+	if held == nil {
+		t.Fatal("second control-plane enforcement missing before revocation")
+	}
+	rollback()
+	if cpView.ControlPlaneAccess(identity2, binding, "cp-action-digest-2") != nil {
+		t.Fatal("control-plane enforcement lookup remained active after revocation")
+	}
+	if f3, err := held.OpenNativeRead(identity2, target, confine.ControlPlaneAccessScope{}); err == nil {
+		_ = f3.Close()
+		t.Fatal("revoked control-plane permit still opened target")
+	}
+}
