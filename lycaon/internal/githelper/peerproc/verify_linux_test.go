@@ -1,0 +1,55 @@
+//go:build linux
+
+package peerproc
+
+import (
+	"os"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
+)
+
+func TestVerifyPositiveAndNegativeControls(t *testing.T) {
+	self := os.Getpid()
+	selfExe, err := processExecutable(self)
+	if err != nil {
+		t.Fatalf("processExecutable(self): %v", err)
+	}
+	parent, err := parentProcess(self)
+	if err != nil {
+		t.Fatalf("parentProcess(self): %v", err)
+	}
+	parentExe, err := processExecutable(parent)
+	if err != nil {
+		t.Skipf("parent executable unreadable (%v)", err)
+	}
+	parentStart, ok := osprocess.StartTime(parent)
+	if !ok {
+		t.Fatalf("parent StartTime unavailable")
+	}
+
+	// Positive: self running selfExe descends from parent running parentExe.
+	if err := Verify(self, parent, parentStart, selfExe, parentExe); err != nil {
+		t.Fatalf("positive Verify failed: %v", err)
+	}
+
+	// Negative control: wrong served start time (PID reuse).
+	if err := Verify(self, parent, parentStart+1, selfExe, parentExe); err == nil {
+		t.Fatal("mismatched servedStart must fail closed")
+	}
+
+	// Negative control: wrong helper executable.
+	if err := Verify(self, parent, parentStart, "/bin/false", parentExe); err == nil {
+		t.Fatal("mismatched helper executable must fail closed")
+	}
+
+	// Negative control: wrong git binary.
+	if err := Verify(self, parent, parentStart, selfExe, "/bin/false"); err == nil {
+		t.Fatal("mismatched git binary must fail closed")
+	}
+
+	// Negative control: invalid PID.
+	if err := Verify(0, parent, parentStart, selfExe, parentExe); err == nil {
+		t.Fatal("zero peer PID must fail closed")
+	}
+}
