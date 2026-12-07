@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // BypassApprovalGate asks nothing. The same switch drops confinement
@@ -37,6 +38,9 @@ func (BypassApprovalGate) RevokeGrant(string) (bool, error) { return false, nil 
 func (BypassApprovalGate) RevokeGrantInstalledBy(string, string) (bool, error) { return false, nil }
 
 func (BypassApprovalGate) ListGrants(string) []hitl.ApprovalGrant { return nil }
+
+// PathGrants returns nothing under bypass.
+func (BypassApprovalGate) PathGrants(string, string) []pathgrant.Path { return nil }
 
 func (BypassApprovalGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
 	return false
