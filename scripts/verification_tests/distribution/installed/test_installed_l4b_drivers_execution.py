@@ -147,6 +147,30 @@ class InstalledL4bDriversTests(unittest.TestCase):
             'unattended_service_startup_observed': True,
         })
 
+        # Fresh-install systemd socket activation: service is inactive until InstalledApp connects
+        events = []
+        app_sock_act = _fake_app(rev=3, pid=1004)
+
+        def _enter_and_activate(*_args):
+            events.append('app_enter')
+            return app_sock_act
+
+        app_sock_act.__enter__.side_effect = _enter_and_activate
+
+        def _socket_activated_service():
+            events.append('service_check')
+            return (True, 'active') if 'app_enter' in events else (False, 'inactive')
+
+        with patch.object(security_vault, '_service_active', side_effect=_socket_activated_service), \
+                patch.object(security_vault, 'SOCKET', fake_sock), \
+                patch.object(security_vault, 'InstalledApp', return_value=app_sock_act), \
+                patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
+            st_sa, obs_sa, _ = security_vault.service_and_password_onboarding({})
+        self.assertEqual(st_sa, 'passed')
+        self.assertTrue(obs_sa['service_active'])
+        self.assertEqual(obs_sa['service_state'], 'active')
+        self.assertEqual(events, ['app_enter', 'service_check'])
+
         # Negative control: unexpected legacy password onboarding prompt fails identity_service contract
         app_with_pw = _fake_app(rev=4, pid=1003)
         app_with_pw.observations['onboarding'] = {'mode': 'create'}
