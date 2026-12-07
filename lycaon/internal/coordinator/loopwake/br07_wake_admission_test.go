@@ -577,12 +577,16 @@ func TestBR07SameCompletionAndInvariantI8Property(t *testing.T) {
 // TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision verifies
 // that a transient live-state read failure at wake admission preserves the wake
 // obligation for retry (neither discarding it nor settling the parked wait on
-// unavailable state), and delivers the wake once the read recovers with an open
-// decision.
+// unavailable state), and AUTOMATICALLY retries and delivers the wake once the
+// read recovers with an open decision — even when the coordinator is already
+// asleep and this is the final worker (no manual DrainPending, no second
+// completion, and no user message).
 func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *testing.T) {
 	f := newQueuedWaitFixture(t)
+	f.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
 	var mu sync.Mutex
 	var deliveries []WaitDelivery
+	woke := make(chan struct{}, 1)
 	readErr := context.DeadlineExceeded
 	job := &br07JobState{
 		worker:          "builder",
@@ -605,11 +609,15 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 		mu.Lock()
 		deliveries = append(deliveries, delivery)
 		mu.Unlock()
+		select {
+		case woke <- struct{}{}:
+		default:
+		}
 		return &promptresult.Result{}, delivery.Admitted()
 	}
 	f.loop.SetDeps(f.deps)
 
-	// Park wait(next_worker_done).
+	// Park wait(next_worker_done): coordinator is already asleep and this is the final worker.
 	deadline := time.Now().Add(time.Hour)
 	_, err := f.store.Arm(t.Context(), awaitstore.Lease{
 		SessionID: "session", ProjectID: testdbseed.DefaultProjectID,
@@ -620,8 +628,8 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "decision",
 		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
 
-	// 1. Transient decision-store read failure: wake is deferred/preserved,
-	// wait is NOT settled on unavailable state, no turn opened.
+	// 1. Transient decision-store read failure: wake is deferred/preserved and
+	// automatic retry is scheduled; wait is NOT settled on unavailable state.
 	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
 		t.Context(), "session", "job-open-decision",
 		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{Subject: "job-open-decision"},
@@ -642,12 +650,18 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 		t.Fatal("transient read error permanently discarded the wake instead of preserving it for retry")
 	}
 
-	// 2. Decision store recovers with an open decision: retrying deferred wakes
-	// settles the parked wait once with next_worker_done (satisfied).
+	// 2. Decision store recovers with an open decision: do NOT call DrainPending,
+	// do NOT inject a second completion or user message. The scheduled retry
+	// automatically wakes the asleep coordinator and settles the parked wait once.
 	mu.Lock()
 	readErr = nil
 	mu.Unlock()
-	f.loop.Nudges.DrainPending(t.Context(), "session")
+
+	select {
+	case <-woke:
+	case <-time.After(2 * time.Second):
+		t.Fatal("asleep coordinator was not automatically woken after transient read failure recovered")
+	}
 	f.loop.Turns.WaitForAsyncTurns(t.Context())
 
 	mu.Lock()
@@ -655,6 +669,6 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 	mu.Unlock()
 	if len(got) != 1 || got[0].Condition.Kind != string(WaitTriggerNextWorkerDone) ||
 		got[0].Condition.Outcome != "satisfied" || !slices.Equal(got[0].Condition.Handles, []string{"builder"}) {
-		t.Fatalf("after recovery: deliveries = %+v, want 1 next_worker_done (satisfied) for builder", got)
+		t.Fatalf("after automatic recovery: deliveries = %+v, want 1 next_worker_done (satisfied) for builder", got)
 	}
 }
