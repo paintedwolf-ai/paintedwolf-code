@@ -59,23 +59,23 @@ func (r *recordingSourceSink) snapshot() []wire.SourceChangesEvent {
 	return out
 }
 
-func publishWatchCoverageForTest(ctx context.Context, w *Watch, p *project.Project) bool {
+func publishWatchCoverageForTest(ctx context.Context, w *Watch, p *project.Project) {
 	if p == nil || len(p.Roots) == 0 || ctx.Err() != nil {
-		return false
+		return
 	}
 	w.watchBindingMu.Lock()
 	if w.suspendedWatches[p.ID] > 0 {
 		w.watchBindingMu.Unlock()
-		return false
+		return
 	}
 	current, err := w.ProjectRegistry.Get(ctx, p.ID)
 	if err != nil || current == nil || current.RootsGeneration != p.RootsGeneration {
 		w.watchBindingMu.Unlock()
-		return false
+		return
 	}
 	state, boundGen := w.bindWatchCoverageState(p.ID, p.Roots)
 	w.watchBindingMu.Unlock()
-	return w.publishWatchCoverageChangesForState(ctx, p, state, boundGen)
+	w.publishWatchCoverageChangesForState(ctx, p, state, boundGen)
 }
 
 func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAndScope(t *testing.T) {
@@ -114,13 +114,9 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 	//    must emit one project-scoped resync event for projA only.
 	setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 1, WatchLimit: true})
 	setCov(rootB, repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true})
-	if !publishWatchCoverageForTest(t.Context(), server.Watch, projA) {
-		t.Fatal("expected resync notification on initial root enrollment ENOSPC")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, projA)
 	// Healthy initial state on projB must NOT emit a redundant resync.
-	if publishWatchCoverageForTest(t.Context(), server.Watch, projB) {
-		t.Fatal("unexpected resync notification for healthy initial project B")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, projB)
 	events := sink.snapshot()
 	if len(events) != 1 {
 		t.Fatalf("got %d events, want 1", len(events))
@@ -130,9 +126,7 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 	}
 
 	// 2. Duplicate unchanged degraded coverage must NOT spam notifications.
-	if publishWatchCoverageForTest(t.Context(), server.Watch, projA) {
-		t.Fatal("expected duplicate unchanged degraded coverage to be suppressed")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, projA)
 	if got := len(sink.snapshot()); got != 1 {
 		t.Fatalf("duplicate coverage emitted event: got %d, want 1", got)
 	}
@@ -140,9 +134,7 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 	// 3. Background seeding hits ENOSPC on additional subdirectories (Truncated 1 -> 56):
 	//    meaningful transition must emit a scoped resync event.
 	setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 56, WatchLimit: true})
-	if !publishWatchCoverageForTest(t.Context(), server.Watch, projA) {
-		t.Fatal("expected resync notification when background seeding hit watch limit")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, projA)
 	if got := len(sink.snapshot()); got != 2 {
 		t.Fatalf("got %d events after seeding ENOSPC, want 2", got)
 	}
@@ -150,9 +142,7 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 	// 4. Recovery back to live (Truncated=0, WatchLimit=false):
 	//    meaningful transition must emit a scoped resync event so UI clears the banner.
 	setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Complete: true, Truncated: 0, WatchLimit: false})
-	if !publishWatchCoverageForTest(t.Context(), server.Watch, projA) {
-		t.Fatal("expected resync notification on recovery to live coverage")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, projA)
 	events = sink.snapshot()
 	if len(events) != 3 {
 		t.Fatalf("got %d events after recovery, want 3", len(events))
@@ -164,9 +154,7 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 	}
 
 	// 5. Subsequent unchanged live coverage must remain silent (no spam).
-	if publishWatchCoverageForTest(t.Context(), server.Watch, projA) {
-		t.Fatal("expected unchanged recovered live coverage to be suppressed")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, projA)
 	if got := len(sink.snapshot()); got != 3 {
 		t.Fatalf("unchanged live coverage emitted event: got %d, want 3", got)
 	}
@@ -193,9 +181,7 @@ func TestWatchCoverageNotificationRetriesAfterDeliveryErrorOrCancel(t *testing.T
 	sink.setHook(func(context.Context, wire.SourceChangesEvent) error {
 		return errors.New("transient sink outage")
 	})
-	if publishWatchCoverageForTest(t.Context(), server.Watch, proj) {
-		t.Fatal("expected false when sink publication fails")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, proj)
 	if got := len(sink.snapshot()); got != 0 {
 		t.Fatalf("failed publish recorded %d events, want 0", got)
 	}
@@ -204,25 +190,19 @@ func TestWatchCoverageNotificationRetriesAfterDeliveryErrorOrCancel(t *testing.T
 	sink.setHook(nil)
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if publishWatchCoverageForTest(canceledCtx, server.Watch, proj) {
-		t.Fatal("expected false for canceled context")
-	}
+	publishWatchCoverageForTest(canceledCtx, server.Watch, proj)
 	if got := len(sink.snapshot()); got != 0 {
 		t.Fatalf("canceled publish recorded %d events, want 0", got)
 	}
 
 	// 3. Next identical degraded observation must retry and succeed once.
-	if !publishWatchCoverageForTest(t.Context(), server.Watch, proj) {
-		t.Fatal("expected retry on identical degraded coverage after failure/cancel")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, proj)
 	if got := len(sink.snapshot()); got != 1 {
 		t.Fatalf("got %d events after retry, want 1", got)
 	}
 
 	// 4. Subsequent identical degraded observation is now suppressed.
-	if publishWatchCoverageForTest(t.Context(), server.Watch, proj) {
-		t.Fatal("expected committed degraded coverage to suppress duplicate")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, proj)
 	if got := len(sink.snapshot()); got != 1 {
 		t.Fatalf("got %d events after dedupe, want 1", got)
 	}
@@ -256,9 +236,7 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 	projBoth.Roots = append([]project.Root(nil), proj.Roots...)
 	projBoth.Roots = append(projBoth.Roots, project.Root{ID: "root-b", Path: rootB})
 
-	if !publishWatchCoverageForTest(t.Context(), server.Watch, &projBoth) {
-		t.Fatal("expected initial degraded notice for rootA")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, &projBoth)
 	if got := len(sink.snapshot()); got != 1 {
 		t.Fatalf("got %d events, want 1", got)
 	}
@@ -277,9 +255,7 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 	}
 
 	// Reattaching previously degraded rootA must emit its first degraded notice again.
-	if !publishWatchCoverageForTest(t.Context(), server.Watch, &projBoth) {
-		t.Fatal("expected reopened previously degraded rootA to emit notice")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, &projBoth)
 	if got := len(sink.snapshot()); got != 2 {
 		t.Fatalf("got %d events after rootA reopen, want 2", got)
 	}
@@ -294,9 +270,7 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 	}
 
 	// Reopening the stopped project while still degraded must emit its first notice cleanly.
-	if !publishWatchCoverageForTest(t.Context(), server.Watch, &projBoth) {
-		t.Fatal("expected reopened stopped project to emit first degraded notice")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, &projBoth)
 	if got := len(sink.snapshot()); got != 3 {
 		t.Fatalf("got %d events after project reopen, want 3", got)
 	}
@@ -344,17 +318,21 @@ func TestWatchCoverageNotificationSerializesConcurrentAndOutOfOrderObservations(
 		return nil
 	})
 
-	done1 := make(chan bool, 1)
-	done2 := make(chan bool, 1)
-	go func() { done1 <- publishWatchCoverageForTest(t.Context(), server.Watch, proj) }()
+	done1 := make(chan struct{}, 1)
+	done2 := make(chan struct{}, 1)
+	go func() {
+		publishWatchCoverageForTest(t.Context(), server.Watch, proj)
+		done1 <- struct{}{}
+	}()
 	<-firstEntered
-	go func() { done2 <- publishWatchCoverageForTest(t.Context(), server.Watch, proj) }()
+	go func() {
+		publishWatchCoverageForTest(t.Context(), server.Watch, proj)
+		done2 <- struct{}{}
+	}()
 	close(releaseFirst)
 
-	res1, res2 := <-done1, <-done2
-	if !res1 || res2 {
-		t.Fatalf("expected exactly first concurrent identical call to publish (got %v, %v)", res1, res2)
-	}
+	<-done1
+	<-done2
 	if got := len(sink.snapshot()); got != 1 {
 		t.Fatalf("concurrent identical observations emitted %d events, want 1", got)
 	}
@@ -374,22 +352,28 @@ func TestWatchCoverageNotificationSerializesConcurrentAndOutOfOrderObservations(
 		return nil
 	})
 
-	go func() { done1 <- publishWatchCoverageForTest(t.Context(), server.Watch, proj) }()
+	go func() {
+		publishWatchCoverageForTest(t.Context(), server.Watch, proj)
+		done1 <- struct{}{}
+	}()
 	<-inFlight
 	setCov(repochange.WatchCoverage{Root: root, Watching: true, Complete: true})
-	go func() { done2 <- publishWatchCoverageForTest(t.Context(), server.Watch, proj) }()
+	go func() {
+		publishWatchCoverageForTest(t.Context(), server.Watch, proj)
+		done2 <- struct{}{}
+	}()
 	close(releaseInFlight)
 
-	if !(<-done1) || !(<-done2) {
-		t.Fatal("expected degraded update and subsequent recovery to both publish in order")
-	}
+	<-done1
+	<-done2
 	if got := len(sink.snapshot()); got != 3 {
 		t.Fatalf("got %d events after ordered recovery, want 3", got)
 	}
 	// Final committed state must be live (so another live check is silent).
 	sink.setHook(nil)
-	if publishWatchCoverageForTest(t.Context(), server.Watch, proj) {
-		t.Fatal("stale goroutine clobbered live state")
+	publishWatchCoverageForTest(t.Context(), server.Watch, proj)
+	if got := len(sink.snapshot()); got != 3 {
+		t.Fatalf("stale goroutine clobbered live state: got %d events, want 3", got)
 	}
 
 	// Part C: Concurrent StopProjectWatch while a publish is in flight must not allow
@@ -406,7 +390,10 @@ func TestWatchCoverageNotificationSerializesConcurrentAndOutOfOrderObservations(
 		return nil
 	})
 
-	go func() { done1 <- publishWatchCoverageForTest(t.Context(), server.Watch, proj) }()
+	go func() {
+		publishWatchCoverageForTest(t.Context(), server.Watch, proj)
+		done1 <- struct{}{}
+	}()
 	<-detachFlight
 	testutil.FailErr(t, "stop during in-flight publish", server.Watch.StopProjectWatch(t.Context(), proj.ID))
 	close(releaseDetachFlight)
@@ -626,9 +613,7 @@ func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
 	})
 
 	// 1. Initial degraded observation emits watch-limit resync.
-	if !publishWatchCoverageForTest(t.Context(), server.Watch, proj) {
-		t.Fatal("expected initial degraded watch-limit resync")
-	}
+	publishWatchCoverageForTest(t.Context(), server.Watch, proj)
 	if got := len(sink.snapshot()); got != 1 {
 		t.Fatalf("got %d events, want 1", got)
 	}

@@ -216,20 +216,20 @@ func (s *Watch) clearAllWatchCoverage() {
 // to live), while suppressing duplicate notifications, serializing concurrent
 // observations per project, and committing state only after durable
 // publication succeeds for the bound coverage generation.
-func (s *Watch) publishWatchCoverageChangesForState(ctx context.Context, p *project.Project, state *projectWatchCoverage, boundGen uint64) bool {
+func (s *Watch) publishWatchCoverageChangesForState(ctx context.Context, p *project.Project, state *projectWatchCoverage, boundGen uint64) {
 	if p == nil || len(p.Roots) == 0 || state == nil || ctx.Err() != nil {
-		return false
+		return
 	}
 	state.publishMu.Lock()
 	defer state.publishMu.Unlock()
 	if ctx.Err() != nil || !s.watchBindingCurrent(ctx, p) {
-		return false
+		return
 	}
 	s.sourceWatchMu.Lock()
 	stale := s.watchCoverage[p.ID] != state || state.generation != boundGen
 	s.sourceWatchMu.Unlock()
 	if stale {
-		return false
+		return
 	}
 	coverageOf := s.CoverageForRoot
 	if coverageOf == nil {
@@ -243,7 +243,7 @@ func (s *Watch) publishWatchCoverageChangesForState(ctx context.Context, p *proj
 	s.sourceWatchMu.Lock()
 	if s.watchCoverage[p.ID] != state || state.generation != boundGen {
 		s.sourceWatchMu.Unlock()
-		return false
+		return
 	}
 	changed := false
 	for path, current := range sampled {
@@ -261,16 +261,16 @@ func (s *Watch) publishWatchCoverageChangesForState(ctx context.Context, p *proj
 			state.roots[path] = current
 		}
 		s.sourceWatchMu.Unlock()
-		return false
+		return
 	}
 	s.sourceWatchMu.Unlock()
 
 	if err := sourcefeed.PublishWorkspaceResync(ctx, p.ID, p.WorkspaceID()); err != nil {
-		return false
+		return
 	}
 
 	if !s.watchBindingCurrent(ctx, p) {
-		return true
+		return
 	}
 	s.sourceWatchMu.Lock()
 	if s.watchCoverage[p.ID] == state && state.generation == boundGen {
@@ -282,7 +282,6 @@ func (s *Watch) publishWatchCoverageChangesForState(ctx context.Context, p *proj
 		}
 	}
 	s.sourceWatchMu.Unlock()
-	return true
 }
 
 // Platforms with per-directory watches need the catalog to complete coverage.
