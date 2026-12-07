@@ -6,6 +6,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+)
+
+var (
+	_ hitl.ApprovalGate    = (*DeferredGate)(nil)
+	_ hitl.PathGrantReader = (*DeferredGate)(nil)
+	_ hitl.PathGrantReader = (*RuleApprovalGate)(nil)
+	_ hitl.PathGrantReader = BypassApprovalGate{}
 )
 
 // DeferredGate requires approval until Seal attaches the policy producers.
@@ -116,6 +124,19 @@ func (d *DeferredGate) ListGrants(chatSessionID string) []hitl.ApprovalGrant {
 		return nil
 	}
 	return inner.ListGrants(chatSessionID)
+}
+
+// PathGrants delegates to the sealed inner gate and returns nothing before the seal.
+func (d *DeferredGate) PathGrants(session, project string) []pathgrant.Path {
+	inner := d.inner()
+	if inner == nil {
+		return nil
+	}
+	reader, ok := inner.(hitl.PathGrantReader)
+	if !ok {
+		return nil
+	}
+	return reader.PathGrants(session, project)
 }
 
 // An unsealed gate cannot confirm secret authority.
