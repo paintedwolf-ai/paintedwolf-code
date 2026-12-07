@@ -968,7 +968,7 @@ Two invariants hold everywhere. **Absence is unknown, never safe:** a failed loo
 
 A turn boundary is minted only for a real user-intent message. Host kicks, wakes, and other internal rows continue the current turn; repeating admission for the same user turn returns the original checkpoint, so every turn-relative source query resolves against one immutable lower bound.
 
-Provenance rows are ledger facts, not prose inference ([Host behavior](dispatch-hints.md)). History begins when the ledger first observes a file; git history remains the authority for the committed layer (`git log` and `git blame` in `command`).
+Provenance rows are ledger facts, not prose inference ([Agent contract](agent-contract.md#host-decisions-use-structured-facts)). History begins when the ledger first observes a file; git history remains the authority for the committed layer (`git log` and `git blame` in `command`).
 
 ---
 

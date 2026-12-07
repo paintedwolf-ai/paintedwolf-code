@@ -4,7 +4,7 @@
 
 **Machine truth:** [`lycaon/internal/summarize/`](../lycaon/internal/summarize) (engine) · [`lycaon/internal/tools/native/survey/`](../lycaon/internal/tools/native/survey) (gatherer and tool) · caps in [`platform/host/summarize.yaml`](../lycaon/config/packs/painted-wolf/platform/host/summarize.yaml) → [`caps.go`](../lycaon/internal/summarize/caps.go) · wire shape `SummarizeCoverage` in [`schemas/summarize.yaml`](openapi/components/schemas/summarize.yaml)
 
-**See also:** [Tools](tools.md) · [Grounding](grounding.md) · [Prompt assembly](prompt-assembly.md) · [Host behavior](dispatch-hints.md)
+**See also:** [Tools](tools.md) · [Grounding](grounding.md) · [Prompt assembly](prompt-assembly.md) · [Agent contract](agent-contract.md#host-decisions-use-structured-facts)
 
 ---
 
