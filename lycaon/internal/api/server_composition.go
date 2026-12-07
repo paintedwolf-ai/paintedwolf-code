@@ -76,6 +76,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Branches:     deps.Workflow.Branches,
 		Projects:     deps.Core.Projects,
 		Incarnations: deps.Workflow.BranchIncarnations,
+		Background:   &s.background,
 	})
 	var attachmentStore func(context.Context, string) (blobstore.Store, bool)
 	var tryRunPromotion func(context.Context, string)

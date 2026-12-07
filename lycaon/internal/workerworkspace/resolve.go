@@ -154,6 +154,10 @@ func (s *Service) resolveLive(ctx context.Context, b *laneBinding, expectedIncar
 		lease.Release()
 		return nil, err
 	}
+	if err := s.lifeCtx.Err(); err != nil {
+		lease.Release()
+		return nil, err
+	}
 	inc := s.incarnations.TokenForLane(lease.Root, b.descriptor.LaneGeneration)
 	if expectedIncarnation != "" && expectedIncarnation != inc {
 		lease.Release()
@@ -206,6 +210,10 @@ func (s *Service) resolveRestore(ctx context.Context, b *laneBinding) (*Resolved
 		lease.Release()
 		return nil, err
 	}
+	if err := s.lifeCtx.Err(); err != nil {
+		lease.Release()
+		return nil, err
+	}
 	inc := s.incarnations.TokenForLane(lease.Root, b.descriptor.LaneGeneration)
 	if inc != res.Incarnation {
 		lease.Release()
@@ -239,43 +247,32 @@ func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (R
 	}
 	key := b.descriptor.WorkspaceKey
 	s.restoreMu.Lock()
+	if s.closed {
+		s.restoreMu.Unlock()
+		return RestoreResult{}, context.Canceled
+	}
 	flight, exists := s.restores[key]
+	var launch func()
 	if !exists {
 		flight = &restoreFlight{done: make(chan struct{})}
 		s.restores[key] = flight
-		// Run EnsureWorkerBranch detached from the initiating caller's
-		// cancellation so one caller canceling never aborts concurrent waiters.
-		flightCtx := context.WithoutCancel(ctx)
-		go func(f *restoreFlight, binding laneBinding) {
-			defer func() {
-				s.restoreMu.Lock()
-				delete(s.restores, key)
-				s.restoreMu.Unlock()
-				close(f.done)
-			}()
-			_, lease, report, err := s.branches.EnsureWorkerBranch(flightCtx, binding.descriptor.BindingJobID)
-			if err != nil {
-				f.err = mapBranchLeaseError(err)
+		s.flights.Add(1)
+		binding := *b
+		bg := s.background
+		launch = func() {
+			if bg != nil {
+				bg.Go(ctx, func(flightCtx context.Context) {
+					s.runRestoreFlight(flightCtx, key, flight, binding)
+				})
 				return
 			}
-			root := lease.Root
-			inc := s.incarnations.TokenForLane(root, binding.descriptor.LaneGeneration)
-			lease.Release()
-
-			desc := binding.descriptor
-			desc.State = StateReady
-			desc.Incarnation = inc
-			f.result = RestoreResult{
-				Descriptor:       desc,
-				Restored:         report.Rebuilt,
-				Incarnation:      inc,
-				UnavailableFiles: append([]string(nil), report.Materialize.Unavailable...),
-				SubstitutedFiles: append([]string(nil), report.Materialize.Substituted...),
-				Materialize:      report.Materialize,
-			}
-		}(flight, *b)
+			go s.runRestoreFlight(s.lifeCtx, key, flight, binding)
+		}
 	}
 	s.restoreMu.Unlock()
+	if launch != nil {
+		launch()
+	}
 	if exists && s.restoreJoinHook != nil {
 		s.restoreJoinHook()
 	}
@@ -285,6 +282,50 @@ func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (R
 		return flight.result, flight.err
 	case <-ctx.Done():
 		return RestoreResult{}, ctx.Err()
+	}
+}
+
+func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *restoreFlight, binding laneBinding) {
+	defer s.flights.Done()
+	runCtx, cancel := context.WithCancel(flightCtx)
+	stopLife := context.AfterFunc(s.lifeCtx, cancel)
+	defer stopLife()
+	defer cancel()
+	defer func() {
+		s.restoreMu.Lock()
+		delete(s.restores, key)
+		s.restoreMu.Unlock()
+		close(f.done)
+	}()
+
+	if err := runCtx.Err(); err != nil {
+		f.err = err
+		return
+	}
+	_, lease, report, err := s.branches.EnsureWorkerBranch(runCtx, binding.descriptor.BindingJobID)
+	if err != nil {
+		f.err = mapBranchLeaseError(err)
+		return
+	}
+	if err := runCtx.Err(); err != nil {
+		lease.Release()
+		f.err = err
+		return
+	}
+	root := lease.Root
+	inc := s.incarnations.TokenForLane(root, binding.descriptor.LaneGeneration)
+	lease.Release()
+
+	desc := binding.descriptor
+	desc.State = StateReady
+	desc.Incarnation = inc
+	f.result = RestoreResult{
+		Descriptor:       desc,
+		Restored:         report.Rebuilt,
+		Incarnation:      inc,
+		UnavailableFiles: append([]string(nil), report.Materialize.Unavailable...),
+		SubstitutedFiles: append([]string(nil), report.Materialize.Substituted...),
+		Materialize:      report.Materialize,
 	}
 }
 
