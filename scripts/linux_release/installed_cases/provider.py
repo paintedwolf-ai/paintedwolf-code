@@ -126,6 +126,12 @@ class ProviderFixture:
                 'finish_reason': 'stop' if finished else 'tool_calls'}],
                 'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
 
+    def stream_choices(self, choice):
+        delta = choice['message'].copy()
+        if 'tool_calls' in delta:
+            delta['tool_calls'] = [dict(row, index=i) for i, row in enumerate(delta['tool_calls'])]
+        yield {'index': 0, 'delta': delta, 'finish_reason': choice['finish_reason']}
+
     def __enter__(self):
         fixture = self
 
@@ -174,18 +180,14 @@ class ProviderFixture:
                     completion = fixture.completion(request)
                     if not request.get('stream', False):
                         return self.respond(200, completion)
-                    choice = completion['choices'][0]
-                    delta = choice['message'].copy()
-                    if 'tool_calls' in delta:
-                        delta['tool_calls'] = [dict(row, index=i) for i, row in enumerate(delta['tool_calls'])]
-                    chunk = {**completion, 'object': 'chat.completion.chunk',
-                             'choices': [{'index': 0, 'delta': delta, 'finish_reason': choice['finish_reason']}]}
-                    raw = ('data: ' + json.dumps(chunk) + '\n\ndata: [DONE]\n\n').encode()
                     self.send_response(200)
                     self.send_header('Content-Type', 'text/event-stream')
-                    self.send_header('Content-Length', str(len(raw)))
                     self.end_headers()
-                    self.wfile.write(raw)
+                    for choice in fixture.stream_choices(completion['choices'][0]):
+                        chunk = {**completion, 'object': 'chat.completion.chunk', 'choices': [choice]}
+                        self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+                        self.wfile.flush()
+                    self.wfile.write(b'data: [DONE]\n\n')
                 except (ValueError, TypeError, OSError):
                     self.respond(400, {'error': 'fixture-request-refused'})
 
