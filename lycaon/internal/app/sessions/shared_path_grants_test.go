@@ -362,9 +362,11 @@ func installPathGrant(t *testing.T, ruleGate *settings.RuleApprovalGate, session
 	grant := hitl.ApprovalGrant{
 		GrantedByPersonID: testutil.HostOwner().ID,
 		ID:                hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategoryPath, canonical, projectID, sessionID, hitl.ApprovalGrantWitness{}, nil),
-		Scope:         scope,
-		ChatSessionID: sessionID,
-		ProjectID:     projectID,
+		Scope:             scope,
+		ChatSessionID:     sessionID,
+		ProjectID:         projectID,
+		Title:             "Allow path access",
+		Coverage:          canonical,
 		Predicate: hitl.ApprovalGrantPredicate{
 			Category: hitl.ApprovalGrantCategoryPath,
 			Pattern:  canonical,
@@ -444,10 +446,14 @@ func TestUA04_I2_NativeGateAndBoundaryVerdictAgreement(t *testing.T) {
 				installPathGrant(t, ruleGate, "chat-i2", "proj-i2", hitl.ApprovalGrantScopeChat, g)
 			}
 			tctx, c := boundaryAndNativeContext(t, ruleGate, "chat-i2", "proj-i2", f.projectDir)
-			// Add a configured read deny on outsideDir so read verdicts reflect
+			// Place a configured read deny above home so read verdicts reflect
 			// grants rather than the open-read default on ordinary paths.
+			// For a grant on "/", there is no ancestor above "/", so use the
+			// unmasked boundary directly.
 			cRead := *c
-			cRead.ReadDenyPaths = append(append([]string(nil), c.ReadDenyPaths...), f.outsideDir)
+			if gc.name != "tree_write_root" {
+				cRead.ReadDenyPaths = append(append([]string(nil), c.ReadDenyPaths...), filepath.Dir(f.home))
+			}
 			writeRules := confine.BoundaryOf(c).Filesystem
 			readRules := confine.BoundaryOf(&cRead).Filesystem
 
