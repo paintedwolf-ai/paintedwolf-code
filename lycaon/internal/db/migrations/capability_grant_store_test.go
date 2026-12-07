@@ -219,16 +219,7 @@ func TestCapabilityGrantStoreRewritesStoredPermitsAndNativeAuthority(t *testing.
 		`{"id":"opt_dip","authority":[{"kind":"direct_ip_permit","session_id":"sess-1","tool_call_id":"call-2","action_digest":"act-2","direct_ip_lease":{"ActionDigest":"act-2","RequestDigest":"req-2","ConfinementDigest":"conf-2"}}]},` +
 		`{"id":"opt_cp","authority":[{"kind":"control_plane_permit","session_id":"sess-1","tool_call_id":"call-3","execution_id":"exec-3","action_digest":"act-3","control_plane_access":{"project_id":"proj-1","native_read":true,"binding":{"path":"/state/a","resolved_path":"/state/a","access":"read","subject":"state_tree","parent_identity":"p1","entry_identity":"e1"}}}]}` +
 		`]}}`
-	nativeBody := `{"version":1,"value":{"type":"array","items":[{"type":"object","fields":[` +
-		`{"name":"id","value":{"type":"string","text":"opt_sock"}},` +
-		`{"name":"authority","value":{"type":"array","items":[{"type":"object","fields":[` +
-		`{"name":"kind","value":{"type":"string","text":"socket_permit"}},` +
-		`{"name":"session_id","value":{"type":"string","text":"sess-1"}},` +
-		`{"name":"tool_call_id","value":{"type":"string","text":"call-1"}},` +
-		`{"name":"action_digest","value":{"type":"string","text":"act-1"}},` +
-		`{"name":"sockets","value":{"type":"array","items":[{"type":"object","fields":[` +
-		`{"name":"approved_path","value":{"type":"string","text":"/run/a.sock"}},` +
-		`{"name":"resolved_path","value":{"type":"string","text":"/run/a.sock"}}]}]}}]}]}}]}]}}`
+	nativeBody := `["native_approval_authority",1,["array",[["object",[[["utf8","authority"],["array",[["object",[[["utf8","action_digest"],["utf8","act-1"]],[["utf8","kind"],["utf8","socket_permit"]],[["utf8","session_id"],["utf8","sess-1"]],[["utf8","sockets"],["array",[["object",[[["utf8","approved_path"],["utf8","/run/a.sock"]],[["utf8","resolved_path"],["utf8","/run/a.sock"]]]]]]],[["utf8","tool_call_id"],["utf8","call-1"]]]]]]],[["utf8","id"],["utf8","opt_sock"]]]]]]]`
 	origSum := sha256.Sum256([]byte(nativeBody))
 
 	_, err := database.Exec(`INSERT INTO checkpoints (id, kind, payload_json, authority_format, authority_digest, authority_body) VALUES ('cp-1', 'tool_approval', ?, 'native_approval_authority_v1', ?, ?)`,

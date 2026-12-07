@@ -13,7 +13,7 @@ func (r *SandboxPathGrantRuntime) controlPlaneStore() hitl.CapabilityGrantStore 
 	r.pathGrantsMu.Lock()
 	defer r.pathGrantsMu.Unlock()
 	if r.grantStore == nil {
-		r.grantStore = settings.NewRuleApprovalGate(nil)
+		r.grantStore = settings.NewMemoryCapabilityGrantStore()
 	}
 	return r.grantStore
 }

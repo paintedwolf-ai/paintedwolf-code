@@ -149,7 +149,7 @@ func testUnixSocketRecipientLifetime(t *testing.T, tokens bool) {
 	approvals, err := settings.NewApprovalStoreAt(filepath.Join(root, "approvals.yaml"))
 	testutil.FailErr(t, "approval store", err)
 	defer approvals.Close()
-	authority := settings.NewRuleApprovalGate(approvals, settingstest.EmptySources())
+	authority := settings.NewRuleApprovalGate(approvals, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	runtime := approvalstate.NewSocketCapabilityRuntime(authority)
 	defer runtime.Close()
 	checkpoints := hitl.NewCheckpoints(hitl.NewSQLStore(database), &events.Publisher{Hub: events.NewMemoryHub()}, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}})
@@ -246,7 +246,7 @@ func testUnixSocketRecipientLifetime(t *testing.T, tokens bool) {
 	if tokens {
 		runtime.Close()
 		testutil.FailErr(t, "stop old checkpoint owners", checkpoints.StopExpiryTimers(context.Background()))
-		restartedGate := settings.NewRuleApprovalGate(approvals, settingstest.EmptySources())
+		restartedGate := settings.NewRuleApprovalGate(approvals, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 		restartedRuntime := approvalstate.NewSocketCapabilityRuntime(restartedGate)
 		defer restartedRuntime.Close()
 		restarted := hitl.NewCheckpoints(hitl.NewSQLStore(database), &events.Publisher{Hub: events.NewMemoryHub()}, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}})

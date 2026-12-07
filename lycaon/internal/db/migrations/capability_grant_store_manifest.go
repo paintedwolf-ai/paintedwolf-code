@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const capabilityGrantStoreShape = "0000000000000000000000000000000000000000000000000000000000000000"
+const capabilityGrantStoreShape = "123721b8f6666eb0ce0ad0fc29931a8aef6ee2905cca4ab2ab18f893556652fa"
 
 var capabilityGrantStoreStep = Step{
 	ID:       "capability-grant-store",

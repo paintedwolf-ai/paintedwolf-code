@@ -40,7 +40,7 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 		t.Run(category, func(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create approval store", err)
-			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 			t.Cleanup(gate.Close)
 			handler := New(&httpio.Responder{}, withHost(t, Deps{
 				Settings: &settings.Service{Approvals: store}, Gate: gate,

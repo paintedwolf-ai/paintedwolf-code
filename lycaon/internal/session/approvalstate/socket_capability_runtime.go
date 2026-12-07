@@ -46,7 +46,7 @@ func NewSocketCapabilityRuntime(stores ...hitl.CapabilityGrantStore) *SocketCapa
 		}
 	}
 	if store == nil {
-		store = settings.NewRuleApprovalGate(nil)
+		store = settings.NewMemoryCapabilityGrantStore()
 	}
 	return &SocketCapabilityRuntime{store: store}
 }
