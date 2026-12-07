@@ -167,7 +167,7 @@ function collectMessageBackedEntryKeys(
   keys: Set<string>,
 ): void {
   for (const msg of messages) {
-    if (msg.kind === "workflow_boundary" || msg.workflow_boundary) {
+    if (msg.kind === "workflow_boundary") {
       keys.add(msg.id);
     }
     if (msg.role !== "assistant" && msg.role !== "user") continue;

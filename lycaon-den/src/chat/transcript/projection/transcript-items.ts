@@ -287,7 +287,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "blueprint" || msg.blueprint) {
+    if (msg.kind === "blueprint") {
       const meta = msg.blueprint;
       if (meta) {
         items.push({
@@ -303,7 +303,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "progress_complete" || msg.progress_complete) {
+    if (msg.kind === "progress_complete") {
       items.push({
         kind: "progress_complete",
         key: msg.id,
@@ -312,7 +312,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "progress_update" || msg.progress_update) {
+    if (msg.kind === "progress_update") {
       items.push({
         kind: "progress_update",
         key: msg.id,
@@ -325,14 +325,13 @@ export function messagesToTranscriptItems(
     }
 
     // A worker's decision answer carries the same typed question card as the chat's.
-    if (msg.kind === "workflow_feedback" || msg.kind === "worker_decision_answer" || msg.workflow_feedback) {
+    if (msg.kind === "workflow_feedback" || msg.kind === "worker_decision_answer") {
       const meta = msg.workflow_feedback;
-      const prompt = (meta?.prompt ?? msg.content).trim();
-      if (prompt) {
+      if (meta?.prompt.trim()) {
         items.push({
           kind: "workflow_feedback",
           key: msg.id,
-          meta: meta ?? { prompt, response_type: "text" },
+          meta,
           runId: msg.workflow_run_id,
         });
       } else {
@@ -341,7 +340,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "workflow_explain" || msg.workflow_explain) {
+    if (msg.kind === "workflow_explain") {
       const meta = msg.workflow_explain;
       if (meta) {
         items.push({ kind: "workflow_explain", key: msg.id, meta, runId: msg.workflow_run_id });
