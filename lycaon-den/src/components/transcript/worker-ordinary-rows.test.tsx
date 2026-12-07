@@ -230,7 +230,7 @@ describe("ordinary worker rows rendering", () => {
     const finishedAction: ActionDescriptor = {
       ...startedAction,
       facts: [{ kind: "worker", role: "implementer", state: "complete" }],
-      preview: { kind: "output", lines: ["Fixed parser edge case."] },
+      preview: { kind: "output", lines: [{ text: "Fixed parser edge case." }] },
     };
     const queuedAction: ActionDescriptor = {
       label: "Instruct worker",

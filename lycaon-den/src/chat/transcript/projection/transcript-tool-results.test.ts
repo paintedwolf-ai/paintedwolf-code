@@ -441,7 +441,7 @@ describe("transcript-items", () => {
           assistantMessageId: "assistant-message",
           messageId: "tr1",
           tool: "task",
-          kind: "task" as const,
+          kind: "generic" as const,
           status: "completed" as const,
           args: {
             agent_type: "implementer",
