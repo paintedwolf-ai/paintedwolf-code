@@ -139,19 +139,109 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                 return {"exit_code": 0, "stdout": "", "stderr": ""}
 
             with mock.patch.object(desktop_git_lfs_signing, "SSH_KEYGEN_BIN", str(fake_keygen)), \
-                 mock.patch.object(desktop_git_lfs_signing, "_run_cmd", side_effect=fake_run):
+                 mock.patch.object(desktop_git_lfs_signing, "_run_cmd", side_effect=fake_run), \
+                 mock.patch.object(desktop_git_lfs_signing, "_installed_gui_signing",
+                                   return_value={"explicit_signing": {"signature_verified": True}}):
                 result = desktop.execute(_binding(install_root), "git", "lfs-and-signing", evidence_root)
             doc = json.loads((evidence_root / "git/lfs-and-signing/execution.json").read_text())
             return result, doc
 
-    def test_bundled_lfs_and_ssh_signing_pass_with_honest_gui_unverified(self) -> None:
+    def test_bundled_lfs_and_ssh_signing_pass_after_desktop_proof(self) -> None:
         result, doc = self._run_simulated()
-        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["status"], "passed")
         subs = doc["observations"]["sub_assertions"]
         self.assertEqual(subs["bundled_git_exec_path"], "passed")
         self.assertEqual(subs["lfs_track_commit_smudge_clean"], "passed")
         self.assertEqual(subs["ssh_commit_signing_and_verify"], "passed")
-        self.assertIn("unverified", subs["installed_app_gui_signing_flow"])
+        self.assertEqual(subs["installed_app_gui_signing_flow"], "passed")
+        self.assertTrue(doc["observations"]["installed_app_gui_signing"]["explicit_signing"]["signature_verified"])
+
+    def test_desktop_signing_distinguishes_explicit_action_and_repository_default(self):
+        for signed, unexpected_signature in [(False, False), (False, True), (True, False)]:
+            with self.subTest(signed=signed, unexpected_signature=unexpected_signature):
+                ui, checkbox = mock.MagicMock(), mock.MagicMock()
+                git_chip = mock.MagicMock()
+                git_chip.getState.return_value.contains.return_value = False
+                ui.find.side_effect = [git_chip, checkbox, checkbox]
+                ui._x11_session_env.return_value = None
+                checkbox.getState.return_value.contains.side_effect = [False, True]
+                checkbox.queryAction.return_value.nActions = 1
+                checkbox.queryAction.return_value.doAction.return_value = True
+                name = 'signed' if signed else 'unsigned'
+                word = f'Installed desktop {name} qualification'
+                headers = 'tree test'
+                if signed or unexpected_signature:
+                    headers += '\ngpgsig -----BEGIN SSH SIGNATURE-----'
+                git = mock.Mock(side_effect=['original', 'signed.txt', 'created', word, headers, ''])
+                with tempfile.TemporaryDirectory() as directory:
+                    fixture = Path(directory) / 'signed.txt'
+                    if unexpected_signature:
+                        with self.assertRaisesRegex(CaseFailed, 'without explicit consent'):
+                            desktop_git_lfs_signing._desktop_commit(ui, git, fixture, word, signed=signed)
+                    else:
+                        evidence = desktop_git_lfs_signing._desktop_commit(ui, git, fixture, word, signed=signed)
+                        self.assertEqual(evidence['signature_verified'], signed)
+                        if signed:
+                            git.assert_called_with('verify-commit', 'created')
+                            checkbox.queryAction.return_value.doAction.assert_called_once_with(0)
+                        else:
+                            checkbox.queryAction.assert_not_called()
+                        self.assertEqual(ui.click.call_args_list, [mock.call('Git'), mock.call('Stage & commit')])
+
+    def test_desktop_signing_fixture_preserves_a_preexisting_global_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            guest = Path(directory)
+            config = guest / '.gitconfig'
+            config.write_text('existing configuration', encoding='utf-8')
+            with mock.patch.object(desktop_git_lfs_signing, 'require_owned_guest'), \
+                    mock.patch.object(desktop_git_lfs_signing.Path, 'home', return_value=guest), \
+                    mock.patch.object(desktop_git_lfs_signing, 'InstalledApp') as launch:
+                with self.assertRaisesRegex(CaseUnavailable, 'unused guest Git configuration'):
+                    desktop_git_lfs_signing._installed_gui_signing(
+                        {}, guest / 'git', guest, {}, guest / 'key', guest / 'allowed')
+            launch.assert_not_called()
+            self.assertEqual(config.read_text(encoding='utf-8'), 'existing configuration')
+
+    def test_desktop_signing_fixture_retains_partial_evidence_and_cleans_owned_config(self):
+        app, ui = mock.MagicMock(), mock.MagicMock()
+        app.__enter__.return_value = app
+        ui.__enter__.return_value = ui
+        app.observations = {'capture_complete': True, 'output_limit': False}
+        for refused in [False, True]:
+            with self.subTest(refused=refused), tempfile.TemporaryDirectory() as directory:
+                guest = Path(directory)
+                config = guest / '.gitconfig'
+                unsigned = {'commit': 'unsigned-fixture'}
+                signed = {'commit': 'signed-fixture'}
+
+                def desktop_commit(_ui, _git, fixture, message, *, signed: bool):
+                    self.assertEqual(fixture.read_text(encoding='utf-8'), message + '\n')
+                    self.assertIn(f'signingkey = {guest / "key"}', config.read_text(encoding='utf-8'))
+                    self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+                    if signed and refused:
+                        raise CaseFailed('second fixture refused')
+                    return {'commit': 'signed-fixture'} if signed else unsigned
+
+                with mock.patch.object(desktop_git_lfs_signing, 'require_owned_guest'), \
+                        mock.patch.object(desktop_git_lfs_signing.Path, 'home', return_value=guest), \
+                        mock.patch.object(desktop_git_lfs_signing, 'InstalledApp', return_value=app), \
+                        mock.patch.object(desktop_git_lfs_signing, 'interactive_window', return_value={'visible': True}), \
+                        mock.patch.object(desktop_git_lfs_signing, 'DesktopUI', return_value=ui), \
+                        mock.patch.object(desktop_git_lfs_signing, 'dismiss_first_run_gate'), \
+                        mock.patch.object(desktop_git_lfs_signing, 'run', return_value={'exit_code': 0}), \
+                        mock.patch.object(desktop_git_lfs_signing, '_confirm_open_project_if_prompted'), \
+                        mock.patch.object(desktop_git_lfs_signing, '_poll_project_for_root', return_value={'project': 'owned'}), \
+                        mock.patch.object(desktop_git_lfs_signing, '_run_cmd', return_value={'exit_code': 0, 'stdout': ''}), \
+                        mock.patch.object(desktop_git_lfs_signing, '_desktop_commit', side_effect=desktop_commit):
+                    args = ({}, guest / 'git', guest, {}, guest / 'key', guest / 'allowed')
+                    if refused:
+                        with self.assertRaisesRegex(CaseFailed, 'second fixture refused') as failure:
+                            desktop_git_lfs_signing._installed_gui_signing(*args)
+                        self.assertEqual(failure.exception.observations['unsigned_default_under_local_config'], unsigned)
+                    else:
+                        proof = desktop_git_lfs_signing._installed_gui_signing(*args)
+                        self.assertEqual(proof['explicit_signing'], signed)
+                self.assertFalse(config.exists())
 
     def test_negative_control_fails_when_exec_path_escapes_install_root(self) -> None:
         result, doc = self._run_simulated(escape_exec_path=True)
