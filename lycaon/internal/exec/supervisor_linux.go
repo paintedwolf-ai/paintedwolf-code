@@ -61,6 +61,18 @@ func supervisorStartupError(cmd *exec.Cmd) error {
 	return nil
 }
 
+func peekSupervisorPID(cmd *exec.Cmd) int {
+	if cmd == nil {
+		return 0
+	}
+	if value, ok := supervisorPIDs.Load(cmd); ok {
+		if pid, valid := value.(int); valid && pid > 0 {
+			return pid
+		}
+	}
+	return 0
+}
+
 func takeSupervisorPID(cmd *exec.Cmd) int {
 	if cmd == nil {
 		return 0

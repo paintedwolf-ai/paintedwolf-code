@@ -159,3 +159,40 @@ func TestBrokerAgentVerifyGitHelperPositiveAndNegativeControls(t *testing.T) {
 		t.Fatalf("closed broker must fail closed: verified=%v err=%v", verified, err)
 	}
 }
+
+func TestBrokerAgentVerifyGitHelperGuards(t *testing.T) {
+	callGuard := func(agent *brokerAgent, query *launchbroker.GitHelperQuery) launchbroker.Event {
+		t.Helper()
+		pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			t.Fatalf("socketpair: %v", err)
+		}
+		client := os.NewFile(uintptr(pair[0]), "guard-client")
+		defer func() { _ = client.Close() }()
+		agent.verifyGitHelper(query, pair[1])
+		ev, err := launchbroker.ReadEvent(client)
+		if err != nil {
+			t.Fatalf("ReadEvent: %v", err)
+		}
+		return ev
+	}
+
+	if ev := callGuard(&brokerAgent{calls: map[int]*brokerCall{}}, nil); ev.Error != "missing git helper query" {
+		t.Fatalf("nil query error = %q, want %q", ev.Error, "missing git helper query")
+	}
+
+	validQuery := &launchbroker.GitHelperQuery{
+		PeerPID:     os.Getpid(),
+		ServedPID:   os.Getpid(),
+		ServedStart: 1,
+		HelperPath:  "/bin/true",
+		GitBinary:   "/bin/sh",
+	}
+	if ev := callGuard(&brokerAgent{closing: true, calls: map[int]*brokerCall{}}, validQuery); ev.Error != "broker is closing" {
+		t.Fatalf("closing error = %q, want %q", ev.Error, "broker is closing")
+	}
+
+	if ev := callGuard(&brokerAgent{helperVerifications: maxConcurrentHelperVerifications, calls: map[int]*brokerCall{}}, validQuery); ev.Error != "broker git helper verification limit reached" {
+		t.Fatalf("limit error = %q, want %q", ev.Error, "broker git helper verification limit reached")
+	}
+}
