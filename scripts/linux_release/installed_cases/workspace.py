@@ -176,7 +176,8 @@ def edit_and_find(app, path: Path) -> tuple[dict, dict]:
                 observations['editor_search_keyboard'] = {'physical_vm_keyboard': perform(
                     native['binding'], native['vm_id'], EntryFocus(app, ui, 'Find'), operation='editor-find-needle-v1')}
             else:
-                ui.fill(ui.api.ROLE_ENTRY, 'Find', 'qualification needle')
+                ui.fill(ui.api.ROLE_ENTRY, 'Find', 'qualification needle',
+                        prefer_keyboard=ui._x11_session_env() is not None)
         observations.update(saved_file=disk, normal_find_input_action=True,
             remaining_requirements=['search-result-and-navigation-witness', 'applied-edit-review-interaction',
                                     'owned-project-cleanup'])
