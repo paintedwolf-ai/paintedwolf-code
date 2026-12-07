@@ -322,6 +322,7 @@ func extractEgressRuleSample(body []byte) (shippedEgressRuleSample, bool) {
 // parityRecordHITL is a real CheckpointManager that records every raised card
 // and approves it on demand.
 type parityRecordHITL struct {
+	hitl.CheckpointManager
 	mu       sync.Mutex
 	requests []hitl.CheckpointRequest
 }
@@ -430,12 +431,18 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 	testutil.FailErr(t, "create approval store", err)
 	allowHost := "allowed-rule.example.test"
-	testutil.FailErr(t, "add user allow rule", store.AddGlobalRule(settings.ApprovalRule{
-		Category: settings.ApprovalCategoryHost,
-		Pattern:  allowHost,
-		Effect:   settings.ApprovalEffectAllow,
-	}))
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	_, err = approvalGate.ApplyGrant(hitl.ApprovalGrant{
+		ID:       "grant-i11-allow-host",
+		Scope:    hitl.ApprovalGrantScopeGlobal,
+		Title:    "Allow host",
+		Coverage: allowHost,
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryHost,
+			Pattern:  allowHost,
+		},
+	})
+	testutil.FailErr(t, "apply host allow grant", err)
 
 	mgr := &parityRecordHITL{}
 	exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
@@ -446,21 +453,21 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 
 	confine.SetEgressDetectionSource(testEgressDetectionAdapter{source: egressSource})
 	confine.SetDetectionApprovalPosture(func(confine.EgressCommand) gate.Posture { return currentPosture })
-	confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleMatch {
+	unsetRuleEval := confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, host string) confine.EgressRuleResult {
 		h := strings.ToLower(strings.TrimSpace(host))
 		if denyHosts[h] {
-			return confine.EgressRuleMatch{Effect: confine.EgressRuleDeny, Pattern: h}
+			return confine.EgressRuleResult{Effect: confine.EgressRuleDeny, Pattern: h}
 		}
 		if askHosts[h] {
-			return confine.EgressRuleMatch{Effect: confine.EgressRuleAsk, Pattern: h}
+			return confine.EgressRuleResult{Effect: confine.EgressRuleAsk, Pattern: h}
 		}
-		return confine.EgressRuleMatch{}
+		return confine.EgressRuleResult{}
 	})
 	confine.SetEgressResolver(exec.Network.resolveEgress)
 	t.Cleanup(func() {
 		confine.SetEgressDetectionSource(nil)
 		confine.SetDetectionApprovalPosture(nil)
-		confine.SetEgressRuleEvaluator(nil)
+		unsetRuleEval()
 		confine.SetEgressResolver(nil)
 	})
 
