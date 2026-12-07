@@ -259,7 +259,7 @@ func testUnixSocketRecipientLifetime(t *testing.T, tokens bool) {
 		executor.Capabilities.SetSocketCapabilityRuntime(restartedRuntime)
 		executor.Approvals.SetCheckpointManager(ctx, review, restartedGate)
 		testutil.FailErr(t, "restore unavailable socket intent", restarted.Authority.RestoreChatGrants(ctx))
-		if len(restartedRuntime.ListChatGrants("root-1")) == 0 || len(restartedRuntime.AppliedGrants("root-1")) != 0 {
+		if len(restartedGate.ListGrants("root-1")) == 0 || len(restartedRuntime.AppliedGrants("root-1")) != 0 {
 			t.Fatal("restart lost socket intent or restored stale authority")
 		}
 		beforeRestartReview := review.secretCards

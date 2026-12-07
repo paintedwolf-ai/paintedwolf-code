@@ -72,7 +72,7 @@ func TestBroadAttachedRootsRetainSensitiveReadReview(t *testing.T) {
 			}
 			for _, offer := range review.GrantOffers(action, result) {
 				access := offer.Grant.Predicate.Path
-				if access == nil || access.Tree || access.Access != pathgrant.AccessRead || access.Path != path || offer.DirectoryScope != "" {
+				if access == nil || access.Tree || access.Access != pathgrant.AccessRead || access.Path != pathgrant.Canonical(path) || offer.DirectoryScope != "" {
 					t.Fatalf("protected read authority widened: %+v", offer)
 				}
 			}

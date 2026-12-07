@@ -308,8 +308,18 @@ func grantSSHAuthority(t *testing.T, s *commandProgramSession, agentSock string,
 	testutil.FailErr(t, "capture agent socket", err)
 	t.Cleanup(lease.Close)
 	grant := confine.SocketGrant{ApprovedPath: agentSock, ResolvedPath: fspath.CanonicalPath(agentSock), Binding: lease.Binding()}
-	if !s.h.Server.Admin.Capabilities.Installation.Sockets.GrantChat(s.session, grant, "ssh-agent", "test-agent", "", nil) {
-		t.Fatal("socket grant failed")
+	target := hitl.ApprovalSocketTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}
+	if created, err := s.h.Server.Admin.Capabilities.Installation.Gate.ApplyGrant(hitl.ApprovalGrant{
+		ID:               "ssh-agent",
+		Scope:            hitl.ApprovalGrantScopeChat,
+		ChatSessionID:    s.session,
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
+		ApprovedPath:     grant.ApprovedPath,
+		ResolvedPath:     grant.ResolvedPath,
+		Binding:          grant.Binding,
+		OwnerOperationID: "test-agent",
+	}); err != nil || !created {
+		t.Fatalf("socket grant failed: created=%v err=%v", created, err)
 	}
 }
 

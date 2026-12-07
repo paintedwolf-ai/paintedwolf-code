@@ -584,7 +584,7 @@ func TestCredentialStoreReadAsksInsideAnAttachedHome(t *testing.T) {
 		t.Fatalf("credential read inside home did not ask: %+v", res)
 	}
 	for _, offer := range g.GrantOffers(action, res) {
-		if offer.Grant.Predicate.Path == nil || offer.Grant.Predicate.Path.Tree || offer.Grant.Predicate.Path.Path != path {
+		if offer.Grant.Predicate.Path == nil || offer.Grant.Predicate.Path.Tree || offer.Grant.Predicate.Path.Path != pathgrant.Canonical(path) {
 			t.Fatalf("credential read widened: %+v", offer)
 		}
 	}
