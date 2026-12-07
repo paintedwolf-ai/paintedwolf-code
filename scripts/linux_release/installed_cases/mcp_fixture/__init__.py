@@ -50,11 +50,12 @@ def settled_operation(turn, provider, fixture, name, arguments, evidence):
                     codes=row.get("codes", []), response_observed=marker in row.get("content", ""), idle=idle)
     if name == "command" and selected:
         with _database(turn.app) as db:
-            stored = db.execute("""SELECT status FROM checkpoints WHERE session_id=? AND id=?
+            stored = db.execute("""SELECT status,resolved_by FROM checkpoints WHERE session_id=? AND id=?
                 AND json_extract(payload_json,'$.tool_call_id')=?""", (turn.session_id,selected["id"],call_id)).fetchone()
-        selected["settled_status"] = stored[0] if stored else None
+        selected["settled_status"], selected["resolved_by"] = stored or (None, None)
     return (row["outcome"] == "completed" and idle and evidence["response_observed"] and
-            (name != "command" or bool(selected and selected["settled_status"] == "approved")))
+            (name != "command" or bool(selected and selected["settled_status"] == "approved"
+                                      and selected["resolved_by"] == "human")))
 
 
 def qualify(binding):
@@ -63,7 +64,8 @@ def qualify(binding):
     facts = {"approval": {}, "mcp": {}}
     checks = {"protected_gui_launch_observed": False, "tool_approval_prompt_observed": False,
               "disposable_mcp_server_tool_observed": False}
-    status = "failed"
+    failed = False
+    status = "unverified"
     with Fixture() as fixture, tempfile.TemporaryDirectory(prefix="pw-installed-mcp-") as project:
         try:
             with device_provider(fixture), ProviderFixture.gui([{"name": TOOL, "arguments": ARGS}]) as provider:
@@ -80,14 +82,22 @@ def qualify(binding):
                         ]:
                             try:
                                 checks[check] = settled_operation(turn, provider, fixture, name, args, facts[key])
-                            except (CaseUnavailable, CaseFailed, OSError, ValueError) as error:
+                                failed |= not checks[check]
+                            except CaseFailed as error:
+                                failed = True
+                                facts[key]["error"] = str(error)
+                            except (CaseUnavailable, OSError, ValueError) as error:
                                 facts[key]["error"] = str(error)
                         facts["health"] = app.request("GET", "/health")["status"]
                 facts["provider_errors"] = list(provider.errors)
             checks["disposable_mcp_server_tool_observed"] &= all(method in fixture.events for method in
                                                                  ("initialize", "tools/list", "tools/call"))
             checks["tool_approval_prompt_observed"] &= fixture.events.count("public-read") == 1
-            status = "passed" if all(checks.values()) and facts["health"] == 200 and not facts["provider_errors"] else "unverified"
+            failed |= facts["health"] != 200 or "credential-refused" in fixture.events
+            if failed:
+                status = "failed"
+            elif all(checks.values()) and not facts["provider_errors"]:
+                status = "passed"
         except (OSError, ValueError, RuntimeError) as error:
             facts["error"] = str(error)
             status = "unverified"
