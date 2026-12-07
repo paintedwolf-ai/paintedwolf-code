@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/socketref"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -158,6 +160,11 @@ func AuthorityDeltaKinds() []AuthorityDeltaKind {
 		AuthorityAskQuiet,
 		AuthorityTrustDestination,
 	}
+}
+
+// Valid reports whether k is in the closed authority-delta catalog.
+func (k AuthorityDeltaKind) Valid() bool {
+	return slices.Contains(AuthorityDeltaKinds(), k)
 }
 
 // TrustDestinationDelta names the provider instance and the resolved
