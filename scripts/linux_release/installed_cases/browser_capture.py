@@ -171,6 +171,11 @@ def capture_and_download(binding: dict) -> tuple[str, dict, dict]:
                     except CaseFailed as error:
                         error.observations = {**facts, 'turn': turn.observations}
                         raise
+                    except (ValueError, TypeError, KeyError) as error:
+                        error.observations = {**facts, 'turn': turn.observations,
+                                              'contract_error': f'{type(error).__name__}: {error}'[:512],
+                                              'provider_errors': [str(e)[:256] for e in list(provider.errors)[:4]]}
+                        raise
                     facts['turn'] = turn.observations
                 facts['app'] = app.observations
             roots = scan_roots(project)
