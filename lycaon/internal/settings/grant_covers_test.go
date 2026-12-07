@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -83,7 +84,8 @@ func TestDeviceWriteRootLeaseCoversOtherProject(t *testing.T) {
 	offers := approvalGate.GrantOffers(first, &hitl.ApprovalResult{Decision: askDecision(api.GateOutsideRootsWrite)})
 	var device *hitl.ApprovalGrantOffer
 	for _, offer := range offers {
-		if offer.Grant.Predicate.Category == string(ApprovalCategoryWriteRoot) &&
+		if offer.Grant.Predicate.Category == string(ApprovalCategoryPath) &&
+			offer.Grant.Predicate.Path != nil && offer.Grant.Predicate.Path.Access == pathgrant.AccessWrite &&
 			offer.Scope == hitl.ApprovalGrantScopeDevice {
 			copy := offer
 			device = &copy

@@ -516,8 +516,10 @@ type ApprovalGrant struct {
 	ProjectID string `json:"project_id,omitempty"`
 	// A folder the lease was granted from, for display only. Absent for a project with no folders attached.
 	ProjectDir string `json:"project_dir,omitempty"`
-	// True when the granted target no longer exists on this host — a write_root whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked.
+	// True when the granted target no longer exists on this host — a path grant whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked.
 	Unavailable bool `json:"unavailable,omitempty"`
+	// Canonical path predicate for category path grants.
+	Path *ApprovalGrantPath `json:"path,omitempty"`
 	// Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire.
 	ActionCount int `json:"action_count,omitempty"`
 	// Host resource ids for host_resource leases. Coverage composes per id.
@@ -541,6 +543,15 @@ type ApprovalGrant struct {
 	SessionTitle string `json:"session_title,omitempty"`
 	// Host copy for revoke consequences. Socket grants use "Applies to the next local-service operation. Already-running processes and admitted requests retain access."
 	RevokeAppliesTo string `json:"revoke_applies_to,omitempty"`
+}
+
+// ApprovalGrantPath
+type ApprovalGrantPath struct {
+	// Canonical path covered by this grant.
+	Path   string `json:"path"`
+	Access string `json:"access"`
+	// True when the grant covers the folder and every descendant; false for exact path only.
+	Tree bool `json:"tree"`
 }
 
 // ApprovalGrantRevokeResult

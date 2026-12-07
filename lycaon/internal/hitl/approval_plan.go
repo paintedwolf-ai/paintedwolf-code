@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -216,7 +217,7 @@ type ApprovalAuthorityDelta struct {
 	// ConnectPorts narrows local outbound connections; empty means any local port.
 	ConnectPorts []uint16 `json:"connect_ports,omitempty"`
 	// GrantedPath carries the approved filesystem access.
-	GrantedPath *GrantedPathDelta `json:"granted_path,omitempty"`
+	GrantedPath *pathgrant.Path `json:"granted_path,omitempty"`
 	// AskQuiet carries the quiet key/label installed by a quiet option.
 	AskQuiet *AskQuietDelta `json:"ask_quiet,omitempty"`
 	// TrustDestination carries the provider trust installed by a trust option.
@@ -235,16 +236,6 @@ type AskQuietDelta struct {
 	ID              string                     `json:"id"`
 	Key             string                     `json:"key"`
 	Label           string                     `json:"label"`
-}
-
-// GrantedPathDelta is one filesystem access an approval installs.
-type GrantedPathDelta struct {
-	// Path is absolute.
-	Path string `json:"path" yaml:"path"`
-	// Write distinguishes mutation authority from read authority.
-	Write bool `json:"write,omitempty" yaml:"write,omitempty"`
-	// Tree covers Path and every descendant. Exact grants cover Path only.
-	Tree bool `json:"tree,omitempty" yaml:"tree,omitempty"`
 }
 
 // ApprovalOption is one exact affirmative choice on a plan.

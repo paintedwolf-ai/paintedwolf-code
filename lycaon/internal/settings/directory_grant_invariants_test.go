@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -22,7 +23,7 @@ func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 		Invocation: hitl.ActionInvocation{Tool: "read", Files: []string{file}},
 		Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: t.TempDir(), SessionID: "chat"},
 	}
-	for _, mutation := range []string{"broader lease", "write lease", "exact lease", "broader live grant", "missing lease path"} {
+	for _, mutation := range []string{"broader lease", "write lease", "exact lease", "missing lease path"} {
 		t.Run(mutation, func(t *testing.T) {
 			offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: file, Mode: gate.ModeRead, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsRead}, nil)
 			options := []hitl.ApprovalOption{hitl.GrantOption(offers[0])}
@@ -36,15 +37,13 @@ func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 			testutil.FailErr(t, "compile offered directory authority", compile())
 			switch mutation {
 			case "broader lease":
-				options[0].Authority[1].Grant.GrantedPath.Path = filepath.Dir(folder)
+				options[0].Authority[0].Grant.Predicate.Path.Path = filepath.Dir(folder)
 			case "write lease":
-				options[0].Authority[1].Grant.GrantedPath.Write = true
+				options[0].Authority[0].Grant.Predicate.Path.Access = pathgrant.AccessWrite
 			case "exact lease":
-				options[0].Authority[1].Grant.GrantedPath.Tree = false
+				options[0].Authority[0].Grant.Predicate.Path.Tree = false
 			case "missing lease path":
-				options[0].Authority[1].Grant.GrantedPath = nil
-			case "broader live grant":
-				options[0].Authority[0].GrantedPath.Path = filepath.Dir(folder)
+				options[0].Authority[0].Grant.Predicate.Path = nil
 			}
 			if compile() == nil {
 				t.Fatal("directory presentation concealed different authority")
@@ -72,8 +71,8 @@ func TestBroadAttachedRootsRetainSensitiveReadReview(t *testing.T) {
 				t.Fatalf("root %q concealed protected read %q: %+v", root, path, result)
 			}
 			for _, offer := range review.GrantOffers(action, result) {
-				access := offer.Grant.GrantedPath
-				if access == nil || access.Tree || access.Write || access.Path != path || offer.DirectoryScope != "" {
+				access := offer.Grant.Predicate.Path
+				if access == nil || access.Tree || access.Access != pathgrant.AccessRead || access.Path != path || offer.DirectoryScope != "" {
 					t.Fatalf("protected read authority widened: %+v", offer)
 				}
 			}

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -25,7 +26,7 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	return offers
 }
 
-func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, access hitl.GrantedPathDelta) []hitl.ApprovalGrantOffer {
+func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, access pathgrant.Path) []hitl.ApprovalGrantOffer {
 	ceiling := decision.Reuse().Scope
 	if ceiling == gate.ScopeNone || strings.TrimSpace(target.Path) == "" {
 		return nil
@@ -94,10 +95,11 @@ func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarg
 		if rung.rung == hitl.ApprovalRungDevice {
 			rungCoverage = coverage + hitl.DeviceCoverageSuffix
 		}
+		accessCopy := access
 		grant := hitl.ApprovalGrant{
 			ID:            grantedPathGrantID(action, access, rung.scope, rung.rung),
 			Scope:         rung.scope,
-			Predicate:     hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryPath), Pattern: access.Path},
+			Predicate:     hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryPath), Pattern: access.Path, Path: &accessCopy},
 			ChatSessionID: action.Scope.ChatSession(),
 			ProjectID:     action.Scope.ProjectID,
 			ProjectDir:    action.Scope.ProjectDir,
@@ -109,16 +111,9 @@ func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarg
 			ExpiresWhen:   rung.expires,
 			ReaskWhen:     reaskWhen,
 			Source:        "checkpoint",
-			GrantedPath:   &access,
 		}
-		accessCopy := access
 		grantCopy := grant
 		authority := []hitl.ApprovalAuthorityDelta{{
-			Kind:          hitl.AuthorityGrantedPath,
-			Grant:         &grantCopy,
-			ChatSessionID: action.Scope.ChatSession(),
-			GrantedPath:   &accessCopy,
-		}, {
 			Kind: hitl.AuthorityGenericGrant, Grant: &grantCopy,
 		}}
 		offer := hitl.ApprovalGrantOffer{
@@ -137,11 +132,17 @@ func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarg
 	return offers
 }
 
-func grantedPathAccess(target gate.FileTarget, locations *sensitivepath.Catalog) hitl.GrantedPathDelta {
-	abs := filepath.Clean(strings.TrimSpace(target.Path))
-	write := target.Mode == gate.ModeWrite
-	exact := hitl.GrantedPathDelta{Path: abs, Write: write}
-	if write || target.ProtectedSubject || target.Sensitive {
+func grantedPathAccess(target gate.FileTarget, locations *sensitivepath.Catalog) pathgrant.Path {
+	abs := pathgrant.Canonical(target.Path)
+	if abs == "" {
+		abs = filepath.Clean(strings.TrimSpace(target.Path))
+	}
+	accessMode := pathgrant.AccessRead
+	if target.Mode == gate.ModeWrite {
+		accessMode = pathgrant.AccessWrite
+	}
+	exact := pathgrant.Path{Path: abs, Access: accessMode}
+	if accessMode == pathgrant.AccessWrite || target.ProtectedSubject || target.Sensitive {
 		return exact
 	}
 	// Canonical folders prevent alias-based tree grants.
@@ -169,7 +170,7 @@ func grantedPathAccess(target gate.FileTarget, locations *sensitivepath.Catalog)
 			return exact
 		}
 	}
-	return hitl.GrantedPathDelta{Path: folder, Tree: true}
+	return pathgrant.Path{Path: folder, Access: pathgrant.AccessRead, Tree: true}
 }
 
 // probeTargetFolder stats the canonical spelling of a declared target. The
@@ -181,8 +182,8 @@ func probeTargetFolder(path string) (folder string, exists, isDir bool) {
 	return folder, err == nil, err == nil && info.IsDir()
 }
 
-func grantedPathCoverage(access hitl.GrantedPathDelta) string {
-	if access.Write {
+func grantedPathCoverage(access pathgrant.Path) string {
+	if access.Access == pathgrant.AccessWrite {
 		return hitl.CoverageWritesTo(access.Path)
 	}
 	if access.Tree {
@@ -192,11 +193,11 @@ func grantedPathCoverage(access hitl.GrantedPathDelta) string {
 }
 
 func grantedPathGrantID(
-	action hitl.ProposedAction, access hitl.GrantedPathDelta,
+	action hitl.ProposedAction, access pathgrant.Path,
 	scope hitl.ApprovalGrantScope, rung hitl.ApprovalOptionRung,
 ) string {
 	mode := "read"
-	if access.Write {
+	if access.Access == pathgrant.AccessWrite {
 		mode = "write"
 	}
 	shape := "exact"
@@ -211,9 +212,9 @@ func grantedPathGrantID(
 }
 
 // grantedPathCandidates orders canonical read scopes from the target folder outward.
-func grantedPathCandidates(target gate.FileTarget, locations *sensitivepath.Catalog) []hitl.GrantedPathDelta {
+func grantedPathCandidates(target gate.FileTarget, locations *sensitivepath.Catalog) []pathgrant.Path {
 	access := grantedPathAccess(target, locations)
-	out := []hitl.GrantedPathDelta{access}
+	out := []pathgrant.Path{access}
 	if !access.Tree {
 		return out
 	}
@@ -231,7 +232,7 @@ func grantedPathCandidates(target gate.FileTarget, locations *sensitivepath.Cata
 		if _, exists, isDir := probeTargetFolder(dir); !exists || !isDir {
 			continue
 		}
-		out = append(out, hitl.GrantedPathDelta{Path: dir, Tree: true})
+		out = append(out, pathgrant.Path{Path: dir, Access: pathgrant.AccessRead, Tree: true})
 		if filepath.Dir(dir) == dir {
 			break
 		}

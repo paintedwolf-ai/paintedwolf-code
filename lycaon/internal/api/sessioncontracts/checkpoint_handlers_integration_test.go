@@ -383,11 +383,6 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 	if selected.ID == "" {
 		t.Fatalf("missing device write-root offer: %+v", offers)
 	}
-	chatGrant := hitl.ApprovalGrant{
-		ID: "grant_task_write_root", Scope: hitl.ApprovalGrantScopeChat,
-		Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryWriteRoot, Pattern: proposed},
-		ChatSessionID: sess.ID, Title: hitl.TitleAllowForThisChat,
-	}
 	primaryGate, cited, reasons := hitl.PresentDecision(writeDecision)
 	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
 		Kind: hitl.ApprovalSubjectWriteRootSet, Title: "Allow write access",
@@ -395,15 +390,7 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 	}, hitl.ApprovalPresentation{
 		Action: "Sandbox write access", Impact: "Allow writes under this root.",
 		Gate: primaryGate, Cited: cited,
-	}, reasons, []hitl.ApprovalOption{{
-		ID: selected.ID, Kind: hitl.ApprovalOptionLease, Scope: selected.Scope,
-		Title: selected.Title, Coverage: selected.Coverage, ExpiresWhen: selected.ExpiresWhen,
-		ReaskWhen: selected.ReaskWhen, Rung: selected.Rung, DecisionAction: hitl.ApprovalOptionApprove,
-		Authority: []hitl.ApprovalAuthorityDelta{
-			{Kind: hitl.AuthorityWriteRootChat, Grant: &chatGrant, ChatSessionID: sess.ID, WriteRoots: []string{proposed}},
-			{Kind: hitl.AuthorityGenericGrant, Grant: &selected.Grant},
-		},
-	}}, hitl.FaceContext{})
+	}, reasons, []hitl.ApprovalOption{hitl.GrantOption(selected)}, hitl.FaceContext{})
 	testutil.FailErr(t, "NewApprovalPlan", err)
 	dec, err := chkMgr.RequestCheckpoint(t.Context(), hitl.CheckpointRequest{
 		SessionID: sess.ID, Kind: wire.CheckpointKindToolApproval, Type: hitl.DecisionTypeApprove,
@@ -421,10 +408,6 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 		t.Fatalf("resolve status = %d body = %s", w.Code, w.Body.String())
 	}
 
-	if roots := writeRootRT.SessionWriteRoots(sess.ID); len(roots) != 1 || roots[0] != proposed {
-		t.Fatalf("task write roots = %v want [%s]", roots, proposed)
-	}
-
 	if roots := svc.Approvals.WriteRootsForProject(p.ID); len(roots) != 1 || roots[0] != proposed {
 		t.Fatalf("WriteRootsForProject = %v want [%s]", roots, proposed)
 	}
@@ -440,20 +423,17 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 	if err := json.Unmarshal(listW.Body.Bytes(), &grants); err != nil {
 		testutil.FailErr(t, "decode grants", err)
 	}
-	found, foundTask := false, false
+	found := false
 	for _, g := range grants.Grants {
-		if g.ID == selected.ID && g.Pattern == proposed && g.Category == wire.ApprovalGrantCategoryWriteRoot {
+		if g.ID == selected.ID && g.Pattern == proposed && g.Category == wire.ApprovalGrantCategoryPath && g.Path != nil && g.Path.Access == "write" && g.Path.Tree {
 			found = true
 		}
-		if g.ID == chatGrant.ID && g.Pattern == proposed && g.Scope == wire.ApprovalGrantScopeChat {
-			foundTask = true
-		}
 	}
-	if !found || !foundTask {
-		t.Fatalf("expected durable %q and task %q write_root grants in %+v", selected.ID, chatGrant.ID, grants.Grants)
+	if !found {
+		t.Fatalf("expected durable %q path grant in %+v", selected.ID, grants.Grants)
 	}
 
-	revokeBody := `{"ids":["` + chatGrant.ID + `","` + selected.ID + `"]}`
+	revokeBody := `{"ids":["` + selected.ID + `"]}`
 	revokeReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/approval-grants/revoke", strings.NewReader(revokeBody))
 	revokeReq.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
 	revokeReq.Header.Set("Content-Type", "application/json")

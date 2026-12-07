@@ -9,6 +9,14 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
+	// Path grant record rewrites chat_grants, checkpoints, and approval_operations with bounded write estimates.
+	if len(p.steps) == 10 && p.Target == pathGrantRecordStep.To {
+		last := p.steps[9]
+		if last.ID != pathGrantRecordStep.ID || last.Checksum != pathGrantRecordStep.Checksum || last.To != p.Target || last.From != pathGrantRecordStep.From {
+			return false
+		}
+		p.Target, p.steps = last.From, p.steps[:9]
+	}
 	// Checkpoint family scopes recreates the pending_checkpoint_scopes view without rewriting rows.
 	if len(p.steps) == 9 && p.Target == checkpointFamilyScopesStep.To {
 		last := p.steps[8]

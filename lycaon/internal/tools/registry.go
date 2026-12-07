@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"sync"
 	"sync/atomic"
 
@@ -291,9 +292,9 @@ type InvocationFiles struct {
 	// ResolveProtectedAttachment checks a specifically named file against the current attachments.
 	ResolveProtectedAttachment func(context.Context, string) (string, error) `json:"-"`
 	// ApprovedFileAccess is exact path authority for this invocation only.
-	ApprovedFileAccess []hitl.GrantedPathDelta
+	ApprovedFileAccess []pathgrant.Path
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
-	PreparedFileAccess []hitl.GrantedPathDelta
+	PreparedFileAccess []pathgrant.Path
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
 	GrantedWriteRoots   []string
 	PolicyWriteGrants   []confine.ProtectedPathGrant

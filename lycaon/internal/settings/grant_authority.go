@@ -49,6 +49,11 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		offers := withinReuse(g.packageCoordinateOffers(action, reuse, ownsCard, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
+	predicate := GrantPredicateForAction(action)
+	if action.Invocation.Tool == "write_root" && predicate.Pattern != "" {
+		offers := withinReuse(g.writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
+		return append(offers, g.hostResourceGroupOffers(action, false)...)
+	}
 	// Exact-action reuse takes precedence over family ladders.
 	if reuse.Shape == gate.ReuseExactAction {
 		offers := withinReuse(exactActionGrantOffers(action, reuse, ownsCard, group), reuse)
@@ -59,13 +64,8 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
-	predicate := GrantPredicateForAction(action)
 	if action.Invocation.Tool == "network" && opaqueEgressAction(action.Invocation.Args) && predicate.Pattern != "" {
 		offers := withinReuse(g.opaqueEgressOffers(action, predicate, ownsCard, reuse, group), reuse)
-		return append(offers, g.hostResourceGroupOffers(action, false)...)
-	}
-	if predicate.Category == ApprovalCategoryWriteRoot && predicate.Pattern != "" {
-		offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
 	if gate.IsFilesystem(result.Decision.Primary) {
@@ -163,7 +163,7 @@ func (g *RuleApprovalGate) opaqueEgressOffers(action hitl.ProposedAction, family
 func deviceRungCategory(cat ApprovalCategory) bool {
 	switch cat {
 	case ApprovalCategoryHost, ApprovalCategoryMCP, ApprovalCategoryPath,
-		ApprovalCategoryWriteRoot, ApprovalCategoryHostResource:
+		ApprovalCategoryHostResource:
 		return true
 	default:
 		return false
@@ -253,9 +253,81 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 }
 
 // deviceSpatialCategory is a machine-local subject: device scope matches the
-// named path or catalog ids on any project.
+// named catalog ids on any project.
 func deviceSpatialCategory(cat ApprovalCategory) bool {
-	return cat == ApprovalCategoryHostResource || cat == ApprovalCategoryWriteRoot
+	return cat == ApprovalCategoryHostResource
+}
+
+func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot string, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
+	root := pathgrant.Canonical(rawRoot)
+	if root == "" {
+		root = strings.TrimSpace(rawRoot)
+	}
+	if root == "" {
+		return nil
+	}
+	subject := gate.ReusePredicate
+	if reuse.Shape == gate.ReuseExactAction {
+		subject = gate.ReuseExactAction
+	}
+	witness := hitl.BoundaryWitness(action.Execution.Contained)
+	makeOffer := func(scope hitl.ApprovalGrantScope) hitl.ApprovalGrantOffer {
+		now := time.Now().UTC()
+		idChat, idProject, idWitness := action.Scope.ChatSession(), action.Scope.ProjectID, witness
+		reaskWhen := "the destination, project, tool definition, or confinement changes"
+		if scope == hitl.ApprovalGrantScopeDevice {
+			idWitness = hitl.ApprovalGrantWitness{}
+			idChat, idProject = "", ""
+			reaskWhen = "a different write root is named"
+		}
+		pathPred := &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
+		coverage := "writes within `" + root + "`"
+		grant := hitl.ApprovalGrant{
+			Scope:         scope,
+			Predicate:     hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryPath), Pattern: root, Path: pathPred},
+			ChatSessionID: action.Scope.ChatSession(),
+			ProjectID:     action.Scope.ProjectID,
+			ProjectDir:    action.Scope.ProjectDir,
+			Coverage:      coverage,
+			GrantedAt:     now,
+			Witness:       idWitness,
+			ReaskWhen:     reaskWhen,
+		}
+		var rung hitl.ApprovalOptionRung
+		switch scope {
+		case hitl.ApprovalGrantScopeChat:
+			rung = hitl.ApprovalRungChat
+			grant.Title = hitl.TitleAllowForThisChat
+			grant.ExpiresWhen = hitl.ExpiresWhenChatDeleted
+		case hitl.ApprovalGrantScopeProject:
+			rung = hitl.ApprovalRungProject
+			expires := now.Add(hitl.ProjectLeaseDuration)
+			grant.Title = hitl.TitleAllowForThisProject
+			grant.ExpiresAt = &expires
+			grant.ExpiresWhen = hitl.ExpiresIn7DaysOrRevoked
+		case hitl.ApprovalGrantScopeDevice:
+			rung = hitl.ApprovalRungDevice
+			expires := now.Add(hitl.DeviceLeaseDuration)
+			grant.Title = hitl.TitleAllowOnThisDevice
+			grant.ExpiresAt = &expires
+			grant.ExpiresWhen = hitl.ExpiresIn30DaysOrRevoked
+			grant.ChatSessionID = ""
+		}
+		grant.ID = hitl.ApprovalGrantID(scope, string(ApprovalCategoryPath), root, idChat, idProject, idWitness, nil)
+		return hitl.ApprovalGrantOffer{
+			ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: coverage,
+			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: subject, Grant: grant,
+		}
+	}
+	offers := make([]hitl.ApprovalGrantOffer, 0, 3)
+	if mintsTimeRung {
+		day := hitl.DayRung(makeOffer(dayCarrierScope(reuse, action)))
+		day.Group = group
+		offers = append(offers, day)
+	}
+	offers = append(offers, makeOffer(hitl.ApprovalGrantScopeChat))
+	durable := makeOffer(durableSlotScope(ApprovalCategoryPath, reuse))
+	return append(offers, durableSlotOffer(durable, action, reuse))
 }
 
 // bindPredicateOfferIdentity sets grant-id bindings for one predicate offer.
@@ -280,12 +352,6 @@ func bindPredicateOfferIdentity(
 		default:
 			reaskWhen = "a different host resource is named or the chat is deleted"
 		}
-	case ApprovalCategoryWriteRoot:
-		if scope == hitl.ApprovalGrantScopeDevice {
-			idWitness = hitl.ApprovalGrantWitness{}
-			idChat, idProject = "", ""
-			reaskWhen = "a different write root is named"
-		}
 	case ApprovalCategoryAgentPolicy:
 		idWitness = hitl.ApprovalGrantWitness{}
 		reaskWhen = "a change reaches agent-policy files outside this approval or the chat is deleted"
@@ -306,8 +372,6 @@ func coverageForRule(rule ApprovalRule) string {
 		return "operations on the exact path `" + rule.Pattern + "`"
 	case ApprovalCategoryMCP:
 		return "the `" + rule.Pattern + "` MCP action"
-	case ApprovalCategoryWriteRoot:
-		return "writes within `" + rule.Pattern + "`"
 	case ApprovalCategoryAgentPolicy:
 		return agentPolicyCoverage(rule.Pattern)
 	case ApprovalCategoryHostResource:
@@ -346,7 +410,7 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 		Pattern: grant.Predicate.Pattern, ProjectID: grant.ProjectID, ProjectDir: grant.ProjectDir, Title: grant.Title,
 		Coverage: grant.Coverage, GrantedAt: grant.GrantedAt, ExpiresAt: grant.ExpiresAt,
 		ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Witness: grant.Witness,
-		GrantedPath:  grant.GrantedPath,
+		Path:         clonePathPredicate(grant.Predicate.Path),
 		ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, Unavailable: grant.Unavailable, Source: grant.Source,
 		OwnerOperationID:    grant.OwnerOperationID,
 		GrantedByPersonID:   grant.GrantedByPersonID,
@@ -362,21 +426,60 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 }
 
 func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
-	if grant.GrantedPath != nil && strings.TrimSpace(grant.GrantedPath.Path) != "" {
-		cp := *grant.GrantedPath
+	if grant.Predicate.Path != nil && strings.TrimSpace(grant.Predicate.Path.Path) != "" {
+		cp := *grant.Predicate.Path
 		if canonical := pathgrant.Canonical(cp.Path); canonical != "" {
 			cp.Path = canonical
-		}
-		grant.GrantedPath = &cp
-	}
-	switch ApprovalCategory(grant.Predicate.Category) {
-	case ApprovalCategoryWriteRoot, ApprovalCategoryPath:
-		if canonical := resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir); canonical != "" {
 			grant.Predicate.Pattern = canonical
 		}
-	default:
+		grant.Predicate.Path = &cp
+		return grant
+	}
+	if ApprovalCategory(grant.Predicate.Category) == ApprovalCategoryPath {
+		if canonical := resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir); canonical != "" {
+			grant.Predicate.Pattern = canonical
+			grant.Predicate.Path = &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: false}
+		}
 	}
 	return grant
+}
+
+// PathGrants returns every active path grant visible to session and project,
+// combining chat leases from sessionGrants with durable leases from approvals.yaml.
+func (g *RuleApprovalGate) PathGrants(session, project string) []pathgrant.Path {
+	if g == nil {
+		return nil
+	}
+	session = strings.TrimSpace(session)
+	project = strings.TrimSpace(project)
+	var out []pathgrant.Path
+	if g.grants != nil && session != "" {
+		for _, grant := range g.grants.live(session) {
+			if grant.Predicate.Category != string(ApprovalCategoryPath) || grant.Predicate.Path == nil || grant.Predicate.Path.Path == "" {
+				continue
+			}
+			if project != "" && grant.ProjectID != "" && grant.ProjectID != project {
+				continue
+			}
+			out = append(out, *grant.Predicate.Path)
+		}
+	}
+	if g.store != nil {
+		for _, grant := range g.store.GlobalGrants() {
+			if grant.Category != ApprovalCategoryPath || grant.Path == nil || grant.Path.Path == "" {
+				continue
+			}
+			switch grant.Scope {
+			case hitl.ApprovalGrantScopeDevice:
+				out = append(out, *grant.Path)
+			case hitl.ApprovalGrantScopeProject:
+				if project != "" && grant.ProjectID == project {
+					out = append(out, *grant.Path)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // approvalScopeRef resolves the settings layer an action is evaluated against.
@@ -438,10 +541,10 @@ func (g *RuleApprovalGate) ListGrants(chatSessionID string) []hitl.ApprovalGrant
 func (grant ApprovalGrant) ToDomain() hitl.ApprovalGrant {
 	return hitl.ApprovalGrant{
 		ID: grant.ID, Scope: grant.Scope,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(grant.Category), Pattern: grant.Pattern},
+		Predicate: hitl.ApprovalGrantPredicate{Category: string(grant.Category), Pattern: grant.Pattern, Path: clonePathPredicate(grant.Path)},
 		ProjectID: grant.ProjectID, ProjectDir: grant.ProjectDir, Title: grant.Title, Coverage: grant.Coverage,
 		GrantedAt: grant.GrantedAt, ExpiresAt: grant.ExpiresAt, ExpiresWhen: grant.ExpiresWhen,
-		ReaskWhen: grant.ReaskWhen, Witness: grant.Witness, GrantedPath: grant.GrantedPath,
+		ReaskWhen: grant.ReaskWhen, Witness: grant.Witness,
 		ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, Unavailable: grant.Unavailable, Source: grant.Source,
 		OwnerOperationID:    grant.OwnerOperationID,
 		GrantedByPersonID:   grant.GrantedByPersonID,
