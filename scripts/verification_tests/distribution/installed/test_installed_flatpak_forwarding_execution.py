@@ -51,6 +51,24 @@ class _FakeApp:
 
 
 class FlatpakFileForwardingTests(unittest.TestCase):
+    def test_scrolls_the_selected_offscreen_control_before_activating_it(self):
+        ui = mock.MagicMock()
+        ui.app.process.poll.return_value = None
+        ui.windows.return_value = [("identity", object())]
+        other, selected = mock.MagicMock(), mock.MagicMock()
+        other.name, selected.name = "Other", "External editor"
+        other.getRole.return_value = selected.getRole.return_value = 1
+        ui.descendants.return_value = [other, selected]
+        ui.visible.side_effect = [False, True, True]
+        selected.queryAction.return_value.nActions = 1
+        selected.queryAction.return_value.doAction.return_value = True
+        label = desktop_flatpak._wait_and_activate(
+            ui, {1}, lambda name: name == "External editor", description="External editor"
+        )
+        self.assertEqual(label, "External editor")
+        selected.queryComponent.return_value.scrollTo.assert_called_once_with(ui.api.SCROLL_ANYWHERE)
+        other.queryComponent.assert_not_called()
+
     def test_find_flatpak_editor_entries_parses_file_forwarding_desktop_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             app_dir = Path(tmp)

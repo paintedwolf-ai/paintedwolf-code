@@ -468,14 +468,17 @@ def _wait_and_activate(
             for _identity, window in ui.windows(scan_deadline):
                 for node in ui.descendants(window, scan_deadline):
                     try:
-                        if not ui.visible(node):
-                            continue
                         if node.getRole() not in roles:
                             continue
                         name = (node.name or "").strip()
-                        if name and matcher(name):
-                            if _activate_node(node):
-                                return name
+                        if not name or not matcher(name):
+                            continue
+                        if not ui.visible(node):
+                            if ui.visible(node, require_showing=False):
+                                node.queryComponent().scrollTo(ui.api.SCROLL_ANYWHERE)
+                            continue
+                        if _activate_node(node):
+                            return name
                     except Exception as error:
                         if retry_inventory(ui.app, error):
                             continue
