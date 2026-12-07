@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -333,20 +334,44 @@ func preRunRecipientsReviewed(ctx context.Context, ids []string) bool {
 	return false
 }
 
+// CommandEgressIdentity builds the confine.EgressCommand used by both pre-run
+// egress review and in-run command launches so both paths evaluate identical
+// attribution and detection facts.
+func CommandEgressIdentity(tctx tools.ToolContext, toolName, commandLine string) confine.EgressCommand {
+	identity := confine.EgressCommand{
+		OwnedLoopbackPorts: append([]uint16(nil), tctx.Local.OwnedLoopbackPorts...),
+		SessionID:          tctx.Identity.SessionID,
+		RootSessionID:      tctx.ChatSessionID(),
+		ProjectID:          tctx.Identity.ProjectID,
+		ProjectDir:         tctx.ActiveRootPath(),
+		ToolCallID:         tctx.Identity.ToolCallID,
+		ActionID:           tctx.EffectActionID(),
+		ToolName:           toolName,
+		CommandLine:        commandLine,
+	}
+	if tctx.Files.PackageExecution != nil {
+		identity.DeclaredHosts = append([]string(nil), tctx.Files.PackageExecution.AllowedHosts...)
+		identity.ReducedPackageExecution = true
+	}
+	return identity
+}
+
 func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolContext) []preRunEgressTarget {
+	type endpointKey struct {
+		host string
+		port uint16
+	}
 	var out []preRunEgressTarget
-	seen := map[string]bool{}
-	seenHost := map[string]bool{}
+	seen := map[endpointKey]bool{}
 	cmd := preRunEgressCommand(tool, args, tc)
 
 	addTarget := func(ep egressproxy.Endpoint, recipientIDs []string) {
 		host := strings.ToLower(strings.TrimSpace(ep.Host))
-		key := host + ":" + strconv.Itoa(int(ep.Port))
+		key := endpointKey{host: host, port: ep.Port}
 		if host == "" || seen[key] {
 			return
 		}
 		seen[key] = true
-		seenHost[host] = true
 		out = append(out, preRunEgressTarget{
 			ep:           ep,
 			recipientIDs: recipientIDs,
@@ -355,18 +380,13 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 	}
 
 	if tool == "http_request" {
-		if unixSock, _ := args["unix_socket"].(string); strings.TrimSpace(unixSock) == "" {
-			if rawURL := extractHTTPRequestURL(args); rawURL != "" {
-				if target, err := outboundhttp.NormalizeURL(rawURL); err == nil && target != nil {
-					if ep, ok := httpEndpointForURL(target, args); ok {
-						recipientID, _ := secretmatch.HTTPDestination(target)
-						var ids []string
-						if recipientID != "" {
-							ids = []string{recipientID}
-						}
-						addTarget(ep, ids)
-					}
+		if dest, err := httpaction.ParseRequestTarget(args); err == nil && dest.UnixSocket == "" && dest.URL != nil {
+			if ep, ok := httpEndpointForURL(dest.URL, dest.Method); ok {
+				var ids []string
+				if dest.RecipientID != "" {
+					ids = []string{dest.RecipientID}
 				}
+				addTarget(ep, ids)
 			}
 		}
 	}
@@ -379,7 +399,7 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 			}
 			if strings.Contains(raw, "://") {
 				if target, err := outboundhttp.NormalizeURL(raw); err == nil && target != nil {
-					if ep, ok := httpEndpointForURL(target, nil); ok {
+					if ep, ok := httpEndpointForURL(target, "GET"); ok {
 						recipientID, _ := secretmatch.HTTPDestination(target)
 						var ids []string
 						if recipientID != "" {
@@ -390,12 +410,8 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 				}
 				continue
 			}
-			ep, err := egressproxy.ParseHTTPEndpoint(raw, egressproxy.TransportHTTPRequest)
+			ep, err := egressproxy.ParseHTTPEndpoint(raw, egressproxy.TransportHTTPConnect)
 			if err != nil || ep.Host == "" {
-				continue
-			}
-			// If a bare hostname without explicit port was already added via URL, skip the default-port duplicate.
-			if !strings.Contains(raw, ":") && seenHost[strings.ToLower(strings.TrimSpace(ep.Host))] {
 				continue
 			}
 			addTarget(ep, recipientIDsForHostPort(ep.Host, ep.Port))
@@ -406,62 +422,13 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 }
 
 func preRunEgressCommand(tool string, args map[string]any, tc tools.ToolContext) confine.EgressCommand {
-	commandLine := commandsurface.PrimaryCommandLine(args, nil)
-	if commandLine == "" && len(tc.Invocation.NativeStages) > 0 {
-		parts := make([]string, 0, len(tc.Invocation.NativeStages))
-		for _, stage := range tc.Invocation.NativeStages {
-			if line := strings.TrimSpace(stage.CommandLine); line != "" {
-				parts = append(parts, line)
-			} else if len(stage.Argv) > 0 {
-				parts = append(parts, strings.Join(stage.Argv, " "))
-			}
-		}
-		commandLine = strings.Join(parts, " | ")
+	if tool == "http_request" {
+		return httpaction.EgressAttribution(tc)
 	}
-	return confine.EgressCommand{
-		SessionID:     tc.Identity.SessionID,
-		RootSessionID: tc.ChatSessionID(),
-		ProjectID:     tc.Identity.ProjectID,
-		ProjectDir:    tc.ActiveRootPath(),
-		ToolCallID:    tc.Identity.ToolCallID,
-		Image:         tool,
-		ToolName:      tool,
-		CommandLine:   commandLine,
-		ActionID:      tc.EffectActionID(),
-	}
+	return CommandEgressIdentity(tc, tool, commandsurface.PrimaryCommandLine(args, nil))
 }
 
-func extractHTTPRequestURL(args map[string]any) string {
-	if raw, _ := args["url"].(string); strings.TrimSpace(raw) != "" {
-		return strings.TrimSpace(raw)
-	}
-	switch ops := args["operands"].(type) {
-	case []string:
-		for _, op := range ops {
-			if isHTTPURLCandidate(op) {
-				return strings.TrimSpace(op)
-			}
-		}
-	case []any:
-		for _, raw := range ops {
-			if op, ok := raw.(string); ok && isHTTPURLCandidate(op) {
-				return strings.TrimSpace(op)
-			}
-		}
-	}
-	return ""
-}
-
-func isHTTPURLCandidate(raw string) bool {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return false
-	}
-	lower := strings.ToLower(raw)
-	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
-}
-
-func httpEndpointForURL(target *url.URL, args map[string]any) (egressproxy.Endpoint, bool) {
+func httpEndpointForURL(target *url.URL, method string) (egressproxy.Endpoint, bool) {
 	host := strings.ToLower(strings.TrimSpace(target.Hostname()))
 	if host == "" {
 		return egressproxy.Endpoint{}, false
@@ -474,11 +441,9 @@ func httpEndpointForURL(target *url.URL, args map[string]any) (egressproxy.Endpo
 	if err != nil {
 		return egressproxy.Endpoint{}, false
 	}
-	method := "GET"
-	if args != nil {
-		if m, _ := args["method"].(string); strings.TrimSpace(m) != "" {
-			method = strings.ToUpper(strings.TrimSpace(m))
-		}
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if method == "" {
+		method = "GET"
 	}
 	path := target.EscapedPath()
 	if path == "" {

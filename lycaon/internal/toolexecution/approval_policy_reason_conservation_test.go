@@ -593,6 +593,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		numReadPaths := rng.Intn(3)
 		withDirectIP := rng.Intn(2) == 1
 		withKnownHost := rng.Intn(2) == 1
+		withMultiPortBareHost := isHTTP && withDirectIP && withKnownHost && (iter%4 == 0 || rng.Intn(2) == 1)
 		withHostExec := !isHTTP && rng.Intn(2) == 1
 		withPkgInstall := !isHTTP && !withDirectIP && !withHostExec && rng.Intn(3) == 0
 
@@ -611,14 +612,42 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		h := newUA06Harness(t, rules)
 		h.mgr.chooseRung = hitl.ApprovalRungOnce
 
-		testutil.FailErr(t, "register "+toolName, h.registry.Register(toolName, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		host := fmt.Sprintf("host-%d.example.test", iter)
+		testutil.FailErr(t, "register "+toolName, h.registry.Register(toolName, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+			if withMultiPortBareHost {
+				hopCtx := egressgate.WithAttribution(ctx, confine.EgressCommand{
+					SessionID:     tc.Identity.SessionID,
+					RootSessionID: tc.ChatSessionID(),
+					ProjectID:     tc.Identity.ProjectID,
+					ProjectDir:    tc.ActiveRootPath(),
+					ToolCallID:    tc.Identity.ToolCallID,
+					Image:         "http_request",
+					ToolName:      "http_request",
+					ActionID:      tc.EffectActionID(),
+				})
+				defer confine.ForgetEgressAction(tc.Identity.SessionID, tc.EffectActionID())
+				for _, hopRaw := range []string{
+					fmt.Sprintf("https://%s:8443/resource", host),
+					fmt.Sprintf("https://%s/default-port", host),
+				} {
+					hopURL, parseErr := url.Parse(hopRaw)
+					if parseErr != nil {
+						return "", parseErr
+					}
+					if hopErr := egressgate.AwaitHTTPHop(hopCtx, hopURL, "GET", ""); hopErr != nil {
+						return "", hopErr
+					}
+				}
+			}
 			return "ok", nil
 		}))
 
 		args := map[string]any{}
 		if isHTTP {
-			if withKnownHost {
-				args["url"] = fmt.Sprintf("https://host-%d.example.test/resource", iter)
+			if withMultiPortBareHost {
+				args["url"] = fmt.Sprintf("https://%s:8443/resource", host)
+			} else if withKnownHost {
+				args["url"] = fmt.Sprintf("https://%s/resource", host)
 			} else {
 				args["url"] = "https://example.test/default"
 			}
@@ -651,7 +680,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		if withDirectIP {
 			dip := map[string]any{}
 			if withKnownHost {
-				dip["declared_destinations"] = []any{fmt.Sprintf("host-%d.example.test", iter)}
+				dip["declared_destinations"] = []any{host}
 			}
 			capReq["direct_ip"] = dip
 		}
