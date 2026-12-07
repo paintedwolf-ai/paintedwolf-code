@@ -15,7 +15,9 @@ class RecoveryKeyField(DesktopUI):
                 if card.getRole() != self.api.ROLE_ARTICLE:
                     continue
                 controls = list(self.descendants(card, deadline))
-                has_instance = any(node.name == self.instance for node in controls)
+                has_instance = any("tag:code" in node.getAttributes()
+                                   and node.queryText().getText(0, len(self.instance) + 1) == self.instance
+                                   for node in controls)
                 has_save = any(node.getRole() == self.api.ROLE_PUSH_BUTTON and node.name == "Save key"
                                and self.visible(node) for node in controls)
                 if has_instance and has_save:

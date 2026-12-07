@@ -96,6 +96,8 @@ class RecoveryKeyFieldTests(unittest.TestCase):
             node.name = name
             nodes.append(node)
         window, matched, wrong, save, public_id, other = nodes
+        public_id.getAttributes.return_value = ["tag:code"]
+        public_id.queryText.return_value.getText.return_value = "recovery-selected"
         ui.visible = lambda node: True
         ui.descendants = lambda node, deadline: {window:[matched,wrong,other],matched:[public_id,save],wrong:[other,save]}[node]
         with patch.object(DesktopUI, "windows", return_value=[("owner",window)]):
