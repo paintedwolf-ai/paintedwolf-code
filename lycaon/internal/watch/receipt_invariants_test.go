@@ -137,169 +137,210 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 
 				switch dest {
 				case watch.DestinationRequest:
-					// Sub-case 1: request block via ReserveCollectBatch + FormatCollectedBatch.
-					_, inserted, err := ws.RecordMatch(t.Context(), reg.WatchID, matchInput, nil)
-					testutil.FailErr(t, "record request-block match", err)
-					if !inserted {
-						t.Fatal("match was not inserted")
-					}
-					batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, "req-1")
-					testutil.FailErr(t, "reserve collect batch", err)
-					if !ok || len(batch.Matches) != 1 {
-						t.Fatalf("expected 1 reserved match, got ok=%v matches=%+v", ok, batch.Matches)
-					}
-					m := batch.Matches[0]
-					block := watch.FormatCollectedBatch(batch)
-					wantBlock := expectedWatchBlock(batch.DeliveryID, batch.Matches)
-					if m.ReceiptHandle == "" || block != wantBlock {
-						t.Fatalf("request block mismatch:\n got:\n%s\nwant:\n%s", block, wantBlock)
-					}
-					verifyLedgerWatchMatch(t, repos, sessID, m.ReceiptHandle, m)
-
-					// Sub-case 2: immediate wait via executeWatchWait.
-					reg2, err := ws.Register(t.Context(), watch.RegisterRequest{
-						Owner:      owner,
-						Conditions: []awaitstore.Condition{cond},
-						Delivery:   watch.DeliveryCollect,
-					})
-					testutil.FailErr(t, "register watch 2", err)
-					_, inserted, err = ws.RecordMatch(t.Context(), reg2.WatchID, watch.MatchInput{
-						SourceKind:   sourceKind,
-						OccurrenceID: fmt.Sprintf("occ:wait:%s:2", sourceKind),
-						Outcome:      "matched",
-						Evidence:     map[string]any{"kind": sourceKind, "detail": "immediate-wait"},
-					}, nil)
-					testutil.FailErr(t, "record immediate-wait match", err)
-					if !inserted {
-						t.Fatal("immediate-wait match was not inserted")
-					}
-
-					loop := loopwake.NewLoopEngine()
-					t.Cleanup(func() { loop.ForgetSession(context.Background(), sessID) })
-					toolReg := tools.NewDefaultRegistry()
-					testutil.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(toolReg, loop.Subscriptions, loopwake.WaitToolDeps{
-						Store:   &awaitstore.Store{DB: ws.Database()},
-						Watches: ws,
-						ProfileConditions: map[string]map[string]bool{
-							"implement": {"watch_match": true},
-						},
-						RuntimeContext: t.Context(),
-						WorkerKnown:    func(context.Context, string, string) bool { return true },
-					}))
-					invoker, _ := toolReg.Definition("wait")
-					outCap := &tools.ToolInvocationOut{}
-					rawWait, err := invoker.Handler(t.Context(), map[string]any{
-						"conditions": []any{map[string]any{"kind": "watch_match", "handles": []any{reg2.Handle}}},
-					}, tools.ToolContext{
-						Identity: tools.InvocationIdentity{
-							SessionID: sessID, ProjectID: testdbseed.DefaultProjectID,
-							ToolCallID: "wait-imm-1", Agent: "implement",
-						},
-						Effects: tools.InvocationEffects{Out: outCap},
-					})
-					testutil.FailErr(t, "invoke immediate wait", err)
-					if len(outCap.SourceDeliveries) != 1 {
-						t.Fatalf("expected 1 SourceDeliveryTag on immediate wait, got %+v", outCap.SourceDeliveries)
-					}
-					waitHandle := outCap.SourceDeliveries[0].Handle
-					if !strings.HasPrefix(rawWait, "["+waitHandle+"]\n") {
-						t.Fatalf("immediate wait output did not lead with [%s]:\n%s", waitHandle, rawWait)
-					}
-					jsonPayload := strings.TrimPrefix(rawWait, "["+waitHandle+"]\n")
-					var waitRes loopwake.WaitToolResult
-					testutil.FailErr(t, "unmarshal wait result", json.Unmarshal([]byte(jsonPayload), &waitRes))
-					var report struct {
-						Matches []watch.RecordedMatch `json:"matches"`
-					}
-					testutil.FailErr(t, "unmarshal wait winner report", json.Unmarshal([]byte(waitRes.Conditions[0].Report), &report))
-					if len(report.Matches) != 1 || report.Matches[0].ReceiptHandle != waitHandle {
-						t.Fatalf("unexpected wait report matches: %+v", report.Matches)
-					}
-					verifyLedgerWatchMatch(t, repos, sessID, waitHandle, report.Matches[0])
-
+					verifyI6RequestDestination(t, ws, repos, owner, sessID, reg, cond, sourceKind, matchInput)
 				case watch.DestinationLease:
-					var wokeWinner awaitstore.Condition
-					wokeCalled := false
-					ws.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, winner awaitstore.Condition) {
-						wokeCalled = true
-						wokeWinner = winner
-					})
-					parkRes, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
-						Owner:     owner,
-						Handles:   []string{reg.Handle},
-						AllowPark: true,
-						ParkLease: awaitstore.Lease{
-							SessionID:     sessID,
-							RootSessionID: sessID,
-							ProjectID:     testdbseed.DefaultProjectID,
-							ToolCallID:    "wait-park-1",
-							Deadline:      clock.Now().Add(time.Minute),
-							Conditions:    []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{reg.Handle}}},
-						},
-					})
-					testutil.FailErr(t, "park lease", err)
-					if !parkRes.Parked {
-						t.Fatal("expected wait to park")
-					}
-					_, inserted, err := ws.RecordMatch(t.Context(), reg.WatchID, matchInput, nil)
-					testutil.FailErr(t, "record match settling lease", err)
-					if !inserted || !wokeCalled {
-						t.Fatalf("expected lease wake on match: inserted=%v woke=%v", inserted, wokeCalled)
-					}
-					handles := watch.WinnerMatchReceiptHandles(wokeWinner.Report)
-					if len(handles) != 1 {
-						t.Fatalf("expected 1 receipt handle in lease winner, got %v (report=%s)", handles, wokeWinner.Report)
-					}
-					wakeText := loopwake.WaitEndedText(wokeWinner)
-					if !strings.HasPrefix(wakeText, "["+handles[0]+"]\nWait ended: watch_match") {
-						t.Fatalf("parked wait wake text missing leading tag:\n%s", wakeText)
-					}
-					var report struct {
-						Matches []watch.RecordedMatch `json:"matches"`
-					}
-					testutil.FailErr(t, "unmarshal lease report", json.Unmarshal([]byte(wokeWinner.Report), &report))
-					verifyLedgerWatchMatch(t, repos, sessID, handles[0], report.Matches[0])
-
+					verifyI6LeaseDestination(t, ws, repos, clock, owner, sessID, reg, matchInput)
 				case watch.DestinationAmbientWake:
-					_, inserted, err := ws.RecordMatch(t.Context(), reg.WatchID, matchInput, nil)
-					testutil.FailErr(t, "record wake match", err)
-					if !inserted {
-						t.Fatal("wake match was not inserted")
-					}
-					var dispatchedText string
-					ok, err := watch.TryScheduleAmbientWake(t.Context(), ws, sessID, watch.AmbientWakeGate{
-						DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
-							dispatchedText = text
-							return onAdmitted()
-						},
-					})
-					testutil.FailErr(t, "schedule ambient wake", err)
-					if !ok {
-						t.Fatal("expected ambient wake to dispatch")
-					}
-					handles, err := ws.CommittedWatchMatchHandles(t.Context(), sessID, time.Time{})
-					testutil.FailErr(t, "list committed wake handles", err)
-					if len(handles) != 1 {
-						t.Fatalf("expected 1 committed wake handle, got %v", handles)
-					}
-					var deliveryID string
-					err = ws.Database().QueryRowContext(t.Context(),
-						`SELECT delivery_id FROM watch_deliveries WHERE session_id = ? AND destination_kind = 'ambient_wake' AND state = 'committed'`,
-						sessID).Scan(&deliveryID)
-					testutil.FailErr(t, "load wake delivery id", err)
-					ledger, err := repos.Evidence.LoadLedger(t.Context(), sessID)
-					testutil.FailErr(t, "load wake ledger", err)
-					rec, exists := ledger.Handles[handles[0]]
-					if !exists {
-						t.Fatalf("wake handle %q missing from ledger", handles[0])
-					}
-					wantBlock := fmt.Sprintf("Watch observations (receipt %s):\n- [%s] %s", deliveryID, handles[0], strings.Join(rec.Body, "\n"))
-					if dispatchedText != wantBlock {
-						t.Fatalf("dispatched wake text mismatch:\n got:\n%s\nwant:\n%s", dispatchedText, wantBlock)
-					}
+					verifyI6AmbientWakeDestination(t, ws, repos, sessID, reg, matchInput)
+				case watch.DestinationFinalReceipt:
+					t.Fatalf("unexpected non-model destination %q in ModelDeliveryDestinationsForTest", dest)
 				}
 			})
 		}
+	}
+}
+
+func verifyI6RequestDestination(
+	t *testing.T,
+	ws *watch.Store,
+	repos *store.Repositories,
+	owner watch.Owner,
+	sessID string,
+	reg watch.RegisterReceipt,
+	cond awaitstore.Condition,
+	sourceKind string,
+	matchInput watch.MatchInput,
+) {
+	t.Helper()
+	// Sub-case 1: request block via ReserveCollectBatch + FormatCollectedBatch.
+	_, inserted, err := ws.RecordMatch(t.Context(), reg.WatchID, matchInput, nil)
+	testutil.FailErr(t, "record request-block match", err)
+	if !inserted {
+		t.Fatal("match was not inserted")
+	}
+	batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, "req-1")
+	testutil.FailErr(t, "reserve collect batch", err)
+	if !ok || len(batch.Matches) != 1 {
+		t.Fatalf("expected 1 reserved match, got ok=%v matches=%+v", ok, batch.Matches)
+	}
+	m := batch.Matches[0]
+	block := watch.FormatCollectedBatch(batch)
+	wantBlock := expectedWatchBlock(batch.DeliveryID, batch.Matches)
+	if m.ReceiptHandle == "" || block != wantBlock {
+		t.Fatalf("request block mismatch:\n got:\n%s\nwant:\n%s", block, wantBlock)
+	}
+	verifyLedgerWatchMatch(t, repos, sessID, m.ReceiptHandle, m)
+
+	// Sub-case 2: immediate wait via executeWatchWait.
+	reg2, err := ws.Register(t.Context(), watch.RegisterRequest{
+		Owner:      owner,
+		Conditions: []awaitstore.Condition{cond},
+		Delivery:   watch.DeliveryCollect,
+	})
+	testutil.FailErr(t, "register watch 2", err)
+	_, inserted, err = ws.RecordMatch(t.Context(), reg2.WatchID, watch.MatchInput{
+		SourceKind:   sourceKind,
+		OccurrenceID: fmt.Sprintf("occ:wait:%s:2", sourceKind),
+		Outcome:      "matched",
+		Evidence:     map[string]any{"kind": sourceKind, "detail": "immediate-wait"},
+	}, nil)
+	testutil.FailErr(t, "record immediate-wait match", err)
+	if !inserted {
+		t.Fatal("immediate-wait match was not inserted")
+	}
+
+	loop := loopwake.NewLoopEngine()
+	t.Cleanup(func() { loop.ForgetSession(context.Background(), sessID) })
+	toolReg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(toolReg, loop.Subscriptions, loopwake.WaitToolDeps{
+		Store:   &awaitstore.Store{DB: ws.Database()},
+		Watches: ws,
+		ProfileConditions: map[string]map[string]bool{
+			"implement": {"watch_match": true},
+		},
+		RuntimeContext: t.Context(),
+		WorkerKnown:    func(context.Context, string, string) bool { return true },
+	}))
+	invoker, _ := toolReg.Definition("wait")
+	outCap := &tools.ToolInvocationOut{}
+	rawWait, err := invoker.Handler(t.Context(), map[string]any{
+		"conditions": []any{map[string]any{"kind": "watch_match", "handles": []any{reg2.Handle}}},
+	}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			SessionID: sessID, ProjectID: testdbseed.DefaultProjectID,
+			ToolCallID: "wait-imm-1", Agent: "implement",
+		},
+		Effects: tools.InvocationEffects{Out: outCap},
+	})
+	testutil.FailErr(t, "invoke immediate wait", err)
+	if len(outCap.SourceDeliveries) != 1 {
+		t.Fatalf("expected 1 SourceDeliveryTag on immediate wait, got %+v", outCap.SourceDeliveries)
+	}
+	waitHandle := outCap.SourceDeliveries[0].Handle
+	if !strings.HasPrefix(rawWait, "["+waitHandle+"]\n") {
+		t.Fatalf("immediate wait output did not lead with [%s]:\n%s", waitHandle, rawWait)
+	}
+	jsonPayload := strings.TrimPrefix(rawWait, "["+waitHandle+"]\n")
+	var waitRes loopwake.WaitToolResult
+	testutil.FailErr(t, "unmarshal wait result", json.Unmarshal([]byte(jsonPayload), &waitRes))
+	var report struct {
+		Matches []watch.RecordedMatch `json:"matches"`
+	}
+	testutil.FailErr(t, "unmarshal wait winner report", json.Unmarshal([]byte(waitRes.Conditions[0].Report), &report))
+	if len(report.Matches) != 1 || report.Matches[0].ReceiptHandle != waitHandle {
+		t.Fatalf("unexpected wait report matches: %+v", report.Matches)
+	}
+	verifyLedgerWatchMatch(t, repos, sessID, waitHandle, report.Matches[0])
+}
+
+func verifyI6LeaseDestination(
+	t *testing.T,
+	ws *watch.Store,
+	repos *store.Repositories,
+	clock *testutil.FakeClock,
+	owner watch.Owner,
+	sessID string,
+	reg watch.RegisterReceipt,
+	matchInput watch.MatchInput,
+) {
+	t.Helper()
+	var wokeWinner awaitstore.Condition
+	wokeCalled := false
+	ws.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, winner awaitstore.Condition) {
+		wokeCalled = true
+		wokeWinner = winner
+	})
+	parkRes, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
+		Owner:     owner,
+		Handles:   []string{reg.Handle},
+		AllowPark: true,
+		ParkLease: awaitstore.Lease{
+			SessionID:     sessID,
+			RootSessionID: sessID,
+			ProjectID:     testdbseed.DefaultProjectID,
+			ToolCallID:    "wait-park-1",
+			Deadline:      clock.Now().Add(time.Minute),
+			Conditions:    []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{reg.Handle}}},
+		},
+	})
+	testutil.FailErr(t, "park lease", err)
+	if !parkRes.Parked {
+		t.Fatal("expected wait to park")
+	}
+	_, inserted, err := ws.RecordMatch(t.Context(), reg.WatchID, matchInput, nil)
+	testutil.FailErr(t, "record match settling lease", err)
+	if !inserted || !wokeCalled {
+		t.Fatalf("expected lease wake on match: inserted=%v woke=%v", inserted, wokeCalled)
+	}
+	handles := watch.WinnerMatchReceiptHandles(wokeWinner.Report)
+	if len(handles) != 1 {
+		t.Fatalf("expected 1 receipt handle in lease winner, got %v (report=%s)", handles, wokeWinner.Report)
+	}
+	wakeText := loopwake.WaitEndedText(wokeWinner)
+	if !strings.HasPrefix(wakeText, "["+handles[0]+"]\nWait ended: watch_match") {
+		t.Fatalf("parked wait wake text missing leading tag:\n%s", wakeText)
+	}
+	var report struct {
+		Matches []watch.RecordedMatch `json:"matches"`
+	}
+	testutil.FailErr(t, "unmarshal lease report", json.Unmarshal([]byte(wokeWinner.Report), &report))
+	verifyLedgerWatchMatch(t, repos, sessID, handles[0], report.Matches[0])
+}
+
+func verifyI6AmbientWakeDestination(
+	t *testing.T,
+	ws *watch.Store,
+	repos *store.Repositories,
+	sessID string,
+	reg watch.RegisterReceipt,
+	matchInput watch.MatchInput,
+) {
+	t.Helper()
+	_, inserted, err := ws.RecordMatch(t.Context(), reg.WatchID, matchInput, nil)
+	testutil.FailErr(t, "record wake match", err)
+	if !inserted {
+		t.Fatal("wake match was not inserted")
+	}
+	var dispatchedText string
+	ok, err := watch.TryScheduleAmbientWake(t.Context(), ws, sessID, watch.AmbientWakeGate{
+		DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
+			dispatchedText = text
+			return onAdmitted()
+		},
+	})
+	testutil.FailErr(t, "schedule ambient wake", err)
+	if !ok {
+		t.Fatal("expected ambient wake to dispatch")
+	}
+	handles, err := ws.CommittedWatchMatchHandles(t.Context(), sessID, time.Time{})
+	testutil.FailErr(t, "list committed wake handles", err)
+	if len(handles) != 1 {
+		t.Fatalf("expected 1 committed wake handle, got %v", handles)
+	}
+	var deliveryID string
+	err = ws.Database().QueryRowContext(t.Context(),
+		`SELECT delivery_id FROM watch_deliveries WHERE session_id = ? AND destination_kind = 'ambient_wake' AND state = 'committed'`,
+		sessID).Scan(&deliveryID)
+	testutil.FailErr(t, "load wake delivery id", err)
+	ledger, err := repos.Evidence.LoadLedger(t.Context(), sessID)
+	testutil.FailErr(t, "load wake ledger", err)
+	rec, exists := ledger.Handles[handles[0]]
+	if !exists {
+		t.Fatalf("wake handle %q missing from ledger", handles[0])
+	}
+	wantBlock := fmt.Sprintf("Watch observations (receipt %s):\n- [%s] %s", deliveryID, handles[0], strings.Join(rec.Body, "\n"))
+	if dispatchedText != wantBlock {
+		t.Fatalf("dispatched wake text mismatch:\n got:\n%s\nwant:\n%s", dispatchedText, wantBlock)
 	}
 }
 

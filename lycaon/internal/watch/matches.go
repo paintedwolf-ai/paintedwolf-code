@@ -24,14 +24,14 @@ type MatchInput struct {
 
 // RecordedMatch is a persisted match row.
 type RecordedMatch struct {
-	MatchID      string          `json:"match_id"`
-	WatchID      string          `json:"watch_id"`
-	Handle       string          `json:"handle,omitempty"`
-	Seq          int             `json:"seq"`
-	SourceKind   string          `json:"source_kind"`
-	OccurrenceID string          `json:"occurrence_id"`
-	Outcome      string          `json:"outcome"`
-	Evidence     json.RawMessage `json:"evidence"`
+	MatchID       string          `json:"match_id"`
+	WatchID       string          `json:"watch_id"`
+	Handle        string          `json:"handle,omitempty"`
+	Seq           int             `json:"seq"`
+	SourceKind    string          `json:"source_kind"`
+	OccurrenceID  string          `json:"occurrence_id"`
+	Outcome       string          `json:"outcome"`
+	Evidence      json.RawMessage `json:"evidence"`
 	RetainedRef   string          `json:"retained_ref,omitempty"`
 	Restricted    bool            `json:"restricted,omitempty"`
 	ReceiptHandle string          `json:"receipt_handle,omitempty"`
