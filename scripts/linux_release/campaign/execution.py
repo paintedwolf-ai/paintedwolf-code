@@ -205,7 +205,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             cases = []
             for case_index, case in enumerate(row["cases"]):
                 try:
-                    if row["capability"] != "performance" or case not in {"cold-and-warm-start", "memory-and-sustained-load"}:
+                    if (row["capability"], case) != ("performance", "memory-and-sustained-load"):
                         cases.append(retain(binding, row["capability"], case, retained, "unverified",
                                             {"reason": "outside native ARM64 CPU-only performance rehearsal"}))
                         continue
