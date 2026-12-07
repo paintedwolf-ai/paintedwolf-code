@@ -251,10 +251,10 @@ func coordinatorFindingFromCitedEvidence(item CoordinatorCitedEvidence) WorkerFi
 
 // ResolveCitedEvidenceForWire maps typed citations to host provenance through
 // the resolver that accepted them, so the panel names the record that decided.
-func ResolveCitedEvidenceForWire(roots evidence.CitationRoots, ev evidence.Ledger, cited []CoordinatorCitedEvidence) []api.CitationGroundingCitedEvidence {
+func ResolveCitedEvidenceForWire(roots evidence.CitationRoots, ev CloseoutEvidence, cited []CoordinatorCitedEvidence) []api.CitationGroundingCitedEvidence {
 	var out []api.CitationGroundingCitedEvidence
 	for _, input := range coordinatorCitedEvidenceInputs(cited) {
-		outcome := classifyDraftFinding(roots, input, ev)
+		outcome := classifyDraftFinding(roots, input, ev.Ledger)
 		res := outcome.resolution
 		switch {
 		case outcome.class == closeoutCitationGrounded:
@@ -263,13 +263,14 @@ func ResolveCitedEvidenceForWire(roots evidence.CitationRoots, ev evidence.Ledge
 			continue
 		}
 		out = append(out, api.CitationGroundingCitedEvidence{
-			Handle:   res.Handle,
-			Path:     res.Path,
-			Line:     res.Line,
-			EndLine:  res.EndLine,
-			Excerpt:  res.Excerpt,
-			Verdict:  citedWireVerdict(res),
-			Openable: evidence.IsOpenablePath(roots, res.Path),
+			Handle:     res.Handle,
+			Path:       res.Path,
+			Line:       res.Line,
+			EndLine:    res.EndLine,
+			Excerpt:    res.Excerpt,
+			Verdict:    citedWireVerdict(res),
+			Openable:   evidence.IsOpenablePath(roots, res.Path),
+			ToolCallID: ev.toolCallIDForHandle(res.Handle),
 		})
 	}
 	return out

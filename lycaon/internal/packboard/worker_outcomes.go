@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,8 +50,9 @@ func (counts WorkerOutcomeCounts) Labels() []string {
 	return labels
 }
 
-// FormatNamedWorkerLine renders one orientation row for a named worker.
-func FormatNamedWorkerLine(w api.BoardWorker, includeDetail bool) string {
+// FormatNamedWorkerLineWithSummary renders one orientation row for a named worker
+// using its stored changed-path summary when available.
+func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *workercompletion.ChangedPathSummary, includeDetail bool) string {
 	name := strings.TrimSpace(w.Name)
 	if name == "" {
 		return ""
@@ -78,12 +80,15 @@ func FormatNamedWorkerLine(w api.BoardWorker, includeDetail bool) string {
 		parts = append(parts, "ask: "+q)
 	}
 	if includeDetail {
-		if len(w.ChangedPaths) > 0 {
-			seg := "changed: " + strings.Join(w.ChangedPaths, ",")
-			if w.ChangedOmitted > 0 {
-				seg += fmt.Sprintf(" (+%d)", w.ChangedOmitted)
+		if summary != nil && !summary.Empty() {
+			if seg := workercompletion.FormatChangedPathSummaryInline(*summary); seg != "" {
+				parts = append(parts, seg)
 			}
-			parts = append(parts, seg)
+		} else if len(w.ChangedPaths) > 0 || w.ChangedOmitted > 0 {
+			fallback := workercompletion.SummarizePartialChangedPaths(w.ChangedPaths, w.ChangedOmitted)
+			if seg := workercompletion.FormatChangedPathSummaryInline(fallback); seg != "" {
+				parts = append(parts, seg)
+			}
 		}
 		if about := strings.TrimSpace(w.About); about != "" {
 			parts = append(parts, about)
@@ -96,6 +101,7 @@ func FormatNamedWorkerLine(w api.BoardWorker, includeDetail bool) string {
 func workerStateLinesWithDetail(snapshot api.BoardSnapshot, now time.Time, includeDetail bool) []string {
 	tasks := WorkerTasksFromSnapshot(snapshot)
 	named := NamedWorkersFromSnapshot(snapshot)
+	summaries := ChangedSummariesFromSnapshot(snapshot)
 	var lines []string
 	if len(named) > 0 {
 		shown := named
@@ -103,7 +109,13 @@ func workerStateLinesWithDetail(snapshot api.BoardSnapshot, now time.Time, inclu
 			shown = shown[:MaxOrientationWorkers]
 		}
 		for _, w := range shown {
-			if line := FormatNamedWorkerLine(w, includeDetail); line != "" {
+			var s *workercompletion.ChangedPathSummary
+			if summaries != nil && w.LatestJobID != "" {
+				if found, ok := summaries[w.LatestJobID]; ok {
+					s = &found
+				}
+			}
+			if line := FormatNamedWorkerLineWithSummary(w, s, includeDetail); line != "" {
 				lines = append(lines, line)
 			}
 		}

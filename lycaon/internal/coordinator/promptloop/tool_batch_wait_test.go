@@ -363,7 +363,7 @@ func TestNoteRightAfterDispatchPublishes(t *testing.T) {
 		t.Fatalf("parked=%v refused=%d", parked, refusedWaits(history))
 	}
 	note, ok := noteFor(history, "c1")
-	if !ok || note.Content != "Worker started task#1, waiting on it." || note.Grounding == nil || !note.Grounding.Traced {
+	if !ok || note.Content != "Worker started, waiting on it." || note.Grounding == nil || !note.Grounding.Traced {
 		t.Fatalf("note = %+v", note)
 	}
 	cited := note.Grounding.CitedEvidence
@@ -649,7 +649,7 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 		published                bool
 	}{
 		{name: "redaction shifts the citation's span", secret: "s3cret", text: "The key s3cret lives at [read#1:2].", want: "The key [redacted] lives at [a.go:2](a.go#L2).", published: true},
-		{name: "screened command citation in running prose", secret: "s3cret", text: "The key s3cret was reported by [command#23].", want: "The key [redacted] was reported by command#23.", published: true},
+		{name: "screened command citation in running prose", secret: "s3cret", text: "The key s3cret was reported by [command#23].", want: "The key [redacted] was reported by.", published: true},
 		{name: "redaction removes the citation", secret: "read#1:2", text: "The key lives at [read#1:2]."},
 	}
 	for _, tc := range cases {

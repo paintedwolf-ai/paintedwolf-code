@@ -84,14 +84,6 @@ func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, erro
 			revision = pagedview.Revision{Projection: view.projectionRevision}
 		}
 	}
-	if view.navigation.treeIntent.Filter != "" {
-		if view.filtering.filtered != nil {
-			revision, extent = view.filtering.filtered.Revision()
-		} else {
-			revision = pagedview.Revision{Projection: view.projectionRevision}
-			extent = pagedview.Extent{}
-		}
-	}
 	if err != nil {
 		return wire.SourceView{}, err
 	}

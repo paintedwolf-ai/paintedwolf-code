@@ -1581,9 +1581,8 @@ type CitationGrounding struct {
 	CitedEvidence         []CitationGroundingCitedEvidence  `json:"cited_evidence,omitempty"`
 	EvidenceRecords       []CitationGroundingEvidenceRecord `json:"evidence_records,omitempty"`
 	// How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger.
-	EvidenceRecordCount int                    `json:"evidence_record_count,omitempty"`
-	Verification        *CitationVerification  `json:"verification,omitempty"`
-	InspectionBasis     *SourceInspectionBasis `json:"inspection_basis,omitempty"`
+	EvidenceRecordCount int                   `json:"evidence_record_count,omitempty"`
+	Verification        *CitationVerification `json:"verification,omitempty"`
 }
 
 // CitationGroundingCheck
@@ -1612,6 +1611,8 @@ type CitationGroundingCitedEvidence struct {
 	Verdict CitationVerdict `json:"verdict,omitempty"`
 	// True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false.
 	Openable *bool `json:"openable,omitempty"`
+	// The tool call in this session whose result minted the cited handle. Absent for a worker leg's handle and when that tool result is no longer in the session's history.
+	ToolCallID string `json:"tool_call_id,omitempty"`
 }
 
 // CitationGroundingEvidenceRecord
@@ -4027,7 +4028,9 @@ type GitCommitRequest struct {
 	// Paths to stage; all changes are staged when omitted unless staged_only is true.
 	Paths []string `json:"paths,omitempty"`
 	// Commit only changes already staged in the checkout index.
-	StagedOnly       bool   `json:"staged_only,omitempty"`
+	StagedOnly bool `json:"staged_only,omitempty"`
+	// Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned).
+	Sign             bool   `json:"sign,omitempty"`
 	ExpectedHead     string `json:"expected_head,omitempty"`
 	ExpectedRevision uint64 `json:"expected_revision,omitempty"`
 }
@@ -8367,14 +8370,6 @@ type SourceIndexSummary struct {
 	Roots        []SourceIndexRootSummary `json:"roots"`
 }
 
-// SourceInspectionBasis Source observations delivered since this user request and earlier observations explicitly cited by this report. An empty basis records a sourced conversation with no new or reused source. Older reports may omit this field.
-type SourceInspectionBasis struct {
-	Inspected []CitationGroundingEvidenceRecord `json:"inspected,omitempty"`
-	Reused    []CitationGroundingEvidenceRecord `json:"reused,omitempty"`
-	// Additional source locations beyond the retained sample.
-	Omitted int `json:"omitted,omitempty"`
-}
-
 // SourceInventoryState Project-scoped background source inventory lifecycle. Session creation never waits for this state.
 type SourceInventoryState struct {
 	Status string `json:"status"`
@@ -8748,12 +8743,6 @@ type SourceTreeDisclosure struct {
 	Recursive bool              `json:"recursive"`
 }
 
-// SourceTreeFilter
-type SourceTreeFilter struct {
-	Kind  string `json:"kind"`
-	Query string `json:"query"`
-}
-
 // SourceTreeFrame
 type SourceTreeFrame struct {
 	Kind               string `json:"kind"`
@@ -8762,15 +8751,13 @@ type SourceTreeFrame struct {
 	ProjectionRevision string `json:"projection_revision"`
 	// Ordered section boundaries for this frame's revision, in host row coordinates.
 	Sections []SourceTreeSection `json:"sections"`
-	// Count of collapsed worker workspaces whose contents were not searched by the active filter (D14).
-	UnsearchedWorkspaces int `json:"unsearched_workspaces,omitempty"`
 	// True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh.
 	WorkersUnavailable bool             `json:"workers_unavailable,omitempty"`
 	Extent             SourceViewExtent `json:"extent"`
 	Span               SourceViewSpan   `json:"span"`
 	// Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
 	Target *int64 `json:"target,omitempty"`
-	// Reusable prefix proof for this frame. May be absent for filtered or review projections.
+	// Reusable prefix proof for this frame. May be absent for review projections.
 	Prefix *SourceTreeFramePrefix `json:"prefix,omitempty"`
 	// Largest supplied prefix proven unchanged in this snapshot. Cached rows below end retain their positions; ancestor bounds beyond end require fresh context.
 	RetainedPrefix *SourceTreeFramePrefix `json:"retained_prefix,omitempty"`
@@ -8791,7 +8778,6 @@ type SourceTreeFramePrefix struct {
 // SourceTreeIntent
 type SourceTreeIntent struct {
 	Disclosures []SourceTreeDisclosure `json:"disclosures,omitempty"`
-	Filter      string                 `json:"filter,omitempty"`
 	Review      *SourceTreeReviewScope `json:"review,omitempty"`
 	// Chat whose outside locations are shown. Omit for project folders only.
 	ChatID string `json:"chat_id,omitempty"`

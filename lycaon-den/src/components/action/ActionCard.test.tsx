@@ -11,7 +11,7 @@ import { searchToolPart, toolPartFindCorpus } from "../../chat/tool/tool-part-fi
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import type { CardAction } from "../../chat/action/action-merge.ts";
 import { NetworkActionContext } from "../../chat/network-action-context.ts";
-import { invalidateSourceQueries } from "../../files/source/source-invalidation.ts";
+import { invalidateSourceHistory } from "../../files/source/source-invalidation.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { briefingRecordLinks } from "../../briefing/briefing-evidence.ts";
 import { ActionCard } from "./ActionCard.tsx";
@@ -151,11 +151,11 @@ describe("ActionCard", () => {
     const row = container.querySelector('[data-testid="action-card"] > button')!;
     expect(row.textContent).not.toContain("File observation incomplete");
     expect(get).toHaveBeenCalledWith("project", "chat", "window", expect.any(AbortSignal));
-    invalidateSourceQueries({ projectId: "other" });
+    invalidateSourceHistory({ projectId: "other" });
     expect(get).toHaveBeenCalledTimes(1);
-    invalidateSourceQueries({ projectId: "project" });
+    invalidateSourceHistory({ projectId: "project" });
     await waitFor(() => expect(row.textContent).toContain("File observation incomplete"));
-    invalidateSourceQueries({ projectId: "project" });
+    invalidateSourceHistory({ projectId: "project" });
     expect(get).toHaveBeenCalledTimes(2);
     open(container);
     expect(container.querySelector('[data-kind="source_observation"] dd')?.textContent).toContain("/srv/shared was not observed");
@@ -172,7 +172,7 @@ describe("ActionCard", () => {
     };
     const { container } = render(() => <ActionCard part={part()} action={action} layout="chat" sessionId="chat" projectId="project" client={client} />);
     await get.mock.results[0]?.value.catch(() => {});
-    invalidateSourceQueries({ projectId: "project" });
+    invalidateSourceHistory({ projectId: "project" });
     expect(get).toHaveBeenCalledTimes(1);
     expect(container.textContent).not.toContain("File observation incomplete");
   });

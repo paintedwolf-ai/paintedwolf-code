@@ -158,15 +158,7 @@ func (view *sourceViewRead) treeFrame(r *http.Request, query sourceFrameQuery) (
 		address := treeAddress(*anchor)
 		request.Anchor = &address
 	}
-	var frame sourcetree.Frame
-	if view.navigation.treeIntent.Filter != "" {
-		if view.filtering.filtered == nil {
-			return nil, &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source filter is being prepared."}
-		}
-		frame, err = view.filtering.filtered.Frame(r.Context(), request)
-	} else {
-		frame, err = view.presentation.Frame(r.Context(), request)
-	}
+	frame, err := view.presentation.Frame(r.Context(), request)
 	if err != nil {
 		return nil, err
 	}
