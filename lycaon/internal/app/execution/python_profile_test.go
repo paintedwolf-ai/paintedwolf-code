@@ -90,7 +90,7 @@ func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
 	ctx := sandbox.WithSessionID(t.Context(), sess.ID)
 	owner := h.OwnerCtx(t, ctx)
 	checkpoints := h.Sessions.Checkpoints.(*hitl.Checkpoints)
-	ports := h.Server.Admin.Capabilities.Installation.Loopback
+	ports := h.Sessions.SandboxLoopback
 	rt.Host.Executor.Capabilities.SetLoopbackConnectGate((&session.LocalNetworkCheckpointBroker{Checkpoints: checkpoints, Loopback: ports, Posture: func(string) gate.Posture { return gate.PostureStrict }}).LoopbackGate())
 	testutil.FailErr(t, "register native HTTP", rt.Host.RegisterHTTP(httpaction.Deps{Boundary: rt.Host.Boundary}))
 	var hits [2]atomic.Int32
