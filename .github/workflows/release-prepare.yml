@@ -259,8 +259,9 @@ jobs:
           nix "${nix_options[@]}" --option substituters "" log "$derivation" >/dev/null
           jq -en --arg system "$SYSTEM" --arg source "$(git rev-parse HEAD)" --arg tree "$(git rev-parse 'HEAD^{tree}')" \
             --argjson settings "$(jq '{substituters:.substituters.value, builders:.builders.value, require_sigs:."require-sigs".value}' <<< "$settings")" \
+            --argjson run_id "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             --slurpfile build "$RUNNER_TEMP/nix-build.json" \
-            '{format_version:1, system:$system, source_commit:$source, source_tree:$tree,
+            '{format_version:1, system:$system, source_commit:$source, source_tree:$tree, run_id:$run_id, run_attempt:$attempt,
               settings:$settings, output_preexisting:false, local_build_log:true, output:$build[0][0].outputs.out, derivation:$build[0][0].drvPath}' > "$out/source-build.json"
           xargs nix copy --extra-experimental-features nix-command \
             --to "file://${RUNNER_TEMP}/prepared/cache" < "${RUNNER_TEMP}/prepared/outputs.txt"
