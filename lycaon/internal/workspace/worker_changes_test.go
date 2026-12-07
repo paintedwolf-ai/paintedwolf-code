@@ -84,13 +84,13 @@ func TestComputeWorkerTreeChangesMaterializedBranch(t *testing.T) {
 	roots := []projectroot.RootRef{{ID: rootID, Label: "primary", Path: binding.Root, IsPrimary: true}}
 
 	// 1. Clean branch reports zero files and zero deletions.
-	beforeCalls := WorkerChangeStats().ChangedPathsCalls
+	beforeCalls := workerChangedPathsCalls.Load()
 	cleanSet, err := ComputeWorkerTreeChanges(t.Context(), binding.Root, roots)
 	testutil.FailErr(t, "clean changes", err)
 	if len(cleanSet.Files) != 0 || cleanSet.Deleted != 0 || cleanSet.UnmappedChanges != 0 {
 		t.Fatalf("clean materialized branch = %+v, want empty", cleanSet)
 	}
-	if WorkerChangeStats().ChangedPathsCalls <= beforeCalls {
+	if workerChangedPathsCalls.Load() <= beforeCalls {
 		t.Fatal("expected ChangedPathsCalls counter to increment")
 	}
 
@@ -173,10 +173,10 @@ func TestComputeWorkerTreeChangesLayeredConsumerBranch(t *testing.T) {
 	testutil.FailErr(t, "mkdir", err)
 
 	roots := []projectroot.RootRef{{ID: rootID, Label: "primary", Path: cleanRoot, IsPrimary: true}}
-	beforeDiv := WorkerChangeStats().ComputeDivergenceCalls
+	beforeDiv := workerDivergenceCalls.Load()
 	set, err := ComputeWorkerTreeChanges(t.Context(), cleanRoot, roots)
 	testutil.FailErr(t, "layered changes", err)
-	if WorkerChangeStats().ComputeDivergenceCalls <= beforeDiv {
+	if workerDivergenceCalls.Load() <= beforeDiv {
 		t.Fatal("expected ComputeDivergenceCalls counter to increment")
 	}
 	if set.Deleted != 1 || set.UnmappedChanges != 0 {

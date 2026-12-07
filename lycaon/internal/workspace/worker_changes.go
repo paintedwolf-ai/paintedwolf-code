@@ -50,20 +50,6 @@ var (
 	workerChangedPathsCalls atomic.Int64
 )
 
-// WorkerChangeProducerStats reports cumulative structured producer invocations.
-type WorkerChangeProducerStats struct {
-	ComputeDivergenceCalls int64
-	ChangedPathsCalls      int64
-}
-
-// WorkerChangeStats returns cumulative structured divergence producer call counts.
-func WorkerChangeStats() WorkerChangeProducerStats {
-	return WorkerChangeProducerStats{
-		ComputeDivergenceCalls: workerDivergenceCalls.Load(),
-		ChangedPathsCalls:      workerChangedPathsCalls.Load(),
-	}
-}
-
 // ComputeWorkerTreeChanges computes structured file change marks for a live
 // worker branch against its own base.
 //
