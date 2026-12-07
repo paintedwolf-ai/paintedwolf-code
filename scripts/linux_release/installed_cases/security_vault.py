@@ -26,7 +26,6 @@ def _service_active() -> tuple[bool, str]:
 
 def service_and_password_onboarding(binding: dict) -> tuple[str, dict, dict]:
     """Verify shipped Linux identity_service unattended vault custody (no password fallback exists)."""
-    active, state = _service_active()
     try:
         info = SOCKET.lstat()
         parent = SOCKET.parent.stat()
@@ -37,6 +36,7 @@ def service_and_password_onboarding(binding: dict) -> tuple[str, dict, dict]:
     with InstalledApp(binding) as app:
         window = interactive_window(app)
         health = app.request('GET', '/health')
+        active, state = _service_active()
         streams = app.streams()
     unattended = app.observations.get('onboarding') is None
     service_ok = (active and socket_ok and unattended and health.get('status') == 200
