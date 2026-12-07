@@ -61,12 +61,13 @@ class RecoveryProviderTests(unittest.TestCase):
         app = SimpleNamespace(observations={"engine_identity":{"pid":23}})
         with patch.object(fixture, "DesktopUI", return_value=ui), patch.object(fixture, "dismiss_first_run_gate"), \
                 patch.object(fixture, "open_ai_providers_settings"), patch.object(fixture, "unique_control", side_effect=choose), \
+                patch.object(fixture, "RecoveryKeyField") as target, \
                 patch.object(fixture, "credential_turn", return_value={"tool_call_id":"new-call"}):
             result = fixture.save_and_use(app, object(), ("fixture","recovery-id"))
         self.assertEqual(result["turn"]["tool_call_id"],"new-call")
         self.assertEqual(result["provider_id"], "recovery-id")
-        self.assertEqual(ui.click.call_args_list[-1].args, ("Save key",))
-        self.assertEqual(ui.fill.call_count,1)
+        target.assert_called_once_with(app, "recovery-id")
+        target.return_value.__enter__.return_value.save_fixture_key.assert_called_once()
 
     def test_refused_provider_row_never_receives_a_key(self):
         ui = MagicMock()
