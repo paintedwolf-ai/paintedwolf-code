@@ -163,7 +163,16 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                 git_chip = mock.MagicMock()
                 git_chip.getState.return_value.contains.return_value = False
                 panel = mock.MagicMock()
-                ui.find.side_effect = [git_chip, panel]
+                ui.find.side_effect = [git_chip]
+                ui.api.RELATION_CONTROLLER_FOR = 3
+                region = mock.MagicMock()
+                region.getRelationType.return_value = 3
+                region.getNTargets.return_value = 1
+                region.getTarget.return_value = panel
+                panel.name = 'Git'
+                panel.get_application.return_value = git_chip.get_application.return_value
+                panel.getRole.return_value = ui.api.ROLE_LANDMARK
+                git_chip.getRelationSet.return_value = [region]
                 ui.descendants.return_value = [checkbox]
                 ui.api.ROLE_CHECK_BOX = 7
                 checkbox.name = 'Sign commit'
@@ -195,6 +204,15 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                             ui.api.ROLE_ENTRY, 'Commit message… (⏎ commit · ⇧⏎ newline)', word, prefer_keyboard=False,
                         )
                         self.assertEqual(ui.click.call_args_list, [mock.call('Git'), mock.call('Stage & commit')])
+
+    def test_git_region_rejects_an_ambiguous_control_relationship(self):
+        ui, chip, relation = mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
+        relation.getRelationType.return_value = ui.api.RELATION_CONTROLLER_FOR
+        relation.getNTargets.return_value = 2
+        chip.getRelationSet.return_value = [relation]
+        with self.assertRaisesRegex(CaseUnavailable, 'unique panel'):
+            desktop_git_lfs_signing._git_region(ui, chip)
+        ui.find.assert_not_called()
 
     def test_git_region_requires_a_unique_visible_signing_checkbox(self):
         ui = mock.MagicMock()

@@ -139,6 +139,26 @@ def _require_ok(result: dict, label: str) -> str:
     return result["stdout"]
 
 
+def _git_region(ui, chip):
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        relations = chip.getRelationSet()
+        if len(relations) > 32:
+            raise CaseUnavailable('installed Git control has an unbounded accessibility relation set')
+        for relation in relations:
+            if relation.getRelationType() != ui.api.RELATION_CONTROLLER_FOR:
+                continue
+            if relation.getNTargets() != 1:
+                raise CaseUnavailable('installed Git control does not identify a unique panel')
+            node = relation.getTarget(0)
+            if (node.get_application() == chip.get_application()
+                    and node.getRole() == ui.api.ROLE_LANDMARK and node.name == 'Git'
+                    and ui.visible(node)):
+                return node
+        time.sleep(0.05)
+    return ui.find(ui.api.ROLE_LANDMARK, 'Git')
+
+
 def _find_signing_checkbox(ui, panel):
     controls = []
     matches = []
@@ -171,7 +191,7 @@ def _desktop_commit(ui, git, fixture: Path, message: str, *, signed: bool) -> di
     git_chip = ui.find(ui.api.ROLE_PUSH_BUTTON, 'Git')
     if not git_chip.getState().contains(ui.api.STATE_EXPANDED):
         ui.click('Git')
-    panel = ui.find(ui.api.ROLE_LANDMARK, 'Git')
+    panel = _git_region(ui, git_chip)
     checkbox = _find_signing_checkbox(ui, panel)
     if checkbox.getState().contains(ui.api.STATE_CHECKED):
         raise CaseFailed('installed Git signing control did not default off')
