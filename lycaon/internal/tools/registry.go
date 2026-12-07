@@ -2,7 +2,6 @@
 package tools
 
 import (
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"sync"
 	"sync/atomic"
 
