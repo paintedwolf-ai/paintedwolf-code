@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -603,6 +604,8 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 // store, Saved approvals lists it once, revoking removes both directions at the
 // boundary, and a single-direction grant never covers the other direction.
 func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
+	admissiontest.Enable(t)
+	testutil.RequireConfinement(t, confine.Available())
 	storePath := filepath.Join(t.TempDir(), "approvals.yaml")
 	approvalStore, err := settings.NewApprovalStoreAt(storePath)
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
@@ -754,7 +757,8 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 	if len(autoListed) != 1 {
 		t.Fatalf("auto-grant ListGrants = %d, want 1", len(autoListed))
 	}
-	assertBoundaryPorts(t, "auto-grant before revoke", "chat-auto", "proj-1", true, []uint16{7000}, true, []uint16{7000})
+	// ApprovalsDisabled installs one any-port listen+connect grant.
+	assertBoundaryPorts(t, "auto-grant before revoke", "chat-auto", "proj-1", true, nil, true, nil)
 	revokedAuto, err := gateStore.RevokeGrant(autoListed[0].ID)
 	testutil.FailErr(t, "RevokeGrant auto", err)
 	if !revokedAuto {
