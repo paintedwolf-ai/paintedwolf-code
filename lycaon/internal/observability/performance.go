@@ -310,7 +310,10 @@ func captureRuntimeGauges(in map[string]int64) (map[string]int64, time.Time) {
 	out["catalog_spill_reserved_bytes"] = state.Spill.Reserved
 	out["catalog_spill_reusable_bytes"] = state.Spill.Reusable
 	out["catalog_spill_capacity_bytes"] = state.Spill.Ceiling
-	return out
+	if runtime.GOOS == "linux" {
+		return out, state.SampleTime
+	}
+	return out, time.Now()
 }
 
 // StartRuntimeSampler records resources until ctx or the returned function stops it.
