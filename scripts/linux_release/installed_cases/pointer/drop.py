@@ -55,6 +55,8 @@ def drop_project_file(ui, project: Path, target, env, xdotool):
     )
     try:
         ready = _message(worker.stdout)
+        if ready == {"event": "unavailable", "reason": "gtk3-typelib"}:
+            raise CaseUnavailable("external-drag-source-requires-gtk3-typelib")
         if ready.get("event") != "ready" or any(type(ready.get(key)) is not int for key in ("x", "y")):
             raise CaseUnavailable("external-gtk-drag-source-has-no-owned-window")
         try:
