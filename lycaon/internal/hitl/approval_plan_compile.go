@@ -270,7 +270,8 @@ func redactedFileChanges(changes []api.ApprovalFileChange) []api.ApprovalFileCha
 func packageExecutionSubject(action ProposedAction, title string) ApprovalSubject {
 	execution := action.Execution.PackageExecution
 	if execution == nil {
-		return genericApprovalSubject(action, title)
+		sub, _ := genericApprovalSubject(action, title)
+		return sub
 	}
 	targets := make([]ApprovalTarget, 0, len(execution.Packages))
 	boundary := confine.NewRemotePackageExecutionBoundary(execution.AllowedHosts, execution.ApprovedReadPaths)
