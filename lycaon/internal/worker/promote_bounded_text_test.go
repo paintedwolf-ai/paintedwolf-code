@@ -62,7 +62,6 @@ func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (ap
 		Reject:        mergeRejectFmt(t),
 		SourceLedger:  ledger,
 		SourceHistory: ledger,
-		HostDataDir:   t.TempDir(),
 	}
 
 	out, err := svc.PromoteOverlay(ctx, "parent-1", jobID, api.PromoteOverlayInput{
