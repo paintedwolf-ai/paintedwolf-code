@@ -172,15 +172,16 @@ func (m *recordingCheckpointMgr) reset() {
 }
 
 type ua06Harness struct {
-	root        string
-	store       *settings.ApprovalStore
-	gate        *settings.RuleApprovalGate
-	mgr         *recordingCheckpointMgr
-	directIPRT  *approvalstate.DirectIPCapabilityRuntime
-	writeRootRT *approvalstate.SandboxPathGrantRuntime
-	readPathRT  *approvalstate.SandboxPathGrantRuntime
-	registry    *tools.DefaultRegistry
-	executor    *toolexecution.Executor
+	root          string
+	store         *settings.ApprovalStore
+	gate          *settings.RuleApprovalGate
+	mgr           *recordingCheckpointMgr
+	directIPRT    *approvalstate.DirectIPCapabilityRuntime
+	writeRootRT   *approvalstate.SandboxPathGrantRuntime
+	readPathRT    *approvalstate.SandboxPathGrantRuntime
+	registry      *tools.DefaultRegistry
+	executor      *toolexecution.Executor
+	readDenyPaths []string
 }
 
 func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
@@ -266,6 +267,17 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 			UserGuidance:       res.UserGuidance,
 		}, nil
 	})
+	h := &ua06Harness{
+		root:        root,
+		store:       store,
+		gate:        approvalGate,
+		mgr:         mgr,
+		directIPRT:  directIPRT,
+		writeRootRT: writeRootRT,
+		readPathRT:  readPathRT,
+		registry:    registry,
+		executor:    executor,
+	}
 	executor.Boundary.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, proposed string) (toolexecution.PathPreflightResult, error) {
 		res, err := writeBroker.AuthorizeRead(ctx, command.SandboxReadPathAsk{
 			SessionID:        tc.Identity.SessionID,
@@ -276,6 +288,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 			ToolName:         tool,
 			Command:          fmt.Sprintf("%v", args["command"]),
 			ProposedReadPath: proposed,
+			ReadDenyPaths:    h.readDenyPaths,
 		})
 		if err != nil {
 			return toolexecution.PathPreflightResult{}, err
@@ -287,17 +300,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 			UserGuidance:       res.UserGuidance,
 		}, nil
 	})
-	return &ua06Harness{
-		root:        root,
-		store:       store,
-		gate:        approvalGate,
-		mgr:         mgr,
-		directIPRT:  directIPRT,
-		writeRootRT: writeRootRT,
-		readPathRT:  readPathRT,
-		registry:    registry,
-		executor:    executor,
-	}
+	return h
 }
 
 func (h *ua06Harness) toolContext(callID string) tools.ToolContext {
@@ -459,6 +462,7 @@ func TestUA06ComposedCardInstallAndDeclineSemantics(t *testing.T) {
 
 	// Approve at chat rung: every item's grant is installed, 1 card raised.
 	h := newUA06Harness(t, nil)
+	h.readDenyPaths = []string{outsideRead}
 	h.mgr.chooseRung = hitl.ApprovalRungChat
 	ran := false
 	testutil.FailErr(t, "register command", h.registry.Register("command", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
@@ -485,6 +489,7 @@ func TestUA06ComposedCardInstallAndDeclineSemantics(t *testing.T) {
 
 	// Decline: 1 card raised, 0 grants installed, handler never runs.
 	hDecline := newUA06Harness(t, nil)
+	hDecline.readDenyPaths = []string{outsideRead}
 	hDecline.mgr.decline = true
 	declineRan := false
 	testutil.FailErr(t, "register command", hDecline.registry.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {

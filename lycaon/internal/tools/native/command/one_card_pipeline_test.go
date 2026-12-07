@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -381,8 +382,12 @@ func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 			return af.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
 		})
 		if err != nil {
-			t.Fatalf("seed=%d iter=%d steps=%d (write=%d read=%d directIP=%v host=%v hostExec=%v): invoke error: %v",
-				seed, iter, steps, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, err)
+			var detail any
+			if tr := toolrejection.AsToolReject(err); tr != nil {
+				detail = tr.Data
+			}
+			t.Fatalf("seed=%d iter=%d steps=%d (write=%d read=%d directIP=%v host=%v hostExec=%v): invoke error: %v (data=%+v)",
+				seed, iter, steps, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, err, detail)
 		}
 		if cards := mgr.cardCount(); cards > 1 {
 			t.Fatalf("I5 VIOLATION seed=%d iter=%d steps=%d (write=%d read=%d directIP=%v host=%v hostExec=%v): raised %d cards before run, want <= 1",
