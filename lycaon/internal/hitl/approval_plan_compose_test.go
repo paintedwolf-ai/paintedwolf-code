@@ -3,7 +3,6 @@ package hitl
 import (
 	"errors"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -88,7 +87,8 @@ func TestCapabilityCompositionPreservesIndependentPathAuthority(t *testing.T) {
 	for i, review := range []*PreparedApproval{write, read} {
 		want := review.Request.ApprovalPlan.Options[0].Authority[0]
 		got := option.Authority[i]
-		if got.Kind != want.Kind || !slices.Equal(got.ReadPaths, want.ReadPaths) || !slices.Equal(got.WriteRoots, want.WriteRoots) || got.Grant.ID != want.Grant.ID || got.Grant.Scope != want.Grant.Scope {
+		if got.Kind != want.Kind || got.Grant == nil || want.Grant == nil || got.Grant.Predicate.Path == nil || want.Grant.Predicate.Path == nil ||
+			*got.Grant.Predicate.Path != *want.Grant.Predicate.Path || got.Grant.ID != want.Grant.ID || got.Grant.Scope != want.Grant.Scope {
 			t.Fatalf("composition changed path authority: %+v versus %+v", got, want)
 		}
 	}

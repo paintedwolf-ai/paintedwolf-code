@@ -19,7 +19,7 @@ func TestEffectPermitMigrationPreservesDeclaredAuthorityVocabulary(t *testing.T)
 	once := hitl.CurrentActionOption()
 	grant := hitl.ApprovalGrant{ID: "fixture-grant", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "fixture-session", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryActionSet, Pattern: "fixture"}, Title: hitl.TitleAllowForThisChat, Coverage: "fixture action", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "the action changes"}
 	offer := hitl.ApprovalGrantOffer{ID: grant.ID, Rung: hitl.ApprovalRungChat, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage, ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Grant: grant}
-	trustGrant := hitl.ApprovalGrant{ID: "fixture-trust", Scope: hitl.ApprovalGrantScopeDevice, Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryTrustDestination, Pattern: "fixture-destination"}, Title: "Trust destination", Coverage: "fixture destination", ExpiresWhen: hitl.ExpiresWhenRevoked, ReaskWhen: "the destination changes"}
+	trustGrant := hitl.ApprovalGrant{ID: "fixture-trust", Scope: hitl.ApprovalGrantScopeDevice, Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryTrustDestination, Pattern: "fixture-destination"}, Title: "Trust destination", Coverage: "fixture destination", ExpiresWhen: "when revoked", ReaskWhen: "the destination changes"}
 	trustOpt := hitl.GrantOption(hitl.ApprovalGrantOffer{
 		ID: trustGrant.ID, Rung: hitl.ApprovalRungDevice, Scope: hitl.ApprovalGrantScopeDevice,
 		Title: trustGrant.Title, Coverage: trustGrant.Coverage, ExpiresWhen: trustGrant.ExpiresWhen, ReaskWhen: trustGrant.ReaskWhen,
