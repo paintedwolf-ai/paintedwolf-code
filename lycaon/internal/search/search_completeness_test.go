@@ -167,6 +167,59 @@ func TestProjectLifecycleEvidenceWorkerManifestXMLEnvelope(t *testing.T) {
 	}
 }
 
+func TestProjectLifecycleEvidenceWorkerManifestChangedSummary(t *testing.T) {
+	fixedTime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	cases := []struct {
+		name    string
+		content string
+		want    []string
+	}{
+		{
+			name: "xml_proof_changed_sample",
+			content: `<task job_id="job-2" state="open">
+  <summary>Worker leg completed</summary>
+  <proof_json>{"changed":{"files":2,"deleted":0,"directories":0,"sample":["src/x.go","src/y.go"]}}</proof_json>
+  <report_json>{"files_modified":["src/z.go"]}</report_json>
+</task>`,
+			want: []string{"src/x.go", "src/y.go", "src/z.go"},
+		},
+		{
+			name:    "json_proof_changed_sample",
+			content: `{"changed":{"files":1,"sample":["pkg/top.go"]}}`,
+			want:    []string{"pkg/top.go"},
+		},
+		{
+			name:    "json_envelope_proof_changed_sample",
+			content: `{"proof":{"changed":{"files":1,"sample":["pkg/env.go"]}}}`,
+			want:    []string{"pkg/env.go"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := api.Message{
+				ID:      "w-" + tc.name,
+				Role:    api.MessageRoleTool,
+				Content: tc.content,
+				WorkerSummary: &api.WorkerSummaryMeta{
+					WorkerID: "job-2",
+					Status:   api.WorkerSummaryStatusComplete,
+				},
+				CreatedAt: fixedTime,
+			}
+			rows := ProjectLifecycleEvidence("proj", "sess", msg)
+			got := map[string]bool{}
+			for _, row := range rows {
+				got[row.Path] = true
+			}
+			for _, wantPath := range tc.want {
+				if !got[wantPath] {
+					t.Fatalf("missing lifecycle evidence row for %q in %+v", wantPath, rows)
+				}
+			}
+		})
+	}
+}
+
 func TestProjectDraftVersionIndexesOutcome(t *testing.T) {
 	rows := ProjectDraftVersion("proj", "sess", "slot-1", api.DraftVersion{
 		VersionIndex: 0,
