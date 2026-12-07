@@ -420,3 +420,39 @@ describe("formatGrantExpiry", () => {
     expect(formatGrantExpiry("not-a-date", now)).toBe("—");
   });
 });
+
+describe("savedApprovalRowView host and local_port detail lines", () => {
+  it("always populates a second line for host and local_port rows", () => {
+    const hostRow = savedApprovalRowView(
+      grant({
+        id: "h1",
+        category: "host",
+        scope: "chat",
+        coverage: "",
+        subject: {
+          kind: "destination_set",
+          title: "www.gutenberg.org",
+          targets: [{ kind: "destination", label: "www.gutenberg.org", details: { pattern: "www.gutenberg.org", port: 0 } }],
+        },
+      }),
+    );
+    expect(hostRow.subject).toBe("www.gutenberg.org");
+    expect(hostRow.allows).toBe("Outbound requests to www.gutenberg.org");
+
+    const portRow = savedApprovalRowView(
+      grant({
+        id: "p1",
+        category: "local_port",
+        scope: "chat",
+        coverage: "",
+        subject: {
+          kind: "local_port",
+          title: "8765 (listen, connect)",
+          targets: [{ kind: "local_port", label: "8765 (listen, connect)", details: { port: 8765, listen: true, connect: true } }],
+        },
+      }),
+    );
+    expect(portRow.subject).toBe("8765 (listen, connect)");
+    expect(portRow.allows).toBe("Listen and connect on localhost:8765");
+  });
+});

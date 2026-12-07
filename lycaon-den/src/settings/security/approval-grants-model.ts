@@ -174,10 +174,56 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     };
   }
 
+  if (grant.category === "host") {
+    const subject = grant.subject.title || primary?.label || "";
+    const pattern = detailString(primary?.details, "pattern") ?? subject;
+    const port = detailNumber(primary?.details, "port");
+    const fallback = port && port > 0
+      ? `Outbound requests to ${pattern}:${port}`
+      : `Outbound requests to ${pattern}`;
+    return {
+      subject,
+      chips: [],
+      allows: withDeviceScope(grant.coverage || grant.subject.summary || fallback),
+      scope,
+      recipients: [],
+      isActionSet: false,
+    };
+  }
+
+  if (grant.category === "local_port") {
+    const subject = grant.subject.title || primary?.label || "";
+    const anyPort = detailBoolean(primary?.details, "any_port") === true;
+    const port = detailNumber(primary?.details, "port");
+    const listen = detailBoolean(primary?.details, "listen") === true;
+    const connect = detailBoolean(primary?.details, "connect") === true;
+    const actions = listen && connect
+      ? "Listen and connect on"
+      : listen
+        ? "Listen on"
+        : connect
+          ? "Connect to"
+          : "Local access on";
+    const where = anyPort
+      ? "any local port"
+      : port && port > 0
+        ? `localhost:${port}`
+        : subject;
+    const fallback = `${actions} ${where}`;
+    return {
+      subject,
+      chips: [],
+      allows: withDeviceScope(grant.coverage || grant.subject.summary || fallback),
+      scope,
+      recipients: [],
+      isActionSet: false,
+    };
+  }
+
   return {
     subject: grant.subject.title || primary?.label || "",
     chips: [],
-    allows: withDeviceScope(grant.coverage),
+    allows: withDeviceScope(grant.coverage || grant.subject.summary || ""),
     scope,
     recipients: [],
     isActionSet: false,

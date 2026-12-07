@@ -176,6 +176,11 @@ export function SavedApprovalReviewGrantRow(props: {
   onRevoke: (grant: ApprovalGrant) => void;
 }) {
   const row = () => savedApprovalRowView(props.grant);
+  const title = () => {
+    if (row().chips.length > 0) return GRANT_KIND_LABELS[props.grant.category];
+    return row().subject || GRANT_KIND_LABELS[props.grant.category];
+  };
+  const metaDetail = () => row().allows || GRANT_KIND_LABELS[props.grant.category];
   return (
     <li
       class={["den-settings-pref-row den-saved-approvals-priority-row", { "den-saved-approvals-row--expired": props.grant.expired === true }]}
@@ -185,17 +190,17 @@ export function SavedApprovalReviewGrantRow(props: {
     >
       <div class="den-saved-approvals-priority-content">
         <span class="den-saved-approvals-priority-title">
-          {props.grant.title} {renderRowBadges(props.grant)}
+          {title()} {renderRowBadges(props.grant)}
         </span>
         <span class="den-saved-approvals-priority-meta">
-          {row().scope}
-          <span aria-hidden="true">·</span>
-          {row().allows || GRANT_KIND_LABELS[props.grant.category]}
+          {`${row().scope} · ${metaDetail()}`}
         </span>
-        <Show when={row().subject && !row().isActionSet && row().chips.length === 0}>
-          <code class="den-saved-approvals-priority-pattern">
-            {row().subject}
-          </code>
+        <Show when={row().chips.length > 0}>
+          <span class="den-saved-approvals-what">
+            <For each={row().chips}>
+              {(id) => <span class="den-saved-approvals-rchip">{id}</span>}
+            </For>
+          </span>
         </Show>
         <Show when={row().recipients.length > 0}>
           <span class="den-saved-approvals-priority-detail" data-testid="saved-secret-recipients">
