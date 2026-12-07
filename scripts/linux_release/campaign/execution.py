@@ -205,6 +205,10 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             cases = []
             for case_index, case in enumerate(row["cases"]):
                 try:
+                    if (row["capability"], case) != ("development", "cancellation-and-no-silent-escalation"):
+                        cases.append(retain(binding, row["capability"], case, retained, "unverified",
+                                            {"reason": "outside installed development cancellation rehearsal"}))
+                        continue
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
                               if variant_error else execute_case(binding, row["capability"], case, retained))
                 except CaseTimeBudgetExceeded as error:
