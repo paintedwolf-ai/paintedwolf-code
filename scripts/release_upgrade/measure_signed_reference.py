@@ -52,10 +52,23 @@ def engine_boot_records(config):
 
 def sample_tool_runtime(stack, work):
     stack.capture_owned()
-    engines = [(pid, identity) for pid, (identity, kind) in stack.owned.items()
-               if kind == 2 and process_identity(pid) == identity]
+    engines = []
+    candidates = 0
+    for pid, (identity, kind) in stack.owned.items():
+        if kind != 2 or process_identity(pid) != identity:
+            continue
+        candidates += 1
+        row = subprocess.run(["/bin/ps", "-ww", "-p", str(pid), "-o", "ppid=,command="],
+                             capture_output=True, text=True, timeout=2, check=False)
+        fields = row.stdout.strip().split(None, 1)
+        if row.returncode or len(fields) != 2 or not fields[0].isdigit():
+            continue
+        parent = stack.owned.get(int(fields[0]))
+        if parent and parent[1] == 1 and fields[1].endswith(" serve"):
+            engines.append((pid, identity))
     if len(engines) != 1:
-        return {"outcome": "engine_not_uniquely_observed"}
+        return {"outcome": "engine_not_uniquely_observed", "engine_candidates": candidates,
+                "serving_candidates": len(engines)}
     pid, identity = engines[0]
     output = work / "tool-runtime.sample"
     try:
