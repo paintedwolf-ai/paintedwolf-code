@@ -1,1 +1,5 @@
-mentions: ["instruct_worker", "task"]
+steps:
+  - tool: "instruct_worker"
+    say: "If this belongs to a running worker's job, send it with {{ call }}."
+  - tool: "task"
+    say: "If it is separate work, dispatch it with {{ call }}."
