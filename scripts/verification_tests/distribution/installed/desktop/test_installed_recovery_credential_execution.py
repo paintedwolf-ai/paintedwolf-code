@@ -74,8 +74,8 @@ class RecoveryCredentialTests(unittest.TestCase):
         ui.__enter__.return_value.click.side_effect = note("public_restore")
         self.enterContext(patch.object(case,"DesktopUI",return_value=ui))
         self.enterContext(patch.object(case,"restored",side_effect=note("restored")))
-        self.enterContext(patch.object(case,"reconnect_credential_turn",side_effect=note("reconnect",({
-            "turn":{"tool_call_id":target_id},"default_model":{"provider_id":selected},"window":{"visible":True}}, {}))))
+        self.enterContext(patch.object(case,"restored_credential_turn",side_effect=note("reconnect",{
+            "turn":{"tool_call_id":target_id},"default_model":{"provider_id":selected},"window":{"visible":True},"authenticated_discovery":True})))
         return case.run({"case_inputs":{"recovery":case.FIXTURE}})
 
     def test_authenticated_turn_occurs_after_the_snapshot_and_after_restoration(self):
