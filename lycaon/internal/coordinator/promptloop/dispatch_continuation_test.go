@@ -96,7 +96,7 @@ func assertRunningWorkerTools(t *testing.T, request modelcall.CompletionRequest)
 	for _, tool := range request.Tools {
 		available[tool.Name] = true
 	}
-	if !available["task"] || !available["wait"] || available["command"] || available["write"] {
+	if !available["task"] || !available["wait"] || !available["command"] || available["write"] {
 		t.Fatalf("running-worker surface has incorrect tools: %v", available)
 	}
 	for _, message := range request.Messages {

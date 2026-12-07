@@ -15,7 +15,14 @@ rules:
     surface: workflow_compose
 
   # A read-only session promotes nothing, so vet routes away from this surface
-  # rather than being handed its tools.
+  # rather than being handed its tools. While other workers are still running,
+  # review and land on the read-only review surface.
+  - when: { overlay_promote_pending: ">0", workers_in_flight: ">0" }
+    surface:
+      dispatch_on: posture
+      cases: { vet: observe_investigate }
+      default: implement_overlay_review
+
   - when: { overlay_promote_pending: ">0" }
     surface:
       dispatch_on: posture
@@ -24,6 +31,12 @@ rules:
 
   # A delivered worker's result needs the coordinator's call before new work,
   # except inside a manifest-bound workflow phase whose surface already owns adjudication.
+  - when: { workers_delivered: ">0", workers_in_flight: ">0", manifest_bound_surface: absent }
+    surface:
+      dispatch_on: posture
+      cases: { vet: observe_investigate }
+      default: implement_overlay_review
+
   - when: { workers_delivered: ">0", manifest_bound_surface: absent }
     surface:
       dispatch_on: posture

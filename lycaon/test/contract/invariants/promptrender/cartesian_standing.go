@@ -234,6 +234,8 @@ func buildCoordinatorStandingVars(
 			occ["write_globs"] = []string{"internal/app/**", "pkg/api/**"}
 		}
 	}
+	transition.DirectWorkReturns = st.DirectWorkReturns
+	transition.SiblingsInFlight = st.ImplementState.WorkersInFlight
 	if err := prompts.MergeCoordinatorPromptVars(st.TurnProfile.SurfaceID, transition, verifyCmd, occ); err != nil {
 		return nil, err
 	}

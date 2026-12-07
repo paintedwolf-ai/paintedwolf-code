@@ -38,7 +38,7 @@ implement_dispatch:
   exit: none
   publishes_mid_turn_text: true
   watch_management: true
-  floor: [recall, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, reject_overlay, shelve_overlay, read_findings, read_review, wait, ask_user, submit_verdict]
+  floor: [recall, command, plan_from_blueprint, task, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, promote_overlay, reject_overlay, shelve_overlay, read_findings, read_review, wait, ask_user, submit_verdict]
 
 # Report assembly surface.
 implement_synthesis:
@@ -89,6 +89,20 @@ implement_overlay_promote:
   # Web, visual, browser, terminal, and secret checks load when the landed
   # change needs them.
   loadable: [read_findings, web_search, fetch_url, command_output, command_stop, render_view, view_image, view_video, capture_page, measure_page, page_open, page_act, page_snapshot, page_close, terminal_send, terminal_read, terminal_snapshot, terminal_close, secret_generate, secret_list, secret_revoke]
+
+# Review delivered results while other workers are still running.
+implement_overlay_review:
+  requires_agent: true
+  command_effects: [read_only]
+  activity_label: Reviewing results
+  mode_ref: implement-overlay-promote
+  card:
+    label: integrate
+    rule: Review pending results; instruct workers that need another round.
+  exit: none
+  publishes_mid_turn_text: true
+  watch_management: true
+  floor: [recall, promote_overlay, reject_overlay, shelve_overlay, preview_overlay, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, task, pack_board, read_review, read_findings, skills_read, command, wait, ask_user, summarize]
 
 # The open-intent surface: read the project on the floor, load everything
 # else per turn.
@@ -164,7 +178,7 @@ implement_investigate:
     - worker_history
 
 # Worker-wait surface. The wait loop re-enters on every worker event, so the
-# floor stays closed: no request_tools, nothing loadable, no eager MCP.
+# floor is closed except for reading: no request_tools, nothing loadable, no eager MCP.
 implement_park:
   command_effects: [read_only]
   activity_label: Waiting for workers
@@ -174,7 +188,7 @@ implement_park:
   exit: none
   publishes_mid_turn_text: true
   watch_management: true
-  floor: [recall, task, pack_board, read_findings, wait, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, ask_user]
+  floor: [recall, command, task, pack_board, read_findings, wait, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, ask_user]
 
 workflow_compose:
   requires_agent: true

@@ -3,6 +3,7 @@ package surface
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,6 +70,55 @@ func ComputeSurfaceFacts(
 		ProgressGatedToolAttemptedSinceIntent: state.ProgressGatedToolAttemptedSinceIntent,
 		PhaseHostHeld:                         runCtx.PhaseHostHeld,
 	}
+}
+
+// ResultsPending returns the live count of delivered or overlay-pending worker results.
+func ResultsPending(state ImplementSessionState) int {
+	if len(state.PendingOverlayIDs) > state.WorkersDelivered {
+		return len(state.PendingOverlayIDs)
+	}
+	return state.WorkersDelivered
+}
+
+// DirectWorkReturns reports whether the flow table selects a surface whose write
+// scope admits product paths once every worker finishes and every result is settled.
+func DirectWorkReturns(
+	table FlowTable,
+	runCtx api.CoordinatorRunContext,
+	history []api.Message,
+	state ImplementSessionState,
+	sess *api.Session,
+) bool {
+	if len(table.Rules) == 0 {
+		var err error
+		table, err = ShippedCoordinatorFlowTable()
+		if err != nil {
+			return false
+		}
+	}
+	cleared := state
+	cleared.WorkersInFlight = 0
+	cleared.WorkersDelivered = 0
+	cleared.PendingOverlayIDs = nil
+
+	var clearedHistory []api.Message
+	if len(history) > 0 {
+		clearedHistory = make([]api.Message, 0, len(history))
+		for _, msg := range history {
+			if msg.Role == api.MessageRoleUser && msg.Kind == api.MessageKindHostKick && msg.HostSignalID == anchor.WorkerTaskFinished.String() {
+				continue
+			}
+			clearedHistory = append(clearedHistory, msg)
+		}
+	}
+
+	facts := ComputeSurfaceFacts(runCtx, sess, clearedHistory, cleared)
+	facts.WorkerTaskFinishedTurn = false
+	ev, err := EvaluateFlow(table, facts)
+	if err != nil {
+		return false
+	}
+	return SurfaceAdmitsProductWrites(ev.SurfaceID)
 }
 
 // AsMap emits the fact map the flow evaluator consumes (vars["gates"] convention).

@@ -6,7 +6,7 @@ metadata:
 
 # Orchestrate a large task
 
-**Entry check:** the work has several useful worker outcomes, concurrent or dependent, or one bounded assignment that benefits from isolation, a worker capability, or extra context. Keep trivial work inline.{% if not profile_has_task %}
+**Entry check:** the work has several useful worker outcomes, concurrent or dependent, or one bounded assignment that benefits from isolation, a worker capability, or extra context. Keep trivial work inline, and do it before dispatching: while workers run you read and direct, and edits wait for them or go to them.{% if not profile_has_task %}
 
 You are a worker for this procedure: apply decomposition, dependency, and verification within your own assignment and report work that needs another role to the parent. Do not dispatch, invent worker results, or widen scope.{% endif %}
 
@@ -21,7 +21,7 @@ You are a worker for this procedure: apply decomposition, dependency, and verifi
 5. **Verify your own assignment against its `done_when` before reporting.**
 6. **Hand back evidence, not prose**: integrated overlays, explicit rejections, or a named blocker.{% endif %}
 7. **Keep dependent stages sequential.**{% if profile_has_record_finding %} `record_finding` shares short grounded findings; it is not a prerequisite channel.{% endif %}
-8. **Wait for every worker, inspect complete envelopes, integrate write overlays explicitly, and verify the combined result.**
+8. **Wait for every worker, read each result's report and change summary, open what needs a closer look with `preview_overlay`, integrate write overlays explicitly, and verify the combined result once no worker is running.**
 
 Stop when every checklist row is closed by an integrated overlay, an explicit rejection{% if profile_has_shelve_overlay %} or shelved result{% endif %}, or a named blocker. Send a partial result back to its worker{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %} at most once; a second failure is a decomposition problem.
 

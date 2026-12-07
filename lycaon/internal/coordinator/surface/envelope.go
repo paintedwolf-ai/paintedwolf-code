@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,9 +41,26 @@ const (
 	SurfaceImplementDispatch = "implement_dispatch"
 	// SurfaceImplementOverlayPromote waits for an explicit overlay decision.
 	SurfaceImplementOverlayPromote = "implement_overlay_promote"
+	// SurfaceImplementOverlayReview reviews and lands results while sibling workers run.
+	SurfaceImplementOverlayReview = "implement_overlay_review"
 	// SurfaceImplementPark is host-cycle orchestration while sibling workers are still in flight.
 	SurfaceImplementPark = "implement_park"
 )
+
+// IsOverlayAdjudication reports whether surfaceID is an overlay review or promotion surface.
+func IsOverlayAdjudication(surfaceID string) bool {
+	switch strings.TrimSpace(surfaceID) {
+	case SurfaceImplementOverlayPromote, SurfaceImplementOverlayReview:
+		return true
+	default:
+		return false
+	}
+}
+
+// SurfaceAdmitsProductWrites reports whether a coordinator surface's write scope admits product paths.
+func SurfaceAdmitsProductWrites(surfaceID string) bool {
+	return strings.TrimSpace(surfaceID) == toolcontract.SurfaceImplementInvestigate
+}
 
 // ImplementSessionState carries host worker-cycle facts for coordinator surface selection.
 type ImplementSessionState struct {

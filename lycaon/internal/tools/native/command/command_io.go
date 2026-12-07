@@ -129,10 +129,10 @@ func CommandIO(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolC
 func resolveOutputTarget(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, path, toolName string) (fseffect.Location, string, error) {
 	resolved, err := projectpaths.ResolveWrite(ctx, boundary, tctx, path)
 	if err != nil {
-		return fseffect.Location{}, "", redirectWriteScopeReject(ctx, boundary, path, tctx.ProfileID(), toolName, err)
+		return fseffect.Location{}, "", redirectWriteScopeReject(ctx, boundary, tctx, path, tctx.ProfileID(), toolName, err)
 	}
 	if err := assertProfileWriteScope(ctx, boundary, tctx, path, toolName); err != nil {
-		return fseffect.Location{}, "", redirectWriteScopeReject(ctx, boundary, resolved.DisplayPath, tctx.ProfileID(), toolName, err)
+		return fseffect.Location{}, "", redirectWriteScopeReject(ctx, boundary, tctx, resolved.DisplayPath, tctx.ProfileID(), toolName, err)
 	}
 	return resolved.EffectLocation(), resolved.DisplayPath, nil
 }

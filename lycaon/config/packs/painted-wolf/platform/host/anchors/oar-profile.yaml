@@ -1773,3 +1773,12 @@ host_facts:
  - name: paintedwolf.scratch_available
    type: bool
    observation: True when this session has a scratch folder available for working files.
+ - name: paintedwolf.workers_in_flight
+   type: int
+   observation: Live count of workers currently running in this session.
+ - name: paintedwolf.results_pending
+   type: int
+   observation: Live count of delivered or overlay-pending worker results awaiting a coordinator decision.
+ - name: paintedwolf.direct_work_returns
+   type: bool
+   observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
