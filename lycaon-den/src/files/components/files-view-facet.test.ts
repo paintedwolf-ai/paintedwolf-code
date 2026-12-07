@@ -206,6 +206,7 @@ describe("offerFilesViewFacet", () => {
         return { ok: true };
       }),
     });
+    setStageShown(true);
     const stop = startViewReporter(() => client);
     const bufferKey = openFilesBuffer("p1", {
       rootId: "r1",
