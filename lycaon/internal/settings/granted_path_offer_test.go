@@ -499,7 +499,7 @@ func TestDirectoryHierarchyMintsDistinctOptionsAndDefaultsToContainingFolder(t *
 			t.Fatalf("duplicate opaque id %s", offer.ID)
 		}
 		ids[offer.ID] = true
-		if len(scopes) == 0 || scopes[len(scopes)-1] != offer.DirectoryScope {
+		if offer.DirectoryScope != "" && (len(scopes) == 0 || scopes[len(scopes)-1] != offer.DirectoryScope) {
 			scopes = append(scopes, offer.DirectoryScope)
 		}
 		options = append(options, hitl.GrantOption(offer))
@@ -510,7 +510,7 @@ func TestDirectoryHierarchyMintsDistinctOptionsAndDefaultsToContainingFolder(t *
 	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectAction, Title: "Read file", Targets: []hitl.ApprovalTarget{{Kind: "file", Label: file}}}, hitl.ApprovalPresentation{Action: "Read file", Impact: "Read the selected directory", Gate: api.GateOutsideRootsRead, Cited: []hitl.PresentedFact{{Gate: api.GateOutsideRootsRead, Key: "path", Value: file, Source: "action"}}}, []api.ApprovalGate{api.GateOutsideRootsRead}, options, hitl.FaceContext{})
 	testutil.FailErr(t, "compile directory plan", err)
 	option, ok := plan.Option(plan.RecommendedOptionID)
-	if !ok || option.DirectoryScope != folder || len(plan.DirectoryScopes) != len(scopes) {
+	if !ok || option.DirectoryScope != "" || len(plan.DirectoryScopes) != len(scopes) {
 		t.Fatalf("wrong default: %+v scopes=%v", option, plan.DirectoryScopes)
 	}
 	plan.DirectoryScopes[0] += string(filepath.Separator) + "."
@@ -519,10 +519,9 @@ func TestDirectoryHierarchyMintsDistinctOptionsAndDefaultsToContainingFolder(t *
 	}
 }
 
-// A read of a path whose containing folder does not exist offers no tree
-// grant: a lease rooted at a missing folder would widen silently once
-// something creates it. Allow-once and denial stay on the card.
-func TestMissingTargetWithMissingFolderOffersOnlyExact(t *testing.T) {
+// A read of a missing path starts at the exact requested path (D2) and offers
+// each ancestor rung up to "/" (D3).
+func TestMissingTargetStartsExactAndOffersAncestors(t *testing.T) {
 	base := canonDir(t, t.TempDir())
 	file := filepath.Join(base, "missing", "deep", "file.go")
 	action := hitl.ProposedAction{
@@ -533,19 +532,16 @@ func TestMissingTargetWithMissingFolderOffersOnlyExact(t *testing.T) {
 	decision := &gate.Decision{Primary: api.GateOutsideRootsRead}
 	offers := settings.GrantedPathOffers(action, target, decision, nil)
 	if len(offers) == 0 {
-		t.Fatal("a missing target must still offer allow-once")
+		t.Fatal("a missing target must still offer rungs")
 	}
-	for _, offer := range offers {
-		gp := offer.Grant.GrantedPath
-		if gp == nil || gp.Tree || gp.Path != file {
-			t.Fatalf("%s: missing target must grant exact only, got %+v", offer.Scope, gp)
-		}
+	if gp := offers[0].Grant.GrantedPath; gp == nil || gp.Tree || gp.Path != file {
+		t.Fatalf("first rung must be exact target %q, got %+v", file, gp)
 	}
 }
 
-// A missing file inside an existing folder still grants the folder tree: the
-// root exists, so the lease covers a real folder.
-func TestMissingTargetInExistingFolderStillGrantsTheFolder(t *testing.T) {
+// A missing file inside an existing folder starts at the requested file (D2)
+// and offers the containing folder as the next rung (D3).
+func TestMissingTargetInExistingFolderOffersFileThenFolder(t *testing.T) {
 	folder := filepath.Join(canonDir(t, t.TempDir()), "created")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		testutil.FailErr(t, "create directory", err)
@@ -561,9 +557,18 @@ func TestMissingTargetInExistingFolderStillGrantsTheFolder(t *testing.T) {
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
-	gp := offers[0].Grant.GrantedPath
-	if gp == nil || !gp.Tree || gp.Path != folder {
-		t.Fatalf("%s: missing file in an existing folder must default to the folder tree, got %+v", offers[0].Scope, gp)
+	if gp := offers[0].Grant.GrantedPath; gp == nil || gp.Tree || gp.Path != file {
+		t.Fatalf("first rung must be exact file %q, got %+v", file, gp)
+	}
+	sawFolder := false
+	for _, offer := range offers {
+		if gp := offer.Grant.GrantedPath; gp != nil && gp.Tree && gp.Path == folder {
+			sawFolder = true
+			break
+		}
+	}
+	if !sawFolder {
+		t.Fatalf("expected containing folder %q as a wider rung", folder)
 	}
 }
 

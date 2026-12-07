@@ -25,7 +25,17 @@ func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 	for _, mutation := range []string{"broader lease", "write lease", "exact lease", "broader live grant", "missing lease path"} {
 		t.Run(mutation, func(t *testing.T) {
 			offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: file, Mode: gate.ModeRead, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsRead}, nil)
-			options := []hitl.ApprovalOption{hitl.GrantOption(offers[0])}
+			var dirOffer hitl.ApprovalGrantOffer
+			for _, offer := range offers {
+				if offer.DirectoryScope == folder {
+					dirOffer = offer
+					break
+				}
+			}
+			if dirOffer.ID == "" {
+				t.Fatalf("missing directory-scope offer for %q", folder)
+			}
+			options := []hitl.ApprovalOption{hitl.GrantOption(dirOffer)}
 			compile := func() error {
 				_, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn,
 					hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectAction, Title: "Read file", Targets: []hitl.ApprovalTarget{{Kind: "file", Label: file}}},

@@ -18,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestOrdinaryOutsideReadGrantsTheContainingFolder(t *testing.T) {
+func TestOrdinaryOutsideReadOffersFileThenAncestors(t *testing.T) {
 	dir := filepath.Join(outsideScratchDir(t), "unattached", t.Name())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		testutil.FailErr(t, "create directory", err)
@@ -37,15 +37,25 @@ func TestOrdinaryOutsideReadGrantsTheContainingFolder(t *testing.T) {
 		},
 	}
 	_, offers := filesystemCard(t, action)
+	if len(offers) == 0 {
+		t.Fatal("expected granted-path offers")
+	}
+	// Rung 0 is the exact requested file (D2); later rungs widen to folders (D3).
+	if gp := offers[0].Grant.GrantedPath; gp == nil || gp.Tree || gp.Path != file || gp.Write {
+		t.Fatalf("first rung must be exact requested file %q, got %+v", file, gp)
+	}
+	sawFolder := false
 	for _, offer := range offers {
 		gp := offer.Grant.GrantedPath
-		if gp == nil || !gp.Tree || !pathgrant.Covers(pathgrant.Path{Path: gp.Path, Access: pathgrant.AccessRead, Tree: true}, file, pathgrant.AccessRead) || gp.Write {
-			t.Fatalf("%s: ordinary outside read must grant the folder tree, got %+v", offer.Scope, gp)
+		if gp == nil || gp.Write || !pathgrant.Covers(pathgrant.Path{Path: gp.Path, Access: pathgrant.AccessRead, Tree: gp.Tree}, file, pathgrant.AccessRead) {
+			t.Fatalf("%s: offer must cover %q for read, got %+v", offer.Scope, file, gp)
 		}
-		if offer.Coverage != hitl.CoverageReadsOfTree(gp.Path) &&
-			offer.Coverage != hitl.CoverageReadsOfTree(gp.Path)+hitl.DeviceCoverageSuffix {
-			t.Fatalf("%s coverage = %q", offer.Scope, offer.Coverage)
+		if gp.Tree && gp.Path == dir {
+			sawFolder = true
 		}
+	}
+	if !sawFolder {
+		t.Fatalf("expected containing folder %q as a wider rung", dir)
 	}
 }
 
@@ -93,11 +103,18 @@ func TestHomeFileReadOffersHomeAndAncestors(t *testing.T) {
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
+	sawHome := false
 	for _, offer := range offers {
 		gp := offer.Grant.GrantedPath
-		if gp == nil || !gp.Tree || !pathgrant.Covers(pathgrant.Path{Path: gp.Path, Access: pathgrant.AccessRead, Tree: true}, file, pathgrant.AccessRead) {
-			t.Fatalf("%s: home scope must cover the file as a tree, got %+v", offer.Scope, gp)
+		if gp == nil || !pathgrant.Covers(pathgrant.Path{Path: gp.Path, Access: pathgrant.AccessRead, Tree: gp.Tree}, file, pathgrant.AccessRead) {
+			t.Fatalf("%s: offer must cover the file, got %+v", offer.Scope, gp)
 		}
+		if gp.Tree && gp.Path == home(t) {
+			sawHome = true
+		}
+	}
+	if !sawHome {
+		t.Fatalf("expected home folder %q as a wider rung", home(t))
 	}
 }
 
@@ -144,7 +161,7 @@ func TestTaskReadGrantSilencesLaterReadsInTheFolder(t *testing.T) {
 	offers := g.GrantOffers(firstAction, res)
 	var task hitl.ApprovalGrant
 	for _, offer := range offers {
-		if offer.Rung == hitl.ApprovalRungChat {
+		if offer.Rung == hitl.ApprovalRungChat && offer.DirectoryScope == dir {
 			task = offer.Grant
 			break
 		}
@@ -263,7 +280,7 @@ func TestTreeGrantDoesNotCoverSensitiveChildren(t *testing.T) {
 	offers := g.GrantOffers(action, res)
 	var task hitl.ApprovalGrant
 	for _, offer := range offers {
-		if offer.Rung == hitl.ApprovalRungChat {
+		if offer.Rung == hitl.ApprovalRungChat && offer.DirectoryScope == dir {
 			task = offer.Grant
 			break
 		}
@@ -291,7 +308,7 @@ func TestTreeGrantDoesNotCoverSensitiveChildren(t *testing.T) {
 	}
 }
 
-func TestOrdinaryOutsideWriteStaysExact(t *testing.T) {
+func TestOrdinaryOutsideWriteStartsExactAndCanWiden(t *testing.T) {
 	dir := filepath.Join(filepath.VolumeName(os.TempDir())+string(filepath.Separator), "unattached", t.Name())
 	file := filepath.Join(dir, "out.txt")
 	action := hitl.ProposedAction{
@@ -306,15 +323,25 @@ func TestOrdinaryOutsideWriteStaysExact(t *testing.T) {
 		},
 	}
 	_, offers := filesystemCard(t, action)
+	if len(offers) == 0 {
+		t.Fatal("expected granted-path offers")
+	}
+	// Rung 0 is exact (D2); later rungs widen to parent folders (D3).
+	if gp := offers[0].Grant.GrantedPath; gp == nil || gp.Tree || gp.Path != file || !gp.Write {
+		t.Fatalf("first rung must be exact write on %q, got %+v", file, gp)
+	}
+	sawParent := false
 	for _, offer := range offers {
 		gp := offer.Grant.GrantedPath
-		if gp == nil || gp.Tree || gp.Path != file || !gp.Write {
-			t.Fatalf("%s: an outside write must stay exact, got %+v", offer.Scope, gp)
+		if gp == nil || !gp.Write {
+			t.Fatalf("%s: write offer must grant write, got %+v", offer.Scope, gp)
 		}
-		if offer.Coverage != hitl.CoverageWritesTo(file) &&
-			offer.Coverage != hitl.CoverageWritesTo(file)+hitl.DeviceCoverageSuffix {
-			t.Fatalf("%s coverage = %q", offer.Scope, offer.Coverage)
+		if gp.Tree && gp.Path == dir {
+			sawParent = true
 		}
+	}
+	if !sawParent {
+		t.Fatalf("expected parent folder %q as a wider write rung", dir)
 	}
 }
 
@@ -355,7 +382,7 @@ func TestDurableTreeGrantSurvivesReloadAndSilencesReads(t *testing.T) {
 	var project hitl.ApprovalGrant
 	for _, offer := range offers {
 		// The durable slot is device-scoped for a filesystem crossing.
-		if offer.Rung == hitl.ApprovalRungDevice && !offer.Disabled {
+		if offer.Rung == hitl.ApprovalRungDevice && !offer.Disabled && offer.DirectoryScope == dir {
 			project = offer.Grant
 			break
 		}

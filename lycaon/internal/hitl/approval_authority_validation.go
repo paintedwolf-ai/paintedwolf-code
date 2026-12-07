@@ -317,22 +317,25 @@ func (p *ApprovalPlan) validateDirectoryScopes() error {
 		if !slices.Contains(p.DirectoryScopes, option.DirectoryScope) {
 			return fmt.Errorf("option %q names an unoffered directory", option.ID)
 		}
-		bound := false
+		var primary *GrantedPathDelta
+		for _, delta := range option.Authority {
+			if delta.Kind == AuthorityGrantedPath && delta.GrantedPath != nil && delta.GrantedPath.Tree && delta.GrantedPath.Path == option.DirectoryScope {
+				primary = delta.GrantedPath
+				break
+			}
+		}
+		if primary == nil {
+			return fmt.Errorf("option %q directory differs from its authority", option.ID)
+		}
 		for _, delta := range option.Authority {
 			if delta.Grant != nil && delta.Grant.GrantedPath == nil {
 				return fmt.Errorf("option %q directory lease has no path authority", option.ID)
 			}
 			for _, access := range []*GrantedPathDelta{delta.GrantedPath, directoryLeasePath(delta.Grant)} {
-				if access != nil && (!access.Tree || access.Write || access.Path != option.DirectoryScope) {
+				if access != nil && (!access.Tree || access.Write != primary.Write || access.Path != option.DirectoryScope) {
 					return fmt.Errorf("option %q directory differs from its authority", option.ID)
 				}
 			}
-			if delta.Kind == AuthorityGrantedPath && delta.GrantedPath != nil && delta.GrantedPath.Tree && !delta.GrantedPath.Write && delta.GrantedPath.Path == option.DirectoryScope {
-				bound = true
-			}
-		}
-		if !bound {
-			return fmt.Errorf("option %q directory differs from its authority", option.ID)
 		}
 	}
 	return nil

@@ -202,6 +202,11 @@ func RestoringChatGrant(ctx context.Context) bool {
 	return restoring
 }
 
+// WithRestoringChatGrant returns a context marked as replaying committed chat grants.
+func WithRestoringChatGrant(ctx context.Context) context.Context {
+	return context.WithValue(ctx, restoringChatGrantKey{}, true)
+}
+
 // RestoreChatGrants replays each chat's live approvals into the runtime
 // stores at boot. Object-bound socket intent remains unavailable when its live
 // reference is gone; restoring it never reopens a pathname.
