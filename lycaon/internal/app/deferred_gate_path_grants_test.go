@@ -1,4 +1,4 @@
-package toolhost_test
+package app
 
 import (
 	"fmt"
@@ -11,67 +11,35 @@ import (
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/toolhost"
 )
 
-// TestDeferredGatePathGrantsReachEnforcingRuntimes verifies the production
-// construction path (toolhost.NewRuntime -> *settings.DeferredGate -> SealApprovalGate):
-//   - before sealing, PathGrants yields nothing and ApplyGrant is a no-op;
-//   - after sealing, grants installed via ApplyGrant on the DeferredGate handle
-//     are immediately observed by the write-root, read-path, and granted-path
-//     enforcing runtimes, and removed on RevokeGrant.
-func TestDeferredGatePathGrantsReachEnforcingRuntimes(t *testing.T) {
-	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-	testutil.FailErr(t, "open approval store", err)
-
-	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
-		ConfigRoot: configlayout.FindModuleRoot(),
-		Catalog:    extpackstest.StockCatalog(t),
-		Approvals:  store,
-	})
-	testutil.FailErr(t, "build toolhost runtime", err)
-
-	gateHandle := rt.Authority.ApprovalGate()
-	if _, ok := gateHandle.(*settings.DeferredGate); !ok {
-		t.Fatalf("ApprovalGate() = %T, want *settings.DeferredGate", gateHandle)
-	}
-	pathSource, ok := gateHandle.(hitl.PathGrantReader)
-	if !ok {
-		t.Fatalf("ApprovalGate() (%T) does not implement hitl.PathGrantReader", gateHandle)
-	}
-
-	// Wire enforcing consumers before sealing, matching app/sessions/checkpoints.go boot order.
-	writeRootRT := approvalstate.NewSandboxPathGrantRuntime()
-	writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
-	readPathRT := approvalstate.NewSandboxPathGrantRuntime()
-	readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
-	grantedRT := grantedpath.NewRuntime()
-	grantedRT.SetPathGrantsSource(pathSource.PathGrants)
+// TestBuildWiresDeferredGatePathGrantsToEnforcingRuntimes boots the real app
+// via Build and verifies production wiring end-to-end without hand-wiring any
+// runtime:
+//   - an unsealed *settings.DeferredGate yields nothing and refuses ApplyGrant;
+//   - after Build seals the gate, grants applied through the built app's
+//     approval gate reach the SandboxWriteRoot, SandboxReadPath, and
+//     GrantedPath runtimes that Build/WireCheckpoints wired, remain isolated by
+//     session and project, and disappear on RevokeGrant.
+func TestBuildWiresDeferredGatePathGrantsToEnforcingRuntimes(t *testing.T) {
+	// First verify an unsealed DeferredGate handle yields nothing before seal.
+	unsealedStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "unsealed-approvals.yaml"))
+	testutil.FailErr(t, "open unsealed approval store", err)
+	_, unsealed := settings.NewGateBuilder(unsealedStore)
 
 	root := t.TempDir()
 	unsealedDir := filepath.Join(root, "before-seal")
 	testutil.FailErr(t, "mkdir before-seal", os.MkdirAll(unsealedDir, 0o755))
 	unsealedCanon := pathgrant.Canonical(unsealedDir)
 
-	// Unsealed handle must yield nothing and refuse to record grants.
-	if got := pathSource.PathGrants("chat-unsealed", "proj-1"); len(got) != 0 {
+	if got := unsealed.PathGrants("chat-unsealed", "proj-1"); len(got) != 0 {
 		t.Fatalf("unsealed PathGrants = %+v, want empty", got)
 	}
-	if got := writeRootRT.SessionWriteRoots("chat-unsealed", "proj-1"); len(got) != 0 {
-		t.Fatalf("unsealed writeRootRT.SessionWriteRoots = %+v, want empty", got)
-	}
-	if got := readPathRT.SessionWriteRoots("chat-unsealed", "proj-1"); len(got) != 0 {
-		t.Fatalf("unsealed readPathRT.SessionWriteRoots = %+v, want empty", got)
-	}
-	if _, covered := grantedRT.Covers("chat-unsealed", "proj-1", unsealedCanon, grantedpath.ModeRead); covered {
-		t.Fatalf("unsealed grantedRT.Covers = true, want false")
-	}
-	created, err := gateHandle.ApplyGrant(hitl.ApprovalGrant{
+	created, err := unsealed.ApplyGrant(hitl.ApprovalGrant{
 		ID:            "grant-unsealed",
+		Title:         "before-seal",
 		ChatSessionID: "chat-unsealed",
 		Scope:         hitl.ApprovalGrantScopeChat,
 		Predicate: hitl.ApprovalGrantPredicate{
@@ -84,17 +52,38 @@ func TestDeferredGatePathGrantsReachEnforcingRuntimes(t *testing.T) {
 	if created {
 		t.Fatal("ApplyGrant before seal returned created=true, want false")
 	}
-	if got := pathSource.PathGrants("chat-unsealed", "proj-1"); len(got) != 0 {
+	if got := unsealed.PathGrants("chat-unsealed", "proj-1"); len(got) != 0 {
 		t.Fatalf("PathGrants after unsealed ApplyGrant = %+v, want empty", got)
 	}
 
-	// Seal the gate just as app/build_server.go does at the end of startup.
-	rt.Authority.SealApprovalGate()
-	if !rt.Authority.ApprovalGateSealed() {
-		t.Fatal("expected ApprovalGateSealed() == true after SealApprovalGate")
+	// Boot the real app as production does (matching TestBuildSucceedsWithoutMockOrProviders).
+	t.Setenv("LYCAON_LLM_MOCK", "")
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("FIREWORKS_API_KEY", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LYCAON_API_TOKEN", "test-token")
+
+	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
+	built, err := Build(t.Context(), cfg)
+	testutil.FailErr(t, "Build failed", err)
+	t.Cleanup(func() { _ = built.Close() })
+
+	if built.Sessions == nil || built.Sessions.SandboxWriteRoot == nil || built.Sessions.SandboxReadPath == nil || built.Sessions.GrantedPath == nil {
+		t.Fatalf("built Sessions missing path runtimes: %+v", built.Sessions)
+	}
+	gateHandle := built.Sessions.ApprovalGate
+	deferred, ok := gateHandle.(*settings.DeferredGate)
+	if !ok {
+		t.Fatalf("built Sessions.ApprovalGate = %T, want *settings.DeferredGate", gateHandle)
+	}
+	if !deferred.Sealed() {
+		t.Fatal("expected built DeferredGate to be sealed")
 	}
 
-	// Generated matrix over access mode, tree vs exact, and chat vs project scope.
+	writeRootRT := built.Sessions.SandboxWriteRoot
+	readPathRT := built.Sessions.SandboxReadPath
+	grantedRT := built.Sessions.GrantedPath
+
 	type spec struct {
 		name   string
 		access pathgrant.Access
@@ -195,7 +184,7 @@ func TestDeferredGatePathGrantsReachEnforcingRuntimes(t *testing.T) {
 				t.Fatalf("grantedRT.Covers(read, sibling %q) = true, want false", canonSibling)
 			}
 
-			// Revoking through the DeferredGate handle removes access from all consumers.
+			// Revoking through the built app's approval gate removes access from all consumers.
 			found, err := gateHandle.RevokeGrant(grantID)
 			testutil.FailErr(t, "RevokeGrant", err)
 			if !found {
