@@ -155,9 +155,6 @@ func TestI6PreviewAndPromoteApplyZeroManifestEntries(t *testing.T) {
 	if !hasCP || len(manifest.Entries) == 0 {
 		t.Fatalf("expected published checkpoint with entries, hasCP=%v entries=%d", hasCP, len(manifest.Entries))
 	}
-	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(completed, manifest.CheckpointID) {
-		t.Fatal("completed worker workspace was not marked at its published checkpoint")
-	}
 
 	svc := newMergeServiceForFixture(t, f)
 	applied := countWorkerSyncApplies(t)
@@ -207,9 +204,6 @@ func TestI6ClearMarkForcesExactRebuildThenSkips(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(completed))
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(completed, manifest.CheckpointID) {
-		t.Fatal("mark remained set after ClearWorkspaceCheckpointMark")
-	}
 
 	svc := newMergeServiceForFixture(t, f)
 	applied := countWorkerSyncApplies(t)
@@ -286,8 +280,14 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	if !ok || cp1 == "" {
 		t.Fatal("round 1 did not publish a checkpoint")
 	}
-	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(r1, cp1) {
-		t.Fatal("round 1 completion did not mark workspace at cp1")
+	svc := &MergeService{
+		Queue: q, Branches: q.Branches, Store: services.Promotions,
+		DataDir: testbaseline.DataDir(t, sqlDB), Workspace: manager,
+	}
+	applied := countWorkerSyncApplies(t)
+	testutil.FailErr(t, "sync r1 skips when marked", session.SyncTaskCheckpointToWorkspace(r1, svc.taskRootRefs(t.Context(), r1)))
+	if got := applied.Load(); got != 0 {
+		t.Fatalf("round 1 sync after completion applied %d entries, want 0", got)
 	}
 
 	// Round 2 on the same lane: ClaimWorkerBranch must clear cp1's mark BEFORE the worker writes.
@@ -300,9 +300,14 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	if r2.WorkspaceRoot != r1.WorkspaceRoot {
 		t.Fatalf("round 2 moved lane: %s -> %s", r1.WorkspaceRoot, r2.WorkspaceRoot)
 	}
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(r2, cp1) {
+	// Proving cp1's mark was cleared by ClaimWorkerBranch: a sync for cp1 must apply entries now.
+	applied.Store(0)
+	testutil.FailErr(t, "sync after r2 claim rebuilds", session.SyncTaskCheckpointToWorkspace(r1, svc.taskRootRefs(t.Context(), r1)))
+	if got := applied.Load(); got == 0 {
 		t.Fatal("ClaimWorkerBranch for round 2 failed to clear round 1's checkpoint mark")
 	}
+	// Re-clear mark as round 2 writes and completes.
+	testutil.FailErr(t, "clear before r2 write", session.ClearWorkspaceCheckpointMark(r2))
 
 	// Complete round 2 -> marks cp2 -> preview applies 0 entries.
 	testutil.FailErr(t, "write r2", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "r2.txt"), []byte("round-2\n"), 0o644))
@@ -314,15 +319,8 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	if !ok || cp2 == "" || cp2 == cp1 {
 		t.Fatalf("round 2 checkpoint = %q (cp1=%q, ok=%v)", cp2, cp1, ok)
 	}
-	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(r2, cp2) {
-		t.Fatal("round 2 completion did not mark workspace at cp2")
-	}
 
-	svc := &MergeService{
-		Queue: q, Branches: q.Branches, Store: services.Promotions,
-		DataDir: testbaseline.DataDir(t, sqlDB), Workspace: manager,
-	}
-	applied := countWorkerSyncApplies(t)
+	applied.Store(0)
 	prev, err := svc.PreviewForSession(t.Context(), "coord", r2.ID, "", nil)
 	testutil.FailErr(t, "preview r2", err)
 	if prev.Status != api.WorkerMergeStatusPending {
@@ -437,11 +435,8 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 					if !reflect.DeepEqual(sigFast, sigForced) {
 						t.Fatalf("step %d assessment mismatch:\nfast:   %+v\nforced: %+v", step, sigFast, sigForced)
 					}
-				case 2: // simulate engine restart (directory survives or is removed)
-					session.WorkspaceCheckpointMarkTestHooks.SimulateRestart()
-					if rng.IntN(2) == 0 {
-						testutil.FailErr(t, "remove ws", os.RemoveAll(active.WorkspaceRoot))
-					}
+				case 2: // simulate restart with workspace removed
+					testutil.FailErr(t, "remove ws", os.RemoveAll(active.WorkspaceRoot))
 				case 3: // simulate workspace recreated empty at same path
 					testutil.FailErr(t, "remove ws for recreate", os.RemoveAll(active.WorkspaceRoot))
 					testutil.FailErr(t, "recreate ws", os.MkdirAll(active.WorkspaceRoot, 0o755))
@@ -486,23 +481,28 @@ func TestI6ClaimRefusesMutationOnNonENOENTInvalidationFailure(t *testing.T) {
 	if !hasCP {
 		t.Fatal("expected published checkpoint")
 	}
-	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(completed, manifest.CheckpointID) {
-		t.Fatal("expected completed workspace to be marked")
+	svc := newMergeServiceForFixture(t, f)
+	applied := countWorkerSyncApplies(t)
+	testutil.FailErr(t, "sync skips when marked", session.SyncTaskCheckpointToWorkspace(completed, svc.taskRootRefs(t.Context(), completed)))
+	if got := applied.Load(); got != 0 {
+		t.Fatalf("expected completed workspace to be marked (applied %d entries)", got)
 	}
 
-	markPath := session.WorkspaceCheckpointMarkTestHooks.MarkPath(completed)
-	markDir := filepath.Dir(markPath)
+	markDir := filepath.Join(filepath.Dir(session.CheckpointStoreDirForTask(completed)), "workspace-marks")
 	testutil.FailErr(t, "chmod mark dir read-only", os.Chmod(markDir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(markDir, 0o700) })
 
 	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), completed.ID); !errors.Is(err, ErrWorkerBranchClaimFailed) {
 		t.Fatalf("ClaimWorkerBranch error = %v, want ErrWorkerBranchClaimFailed", err)
 	}
-	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(completed, manifest.CheckpointID) {
-		t.Fatal("old mark remained usable after ClaimWorkerBranch failed to remove mark file")
-	}
 
+	// Restore mark dir perms: old mark must still be unusable (sync forces full rebuild) and claim succeeds.
 	testutil.FailErr(t, "restore mark dir perms", os.Chmod(markDir, 0o700))
+	applied.Store(0)
+	testutil.FailErr(t, "sync after failed clear rebuilds", session.SyncTaskCheckpointToWorkspace(completed, svc.taskRootRefs(t.Context(), completed)))
+	if got := applied.Load(); got != int64(len(manifest.Entries)) {
+		t.Fatalf("sync after failed clear applied %d entries, want full rebuild %d", got, len(manifest.Entries))
+	}
 	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), completed.ID); err != nil {
 		t.Fatalf("ClaimWorkerBranch after restoring perms: %v", err)
 	}
