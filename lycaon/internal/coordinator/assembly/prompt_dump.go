@@ -199,14 +199,14 @@ func tripartiteFixtureProfile(
 	}
 }
 
-func promptDumpReader(sess *api.Session, profile surface.TurnProfile, rootCount int, effectiveAgents []string) (*prompts.Reader, error) {
+func promptDumpReader(sess *api.Session, profile surface.TurnProfile, rootCount int, effectiveAgents []string) (prompts.Reader, error) {
 	profiles, err := sandbox.LoadToolProfiles()
 	if err != nil {
-		return nil, err
+		return prompts.Reader{}, err
 	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
-		return nil, err
+		return prompts.Reader{}, err
 	}
 	var hasGit bool
 	if sess.WorkspacePath != "" {
