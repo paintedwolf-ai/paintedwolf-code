@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -78,7 +79,12 @@ func TestI6MkdirThenRedirectRaisesNoSecondCard(t *testing.T) {
 			runtime := approvalstate.NewSandboxPathGrantRuntime()
 			// Approve the chosen rung for this chat.
 			approvedRung := mkdirSubject.Rungs[rungIndex]
-			runtime.GrantSessionWriteRoot("chat", approvedRung)
+			runtime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+				if session != "chat" {
+					return nil
+				}
+				return []pathgrant.Path{{Path: approvedRung, Access: pathgrant.AccessWrite, Tree: true}}
+			}, pathgrant.AccessWrite)
 
 			redirectSubject, err := pathgrant.OutputRedirectSubject(fileF)
 			testutil.FailErr(t, "redirect subject", err)
