@@ -495,7 +495,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
         state: "ready",
         incarnation: "inc-1",
         worker_name: "worker-a",
-        roots: [{ captured_root_id: "r1", display_prefix: "" }],
+        roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
       },
     ]);
     recordWorkerTreeRows("p1", [
@@ -514,6 +514,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
         projectId: "p1",
         rootId: "r1",
         path: "src/config.ts",
+        absolutePath: "/repo/app/src/config.ts",
         workspaceKey: "ws-1",
         intent: "permanent",
         line: 2,
@@ -544,7 +545,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
         workspace_key: "ws-1",
         state: "cleared",
         worker_name: "worker-a",
-        roots: [{ captured_root_id: "r1", display_prefix: "" }],
+        roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
       },
     ]);
     const clearedBuf = openWorkerBuffer({
