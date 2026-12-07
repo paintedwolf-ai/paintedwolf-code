@@ -45,6 +45,20 @@ def spinner_bounds(app):
     raise error
 
 
+def settled_spinner_bounds(app):
+    deadline = time.monotonic() + 12
+    bounds = spinner_bounds(app)
+    stable_since = time.monotonic()
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        current = spinner_bounds(app)
+        if current != bounds:
+            bounds, stable_since = current, time.monotonic()
+        elif time.monotonic() - stable_since >= 0.8:
+            return bounds
+    raise CaseUnavailable("installed-activity-spinner-layout-did-not-settle")
+
+
 def crop_frame(data, bounds):
     from .desktop_a11y_contrast import _decode_png_rgb_grid
 
