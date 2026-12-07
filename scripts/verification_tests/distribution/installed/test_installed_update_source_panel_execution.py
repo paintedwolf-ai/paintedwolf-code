@@ -45,7 +45,7 @@ class SourcePanelTests(unittest.TestCase):
                  'Package database version: 1.1-1 (arm64). The running version is shown separately above.',
                  'Cached package candidate: 1.1-1 (arm64). It is not newer than the database version.',
                  'Source: Painted Wolf Code; suite: preview. Its release channel is independent of your upstream feed preference.')
-        ui.descendants.side_effect = [[check], [SimpleNamespace(name=text) for text in texts]]
+        ui.descendants.side_effect = [[check], [SimpleNamespace(name=text, getRole=lambda: 23) for text in texts]]
         with patch.object(panel.time, 'sleep'):
             observed = panel.rendered_facts(ui, RECORD, 'preview')
         self.assertEqual(set(observed['visible'].values()), set(texts))
