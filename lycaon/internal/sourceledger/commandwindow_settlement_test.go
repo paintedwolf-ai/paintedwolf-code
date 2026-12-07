@@ -147,15 +147,16 @@ func (a arrivalsAtPass) EnsureInventory(ctx context.Context, req InventoryReques
 	return a.commandsInventoryPort.EnsureInventory(ctx, req)
 }
 
-// Events still arriving when a window opens belong to before the window, so its
-// start waits for them. A save reaches the change token only once its event has
-// come off the platform stream, so an open that did not wait would claim it.
+// On a root whose watcher barrier cannot be proven, a window's start falls back
+// to WaitQuiet so events still arriving off the platform stream reach the
+// change token before the open's inventory pass runs.
 func TestOpenWaitsForWatcherEventsStillArriving(t *testing.T) {
 
+	repochangetest.DisableSentinel(t)
 	repochangetest.Acquire(t)
 	store, ctx, root := openLedgerOnDisk(t)
 	// The wait under test runs on its production values.
-	store.Commands.startQuietGrace, store.Commands.startQuietWait = windowStartQuietGrace, windowStartQuietWait
+	store.Commands.startUnprovenGrace, store.Commands.startQuietWait = windowStartUnprovenGrace, windowStartQuietWait
 	repochangetest.Watch(t, root)
 	t.Cleanup(func() { repochange.CloseRoot(root) })
 	writeRootFile(t, root, "seed.txt", "seed\n")

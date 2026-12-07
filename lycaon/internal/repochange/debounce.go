@@ -3,6 +3,7 @@ package repochange
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,10 +21,43 @@ type debouncer struct {
 	// flushed records when each dir last delivered, so a consumer that trusts
 	// delivered events can wait for the pipeline to drain first.
 	flushed map[string]time.Time
+	// wait pauses WaitQuiet for one interval; nil falls back to QuietWaitForTest
+	// or waitTimer.
+	wait func(context.Context, time.Duration) bool
+}
+
+// QuietWaitForTest overrides WaitQuiet's timed-wait function when a debouncer
+// has no instance-specific wait configured.
+var QuietWaitForTest atomic.Pointer[func(context.Context, time.Duration) bool]
+
+func (d *debouncer) waitFn() func(context.Context, time.Duration) bool {
+	d.mu.Lock()
+	fn := d.wait
+	d.mu.Unlock()
+	if fn != nil {
+		return fn
+	}
+	if override := QuietWaitForTest.Load(); override != nil {
+		return *override
+	}
+	return waitTimer
+}
+
+func waitTimer(ctx context.Context, pause time.Duration) bool {
+	timer := time.NewTimer(pause)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // WaitQuiet blocks until dir has had no pending burst for grace, or until
-// maxWait elapses. It reports whether dir reached quiet before maxWait or ctx.
+// maxWait elapses. It is the timed-wait fallback for roots whose watcher
+// barrier cannot be proven; callers with a provable barrier use
+// SettleRootStatus instead.
 func WaitQuiet(ctx context.Context, dir string, grace, maxWait time.Duration) bool {
 	return processWatchers().debounce.WaitQuiet(ctx, dir, grace, maxWait)
 }
@@ -51,8 +85,9 @@ func (d *debouncer) WaitQuiet(ctx context.Context, dir string, grace, maxWait ti
 		last := d.flushed[key]
 		d.mu.Unlock()
 		if last.Before(started) {
-			// A write that landed just before the call is still in flight
-			// on the platform stream; the grace runs from the call itself.
+			// Fallback for roots without a provable watcher barrier: a write
+			// that landed just before the call may still be in flight on the
+			// platform stream, so the grace runs from the call itself.
 			last = started
 		}
 		quietFor := time.Since(last)
@@ -70,17 +105,14 @@ func (d *debouncer) WaitQuiet(ctx context.Context, dir string, grace, maxWait ti
 		if pause > remaining {
 			pause = remaining
 		}
-		timer := time.NewTimer(pause)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !d.waitFn()(ctx, pause) {
 			return false
-		case <-timer.C:
 		}
 	}
 }
 
 type debounceEntry struct {
+	ctx        context.Context
 	timer      *time.Timer
 	root       string
 	projectDir string
@@ -198,13 +230,13 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 	if ent == nil {
 		done := make(chan struct{})
 		first := beginPublication(key, done)
-		ent = &debounceEntry{root: key, projectDir: projectDir, done: done, changes: map[string]WorktreeChangeKind{}, source: source, firstEpoch: first, epoch: first}
-		d.pending[key] = ent
-		d.active[ent] = struct{}{}
 		// Preserve context values after the mutating call returns.
 		flushCtx := context.WithoutCancel(ctx)
+		ent = &debounceEntry{ctx: flushCtx, root: key, projectDir: projectDir, done: done, changes: map[string]WorktreeChangeKind{}, source: source, firstEpoch: first, epoch: first}
+		d.pending[key] = ent
+		d.active[ent] = struct{}{}
 		ent.timer = time.AfterFunc(d.delay, func() {
-			d.deliver(flushCtx, key, ent)
+			d.deliver(ent.ctx, key, ent)
 		})
 	}
 	if ent != nil && len(ent.changes) > 0 {
@@ -275,6 +307,31 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 		Source: ent.source, FirstWorktreeEpoch: first,
 		WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
 	})
+}
+
+// expedite starts any pending burst for dir on its own goroutine and returns
+// the completion channels of every pending or running delivery for dir.
+func (d *debouncer) expedite(dir string) []<-chan struct{} {
+	if d == nil {
+		return nil
+	}
+	key := physicalDir(dir)
+	if key == "" {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var pending []<-chan struct{}
+	for ent := range d.active {
+		if ent.root != key {
+			continue
+		}
+		pending = append(pending, ent.done)
+		if ent.timer != nil && ent.timer.Stop() {
+			go d.deliver(ent.ctx, ent.root, ent)
+		}
+	}
+	return pending
 }
 
 // retire seals new bursts and settles every accepted delivery.

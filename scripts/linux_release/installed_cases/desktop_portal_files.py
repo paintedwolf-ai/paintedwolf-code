@@ -38,28 +38,64 @@ _PROJECT_SWITCHER_PREFIX = "Switch project"
 _MANAGE_ALL_PROJECTS_LABELS = ("Manage all projects\u2026", "Manage all projects...")
 _PORTAL_CANCEL_LABELS = ("Cancel", "_Cancel")
 _PARENT_WINDOW_RE = re.compile(r'string "(x11:[0-9a-fA-F]+|wayland:[0-9a-fA-F]+)"')
+_DBUS_SENDER_RE = re.compile(r"\bsender=([^\s;]+)")
+_DBUS_SERIAL_RE = re.compile(r"\bserial=(\d+)")
+_HANDLE_TOKEN_RE = re.compile(r'string "handle_token"\s+variant\s+string "([^"]+)"')
+_NEXT_DBUS_MESSAGE_RE = re.compile(r"\n(?:method call|method return|signal|error)\b")
+_CANCEL_RESPONSE_RE = re.compile(
+    r"signal[^\n]*\bpath=([^\s;]+);\s*interface=org\.freedesktop\.portal\.Request;\s*member=Response\s*\n\s*uint32\s+1\b"
+)
+
+
+def _find_method_return_request_path(dbus_log: str, serial: str, sender: str) -> str:
+    if not serial:
+        return ""
+    dest_re = rf"(?:destination|dest)={re.escape(sender)}\b[^\n]*" if sender else ""
+    match = re.search(
+        rf'method return[^\n]*{dest_re}\breply_serial={re.escape(serial)}\b[^\n]*\n\s*object path "(/org/freedesktop/portal/desktop/request/[^"]+)"',
+        dbus_log,
+    )
+    return match.group(1) if match else ""
 
 
 def _parse_open_file_calls(dbus_log: str) -> list[dict]:
     """Parse org.freedesktop.portal.FileChooser.OpenFile calls from dbus-monitor output."""
     calls: list[dict] = []
     chunks = dbus_log.split("member=OpenFile")
-    for chunk in chunks[1:]:
-        window = chunk[:2000]
+    for idx, chunk in enumerate(chunks[1:]):
+        header = chunks[idx].rsplit("\n", 1)[-1]
+        body_end = _NEXT_DBUS_MESSAGE_RE.search(chunk)
+        window = chunk[: body_end.start() if body_end else 2000][:2000]
         parent_match = _PARENT_WINDOW_RE.search(window)
         has_directory = bool(re.search(r'string "directory"\s+variant\s+boolean true', window))
         has_modal = bool(re.search(r'string "modal"\s+variant\s+boolean true', window))
+        sender_match = _DBUS_SENDER_RE.search(header)
+        sender = sender_match.group(1) if sender_match else ""
+        serial_match = _DBUS_SERIAL_RE.search(header)
+        serial = serial_match.group(1) if serial_match else ""
+        token_match = _HANDLE_TOKEN_RE.search(window)
+        handle_token = token_match.group(1) if token_match else ""
+        sender_token = sender[1:].replace(".", "_") if sender.startswith(":") else ""
+        request_path = (
+            f"/org/freedesktop/portal/desktop/request/{sender_token}/{handle_token}"
+            if (sender_token and handle_token)
+            else _find_method_return_request_path(dbus_log, serial, sender)
+        )
         calls.append({
             "parent_window": parent_match.group(1) if parent_match else "",
             "directory": has_directory,
             "modal": has_modal,
+            "sender": sender,
+            "request_path": request_path,
         })
     return calls
 
 
-def _count_portal_cancel_responses(dbus_log: str) -> int:
-    """Count org.freedesktop.portal.Request.Response signals with uint32 1 (cancelled)."""
-    return len(re.findall(r"member=Response[\s\S]{0,600}uint32 1\b", dbus_log))
+def _count_portal_cancel_responses(dbus_log: str, *, request_path: str) -> int:
+    """Count org.freedesktop.portal.Request.Response uint32 1 signals for the exact request_path."""
+    if not request_path:
+        return 0
+    return sum(1 for path in _CANCEL_RESPONSE_RE.findall(dbus_log) if path == request_path)
 
 
 def _check_portal_available(env: dict[str, str]) -> None:
@@ -245,17 +281,31 @@ def _click_open_folder(ui: DesktopUI) -> str:
     raise failure
 
 
-def _dismiss_portal_dialog(env: dict[str, str]) -> bool:
-    """Cancel the active xdg-desktop-portal-gtk dialog via AT-SPI Cancel or Escape."""
+def _atspi_node_actionable(node: object, pyatspi_mod: object) -> bool:
+    if hasattr(node, "getState"):
+        state = node.getState()
+        for attr, expected in (
+            ("STATE_DEFUNCT", False),
+            ("STATE_SHOWING", True),
+            ("STATE_SENSITIVE", True),
+            ("STATE_ENABLED", True),
+        ):
+            flag = getattr(pyatspi_mod, attr, None)
+            if flag is not None and bool(state.contains(flag)) != expected:
+                return False
+        return True
+    return bool(getattr(node, "_visible", True))
+
+
+def _click_portal_atspi_cancel() -> bool:
+    """Invoke the verified accessible Cancel action on a mapped portal chooser dialog."""
     try:
         import pyatspi
 
         desktop = pyatspi.Registry.getDesktop(0)
         for i in range(desktop.childCount):
             app = desktop.getChildAtIndex(i)
-            if app is None:
-                continue
-            if "portal" not in (app.name or "").lower():
+            if app is None or "portal" not in (app.name or "").lower():
                 continue
             stack = [app]
             seen = 0
@@ -264,26 +314,42 @@ def _dismiss_portal_dialog(env: dict[str, str]) -> bool:
                 if cur is None:
                     continue
                 seen += 1
-                try:
-                    if cur.getRole() == pyatspi.ROLE_PUSH_BUTTON and (cur.name or "").strip() in _PORTAL_CANCEL_LABELS:
-                        cur.queryAction().doAction(0)
+                is_cancel = cur.getRole() == pyatspi.ROLE_PUSH_BUTTON and (cur.name or "").strip() in _PORTAL_CANCEL_LABELS
+                if is_cancel and _atspi_node_actionable(cur, pyatspi):
+                    action = cur.queryAction()
+                    if getattr(action, "nActions", 1) >= 1 and action.doAction(0) is True:
                         return True
-                    for j in range(cur.childCount - 1, -1, -1):
-                        stack.append(cur.getChildAtIndex(j))
-                except Exception:
-                    pass
+                for j in range(cur.childCount - 1, -1, -1):
+                    stack.append(cur.getChildAtIndex(j))
     except Exception:
-        pass
-    if shutil.which("xdotool") and env.get("DISPLAY"):
-        res = subprocess.run(
-            ["xdotool", "key", "Escape"],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        return res.returncode == 0
+        return False
     return False
+
+
+def _dismiss_portal_dialog(env: dict[str, str]) -> bool:
+    """Cancel an actionable portal chooser dialog via its verified accessible Cancel action."""
+    del env
+    return _click_portal_atspi_cancel()
+
+
+def _dismiss_portal_and_wait_for_cancel(
+    monitor: _DbusPortalMonitor,
+    env: dict[str, str],
+    expected_count: int,
+    *,
+    request_path: str,
+    timeout: float = 6.0,
+) -> tuple[bool, int]:
+    """Wait for an actionable portal Cancel action, deliver one dismissal, then wait only for exact Response."""
+    dismissed = False
+    deadline = time.monotonic() + timeout
+    while True:
+        if not dismissed and _dismiss_portal_dialog(env):
+            dismissed = True
+        time.sleep(0.25)
+        count = _count_portal_cancel_responses(monitor.snapshot(), request_path=request_path)
+        if count >= expected_count or time.monotonic() >= deadline:
+            return dismissed, count
 
 
 def _verify_app_alive_and_focused(app: InstalledApp) -> dict:
@@ -415,45 +481,57 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
                 observations["home_navigation"] = _navigate_to_home_for_open_folder(ui)
 
                 # Step 1: Open -> Cancel (response=1) -> verify alive & focused
+                pre_step1_snapshot = monitor.snapshot()
                 _click_open_folder(ui)
                 calls_1: list[dict] = []
                 deadline = time.monotonic() + 8.0
                 while time.monotonic() < deadline:
                     calls_1 = _parse_open_file_calls(monitor.snapshot())
-                    if len(calls_1) >= 1:
+                    if len(calls_1) >= 1 and calls_1[-1]["request_path"]:
                         break
                     time.sleep(0.2)
                 if len(calls_1) < 1:
                     raise CaseFailed("first 'Open a folder\u2026' click emitted no portal OpenFile call")
+                request_path_1 = calls_1[-1]["request_path"]
+                if not request_path_1:
+                    raise CaseUnavailable("portal-request-path-unattributed")
 
-                if not _dismiss_portal_dialog(env):
+                expected_1 = _count_portal_cancel_responses(pre_step1_snapshot, request_path=request_path_1) + 1
+                dismissed_1, cancel_count_1 = _dismiss_portal_and_wait_for_cancel(
+                    monitor, env, expected_1, request_path=request_path_1
+                )
+                observations["cancel_response_observed"] = cancel_count_1 >= expected_1
+                if not dismissed_1 and cancel_count_1 < expected_1:
                     raise CaseFailed("failed to dismiss first xdg-desktop-portal dialog")
-                time.sleep(0.5)
-                cancel_count_1 = _count_portal_cancel_responses(monitor.snapshot())
-                observations["cancel_response_observed"] = cancel_count_1 >= 1
-                if cancel_count_1 < 1:
+                if cancel_count_1 < expected_1:
                     raise CaseFailed("portal cancel did not emit org.freedesktop.portal.Request.Response uint32 1")
                 observations["after_first_cancel"] = _verify_app_alive_and_focused(app)
 
                 # Step 2: Reopen -> verify second portal OpenFile call succeeds -> cancel (response=1) -> alive
+                pre_step2_snapshot = monitor.snapshot()
                 _click_open_folder(ui)
                 calls_2: list[dict] = []
                 deadline = time.monotonic() + 8.0
                 while time.monotonic() < deadline:
                     calls_2 = _parse_open_file_calls(monitor.snapshot())
-                    if len(calls_2) >= 2:
+                    if len(calls_2) >= 2 and calls_2[-1]["request_path"]:
                         break
                     time.sleep(0.2)
                 observations["portal_open_file_call_count"] = len(calls_2)
                 if len(calls_2) < 2:
                     raise CaseFailed("reopening 'Open a folder\u2026' after cancel did not emit a second portal OpenFile call")
+                request_path_2 = calls_2[-1]["request_path"]
+                if not request_path_2:
+                    raise CaseUnavailable("portal-request-path-unattributed")
 
-                if not _dismiss_portal_dialog(env):
+                expected_2 = _count_portal_cancel_responses(pre_step2_snapshot, request_path=request_path_2) + 1
+                dismissed_2, cancel_count_2 = _dismiss_portal_and_wait_for_cancel(
+                    monitor, env, expected_2, request_path=request_path_2
+                )
+                observations["second_cancel_response_observed"] = cancel_count_2 >= expected_2
+                if not dismissed_2 and cancel_count_2 < expected_2:
                     raise CaseFailed("failed to dismiss second xdg-desktop-portal dialog")
-                time.sleep(0.5)
-                cancel_count_2 = _count_portal_cancel_responses(monitor.snapshot())
-                observations["second_cancel_response_observed"] = cancel_count_2 >= 2
-                if cancel_count_2 < 2:
+                if cancel_count_2 < expected_2:
                     raise CaseFailed("second portal cancel did not emit org.freedesktop.portal.Request.Response uint32 1")
                 observations["after_second_cancel"] = _verify_app_alive_and_focused(app)
                 observations["sub_assertions"]["cancel_and_reopen"] = "passed"

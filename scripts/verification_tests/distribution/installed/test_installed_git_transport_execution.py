@@ -106,10 +106,283 @@ class GitTransportHelperTests(unittest.TestCase):
 
         with self.assertRaises(CaseUnavailable):
             gt._verify_app_credential_cancel(BINDING, Path("/opt/git"), Path("/opt"))
-        with self.assertRaises(CaseUnavailable):
-            gt._verify_https_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
-        with self.assertRaises(CaseUnavailable):
-            gt._verify_ssh_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
+        with mock.patch.object(gt.shutil, "which", return_value=None):
+            with self.assertRaises(CaseUnavailable):
+                gt._verify_https_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
+        with mock.patch.object(gt, "_find_sshd_binary", return_value=None):
+            with self.assertRaises(CaseUnavailable):
+                gt._verify_ssh_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
+
+    def test_verify_https_and_ssh_transport_fixtures_pass_and_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bare = base / "repo.git"
+            bare.mkdir()
+            bin_dir = base / "gitengine" / "bin"
+            bin_dir.mkdir(parents=True)
+            fake_git = bin_dir / "git"
+            fake_git.write_text("#!/bin/sh\n", encoding="utf-8")
+            fake_upload_pack = bin_dir / "git-upload-pack"
+            fake_upload_pack.write_text("#!/bin/sh\n", encoding="utf-8")
+            canary = "pw-canary-123\n"
+
+            # _StaticHttpServer closes socket cleanly if TLS wrap fails during startup.
+            bad_ctx = mock.MagicMock()
+            bad_ctx.wrap_socket.side_effect = OSError("tls wrap failed")
+            with self.assertRaises(OSError):
+                with gt._StaticHttpServer(bare, ssl_context=bad_ctx):
+                    pass
+
+            # _expected_canary_from_bare fails closed on non-zero git show.
+            with mock.patch.object(
+                gt, "_run_sealed_git", return_value={"exit_code": 128, "timed_out": False, "stdout": "", "stderr": "bad"}
+            ):
+                with self.assertRaises(CaseFailed):
+                    gt._expected_canary_from_bare(fake_git, bare, {})
+
+            def make_https_git(untrusted_stderr: str):
+                def _fake(git_bin, args, env, *, cwd=None, timeout=15.0):
+                    if "show" in args:
+                        return {"exit_code": 0, "timed_out": False, "stdout": canary, "stderr": ""}
+                    if args[0] == "clone" and args[2].startswith("https://"):
+                        if "GIT_SSL_CAINFO" not in env:
+                            return {"exit_code": 128, "timed_out": False, "stdout": "", "stderr": untrusted_stderr}
+                        dest = Path(args[3])
+                        dest.mkdir(parents=True, exist_ok=True)
+                        (dest / "canary.txt").write_text(canary, encoding="utf-8")
+                        return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+                    return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+                return _fake
+
+            def fake_openssl(cmd, **_kwargs):
+                Path(cmd[cmd.index("-keyout") + 1]).write_text("k", encoding="utf-8")
+                Path(cmd[cmd.index("-out") + 1]).write_text("c", encoding="utf-8")
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+            fake_ctx = mock.MagicMock()
+            fake_ctx.wrap_socket.side_effect = lambda s, server_side=True: s
+            for tls_err in (
+                "fatal: unable to access: SSL certificate problem: self-signed certificate",
+                "fatal: unable to access: SSL certificate verification failed: certificate signer not trusted.",
+            ):
+                with self.subTest(tls_err=tls_err):
+                    with (
+                        mock.patch.object(gt.shutil, "which", return_value="/usr/bin/openssl"),
+                        mock.patch.object(gt.subprocess, "run", side_effect=fake_openssl),
+                        mock.patch.object(gt.ssl, "SSLContext", return_value=fake_ctx),
+                        mock.patch.object(gt, "_run_sealed_git", side_effect=make_https_git(tls_err)),
+                    ):
+                        res = gt._verify_https_transport(fake_git, bare, {})
+                    self.assertTrue(res["passed"])
+                    self.assertTrue(res["untrusted_refused"])
+                    self.assertTrue(res["trusted_clone_ok"])
+
+            # Negative control: unrelated non-zero exit (connection refused / auth error) is NOT TLS refusal.
+            for unrelated_err in (
+                "fatal: unable to access: Failed to connect to 127.0.0.1: Connection refused",
+                "fatal: Authentication failed for 'https://127.0.0.1/repo.git'",
+            ):
+                with self.subTest(unrelated_err=unrelated_err):
+                    with (
+                        mock.patch.object(gt.shutil, "which", return_value="/usr/bin/openssl"),
+                        mock.patch.object(gt.subprocess, "run", side_effect=fake_openssl),
+                        mock.patch.object(gt.ssl, "SSLContext", return_value=fake_ctx),
+                        mock.patch.object(gt, "_run_sealed_git", side_effect=make_https_git(unrelated_err)),
+                    ):
+                        bad_tls = gt._verify_https_transport(fake_git, bare, {})
+                    self.assertFalse(bad_tls["untrusted_refused"])
+                    self.assertFalse(bad_tls["passed"])
+
+            # OpenSSL keygen failure -> CaseUnavailable.
+            with (
+                mock.patch.object(gt.shutil, "which", return_value="/usr/bin/openssl"),
+                mock.patch.object(
+                    gt, "_run_sealed_git", return_value={"exit_code": 0, "timed_out": False, "stdout": canary, "stderr": ""}
+                ),
+                mock.patch.object(
+                    gt.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"err")
+                ),
+            ):
+                with self.assertRaises(CaseUnavailable):
+                    gt._verify_https_transport(fake_git, bare, {})
+
+            # _find_sshd_binary fallback and miss paths.
+            with mock.patch.object(gt.shutil, "which", return_value="/usr/sbin/sshd"):
+                self.assertEqual(gt._find_sshd_binary(), "/usr/sbin/sshd")
+            with (
+                mock.patch.object(gt.shutil, "which", return_value=None),
+                mock.patch.object(gt.os.path, "isfile", side_effect=lambda p: p == "/usr/sbin/sshd"),
+                mock.patch.object(gt.os, "access", return_value=True),
+            ):
+                self.assertEqual(gt._find_sshd_binary(), "/usr/sbin/sshd")
+            with (
+                mock.patch.object(gt.shutil, "which", return_value=None),
+                mock.patch.object(gt.os.path, "isfile", return_value=False),
+            ):
+                self.assertIsNone(gt._find_sshd_binary())
+
+            # _wait_tcp_ready: exited proc, ready socket, and expired deadline.
+            dead_proc = mock.MagicMock()
+            dead_proc.poll.return_value = 1
+            self.assertFalse(gt._wait_tcp_ready(12345, dead_proc))
+            live_proc = mock.MagicMock()
+            live_proc.poll.return_value = None
+            with mock.patch.object(gt.socket, "create_connection", return_value=mock.MagicMock()):
+                self.assertTrue(gt._wait_tcp_ready(12345, live_proc))
+            with (
+                mock.patch.object(gt.socket, "create_connection", side_effect=OSError("refused")),
+                mock.patch.object(gt.time, "monotonic", side_effect=[0.0, 0.1, 6.0]),
+                mock.patch.object(gt.time, "sleep", return_value=None),
+            ):
+                self.assertFalse(gt._wait_tcp_ready(12345, live_proc))
+
+            # Sealed upload-pack command resolution: sibling, multicall git upload-pack, and missing fail-closed.
+            self.assertEqual(gt._sealed_upload_pack_command(fake_git), str(fake_upload_pack))
+            multicall_dir = base / "multicall-git"
+            multicall_dir.mkdir()
+            multicall_git = multicall_dir / "git"
+            multicall_git.write_text("#!/bin/sh\n", encoding="utf-8")
+            self.assertEqual(gt._sealed_upload_pack_command(multicall_git), f"{multicall_git} upload-pack")
+            with (
+                mock.patch.object(gt, "_find_sshd_binary", return_value="/usr/sbin/sshd"),
+                mock.patch.object(gt.shutil, "which", return_value="/usr/bin/ssh"),
+            ):
+                with self.assertRaises(CaseUnavailable):
+                    gt._verify_ssh_transport(base / "absent-git", bare, {})
+
+            # SSH transport positive control + wrong-host-key negative + strict loopback & perms.
+            def fake_keygen(cmd, **_kwargs):
+                key_p = Path(cmd[cmd.index("-f") + 1])
+                key_p.write_text("priv", encoding="utf-8")
+                tag = "WRONGKEY" if "wrong" in key_p.name else "RIGHTKEY"
+                key_p.with_suffix(".pub").write_text(f"ssh-ed25519 AAAAC3Nza{tag} pwtest@host\n", encoding="utf-8")
+                return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+            def make_ssh_git(wrong_host_stderr: str):
+                def _fake(git_bin, args, env, *, cwd=None, timeout=15.0):
+                    if "show" in args:
+                        return {"exit_code": 0, "timed_out": False, "stdout": canary, "stderr": ""}
+                    if args[0] == "clone":
+                        self.assertIn("--upload-pack", args)
+                        self.assertEqual(args[args.index("--upload-pack") + 1], str(fake_upload_pack))
+                        ssh_cmd = env.get("GIT_SSH_COMMAND", "")
+                        self.assertIn("StrictHostKeyChecking=yes", ssh_cmd)
+                        self.assertIn("GlobalKnownHostsFile=/dev/null", ssh_cmd)
+                        self.assertIn("-F /dev/null", ssh_cmd)
+                        if "known_hosts_wrong" in ssh_cmd:
+                            return {"exit_code": 128, "timed_out": False, "stdout": "", "stderr": wrong_host_stderr}
+                        dest = Path(args[-1])
+                        dest.mkdir(parents=True, exist_ok=True)
+                        (dest / "canary.txt").write_text(canary, encoding="utf-8")
+                        return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+                    return {"exit_code": 0, "timed_out": False, "stdout": "", "stderr": ""}
+                return _fake
+
+            captured_sshd_cfg: dict[str, str] = {}
+
+            def capture_popen(cmd, **_kwargs):
+                cfg_path = Path(cmd[cmd.index("-f") + 1])
+                captured_sshd_cfg["text"] = cfg_path.read_text(encoding="utf-8")
+                captured_sshd_cfg["dir_mode"] = oct(cfg_path.parent.stat().st_mode & 0o777)
+                captured_sshd_cfg["cfg_mode"] = oct(cfg_path.stat().st_mode & 0o777)
+                return fake_proc
+
+            fake_proc = mock.MagicMock()
+            fake_proc.poll.return_value = None
+            with (
+                mock.patch.object(gt, "_find_sshd_binary", return_value="/usr/sbin/sshd"),
+                mock.patch.object(gt.shutil, "which", return_value="/usr/bin/ssh"),
+                mock.patch.object(gt.subprocess, "run", side_effect=fake_keygen),
+                mock.patch.object(gt.subprocess, "Popen", side_effect=capture_popen),
+                mock.patch.object(gt, "_wait_tcp_ready", return_value=True),
+                mock.patch.object(
+                    gt,
+                    "_run_sealed_git",
+                    side_effect=make_ssh_git("REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed."),
+                ),
+            ):
+                ssh_res = gt._verify_ssh_transport(fake_git, bare, {})
+            self.assertTrue(ssh_res["passed"])
+            self.assertTrue(ssh_res["wrong_host_key_refused"])
+            self.assertTrue(ssh_res["trusted_clone_ok"])
+            self.assertIn("ListenAddress 127.0.0.1", captured_sshd_cfg["text"])
+            self.assertIn("AddressFamily inet", captured_sshd_cfg["text"])
+            self.assertEqual(captured_sshd_cfg["dir_mode"], "0o700")
+            self.assertEqual(captured_sshd_cfg["cfg_mode"], "0o600")
+            fake_proc.terminate.assert_called_once()
+            fake_proc.wait.assert_called_once()
+
+            # Negative control: wrong-host-key attempt failing with unrelated error is NOT credited.
+            fake_proc2 = mock.MagicMock()
+            fake_proc2.poll.return_value = None
+            with (
+                mock.patch.object(gt, "_find_sshd_binary", return_value="/usr/sbin/sshd"),
+                mock.patch.object(gt.shutil, "which", return_value="/usr/bin/ssh"),
+                mock.patch.object(gt.subprocess, "run", side_effect=fake_keygen),
+                mock.patch.object(gt.subprocess, "Popen", return_value=fake_proc2),
+                mock.patch.object(gt, "_wait_tcp_ready", return_value=True),
+                mock.patch.object(
+                    gt, "_run_sealed_git", side_effect=make_ssh_git("Permission denied (publickey).")
+                ),
+            ):
+                bad_ssh = gt._verify_ssh_transport(fake_git, bare, {})
+            self.assertFalse(bad_ssh["wrong_host_key_refused"])
+            self.assertFalse(bad_ssh["passed"])
+
+            # ssh-keygen failure -> CaseUnavailable.
+            with (
+                mock.patch.object(gt, "_find_sshd_binary", return_value="/usr/sbin/sshd"),
+                mock.patch.object(gt.shutil, "which", return_value="/usr/bin/ssh"),
+                mock.patch.object(
+                    gt, "_run_sealed_git", return_value={"exit_code": 0, "timed_out": False, "stdout": canary, "stderr": ""}
+                ),
+                mock.patch.object(
+                    gt.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"kg fail")
+                ),
+            ):
+                with self.assertRaises(CaseUnavailable):
+                    gt._verify_ssh_transport(fake_git, bare, {})
+
+            # Deterministic sshd cleanup on readiness failure (already exited) and clone failure (kill fallback).
+            exited_proc = mock.MagicMock()
+            exited_proc.poll.return_value = 255
+            with (
+                mock.patch.object(gt, "_find_sshd_binary", return_value="/usr/sbin/sshd"),
+                mock.patch.object(gt.shutil, "which", return_value="/usr/bin/ssh"),
+                mock.patch.object(gt.subprocess, "run", side_effect=fake_keygen),
+                mock.patch.object(gt.subprocess, "Popen", return_value=exited_proc),
+                mock.patch.object(gt, "_wait_tcp_ready", return_value=False),
+                mock.patch.object(
+                    gt, "_run_sealed_git", return_value={"exit_code": 0, "timed_out": False, "stdout": canary, "stderr": ""}
+                ),
+            ):
+                with self.assertRaises(CaseUnavailable):
+                    gt._verify_ssh_transport(fake_git, bare, {})
+            exited_proc.terminate.assert_not_called()
+            exited_proc.wait.assert_called_once()
+
+            stuck_proc = mock.MagicMock()
+            stuck_proc.poll.return_value = None
+            stuck_proc.wait.side_effect = [subprocess.TimeoutExpired(["sshd"], 3), 0]
+
+            def boom_on_clone(git_bin, args, env, *, cwd=None, timeout=15.0):
+                if "show" in args:
+                    return {"exit_code": 0, "timed_out": False, "stdout": canary, "stderr": ""}
+                raise RuntimeError("clone exploded")
+
+            with (
+                mock.patch.object(gt, "_find_sshd_binary", return_value="/usr/sbin/sshd"),
+                mock.patch.object(gt.shutil, "which", return_value="/usr/bin/ssh"),
+                mock.patch.object(gt.subprocess, "run", side_effect=fake_keygen),
+                mock.patch.object(gt.subprocess, "Popen", return_value=stuck_proc),
+                mock.patch.object(gt, "_wait_tcp_ready", return_value=True),
+                mock.patch.object(gt, "_run_sealed_git", side_effect=boom_on_clone),
+            ):
+                with self.assertRaises(RuntimeError):
+                    gt._verify_ssh_transport(fake_git, bare, {})
+            stuck_proc.terminate.assert_called_once()
+            stuck_proc.kill.assert_called_once()
+            self.assertEqual(stuck_proc.wait.call_count, 2)
 
 
 class GitTransportExecutionTests(unittest.TestCase):
@@ -254,12 +527,20 @@ class GitTransportExecutionTests(unittest.TestCase):
                     p_https = (
                         mock.patch.object(gt, "_verify_https_transport", side_effect=https_hook)
                         if https_hook is not None
-                        else mock.patch.object(gt, "_verify_https_transport", wraps=gt._verify_https_transport)
+                        else mock.patch.object(
+                            gt,
+                            "_verify_https_transport",
+                            side_effect=CaseUnavailable("local-https-tls-fixture-unavailable"),
+                        )
                     )
                     p_ssh = (
                         mock.patch.object(gt, "_verify_ssh_transport", side_effect=ssh_hook)
                         if ssh_hook is not None
-                        else mock.patch.object(gt, "_verify_ssh_transport", wraps=gt._verify_ssh_transport)
+                        else mock.patch.object(
+                            gt,
+                            "_verify_ssh_transport",
+                            side_effect=CaseUnavailable("local-sshd-fixture-unavailable"),
+                        )
                     )
                     with p_https, p_ssh:
                         res = desktop.execute(binding, "git", "ssh-and-https", ev)

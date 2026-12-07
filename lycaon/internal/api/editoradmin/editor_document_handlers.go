@@ -84,10 +84,17 @@ func (s *Handler) HandleOpenEditorDocument(w http.ResponseWriter, r *http.Reques
 		if retained := req.Replica; retained != nil && retained.DocumentID == document.ID && retained.Epoch == document.Epoch && retained.BaseSHA256 == document.BaseSHA256 {
 			document.BaseContent = nil
 		}
+		if s.OnDocumentOpened != nil {
+			s.OnDocumentOpened(r.Context(), p)
+		}
 		httpio.WriteJSON(w, http.StatusOK, document)
 		return
 	}
-	p, ok := s.editorProject(w, r)
+	baseProject, ok := requestscope.ProjectByURLID(s.ProjectRegistry, s.responses, w, r)
+	if !ok {
+		return
+	}
+	p, ok := requestscope.ProjectForRequest(s.SessionStore, s.responses, w, r, baseProject)
 	if !ok {
 		return
 	}
@@ -119,6 +126,9 @@ func (s *Handler) HandleOpenEditorDocument(w http.ResponseWriter, r *http.Reques
 	document := s.editorDocumentDTO(r.Context(), d)
 	if retained := req.Replica; retained != nil && retained.DocumentID == document.ID && retained.Epoch == document.Epoch && retained.BaseSHA256 == document.BaseSHA256 {
 		document.BaseContent = nil
+	}
+	if s.OnDocumentOpened != nil {
+		s.OnDocumentOpened(r.Context(), baseProject)
 	}
 	httpio.WriteJSON(w, http.StatusCreated, document)
 }

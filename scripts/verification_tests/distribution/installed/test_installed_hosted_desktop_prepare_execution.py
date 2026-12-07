@@ -131,7 +131,7 @@ class Host:
                         patch.object(desktop, 'DESKTOP_PARENTS', (present, absent)),
                         patch.object(desktop, 'fresh', side_effect=lambda path, text, mode=0o644: self.fresh.append((str(path), text, mode))),
                         patch.object(desktop.os, 'chown'), patch.object(desktop.os, 'lchown'),
-                        patch.object(desktop.time, 'sleep'), patch.object(desktop.time, 'monotonic', side_effect=[0.0, 1.0, 2.0, 500.0, 500.0])]
+                        patch.object(desktop.time, 'sleep'), patch.object(desktop.time, 'monotonic', side_effect=[0.0, 1.0, 179.0, 180.0, 181.0, 182.0, 500.0, 500.0])]
         self.mocks = [item.start() for item in self.patches]
         return self
 
@@ -257,12 +257,109 @@ class PrepareTests(unittest.TestCase):
         self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
 
     def test_prepare_refuses_when_gnome_overview_remains_active_or_dismissal_fails(self):
-        with Host(overview_active=b'(<true>,)\n') as host, self.assertRaises(OSError):
-            host.prepare()
-        self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
-        with Host(overview_set_error=subprocess.CalledProcessError(1, ['gdbus'])) as host, self.assertRaises(OSError):
-            host.prepare()
-        self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
+        with Host(overview_active=b'(<true>,)\n') as host:
+            with patch.object(desktop.time, 'monotonic', side_effect=[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 11.0, 32.0]):
+                with self.assertRaisesRegex(OSError, r'Overview remained active: \(<true>,\)'):
+                    host.prepare()
+            set_calls = [args for args, _, _ in host.calls if 'org.freedesktop.DBus.Properties.Set' in args and 'OverviewActive' in args]
+            get_calls = [args for args, _, _ in host.calls if 'org.freedesktop.DBus.Properties.Get' in args and 'OverviewActive' in args]
+            self.assertEqual(len(set_calls), 1)
+            self.assertEqual(len(get_calls), 2)
+            self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
+        with Host(overview_active=b'(unexpected)\n') as host:
+            with self.assertRaisesRegex(OSError, r'Overview remained active: \(unexpected\)'):
+                host.prepare()
+            self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
+        with Host(overview_set_error=subprocess.CalledProcessError(1, ['gdbus'])) as host:
+            with self.assertRaisesRegex(OSError, 'Overview dismissal failed'):
+                host.prepare()
+            self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
+        with Host(overview_set_error=subprocess.TimeoutExpired(['gdbus'], 15)) as host:
+            with self.assertRaisesRegex(OSError, 'Overview dismissal failed'):
+                host.prepare()
+            self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
+
+    def test_prepare_polls_gnome_overview_without_reissuing_set_while_transition_in_flight(self):
+        reads = iter([b'(<true>,)\n', b'(<true>,)\n', b'(<false>,)\n'])
+        with Host() as host:
+            orig_run = host.run
+            def delayed_overview_run(arguments, *, input=None, timeout=1200, cwd=None):
+                if arguments[0] == 'runuser' and 'gdbus' in arguments and 'org.freedesktop.DBus.Properties.Get' in arguments and 'OverviewActive' in arguments:
+                    host.calls.append((arguments, input, cwd))
+                    return next(reads)
+                return orig_run(arguments, input=input, timeout=timeout, cwd=cwd)
+            with patch.object(desktop, 'run', side_effect=delayed_overview_run), \
+                    patch.object(desktop.time, 'monotonic', side_effect=[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]):
+                result = host.prepare()
+            self.assertEqual(result['session_lock_state']['overview_active'], '(<false>,)')
+            set_calls = [args for args, _, _ in host.calls if 'org.freedesktop.DBus.Properties.Set' in args and 'OverviewActive' in args]
+            get_calls = [args for args, _, _ in host.calls if 'org.freedesktop.DBus.Properties.Get' in args and 'OverviewActive' in args]
+            self.assertEqual(len(set_calls), 1)
+            self.assertEqual(len(get_calls), 3)
+
+    def test_prepare_retries_gnome_overview_set_after_transient_dbus_error(self):
+        set_outcomes = iter([subprocess.CalledProcessError(1, ['gdbus']), b'()\n'])
+        with Host() as host:
+            orig_run = host.run
+            def transient_set_run(arguments, *, input=None, timeout=1200, cwd=None):
+                if arguments[0] == 'runuser' and 'gdbus' in arguments and 'org.freedesktop.DBus.Properties.Set' in arguments and 'OverviewActive' in arguments:
+                    host.calls.append((arguments, input, cwd))
+                    outcome = next(set_outcomes)
+                    if isinstance(outcome, Exception):
+                        raise outcome
+                    return outcome
+                return orig_run(arguments, input=input, timeout=timeout, cwd=cwd)
+            with patch.object(desktop, 'run', side_effect=transient_set_run), \
+                    patch.object(desktop.time, 'monotonic', side_effect=[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]):
+                result = host.prepare()
+            self.assertEqual(result['session_lock_state']['overview_active'], '(<false>,)')
+            set_calls = [args for args, _, _ in host.calls if 'org.freedesktop.DBus.Properties.Set' in args and 'OverviewActive' in args]
+            self.assertEqual(len(set_calls), 2)
+
+    def test_prepare_caps_overview_timeouts_and_rejects_late_success_past_deadline(self):
+        reads = iter([b'(<true>,)\n', b'(<false>,)\n'])
+        timeouts = []
+        with Host() as host:
+            orig_run = host.run
+            def timed_overview_run(arguments, *, input=None, timeout=1200, cwd=None):
+                if arguments[0] == 'runuser' and 'gdbus' in arguments and 'OverviewActive' in arguments:
+                    method = 'Set' if 'org.freedesktop.DBus.Properties.Set' in arguments else 'Get'
+                    timeouts.append((method, timeout))
+                    if method == 'Get':
+                        host.calls.append((arguments, input, cwd))
+                        return next(reads)
+                return orig_run(arguments, input=input, timeout=timeout, cwd=cwd)
+            with patch.object(desktop, 'run', side_effect=timed_overview_run), \
+                    patch.object(desktop.time, 'sleep') as sleep_mock, \
+                    patch.object(desktop.time, 'monotonic', side_effect=[0.0, 1.0, 10.0, 39.75, 39.8, 39.85, 39.9, 40.5]):
+                with self.assertRaises(OSError):
+                    host.prepare()
+            self.assertEqual(len(timeouts), 3)
+            self.assertAlmostEqual(timeouts[0][1], 0.25)
+            self.assertEqual(timeouts[0][0], 'Set')
+            self.assertAlmostEqual(timeouts[1][1], 0.2)
+            self.assertEqual(timeouts[1][0], 'Get')
+            self.assertAlmostEqual(timeouts[2][1], 0.1)
+            self.assertEqual(timeouts[2][0], 'Get')
+            sleep_mock.assert_called_once()
+            self.assertAlmostEqual(sleep_mock.call_args.args[0], 0.15)
+            self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
+
+        set_timeouts = []
+        with Host() as host:
+            orig_run = host.run
+            def slow_set_run(arguments, *, input=None, timeout=1200, cwd=None):
+                if arguments[0] == 'runuser' and 'gdbus' in arguments and 'org.freedesktop.DBus.Properties.Set' in arguments and 'OverviewActive' in arguments:
+                    set_timeouts.append(timeout)
+                return orig_run(arguments, input=input, timeout=timeout, cwd=cwd)
+            with patch.object(desktop, 'run', side_effect=slow_set_run), \
+                    patch.object(desktop.time, 'monotonic', side_effect=[0.0, 1.0, 10.0, 35.0, 40.1]):
+                with self.assertRaises(OSError):
+                    host.prepare()
+            self.assertEqual(set_timeouts, [5.0])
+            get_calls = [args for args, _, _ in host.calls if 'org.freedesktop.DBus.Properties.Get' in args and 'OverviewActive' in args]
+            self.assertEqual(len(get_calls), 0)
+            self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
 
     def test_a_shared_display_authority_is_refused(self):
         with Host(authority_mode=0o644) as host, self.assertRaises(ValueError):

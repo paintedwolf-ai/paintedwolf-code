@@ -18,10 +18,12 @@ use serde::Deserialize;
 use crate::driver::Driver;
 
 const PAGE: &str = include_str!("scroll_thread_page.js");
-/// A person who finished first-run setup and turned tips off, so nothing covers the chat.
+/// A person who finished first-run setup and turned tips off, so nothing covers the chat,
+/// with level-2 scroll tracing enabled for the harness journal.
 const RETURNING_PERSON: &str = r#"try {
   localStorage.setItem("paintedwolf.app-state.v1.onboarding", JSON.stringify({ completedSetupRevision: 2, completedLocalModelStepRevision: 2 }));
   localStorage.setItem("paintedwolf.app-state.v1.firstTimeTips", JSON.stringify({ enabled: false }));
+  localStorage.setItem("den:scroll-debug", "2");
 } catch {}"#;
 const WINDOW: NSSize = NSSize::new(1100.0, 720.0);
 /// Notches simulating a long wheel flick.
@@ -150,6 +152,10 @@ pub fn run(url: &str) -> i32 {
         check_in_sync(&den, &format!("disclosure at the tail {round}: close {pressed}"), &mut failures);
     }
 
+    close_under_resting_pointer(&den, &mut failures);
+    glide_journals(&den, &mut failures);
+    clamp_restore_during_live_wheel_stream(&den, &mut failures);
+
     // A chat long enough that rows unmount far above and mount at their estimates on the way
     // back; flicks of several lines, a selection dragged as the last glide lands.
     match den.eval_async("__scrollThread.extend(36)", Duration::from_secs(900)) {
@@ -218,18 +224,240 @@ fn chat_center(den: &Driver) -> Option<NSPoint> {
     Some(NSPoint::new(g.left + g.rect_width / 2.0, WINDOW.height - (g.rect_top + g.rect_height / 2.0)))
 }
 
-fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) {
+/// Closes the newest activity section at the tail with a real click while the pointer rests
+/// on its header, across nine tail positions 30 px apart.
+fn close_under_resting_pointer(den: &Driver, failures: &mut Vec<String>) {
+    // Collapse any inner disclosure left open by earlier scenarios so the section header stays in view.
+    den.eval("__scrollThread.collapseInnerDisclosures(), 0");
+    den.spin(SETTLE);
+    for pad in (0..=240).step_by(30) {
+        den.eval(&format!("__scrollThread.padTail({pad}), 0"));
+        flick(den, FLICK_NOTCHES, -1);
+        den.spin(SETTLE);
+        den.eval("__scrollThread.pressSection(false)");
+        den.spin(SETTLE);
+        flick(den, FLICK_NOTCHES, -1);
+        den.spin(SETTLE);
+        // Drain setup entries so the close journal starts cleanly.
+        den.eval("__scrollThread.journal(), 0");
+        let point = den
+            .eval("JSON.stringify(__scrollThread.sectionPoint())")
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok());
+        let Some(point) = point.filter(|p| p["open"] == true) else {
+            failures.push(format!("close under a resting pointer pad={pad}: newest section not open"));
+            continue;
+        };
+        let x = point["x"].as_f64().unwrap_or(0.0);
+        let y = point["y"].as_f64().unwrap_or(0.0);
+        let hit = point["hit"].as_str().unwrap_or("none");
+        let at = NSPoint::new(x, WINDOW.height - y);
+        den.send_move(at);
+        den.spin(Duration::from_millis(80));
+        let hovered = den.eval("__scrollThread.hovered()").unwrap_or_default();
+        if hovered.is_empty() || hovered == "none" {
+            failures.push(format!(
+                "close under a resting pointer pad={pad}: page reported no hovered element before press (at {x:.0},{y:.0} hit={hit})"
+            ));
+        }
+        den.eval(&format!("__scrollThread.log('resting-pointer click at {x:.0} {y:.0} hit={hit} hover={hovered}'), 0"));
+        den.send_click(at, Duration::from_millis(60));
+        let journal = check_in_sync(den, &format!("close under a resting pointer pad={pad}"), failures);
+        let still_open = den
+            .eval("JSON.stringify(__scrollThread.sectionPoint()?.open)")
+            .unwrap_or_default();
+        if still_open.contains("true") {
+            failures.push(format!(
+                "close under a resting pointer pad={pad}: real click at ({x:.0},{y:.0}) did not close section (hover={hovered})"
+            ));
+        }
+        println!(
+            "  resting-pointer journal pad={pad}:\n    {}",
+            journal.replace('\n', "\n    ")
+        );
+        for line in journal.lines().filter(|line| {
+            line.contains("natural-height-transient") || line.contains("offset-reversal")
+        }) {
+            println!("  trace pad={pad}: {line}");
+        }
+    }
+    den.eval("__scrollThread.padTail(0), 0");
+}
+
+/// Prints level-2 journals for one undeclared-contraction glide and one input-settle glide.
+fn glide_journals(den: &Driver, failures: &mut Vec<String>) {
+    // 1. Undeclared-contraction glide: unpin above the tail, let input settle, then contract.
+    den.eval("__scrollThread.setTailBlock(240), 0");
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+    flick(den, 1, 1);
+    den.spin(SETTLE);
+    den.eval("__scrollThread.journal(), 0");
+    den.eval("__scrollThread.setTailBlock(0), 0");
+    let journal = check_in_sync(den, "undeclared-contraction glide", failures);
+    println!(
+        "  undeclared-contraction glide journal:\n    {}",
+        journal.replace('\n', "\n    ")
+    );
+    check_glide_journal("undeclared-contraction glide", &journal, failures);
+
+    // 2. Input-settle glide: wheel up so follow ends while direct input stays active, then contract.
+    den.eval("__scrollThread.setTailBlock(240), 0");
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+    flick(den, 1, 1);
+    // Let the 200 ms wheel glide finish unfollowing while staying inside the 600 ms input window.
+    den.spin(Duration::from_millis(250));
+    den.eval("__scrollThread.journal(), 0");
+    den.eval("__scrollThread.setTailBlock(0), 0");
+    let journal = check_in_sync(den, "input-settle glide", failures);
+    println!(
+        "  input-settle glide journal:\n    {}",
+        journal.replace('\n', "\n    ")
+    );
+    check_glide_journal("input-settle glide", &journal, failures);
+
+    // Restore tail following so subsequent scenarios start pinned to the newest row.
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+}
+
+fn check_glide_journal(label: &str, journal: &str, failures: &mut Vec<String>) {
+    let holds: Vec<&str> = journal
+        .lines()
+        .filter(|line| line.contains("[den:scroll] extent-hold "))
+        .collect();
+    if holds.is_empty() {
+        failures.push(format!("{label}: expected extent-hold records in journal"));
+        return;
+    }
+    let releases = holds.iter().filter(|line| line.contains(" to=0 ")).count();
+    let resizes = holds
+        .iter()
+        .filter(|line| !line.contains(" from=0 ") && !line.contains(" to=0 "))
+        .count();
+    if releases != 1 || resizes != 0 {
+        failures.push(format!(
+            "{label}: expected 1 release and 0 mid-glide resizes, got {releases} releases and {resizes} resizes"
+        ));
+    }
+}
+
+/// Contracts content at the end while a wheel stream holds range, then verifies a real click
+/// lands on the element under the pointer and the journal shows only the clamp restore during the stream.
+fn clamp_restore_during_live_wheel_stream(den: &Driver, failures: &mut Vec<String>) {
+    den.eval("__scrollThread.collapseInnerDisclosures(), 0");
+    den.spin(SETTLE);
+    den.eval("__scrollThread.setTailBlock(240), 0");
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+    den.eval("__scrollThread.journal(), 0");
+
+    // One upward notch unfollows and starts a live wheel stream with range held; contract under it.
+    flick(den, 1, 1);
+    den.eval("__scrollThread.setTailBlock(0), 0");
+
+    let journal = check_in_sync(den, "clamp restore during live wheel stream", failures);
+    println!(
+        "  clamp-restore live-stream journal:\n    {}",
+        journal.replace('\n', "\n    ")
+    );
+    check_live_stream_restore_journal("clamp restore during live wheel stream", &journal, failures);
+
+    // Click the newest activity section header and verify hit testing lands on it.
+    let point = den
+        .eval("JSON.stringify(__scrollThread.sectionPoint())")
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok());
+    if let Some(point) = point.filter(|p| p["inView"] == true) {
+        let x = point["x"].as_f64().unwrap_or(0.0);
+        let y = point["y"].as_f64().unwrap_or(0.0);
+        let open_before = point["open"].as_bool().unwrap_or(false);
+        let at = NSPoint::new(x, WINDOW.height - y);
+        den.send_move(at);
+        den.spin(Duration::from_millis(80));
+        let hovered = den.eval("__scrollThread.hovered()").unwrap_or_default();
+        if hovered.is_empty() || hovered == "none" {
+            failures.push(format!(
+                "clamp restore during live wheel stream: no hovered element before click at ({x:.0},{y:.0})"
+            ));
+        }
+        den.send_click(at, Duration::from_millis(60));
+        check_in_sync(den, "clamp restore during live wheel stream: post-click", failures);
+        let open_after = den
+            .eval("JSON.stringify(__scrollThread.sectionPoint()?.open)")
+            .unwrap_or_default();
+        let toggled = open_after.contains(if open_before { "false" } else { "true" });
+        if !toggled {
+            failures.push(format!(
+                "clamp restore during live wheel stream: click at ({x:.0},{y:.0}) did not toggle section (open_before={open_before}, open_after={open_after}, hover={hovered})"
+            ));
+        }
+    } else {
+        failures.push(
+            "clamp restore during live wheel stream: newest section header not in view for click check".into(),
+        );
+    }
+
+    // Restore tail following so subsequent scenarios start pinned to the newest row.
+    flick(den, FLICK_NOTCHES, -1);
+    den.spin(SETTLE);
+}
+
+fn journal_ms(line: &str) -> Option<u64> {
+    line.split_whitespace()
+        .next()
+        .and_then(|token| token.strip_suffix("ms"))
+        .and_then(|digits| digits.parse().ok())
+}
+
+fn check_live_stream_restore_journal(label: &str, journal: &str, failures: &mut Vec<String>) {
+    let last_wheel_ms = journal
+        .lines()
+        .filter(|line| line.contains(" wheel dy="))
+        .filter_map(journal_ms)
+        .max();
+    let Some(wheel_ms) = last_wheel_ms else {
+        failures.push(format!("{label}: expected wheel event in journal"));
+        return;
+    };
+    let mut restores = 0usize;
+    let mut other_writes = Vec::new();
+    for line in journal.lines() {
+        if !line.contains("[den:scroll] commit ") {
+            continue;
+        }
+        let Some(ts) = journal_ms(line) else { continue };
+        if ts > wheel_ms + 150 {
+            continue;
+        }
+        if line.contains(" source=layout_compensation ") {
+            restores += 1;
+        } else {
+            other_writes.push(line);
+        }
+    }
+    if restores == 0 {
+        failures.push(format!("{label}: expected layout_compensation restore in journal"));
+    }
+    if !other_writes.is_empty() {
+        failures.push(format!(
+            "{label}: unexpected commit during live wheel stream: {}",
+            other_writes.join("; ")
+        ));
+    }
+}
+
+fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) -> String {
     den.spin(SETTLE);
     let Some(g) = geometry(den) else {
         failures.push(format!("{label}: chat geometry unreadable"));
-        return;
+        return String::new();
     };
     let tree = den.scrolling_tree();
     let journal = den.eval("__scrollThread.journal()").unwrap_or_default();
     let failed_before = failures.len();
     let Some(node) = chat_node(&tree, &g) else {
         failures.push(format!("{label}: no scrolling node for the chat ({}x{})\n{tree}", g.width, g.client));
-        return;
+        return journal;
     };
     println!(
         "{label}: scrolling thread at {:.0} of {:.0}, main thread at {:.0} of {:.0}",
@@ -252,6 +480,7 @@ fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) {
     if failures.len() > failed_before {
         println!("  main thread since the previous check:\n    {}", journal.replace('\n', "\n    "));
     }
+    journal
 }
 
 /// The overflow node whose scrollable area is the chat viewport.

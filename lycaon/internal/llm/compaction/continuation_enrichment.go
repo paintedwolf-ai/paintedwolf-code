@@ -15,7 +15,7 @@ func (c *SimpleCompactor) Baseline() *SimpleCompactor {
 // EnrichContinuation synthesizes a captured source page without publishing it.
 func (c *SimpleCompactor) EnrichContinuation(ctx context.Context, info SessionInfo, rows []api.Message, record *messageview.Continuation, beforeCall func(context.Context) error) (*messageview.Continuation, error) {
 	info.PriorContinuation = record
-	prefix := ContextMessagesFromAPI(rows)
+	prefix := ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows))
 	summary, sources, err := c.summarizePrefix(ctx, info, prefix, beforeCall)
 	return applySynthesisResult(record, summary, sources, err)
 }

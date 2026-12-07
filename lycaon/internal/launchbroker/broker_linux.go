@@ -18,38 +18,67 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
 
+var peerInspectTimeout = 2 * time.Second
+
 const (
 	// Version is the only request shape the broker accepts.
 	Version = 1
+	// KindStart is the default broker request that starts a host program.
+	KindStart = ""
+	// KindInspectPeer asks the broker to attribute a loopback peer socket to
+	// one of the caller's lineage pipe handles in the initial user namespace.
+	KindInspectPeer = "inspect_peer"
 	// MaxRequest bounds one request's JSON.
 	MaxRequest = 256 << 10
 	// RequiredFiles are the call channel and the three standard streams.
 	RequiredFiles = 4
 	// MaxExtraFiles covers helper slots, approved sockets, session IPC, pinned inputs and supervisor pipes.
 	MaxExtraFiles = 4 + 8 + 1 + 4 + 2
+	// MaxPeerHandles bounds the lineage pipe handles queried in one peer lookup.
+	MaxPeerHandles = 512
 	// ControlSpace sizes a receive buffer for one request's descriptors.
 	controlSlack = 64
 )
+
+// PeerQuery asks whether a process observable by the broker holds both the
+// client side of loopback TCP (Local, Remote) and a writable end of one of
+// Handles.
+type PeerQuery struct {
+	Local   string   `json:"local"`
+	Remote  string   `json:"remote"`
+	Handles []uint64 `json:"handles"`
+}
+
+// PeerMatch reports the broker's fail-closed attribution decision.
+type PeerMatch struct {
+	Matched bool   `json:"matched"`
+	PID     int    `json:"pid,omitempty"`
+	Handle  uint64 `json:"handle,omitempty"`
+}
 
 // ControlSpace is the ancillary buffer a receiver needs for one request.
 func ControlSpace() int {
 	return unix.CmsgSpace((RequiredFiles+MaxExtraFiles)*4) + controlSlack
 }
 
-// Request asks the broker to start one program.
+// Request asks the broker to start one program or answer one narrow peer query.
 type Request struct {
-	Version     int      `json:"version"`
-	Argv        []string `json:"argv"`
-	Environment []string `json:"environment"`
-	Dir         string   `json:"dir"`
+	Version     int        `json:"version"`
+	Kind        string     `json:"kind,omitempty"`
+	Argv        []string   `json:"argv,omitempty"`
+	Environment []string   `json:"environment,omitempty"`
+	Dir         string     `json:"dir,omitempty"`
+	PeerQuery   *PeerQuery `json:"peer_query,omitempty"`
 	// Terminal makes the program a session leader whose controlling terminal
 	// is its standard input.
 	Terminal bool `json:"terminal,omitempty"`
@@ -65,11 +94,12 @@ type Request struct {
 
 // Event is one report on a call channel.
 type Event struct {
-	Started int    `json:"started,omitempty"`
-	Exited  bool   `json:"exited,omitempty"`
-	Code    int    `json:"code,omitempty"`
-	Signal  int    `json:"signal,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Started int        `json:"started,omitempty"`
+	Exited  bool       `json:"exited,omitempty"`
+	Code    int        `json:"code,omitempty"`
+	Signal  int        `json:"signal,omitempty"`
+	Error   string     `json:"error,omitempty"`
+	Peer    *PeerMatch `json:"peer,omitempty"`
 }
 
 // Validate checks a request's shape.
@@ -77,6 +107,20 @@ func (r Request) Validate() error {
 	if r.Version != Version {
 		return errors.New("unsupported broker request version")
 	}
+	switch r.Kind {
+	case KindStart:
+		if r.PeerQuery != nil {
+			return errors.New("start broker request cannot carry a peer query")
+		}
+		return r.validateStart()
+	case KindInspectPeer:
+		return r.validateInspectPeer()
+	default:
+		return errors.New("unsupported broker request kind")
+	}
+}
+
+func (r Request) validateStart() error {
 	if len(r.Argv) == 0 || r.Argv[0] == "" {
 		return errors.New("broker request names no program")
 	}
@@ -107,6 +151,40 @@ func (r Request) Validate() error {
 	return nil
 }
 
+func (r Request) validateInspectPeer() error {
+	if len(r.Argv) != 0 || len(r.Environment) != 0 || r.Dir != "" || r.Terminal || r.Detach || r.ExtraFiles != 0 || r.ExtraFileLayout != "" {
+		return errors.New("peer inspection broker request cannot carry launch fields")
+	}
+	if r.PeerQuery == nil {
+		return errors.New("peer inspection broker request missing peer query")
+	}
+	if _, _, err := r.PeerQuery.Endpoints(); err != nil {
+		return err
+	}
+	if len(r.PeerQuery.Handles) == 0 || len(r.PeerQuery.Handles) > MaxPeerHandles {
+		return fmt.Errorf("peer inspection broker request carries %d handles, want 1..%d", len(r.PeerQuery.Handles), MaxPeerHandles)
+	}
+	for _, handle := range r.PeerQuery.Handles {
+		if handle == 0 {
+			return errors.New("peer inspection broker request carries a zero handle")
+		}
+	}
+	return nil
+}
+
+// Endpoints parses and validates the loopback endpoints of a peer query.
+func (q PeerQuery) Endpoints() (netip.AddrPort, netip.AddrPort, error) {
+	local, err := netip.ParseAddrPort(q.Local)
+	if err != nil || !local.Addr().IsLoopback() || local.Port() == 0 {
+		return netip.AddrPort{}, netip.AddrPort{}, errors.New("peer inspection local endpoint must be loopback with non-zero port")
+	}
+	remote, err := netip.ParseAddrPort(q.Remote)
+	if err != nil || !remote.Addr().IsLoopback() || remote.Port() == 0 {
+		return netip.AddrPort{}, netip.AddrPort{}, errors.New("peer inspection remote endpoint must be loopback with non-zero port")
+	}
+	return local, remote, nil
+}
+
 // Decode reads one request and its descriptors from a received message. The
 // descriptors are close-on-exec and owned by the caller on success; every
 // one is closed on failure.
@@ -130,8 +208,12 @@ func Decode(payload, control []byte) (Request, []int, error) {
 	if err := request.Validate(); err != nil {
 		return fail(err)
 	}
-	if len(fds) != RequiredFiles+request.ExtraFiles {
-		return fail(fmt.Errorf("broker request carries %d descriptors, want %d", len(fds), RequiredFiles+request.ExtraFiles))
+	wantFDs := RequiredFiles + request.ExtraFiles
+	if request.Kind == KindInspectPeer {
+		wantFDs = 1
+	}
+	if len(fds) != wantFDs {
+		return fail(fmt.Errorf("broker request carries %d descriptors, want %d", len(fds), wantFDs))
 	}
 	for _, fd := range fds {
 		unix.CloseOnExec(fd)
@@ -191,6 +273,77 @@ func Send(socket *os.File, request Request, stdin, stdout, stderr *os.File, extr
 		return nil, err
 	}
 	return channel, nil
+}
+
+// InspectPeer asks the broker on socket whether an observable process in the
+// initial user namespace holds both the client end of loopback TCP
+// (local, remote) and a writable end of one of handles. Any transport, timeout,
+// or protocol error fails closed.
+func InspectPeer(socket *os.File, local, remote netip.AddrPort, handles []uint64) (PeerMatch, error) {
+	if socket == nil {
+		return PeerMatch{}, errors.New("broker socket is unavailable")
+	}
+	request := Request{
+		Version: Version,
+		Kind:    KindInspectPeer,
+		PeerQuery: &PeerQuery{
+			Local:   local.String(),
+			Remote:  remote.String(),
+			Handles: handles,
+		},
+	}
+	if err := request.Validate(); err != nil {
+		return PeerMatch{}, err
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return PeerMatch{}, err
+	}
+	if len(payload) > MaxRequest {
+		return PeerMatch{}, errors.New("broker request exceeds its bound")
+	}
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return PeerMatch{}, err
+	}
+	if err := unix.SetNonblock(pair[0], true); err != nil {
+		_ = unix.Close(pair[0])
+		_ = unix.Close(pair[1])
+		return PeerMatch{}, err
+	}
+	channel := os.NewFile(uintptr(pair[0]), "broker-peer-query")
+	defer func() { _ = channel.Close() }()
+	if err := channel.SetReadDeadline(time.Now().Add(peerInspectTimeout)); err != nil {
+		_ = unix.Close(pair[1])
+		return PeerMatch{}, err
+	}
+	conn, err := socket.SyscallConn()
+	if err != nil {
+		_ = unix.Close(pair[1])
+		return PeerMatch{}, err
+	}
+	var sendErr error
+	if err := conn.Control(func(fd uintptr) {
+		sendErr = unix.Sendmsg(int(fd), payload, unix.UnixRights(pair[1]), nil, 0)
+	}); err != nil {
+		_ = unix.Close(pair[1])
+		return PeerMatch{}, err
+	}
+	_ = unix.Close(pair[1])
+	if sendErr != nil {
+		return PeerMatch{}, sendErr
+	}
+	event, err := ReadEvent(channel)
+	if err != nil {
+		return PeerMatch{}, err
+	}
+	if event.Error != "" {
+		return PeerMatch{}, errors.New(event.Error)
+	}
+	if event.Peer == nil {
+		return PeerMatch{}, nil
+	}
+	return *event.Peer, nil
 }
 
 // ReadEvent reads the next report from a call channel.

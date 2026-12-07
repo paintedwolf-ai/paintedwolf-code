@@ -244,6 +244,17 @@ func rowsOf(t *testing.T, dump storeDump, table string) []map[string]any {
 	return out
 }
 
+func crashNotes(t *testing.T, dump storeDump) map[string]string {
+	t.Helper()
+	notes := map[string]string{}
+	for _, msg := range rowsOf(t, dump, "messages") {
+		if msg["kind"] == string(wire.MessageKindAgentNote) {
+			notes[msg["id"].(string)] = msg["content"].(string)
+		}
+	}
+	return notes
+}
+
 // checkCrashRun holds a crashed store to P1 against the uninterrupted reference.
 func checkCrashRun(t *testing.T, run, reference crashRun) {
 	t.Helper()
@@ -278,6 +289,12 @@ func checkCrashRun(t *testing.T, run, reference crashRun) {
 	for _, dump := range []storeDump{run.boot1, run.boot2} {
 		if queued := len(dump["event_outbox"]); queued != 0 {
 			t.Errorf("%d committed events left unsettled after boot", queued)
+		}
+	}
+	notes := crashNotes(t, run.crashed)
+	for i, dump := range []storeDump{run.boot1, run.boot2} {
+		if persisted := crashNotes(t, dump); !maps.Equal(notes, persisted) {
+			t.Errorf("boot %d changed acknowledged agent notes: before %v, after %v", i+1, notes, persisted)
 		}
 	}
 	users := map[string]int{}
@@ -398,6 +415,19 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	boot, err := runCrashChild("boot", dir, "")
 	testutil.FailErr(t, "boot uninterrupted store", err)
 	reference := readCrashRun(t, dir, boot)
+	notes := crashNotes(t, reference.crashed)
+	if len(notes) != 1 || !slices.Contains(slices.Collect(maps.Values(notes)), crashAssistantNote) {
+		t.Fatalf("uninterrupted fixture must persist its authored note: %v", notes)
+	}
+	providerCopies := 0
+	for _, line := range reference.prompt {
+		if line.Role == string(wire.MessageRoleAssistant) && line.Content == crashAssistantNote {
+			providerCopies++
+		}
+	}
+	if providerCopies != 1 {
+		t.Fatalf("uninterrupted provider history has %d copies of the authored note, want one", providerCopies)
+	}
 	checkCrashRun(t, reference, reference)
 	slices.Sort(reference.recovered)
 	t.Logf("%d commit points:\n%s", len(points), strings.Join(points, "\n"))
@@ -569,9 +599,11 @@ func (c *commitTracer) commit(label string) {
 	c.mu.Unlock()
 }
 
+const crashAssistantNote = "Reading the notes."
+
 // crashTurnScript is one model output with a tool call, then the closing answer.
 func crashTurnScript() *stackScriptLLM {
-	return &stackScriptLLM{steps: []stackStep{commandStep("Reading the notes.", "cat notes.txt")}}
+	return &stackScriptLLM{steps: []stackStep{commandStep(crashAssistantNote, "cat notes.txt")}}
 }
 
 // runTurnChild drives one turn on dir and exits: at the named commit point, or
@@ -707,8 +739,11 @@ func assembledPrompt(t *testing.T, h *Harness, dir string) []promptLine {
 	history, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read history", err)
 	assembled, _ := promptassembly.Assemble(sess, history, promptassembly.Config{})
-	lines := make([]promptLine, len(assembled))
-	for i, msg := range assembled {
+	// Apply the provider's history projection. Loop history keeps durable agent notes
+	// for guard decisions, and provider assembly removes notes still carried there.
+	messages := wire.FilterProviderPromptHistory(assembled)
+	lines := make([]promptLine, len(messages))
+	for i, msg := range messages {
 		content := runIdentity.ReplaceAllString(strings.ReplaceAll(msg.Content, dir, "<dir>"), "<id>")
 		lines[i] = promptLine{Role: string(msg.Role), Content: content, ToolCalls: msg.ToolCalls}
 		if msg.ToolResult != nil {

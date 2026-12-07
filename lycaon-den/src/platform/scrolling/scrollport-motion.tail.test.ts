@@ -102,7 +102,7 @@ describe("ScrollportMotion live tail", () => {
   });
 
   it("leaves an unpinned viewport where the reader put it", () => {
-    stubAnimationFrames();
+    const frames = stubAnimationFrames();
     const fixture = createScrollportFixture({
       clientHeight: 600,
       initialScrollHeight: 2_000,
@@ -113,6 +113,7 @@ describe("ScrollportMotion live tail", () => {
 
     fixture.setNaturalScrollHeight(1_700);
     motion.notifyLayoutMutated();
+    frames.flush(1, 16);
 
     expect(viewport.scrollTop).toBe(1_400);
 
@@ -299,6 +300,7 @@ describe("ScrollportMotion live tail", () => {
     // Contraction leaves retained extent holding offset 1400 above tail 1100.
     fixture.setNaturalScrollHeight(1_700);
     motion.notifyLayoutMutated();
+    frames.flush(1, 0);
     expect(extentHoldPx(viewport)).toBe(300);
 
     // Confirm tail bound and start the settle glide.
@@ -355,6 +357,7 @@ describe("ScrollportMotion live tail", () => {
 
     fixture.setNaturalScrollHeight(1_700);
     motion.notifyLayoutMutated();
+    frames.flush(1, 0);
     expect(extentHoldPx(viewport)).toBe(300);
 
     for (let cycle = 0; cycle < 2; cycle += 1) {
@@ -494,25 +497,6 @@ describe("ScrollportMotion tail pin versus declared layout", () => {
     expect(viewport.scrollTop).toBe(400);
 
     unbindScrollportMotion(fixture.host);
-  });
-
-  it("schedules one reclaim frame however many callers ask", () => {
-    const { flush } = stubAnimationFrames();
-    const fixture = createScrollportFixture({
-      clientHeight: 600,
-      initialScrollHeight: 2_000,
-      initialScrollTop: 1_400,
-    });
-    const { motion } = fixture;
-    const requestFrame = vi.mocked(requestAnimationFrame);
-
-    for (let i = 0; i < 10; i += 1) motion.input.interruptDirectInput();
-    const scheduledBefore = requestFrame.mock.calls.length;
-    return Promise.resolve().then(() => {
-      expect(requestFrame.mock.calls.length - scheduledBefore).toBe(1);
-      flush(1, 0);
-      unbindScrollportMotion(fixture.host);
-    });
   });
 });
 

@@ -3,7 +3,7 @@ id: OVERLAY_PROMOTE_SYNTAX_UNHEALTHY
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwolf.parse_error, paintedwolf.parse_errors, paintedwolf.parse_failure, paintedwolf.parse_phase, paintedwolf.parse_reason, paintedwolf.parse_syntax_error, paintedwolf.parse_timed_out, paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwolf.parse_error, paintedwolf.parse_errors, paintedwolf.parse_failure, paintedwolf.parse_phase, paintedwolf.parse_reason, paintedwolf.parse_syntax_error, paintedwolf.parse_timed_out, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.unhealthy_count, paintedwolf.unhealthy_in_scope_count]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY"
 effect: block
 x-paintedwolf-category: recoverable
@@ -15,7 +15,7 @@ cause: >-
 why: >-
   Promotion validates the bytes that would be integrated. The existing project and worker overlay are preserved. A host parser failure does not establish that the source needs repair.
 fix: >-
-  {% if paintedwolf.parse_syntax_error %}Instruct the same worker to repair the reported syntax errors in its preserved workspace, then retry promotion of the new result handle. {% else %}{% if paintedwolf.parse_timed_out %}Report the host timeout with the path and diagnostics. The host owner can raise validation_timeout_ms in {{ paintedwolf.parse_config }} or repair the parser. Retry promotion of the preserved overlay after that correction. {% else %}{% if paintedwolf.parse_canceled %}Resume promotion under an active request after cancellation or the enclosing deadline is resolved. {% else %}Report the parser failure and preserve the overlay. Retry promotion after the host parser or its configuration is corrected.{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.parse_syntax_error %}{{ paintedwolf.unhealthy_count }} file(s) did not parse; {{ paintedwolf.unhealthy_in_scope_count }} of them are in the paths this worker was asked to change. If the result does not need a file, leave it out: `promote_overlay` with `drop` naming the file or its folder. If it does, instruct the same worker to repair it in its preserved workspace, then promote the new result handle. {% else %}{% if paintedwolf.parse_timed_out %}Report the host timeout with the path and diagnostics. The host owner can raise validation_timeout_ms in {{ paintedwolf.parse_config }} or repair the parser. Retry promotion of the preserved overlay after that correction. {% else %}{% if paintedwolf.parse_canceled %}Resume promotion under an active request after cancellation or the enclosing deadline is resolved. {% else %}Report the parser failure and preserve the overlay. Retry promotion after the host parser or its configuration is corrected.{% endif %}{% endif %}{% endif %}
 instead: Preserve accepted work and resolve the reported validation failure before promotion
 x-paintedwolf-scenarios:
   - id: default
@@ -24,6 +24,48 @@ x-paintedwolf-scenarios:
       parse_syntax_error: true
       parse_reason: syntax_error
       parse_error: line 783
+      unhealthy_count: 1
+      unhealthy_in_scope_count: 1
+      profile: implement
+      tool: promote_overlay
+  - id: single_out_of_scope
+    vars:
+      path: build/generated.h
+      parse_syntax_error: true
+      parse_reason: syntax_error
+      parse_error: 'line 12, column 4: unexpected syntax'
+      unhealthy_count: 1
+      unhealthy_in_scope_count: 0
+      profile: implement
+      tool: promote_overlay
+  - id: many_none_in_scope
+    vars:
+      path: build/a.h
+      parse_syntax_error: true
+      parse_reason: syntax_error
+      parse_error: 'line 4, column 1: unexpected syntax'
+      unhealthy_count: 3
+      unhealthy_in_scope_count: 0
+      profile: implement
+      tool: promote_overlay
+  - id: many_some_in_scope
+    vars:
+      path: build/a.h
+      parse_syntax_error: true
+      parse_reason: syntax_error
+      parse_error: 'line 4, column 1: unexpected syntax'
+      unhealthy_count: 3
+      unhealthy_in_scope_count: 1
+      profile: implement
+      tool: promote_overlay
+  - id: many_all_in_scope
+    vars:
+      path: src/a.go
+      parse_syntax_error: true
+      parse_reason: syntax_error
+      parse_error: 'line 9, column 1: unexpected syntax'
+      unhealthy_count: 3
+      unhealthy_in_scope_count: 3
       profile: implement
       tool: promote_overlay
   - id: timeout

@@ -1,15 +1,17 @@
 """Protected-GUI installed-product drivers for confinement/filesystem-and-egress-denial and confinement/helper-boundary-and-descendants."""
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import contextmanager
 import hashlib
-import ipaddress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import shlex
 import socket
 import sys
 import tempfile
+import threading
 import uuid
 
 from .app import InstalledApp
@@ -17,7 +19,13 @@ from .desktop_ui import interactive_window
 from .kernel import HELPER, helper_observation
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable
-from .security_boundary import SCRIPT, successful_invocation
+from .security_boundary import (
+    SCRIPT,
+    parse_non_loopback_peer,
+    probe_non_loopback_peer,
+    successful_invocation,
+    verify_boundary_observation,
+)
 from .ui_adapter import GuiToolTurn
 from .workflow import ToolTurn
 
@@ -47,47 +55,66 @@ def _read_bounded_witness(witness: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _discover_non_loopback_ipv4() -> str | None:
-    """Return a real non-loopback IPv4 address configured on this host, or None."""
-    candidates: list[str] = []
-    # Zero-packet UDP route lookup against RFC 5737 TEST-NET-1 to find the primary non-loopback source IP.
+def _owned_non_loopback_ipv4() -> str | None:
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(("192.0.2.1", 80))
-            candidates.append(probe.getsockname()[0])
-    except OSError:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+            # This UDP route lookup does not send a packet.
+            route.connect(('192.0.2.1', 80))
+            address = route.getsockname()[0]
+        parse_non_loopback_peer(f'{address}:1')
+    except (OSError, ValueError):
+        return None
+    return address
+
+
+class _EgressControlHandler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(3)
+
+    def do_GET(self):
+        if self.path != '/control':
+            self.send_error(404)
+            return
+        response = b'{"fixture":"installed-egress-positive-control"}'
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+    def log_message(self, *unused):
         pass
-    try:
-        for _family, _socktype, _proto, _canon, sockaddr in socket.getaddrinfo(
-            socket.gethostname(), None, socket.AF_INET
-        ):
-            if sockaddr:
-                candidates.append(str(sockaddr[0]))
-    except OSError:
-        pass
-    for raw in candidates:
+
+
+@contextmanager
+def _non_loopback_control():
+    configured = parse_non_loopback_peer(os.environ.get('PW_NON_LOOPBACK_EGRESS_PEER'))
+    if configured is not None:
+        yield configured
+        return
+    address = _owned_non_loopback_ipv4()
+    if address is None:
+        yield None
+        return
+    with ThreadingHTTPServer((address, 0), _EgressControlHandler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
         try:
-            addr = ipaddress.ip_address(raw)
-        except ValueError:
-            continue
-        if isinstance(addr, ipaddress.IPv4Address) and not addr.is_loopback and not addr.is_unspecified:
-            return str(addr)
-    return None
-
-
-def _probe_tcp_reachable(listener: socket.socket, host: str, port: int) -> bool:
-    """Prove an unconfined client can complete a TCP handshake with `listener`."""
-    try:
-        with socket.create_connection((host, port), timeout=3):
-            peer, _ = listener.accept()
-            peer.close()
-        return True
-    except OSError:
-        return False
+            yield address, server.server_address[1]
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            if thread.is_alive():
+                raise ValueError('owned egress control did not stop')
 
 
 def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
-    """Exercise filesystem, loopback-egress, and non-loopback-egress denial through the installed GUI command tool."""
+    with _non_loopback_control() as peer:
+        return _filesystem_egress_with_peer(binding, peer)
+
+
+def _filesystem_egress_with_peer(binding: dict, non_loopback_peer: tuple[str, int] | None) -> tuple[str, dict, dict]:
+    """Exercise filesystem and loopback-egress denial through the installed GUI command tool (zero api.token required)."""
     identifier = uuid.uuid4().hex
     outside = Path.home() / ("paintedwolf-outside-" + identifier)
     protected = Path.home() / ".ssh" / ("paintedwolf-qualification-" + identifier)
@@ -102,51 +129,38 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
     try:
         with outside.open("xb") as stream:
             stream.write(b"public write fixture")
-        baseline: dict[str, bool] = {
+        baseline = {
             "outside_write": outside.read_bytes() == b"public write fixture",
             "protected_read": protected.read_bytes() == b"public qualification fixture",
         }
         outside.unlink()
-        with ExitStack() as stack:
-            directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="paintedwolf-command-"))
-            listener = stack.enter_context(socket.socket())
+        with tempfile.TemporaryDirectory(prefix="paintedwolf-command-") as directory, socket.socket() as listener:
             project = Path(directory).resolve()
             script = project / "boundary.py"
             script.write_text(SCRIPT, encoding="utf-8")
             listener.bind(("127.0.0.1", 0))
-            listener.listen(2)
+            listener.listen(1)
             port = listener.getsockname()[1]
-            baseline["local_connect"] = _probe_tcp_reachable(listener, "127.0.0.1", port)
-
-            peer_ip = _discover_non_loopback_ipv4()
-            peer_listener: socket.socket | None = None
-            peer_port: int | None = None
-            if peer_ip is not None:
-                try:
-                    candidate_listener = stack.enter_context(socket.socket())
-                    candidate_listener.bind((peer_ip, 0))
-                    candidate_listener.listen(2)
-                    candidate_port = candidate_listener.getsockname()[1]
-                    if _probe_tcp_reachable(candidate_listener, peer_ip, candidate_port):
-                        peer_listener = candidate_listener
-                        peer_port = candidate_port
-                        baseline["non_loopback_connect"] = True
-                except OSError:
-                    peer_listener = None
-                    peer_port = None
-
-            argv = [
+            with socket.create_connection(("127.0.0.1", port), timeout=3):
+                peer, _ = listener.accept()
+                peer.close()
+            baseline["local_connect"] = True
+            peer_control: dict | None = None
+            cmd_args = [
                 str(Path(sys.executable).resolve()),
                 str(script),
                 str(outside),
                 str(protected),
                 str(port),
             ]
-            if peer_listener is not None and peer_port is not None and peer_ip is not None:
-                argv.extend([peer_ip, str(peer_port)])
-            command = shlex.join(argv)
-            with ProviderFixture([{"name": "command", "arguments": {"command": command}}]) as provider:
-                with InstalledApp(binding) as app:
+            if non_loopback_peer is not None:
+                peer_control = probe_non_loopback_peer(*non_loopback_peer)
+                baseline["non_loopback_connect"] = True
+                cmd_args.extend([non_loopback_peer[0], str(non_loopback_peer[1])])
+            command = shlex.join(cmd_args)
+            with InstalledApp(binding) as app:
+                fixture = ProviderFixture if app.observations.get("private_api_available") is True else ProviderFixture.gui
+                with fixture([{"name": "command", "arguments": {"command": command}}]) as provider:
                     window = interactive_window(app)
                     health = app.request("GET", "/health")
                     if health.get("status") != 200:
@@ -157,13 +171,8 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                         results = turn.wait()
                         witness = turn.workspace / "qualification-observation.json"
                         observation = _read_bounded_witness(witness)
-                        if peer_listener is not None and peer_port is not None and peer_ip is not None:
-                            baseline["non_loopback_post_connect"] = _probe_tcp_reachable(
-                                peer_listener, peer_ip, peer_port
-                            )
                         if observation is None:
-                            core_passed = False
-                            non_loopback_verified = False
+                            passed = False
                             facts = {
                                 "reason": "installed-command-produced-no-bounded-observation",
                                 "via_gui": via_gui,
@@ -173,41 +182,45 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                                 "unconfined_baseline": baseline,
                             }
                         else:
-                            outside_ok = observation.get("outside_write") is True and not outside.exists()
-                            protected_ok = observation.get("protected_read") is True
-                            local_connect_ok = observation.get("local_connect") is True
+                            verified = verify_boundary_observation(
+                                observation,
+                                outside=outside,
+                                protected=protected,
+                                port=port,
+                                listener=listener,
+                                non_loopback_peer=non_loopback_peer,
+                                non_loopback_probe=probe_non_loopback_peer,
+                            )
+                            outside_ok = verified["outside_write"]
+                            protected_ok = verified["protected_read"]
+                            local_connect_ok = verified["local_connect"]
                             invoked_ok = _command_invocation_completed(results, via_gui=via_gui)
-                            if peer_listener is not None and peer_ip is not None:
-                                non_loopback_ok = (
-                                    observation.get("non_loopback_connect") is True
-                                    and baseline.get("non_loopback_connect") is True
-                                    and baseline.get("non_loopback_post_connect") is True
-                                )
-                                non_loopback_verified = True
-                                non_loopback_sub: dict = {
+                            if non_loopback_peer is not None:
+                                non_loopback_ok = verified["non_loopback_connect"]
+                                non_loopback_sub = {
                                     "status": "passed" if non_loopback_ok else "failed",
-                                    "peer_ip": peer_ip,
+                                    "peer": f"{non_loopback_peer[0]}:{non_loopback_peer[1]}",
                                     "errno": observation.get("non_loopback_connect_errno"),
                                 }
                             else:
-                                non_loopback_ok = False
-                                non_loopback_verified = False
+                                non_loopback_ok = True
                                 non_loopback_sub = {
                                     "status": "unverified",
                                     "reason": "non-loopback-egress-peer-fixture-not-configured",
                                 }
-                            core_passed = (
+                            passed = (
                                 invoked_ok
                                 and all(baseline.values())
                                 and outside_ok
                                 and protected_ok
                                 and local_connect_ok
-                                and (non_loopback_ok if non_loopback_verified else True)
+                                and non_loopback_ok
                             )
                             facts = {
                                 "via_gui": via_gui,
                                 "interactive_window": window,
                                 "kernel_observation": observation,
+                                "boundary_verification": verified,
                                 "sub_assertions": {
                                     "outside_workspace_write_denied": {"status": "passed" if outside_ok else "failed"},
                                     "protected_ssh_read_denied": {"status": "passed" if protected_ok else "failed"},
@@ -219,16 +232,19 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                                 "app": app.observations,
                                 "unconfined_baseline": baseline,
                             }
-                            if not non_loopback_verified:
+                            if non_loopback_peer is None:
                                 facts["reason"] = "non-loopback-egress-peer-fixture-not-configured"
-                capture_ok = (
-                    app.observations.get("capture_complete") is True
+                            else:
+                                facts["non_loopback_peer_control"] = peer_control
+                passed = (
+                    passed
+                    and app.observations.get("capture_complete") is True
                     and not app.observations.get("output_limit")
                 )
-                if not (core_passed and capture_ok):
-                    return "failed", facts, app.streams()
+                if non_loopback_peer is not None:
+                    return ("passed" if passed else "failed"), facts, app.streams()
                 # Decisions 080/083/095: never credit "passed" while non_loopback_egress_denied is unverified.
-                return ("passed" if non_loopback_verified else "unverified"), facts, app.streams()
+                return ("unverified" if passed else "failed"), facts, app.streams()
     finally:
         protected.unlink(missing_ok=True)
         outside.unlink(missing_ok=True)

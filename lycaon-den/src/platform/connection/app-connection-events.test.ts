@@ -1,5 +1,5 @@
 import { bindFixtureServices } from "./app-connection-test-fixture.ts";
-import { installConnectionFixtureCleanup, fetchHealth, noteHealthResponse, watchWindowExit, reconcileActiveScope, refreshCodeScanCache, noteStoreRevision, createLycaonClient, subscribeEvents, resetSessionEventRevisions, refreshPreflight, lastSubscribeOptions, lastSubscribeHandlers, subscribedProjectIds, closeMock, loadModule, testEntityRetire } from "./app-connection-test-fixture.ts";
+import { installConnectionFixtureCleanup, fetchHealth, noteHealthResponse, watchWindowExit, reconcileActiveScope, noteStoreRevision, createLycaonClient, subscribeEvents, resetSessionEventRevisions, refreshPreflight, lastSubscribeOptions, lastSubscribeHandlers, subscribedProjectIds, closeMock, loadModule, testEntityRetire } from "./app-connection-test-fixture.ts";
 
 import { describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
@@ -231,9 +231,10 @@ describe("app connection events", () => {
     connection.disconnect();
   });
 
-  it("refreshes scan cache on scan invalidation", async () => {
+  it("does not probe scan cache on scan event invalidation", async () => {
     const appStore = createFixtureApp();
-    const client = { listProjects: vi.fn(async () => []) };
+    const getCodeScan = vi.fn();
+    const client = { listProjects: vi.fn(async () => []), getCodeScan };
     createLycaonClient.mockReturnValue(client);
 
     const mod = await loadModule();
@@ -254,15 +255,14 @@ describe("app connection events", () => {
       updated_at: "t",
     });
 
-    lastSubscribeOptions?.onInvalidate?.(["scan"], {
+    lastSubscribeOptions?.onInvalidate?.([], {
       kind: "session",
       project_id: "00000000-0000-4000-8000-000000000001",
       session_id: "sess-1",
     });
 
-    await vi.waitFor(() => {
-      expect(refreshCodeScanCache).toHaveBeenCalledWith(appStore, client);
-    });
+    await Promise.resolve();
+    expect(getCodeScan).not.toHaveBeenCalled();
   });
 
   it("onSessionGone hook removes recent and evicts shell foreground", async () => {

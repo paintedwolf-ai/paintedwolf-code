@@ -48,6 +48,14 @@ func TestReplaceApplyReopenPreservesDirtyDraftVersionAndRestore(t *testing.T) {
 		t.Fatalf("expected dirty draft, got %+v", drafted)
 	}
 
+	// Opening the document can schedule degraded-watch recovery (#3252), which
+	// binds the watch, resyncs uncovered roots, and refreshes the source catalog.
+	// Drain admitted server background work and await the refreshed index before
+	// requesting the replace preview.
+	testutil.FailErr(t, "drain background after draft open", f.Server.WaitForBackground(t.Context()))
+	testutil.FailErr(t, "settle source inventory after watch bind",
+		catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), f.Project.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
+
 	// 2. Preview and apply replacement across files via public HTTP routes.
 	previewW := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, "/v1/search/replace/preview", wire.SearchReplacePreviewRequest{
 		Query:           "alpha",
@@ -61,7 +69,7 @@ func TestReplaceApplyReopenPreservesDirtyDraftVersionAndRestore(t *testing.T) {
 	var preview wire.SearchReplacePreviewResponse
 	testutil.FailErr(t, "decode preview", json.Unmarshal(previewW.Body.Bytes(), &preview))
 	if len(preview.Files) != 1 {
-		t.Fatalf("preview files = %+v", preview.Files)
+		t.Fatalf("unexpected preview: state=%q issues=%+v files=%+v", preview.State, preview.Issues, preview.Files)
 	}
 
 	applyW := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, "/v1/search/replace/apply", wire.SearchReplaceApplyRequest{

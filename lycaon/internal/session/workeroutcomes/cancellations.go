@@ -116,6 +116,12 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		SurveyTools:    append([]string(nil), in.Report.SurveyTools...),
 		ReceiptCount:   in.Report.ReceiptCount,
 	}
+	if len(proof.ChangedPaths) > 0 {
+		s := workercompletion.SummarizeChangedEntries(workercompletion.ChangedEntriesFromPaths(proof.ChangedPaths), nil)
+		if !s.Empty() {
+			proof.Changed = &s
+		}
+	}
 	// Only a report the worker delivered on its stop turn is shown; without
 	// one the round failed as stopped and the host writes none for it.
 	var report workercompletion.WorkerCompletionReport
@@ -125,7 +131,7 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 			report.DeclaredLegStatus = report.LegStatus
 		}
 		report.LegStatus = "partial"
-		report.FilesModified = append([]string(nil), proof.ChangedPaths...)
+		report.FilesModified, report.FilesModifiedOmitted = workercompletion.BoundReportFilesModified(report.FilesModified, report.FilesModifiedOmitted)
 		if strings.TrimSpace(in.Reason) != "" {
 			report.RemainingRisk = workercloseout.AppendRemainingRisk(report.RemainingRisk, strings.TrimSpace(in.Reason))
 		}

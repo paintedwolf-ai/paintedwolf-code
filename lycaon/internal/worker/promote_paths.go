@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 func mergeComplete(assessment PromoteAssessment) bool {
@@ -189,26 +190,79 @@ func truncateOverlayIntent(s string) string {
 }
 
 type promoteSyntaxIssue struct {
-	path   string
-	change syntaxhealth.Change
+	path                  string
+	change                syntaxhealth.Change
+	unhealthyCount        int
+	unhealthyInScopeCount int
 }
 
-func validatePromoteSyntax(ctx context.Context, plans []promoteMutation) *promoteSyntaxIssue {
+func validatePromoteSyntax(ctx context.Context, plans []promoteMutation, scopePaths []string) *promoteSyntaxIssue {
+	return validatePromoteSyntaxWith(ctx, plans, scopePaths, syntaxhealth.EvaluateFinal)
+}
+
+func validatePromoteSyntaxWith(
+	ctx context.Context,
+	plans []promoteMutation,
+	scopePaths []string,
+	eval func(context.Context, string, []byte) syntaxhealth.Change,
+) *promoteSyntaxIssue {
+	var issue *promoteSyntaxIssue
+	seenUnhealthy := make(map[string]struct{})
 	for _, plan := range plans {
 		if !plan.targetExists {
 			continue
 		}
-		change := syntaxhealth.EvaluateFinal(ctx, plan.path, plan.target)
-		if change.Transition != syntaxhealth.TransitionAllowed {
+		change := eval(ctx, plan.path, plan.target)
+		if change.Transition == syntaxhealth.TransitionAllowed {
+			continue
+		}
+		// Any host parser failure, timeout, or cancellation prevents an
+		// exhaustive syntax assessment; fail closed to that failure instead of
+		// presenting partial syntax counts.
+		if change.Transition != syntaxhealth.TransitionFinalBroken || change.After.Failure != nil {
 			return &promoteSyntaxIssue{path: plan.path, change: change}
 		}
+		if issue == nil {
+			issue = &promoteSyntaxIssue{path: plan.path, change: change}
+		}
+		key := uniquePromotePlanKey(plan)
+		if _, dup := seenUnhealthy[key]; dup {
+			continue
+		}
+		seenUnhealthy[key] = struct{}{}
+		issue.unhealthyCount++
+		if pathInSuggestedScope(plan.path, scopePaths) {
+			issue.unhealthyInScopeCount++
+		}
 	}
-	return nil
+	return issue
+}
+
+func uniquePromotePlanKey(plan promoteMutation) string {
+	key := pathglob.NormalizeRel(plan.path)
+	if key == "" {
+		key = strings.TrimSpace(plan.path)
+	}
+	return plan.rootID + "\x00" + key
+}
+
+func pathInSuggestedScope(relPath string, scopePaths []string) bool {
+	for _, pattern := range scopePaths {
+		if pathglob.Covers(pattern, relPath) {
+			return true
+		}
+	}
+	return false
 }
 
 func (issue *promoteSyntaxIssue) rejectData(jobID string) map[string]any {
 	data := issue.change.FeedbackFacts("merged")
-	data["job_id"], data["path"] = jobID, issue.path
+	data["job_id"] = jobID
+	data["path"] = issue.path
+	if issue.unhealthyCount > 0 {
+		data["unhealthy_count"] = issue.unhealthyCount
+		data["unhealthy_in_scope_count"] = issue.unhealthyInScopeCount
+	}
 	return data
 }
 

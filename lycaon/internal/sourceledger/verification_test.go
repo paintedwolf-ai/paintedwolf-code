@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -57,15 +56,7 @@ func TestVerificationStateFailsClosedOnUnsettledWatcher(t *testing.T) {
 		t.Fatalf("initial SettledVerificationState empty: rev=%q root=%q", before, identity)
 	}
 
-	restoreDebounce := repochange.UseDebounce(ctx, 5*time.Second)
-	restored := false
-	restore := func() {
-		if !restored {
-			restored = true
-			restoreDebounce()
-		}
-	}
-	t.Cleanup(restore)
+	release := repochangetest.HoldDelivery(t, root)
 
 	testutil.FailErr(t, "external edit", os.WriteFile(path, []byte("package gate // changed\n"), 0o600))
 
@@ -76,7 +67,7 @@ func TestVerificationStateFailsClosedOnUnsettledWatcher(t *testing.T) {
 		t.Fatalf("VerificationState returned stale revision during watcher lag: rev=%q root=%q", rev, dig)
 	}
 
-	restore()
+	release()
 	after, afterID := SettledVerificationState(ctx, ledger.Inventory, root)
 	if after == "" || after == before || afterID != identity {
 		t.Fatalf("SettledVerificationState after flush = (%q, %q), want new revision on %q", after, afterID, identity)

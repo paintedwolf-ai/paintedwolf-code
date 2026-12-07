@@ -1581,9 +1581,8 @@ type CitationGrounding struct {
 	CitedEvidence         []CitationGroundingCitedEvidence  `json:"cited_evidence,omitempty"`
 	EvidenceRecords       []CitationGroundingEvidenceRecord `json:"evidence_records,omitempty"`
 	// How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger.
-	EvidenceRecordCount int                    `json:"evidence_record_count,omitempty"`
-	Verification        *CitationVerification  `json:"verification,omitempty"`
-	InspectionBasis     *SourceInspectionBasis `json:"inspection_basis,omitempty"`
+	EvidenceRecordCount int                   `json:"evidence_record_count,omitempty"`
+	Verification        *CitationVerification `json:"verification,omitempty"`
 }
 
 // CitationGroundingCheck
@@ -1612,6 +1611,8 @@ type CitationGroundingCitedEvidence struct {
 	Verdict CitationVerdict `json:"verdict,omitempty"`
 	// True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false.
 	Openable *bool `json:"openable,omitempty"`
+	// The tool call in this session whose result minted the cited handle. Absent for a worker leg's handle and when that tool result is no longer in the session's history.
+	ToolCallID string `json:"tool_call_id,omitempty"`
 }
 
 // CitationGroundingEvidenceRecord
@@ -4023,7 +4024,9 @@ type GitCommitRequest struct {
 	// Paths to stage; all changes are staged when omitted unless staged_only is true.
 	Paths []string `json:"paths,omitempty"`
 	// Commit only changes already staged in the checkout index.
-	StagedOnly       bool   `json:"staged_only,omitempty"`
+	StagedOnly bool `json:"staged_only,omitempty"`
+	// Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned).
+	Sign             bool   `json:"sign,omitempty"`
 	ExpectedHead     string `json:"expected_head,omitempty"`
 	ExpectedRevision uint64 `json:"expected_revision,omitempty"`
 }
@@ -8323,14 +8326,6 @@ type SourceIndexSummary struct {
 	RetryAfterMs int                      `json:"retry_after_ms,omitempty"`
 	FileCount    int                      `json:"file_count"`
 	Roots        []SourceIndexRootSummary `json:"roots"`
-}
-
-// SourceInspectionBasis Source observations delivered since this user request and earlier observations explicitly cited by this report. An empty basis records a sourced conversation with no new or reused source. Older reports may omit this field.
-type SourceInspectionBasis struct {
-	Inspected []CitationGroundingEvidenceRecord `json:"inspected,omitempty"`
-	Reused    []CitationGroundingEvidenceRecord `json:"reused,omitempty"`
-	// Additional source locations beyond the retained sample.
-	Omitted int `json:"omitted,omitempty"`
 }
 
 // SourceInventoryState Project-scoped background source inventory lifecycle. Session creation never waits for this state.

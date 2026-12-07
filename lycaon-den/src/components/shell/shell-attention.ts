@@ -2,7 +2,11 @@ import { type ShellScope } from "./shell-scope.ts";
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { withoutReadFinish } from "../../attention/attention-model.ts";
 import { createSeenMarker } from "../../attention/seen-marker.ts";
-import { captureUnreadBoundary } from "../../attention/unread-boundary.ts";
+import {
+  captureUnreadBoundary,
+  noteReadThrough,
+  presentedRowInstant,
+} from "../../attention/unread-boundary.ts";
 import { buildMruEntries, createMruTracker } from "../../chat/session/mru-switcher-model.ts";
 import { clearNotificationsOnRead } from "../../notifications/clear-on-read.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -63,9 +67,12 @@ export function createShellAttention(props: Dependencies) {
   onCleanup(
     createSeenMarker({
       readable: readableSession,
-      // Status and live transcript watermark changes refresh the visible chat's seen stamp.
-      revision: () =>
-        `${props.appStore.state.currentSession?.status ?? ""}:${props.appStore.state.transcriptWatermark}`,
+      // Status changes on the readable chat refresh its seen stamp while it is being read.
+      revision: () => {
+        const sessionId = readableSession();
+        const current = props.appStore.state.currentSession;
+        return sessionId && current?.id === sessionId ? (current.status ?? "") : "";
+      },
       mark: clearNotificationsOnRead(async (sessionId) => {
         const session = await getLycaonClient()?.markSessionSeen(sessionId);
         if (session) props.appStore.actions.noteSessionSeen(session);
@@ -81,5 +88,15 @@ export function createShellAttention(props: Dependencies) {
       },
     }),
   );
+
+  // Record the newest displayed row anchor while readable so the unread line follows reading locally.
+  createEffect(
+    () => [readableSession(), presentedRowInstant(readableSession())] as const,
+    ([sessionId, at]) => {
+      if (sessionId && at !== null) noteReadThrough(sessionId, at);
+    },
+    { schedule: true },
+  );
+
   return { attentionIndex, recentChatEntries };
 }

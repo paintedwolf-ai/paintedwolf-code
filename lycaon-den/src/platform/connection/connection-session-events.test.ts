@@ -6,13 +6,15 @@ import type { AppStore } from "../../store/app-state-model.ts";
 import { loaded, unloaded } from "../../store/load-state.ts";
 import { connectionSessionEvents } from "./connection-session-events.ts";
 
-const { refreshFindings, refreshProgress, refreshQueue } = vi.hoisted(() => ({
+const { refreshFindings, refreshQueue, noteProgressRevision, progressOwed, scheduleProgress } = vi.hoisted(() => ({
   refreshFindings: vi.fn(() => Promise.resolve()),
-  refreshProgress: vi.fn(() => Promise.resolve()),
   refreshQueue: vi.fn(() => Promise.resolve()),
+  noteProgressRevision: vi.fn(),
+  progressOwed: vi.fn(() => true),
+  scheduleProgress: vi.fn(),
 }));
 vi.mock("../../chat/actions/findings-actions.ts", () => ({ refreshFindings }));
-vi.mock("../../chat/progress/progress-actions.ts", () => ({ refreshProgress }));
+vi.mock("../../chat/progress/progress-actions.ts", () => ({ noteProgressRevision, progressOwed }));
 vi.mock("../../chat/actions/queue-actions.ts", () => ({ refreshQueue }));
 
 const client = stubClient();
@@ -25,10 +27,15 @@ function expectCall(fn: { mock: { calls: unknown[][] } }, ...expected: unknown[]
 const foreground: EventScope = { kind: "session", project_id: "proj-1", session_id: "session-a" };
 const background: EventScope = { kind: "session", project_id: "proj-1", session_id: "session-b" };
 
-function store(revision: number, sessionId: string | undefined = "session-a"): AppStore {
+function store(
+  revision: number,
+  sessionId: string | undefined = "session-a",
+  rootSessionId: string | undefined = sessionId,
+): AppStore {
   return {
     state: {
-      currentSession: sessionId ? { id: sessionId } : undefined,
+      sessionViewEpoch: 1,
+      currentSession: sessionId ? { id: sessionId, root_session_id: rootSessionId } : undefined,
       findings: revision ? loaded({ revision }) : unloaded(),
       progress: revision ? { revision } : undefined,
       queueDraft: revision ? { revision } : undefined,
@@ -36,24 +43,27 @@ function store(revision: number, sessionId: string | undefined = "session-a"): A
   } as unknown as AppStore;
 }
 
-type Topic = "findings" | "progress" | "queue";
-const refreshers = { findings: refreshFindings, progress: refreshProgress, queue: refreshQueue };
+type Topic = "findings" | "queue";
+const refreshers = { findings: refreshFindings, queue: refreshQueue };
 
 function deliver(
   appStore: AppStore,
-  topic: Topic,
+  topic: "findings" | "progress" | "queue",
   revision: number,
   scope: EventScope,
   getClient: () => LycaonClient | null = () => client,
 ) {
-  const handlers = connectionSessionEvents(appStore, getClient);
+  const handlers = connectionSessionEvents(appStore, getClient, scheduleProgress);
   const handler = handlers[topic] as (ev: { revision: number }, scope: EventScope) => void;
   handler({ revision }, scope);
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  progressOwed.mockReturnValue(true);
+});
 
-describe.each<Topic>(["findings", "progress", "queue"])("connection %s events", (topic) => {
+describe.each<Topic>(["findings", "queue"])("connection %s events", (topic) => {
   const refresh = refreshers[topic];
 
   it("refreshes the foreground session to a newer revision", () => {
@@ -91,14 +101,50 @@ describe.each<Topic>(["findings", "progress", "queue"])("connection %s events", 
   });
 });
 
+describe("connection progress events", () => {
+  it("notes the revision and schedules a coalesced read for a root foreground session", () => {
+    const appStore = store(2, "session-a", "session-a");
+    deliver(appStore, "progress", 3, foreground);
+    expect(noteProgressRevision).toHaveBeenCalledWith(appStore, 3);
+    expect(scheduleProgress).toHaveBeenCalledWith("session-a");
+  });
+
+  it("matches root_session_id and schedules the foreground child session id", () => {
+    const appStore = store(2, "child-1", "session-a");
+    deliver(appStore, "progress", 3, foreground);
+    expect(noteProgressRevision).toHaveBeenCalledWith(appStore, 3);
+    expect(scheduleProgress).toHaveBeenCalledWith("child-1");
+  });
+
+  it("does not schedule when no revision is owed", () => {
+    progressOwed.mockReturnValue(false);
+    const appStore = store(3, "session-a", "session-a");
+    deliver(appStore, "progress", 3, foreground);
+    expect(noteProgressRevision).toHaveBeenCalledWith(appStore, 3);
+    expect(scheduleProgress).not.toHaveBeenCalled();
+  });
+
+  it("ignores other trees, device scope, and missing foreground session", () => {
+    deliver(store(1, "child-1", "session-a"), "progress", 5, background);
+    deliver(store(1, "session-a", "session-a"), "progress", 5, { kind: "device" });
+    deliver(store(0, undefined), "progress", 5, { kind: "device" });
+    expect(noteProgressRevision).not.toHaveBeenCalled();
+    expect(scheduleProgress).not.toHaveBeenCalled();
+  });
+
+  it("notes the revision but waits for a connected client before scheduling", () => {
+    const appStore = store(1, "session-a", "session-a");
+    deliver(appStore, "progress", 5, foreground, () => null);
+    expect(noteProgressRevision).toHaveBeenCalledWith(appStore, 5);
+    expect(scheduleProgress).not.toHaveBeenCalled();
+  });
+});
+
 describe("connection session event failures", () => {
-  it("contains failed progress and queue refreshes", async () => {
-    refreshProgress.mockRejectedValueOnce(new Error("gone"));
+  it("contains failed queue refreshes", async () => {
     refreshQueue.mockRejectedValueOnce(new Error("gone"));
-    deliver(store(1), "progress", 2, foreground);
     deliver(store(1), "queue", 2, foreground);
     await Promise.resolve();
-    expect(refreshProgress).toHaveBeenCalledTimes(1);
     expect(refreshQueue).toHaveBeenCalledTimes(1);
   });
 });

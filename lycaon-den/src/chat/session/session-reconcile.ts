@@ -197,7 +197,7 @@ export async function reconcileActiveScope(
 }
 
 /** Clear cached scans whose backing row is missing. */
-export async function refreshCodeScanCache(
+async function refreshCodeScanCache(
   appStore: AppStore,
   client: LycaonClient,
 ): Promise<void> {

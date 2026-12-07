@@ -24594,7 +24594,6 @@ components:
         - evidence_records
         - evidence_record_count
         - verification
-        - inspection_basis
       type: object
       additionalProperties: false
       required:
@@ -24664,9 +24663,6 @@ components:
         verification:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationVerification'
-        inspection_basis:
-          x-go-pointer: true
-          $ref: '#/components/schemas/SourceInspectionBasis'
     CitationGroundingCheck:
       x-go-generate: true
       type: object
@@ -25507,6 +25503,9 @@ components:
         staged_only:
           type: boolean
           description: Commit only changes already staged in the checkout index.
+        sign:
+          type: boolean
+          description: Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned).
         expected_head:
           x-go-name: ExpectedHead
           type: string
@@ -33125,6 +33124,10 @@ components:
           x-go-pointer: true
           type: boolean
           description: True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false.
+        tool_call_id:
+          type: string
+          pattern: ^[A-Za-z0-9_.:-]+$
+          description: The tool call in this session whose result minted the cited handle. Absent for a worker leg's handle and when that tool result is no longer in the session's history.
     CoverageAssessment:
       x-go-generate: true
       type: object
@@ -33333,24 +33336,6 @@ components:
           x-go-pointer: true
           type: boolean
           description: True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false.
-    SourceInspectionBasis:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: Source observations delivered since this user request and earlier observations explicitly cited by this report. An empty basis records a sourced conversation with no new or reused source. Older reports may omit this field.
-      properties:
-        inspected:
-          type: array
-          items:
-            $ref: '#/components/schemas/CitationGroundingEvidenceRecord'
-        reused:
-          type: array
-          items:
-            $ref: '#/components/schemas/CitationGroundingEvidenceRecord'
-        omitted:
-          type: integer
-          minimum: 0
-          description: Additional source locations beyond the retained sample.
     WorkerReportAcceptance:
       type: object
       x-go-generate: true

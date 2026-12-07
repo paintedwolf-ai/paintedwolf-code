@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from linux_release.installed_cases import workspace
+from linux_release.installed_cases import desktop_ui, workspace
 from linux_release.installed_input import focus as focus_owner
 
 
@@ -199,6 +199,227 @@ class InstalledWorkspaceTests(unittest.TestCase):
             self.assertEqual(selected.observe()['entry'], identity)
         replacement.queryComponent.assert_not_called()
         original.queryComponent.return_value.grabFocus.assert_called_once_with()
+
+    def test_entry_focus_accepts_shell_identity_frame_under_pw_launch(self):
+        launch_id = {'pid': 100, 'parent_pid': 1, 'start_time_ticks': 10}
+        guardian_id = {'pid': 150, 'parent_pid': 100, 'start_time_ticks': 15}
+        shell_id = {'pid': 200, 'parent_pid': 150, 'start_time_ticks': 20}
+        entry_id = {'pid': 300, 'parent_pid': 200, 'start_time_ticks': 30}
+        ui, entry, frame = MagicMock(), MagicMock(), MagicMock()
+        ui.api.ROLE_FRAME, ui.api.ROLE_DIALOG = 23, 16
+        ui.find.return_value = entry
+        entry.get_process_id.return_value = 300
+        entry.queryComponent.return_value.grabFocus.return_value = True
+        entry.getState.return_value.contains.return_value = True
+        entry.get_parent.return_value = frame
+        frame.get_process_id.return_value = 200
+        frame.getRole.return_value = 23
+        frame.getState.return_value.contains.return_value = True
+        app = SimpleNamespace(
+            observations={
+                'launch_identity': launch_id,
+                'guardian_identity': guardian_id,
+                'shell_identity': shell_id,
+            },
+            require_running=lambda: None,
+        )
+        by_pid = {100: launch_id, 150: guardian_id, 200: shell_id, 300: entry_id}
+        with patch.object(focus_owner, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                patch.object(desktop_ui, 'process_identity', side_effect=lambda p: by_pid[p]):
+            selected = focus_owner.EntryFocus(app, ui, 'Contents of fixture')
+            obs = selected.observe()
+        self.assertEqual(obs['frame'], shell_id)
+        self.assertEqual(obs['launch'], shell_id)
+        self.assertEqual(obs['entry'], entry_id)
+
+    def test_entry_focus_rejects_foreign_stale_and_non_shell_frames_before_input(self):
+        launch_id = {'pid': 100, 'parent_pid': 1, 'start_time_ticks': 10}
+        guardian_id = {'pid': 150, 'parent_pid': 100, 'start_time_ticks': 15}
+        shell_id = {'pid': 200, 'parent_pid': 150, 'start_time_ticks': 20}
+        entry_id = {'pid': 300, 'parent_pid': 200, 'start_time_ticks': 30}
+        foreign_id = {'pid': 999, 'parent_pid': 1, 'start_time_ticks': 99}
+        stale_shell_id = {'pid': 200, 'parent_pid': 150, 'start_time_ticks': 21}
+
+        def make_ui(frame_pid: int):
+            ui, entry, frame = MagicMock(), MagicMock(), MagicMock()
+            ui.api.ROLE_FRAME, ui.api.ROLE_DIALOG = 23, 16
+            ui.find.return_value = entry
+            entry.get_process_id.return_value = 300
+            entry.queryComponent.return_value.grabFocus.return_value = True
+            entry.getState.return_value.contains.return_value = True
+            entry.get_parent.return_value = frame
+            frame.get_process_id.return_value = frame_pid
+            frame.getRole.return_value = 23
+            frame.getState.return_value.contains.return_value = True
+            return ui
+
+        app = SimpleNamespace(
+            observations={
+                'launch_identity': launch_id,
+                'guardian_identity': guardian_id,
+                'shell_identity': shell_id,
+            },
+            require_running=lambda: None,
+        )
+        native = SimpleNamespace(
+            ModifierType=SimpleNamespace(CONTROL=2),
+            KeySynthType=SimpleNamespace(LOCKMODIFIERS=5, UNLOCKMODIFIERS=6, SYM=3, STRING=4),
+            generate_keyboard_event=Mock(return_value=True),
+        )
+        by_pid = {100: launch_id, 150: guardian_id, 200: shell_id, 300: entry_id, 999: foreign_id}
+        # Foreign frame, launcher frame, and guardian frame are all rejected before any text input.
+        for bad_frame_pid in (999, 100, 150):
+            native.generate_keyboard_event.reset_mock()
+            with patch.object(focus_owner, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                    patch.object(desktop_ui, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                    patch.object(focus_owner.time, 'monotonic', side_effect=[0, 0, 3]), \
+                    patch.object(focus_owner.time, 'sleep'):
+                with self.assertRaises(workspace.CaseUnavailable) as refusal:
+                    workspace.fixed_editor_keyboard(app, make_ui(bad_frame_pid), Path('/owned/fixture'), native)
+            self.assertEqual(refusal.exception.observations['editor_focus']['container_identity'], by_pid[bad_frame_pid])
+            native.generate_keyboard_event.assert_not_called()
+
+        # Stale/reused shell identity or missing guardian/launcher raises CaseFailed before input.
+        for mutated_map in (
+            {100: launch_id, 150: guardian_id, 200: stale_shell_id, 300: entry_id},
+            {100: launch_id, 200: shell_id, 300: entry_id},
+            {150: guardian_id, 200: shell_id, 300: entry_id},
+        ):
+            def lookup(pid, table=mutated_map):
+                if pid not in table:
+                    raise ProcessLookupError(pid)
+                return table[pid]
+
+            native.generate_keyboard_event.reset_mock()
+            with patch.object(focus_owner, 'process_identity', side_effect=lookup), \
+                    patch.object(desktop_ui, 'process_identity', side_effect=lookup):
+                with self.assertRaises(workspace.CaseFailed):
+                    workspace.fixed_editor_keyboard(app, make_ui(200), Path('/owned/fixture'), native)
+            native.generate_keyboard_event.assert_not_called()
+
+        # Unowned shell_identity (not a descendant of launch_identity) never activates X11 and fails closed.
+        unowned_shell = {'pid': 250, 'parent_pid': 1, 'start_time_ticks': 25}
+        unowned_app = SimpleNamespace(
+            observations={
+                'launch_identity': launch_id,
+                'shell_identity': unowned_shell,
+                'session': {'id': '2', 'Type': 'x11', 'Display': ':0'},
+            },
+            require_running=lambda: None,
+        )
+        unowned_entry = {'pid': 300, 'parent_pid': 100, 'start_time_ticks': 30}
+        unowned_map = {100: launch_id, 250: unowned_shell, 300: unowned_entry}
+        with patch.object(focus_owner, 'process_identity', side_effect=lambda p: unowned_map[p]), \
+                patch.object(desktop_ui, 'process_identity', side_effect=lambda p: unowned_map[p]), \
+                patch.object(focus_owner, 'session_environment', return_value={'DISPLAY': ':0'}), \
+                patch.object(focus_owner.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(focus_owner, 'activate_x11_window_with_reason') as activate, \
+                patch.object(focus_owner.time, 'monotonic', side_effect=[0, 0, 3]), \
+                patch.object(focus_owner.time, 'sleep'):
+            with self.assertRaises(workspace.CaseUnavailable):
+                focus_owner.EntryFocus(unowned_app, make_ui(250), 'Contents of fixture')
+        activate.assert_not_called()
+
+    def test_entry_focus_activates_x11_window_and_skips_activation_on_wayland(self):
+        launch_id = {'pid': 100, 'parent_pid': 1, 'start_time_ticks': 10}
+        shell_id = {'pid': 200, 'parent_pid': 100, 'start_time_ticks': 20}
+        entry_id = {'pid': 300, 'parent_pid': 200, 'start_time_ticks': 30}
+        by_pid = {100: launch_id, 200: shell_id, 300: entry_id}
+
+        def make_ui(call_log: list[str] | None = None):
+            ui, entry, frame = MagicMock(), MagicMock(), MagicMock()
+            ui.api.ROLE_FRAME, ui.api.ROLE_DIALOG = 23, 16
+            ui.find.return_value = entry
+            entry.get_process_id.return_value = 300
+
+            def grab():
+                if call_log is not None:
+                    call_log.append('grabFocus')
+                return True
+
+            entry.queryComponent.return_value.grabFocus.side_effect = grab
+            entry.getState.return_value.contains.return_value = True
+            entry.get_parent.return_value = frame
+            frame.get_process_id.return_value = 200
+            frame.getRole.return_value = 23
+            frame.getState.return_value.contains.return_value = True
+            return ui
+
+        # X11 session activates the owned shell window BEFORE grabFocus().
+        order: list[str] = []
+        x11_app = SimpleNamespace(
+            observations={
+                'launch_identity': launch_id,
+                'shell_identity': shell_id,
+                'session': {'id': '2', 'Type': 'x11', 'Desktop': 'GNOME', 'Display': ':0'},
+            },
+            require_running=lambda: None,
+        )
+        with patch.object(focus_owner, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                patch.object(desktop_ui, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                patch.object(focus_owner, 'session_environment', return_value={
+                    'DISPLAY': ':0', 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1000/bus',
+                }), \
+                patch.object(focus_owner.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(focus_owner, 'activate_x11_window_with_reason',
+                             side_effect=lambda env, xdo, **kw: (order.append('activate'), ('0x10', None))[1]) as activate:
+            focus_owner.EntryFocus(x11_app, make_ui(order), 'Contents of fixture')
+        self.assertEqual(order, ['activate', 'grabFocus'])
+        activate.assert_called_once()
+        self.assertEqual(activate.call_args.kwargs['pids'], [200])
+        self.assertEqual(activate.call_args.args[0]['LC_ALL'], 'C')
+
+        # Wayland and mixed sessions never invoke X11 activation or session_environment.
+        for non_x11_session in (
+            {'id': '2', 'Type': 'wayland', 'Desktop': 'GNOME'},
+            {'Type': 'x11', 'WAYLAND_DISPLAY': 'wayland-0', 'Display': ':0'},
+            {'Type': 'x11'},
+        ):
+            wl_app = SimpleNamespace(
+                observations={'launch_identity': launch_id, 'shell_identity': shell_id, 'session': non_x11_session},
+                require_running=lambda: None,
+            )
+            with patch.object(focus_owner, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                    patch.object(desktop_ui, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                    patch.object(focus_owner, 'session_environment') as sess_env, \
+                    patch.object(focus_owner, 'activate_x11_window_with_reason') as activate:
+                focus_owner.EntryFocus(wl_app, make_ui(), 'Contents of fixture')
+            sess_env.assert_not_called()
+            activate.assert_not_called()
+
+        # Minimal X11 session without 'id': activates on X11 env, skips when os.environ is Wayland.
+        min_x11_app = SimpleNamespace(
+            observations={'launch_identity': launch_id, 'shell_identity': shell_id, 'session': {'Type': 'x11', 'Display': ':0'}},
+            require_running=lambda: None,
+        )
+        with patch.object(focus_owner, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                patch.object(desktop_ui, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                patch.dict(focus_owner.os.environ, {'XDG_SESSION_TYPE': 'x11'}, clear=True), \
+                patch.object(focus_owner.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(focus_owner, 'activate_x11_window_with_reason', return_value=('0x10', None)) as activate:
+            focus_owner.EntryFocus(min_x11_app, make_ui(), 'Contents of fixture')
+        activate.assert_called_once()
+        with patch.object(focus_owner, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                patch.object(desktop_ui, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                patch.dict(focus_owner.os.environ, {'WAYLAND_DISPLAY': 'wayland-0'}, clear=True), \
+                patch.object(focus_owner, 'activate_x11_window_with_reason') as activate:
+            focus_owner.EntryFocus(min_x11_app, make_ui(), 'Contents of fixture')
+        activate.assert_not_called()
+
+        # Graceful skips: session_environment error, Wayland env from session_environment, missing xdotool.
+        for sess_side_effect, xdotool_path in (
+            (workspace.CaseUnavailable('no bus'), '/usr/bin/xdotool'),
+            ({'DISPLAY': ':0', 'WAYLAND_DISPLAY': 'wayland-0'}, '/usr/bin/xdotool'),
+            ({'DISPLAY': ':0'}, None),
+        ):
+            patch_kw = {'side_effect': sess_side_effect} if isinstance(sess_side_effect, Exception) else {'return_value': sess_side_effect}
+            with patch.object(focus_owner, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                    patch.object(desktop_ui, 'process_identity', side_effect=lambda p: by_pid[p]), \
+                    patch.object(focus_owner, 'session_environment', **patch_kw), \
+                    patch.object(focus_owner.shutil, 'which', return_value=xdotool_path), \
+                    patch.object(focus_owner, 'activate_x11_window_with_reason') as activate:
+                focus_owner.EntryFocus(x11_app, make_ui(), 'Contents of fixture')
+            activate.assert_not_called()
 
     def test_accepted_keyboard_dispatch_without_saved_bytes_never_passes(self):
         ui = MagicMock()

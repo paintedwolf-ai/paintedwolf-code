@@ -42,7 +42,10 @@ esac
 python3 "$ROOT/scripts/ci_policy/go_retry.py" "$ROOT/lycaon"
 python3 "$ROOT/scripts/ci_policy/go_retry.py" "$ROOT/scripts/commentlint"
 PYTHONPATH="$ROOT/scripts${PYTHONPATH:+:$PYTHONPATH}" python3 -m workflow_lint --provision
-[[ "$profile" != analysis ]] || exit 0
+if [[ "$profile" == analysis ]]; then
+  python3 "$ROOT/scripts/ci_policy/runner_tests.py" --provision
+  exit 0
+fi
 # Lanes cannot reach the module proxy, so pinned tools are built here, not by `go run`.
 python3 "$ROOT/scripts/analysis_tools.py" ensure sqlc
 # Only the full profile needs the isolated Python coverage environments.

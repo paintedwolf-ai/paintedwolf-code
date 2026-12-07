@@ -421,9 +421,27 @@ class GuiToolTurn:
         self.workspace = project
         self.provider_label = None
         self.session_id = None
+        self._provider_obs_start = 0
         self.observations: dict = {'via': 'atspi_ui_adapter'}
 
+    def _provider_observations_snapshot(self) -> list | None:
+        obs = getattr(self.provider, 'observations', None)
+        if not isinstance(obs, list):
+            return None
+        lock = getattr(self.provider, 'lock', None)
+        if lock is not None:
+            with lock:
+                return list(obs)
+        return list(obs)
+
+    def _record_provider_obs_start(self) -> None:
+        snap = self._provider_observations_snapshot()
+        self._provider_obs_start = len(snap) if snap is not None else 0
+
     def __enter__(self):
+        self.provider.gui_purpose = True
+        self.provider.supports_vision = self.vision
+        self._record_provider_obs_start()
         label, witness, nav = add_litellm_provider_via_ui(self.app, self.provider)
         self.provider_label = label
         sel = select_discovered_model_via_ui(self.app, label, MODEL, witness['provider_id'])
@@ -445,6 +463,7 @@ class GuiToolTurn:
         raise CaseUnavailable('installed GUI did not establish an observable session for the opened fixture')
 
     def submit(self):
+        self._record_provider_obs_start()
         names = [call.get('name') for call in self.provider.calls]
         task = 'Run the installed qualification fixture using these tools: ' + ', '.join(names) + '.'
         with DesktopUI(self.app) as ui:
@@ -462,20 +481,39 @@ class GuiToolTurn:
                 raise CaseUnavailable('installed GUI chat composer entry is unavailable')
             ui.click('Send message')
 
+    def _provider_completed(self) -> bool:
+        obs = self._provider_observations_snapshot()
+        if obs is None:
+            return False
+        return any(isinstance(row, dict) and row.get('completed') is True for row in obs[self._provider_obs_start:])
+
     def wait(self, timeout: float = 90.0) -> list[dict]:
         names = [call['name'] for call in self.provider.calls]
         need_result = 'page_open' in names
         deadline = time.monotonic() + timeout
+        last_found: list[dict] = []
         while time.monotonic() < deadline:
             found = invocations(self.app, self.session_id, names, include_result=need_result) if need_result else invocations(self.app, self.session_id, names)
-            if found:
+            last_found = found
+            if found and (not self.vision or self._provider_completed()):
                 self.observations['results'] = [
                     {k: row[k] for k in ('message_id', 'tool_call_id', 'tool', 'outcome', 'codes') if k in row}
                     for row in found
                 ]
                 return found
             time.sleep(0.2)
-        raise CaseUnavailable('installed GUI tool result timed out')
+        error = CaseUnavailable('installed GUI tool result timed out')
+        obs = self._provider_observations_snapshot()
+        error.observations = {
+            'found_count': len(last_found),
+            'found_outcomes': [row.get('outcome') for row in last_found[:4]],
+            'vision': self.vision,
+            'provider_completed': self._provider_completed(),
+            'provider_requests': len(obs) if obs is not None else None,
+            'provider_images': len(getattr(self.provider, 'images', ())),
+            'provider_errors': list(getattr(self.provider, 'errors', ()))[:4],
+        }
+        raise error
 
     def __exit__(self, kind, value, traceback):
         if self.provider_label is not None:

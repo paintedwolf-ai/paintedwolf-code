@@ -10,6 +10,7 @@ import time
 from .app import InstalledApp, session_environment
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .records import CaseFailed, CaseUnavailable, retain
+from .x11 import ownership as _x11_ownership
 
 MENU_AND_NOTIFICATION_CASES = frozenset({
     ("input", "app-menu-and-shortcuts"),
@@ -20,38 +21,11 @@ _MENU_TRIGGER_NAMES = ("App menu", "Application menu", "Menu")
 
 
 def _descendant_pids(root_pids: list[int], proc_root: Path = Path("/proc")) -> list[int]:
-    children: dict[int, list[int]] = {}
-    try:
-        entries = list(proc_root.iterdir())
-    except OSError:
-        entries = []
-    for entry in entries:
-        if not entry.name.isdigit():
-            continue
-        try:
-            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
-            rparen = stat.rfind(")")
-            if rparen < 0:
-                continue
-            fields = stat[rparen + 2 :].split()
-            if len(fields) < 2:
-                continue
-            children.setdefault(int(fields[1]), []).append(int(entry.name))
-        except (OSError, ValueError):
-            continue
-    ordered: list[int] = []
-    seen: set[int] = set()
-    queue = [pid for pid in root_pids if isinstance(pid, int) and pid > 0]
-    while queue:
-        pid = queue.pop(0)
-        if pid in seen:
-            continue
-        seen.add(pid)
-        ordered.append(pid)
-        for child in sorted(children.get(pid, ())):
-            if child not in seen:
-                queue.append(child)
-    return ordered
+    return _x11_ownership.descendant_pids(root_pids, proc_root=proc_root)
+
+
+def _x11_window_local_client_pid(env: dict[str, str], wid: str) -> int | None:
+    return _x11_ownership.x11_window_local_client_pid(env, wid, run=subprocess.run)
 
 
 def _find_x11_window_id(env: dict[str, str], xdotool_bin: str, pids: list[int]) -> str | None:
@@ -131,6 +105,73 @@ def _require_active_x11_window(env: dict[str, str], xdotool_bin: str, target_wid
         raise CaseUnavailable("installed-app-x11-window-not-active")
 
 
+def _focused_x11_window_id(env: dict[str, str], xdotool_bin: str) -> str | None:
+    try:
+        result = subprocess.run(
+            [xdotool_bin, "getwindowfocus"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode == 0:
+        raw = result.stdout.decode("utf-8", errors="replace").strip()
+        if _normalize_x11_window_id(raw) is not None:
+            return raw.splitlines()[0].strip()
+    return None
+
+
+def _require_focused_x11_window(env: dict[str, str], xdotool_bin: str, target_wid: str | None) -> None:
+    target_wid_int = _normalize_x11_window_id(target_wid)
+    focused_wid_int = _normalize_x11_window_id(_focused_x11_window_id(env, xdotool_bin))
+    if target_wid_int is None or focused_wid_int != target_wid_int:
+        raise CaseUnavailable("installed-app-x11-window-not-focused")
+
+
+def _require_owned_x11_window(
+    env: dict[str, str],
+    target_wid_int: int,
+    *,
+    pinned: bool,
+    pids: list[int] | None = None,
+) -> None:
+    owned_pids = set(_descendant_pids(pids)) if pids else set()
+    pinned_wids = {str(target_wid_int)} if pinned else set()
+    status = _x11_ownership.x11_window_ownership_status(
+        env,
+        str(target_wid_int),
+        pinned_wids,
+        owned_pids,
+        local_pid_fn=_x11_window_local_client_pid,
+    )
+    if status == "owned":
+        return
+    if status == "xres-unavailable":
+        raise CaseUnavailable("installed-app-x11-xres-unavailable")
+    raise CaseUnavailable("installed-app-x11-window-not-owned")
+
+
+def _focus_x11_window(env: dict[str, str], xdotool_bin: str, target_wid: str) -> None:
+    try:
+        foc = subprocess.run(
+            [xdotool_bin, "windowfocus", "--sync", target_wid],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CaseUnavailable(f"installed-app-x11-window-focus-failed: {type(exc).__name__}") from None
+    if foc.returncode != 0:
+        raise CaseUnavailable(f"installed-app-x11-window-focus-failed: rc={foc.returncode}")
+
+
 def _verify_point_in_x11_window(
     env: dict[str, str],
     xdotool_bin: str,
@@ -180,20 +221,14 @@ def _activate_x11_window(
     target_wid = window_id
     if not target_wid and pids:
         target_wid = _find_x11_window_id(env, xdotool_bin, pids)
-    if not target_wid or _normalize_x11_window_id(target_wid) is None:
+    target_wid_int = _normalize_x11_window_id(target_wid)
+    if not target_wid or target_wid_int is None:
         raise CaseUnavailable("installed-app-x11-window-unavailable")
-    act = subprocess.run(
-        [xdotool_bin, "windowactivate", "--sync", target_wid],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env=env,
-        timeout=5,
-        check=False,
-    )
-    if act.returncode != 0:
-        foc = subprocess.run(
-            [xdotool_bin, "windowfocus", "--sync", target_wid],
+    _require_owned_x11_window(env, target_wid_int, pinned=bool(window_id), pids=pids)
+    _x11_ownership.dismiss_gnome_shell_overview(env, run=subprocess.run)
+    try:
+        act = subprocess.run(
+            [xdotool_bin, "windowactivate", "--sync", target_wid],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -201,11 +236,27 @@ def _activate_x11_window(
             timeout=5,
             check=False,
         )
-        if foc.returncode != 0:
-            raise CaseUnavailable(
-                f"installed-app-x11-window-activation-failed: activate_rc={act.returncode} focus_rc={foc.returncode}"
-            )
+        act_rc = act.returncode
+    except (OSError, subprocess.SubprocessError):
+        act_rc = -1
+    active_wid = _active_x11_window_id(env, xdotool_bin)
+    focused_wid = _focused_x11_window_id(env, xdotool_bin)
+    needs_focus_fallback = (
+        act_rc != 0
+        or _normalize_x11_window_id(active_wid) != target_wid_int
+        or _normalize_x11_window_id(focused_wid) != target_wid_int
+    )
+    if needs_focus_fallback:
+        try:
+            _focus_x11_window(env, xdotool_bin, target_wid)
+        except CaseUnavailable as exc:
+            if act_rc != 0:
+                raise CaseUnavailable(
+                    f"installed-app-x11-window-activation-failed: activate_rc={act_rc} {exc}"
+                ) from None
+            raise
     _require_active_x11_window(env, xdotool_bin, target_wid)
+    _require_focused_x11_window(env, xdotool_bin, target_wid)
     return target_wid
 
 
@@ -223,9 +274,14 @@ def _send_window_key(
         if activate
         else (window_id or (_find_x11_window_id(env, xdotool_bin, pids) if pids else None))
     )
-    if not target_wid or _normalize_x11_window_id(target_wid) is None:
+    target_wid_int = _normalize_x11_window_id(target_wid)
+    if not target_wid or target_wid_int is None:
         raise CaseUnavailable("installed-app-x11-window-unavailable")
+    if not activate:
+        _require_owned_x11_window(env, target_wid_int, pinned=bool(window_id), pids=pids)
     _require_active_x11_window(env, xdotool_bin, target_wid)
+    _focus_x11_window(env, xdotool_bin, target_wid)
+    _require_focused_x11_window(env, xdotool_bin, target_wid)
     result = subprocess.run(
         [xdotool_bin, "key", "--clearmodifiers", keyspec],
         stdin=subprocess.DEVNULL,

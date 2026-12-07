@@ -562,22 +562,56 @@ export async function waitForProjectButton(page: Page, name: string) {
   ).toBeVisible({ timeout: 60_000 });
 }
 
+async function clickUnlessFocused(target: Locator, stopIfFocused?: Locator): Promise<boolean> {
+  if (!stopIfFocused) {
+    await target.click();
+    return true;
+  }
+  if (await stopIfFocused.isVisible().catch(() => false)) return false;
+  try {
+    await target.click({ timeout: 5_000 });
+    return true;
+  } catch (error) {
+    if (await stopIfFocused.isVisible().catch(() => false)) return false;
+    throw error;
+  }
+}
+
 /** Open a project from the home grid by clicking its card. */
 export async function activateProject(page: Page, projectId: string) {
+  const targetNav = page.locator(`[data-testid="focused-project-nav"][data-project-id="${projectId}"]`);
+  if (await targetNav.isVisible().catch(() => false)) {
+    await expect(page.getByTestId("shell")).toHaveAttribute(
+      "data-contributions-ready",
+      "true",
+      { timeout: 60_000 },
+    );
+    return;
+  }
   const card = page.getByTestId(`project-card-${projectId}`);
   if (await page.getByTestId("home-view").isVisible()) {
     // The grid shows each loaded project as a card until it passes its cap; the All section is a table.
-    await expect(card.or(page.getByTestId("home-grid-overflow")).or(page.getByTestId("home-list")).first())
-      .toBeVisible({ timeout: 60_000 });
+    await expect(
+      card.or(page.getByTestId("home-grid-overflow")).or(page.getByTestId("home-list")).or(targetNav).first(),
+    ).toBeVisible({ timeout: 60_000 });
+  }
+  if (await targetNav.isVisible().catch(() => false)) {
+    await expect(page.getByTestId("shell")).toHaveAttribute(
+      "data-contributions-ready",
+      "true",
+      { timeout: 60_000 },
+    );
+    return;
   }
   if (await card.isVisible()) {
-    await card.getByRole("button").first().click();
+    await clickUnlessFocused(card.getByRole("button").first(), targetNav);
   } else {
-    const row = await findProjectListRow(page, projectId);
-    await row.locator(".project-list-row__name").click();
+    const row = await findProjectListRowOrFocused(page, projectId, targetNav);
+    if (row) {
+      await clickUnlessFocused(row.locator(".project-list-row__name"), targetNav);
+    }
   }
-  const nav = page.getByTestId("focused-project-nav");
-  await expect(nav).toBeVisible({ timeout: 30_000 });
+  await expect(targetNav).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("shell")).toHaveAttribute(
     "data-contributions-ready",
     "true",
@@ -585,28 +619,47 @@ export async function activateProject(page: Page, projectId: string) {
   );
 }
 
-export async function findProjectListRow(page: Page, projectId: string): Promise<Locator> {
+async function findProjectListRowOrFocused(
+  page: Page,
+  projectId: string,
+  stopIfFocused?: Locator,
+): Promise<Locator | null> {
   const homeNav = page.getByTestId("home-nav");
   if (!(await homeNav.isVisible().catch(() => false))) {
-    await page.getByTestId("nav-brand").click();
+    if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
+    if (!(await clickUnlessFocused(page.getByTestId("nav-brand"), stopIfFocused))) return null;
   }
-  await expect(homeNav).toBeVisible({ timeout: 60_000 });
+  await expect(stopIfFocused ? homeNav.or(stopIfFocused).first() : homeNav).toBeVisible({ timeout: 60_000 });
+  if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
   const all = page.getByTestId("home-nav-all");
-  await all.click();
-  await expect(all).toHaveAttribute("aria-current", "page", { timeout: 10_000 });
-  await expect(page.getByTestId("home-list")).toBeVisible({ timeout: 60_000 });
+  if (!(await clickUnlessFocused(all, stopIfFocused))) return null;
+  if (!stopIfFocused) {
+    await expect(all).toHaveAttribute("aria-current", "page", { timeout: 10_000 });
+  }
+  if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
+  await expect(stopIfFocused ? page.getByTestId("home-list").or(stopIfFocused).first() : page.getByTestId("home-list"))
+    .toBeVisible({ timeout: 60_000 });
+  if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
   const row = page.getByTestId(`project-list-row-${projectId}`);
   const previous = page.getByTestId("home-list-pager-prev");
-  while ((await previous.isVisible().catch(() => false)) && !(await previous.isDisabled())) {
-    await previous.click();
+  while ((await previous.isVisible().catch(() => false)) && !(await previous.isDisabled().catch(() => true))) {
+    if (!(await clickUnlessFocused(previous, stopIfFocused))) return null;
   }
   for (;;) {
     if (await row.isVisible().catch(() => false)) return row;
+    if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
     const next = page.getByTestId("home-list-pager-next");
-    if (!(await next.isVisible().catch(() => false)) || (await next.isDisabled())) break;
-    await next.click();
+    if (!(await next.isVisible().catch(() => false)) || (await next.isDisabled().catch(() => true))) break;
+    if (!(await clickUnlessFocused(next, stopIfFocused))) return null;
   }
+  if (stopIfFocused && (await stopIfFocused.isVisible().catch(() => false))) return null;
   throw new Error(`project ${projectId} was not present in the All Projects table`);
+}
+
+export async function findProjectListRow(page: Page, projectId: string): Promise<Locator> {
+  const row = await findProjectListRowOrFocused(page, projectId);
+  if (!row) throw new Error(`project ${projectId} was not present in the All Projects table`);
+  return row;
 }
 
 /** Locates the foreground chat stage. */

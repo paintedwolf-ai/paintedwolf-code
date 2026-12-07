@@ -282,4 +282,71 @@ describe("reading position", () => {
     });
     expect(transcriptViewportSnapshot("s-new")).toBeUndefined();
   });
+
+  it("issues no restore_anchor commit on a scrollport with no box and keeps the restore pending", () => {
+    persistTranscriptViewportSnapshot("s-no-box", {
+      position: { rowKey: "r9", rowOffsetPx: 10 },
+      openKeys: [],
+    });
+    const f = streamFixture({ content: 2_000, scrollTop: 0 });
+    f.resize(2_000, 0);
+    const commitSpy = vi.spyOn(f.motion, "commit");
+    const controller = createTranscriptViewportController({ sessionId: () => "s-no-box" });
+    controller.attachStream(f.stream);
+    controller.attachVirtualWindow(rowsWindow(f.stream, () => true));
+
+    controller.activateSession("s-no-box");
+    controller.rowsChanged();
+    expect(commitSpy).not.toHaveBeenCalled();
+    expect(f.stream.scrollTop).toBe(0);
+
+    // Once the scrollport receives a box, the pending restore commits once.
+    f.resize(2_000, 300);
+    controller.rowsChanged();
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    expect(commitSpy).toHaveBeenCalledWith(910, "restore_anchor");
+    expect(f.stream.scrollTop).toBe(910);
+  });
+
+  it("issues no restore_anchor commit when unscrollable or already at its target", () => {
+    // Unscrollable: target is 910, maxTop is 0, current is 0 -> no commit, stays pending.
+    persistTranscriptViewportSnapshot("s-unscrollable", {
+      position: { rowKey: "r9", rowOffsetPx: 10 },
+      openKeys: [],
+    });
+    const unscrollable = streamFixture({ content: 300, scrollTop: 0 });
+    const unscrollableCommit = vi.spyOn(unscrollable.motion, "commit");
+    const c1 = createTranscriptViewportController({ sessionId: () => "s-unscrollable" });
+    c1.attachStream(unscrollable.stream);
+    c1.attachVirtualWindow(rowsWindow(unscrollable.stream, () => true));
+
+    c1.activateSession("s-unscrollable");
+    c1.rowsChanged();
+    expect(unscrollableCommit).not.toHaveBeenCalled();
+
+    unscrollable.resize(2_000, 300);
+    c1.rowsChanged();
+    expect(unscrollableCommit).toHaveBeenCalledTimes(1);
+    expect(unscrollableCommit).toHaveBeenCalledWith(910, "restore_anchor");
+
+    // Already at target: no commit is issued and the pending restore clears.
+    persistTranscriptViewportSnapshot("s-at-target", {
+      position: { rowKey: "r9", rowOffsetPx: 10 },
+      openKeys: [],
+    });
+    const atTarget = streamFixture({ content: 2_000, scrollTop: 910 });
+    const atTargetCommit = vi.spyOn(atTarget.motion, "commit");
+    const c2 = createTranscriptViewportController({ sessionId: () => "s-at-target" });
+    c2.attachStream(atTarget.stream);
+    c2.attachVirtualWindow(rowsWindow(atTarget.stream, () => true));
+
+    c2.activateSession("s-at-target");
+    expect(atTargetCommit).not.toHaveBeenCalled();
+
+    // Moving afterward does not re-apply the cleared restore.
+    atTarget.stream.scrollTop = 400;
+    c2.rowsChanged();
+    expect(atTargetCommit).not.toHaveBeenCalled();
+    expect(atTarget.stream.scrollTop).toBe(400);
+  });
 });

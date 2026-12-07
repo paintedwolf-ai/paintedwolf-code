@@ -23,13 +23,13 @@ func MidTurnNoteID(carrierID string) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
-// dropDerivedMidTurnNotes removes note rows whose carrier is present: the carrier
+// DropDerivedMidTurnNotes removes note rows whose carrier is present: the carrier
 // already holds that text in native position. A note whose carrier was compacted
 // away stays, so the model still reads it once.
-func dropDerivedMidTurnNotes(messages []Message) []Message {
+func DropDerivedMidTurnNotes(messages []Message) []Message {
 	derived := make(map[string]struct{})
 	for _, msg := range messages {
-		if msg.Role == MessageRoleAssistant && len(msg.ToolCalls) > 0 && strings.TrimSpace(msg.ID) != "" {
+		if msg.Role == MessageRoleAssistant && !IsAgentNoteMessage(msg) && strings.TrimSpace(msg.ID) != "" {
 			derived[MidTurnNoteID(msg.ID)] = struct{}{}
 		}
 	}

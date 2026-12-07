@@ -18,11 +18,12 @@ const maxSummaryExcerptBytes = 600
 
 // WorkerCompletionProof is structured host proof compiled from a worker child session.
 type WorkerCompletionProof struct {
-	ChangedPaths   []string `json:"changed_paths,omitempty"`
-	WorkspaceDirty bool     `json:"workspace_dirty,omitempty"`
-	MutationTools  []string `json:"mutation_tools,omitempty"`
-	SurveyTools    []string `json:"survey_tools,omitempty"`
-	ReceiptCount   int      `json:"receipt_count,omitempty"`
+	ChangedPaths   []string            `json:"changed_paths,omitempty"`
+	Changed        *ChangedPathSummary `json:"changed,omitempty"`
+	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
+	MutationTools  []string            `json:"mutation_tools,omitempty"`
+	SurveyTools    []string            `json:"survey_tools,omitempty"`
+	ReceiptCount   int                 `json:"receipt_count,omitempty"`
 	// VisualArtifactIDs excludes live recordings.
 	VisualArtifactIDs []string `json:"visual_artifact_ids,omitempty"`
 	// InvocationReceipts retain observed validation outcomes.
@@ -79,6 +80,10 @@ func BuildWorkerCompletionProof(
 	}
 	if len(changedPaths) > 0 {
 		proof.ChangedPaths = changedPaths
+		summary := SummarizeChangedEntries(ChangedEntriesFromPaths(changedPaths), nil)
+		if !summary.Empty() {
+			proof.Changed = &summary
+		}
 		proof.WorkspaceDirty = true
 	}
 	return proof
@@ -257,12 +262,23 @@ func FormatWorkerDigest(agentType, worker, status, summary string, proof WorkerC
 	if report.LegStatus != "" {
 		fmt.Fprintf(&b, "- Leg status: %s\n", report.LegStatus)
 	}
-	if len(report.FilesModified) > 0 {
-		paths := report.FilesModified
-		if len(paths) > 12 {
-			paths = paths[:12]
+	if summary := proof.EffectiveChangedSummary(); summary != nil {
+		for _, line := range FormatChangedPathSummaryLines(*summary) {
+			b.WriteString(line)
+			b.WriteByte('\n')
 		}
-		fmt.Fprintf(&b, "- Files modified: %s\n", strings.Join(paths, ", "))
+	}
+	if len(report.FilesModified) > 0 || report.FilesModifiedOmitted > 0 {
+		paths, omitted := BoundReportFilesModified(report.FilesModified, report.FilesModifiedOmitted)
+		if len(paths) > 0 {
+			fmt.Fprintf(&b, "- Files modified: %s", strings.Join(paths, ", "))
+			if omitted > 0 {
+				fmt.Fprintf(&b, " (+%d more)", omitted)
+			}
+			b.WriteByte('\n')
+		} else if omitted > 0 {
+			fmt.Fprintf(&b, "- Files modified: (%d omitted)\n", omitted)
+		}
 	}
 	if len(report.ObjectivesMet) > 0 {
 		items := report.ObjectivesMet
@@ -284,8 +300,8 @@ func FormatWorkerDigest(agentType, worker, status, summary string, proof WorkerC
 	}
 	if proof.WorkspaceDirty {
 		b.WriteString("- Workspace: dirty")
-		if len(proof.ChangedPaths) > 0 {
-			fmt.Fprintf(&b, " (%d paths)", len(proof.ChangedPaths))
+		if s := proof.EffectiveChangedSummary(); s != nil && (s.Files+s.Directories) > 0 {
+			fmt.Fprintf(&b, " (%d changed)", s.Files+s.Directories)
 		}
 		b.WriteByte('\n')
 	}

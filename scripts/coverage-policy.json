@@ -28,7 +28,7 @@
       "test:runner": {
         "start": "scripts",
         "pattern": "test_*execution.py",
-        "requirements": "scripts/workflow_lint/requirements.txt"
+        "requirements": "scripts/ci_policy/runner-requirements.txt"
       },
       "generation staging": {
         "start": "scripts/generation",

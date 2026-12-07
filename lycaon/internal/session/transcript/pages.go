@@ -3,7 +3,6 @@ package transcript
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -27,7 +26,6 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 	if err != nil {
 		return page, err
 	}
-	m.recoverNoteHandles(ctx, id, page, q.WorkerID)
 	page.Messages = messageview.TranscriptMessages(m.Streams.StampMessages(id, page.Messages))
 	page, err = messageview.BoundTranscriptPage(page, q.After != nil, func(ord int64) (string, error) {
 		return store.MessagePages.Encode(pagecursor.Scope(id), store.MessagePosition{Ord: ord})
@@ -36,33 +34,6 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 		return page, err
 	}
 	return m.withPageTurnFacts(ctx, page)
-}
-
-// Reopen a legacy note with its recorded carrier, including a pair split at
-// the page edge. The ID relation authenticates the pair independently of order.
-func (m *Service) recoverNoteHandles(ctx context.Context, sessionID string, page api.SessionTranscriptPage, workerID string) {
-	var carriers map[string]api.Message
-	for i, note := range page.Messages {
-		if !guidance.MissingNoteHandle(note) {
-			continue
-		}
-		if carriers == nil {
-			carriers = make(map[string]api.Message)
-			for _, msg := range page.Messages {
-				if msg.Role == api.MessageRoleAssistant && len(msg.ToolCalls) > 0 {
-					carriers[api.MidTurnNoteID(msg.ID)] = msg
-				}
-			}
-		}
-		carrier, ok := carriers[note.ID]
-		if !ok && i == len(page.Messages)-1 && page.AfterCursor != "" {
-			next, err := m.transcriptStore.GetTranscriptPage(ctx, sessionID, api.TranscriptPageQuery{After: &note.Ord, Limit: 1, WorkerID: workerID})
-			if err == nil && len(next.Messages) == 1 {
-				carrier = next.Messages[0]
-			}
-		}
-		page.Messages[i].Content = guidance.ReplayNoteHandles(note, carrier)
-	}
 }
 
 // withPageTurnFacts keeps the clocks and receipts of the turns the bounded page
