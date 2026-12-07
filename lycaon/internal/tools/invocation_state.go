@@ -13,3 +13,15 @@ func (tc *ToolContext) BeginInvocation() {
 	tc.Files.FileChangeReview = nil
 	tc.Files.contentReviews = &contentReviews{}
 }
+
+// InheritExecutionApproval carries call-level approved execution authority
+// onto a child step within the same reviewed program call.
+func (tc *ToolContext) InheritExecutionApproval(parent ToolContext) {
+	if !parent.HasExecutionApproval() {
+		return
+	}
+	tc.Execution.ProcessControl = parent.Execution.ProcessControl
+	tc.Execution.CredentialStore = parent.Execution.CredentialStore
+	tc.Execution.HostExecution = parent.Execution.HostExecution
+	tc.Execution.executionPermit = parent.Execution.executionPermit
+}

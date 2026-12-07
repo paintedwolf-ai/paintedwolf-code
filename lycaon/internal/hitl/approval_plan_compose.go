@@ -45,7 +45,7 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 		if err := plan.Validate(); err != nil {
 			return nil, nil, err
 		}
-		if plan.Stage != ApprovalStagePreSpawn {
+		if plan.Stage != ApprovalStagePreSpawn && plan.Stage != ApprovalStagePreDial {
 			return nil, nil, fmt.Errorf("capability review crosses approval stages")
 		}
 		plans = append(plans, plan)
@@ -60,6 +60,9 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 		band, code := MaxConsequence(api.ConsequenceBand(part.ConsequenceBand), api.ConsequenceCode(part.ConsequenceCode), req.ConsequenceBand, req.ConsequenceCode)
 		part.ConsequenceBand, part.ConsequenceCode = string(band), string(code)
 		mergeCapabilityPresentation(&presentation, part)
+	}
+	if len(reviews) == 1 {
+		return reviews[0].Request.ApprovalPlan, reviews[0].Request.Decision, nil
 	}
 	reasons = compactGates(reasons)
 	if len(reasons) == 0 {
@@ -161,10 +164,15 @@ func uniqueCopy(values []string) []string {
 
 func combinedCapabilityOptions(plans []*ApprovalPlan) []ApprovalOption {
 	var out []ApprovalOption
+	seenRung := map[ApprovalOptionRung]bool{}
 	for _, candidate := range plans[0].Options {
 		if candidate.Group != "" || candidate.Kind == ApprovalOptionQuiet || candidate.DecisionAction != ApprovalOptionApprove {
 			continue
 		}
+		if seenRung[candidate.Rung] {
+			continue
+		}
+		seenRung[candidate.Rung] = true
 		option := candidate
 		option.ID = "capabilities_" + string(option.Rung)
 		option.Authority = append([]ApprovalAuthorityDelta(nil), candidate.Authority...)
