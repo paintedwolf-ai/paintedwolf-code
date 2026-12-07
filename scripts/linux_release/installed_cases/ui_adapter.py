@@ -450,18 +450,29 @@ class GuiToolTurn:
         names = [call.get('name') for call in self.provider.calls]
         task = 'Run the installed qualification fixture using these tools: ' + ', '.join(names) + '.'
         with DesktopUI(self.app) as ui:
-            try:
-                ui.click('Got it')
-            except CaseUnavailable:
-                pass
-            for field_name in ('What would you like to work on?', 'Message', 'Ask anything', 'Chat input', 'Ask anything\u2026', 'Message\u2026'):
-                try:
-                    ui.fill(ui.api.ROLE_ENTRY, field_name, task, allow_keyboard_fallback=True, prefer_keyboard=True)
-                    break
-                except CaseUnavailable:
+            fields = {'What would you like to work on?', 'Message…', 'Message', 'Ask anything', 'Chat input', 'Ask anything…'}
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline:
+                available = []
+                dismiss = False
+                for _, window in ui.windows(deadline):
+                    for node in ui.descendants(window, deadline):
+                        if not ui.visible(node):
+                            continue
+                        name = node.name
+                        if node.getRole() == ui.api.ROLE_PUSH_BUTTON and name == 'Got it':
+                            dismiss = True
+                        if node.getRole() == ui.api.ROLE_ENTRY and name in fields:
+                            available.append(name)
+                if dismiss:
+                    ui.click('Got it')
                     continue
+                if len(available) == 1:
+                    ui.fill(ui.api.ROLE_ENTRY, available[0], task, allow_keyboard_fallback=True, prefer_keyboard=True)
+                    break
+                time.sleep(0.1)
             else:
-                raise CaseUnavailable('installed GUI chat composer entry is unavailable')
+                raise CaseUnavailable('installed GUI chat composer entry is unavailable or ambiguous')
             ui.click('Send message')
 
     def _provider_completed(self) -> bool:
