@@ -6,25 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/actioncard"
-	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func withTaskCatalogLabel(t *testing.T) {
-	t.Helper()
-	restore := actioncard.SetCatalogLabelForTest(func(tool string) string {
-		if tool == "task" {
-			return "Start worker"
-		}
-		return toolpresentation.Label(tool)
-	})
-	t.Cleanup(restore)
-}
-
 func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
-	withTaskCatalogLabel(t)
 
 	// Exceed InlineArgumentsBytes (4096) with a 5 KiB brief payload.
 	largeDetails := strings.Repeat("context line for worker brief\n", 200)
@@ -82,7 +68,6 @@ func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
 }
 
 func TestTranscriptMessagesPassesOwningCallOriginNotToolOrigin(t *testing.T) {
-	withTaskCatalogLabel(t)
 
 	for _, tc := range []struct {
 		name       string

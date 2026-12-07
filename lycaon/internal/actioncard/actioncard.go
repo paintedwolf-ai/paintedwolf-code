@@ -50,30 +50,13 @@ func register(p presenter, tools ...string) {
 // mcpToolPrefix starts every MCP provider tool's qualified name.
 const mcpToolPrefix = "mcp_"
 
-// catalogLabel resolves a tool's presentation label; tests may substitute a
-// fixture catalog via SetCatalogLabelForTest.
-var catalogLabel = toolpresentation.Label
-
-// SetCatalogLabelForTest overrides the presentation label lookup for the
-// duration of a test and returns a restore function.
-func SetCatalogLabelForTest(fn func(string) string) func() {
-	prev := catalogLabel
-	if fn == nil {
-		catalogLabel = toolpresentation.Label
-	} else {
-		catalogLabel = fn
-	}
-	return func() { catalogLabel = prev }
-}
-
-// labelFor is the card's name. Worker tools have none until the presentation
-// catalog assigns one.
+// labelFor is the card's name.
 func labelFor(tool string) string {
 	lookup := tool
 	if lookup == "delegate_dispatch" {
 		lookup = "task"
 	}
-	if label := catalogLabel(lookup); label != "" {
+	if label := toolpresentation.Label(lookup); label != "" {
 		return label
 	}
 	if strings.HasPrefix(tool, mcpToolPrefix) {

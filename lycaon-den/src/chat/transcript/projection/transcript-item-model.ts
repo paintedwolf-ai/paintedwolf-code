@@ -125,11 +125,6 @@ export type TranscriptItem =
       entries: ActivitySpanEntry[];
     }
   | {
-      kind: "worker_group";
-      key: string;
-      parts: ToolPartView[];
-    }
-  | {
       kind: "worker_file_edit";
       key: string;
       anchorMessageId: string;
@@ -213,7 +208,7 @@ export type TranscriptTimeItem =
 
 export type RawTranscriptItem = Exclude<
   TranscriptItem,
-  { kind: "activity_group" | "activity_span" | "worker_group" | "file_edit" | "pending_user" } | TranscriptTimeItem
+  { kind: "activity_group" | "activity_span" | "file_edit" | "pending_user" } | TranscriptTimeItem
 >;
 
 export type DisplayTranscriptItem = Exclude<

@@ -11,7 +11,7 @@ export function workerItemHasExternalFind(item: DisplayTranscriptItem): boolean 
 
 export async function searchWorkerItem(item: DisplayTranscriptItem, sessionId: string | undefined, query: string, sensitive: boolean, signal: AbortSignal): Promise<VirtualListMatch[]> {
   if (workerItemHasExternalFind(item)) return [];
-  const parts = item.kind === "tool" ? [item.part] : item.kind === "worker_group" ? item.parts :
+  const parts = item.kind === "tool" ? [item.part] :
     item.kind === "activity_span" ? item.entries.flatMap(entry => entry.kind === "tool" ? [entry.part] : []) : [];
   if (parts.length) {
     const found: VirtualListMatch[] = [];

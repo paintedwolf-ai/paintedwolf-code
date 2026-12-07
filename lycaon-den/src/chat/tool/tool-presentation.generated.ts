@@ -36,6 +36,7 @@ scan_compare: "Baseline → current scan",
 scan_query: "Scan findings",
 scan_summary: "Scan results",
 source_history: "Session changes",
+task: "Worker",
 terminal_close: "Terminal session",
 terminal_read: "Terminal session",
 terminal_send: "Terminal session",
@@ -136,7 +137,7 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   submit_verdict: [],
   summarize: ["task", "path"],
   survey_repo: ["bundle", "path"],
-  task: [],
+  task: ["name"],
   terminal_close: [],
   terminal_open: ["command", "cwd"],
   terminal_read: [],
@@ -173,7 +174,6 @@ export const TOOL_CARD_KINDS: Readonly<
   python: "command",
   read: "read",
   skills_read: "skill",
-  task: "task",
   verify: "command",
   write: "write",
 };
@@ -193,7 +193,7 @@ export const TOOL_PATH_ENTRY_KINDS: Readonly<
   write: "file",
 };
 
-/** Action card name each tool declares; worker tools keep their own card. */
+/** Action card name each tool declares. */
 export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   answer_decision: "Answer decision",
   ask_user: "Ask you",
@@ -280,6 +280,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   submit_verdict: "Verdict",
   summarize: "Summarize",
   survey_repo: "Map codebase",
+  task: "Start worker",
   terminal_close: "Terminal session",
   terminal_open: "Terminal session",
   terminal_read: "Terminal session",
@@ -416,13 +417,9 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "python",
   "summarize",
   "survey_repo",
+  "task",
   "verify",
   "wait",
-] as const;
-
-/** Worker-dispatch tools. */
-export const TASK_DISPATCH_TOOLS: readonly string[] = [
-  "task",
 ] as const;
 
 export type ToolActivityRole =

@@ -406,7 +406,7 @@ describe("SessionTranscript draft rails", () => {
     expect(userBubble?.classList.contains("den-enter-fade")).toBe(false);
   });
 
-  it("upgrades generic stream stub to worker card when task name arrives", async () => {
+  it("upgrades generic stream stub to an ordinary Start worker row when task name arrives", async () => {
     const assistantId = "a-stream-task";
     const [messages, setMessages] = createSignal<Message[]>([
       {
@@ -421,7 +421,7 @@ describe("SessionTranscript draft rails", () => {
     const { container } = render(() => (
       <SessionTranscript layout="chat" messages={messages()} sessionId="s1" />
     ));
-    expect(container.querySelector('[data-testid="task-card"]')).toBeNull();
+    expect(container.querySelector('[data-testid="activity-group-card"]')).toBeNull();
 
     setMessages([
       {
@@ -433,6 +433,7 @@ describe("SessionTranscript draft rails", () => {
             id: "functions.task:6",
             name: "task",
             args: {
+              name: "ai-trends",
               agent_type: "web-researcher",
               brief: { goal: "Research the latest cutting-edge AI trends", done_when: ["Return results."] },
             },
@@ -449,10 +450,20 @@ describe("SessionTranscript draft rails", () => {
           tool: "task",
           tool_call_id: "functions.task:6",
           assistant_message_id: assistantId,
-          job_id: "job-6",
+          dispatch: { worker_id: "job-6", agent_type: "web-researcher" },
           tool_args: {
+            name: "ai-trends",
             agent_type: "web-researcher",
             brief: { goal: "Research the latest cutting-edge AI trends", done_when: ["Return results."] },
+          },
+          action: {
+            label: "Start worker",
+            row_target: "ai-trends",
+            status: "done",
+            ran: { text: "Research the latest cutting-edge AI trends", noun: "brief" },
+            facts: [{ kind: "worker", role: "web-researcher", state: "started" }],
+            row: ["worker", "result"],
+            links: [{ kind: "input" }, { kind: "output" }],
           },
         },
         created_at: "t",
@@ -460,10 +471,16 @@ describe("SessionTranscript draft rails", () => {
     ]);
     await Promise.resolve();
 
-    expect(container.querySelector('[data-testid="task-card"]')).toBeTruthy();
-    expect(container.textContent).toContain(
-      "Research the latest cutting-edge AI trends",
+    const group = container.querySelector('[data-testid="activity-group-card"]');
+    expect(group).toBeTruthy();
+    const toggle = group?.querySelector<HTMLElement>(
+      '[data-testid="activity-span-card"] > .den-transcript-disclosure-header',
     );
-    expect(container.querySelector('[data-testid="action-card"]')).toBeNull();
+    toggle?.click();
+    await Promise.resolve();
+    const card = container.querySelector('[data-testid="action-card"]');
+    expect(card).toBeTruthy();
+    expect(card?.textContent).toContain("Start worker");
+    expect(card?.textContent).toContain("ai-trends");
   });
 });

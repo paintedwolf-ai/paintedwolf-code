@@ -17,7 +17,7 @@ const grounding = {
 };
 
 describe("CitationGroundingBadge", () => {
-  it("renders a compact grounded chicklet matching task-card status scale", () => {
+  it("renders a compact grounded chicklet", () => {
     render(() => <CitationGroundingBadge grounding={grounding} />);
     const badge = screen.getByTestId("citation-grounding-badge");
     expect(badge.querySelector(".den-citation-grounding-chicklet--traced")).toBeTruthy();

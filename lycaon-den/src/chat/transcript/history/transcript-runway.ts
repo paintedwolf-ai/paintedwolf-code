@@ -146,18 +146,6 @@ export function transcriptRowOrdSpan(
     }
     return Math.max(1, ids.size, workEntries);
   }
-  if (kind === "worker_group" && item.parts) {
-    const ids = new Set<string>();
-    for (const part of item.parts) {
-      const msgId = part.messageId?.trim();
-      if (msgId) ids.add(msgId);
-      const asstId = part.assistantMessageId?.trim();
-      if (asstId && !proseKeys?.has(asstId)) ids.add(asstId);
-      const argsId = part.argsMessageId?.trim();
-      if (argsId) ids.add(argsId);
-    }
-    return Math.max(1, ids.size, item.parts.length);
-  }
   if (kind === "tool" && item.part) {
     const ids = new Set<string>();
     const msgId = item.part.messageId?.trim();

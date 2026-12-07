@@ -7,21 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func withTaskCatalogLabel(t *testing.T) {
-	t.Helper()
-	restore := SetCatalogLabelForTest(func(tool string) string {
-		if tool == "task" {
-			return "Start worker"
-		}
-		return toolpresentation.Label(tool)
-	})
-	t.Cleanup(restore)
-}
 
 func makeWorkerEnvelope(agentType string, status api.WorkerSummaryStatus, summary string) string {
 	out, _ := xml.MarshalIndent(workercompletionxml.Doc{
@@ -49,7 +37,6 @@ func assertNoTookOrReceipt(t *testing.T, d *api.ActionDescriptor) {
 }
 
 func TestTaskPresenterBeforeAndAfterCompletionEveryStatus(t *testing.T) {
-	withTaskCatalogLabel(t)
 	settled := time.Unix(200, 0)
 	baseResult := api.ToolResult{
 		Tool:       "task",
@@ -142,7 +129,6 @@ func TestTaskPresenterBeforeAndAfterCompletionEveryStatus(t *testing.T) {
 }
 
 func TestHostOriginPairLabelAndWorkerName(t *testing.T) {
-	withTaskCatalogLabel(t)
 	for _, tc := range []struct {
 		name      string
 		status    api.WorkerSummaryStatus
@@ -195,7 +181,6 @@ func TestHostOriginPairLabelAndWorkerName(t *testing.T) {
 }
 
 func TestDelegateDispatchUsesStartWorkerLabel(t *testing.T) {
-	withTaskCatalogLabel(t)
 	d := ForResult(ResultInput{
 		Result: api.ToolResult{
 			Tool:       "delegate_dispatch",
@@ -319,7 +304,6 @@ func TestWorkerCancelGracefulAndFinal(t *testing.T) {
 }
 
 func TestAnswerDecisionAndRefusedWorkerCalls(t *testing.T) {
-	withTaskCatalogLabel(t)
 
 	answered := ForResult(ResultInput{
 		Result: api.ToolResult{

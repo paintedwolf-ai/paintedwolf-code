@@ -111,7 +111,6 @@
   "components/watches/StandingWatchEditor.tsx": 1,
   "components/watches/StandingWatchesSection.tsx": 1,
   "components/watches/WatchProposalStack.tsx": 2,
-  "components/worker/WorkerCollaborationNotice.tsx": 1,
   "components/worker/WorkersTab.tsx": 1,
   "components/worker/WorkerWorkingIndicator.tsx": 2,
   "components/workflow/DownloadReportButton.tsx": 1,
