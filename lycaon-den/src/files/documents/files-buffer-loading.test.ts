@@ -20,8 +20,13 @@ afterEach(() => {
 
 const WALK_VERSION: FileVersionView = {
   versionId: "walk-effect-1",
+  fileId: "file-a",
+  rootId: "root",
   path: "a.ts",
-  label: "Walk step 1",
+  op: "edit",
+  ts: "2026-12-07T00:00:00Z",
+  sha256: "sha-after",
+  sizeBytes: 31,
   availability: "available",
   beforeAvailability: "available",
   source: { kind: "text", before: 'export const initial = "a.ts";\n', after: 'export const updated = "a.ts";\n' },
@@ -41,6 +46,8 @@ it("preserves a historical version selected on an existing file-keyed tab when a
   });
   const load = createBufferLoading({
     ...f.scope,
+    live: () => true,
+    filesWorkspaceId: () => "workspace",
     dropFileVersionState: vi.fn(),
     loadVersionHistory: vi.fn(),
     setSaveError: vi.fn(),
@@ -84,6 +91,8 @@ it("clears stale version selection when a provisional path load rekeys to an abs
   });
   const load = createBufferLoading({
     ...f.scope,
+    live: () => true,
+    filesWorkspaceId: () => "workspace",
     dropFileVersionState: vi.fn(),
     loadVersionHistory: vi.fn(),
     setSaveError: vi.fn(),
