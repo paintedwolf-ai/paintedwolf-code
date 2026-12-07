@@ -769,7 +769,7 @@ export function createAppStore(
         (event as unknown as { task_id?: string }).task_id
       )?.trim();
       if (!taskId) return;
-      if (event.status !== "running" && event.status !== "queued" && event.status !== "pending") {
+      if (event.status === "complete" || event.status === "failed" || event.status === "canceled") {
         notifyWorkerRoundCompleted(taskId);
       }
       let boundChildSessionId: string | undefined;

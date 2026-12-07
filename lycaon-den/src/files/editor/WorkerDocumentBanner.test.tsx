@@ -632,7 +632,7 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
       project_id: "p1",
       workspace_id: "ws-1",
       workspace_kind: "worker",
-      changes: [{ root_id: "r1", path: "src/plain.ts", kind: "modified", worker_id: "job-1" }],
+      changes: [{ root_id: "r1", path: "src/plain.ts", op: "write", origin: "agent", worker_id: "job-1", changed_at: "2026-01-01T00:00:00Z" }],
     });
     openSourceInFilesStage({
       request: {
