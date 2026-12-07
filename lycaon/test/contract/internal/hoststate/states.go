@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -616,10 +615,11 @@ func resolveCoordinatorSeed(
 	if err != nil {
 		return CoordinatorState{}, err
 	}
-	directWorkReturns, err := computeDirectWorkReturns(runCtx, sess, history, implState)
+	flowTable, err := surface.ShippedCoordinatorFlowTable()
 	if err != nil {
 		return CoordinatorState{}, err
 	}
+	directWorkReturns := surface.DirectWorkReturns(flowTable, runCtx, history, implState, sess)
 
 	return CoordinatorState{
 		ID: id, PackOverlayID: overlay.ID, SessionMode: seed.mode, Posture: seed.posture,
@@ -636,46 +636,6 @@ func resolveCoordinatorSeed(
 		Loaded: loaded, Overlay: overlay,
 		Excluded: excludedReason != "", ExcludedReason: excludedReason,
 	}, nil
-}
-
-// computeDirectWorkReturns evaluates the counterfactual: if every worker finished
-// and every result were settled now, would the flow table select a surface whose
-// write scope admits product paths? Until BR09 lands surface.DirectWorkReturns,
-// hoststate computes it with the identical counterfactual over ComputeSurfaceFacts
-// and EvaluateFlow.
-func computeDirectWorkReturns(
-	runCtx api.CoordinatorRunContext,
-	sess *api.Session,
-	history []api.Message,
-	state surface.ImplementSessionState,
-) (bool, error) {
-	cleared := state
-	cleared.WorkersInFlight = 0
-	cleared.WorkersDelivered = 0
-	cleared.PendingOverlayIDs = nil
-
-	var clearedHistory []api.Message
-	if len(history) > 0 {
-		clearedHistory = make([]api.Message, 0, len(history))
-		for _, msg := range history {
-			if msg.Role == api.MessageRoleUser && msg.Kind == api.MessageKindHostKick && msg.HostSignalID == anchor.WorkerTaskFinished.String() {
-				continue
-			}
-			clearedHistory = append(clearedHistory, msg)
-		}
-	}
-
-	facts := surface.ComputeSurfaceFacts(runCtx, sess, clearedHistory, cleared)
-	facts.WorkerTaskFinishedTurn = false
-	table, err := surface.ShippedCoordinatorFlowTable()
-	if err != nil {
-		return false, err
-	}
-	ev, err := surface.EvaluateFlow(table, facts)
-	if err != nil {
-		return false, err
-	}
-	return ev.SurfaceID == toolcontract.SurfaceImplementInvestigate, nil
 }
 
 func coordinatorRunInputs(seed coordinatorSeed, allowlist []string) (api.CoordinatorRunContext, surface.ImplementSessionState) {

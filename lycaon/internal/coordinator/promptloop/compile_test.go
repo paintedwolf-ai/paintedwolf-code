@@ -328,11 +328,11 @@ func TestCoordinatorToolsForTurnIntersectsActiveSurface(t *testing.T) {
 	})
 	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
 	got, _ := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
-	if containsMeta(got, "read") || containsMeta(got, "command") {
+	if containsMeta(got, "read") {
 		t.Fatalf("park wire must not leak off-surface profile tools: %v", namesOf(got))
 	}
-	if !containsMeta(got, "wait") || !containsMeta(got, "task") {
-		t.Fatalf("park wire missing coordination tools: %v", namesOf(got))
+	if !containsMeta(got, "wait") || !containsMeta(got, "task") || !containsMeta(got, "command") {
+		t.Fatalf("park wire missing coordination or read-only command tools: %v", namesOf(got))
 	}
 }
 

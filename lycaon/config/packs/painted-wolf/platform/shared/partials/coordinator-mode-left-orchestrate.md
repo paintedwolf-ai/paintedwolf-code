@@ -1,4 +1,4 @@
 ## Left orchestrate
 
-Follow the current surface card for the next action. The end of worker coordination does not itself grant inline execution tools.
+{% if product_writes_allowed %}The workers are done and their results are settled. You can work directly again; the remaining work is yours.{% else %}Follow the current surface card for the next action.{% endif %}
 {% include "partials/execution-mode-supersession.md" %}

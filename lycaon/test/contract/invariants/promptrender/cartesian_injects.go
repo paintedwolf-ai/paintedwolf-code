@@ -399,8 +399,13 @@ func renderRemainingCoordInjectsForRep(
 			ExecutionModePrevious: tr.ExecutionModePrevious,
 			ExecutionModeEntered:  tr.ExecutionModeEntered,
 			ExecutionModeLeft:     tr.ExecutionModeLeft,
+			DirectWorkReturns:     cr.state.DirectWorkReturns,
+			SiblingsInFlight:      cr.state.ImplementState.WorkersInFlight,
 		}, "", occ); err != nil {
 			return err
+		}
+		if msg := checkDirectWorkReturnsInput(cr.state.DirectWorkReturns, "inject/transition ("+cr.state.ID+")", occ); msg != "" {
+			sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, msg)
 		}
 		trText, err := anchor.RenderInformWithReader(ctx, anchor.InjectTransition, anchor.MatchContext{Surface: "coordinator", SessionID: "sess-tr"}, injRenderer, cr.auth.Reader, occ)
 		if err != nil {
@@ -410,6 +415,7 @@ func renderRemainingCoordInjectsForRep(
 		if strings.TrimSpace(trText) != "" {
 			viols := checkClaimsOnce(s, "inject/transition ("+cr.state.ID+")", trText, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 			sum.Violations = append(sum.Violations, viols...)
+			sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyRender("inject/transition ("+cr.state.ID+")", trText, cr.state, cr.auth, viols)...)
 		}
 	}
 	return nil

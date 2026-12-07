@@ -76,7 +76,13 @@ func TestReaderGitFactsFollowProfileDenies(t *testing.T) {
 			turn: prompts.TurnProjection{
 				ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_dispatch", Plan: dispatchPlan, Offered: dispatchPlan.ImmediateNames(),
 			},
-		}, map[string]any{"has_workspace_roots": true, "has_file_tools": false}},
+		}, map[string]any{
+			"has_workspace_roots":           true,
+			"has_file_tools":                true,
+			"profile_has_command":           true,
+			"profile_command_mutation":      false,
+			"profile_command_external_exec": false,
+		}},
 	} {
 		reader, err := prompts.NewReader(tc.input.host, tc.input.turn)
 		testutil.FailErr(t, "NewReader "+tc.name, err)

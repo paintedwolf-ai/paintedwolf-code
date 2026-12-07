@@ -277,6 +277,11 @@ type InvocationTurn struct {
 	// TurnWritePinRootID and Globs constrain writes to one root.
 	TurnWritePinRootID string
 	TurnWritePinGlobs  []string
+	// WorkersInFlight, ResultsPending, and DirectWorkReturns snapshot live
+	// orchestration state for coordinator write-denial facts.
+	WorkersInFlight   int
+	ResultsPending    int
+	DirectWorkReturns bool
 }
 
 // InvocationFiles carries reviewed file authority.
