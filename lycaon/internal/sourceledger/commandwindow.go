@@ -635,9 +635,9 @@ type Commands struct {
 	// startUnprovenGrace is the timed-wait fallback when a root's watcher
 	// barrier cannot be proven; startQuietWait bounds a window start's settle.
 	startUnprovenGrace, startQuietWait time.Duration
-	sqlDB                           db.Handle
-	windowRecoveryMu                sync.Mutex
-	windowsRecovered                bool
+	sqlDB                              db.Handle
+	windowRecoveryMu                   sync.Mutex
+	windowsRecovered                   bool
 	// windowSettle starts one settle period. Guarded by windowsMu.
 	windowSettle func() <-chan time.Time
 	windowsMu    sync.Mutex

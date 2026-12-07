@@ -155,8 +155,8 @@ func TestSettledCaptureContainsEveryEarlierWrite(t *testing.T) {
 // - With the barrier forced unproven via SentinelDeviceCheckForTest:
 //   - ordinary capture takes exactly one timed wait and trusts events
 //   - authoritative capture (Request.Settle) verifies content directly
-// - With the barrier unsettled (delivery blocked past maxWait), the capture
-//   is published as CaptureObserved, never CaptureExact.
+//   - With the barrier unsettled (delivery blocked past maxWait), the capture
+//     is published as CaptureObserved, never CaptureExact.
 func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 	t.Run("unproven ordinary path takes one timed wait and trusts events", func(t *testing.T) {
 		repochangetest.DisableSentinel(t)
