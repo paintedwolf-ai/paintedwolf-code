@@ -144,13 +144,32 @@ class AtspiSurfaceTests(unittest.TestCase):
                                                  ['panel', 'Search results', 'Search results', 'showing']])
         self.assertEqual(surface.outline()[5], ['panel', '', 'module_17', 'hidden'])
 
-    def test_search_fills_the_combo_box_or_falls_back_to_an_entry(self):
-        window = Node('w')
-        surface = self.surface(window)
-        surface.ui.fill.side_effect = [CaseUnavailable('missing'), None]
+    def test_search_types_into_the_query_combo_box(self):
+        surface = self.surface(Node('w'))
         surface.fill_search('kind:file module_1/file_2.py')
-        roles = [call.args[0] for call in surface.ui.fill.call_args_list]
-        self.assertEqual(roles, [surface.ui.api.ROLE_COMBO_BOX, surface.ui.api.ROLE_ENTRY])
+        surface.ui.fill.assert_called_once_with(surface.ui.api.ROLE_COMBO_BOX, 'Search query',
+                                                'kind:file module_1/file_2.py', prefer_keyboard=True)
+
+    def test_an_editable_combo_box_accepts_keyboard_entry_and_a_read_only_one_does_not(self):
+        from types import SimpleNamespace
+        from linux_release.installed_cases import desktop_ui
+        api = SimpleNamespace(ROLE_ENTRY=79, ROLE_COMBO_BOX=11, ROLE_PASSWORD_TEXT=40, STATE_EDITABLE=7, STATE_READ_ONLY=8)
+        ui = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
+        ui.api = api
+        for editable, outcome in ((True, None), (False, CaseUnavailable)):
+            node = MagicMock()
+            node.getState.return_value.contains.side_effect = lambda state, editable=editable: (
+                editable if state == api.STATE_EDITABLE else False)
+            with self.subTest(editable=editable), \
+                    patch.object(ui, '_find_owned', return_value=({'pid': 1}, node)), \
+                    patch.object(ui, '_fill_via_keyboard_fallback', return_value=None) as typed:
+                if outcome is None:
+                    ui.fill(11, 'Search query', 'kind:file a', prefer_keyboard=True)
+                    self.assertEqual(typed.call_args.args[:2], (node, 'kind:file a'))
+                else:
+                    with self.assertRaises(outcome):
+                        ui.fill(11, 'Search query', 'kind:file a', prefer_keyboard=True)
+                    typed.assert_not_called()
 
 
 class InstalledParallelTests(unittest.TestCase):

@@ -53,8 +53,8 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
             sleep: Callable[[float], None] = time.sleep) -> dict:
     """Start a full scan, wait for the index count, search five paths, then wait for the scan.
 
-    Index readiness is timed from the start; each search from filling the field until its file
-    renders in the results; the scan from its request until the UI reports it finished.
+    Index readiness is timed from the start; each search from the query being entered until its
+    file renders in the results; the scan from its request until the UI reports it finished.
     """
     result: dict = {'search_result_ms': [], 'errors': []}
     started = clock()
@@ -81,8 +81,8 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
     surface.press('Search')
     for directory, file in SEARCH_TARGETS:
         wanted = f'file_{file}.py'
-        filled = clock()
         surface.fill_search(f'kind:file module_{directory}/file_{file}.py')
+        filled = clock()
         shown = until(lambda: wanted in surface.labels_within('Search results'), STEP_SECONDS)
         if shown is None:
             result['errors'].append(f'search-result-not-shown:module_{directory}/file_{file}.py')

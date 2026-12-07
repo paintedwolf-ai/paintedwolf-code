@@ -33,14 +33,8 @@ class AtspiSurface:
                     raise
 
     def fill_search(self, text: str) -> None:
-        roles = [role for role in (getattr(self.ui.api, 'ROLE_COMBO_BOX', None), self.ui.api.ROLE_ENTRY) if role is not None]
-        for role in roles:
-            try:
-                self.ui.fill(role, 'Search query', text)
-                return
-            except CaseUnavailable:
-                if role == roles[-1]:
-                    raise
+        # The query field is an editable combo box that refuses AT-SPI text replacement, so it is typed into.
+        self.ui.fill(self.ui.api.ROLE_COMBO_BOX, 'Search query', text, prefer_keyboard=True)
 
     def _showing(self, root):
         pending, seen = [root], 0
