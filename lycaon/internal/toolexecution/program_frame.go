@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -208,6 +209,14 @@ func freshProgramOwnerContext(name string, contract toolcontract.Contract, execu
 	}
 	if contract.Supports(toolcontract.CapabilityDirectIP) && parent.Direct.DirectIPAuthorized {
 		tc.Direct = parent.Direct
+		if tc.Direct.DirectIPCapabilityRuntime != nil && tc.Direct.DirectIPActionDigest != "" {
+			tc.Direct.DirectIPCapabilityRuntime.IssuePermit(
+				hitl.EffectPermitIdentity{SessionID: sessionID, ToolCallID: tc.Identity.ToolCallID, ExecutionID: executionID},
+				tc.Direct.DirectIPActionDigest,
+				tc.Direct.DirectIPRequestDigest,
+				tc.Direct.DirectIPConfineDigest,
+			)
+		}
 	}
 	if parent.HasExecutionApproval() && (contract.Supports(toolcontract.CapabilityHostExecution) ||
 		contract.Supports(toolcontract.CapabilityProcessControl) ||
