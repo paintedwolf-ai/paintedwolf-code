@@ -14,6 +14,7 @@ from .conversation_gui import (
 )
 from .desktop_ui import DesktopUI, interactive_window
 from .provider import ProviderFixture
+from .provider_onboarding import first_credential_turn, reconnect_credential_turn
 from .records import CaseUnavailable, retain
 from .ui_adapter import add_keyless_provider_via_ui, remove_provider_via_ui
 from .workflow import accepted
@@ -196,6 +197,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return retain(binding, capability, case, root, 'unverified',
                       {'reason': 'remaining-native-conversation-interaction-required'})
     app = InstalledApp(binding)
+    credential = None
+    status = 'unverified'
     # The provider fixture accepts only a fixed ordinary tool invocation; this
     # scenario adds it through the UI and never invokes a real model.
     with ProviderFixture([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}]) as provider:
@@ -223,6 +226,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                     finally:
                         observations_cleanup = remove_provider_via_ui(app, label)
                         observations['provider_ui_cleanup'] = observations_cleanup
+                    credential = first_credential_turn(app, provider)
                 else:
                     accepted(app, 'GET', '/v1/providers', None, {200})
                     witness = add_keyless_provider(app, provider)
@@ -255,4 +259,17 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                             raise ValueError('installed UI fixture provider cleanup was refused')
         finally:
             app.stop()
-    return retain(binding, capability, case, root, 'unverified', observations, app.streams())
+        streams = app.streams()
+        if credential is not None:
+            reconnect, second_streams = reconnect_credential_turn(binding, provider, credential)
+            observations.update({'credential_setup': credential, 'reconnect': reconnect})
+            observations['sub_assertions'].update({
+                'default_selection_observed': credential['model_selection']['default_selection_observed'],
+                'first_turn_observed': True,
+                'credential_provider_reconnect_observed': True,
+            })
+            observations['remaining_requirements'] = []
+            status = 'passed'
+            streams = {**{'first-' + k: v for k, v in streams.items()},
+                       **{'second-' + k: v for k, v in second_streams.items()}}
+    return retain(binding, capability, case, root, status, observations, streams)

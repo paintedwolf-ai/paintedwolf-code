@@ -159,7 +159,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                     profile_observer.provider_for_endpoint(app, 'Installed UI abc', 'http://127.0.0.1:4444/v1')
                 self.assertNotIn(secret_canary, str(ctx.exception))
 
-    def test_conversation_uses_atspi_adapter_and_separates_unobserved_sub_assertions(self):
+    def test_protected_onboarding_runs_second_authenticated_turn_after_first_app_stop(self):
         app, provider = MagicMock(), MagicMock()
         app.__enter__.return_value, provider.__enter__.return_value = app, provider
         app.observations = {'private_api_available': False}
@@ -171,25 +171,28 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(conversation, 'add_keyless_provider_via_ui',
                              return_value=('Installed UI x', {'provider_id': 'p1', 'witness_source': 'profile_observer'}, ['Continue', 'Get started'])) as add_ui, \
                 patch.object(conversation, 'remove_provider_via_ui', return_value=True) as remove_ui, \
+                patch.object(conversation, 'first_credential_turn',
+                             return_value={'model_selection': {'default_selection_observed': True}}) as first, \
+                patch.object(conversation, 'reconnect_credential_turn',
+                             side_effect=lambda *args: (app.stop.assert_called_once() or {}, {})) as reconnect, \
                 patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
             conversation.execute({}, 'conversation', 'provider-onboarding', None)
         add_ui.assert_called_once_with(app, provider)
         remove_ui.assert_called_once_with(app, 'Installed UI x')
+        first.assert_called_once_with(app, provider)
+        reconnect.assert_called_once_with({}, provider, first.return_value)
         app.request.assert_not_called()
         obs = retained.call_args.args[5]
         self.assertEqual(obs['via'], 'atspi_ui_adapter')
         self.assertTrue(obs['provider_ui_cleanup'])
         self.assertEqual(obs['sub_assertions'], {
             'keyless_provider_setup_observed': True,
-            'default_selection_observed': False,
-            'first_turn_observed': False,
-            'credential_provider_reconnect_observed': False,
+            'default_selection_observed': True,
+            'first_turn_observed': True,
+            'credential_provider_reconnect_observed': True,
         })
-        self.assertEqual(obs['remaining_requirements'], [
-            'default-selection',
-            'first-turn',
-            'credential-provider-reconnect',
-        ])
+        self.assertEqual(obs['remaining_requirements'], [])
+        self.assertEqual(retained.call_args.args[4], 'passed')
 
     def test_documents_visual_roundtrip_uses_gui_turn_and_atspi_redacted_send_when_private_api_unavailable(self):
         app = MagicMock()
