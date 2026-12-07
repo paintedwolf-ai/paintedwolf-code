@@ -251,7 +251,7 @@ def _clone_http_loopback(
 
 
 def _verify_app_credential_cancel(binding: dict, git_bin: Path, bare: Path, project: Path) -> dict:
-    from .git_credential_review import verify
+    from .git_credentials.review import verify
     if not isinstance(binding.get("launcher"), dict):
         raise CaseUnavailable("installed Git credential witness needs a graphical launcher")
     result = _run_sealed_git(git_bin, ["rev-parse", "refs/heads/main"], _thin_git_env(bare.parent), cwd=bare)

@@ -14,7 +14,7 @@ import threading
 import tempfile
 import urllib.parse
 
-from .records import CaseFailed
+from ..records import CaseFailed
 
 
 class CredentialRemote:

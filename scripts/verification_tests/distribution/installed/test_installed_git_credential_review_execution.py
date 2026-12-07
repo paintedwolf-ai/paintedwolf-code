@@ -9,7 +9,7 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from linux_release.installed_cases import git_credential_fixture as fixture, git_credential_review as review
+from linux_release.installed_cases.git_credentials import fixture, review
 from linux_release.installed_cases.records import CaseFailed
 
 

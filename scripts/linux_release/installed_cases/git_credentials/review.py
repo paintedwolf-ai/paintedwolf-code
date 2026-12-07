@@ -7,14 +7,14 @@ from pathlib import Path
 import time
 import uuid
 
-from .app import InstalledApp
-from .conversation_gui import _wait_session_idle
-from .desktop_ui import DesktopUI
-from .git_credential_fixture import CredentialRemote, saved_credential
-from .profile_observer import _database, fixture_call_ids, invocations
-from .provider import ProviderFixture
-from .records import CaseFailed, CaseUnavailable
-from .ui_adapter import GuiToolTurn
+from ..app import InstalledApp
+from ..conversation_gui import _wait_session_idle
+from ..desktop_ui import DesktopUI
+from .fixture import CredentialRemote, saved_credential
+from ..profile_observer import _database, fixture_call_ids, invocations
+from ..provider import ProviderFixture
+from ..records import CaseFailed, CaseUnavailable
+from ..ui_adapter import GuiToolTurn
 
 
 class CommandProvider(ProviderFixture):
