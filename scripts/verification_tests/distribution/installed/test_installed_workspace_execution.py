@@ -131,7 +131,6 @@ class InstalledWorkspaceTests(unittest.TestCase):
     def test_native_observer_exception_preserves_partial_delivery_evidence(self):
         ui = MagicMock()
         ui.__enter__.return_value = ui
-        ui._x11_session_env.return_value = None
         error = RuntimeError('unretained native diagnostic prose')
         error.observations = {'native_input': {'completed': False, 'events': [{'ordinal': 0}]}}
         error.streams = {'fixed-proof': b'owned partial observation'}
@@ -164,7 +163,6 @@ class InstalledWorkspaceTests(unittest.TestCase):
     def test_search_and_review_require_match_and_exact_seen_file(self):
         ui = MagicMock()
         ui.__enter__.return_value = ui
-        ui._x11_session_env.return_value = None
         checkbox = MagicMock()
         checkbox.getState.return_value.contains.side_effect = [False, True]
         checkbox.queryAction.return_value.nActions = 1
@@ -207,7 +205,6 @@ class InstalledWorkspaceTests(unittest.TestCase):
         for action_result in (False, True):
             ui = MagicMock()
             ui.__enter__.return_value = ui
-            ui._x11_session_env.return_value = None
             checkbox = MagicMock()
             checkbox.getState.return_value.contains.return_value = False
             checkbox.queryAction.return_value.nActions = 1
@@ -245,6 +242,28 @@ class InstalledWorkspaceTests(unittest.TestCase):
                 with self.assertRaises(workspace.CaseFailed):
                     workspace.execute({}, 'files', 'edit-search-review', root)
             retain.assert_not_called()
+
+    def test_x11_find_uses_the_owned_native_entry_after_the_edit_is_saved(self):
+        app, ui, actor = SimpleNamespace(binding={}), MagicMock(), Mock()
+        ui.__enter__.return_value = ui
+        ui._x11_session_env.return_value = {'DISPLAY': ':1'}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'fixture.txt'
+            path.write_text(workspace.EDITOR_TEXT)
+            with patch.object(workspace, 'DesktopUI', return_value=ui), \
+                    patch.object(workspace, 'interactive_window', return_value={}), \
+                    patch.object(workspace, 'fixed_editor_keyboard', return_value={'completed': True}), \
+                    patch.object(workspace, 'EntryFocus', return_value=actor) as owned_entry, \
+                    patch.object(workspace, 'x11_owned_entry_keyboard', return_value=True) as keyboard, \
+                    patch.object(workspace, 'run', return_value={'exit_code': 0, 'timed_out': False,
+                        'output_limit': False, 'stdout': b'', 'stderr': b''}):
+                observations, _ = workspace.edit_and_find(app, path)
+            owned_entry.assert_called_once_with(app, ui, 'Find')
+            keyboard.assert_called_once_with(ui, actor, [
+                ['key', '--clearmodifiers', 'ctrl+a'],
+                ['type', '--clearmodifiers', '--delay', '5', '--', 'qualification needle'],
+            ])
+            self.assertEqual(observations['editor_search_keyboard'], {'transport': 'x11-xtest'})
 
     def test_editor_uses_exact_owned_label_then_save_and_normal_find(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -421,7 +440,6 @@ class InstalledWorkspaceTests(unittest.TestCase):
     def test_accepted_keyboard_dispatch_without_saved_bytes_never_passes(self):
         ui = MagicMock()
         ui.__enter__.return_value = ui
-        ui._x11_session_env.return_value = None
         with patch.object(workspace, 'DesktopUI', return_value=ui), \
                 patch.object(workspace, 'interactive_window', return_value={}), \
                 patch.object(workspace, 'run', return_value={'exit_code': 0, 'timed_out': False,
@@ -466,7 +484,6 @@ class InstalledWorkspaceTests(unittest.TestCase):
         for code, output in [(1, b'refused'), (0, b'x' * ((512 << 10) + 1))]:
             ui = MagicMock()
             ui.__enter__.return_value = ui
-            ui._x11_session_env.return_value = None
             with patch.object(workspace, 'DesktopUI', return_value=ui), patch.object(
                     workspace, 'interactive_window', return_value={}), patch.object(
                     workspace, 'run', return_value={'exit_code': code, 'timed_out': False,
