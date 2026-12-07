@@ -476,8 +476,9 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 	grant := hitl.ApprovalGrant{
 		ID: "grant_protected", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: sessionID, ProjectID: testdbseed.DefaultProjectID,
 		Predicate: hitl.ApprovalGrantPredicate{
-			Category: hitl.ApprovalGrantCategoryPath, Pattern: protected,
-			Path: &pathgrant.Path{Path: protected, Access: pathgrant.AccessRead},
+			Category: hitl.ApprovalGrantCategoryPath,
+			Pattern:  protected,
+			Path:     &pathgrant.Path{Path: protected, Access: pathgrant.AccessRead, Tree: false},
 		},
 		Title: hitl.TitleAllowForThisChat, Coverage: "protected path", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different path is requested",
 	}
@@ -523,7 +524,6 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 				reads = append(reads, delta.Grant.Predicate.Path.Path)
 			}
 		}
-		reads = append(reads, delta.ReadPaths...)
 	}
 	if len(sockets) == 0 || len(reads) != 1 || reads[0] != protected {
 		t.Fatalf("composed authority lost a contribution: sockets %q, reads %q", sockets, reads)

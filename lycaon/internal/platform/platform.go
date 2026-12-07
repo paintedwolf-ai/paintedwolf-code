@@ -3,6 +3,7 @@ package platform
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -25,7 +26,7 @@ type PolicyContext struct {
 	// ResolvedFiles holds physical path identities for the invocation.
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget
-	ApprovedFileAccess []hitl.GrantedPathDelta
+	ApprovedFileAccess []pathgrant.Path
 	// Dynamic tool identities come from the host registry.
 	ApprovalCategory string
 	ApprovalSubject  string

@@ -131,7 +131,7 @@ func TestPythonClosedConnectionTracebackNamesRecipientAndPath(t *testing.T) {
 	testutil.FailErr(t, "reserve refused connection port", err)
 	address := listener.Addr().(*net.TCPAddr)
 	testutil.FailErr(t, "close refused connection port", listener.Close())
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, []uint16{uint16(address.Port)}, uuid.NewString(), "test recipient", nil) {
+	if !grantLoopbackConnect(run.h, run.session, []uint16{uint16(address.Port)}, uuid.NewString()) {
 		t.Fatal("closed connection port was not granted")
 	}
 	recipient := "http://" + address.String() + "/health"

@@ -62,9 +62,12 @@ func TestInstalledPythonOnlyProfileLoopbackReview(t *testing.T) {
 	defer srv.Close()
 	ports := approvalstate.NewSandboxPortGrantRuntime()
 	port := uint16(srv.Listener.Addr().(*net.TCPAddr).Port)
-	if !ports.GrantChat(tc.Identity.SessionID, []uint16{port}, "profile-review", "profile-checkpoint", nil) {
-		t.Fatal("could not record the approved receiver")
-	}
+	ports.SetPortGrantsSource(func(session, _ string) []hitl.LocalPort {
+		if session == tc.Identity.SessionID {
+			return []hitl.LocalPort{{Port: int(port), Connect: true}}
+		}
+		return nil
+	}, approvalstate.PortDirectionConnect)
 	rt.Host.Executor.Capabilities.SetLoopbackConnectGate((&session.LocalNetworkCheckpointBroker{Loopback: ports}).LoopbackGate())
 	testutil.FailErr(t, "register native HTTP", rt.Host.RegisterHTTP(httpaction.Deps{Boundary: rt.Host.Boundary}))
 	rt.Host.Commands.PortablePython().SetDefaultTLS(pyhttpfixture.Authority(t, srv).TLS)

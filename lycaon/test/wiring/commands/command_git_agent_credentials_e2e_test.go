@@ -91,7 +91,7 @@ func TestAgentGitAuthenticatesFromInsideItsConfinement(t *testing.T) {
 	testutil.FailErr(t, "parse port", err)
 	grantLoopback := func(s *commandProgramSession) {
 		gittest.InitCommit(t, s.dir, "work")
-		if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "git-fixture", "test-listener", nil) {
+		if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "git-fixture") {
 			t.Fatal("loopback grant failed")
 		}
 	}

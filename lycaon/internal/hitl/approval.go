@@ -2,6 +2,7 @@ package hitl
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -54,7 +55,7 @@ type ApprovalResult struct {
 	GrantDelta string
 	// FileAccess freezes exact canonical paths before review. It becomes
 	// invocation-local authority only after this action is approved.
-	FileAccess []GrantedPathDelta
+	FileAccess []pathgrant.Path
 }
 
 // Required reports whether a human must answer before this action proceeds.

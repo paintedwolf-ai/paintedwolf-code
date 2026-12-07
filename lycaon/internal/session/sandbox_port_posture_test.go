@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -59,6 +60,7 @@ func postureOf(p gate.Posture) func(string) gate.Posture {
 }
 
 type portBrokers struct {
+	gate                 *settings.RuleApprovalGate
 	listenRT, loopbackRT *approvalstate.SandboxPortGrantRuntime
 	listen               tools.LocalListenGate
 	loopback             tools.LoopbackConnectGate
@@ -66,10 +68,21 @@ type portBrokers struct {
 }
 
 func newPortBrokers(posture gate.Posture, prov LoopbackProvenanceResolver) portBrokers {
+	store, _ := settings.NewApprovalStoreAt(filepath.Join(os.TempDir(), "port-posture-nonexistent-"+uuid.NewString()+".yaml"))
+	gateStore := settings.NewRuleApprovalGate(store, settings.Sources{}).(*settings.RuleApprovalGate)
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
-	net := &LocalNetworkCheckpointBroker{Listen: listenRT, Loopback: loopbackRT, Provenance: prov, Posture: postureOf(posture)}
+	listenRT.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionListen)
+	loopbackRT.SetPortGrantsSource(gateStore.PortGrants, approvalstate.PortDirectionConnect)
+	net := &LocalNetworkCheckpointBroker{
+		Listen:     listenRT,
+		Loopback:   loopbackRT,
+		Authority:  gateStore,
+		Provenance: prov,
+		Posture:    postureOf(posture),
+	}
 	return portBrokers{
+		gate:     gateStore,
 		listenRT: listenRT, loopbackRT: loopbackRT,
 		listen:   net.ListenGate(),
 		loopback: net.LoopbackGate(),
@@ -238,7 +251,11 @@ func TestAutomaticOwnedLoopbackNeverCreatesAStickyLease(t *testing.T) {
 	if next := brokers.connect(t, "fixture-chat", 8123); next.Authorized {
 		t.Fatal("closed or foreign-rebound listener retained automatic authority")
 	}
-	brokers.loopbackRT.GrantSessionPorts("fixture-chat", []uint16{8123})
+	_, _ = brokers.gate.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_fixture_8123", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "fixture-chat",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8123 (connect)", LocalPort: &hitl.LocalPort{Port: 8123, Connect: true}},
+		Title:     hitl.TitleAllowForThisChat, Coverage: "connecting to local port 8123",
+	})
 	explicit := brokers.connect(t, "fixture-chat", 8123)
 	if !explicit.Authorized || explicit.RequiresOwnedListener {
 		t.Fatalf("independent approved connect authority was lost: %+v", explicit)
@@ -700,5 +717,47 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 	}
 	if ok, ports := listenRT.SessionPortsForProject("chat-3", "proj-1"); ok {
 		t.Fatalf("connect-only grant leaked into listen view: (%v, %v)", ok, ports)
+	}
+
+	// Auto-grant route (ApprovalsDisabled) installs one grant in the gate store,
+	// Saved approvals lists it once, and revoking removes both directions at the boundary.
+	autoBroker := &LocalNetworkCheckpointBroker{
+		Listen:            listenRT,
+		Loopback:          loopbackRT,
+		Authority:         gateStore,
+		ApprovalsDisabled: func(string) bool { return true },
+	}
+	autoRes, err := autoBroker.AwaitCombined(t.Context(), tools.LocalNetworkAsk{
+		SessionID:    "chat-auto",
+		ProjectID:    "proj-1",
+		ProjectDir:   "/tmp/proj",
+		ToolCallID:   "call-auto",
+		ListenPorts:  []uint16{7000},
+		ConnectPorts: []uint16{7000},
+	})
+	testutil.FailErr(t, "AwaitCombined auto-grant", err)
+	if !autoRes.Authorized {
+		t.Fatal("auto-grant combined ask was not authorized")
+	}
+	autoListed := gateStore.ListGrants("chat-auto")
+	if len(autoListed) != 1 {
+		t.Fatalf("auto-grant ListGrants = %d, want 1", len(autoListed))
+	}
+	if ok, _ := listenRT.SessionPortsForProject("chat-auto", "proj-1"); !ok {
+		t.Fatal("auto-grant missing from listen boundary view")
+	}
+	if ok, _ := loopbackRT.SessionPortsForProject("chat-auto", "proj-1"); !ok {
+		t.Fatal("auto-grant missing from connect boundary view")
+	}
+	revokedAuto, err := gateStore.RevokeGrant(autoListed[0].ID)
+	testutil.FailErr(t, "RevokeGrant auto", err)
+	if !revokedAuto {
+		t.Fatal("expected auto-grant revoke to return true")
+	}
+	if ok, _ := listenRT.SessionPortsForProject("chat-auto", "proj-1"); ok {
+		t.Fatal("auto-grant still authorized on listen after revoke")
+	}
+	if ok, _ := loopbackRT.SessionPortsForProject("chat-auto", "proj-1"); ok {
+		t.Fatal("auto-grant still authorized on connect after revoke")
 	}
 }

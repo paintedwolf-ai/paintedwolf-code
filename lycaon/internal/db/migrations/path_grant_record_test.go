@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -60,114 +61,280 @@ CREATE INDEX idx_chat_grants_id ON chat_grants(id);
 	return database
 }
 
+// independentDBCanonical resolves a path spelling without calling pathgrant.
+func independentDBCanonical(raw, home string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if raw == "~" {
+		raw = home
+	} else if strings.HasPrefix(raw, "~/") {
+		raw = filepath.Join(home, raw[2:])
+	}
+	cleaned := filepath.Clean(raw)
+	if !filepath.IsAbs(cleaned) {
+		return ""
+	}
+	var tail []string
+	cur := cleaned
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.Clean(resolved)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cleaned
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+// independentDBOldCovers computes legacy coverage independently of pathgrant.Covers.
+func independentDBOldCovers(grantSpelling string, grantWrite, grantTree bool, targetSpelling string, want pathgrant.Access, home string, foldsCase bool) bool {
+	if want == pathgrant.AccessWrite && !grantWrite {
+		return false
+	}
+	g := independentDBCanonical(grantSpelling, home)
+	t := independentDBCanonical(targetSpelling, home)
+	if g == "" || t == "" {
+		return false
+	}
+	if foldsCase {
+		g = strings.ToLower(g)
+		t = strings.ToLower(t)
+	}
+	if t == g {
+		return true
+	}
+	if !grantTree {
+		return false
+	}
+	sep := string(filepath.Separator)
+	if !strings.HasSuffix(g, sep) {
+		g += sep
+	}
+	return strings.HasPrefix(t, g)
+}
+
+func swapDBASCIIAlphaCase(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+			b.WriteByte(c - 'a' + 'A')
+		case c >= 'A' && c <= 'Z':
+			b.WriteByte(c - 'A' + 'a')
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
 // TestI7DBRowRewritePreservesExactCoverage checks invariant I7 for chat_grants row rewrites:
-// for generated old DB deltas (write_root_chat, read_path_chat, granted_path, legacy generic_grant)
-// and any path spelling, the rewritten generic_grant covers (target, access) iff the old delta did.
+// over generated old DB records (every legacy kind and category, and spellings with
+// canonical, alias, trailing slash, .., ~, and case variant on case-folding volumes)
+// and inside/outside/beside/missing targets for read and write, the rewritten
+// generic_grant covers (target, access) iff the independent legacy oracle does.
 func TestI7DBRowRewritePreservesExactCoverage(t *testing.T) {
-	base := t.TempDir()
-	realDir := filepath.Join(base, "real")
-	childDir := filepath.Join(realDir, "sub")
-	siblingDir := filepath.Join(base, "sibling")
-	testutil.FailErr(t, "mkdir child", os.MkdirAll(childDir, 0o755))
-	testutil.FailErr(t, "mkdir sibling", os.MkdirAll(siblingDir, 0o755))
-	aliasDir := filepath.Join(base, "alias")
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+
+	realDir := filepath.Join(fakeHome, "RealDir")
+	childDir := filepath.Join(realDir, "Sub")
+	besideDir := filepath.Join(fakeHome, "RealDir-Beside")
+	outsideDir := filepath.Join(fakeHome, "Outside")
+	dotdotPivot := filepath.Join(fakeHome, "Pivot")
+	for _, d := range []string{childDir, besideDir, outsideDir, dotdotPivot} {
+		testutil.FailErr(t, "mkdir "+d, os.MkdirAll(d, 0o755))
+	}
+	aliasDir := filepath.Join(fakeHome, "AliasDir")
 	testutil.FailErr(t, "symlink alias", os.Symlink(realDir, aliasDir))
 
-	realFile := filepath.Join(realDir, "file.txt")
-	childFile := filepath.Join(childDir, "deep.txt")
-	siblingFile := filepath.Join(siblingDir, "other.txt")
-	for _, f := range []string{realFile, childFile, siblingFile} {
+	realFile := filepath.Join(realDir, "File.txt")
+	childFile := filepath.Join(childDir, "Deep.txt")
+	besideFile := filepath.Join(besideDir, "File.txt")
+	outsideFile := filepath.Join(outsideDir, "Other.txt")
+	for _, f := range []string{realFile, childFile, besideFile, outsideFile} {
 		testutil.FailErr(t, "write file", os.WriteFile(f, []byte("x"), 0o600))
 	}
 
+	foldsCase := confine.FoldsCase(realDir)
+
+	type spellingCase struct {
+		label string
+		raw   string
+	}
+	genSpellings := func(p string) []spellingCase {
+		isDir := false
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			isDir = true
+		}
+		relHome, err := filepath.Rel(fakeHome, p)
+		testutil.FailErr(t, "rel home", err)
+		out := []spellingCase{
+			{label: "canonical", raw: p},
+			{label: "dotdot", raw: filepath.Join(dotdotPivot, "..", relHome)},
+			{label: "tilde", raw: "~/" + filepath.ToSlash(relHome)},
+		}
+		if isDir {
+			out = append(out, spellingCase{label: "trailing_slash", raw: p + string(filepath.Separator)})
+		}
+		if relReal := strings.TrimPrefix(p, realDir); relReal != p {
+			alias := aliasDir + relReal
+			out = append(out, spellingCase{label: "alias", raw: alias})
+			if isDir {
+				out = append(out, spellingCase{label: "alias_trailing_slash", raw: alias + string(filepath.Separator)})
+			}
+		}
+		if foldsCase {
+			dir, base := filepath.Split(p)
+			out = append(out, spellingCase{label: "case_variant", raw: filepath.Join(dir, swapDBASCIIAlphaCase(base))})
+		}
+		return out
+	}
+
 	targets := []string{
-		realDir, aliasDir, realFile, filepath.Join(aliasDir, "file.txt"),
-		childDir, childFile, filepath.Join(aliasDir, "sub", "deep.txt"),
-		siblingDir, siblingFile, filepath.Join(realDir, "missing.txt"),
+		realDir, aliasDir, realFile, filepath.Join(aliasDir, "File.txt"),
+		childDir, childFile, filepath.Join(aliasDir, "Sub", "Deep.txt"),
+		filepath.Join(realDir, "MissingChild.txt"),
+		filepath.Join(aliasDir, "MissingSub", "Leaf.txt"),
+		besideDir, besideFile, outsideDir, outsideFile,
+		filepath.Join(outsideDir, "Missing.txt"),
+	}
+	if foldsCase {
+		targets = append(targets,
+			filepath.Join(fakeHome, "realdir", "file.txt"),
+			filepath.Join(fakeHome, "REALDIR", "SUB", "DEEP.TXT"),
+		)
 	}
 	accesses := []pathgrant.Access{pathgrant.AccessRead, pathgrant.AccessWrite}
 
-	type deltaCase struct {
-		name      string
-		deltaJSON string
-		oldCovers func(target string, want pathgrant.Access) bool
+	type deltaSpec struct {
+		name       string
+		grantWrite bool
+		grantTree  bool
+		buildJSON  func(id, s string) string
 	}
 
-	cases := []deltaCase{
+	specs := []deltaSpec{
 		{
-			name:      "write_root_chat_alias",
-			deltaJSON: fmt.Sprintf(`{"kind":"write_root_chat","chat_session_id":"chat-1","write_roots":[%q],"grant":{"id":"g1","scope":"chat","predicate":{"category":"write_root","pattern":%q}}}`, aliasDir+string(filepath.Separator), aliasDir),
-			oldCovers: func(target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: aliasDir, Access: pathgrant.AccessWrite, Tree: true}, target, want)
+			name:       "write_root_chat",
+			grantWrite: true,
+			grantTree:  true,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"write_root_chat","chat_session_id":"chat-1","write_roots":[%q],"grant":{"id":%q,"scope":"chat","predicate":{"category":"write_root","pattern":%q}}}`, s, id, s)
 			},
 		},
 		{
-			name:      "read_path_chat_alias",
-			deltaJSON: fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":"g2","scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, filepath.Join(aliasDir, "file.txt"), filepath.Join(aliasDir, "file.txt")),
-			oldCovers: func(target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: realFile, Access: pathgrant.AccessRead, Tree: false}, target, want)
+			name:       "read_path_chat",
+			grantWrite: false,
+			grantTree:  false,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":%q,"scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, s, id, s)
 			},
 		},
 		{
-			name:      "granted_path_read_tree",
-			deltaJSON: fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":false,"tree":true},"grant":{"id":"g3","scope":"chat","predicate":{"category":"path","pattern":%q}}}`, aliasDir, aliasDir),
-			oldCovers: func(target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: realDir, Access: pathgrant.AccessRead, Tree: true}, target, want)
+			name:       "granted_path_read_exact",
+			grantWrite: false,
+			grantTree:  false,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":false,"tree":false},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
 			},
 		},
 		{
-			name:      "granted_path_write_exact",
-			deltaJSON: fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":true,"tree":false},"grant":{"id":"g4","scope":"chat","predicate":{"category":"path","pattern":%q}}}`, filepath.Join(aliasDir, "file.txt"), filepath.Join(aliasDir, "file.txt")),
-			oldCovers: func(target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: realFile, Access: pathgrant.AccessWrite, Tree: false}, target, want)
+			name:       "granted_path_read_tree",
+			grantWrite: false,
+			grantTree:  true,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":false,"tree":true},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
 			},
 		},
 		{
-			name:      "generic_grant_legacy_write_root",
-			deltaJSON: fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":"g5","scope":"chat","chat_session_id":"chat-1","predicate":{"category":"write_root","pattern":%q}}}`, aliasDir),
-			oldCovers: func(target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: realDir, Access: pathgrant.AccessWrite, Tree: true}, target, want)
+			name:       "granted_path_write_exact",
+			grantWrite: true,
+			grantTree:  false,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":true,"tree":false},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
 			},
 		},
 		{
-			name:      "generic_grant_legacy_granted_path",
-			deltaJSON: fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":"g6","scope":"chat","chat_session_id":"chat-1","predicate":{"category":"path","pattern":%q},"granted_path":{"path":%q,"write":true,"tree":true}}}`, aliasDir, aliasDir),
-			oldCovers: func(target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: realDir, Access: pathgrant.AccessWrite, Tree: true}, target, want)
+			name:       "granted_path_write_tree",
+			grantWrite: true,
+			grantTree:  true,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":true,"tree":true},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
+			},
+		},
+		{
+			name:       "generic_grant_legacy_write_root",
+			grantWrite: true,
+			grantTree:  true,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":%q,"scope":"chat","chat_session_id":"chat-1","predicate":{"category":"write_root","pattern":%q}}}`, id, s)
+			},
+		},
+		{
+			name:       "generic_grant_legacy_read_path",
+			grantWrite: false,
+			grantTree:  false,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":%q,"scope":"chat","chat_session_id":"chat-1","predicate":{"category":"read_path","pattern":%q}}}`, id, s)
+			},
+		},
+		{
+			name:       "generic_grant_legacy_granted_path_write_tree",
+			grantWrite: true,
+			grantTree:  true,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":%q,"scope":"chat","chat_session_id":"chat-1","predicate":{"category":"path","pattern":%q},"granted_path":{"path":%q,"write":true,"tree":true}}}`, id, s, s)
 			},
 		},
 	}
 
-	for i, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			db := openPathGrantMigrationFixtureDB(t)
-			grantID := fmt.Sprintf("grant_%d", i)
-			_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES ('chat-1', ?, 'cp-1', ?, '2026-10-01T00:00:00Z')`, grantID, tc.deltaJSON)
-			testutil.FailErr(t, "insert old chat_grant", err)
+	grantAnchors := []string{realDir, realFile}
+	for si, spec := range specs {
+		for ai, anchor := range grantAnchors {
+			for spi, sp := range genSpellings(anchor) {
+				t.Run(spec.name+"/"+filepath.Base(anchor)+"/"+sp.label, func(t *testing.T) {
+					db := openPathGrantMigrationFixtureDB(t)
+					grantID := fmt.Sprintf("grant_%d_%d_%d", si, ai, spi)
+					_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES ('chat-1', ?, 'cp-1', ?, '2026-10-01T00:00:00Z')`,
+						grantID, spec.buildJSON(grantID, sp.raw))
+					testutil.FailErr(t, "insert old chat_grant", err)
 
-			tx, err := db.BeginTx(t.Context(), nil)
-			testutil.FailErr(t, "begin tx", err)
-			testutil.FailErr(t, "apply PathGrantRecord", migrations.PathGrantRecord().Apply(t.Context(), tx))
-			testutil.FailErr(t, "commit tx", tx.Commit())
+					tx, err := db.BeginTx(t.Context(), nil)
+					testutil.FailErr(t, "begin tx", err)
+					testutil.FailErr(t, "apply PathGrantRecord", migrations.PathGrantRecord().Apply(t.Context(), tx))
+					testutil.FailErr(t, "commit tx", tx.Commit())
 
-			var gotJSON string
-			testutil.FailErr(t, "read rewritten row", db.QueryRow(`SELECT delta_json FROM chat_grants WHERE id = ?`, grantID).Scan(&gotJSON))
-			var delta hitl.ApprovalAuthorityDelta
-			testutil.FailErr(t, "unmarshal rewritten delta", json.Unmarshal([]byte(gotJSON), &delta))
-			if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || delta.Grant.Predicate.Path == nil {
-				t.Fatalf("unexpected rewritten delta: %s", gotJSON)
-			}
-			for _, target := range targets {
-				for _, want := range accesses {
-					oldOK := tc.oldCovers(target, want)
-					newOK := pathgrant.Covers(*delta.Grant.Predicate.Path, target, want)
-					if newOK != oldOK {
-						t.Fatalf("I7 DB rewrite violated for %s target=%q access=%s: old=%v new=%v (path=%+v)",
-							tc.name, target, want, oldOK, newOK, *delta.Grant.Predicate.Path)
+					var gotJSON string
+					testutil.FailErr(t, "read rewritten row", db.QueryRow(`SELECT delta_json FROM chat_grants WHERE id = ?`, grantID).Scan(&gotJSON))
+					var delta hitl.ApprovalAuthorityDelta
+					testutil.FailErr(t, "unmarshal rewritten delta", json.Unmarshal([]byte(gotJSON), &delta))
+					if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || delta.Grant.Predicate.Path == nil {
+						t.Fatalf("unexpected rewritten delta: %s", gotJSON)
 					}
-				}
+					for _, target := range targets {
+						for _, want := range accesses {
+							oldOK := independentDBOldCovers(sp.raw, spec.grantWrite, spec.grantTree, target, want, fakeHome, foldsCase)
+							newOK := pathgrant.Covers(*delta.Grant.Predicate.Path, target, want)
+							if newOK != oldOK {
+								t.Fatalf("I7 DB rewrite violated for %s spelling=%q target=%q access=%s: old=%v new=%v (path=%+v)",
+									spec.name, sp.raw, target, want, oldOK, newOK, *delta.Grant.Predicate.Path)
+							}
+						}
+					}
+				})
 			}
-		})
+		}
 	}
 }
 
