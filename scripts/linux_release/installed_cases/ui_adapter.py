@@ -218,24 +218,31 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
     return nav
 
 
+def _open_provider_form(ui) -> list[str]:
+    onboarding = dismiss_first_run_gate(ui)
+    navigation = open_ai_providers_settings(ui)
+    try:
+        ui.click('Add AI provider')
+    except CaseUnavailable as error:
+        if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
+            buttons, _ = _visible_controls(ui, time.monotonic() + 3.0)
+            observations = dict(getattr(error, 'observations', {}))
+            observations['desktop_control'] = {
+                **observations.get('desktop_control', {}),
+                'onboarding_actions': onboarding[-8:],
+                'settings_navigation': navigation,
+                'visible_route_controls': sorted(buttons.keys() & (SETTLED_SHELL_BUTTONS | {'Add a provider'})),
+            }
+            error.observations = observations
+        raise
+    return [*onboarding, *navigation]
+
+
 def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
     """Add a keyless OpenAI-compatible provider via AT-SPI and verify via profile_observer."""
     label = 'Installed UI ' + uuid.uuid4().hex
     with DesktopUI(app) as ui:
-        onboarding = dismiss_first_run_gate(ui)
-        nav = open_ai_providers_settings(ui)
-        try:
-            ui.click('Add AI provider')
-        except CaseUnavailable as error:
-            if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
-                buttons, _ = _visible_controls(ui, time.monotonic() + 3.0)
-                error.observations = {
-                    **getattr(error, 'observations', {}),
-                    'onboarding_actions': onboarding,
-                    'settings_navigation': nav,
-                    'visible_buttons': sorted(buttons)[:40],
-                }
-            raise
+        route = _open_provider_form(ui)
         ui.click('OpenAI-compatible', require_showing=False, dialog_name='Add an AI provider')
         _fill_first(
             ui,
@@ -260,7 +267,7 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
     while time.monotonic() < deadline:
         witness = provider_for_endpoint(app, label, fixture.base_url)
         if witness is not None:
-            return label, witness, [*onboarding, *nav]
+            return label, witness, route
         time.sleep(0.1)
     raise ValueError('normal provider form did not persist the selected keyless provider')
 
@@ -270,9 +277,7 @@ def add_litellm_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
     fixture.gui_purpose = True
     label = 'Installed UI ' + uuid.uuid4().hex
     with DesktopUI(app) as ui:
-        onboarding = dismiss_first_run_gate(ui)
-        nav = open_ai_providers_settings(ui)
-        ui.click('Add AI provider')
+        route = _open_provider_form(ui)
         ui.click('LiteLLM', require_showing=False, dialog_name='Add an AI provider')
         _fill_first(
             ui,
@@ -322,7 +327,7 @@ def add_litellm_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
             credential_observed=True,
         )
         if witness is not None and witness.get('requires_api_key') is True and witness.get('credential_present') is True:
-            return label, witness, [*onboarding, *nav]
+            return label, witness, route
         time.sleep(0.1)
     raise ValueError('normal provider form did not persist the selected LiteLLM provider with verified credential')
 
