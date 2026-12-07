@@ -24,7 +24,7 @@ from .lifecycle import handle, mirror
 from .nix_gui_approval import approve_nix_host_once, offline_nix_command
 from .nix_cancellation import scenario as nix_cancellation_scenario
 from .nix_fixture import load as load_nix_fixture
-from .nix_remote import scenario as nix_remote_scenario
+from .development.native_remote import scenario as nix_remote_scenario
 from .nix_workflows import SOCKET as NIX_SOCKET, daemon_facts, witness
 from .products import require_owned_guest
 from .provider import ProviderFixture
@@ -217,10 +217,9 @@ def _exercise_nix_daemon_or_dev_shell(binding: dict, mode: str) -> tuple[str, di
 
 def _exercise_remote_builder(binding: dict) -> tuple[str, dict, dict]:
     try:
-        load_nix_fixture(binding)
-    except (FileNotFoundError, ValueError) as error:
+        return nix_remote_scenario(binding)
+    except FileNotFoundError as error:
         raise CaseUnavailable("independent SSH Nix builder fixture is not provisioned: " + str(error)) from error
-    return nix_remote_scenario(binding)
 
 
 def _run_confinement_probe(app, project: Path, probe_script: Path, host_namespace: int) -> tuple[dict, bool]:
