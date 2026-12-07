@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -16,34 +17,145 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// independentYAMLCanonical resolves a path spelling without calling pathgrant:
+// expands leading ~, cleans .. and trailing slashes, and resolves symlinks via
+// filepath.EvalSymlinks from the nearest existing ancestor.
+func independentYAMLCanonical(raw, home string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if raw == "~" {
+		raw = home
+	} else if strings.HasPrefix(raw, "~/") {
+		raw = filepath.Join(home, raw[2:])
+	}
+	cleaned := filepath.Clean(raw)
+	if !filepath.IsAbs(cleaned) {
+		return ""
+	}
+	var tail []string
+	cur := cleaned
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.Clean(resolved)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cleaned
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+// independentYAMLOldCovers computes legacy coverage independently of pathgrant.Covers.
+func independentYAMLOldCovers(grantSpelling string, grantWrite, grantTree bool, targetSpelling string, want pathgrant.Access, home string, foldsCase bool) bool {
+	if want == pathgrant.AccessWrite && !grantWrite {
+		return false
+	}
+	g := independentYAMLCanonical(grantSpelling, home)
+	t := independentYAMLCanonical(targetSpelling, home)
+	if g == "" || t == "" {
+		return false
+	}
+	if foldsCase {
+		g = strings.ToLower(g)
+		t = strings.ToLower(t)
+	}
+	if t == g {
+		return true
+	}
+	if !grantTree {
+		return false
+	}
+	sep := string(filepath.Separator)
+	if !strings.HasSuffix(g, sep) {
+		g += sep
+	}
+	return strings.HasPrefix(t, g)
+}
+
+func swapASCIIAlphaCase(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+			b.WriteByte(c - 'a' + 'A')
+		case c >= 'A' && c <= 'Z':
+			b.WriteByte(c - 'A' + 'a')
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
 // TestI7YAMLRewritePreservesExactCoverage checks invariant I7 for approvals.yaml:
-// for generated old records (each old category and shape, any spelling) and targets,
-// the rewritten path grant covers (target, access) if and only if the old record did.
+// over generated old records (every old category and shape, and spellings with
+// canonical, symlink alias, trailing slash, .., ~, and case variant on
+// case-folding volumes) and inside/outside/beside/missing targets for read and
+// write, the rewritten path grant covers (target, access) iff the independent
+// legacy oracle does.
 func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
-	base := t.TempDir()
-	realDir := filepath.Join(base, "real")
-	childDir := filepath.Join(realDir, "sub")
-	siblingDir := filepath.Join(base, "sibling")
-	testutil.FailErr(t, "mkdir child", os.MkdirAll(childDir, 0o755))
-	testutil.FailErr(t, "mkdir sibling", os.MkdirAll(siblingDir, 0o755))
-	aliasDir := filepath.Join(base, "alias")
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+
+	realDir := filepath.Join(fakeHome, "RealDir")
+	childDir := filepath.Join(realDir, "Sub")
+	besideDir := filepath.Join(fakeHome, "RealDir-Beside")
+	outsideDir := filepath.Join(fakeHome, "Outside")
+	dotdotPivot := filepath.Join(fakeHome, "Pivot")
+	for _, d := range []string{childDir, besideDir, outsideDir, dotdotPivot} {
+		testutil.FailErr(t, "mkdir "+d, os.MkdirAll(d, 0o755))
+	}
+	aliasDir := filepath.Join(fakeHome, "AliasDir")
 	testutil.FailErr(t, "symlink alias", os.Symlink(realDir, aliasDir))
 
-	realFile := filepath.Join(realDir, "file.txt")
-	childFile := filepath.Join(childDir, "deep.txt")
-	siblingFile := filepath.Join(siblingDir, "other.txt")
-	for _, f := range []string{realFile, childFile, siblingFile} {
+	realFile := filepath.Join(realDir, "File.txt")
+	childFile := filepath.Join(childDir, "Deep.txt")
+	besideFile := filepath.Join(besideDir, "File.txt")
+	outsideFile := filepath.Join(outsideDir, "Other.txt")
+	for _, f := range []string{realFile, childFile, besideFile, outsideFile} {
 		testutil.FailErr(t, "write file", os.WriteFile(f, []byte("x"), 0o600))
 	}
 
-	spellings := func(p string) []string {
-		rel := strings.TrimPrefix(p, realDir)
-		out := []string{p}
+	foldsCase := confine.FoldsCase(realDir)
+
+	type spellingCase struct {
+		label string
+		raw   string
+	}
+	genSpellings := func(p string) []spellingCase {
+		isDir := false
 		if info, err := os.Stat(p); err == nil && info.IsDir() {
-			out = append(out, p+string(filepath.Separator))
+			isDir = true
 		}
-		if rel != p {
-			out = append(out, aliasDir+rel)
+		relHome, err := filepath.Rel(fakeHome, p)
+		testutil.FailErr(t, "rel home", err)
+		out := []spellingCase{
+			{label: "canonical", raw: p},
+			{label: "dotdot", raw: filepath.Join(dotdotPivot, "..", relHome)},
+			{label: "tilde", raw: "~/" + filepath.ToSlash(relHome)},
+		}
+		if isDir {
+			out = append(out, spellingCase{label: "trailing_slash", raw: p + string(filepath.Separator)})
+		}
+		if relReal := strings.TrimPrefix(p, realDir); relReal != p {
+			alias := aliasDir + relReal
+			out = append(out, spellingCase{label: "alias", raw: alias})
+			if isDir {
+				out = append(out, spellingCase{label: "alias_trailing_slash", raw: alias + string(filepath.Separator)})
+			}
+		}
+		if foldsCase {
+			dir, base := filepath.Split(p)
+			out = append(out, spellingCase{label: "case_variant", raw: filepath.Join(dir, swapASCIIAlphaCase(base))})
 		}
 		return out
 	}
@@ -52,20 +164,31 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
 		realDir,
 		aliasDir,
 		realFile,
-		filepath.Join(aliasDir, "file.txt"),
+		filepath.Join(aliasDir, "File.txt"),
 		childDir,
 		childFile,
-		filepath.Join(aliasDir, "sub", "deep.txt"),
-		siblingDir,
-		siblingFile,
-		filepath.Join(realDir, "missing-child.txt"),
+		filepath.Join(aliasDir, "Sub", "Deep.txt"),
+		filepath.Join(realDir, "MissingChild.txt"),
+		filepath.Join(aliasDir, "MissingSub", "Leaf.txt"),
+		besideDir,
+		besideFile,
+		outsideDir,
+		outsideFile,
+		filepath.Join(outsideDir, "Missing.txt"),
+	}
+	if foldsCase {
+		targets = append(targets,
+			filepath.Join(fakeHome, "realdir", "file.txt"),
+			filepath.Join(fakeHome, "REALDIR", "SUB", "DEEP.TXT"),
+		)
 	}
 	accesses := []pathgrant.Access{pathgrant.AccessRead, pathgrant.AccessWrite}
 
 	type oldSpec struct {
 		name        string
+		grantWrite  bool
+		grantTree   bool
 		yamlSnippet func(spelling string) string
-		oldCovers   func(spelling, target string, want pathgrant.Access) bool
 	}
 
 	expires := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
@@ -73,7 +196,9 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
 
 	specs := []oldSpec{
 		{
-			name: "write_root",
+			name:       "write_root",
+			grantWrite: true,
+			grantTree:  true,
 			yamlSnippet: func(s string) string {
 				return fmt.Sprintf(`grants:
   - id: grant_wr
@@ -86,12 +211,11 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
     granted_by_person_id: %s
 `, s, s, expires, owner)
 			},
-			oldCovers: func(s, target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: s, Access: pathgrant.AccessWrite, Tree: true}, target, want)
-			},
 		},
 		{
-			name: "path_granted_path_read_exact",
+			name:       "path_granted_path_read_exact",
+			grantWrite: false,
+			grantTree:  false,
 			yamlSnippet: func(s string) string {
 				return fmt.Sprintf(`grants:
   - id: grant_re
@@ -108,12 +232,11 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
       tree: false
 `, s, s, expires, owner, s)
 			},
-			oldCovers: func(s, target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: s, Access: pathgrant.AccessRead, Tree: false}, target, want)
-			},
 		},
 		{
-			name: "path_granted_path_read_tree",
+			name:       "path_granted_path_read_tree",
+			grantWrite: false,
+			grantTree:  true,
 			yamlSnippet: func(s string) string {
 				return fmt.Sprintf(`grants:
   - id: grant_rt
@@ -130,12 +253,11 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
       tree: true
 `, s, s, expires, owner, s)
 			},
-			oldCovers: func(s, target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: s, Access: pathgrant.AccessRead, Tree: true}, target, want)
-			},
 		},
 		{
-			name: "path_granted_path_write_exact",
+			name:       "path_granted_path_write_exact",
+			grantWrite: true,
+			grantTree:  false,
 			yamlSnippet: func(s string) string {
 				return fmt.Sprintf(`grants:
   - id: grant_we
@@ -152,12 +274,11 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
       tree: false
 `, s, s, expires, owner, s)
 			},
-			oldCovers: func(s, target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: s, Access: pathgrant.AccessWrite, Tree: false}, target, want)
-			},
 		},
 		{
-			name: "path_granted_path_write_tree",
+			name:       "path_granted_path_write_tree",
+			grantWrite: true,
+			grantTree:  true,
 			yamlSnippet: func(s string) string {
 				return fmt.Sprintf(`grants:
   - id: grant_wt
@@ -174,12 +295,11 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
       tree: true
 `, s, s, expires, owner, s)
 			},
-			oldCovers: func(s, target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: s, Access: pathgrant.AccessWrite, Tree: true}, target, want)
-			},
 		},
 		{
-			name: "path_legacy_exact_without_granted_path",
+			name:       "path_legacy_exact_without_granted_path",
+			grantWrite: true,
+			grantTree:  false,
 			yamlSnippet: func(s string) string {
 				return fmt.Sprintf(`grants:
   - id: grant_pe
@@ -192,19 +312,16 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
     granted_by_person_id: %s
 `, s, s, expires, owner)
 			},
-			oldCovers: func(s, target string, want pathgrant.Access) bool {
-				return pathgrant.Covers(pathgrant.Path{Path: s, Access: pathgrant.AccessWrite, Tree: false}, target, want)
-			},
 		},
 	}
 
 	grantAnchors := []string{realDir, realFile}
 	for _, spec := range specs {
 		for _, anchor := range grantAnchors {
-			for _, spelling := range spellings(anchor) {
-				t.Run(spec.name+"/"+filepath.Base(anchor), func(t *testing.T) {
+			for _, sp := range genSpellings(anchor) {
+				t.Run(spec.name+"/"+filepath.Base(anchor)+"/"+sp.label, func(t *testing.T) {
 					yamlPath := filepath.Join(t.TempDir(), "approvals.yaml")
-					testutil.FailErr(t, "write fixture", os.WriteFile(yamlPath, []byte(spec.yamlSnippet(spelling)), 0o600))
+					testutil.FailErr(t, "write fixture", os.WriteFile(yamlPath, []byte(spec.yamlSnippet(sp.raw)), 0o600))
 					store, err := settings.NewApprovalStoreAt(yamlPath)
 					testutil.FailErr(t, "load legacy approvals.yaml", err)
 					grants := store.GlobalGrants()
@@ -215,16 +332,13 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
 					if g.Category != settings.ApprovalCategoryPath || g.Path == nil {
 						t.Fatalf("rewritten grant must have category=path and path predicate: %+v", g)
 					}
-					if g.Path.Path != pathgrant.Canonical(spelling) {
-						t.Fatalf("rewritten path %q != canonical %q", g.Path.Path, pathgrant.Canonical(spelling))
-					}
 					for _, target := range targets {
 						for _, want := range accesses {
-							oldOK := spec.oldCovers(spelling, target, want)
+							oldOK := independentYAMLOldCovers(sp.raw, spec.grantWrite, spec.grantTree, target, want, fakeHome, foldsCase)
 							newOK := pathgrant.Covers(*g.Path, target, want)
 							if newOK != oldOK {
 								t.Fatalf("I7 violated for %s spelling=%q target=%q access=%s: old=%v new=%v (grant=%+v)",
-									spec.name, spelling, target, want, oldOK, newOK, *g.Path)
+									spec.name, sp.raw, target, want, oldOK, newOK, *g.Path)
 							}
 						}
 					}

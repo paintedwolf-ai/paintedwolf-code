@@ -87,11 +87,15 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Workers: deps.Workflow.Workers, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) }, TryRunPromotion: func(ctx context.Context, id string) { tryRunPromotion(ctx, id) },
 	})
 	s.Search = searchadmin.New(&s.responses, searchadmin.Dependencies{Database: deps.Core.Database, Projects: deps.Core.Projects, SessionStore: deps.Core.Store.Sessions, Rerank: deps.Providers.Rerank, EditorDocuments: deps.Source.EditorDocuments, SourceMutations: deps.Source.SourceMutations, ChatAffiliation: s.Sources.Workspace.UserSourceChatAffiliation, WriteSourceError: s.Sources.Workspace.WriteProjectSourceError})
+	var promptChatGrants promptadmin.ChatGrantStore
+	if store, ok := deps.Approvals.Checkpoints.(promptadmin.ChatGrantStore); ok {
+		promptChatGrants = store
+	}
 	s.Admin.Prompt = promptadmin.New(&s.responses, &s.background, promptadmin.Deps{
 		DataDir: s.dataDir, EventPublisher: deps.Host.EventPublisher, HintConfig: deps.Source.HintConfig,
 		ManagedSecrets: deps.Approvals.ManagedSecrets, Projects: deps.Core.Projects, Store: deps.Core.Store, Sessions: deps.Core.Sessions,
 		VisualStore: deps.Source.VisualStore, Sources: &s.Sources, Video: deps.Source.Video,
-		GrantedPaths: deps.Approvals.Authority.GrantedPaths,
+		Gate: deps.Approvals.ApprovalGate, ChatGrants: promptChatGrants,
 	})
 	s.Admin.SessionAdmin = sessionadmin.New(&s.responses, &s.background, sessionadmin.Deps{Branches: deps.Workflow.Branches,
 		Checkpoints: deps.Approvals.Checkpoints, EventPublisher: deps.Host.EventPublisher, Events: deps.Host.Events,

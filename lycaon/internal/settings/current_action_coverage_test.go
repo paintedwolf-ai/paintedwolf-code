@@ -20,18 +20,18 @@ func TestCurrentActionCoverageIsExactAndDirectional(t *testing.T) {
 	folds := confine.FoldsCase(dir)
 	for _, tc := range []struct {
 		name    string
-		access  []hitl.GrantedPathDelta
+		access  []pathgrant.Path
 		target  gate.FileTarget
 		covered bool
 	}{
-		{"read", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessRead}}, gate.FileTarget{Path: path, Mode: gate.ModeRead}, true},
-		{"write", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, true},
-		{"write covers read", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path, Mode: gate.ModeRead}, true},
-		{"case variant write", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: caseVariant, Mode: gate.ModeWrite}, folds},
-		{"case variant write covers read", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: caseVariant, Mode: gate.ModeRead}, folds},
-		{"read refuses write", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessRead}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
-		{"different path", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path + ".other", Mode: gate.ModeWrite}, false},
-		{"no tree authority", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessWrite, Tree: true}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
+		{"read", []pathgrant.Path{{Path: path, Access: pathgrant.AccessRead}}, gate.FileTarget{Path: path, Mode: gate.ModeRead}, true},
+		{"write", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, true},
+		{"write covers read", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path, Mode: gate.ModeRead}, true},
+		{"case variant write", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: caseVariant, Mode: gate.ModeWrite}, folds},
+		{"case variant write covers read", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: caseVariant, Mode: gate.ModeRead}, folds},
+		{"read refuses write", []pathgrant.Path{{Path: path, Access: pathgrant.AccessRead}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
+		{"different path", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path + ".other", Mode: gate.ModeWrite}, false},
+		{"no tree authority", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite, Tree: true}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
 		{"absent", nil, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,7 +63,7 @@ func TestCurrentActionFileApprovalPreservesIndependentGates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			action := hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{Tool: tc.tool, Files: []string{path},
-					ApprovedFileAccess: []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessRead}}},
+					ApprovedFileAccess: []pathgrant.Path{{Path: path, Access: pathgrant.AccessRead}}},
 				Execution: hitl.ActionExecution{Contained: tc.contained},
 			}
 			facts, _, _ := approvals.factsForAction(action, ApprovalConfig{}, tc.layers)
@@ -85,7 +85,7 @@ func TestCurrentActionFileApprovalSelectsUncoveredStagedWrite(t *testing.T) {
 	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
 		Tool: "command", Files: []string{read, write},
 		NativePathTargets:  []hitl.NativePathTarget{{Path: read}, {Path: write, Write: true}},
-		ApprovedFileAccess: []hitl.GrantedPathDelta{{Path: read, Access: pathgrant.AccessRead}},
+		ApprovedFileAccess: []pathgrant.Path{{Path: read, Access: pathgrant.AccessRead}},
 	}}
 	facts, _, _ := approvals.factsForAction(action, ApprovalConfig{}, ApprovalRuleLayers{})
 	if facts.FileLeased || facts.File == nil || facts.File.Path != write || facts.File.Mode != gate.ModeWrite {

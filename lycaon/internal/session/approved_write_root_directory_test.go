@@ -47,7 +47,7 @@ func TestWriteRootApprovalDisclosesNewDirectoryBeforeAnyMutation(t *testing.T) {
 	if _, err := os.Lstat(root); !os.IsNotExist(err) {
 		t.Fatalf("declined directory was created: %v", err)
 	}
-	if got := runtime.SessionWriteRoots("chat"); len(got) != 0 {
+	if got := runtime.SessionWriteRoots("chat", ""); len(got) != 0 {
 		t.Fatalf("declined directory received authority: %v", got)
 	}
 }
