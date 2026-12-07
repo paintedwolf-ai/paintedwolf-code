@@ -12,6 +12,7 @@ import re
 import select
 import shutil
 import subprocess
+import tempfile
 import time
 
 from .app import InstalledApp, session_environment
@@ -453,7 +454,7 @@ def _select_portal_folder_via_ui(env: dict[str, str], portal_wid: str, target_di
                 time.sleep(0.6)
             nodes2 = _collect_atspi_nodes(portal_app)
             folder_node = next(
-                (n for n in nodes2 if target_dir.name in (getattr(n, "name", "") or "").strip()),
+                (n for n in nodes2 if target_dir.name == (getattr(n, "name", "") or "").strip()),
                 None,
             )
             if folder_node is not None and _click_atspi_extents(env, folder_node, pyatspi):
@@ -503,7 +504,6 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
     orig_mode: str | None = None
     mode_changed = False
     target_dir: Path | None = None
-    created_target_dir = False
     env: dict[str, str] = dict(os.environ)
     try:
         with app:
@@ -533,10 +533,7 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
             mode_changed = True
             time.sleep(0.8)
 
-            target_dir = Path.home() / "pw-small-screen-pick-fixture"
-            if not target_dir.exists():
-                target_dir.mkdir(parents=True, exist_ok=True)
-                created_target_dir = True
+            target_dir = Path(tempfile.mkdtemp(prefix="pw-small-screen-pick-", dir=Path.home()))
             with _DbusPortalMonitor(env) as monitor, DesktopUI(app) as ui:
                 _dismiss_onboarding(ui)
                 _navigate_to_home_for_open_folder(ui)
@@ -580,7 +577,10 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                     raise CaseFailed("small-screen portal folder selection did not emit Response uint32 0 with file:// URI")
 
                 uri = returned_uris[0]
-                returned_path = urllib.parse.unquote(urllib.parse.urlparse(uri).path)
+                selected = urllib.parse.urlsplit(uri)
+                returned_path = urllib.parse.unquote(selected.path)
+                if len(returned_uris) != 1 or selected.netloc not in {"", "localhost"} or Path(returned_path) != target_dir:
+                    raise CaseFailed("small-screen folder picker returned a different folder from the selected fixture")
                 after_select = _verify_app_alive_and_focused(app)
                 return {
                     "small_screen_constrained": True,
@@ -599,7 +599,7 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                 [xrandr_bin, "-s", orig_mode],
                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
             )
-        if created_target_dir and target_dir is not None:
+        if target_dir is not None:
             try:
                 target_dir.rmdir()
             except OSError:
