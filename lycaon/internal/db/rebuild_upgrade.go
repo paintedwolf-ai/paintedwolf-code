@@ -8,11 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func beginRebuild(path string) (rebuildJournal, error) {
@@ -126,21 +129,56 @@ func captureRetainedRecovery(ctx context.Context, replacement string, plan migra
 	return hooks.Before(ctx, UpgradeSource{DB: reader, SharedOriginal: prepared.sharedOriginal}, plan)
 }
 
+const (
+	// rebuildMaintenanceDSNQuery configures busy_timeout(10000) to match normal
+	// store connections so transient locks (e.g. during post-upgrade restart) do
+	// not immediately fail WAL checkpoint or journal sealing with SQLITE_BUSY.
+	rebuildMaintenanceDSNQuery = "_pragma=busy_timeout(10000)&_pragma=synchronous(full)"
+	sealBusyTimeout            = 10 * time.Second
+	sealBusyInitialDelay       = 10 * time.Millisecond
+	sealBusyMaxDelay           = 100 * time.Millisecond
+)
+
+func isSQLiteBusy(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
 func sealRebuiltStore(ctx context.Context, path string) error {
-	database, err := openCounted(fileDSN(path, "_pragma=synchronous(full)"), nil)
-	if err != nil {
-		return err
+	deadline := time.Now().Add(sealBusyTimeout)
+	delay := sealBusyInitialDelay
+	for {
+		database, err := openCounted(fileDSN(path, rebuildMaintenanceDSNQuery), nil)
+		if err != nil {
+			return err
+		}
+		var mode string
+		err = database.QueryRowContext(ctx, `PRAGMA journal_mode=DELETE`).Scan(&mode)
+		err = errors.Join(err, database.Close())
+		if err == nil {
+			if mode != "delete" {
+				return fmt.Errorf("rebuilt store still requires a journal")
+			}
+			return syncSealedStore(path, fssync.File)
+		}
+		// SQLite's PRAGMA journal_mode=DELETE returns SQLITE_BUSY immediately
+		// without invoking busy_timeout while another handle holds a WAL/SHM lock.
+		if !isSQLiteBusy(err) || time.Now().After(deadline) {
+			return err
+		}
+		wait := min(delay, time.Until(deadline))
+		if wait <= 0 {
+			return err
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		delay = min(delay*2, sealBusyMaxDelay)
 	}
-	var mode string
-	err = database.QueryRowContext(ctx, `PRAGMA journal_mode=DELETE`).Scan(&mode)
-	err = errors.Join(err, database.Close())
-	if err != nil {
-		return err
-	}
-	if mode != "delete" {
-		return fmt.Errorf("rebuilt store still requires a journal")
-	}
-	return syncSealedStore(path, fssync.File)
 }
 
 func syncSealedStore(path string, syncFile func(*os.File) error) error {
@@ -180,7 +218,7 @@ func prepareRebuildPublication(path, replacement string, record *rebuildJournal)
 // Keep the inspected reader open until checkpoint completes, retaining its WAL
 // index instead of recovering the large log again on a fresh connection.
 func checkpointRebuildSource(ctx context.Context, path string) (err error) {
-	writer, err := openCounted(fileDSN(path, "_pragma=synchronous(full)"), nil)
+	writer, err := openCounted(fileDSN(path, rebuildMaintenanceDSNQuery), nil)
 	if err != nil {
 		return err
 	}
