@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from linux_release.installed_cases import workspace
 from linux_release.installed_input import focus as focus_owner
@@ -175,6 +175,8 @@ class InstalledWorkspaceTests(unittest.TestCase):
             workspace.verify_search_and_review(Mock(), path, observations)
         require_status.assert_called_once_with(ui, '1 of 1')
         ui.click.assert_any_call('Review', role=ui.api.ROLE_TOGGLE_BUTTON)
+        self.assertEqual(ui.click.call_args_list.count(
+            call('Scope: New since you looked', role=ui.api.ROLE_COMBO_BOX)), 2)
         self.assertEqual(observations['search']['matches'], 1)
         self.assertEqual(observations['review'], {'file': path.name, 'open_diffs': True, 'marked_seen': True})
         ui.find.assert_called_with(ui.api.ROLE_PUSH_BUTTON, 'Mark fixture.txt unseen')

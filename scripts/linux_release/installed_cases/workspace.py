@@ -262,7 +262,7 @@ def verify_search_and_review(app, path: Path, observations: dict) -> None:
         ui.click('Close find')
         ui.click('Review', role=ui.api.ROLE_TOGGLE_BUTTON)
         scope = 'Scope: New since you looked'
-        ui.click(scope)
+        ui.click(scope, role=ui.api.ROLE_COMBO_BOX)
         checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Mark my edits')
         if not checkbox.getState().contains(ui.api.STATE_CHECKED):
             action = checkbox.queryAction()
@@ -271,7 +271,7 @@ def verify_search_and_review(app, path: Path, observations: dict) -> None:
         checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Mark my edits')
         if not checkbox.getState().contains(ui.api.STATE_CHECKED):
             raise CaseUnavailable('review scope did not include the installed editor changes')
-        ui.click(scope)
+        ui.click(scope, role=ui.api.ROLE_COMBO_BOX)
         ui.click('Open all diffs · new since you looked')
         ui.find(ui.api.ROLE_PUSH_BUTTON, f'Mark {path.name} unseen')
         observations['review'] = {'file': path.name, 'open_diffs': True, 'marked_seen': True}
