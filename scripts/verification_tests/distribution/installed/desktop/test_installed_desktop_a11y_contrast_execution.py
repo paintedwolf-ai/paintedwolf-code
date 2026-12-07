@@ -220,6 +220,15 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
         gui_mock.assert_called_once()
         fake_turn.wait.assert_called_once_with(timeout=30.0)
 
+    def test_screenshot_command_falls_back_to_gdk_pixbuf_on_x11_without_cli_tools(self):
+        with patch("linux_release.installed_cases.desktop_a11y_media.shutil.which", return_value=None):
+            cmd = media._screenshot_command({"Type": "x11", "Display": ":0"}, Path("/tmp/out.png"))
+        self.assertIsNotNone(cmd)
+        self.assertIn("Gdk", cmd[2])
+        self.assertEqual(cmd[-1], "/tmp/out.png")
+        with patch("linux_release.installed_cases.desktop_a11y_media.shutil.which", return_value=None):
+            self.assertIsNone(media._screenshot_command({"Type": "wayland"}, Path("/tmp/out.png")))
+
 
 if __name__ == "__main__":
     unittest.main()
