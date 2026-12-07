@@ -31,6 +31,7 @@ func run(args []string) error {
 	imageSource := fs.String("image-source", "", "optional path/URL to checked-hash .pyc image tarball or directory")
 	artifactDir := fs.String("artifact-dir", "", "optional local directory containing retained producer artifacts")
 	target := fs.String("target", "", "bundle target triple (e.g. aarch64-apple-darwin, x86_64-unknown-linux-gnu)")
+	buildIdentity := fs.String("build-identity", "", "optional base64-encoded build identity to verify staged engine against")
 	goos := fs.String("goos", runtime.GOOS, "target GOOS")
 	goarch := fs.String("goarch", runtime.GOARCH, "target GOARCH")
 	if err := fs.Parse(args); err != nil {
@@ -112,7 +113,7 @@ func run(args []string) error {
 		return nil
 
 	case "verify":
-		m, err := loadManifest(*manifestPath)
+		m, err := loadManifestWithIdentity(*manifestPath, *buildIdentity)
 		if err != nil {
 			return err
 		}
@@ -162,7 +163,7 @@ func run(args []string) error {
 		}, resolvedGOOS, resolvedGOARCH)
 
 	case "verify-bundle":
-		return verifyBundle(*manifestPath, *root, resolvedGOOS, resolvedGOARCH)
+		return verifyBundle(*manifestPath, *root, resolvedGOOS, resolvedGOARCH, *buildIdentity)
 
 	case "identity":
 		m, err := loadManifest(*manifestPath)
@@ -224,8 +225,8 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 	return nil
 }
 
-func verifyBundle(manifest, root, resolvedGOOS, resolvedGOARCH string) error {
-	m, err := loadManifest(manifest)
+func verifyBundle(manifest, root, resolvedGOOS, resolvedGOARCH, buildIdentity string) error {
+	m, err := loadManifestWithIdentity(manifest, buildIdentity)
 	if err != nil {
 		return err
 	}
@@ -243,6 +244,17 @@ func verifyBundle(manifest, root, resolvedGOOS, resolvedGOARCH string) error {
 	fmt.Println(imgDir)
 	fmt.Println(libPath)
 	return nil
+}
+
+func loadManifestWithIdentity(path, buildIdentity string) (*pythonruntime.BundledEngineManifest, error) {
+	m, err := loadManifest(path)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(buildIdentity) != "" {
+		return pythonruntime.ManifestWithEngineBuildIdentity(m, buildIdentity)
+	}
+	return m, nil
 }
 
 func loadManifest(path string) (*pythonruntime.BundledEngineManifest, error) {
