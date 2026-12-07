@@ -169,17 +169,21 @@ func TestDeferredGatePathGrantsReachEnforcingRuntimes(t *testing.T) {
 				t.Fatalf("writeRootRT.SessionWriteRoots(%s,%s) contains %q = %v, want %v (roots=%v)",
 					sessionID, projectID, canonTarget, got, wantWriteRoot, writeRoots)
 			}
-			if got := slices.Contains(readRoots, canonTarget); got != wantReadRoot {
+			wantReadEntry := canonTarget
+			if tc.tree {
+				wantReadEntry += string(filepath.Separator)
+			}
+			if got := slices.Contains(readRoots, wantReadEntry); got != wantReadRoot {
 				t.Fatalf("readPathRT.SessionWriteRoots(%s,%s) contains %q = %v, want %v (roots=%v)",
-					sessionID, projectID, canonTarget, got, wantReadRoot, readRoots)
+					sessionID, projectID, wantReadEntry, got, wantReadRoot, readRoots)
 			}
 
 			// Other session/project must not see the grant.
 			if slices.Contains(writeRootRT.SessionWriteRoots(otherSession, otherProject), canonTarget) {
 				t.Fatalf("other scope unexpectedly saw write root %q", canonTarget)
 			}
-			if slices.Contains(readPathRT.SessionWriteRoots(otherSession, otherProject), canonTarget) {
-				t.Fatalf("other scope unexpectedly saw read root %q", canonTarget)
+			if slices.Contains(readPathRT.SessionWriteRoots(otherSession, otherProject), wantReadEntry) {
+				t.Fatalf("other scope unexpectedly saw read root %q", wantReadEntry)
 			}
 
 			// grantedpath.Runtime must cover child for read (and write iff AccessWrite) and deny sibling.
