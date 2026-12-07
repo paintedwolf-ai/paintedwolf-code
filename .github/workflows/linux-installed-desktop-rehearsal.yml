@@ -166,6 +166,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/installed-desktop"
           sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/installed-desktop"
           sudo journalctl --boot --no-pager --output=json -u gdm3 -n 500 > "$RUNNER_TEMP/installed-desktop/gdm.jsonl"
+          for unit in xdg-desktop-portal xdg-desktop-portal-gnome xdg-desktop-portal-gtk; do
+            sudo journalctl --boot --no-pager --output=json "_SYSTEMD_USER_UNIT=$unit.service" -n 80 \
+              | jq -c '{unit:._SYSTEMD_USER_UNIT, pid:._PID, message:(.MESSAGE | tostring | .[:500])}' \
+              > "$RUNNER_TEMP/installed-desktop/$unit.jsonl"
+          done
           sudo loginctl list-sessions --no-legend --no-pager > "$RUNNER_TEMP/installed-desktop/sessions.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
