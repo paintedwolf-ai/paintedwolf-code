@@ -1,4 +1,4 @@
-"""Observe the spinner to the left of the accessible composer activity text."""
+"""Observe the leading spinner of the accessible busy composer activity line."""
 from __future__ import annotations
 
 from io import BytesIO
@@ -28,18 +28,10 @@ def spinner_bounds(app):
                         if not busy:
                             continue
                         box = node.queryComponent().getExtents(ui.api.DESKTOP_COORDS)
-                        text_left = []
-                        for child in ui.descendants(node, deadline):
-                            try:
-                                text = child.queryText()
-                            except NotImplementedError:
-                                continue
-                            if text.characterCount and text.getText(0, 1).isprintable():
-                                x, _, width, _ = text.getCharacterExtents(0, ui.api.DESKTOP_COORDS)
-                                if width > 0 and box.x < x < box.x + box.width:
-                                    text_left.append(x)
-                        if text_left and 0 < min(text_left) - box.x <= 2 * box.height:
-                            regions.append((box.x, box.y, min(text_left), box.y + box.height))
+                        # The decorative spinner is aria-hidden. The activity line begins
+                        # with the icon; its label and elapsed clock occupy the rest.
+                        if 0 < box.height < box.width and "tag:p" in node.getAttributes():
+                            regions.append((box.x, box.y, box.x + box.height, box.y + box.height))
             except Exception as error:
                 if not retry_inventory(app, error):
                     raise

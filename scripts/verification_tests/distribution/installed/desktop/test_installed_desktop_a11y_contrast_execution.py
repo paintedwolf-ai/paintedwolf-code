@@ -13,7 +13,6 @@ from linux_release.installed_cases import (
     desktop_a11y as a11y,
     desktop_a11y_contrast as contrast,
     desktop_a11y_media as media,
-    provider,
     ui_adapter,
 )
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
