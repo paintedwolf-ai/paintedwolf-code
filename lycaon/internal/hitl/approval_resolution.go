@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -293,6 +294,7 @@ type approvalAuthorityStore interface {
 	rollbackApprovalOperation(context.Context, string) error
 	eachPreparedApprovalOperation(context.Context, toolcontract.ReviewStateAdmission, func(preparedApprovalOperation) error) error
 	eachChatGrant(context.Context, toolcontract.ReviewStateAdmission, time.Time, func(ChatGrant) error) error
+	recordChatGrant(context.Context, db.UpsertChatGrantParams) error
 	forgetChatGrant(context.Context, string) (bool, error)
 	nativeAuthority() nativeAuthorityReader
 }
