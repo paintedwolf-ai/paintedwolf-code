@@ -46,6 +46,7 @@ type pathAccessPlanConfig struct {
 	approvalRules   []ApprovalRuleMatch
 	creations       map[string][]ApprovedWriteRootCreation
 	quietOptions    []ApprovalOption
+	afterRefusal    bool
 }
 
 // WithPathDecision attaches the gate decision that raised the path_access card.
@@ -89,6 +90,14 @@ func WithPathCreations(subjectPath string, entries []ApprovedWriteRootCreation) 
 			cfg.creations = make(map[string][]ApprovedWriteRootCreation)
 		}
 		cfg.creations[subjectPath] = append([]ApprovedWriteRootCreation(nil), entries...)
+	}
+}
+
+// WithPathAfterRefusal disables the single-use "Allow once" duration because
+// the command that triggered the refusal has already finished.
+func WithPathAfterRefusal(afterRefusal bool) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.afterRefusal = afterRefusal
 	}
 }
 
@@ -166,6 +175,14 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		ceiling = cfg.reuseCeiling
 	}
 	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations)
+	if cfg.afterRefusal {
+		for i := range options {
+			if options[i].Rung == ApprovalRungOnce {
+				options[i].Disabled = true
+				options[i].Note = "This command has already finished; choose a duration for future commands."
+			}
+		}
+	}
 	options = append(options, cfg.quietOptions...)
 
 	subject := ApprovalSubject{

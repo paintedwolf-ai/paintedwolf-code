@@ -260,6 +260,7 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 		grantAction,
 		hitl.WithPathDecision(decision),
 		hitl.WithPathPresentation(strings.TrimSpace(in.ToolName), summary, band, code, nil),
+		hitl.WithPathAfterRefusal(in.AfterRefusal),
 	)
 	if err != nil {
 		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
