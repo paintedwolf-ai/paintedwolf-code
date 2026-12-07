@@ -41,8 +41,9 @@ function builder() {
   };
   /** The coordinator's answer to a question, as the host records it on the worker's session. */
   const decision = (id: string, prompt: string, answer: string): Message => ({
-    id, ord: next(), role: "user", origin: "user", authority: "user", trust_tier: "trusted", content: answer,
-    workflow_feedback: { phase_id: "", prompt, response_type: "single_choice", options: [answer, "Stop"], answer, resolved_by: "coordinator" },
+    id, ord: next(), role: "user", origin: "user", authority: "user", trust_tier: "trusted", kind: "worker_decision_answer",
+    content: `Coordinator answered: ${answer}`,
+    workflow_feedback: { prompt, response_type: "single_choice", options: [answer, "Stop"], answer, resolved_by: "coordinator" },
     created_at: AT,
   });
   return { user, calls, result, note, answer, turn, decision, next };
@@ -166,7 +167,12 @@ export function transcriptCatalog(): CatalogTranscript[] {
   ];
 }
 
-/** The same rows as a worker's child session holds them: every row carries its round's job. */
+/** The same rows as a worker's child session holds them: every row carries its round's job and the opening request is the coordinator's assignment. */
 export function asWorkerChildSession(messages: readonly Message[], jobId = "job-1"): Message[] {
-  return messages.map((message) => ({ ...message, worker_id: jobId }));
+  const opening = messages.find((message) => message.role === "user" && message.kind === undefined);
+  return messages.map((message) => ({
+    ...message,
+    worker_id: jobId,
+    ...(message === opening ? { kind: "worker_assignment" as const } : {}),
+  }));
 }

@@ -332,7 +332,7 @@ export function messagesToTranscriptItems(
         items.push({
           kind: "workflow_feedback",
           key: msg.id,
-          meta: meta ?? { phase_id: "", prompt, response_type: "text" },
+          meta: meta ?? { prompt, response_type: "text" },
           runId: msg.workflow_run_id,
         });
       } else {

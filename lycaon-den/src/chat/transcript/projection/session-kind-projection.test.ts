@@ -27,6 +27,14 @@ describe("one projection for every session", () => {
     }
   });
 
+  it("draws the coordinator's assignment as the round's opening user item", () => {
+    for (const { messages } of transcriptCatalog()) {
+      const child = asWorkerChildSession(messages);
+      const assignment = child.find((message) => message.kind === "worker_assignment")!;
+      expect(project(child, false)[0]).toMatchObject({ kind: "user", key: assignment.id, text: assignment.content });
+    }
+  });
+
   it("places a child session's approvals in the Approvals section of their interval", () => {
     const { messages } = transcriptCatalog().find((entry) => entry.messages.some((m) => m.tool_result?.checkpoint_decision))!;
     const decisions = messages.flatMap((m) => m.tool_result?.checkpoint_decision ? [m.tool_result.checkpoint_decision.checkpoint_id] : []);
@@ -135,7 +143,7 @@ describe("check-in questions", () => {
   for (const tool of tools) {
     it(`keeps a ${tool.tool} call in its group and ends the interval at the answer's question card`, () => {
       const messages = asWorkerChildSession(questionTranscript(tool));
-      const answer = messages.find((message) => message.workflow_feedback)!;
+      const answer = messages.find((message) => message.kind === "worker_decision_answer")!;
       const items = project(messages, false);
       expect(items.map((item) => item.kind)).toEqual(["user", "activity_group", "workflow_feedback", "activity_group"]);
       const group = items[1]!;
