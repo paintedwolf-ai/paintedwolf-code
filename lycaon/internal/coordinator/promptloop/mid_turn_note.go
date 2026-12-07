@@ -93,7 +93,7 @@ func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, session
 	if strings.TrimSpace(text) == "" {
 		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}
 	}
-	ev, _, err := guidance.MidTurnEvidence(ctx, l.Closeout.Deps.EvidenceLedger, sessionID, history)
+	ev, err := guidance.MidTurnEvidence(ctx, l.Closeout.Deps.EvidenceLedger, sessionID, history)
 	if err != nil {
 		slog.WarnContext(ctx, "mid-turn note evidence unavailable; text stays unpublished", "session_id", sessionID, "error", err)
 		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnWithhold, Code: guidance.MidTurnNoteEvidenceUnreadable}
