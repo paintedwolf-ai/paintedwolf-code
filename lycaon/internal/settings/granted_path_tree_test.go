@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
@@ -220,7 +219,7 @@ func TestOutsideReadAsksWithFileAccessAtEveryPosture(t *testing.T) {
 			if !res.Required() || res.Decision == nil || res.Decision.Primary != api.GateOutsideRootsRead {
 				t.Fatalf("%s: %s outside the roots must ask outside_roots_read, got %+v", posture, tool, res)
 			}
-			if len(res.FileAccess) != 1 || res.FileAccess[0].Path != grantedpath.Normalize(dir) || res.FileAccess[0].Write {
+			if len(res.FileAccess) != 1 || res.FileAccess[0].Path != pathgrant.Canonical(dir) || res.FileAccess[0].Write {
 				t.Fatalf("%s: %s must carry read access for %s, got %+v", posture, tool, dir, res.FileAccess)
 			}
 		}

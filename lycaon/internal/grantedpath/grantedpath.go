@@ -81,7 +81,7 @@ func (r *Runtime) SetDurableSource(fn DurableSource) {
 func (r *Runtime) Grant(rootSession string, g Grant) (bool, error) {
 	rootSession = strings.TrimSpace(rootSession)
 	g.ID = strings.TrimSpace(g.ID)
-	g.Path = Normalize(g.Path)
+	g.Path = pathgrant.Canonical(g.Path)
 	g.SourceCheckpointID = strings.TrimSpace(g.SourceCheckpointID)
 	if r == nil || rootSession == "" || g.ID == "" || g.Path == "" || !filepath.IsAbs(g.Path) {
 		return false, fmt.Errorf("granted path authority is incomplete")
@@ -157,7 +157,7 @@ func (r *Runtime) Covers(rootSession, projectID, abs string, mode Mode) (Grant, 
 	if r == nil {
 		return Grant{}, false
 	}
-	clean := Normalize(abs)
+	clean := pathgrant.Canonical(abs)
 	if clean == "" {
 		return Grant{}, false
 	}
@@ -174,7 +174,7 @@ func (r *Runtime) Covers(rootSession, projectID, abs string, mode Mode) (Grant, 
 	r.mu.RUnlock()
 	if durable != nil {
 		for _, g := range durable(projectID) {
-			g.Path = Normalize(g.Path)
+			g.Path = pathgrant.Canonical(g.Path)
 			if g.covers(clean, mode, now) {
 				return g, true
 			}
@@ -213,9 +213,4 @@ func (r *Runtime) Forget(rootSession string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.byRoot.Delete(rootSession)
-}
-
-// Normalize resolves path aliases through the deepest existing ancestor.
-func Normalize(path string) string {
-	return pathgrant.Canonical(path)
 }

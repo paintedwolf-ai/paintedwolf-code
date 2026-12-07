@@ -12,9 +12,9 @@ import (
 	"weak"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -260,7 +260,7 @@ func TestReleasedGrantOwnerDoesNotReplaceCurrentPathAuthority(t *testing.T) {
 // that review will not see; access a person granted does.
 func TestReliesOnPreparedAccessOnlyWithoutAGrant(t *testing.T) {
 	abs := canon(t, t.TempDir())
-	grant := hitl.GrantedPathDelta{Path: grantedpath.Normalize(abs), Write: true}
+	grant := hitl.GrantedPathDelta{Path: pathgrant.Canonical(abs), Write: true}
 	review := func(context.Context, []tools.FileChange) error { return nil }
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session-1"}}
 	if projectpaths.ReliesOnPreparedAccess(tctx, abs) {
