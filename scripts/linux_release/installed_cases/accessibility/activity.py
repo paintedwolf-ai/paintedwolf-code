@@ -60,15 +60,20 @@ def settled_spinner(app):
         while time.monotonic() < deadline:
             time.sleep(0.2)
             current = icon_slot(ui, node)
-            if current != bounds:
+            if current[:2] != bounds[:2]:
                 bounds, stable_since = current, time.monotonic()
                 history.append(bounds)
-            elif time.monotonic() - stable_since >= 0.8:
+                continue
+            # WebKit includes the rotating decoration in the accessible line's
+            # extents. Sample the intersection anchored to its fixed origin.
+            bounds = (*bounds[:2], min(bounds[2], current[2]), min(bounds[3], current[3]))
+            if time.monotonic() - stable_since >= 1:
                 yield bounds
                 final_bounds = icon_slot(ui, node)
-                if final_bounds == bounds:
+                if (final_bounds[:2] == bounds[:2] and final_bounds[2] >= bounds[2]
+                        and final_bounds[3] >= bounds[3]):
                     return
-                history.append(final_bounds)
+                history.extend([bounds, final_bounds])
                 break
     error = CaseUnavailable("installed-activity-spinner-layout-did-not-remain-stable")
     error.observations = {"observed_bounds": history}
