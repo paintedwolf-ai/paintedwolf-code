@@ -11,11 +11,9 @@ import unittest
 from unittest import mock
 from uuid import uuid4
 
-from linux_release.installed_cases import (
-    interrupted_recovery as case,
-    recovery_capture as capture,
-    recovery_corpus as corpus,
-)
+from linux_release.installed_cases import interrupted_recovery as case
+
+capture = corpus = case
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
