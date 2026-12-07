@@ -4,6 +4,7 @@ package launchbroker_test
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -39,6 +40,20 @@ func TestVerifyGitHelperValidation(t *testing.T) {
 				Argv:           []string{"/bin/true"},
 				Dir:            "/",
 				GitHelperQuery: validQuery,
+			},
+		},
+		{
+			name: "peer inspection with git helper query",
+			req: launchbroker.Request{
+				Version: launchbroker.Version, Kind: launchbroker.KindInspectPeer,
+				GitHelperQuery: validQuery,
+			},
+		},
+		{
+			name: "git helper verification with peer inspection query",
+			req: launchbroker.Request{
+				Version: launchbroker.Version, Kind: launchbroker.KindVerifyGitHelper,
+				GitHelperQuery: validQuery, PeerQuery: &launchbroker.PeerQuery{},
 			},
 		},
 		{
@@ -120,7 +135,12 @@ func TestVerifyGitHelperRoundTripAndFailClosed(t *testing.T) {
 	go func() {
 		payload := make([]byte, launchbroker.MaxRequest+1)
 		control := make([]byte, launchbroker.ControlSpace())
-		for _, want := range []bool{true, false} {
+		for _, response := range []launchbroker.Event{
+			{GitHelper: &launchbroker.GitHelperMatch{Verified: true}},
+			{GitHelper: &launchbroker.GitHelperMatch{Verified: false}},
+			{Peer: &launchbroker.PeerMatch{Matched: true}},
+			{Error: "broker declined to verify"},
+		} {
 			n, oobn, _, _, err := unix.Recvmsg(int(server.Fd()), payload, control, unix.MSG_CMSG_CLOEXEC)
 			if err != nil {
 				done <- err
@@ -131,9 +151,7 @@ func TestVerifyGitHelperRoundTripAndFailClosed(t *testing.T) {
 				done <- err
 				return
 			}
-			launchbroker.SendEvent(fds[0], launchbroker.Event{
-				GitHelper: &launchbroker.GitHelperMatch{Verified: want},
-			})
+			launchbroker.SendEvent(fds[0], response)
 			for _, fd := range fds {
 				_ = unix.Close(fd)
 			}
@@ -146,6 +164,12 @@ func TestVerifyGitHelperRoundTripAndFailClosed(t *testing.T) {
 	}
 	if ok, err := launchbroker.VerifyGitHelper(client, q); err != nil || ok {
 		t.Fatalf("negative round trip must return false: ok=%v err=%v", ok, err)
+	}
+	if ok, err := launchbroker.VerifyGitHelper(client, q); err != nil || ok {
+		t.Fatalf("a peer inspection reply cannot verify a Git helper: ok=%v err=%v", ok, err)
+	}
+	if ok, err := launchbroker.VerifyGitHelper(client, q); err == nil || ok || !strings.Contains(err.Error(), "broker declined to verify") {
+		t.Fatalf("broker error must fail closed: ok=%v err=%v", ok, err)
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("server receive: %v", err)
