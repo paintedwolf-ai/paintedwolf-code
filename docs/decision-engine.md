@@ -234,7 +234,7 @@ The packaged app ships the checkpoint, the heads, and MLX's Metal library
 under its engine root; a development checkout builds the engine with
 `./task build:decide`, provisions the checkpoint at the sidecar's first boot,
 and stages the checksum-pinned head set installed under the shared artifact cache
-([Dev tasks](dev-tasks.md#targets-with-behavior-the-description-cannot-carry)).
+([Dev tasks](dev-tasks.md#prerequisites)).
 Artifacts, pins, and the runtime choice are in [Dependencies](dependencies.md#decision-model).
 
 ## Where it runs
