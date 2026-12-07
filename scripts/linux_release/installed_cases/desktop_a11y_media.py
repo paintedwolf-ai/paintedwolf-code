@@ -234,9 +234,11 @@ def count_changed_pixels(frame_a: bytes, frame_b: bytes) -> int:
         return sum(1 for ba, bb in zip(frame_a, frame_b) if ba != bb) + abs(len(frame_a) - len(frame_b))
 
 
-def _capture_frame_diffs(session: dict, *, frames: int = 4, interval: float = 0.35) -> list[dict]:
+def _capture_frame_diffs(session: dict, *, region=None, frames: int = 4, interval: float = 0.35) -> list[dict]:
     """Capture consecutive root frames and compute pairwise changed-pixel counts."""
     from . import desktop_a11y as a11y
+
+    from .desktop_activity_region import crop_frame
 
     captured: list[bytes] = []
     with tempfile.TemporaryDirectory(prefix="pw-rm-frames-") as tmpdir:
@@ -248,7 +250,8 @@ def _capture_frame_diffs(session: dict, *, frames: int = 4, interval: float = 0.
             res = a11y._run_session_command(session, cmd, timeout=10.0)
             if res.returncode != 0 or not out_path.is_file():
                 raise CaseUnavailable("reduced-motion-screenshot-capture-failed")
-            captured.append(out_path.read_bytes())
+            data = out_path.read_bytes()
+            captured.append(crop_frame(data, region) if region is not None else data)
             if idx + 1 < frames:
                 time.sleep(interval)
     diffs: list[dict] = []
@@ -317,8 +320,8 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         try:
             with app_on:
                 witness_on = a11y.interactive_window(app_on)
-                with animator(app_on):
-                    anim_on_diffs = a11y._capture_frame_diffs(app_on.observations.get("session", session))
+                with animator(app_on) as region:
+                    anim_on_diffs = a11y._capture_frame_diffs(app_on.observations.get("session", session), region=region)
         finally:
             app_on.stop()
 
@@ -337,8 +340,8 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         try:
             with app_off:
                 witness_off = a11y.interactive_window(app_off)
-                with animator(app_off):
-                    anim_off_diffs = a11y._capture_frame_diffs(app_off.observations.get("session", session))
+                with animator(app_off) as region:
+                    anim_off_diffs = a11y._capture_frame_diffs(app_off.observations.get("session", session), region=region)
                 streams = app_off.streams()
         finally:
             app_off.stop()
