@@ -57,6 +57,15 @@ export function createSessionTabs(options: SessionTabsOptions): SessionTabs {
   const workersBadge = createMemo(() =>
     workersTabBadge(workers(), appStore.state.pendingCheckpoints, appStore.state.board),
   );
+  const workersTabMeta = createMemo(() => {
+    const badge = workersBadge();
+    if (!badge) return { badge: undefined, ariaLabel: undefined, active: false };
+    return {
+      badge: tabBadge(badge.count),
+      ariaLabel: `Workers, ${badge.label}`,
+      active: badge.active,
+    };
+  });
   const rosterWorkers = createMemo(() => sessionWorkerRows(workers()));
   const progressSteps = createMemo(() => appStore.state.progress?.steps ?? []);
   const progressLiveItems = createMemo(() => liveProgressItems(progressSteps()));
@@ -209,9 +218,10 @@ export function createSessionTabs(options: SessionTabsOptions): SessionTabs {
     {
       id: "workers",
       label: "Workers",
+      ariaLabel: workersTabMeta().ariaLabel,
       icon: icons.workers,
-      badge: workersBadge()?.label,
-      active: workersBadge()?.active === true,
+      badge: workersTabMeta().badge,
+      active: workersTabMeta().active,
       empty: !sessionHydrating() && rosterWorkers().length === 0,
       panel: workersPanel,
     },
