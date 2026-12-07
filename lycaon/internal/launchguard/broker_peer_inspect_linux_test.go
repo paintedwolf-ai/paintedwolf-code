@@ -155,3 +155,39 @@ s.close()
 		t.Fatalf("closed broker must fail closed: match=%+v err=%v", closedMatch, err)
 	}
 }
+
+func TestBrokerAgentInspectPeerGuards(t *testing.T) {
+	callGuard := func(agent *brokerAgent, query *launchbroker.PeerQuery) launchbroker.Event {
+		t.Helper()
+		pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			t.Fatalf("socketpair: %v", err)
+		}
+		client := os.NewFile(uintptr(pair[0]), "guard-client")
+		defer func() { _ = client.Close() }()
+		agent.inspectPeer(query, pair[1])
+		ev, err := launchbroker.ReadEvent(client)
+		if err != nil {
+			t.Fatalf("ReadEvent: %v", err)
+		}
+		return ev
+	}
+
+	if ev := callGuard(&brokerAgent{calls: map[int]*brokerCall{}}, nil); ev.Error != "missing peer query" {
+		t.Fatalf("nil query error = %q, want %q", ev.Error, "missing peer query")
+	}
+
+	validQuery := &launchbroker.PeerQuery{Local: "127.0.0.1:8080", Remote: "127.0.0.1:8081", Handles: []uint64{1}}
+	if ev := callGuard(&brokerAgent{closing: true, calls: map[int]*brokerCall{}}, validQuery); ev.Error != "broker is closing" {
+		t.Fatalf("closing error = %q, want %q", ev.Error, "broker is closing")
+	}
+
+	if ev := callGuard(&brokerAgent{peerQueries: maxConcurrentPeerQueries, calls: map[int]*brokerCall{}}, validQuery); ev.Error != "broker peer inspection limit reached" {
+		t.Fatalf("limit error = %q, want %q", ev.Error, "broker peer inspection limit reached")
+	}
+
+	badQuery := &launchbroker.PeerQuery{Local: "not-an-addr", Remote: "127.0.0.1:8081", Handles: []uint64{1}}
+	if ev := callGuard(&brokerAgent{calls: map[int]*brokerCall{}}, badQuery); ev.Error == "" {
+		t.Fatal("invalid endpoints must return an error event")
+	}
+}
