@@ -75,14 +75,22 @@ export class FilesBufferLatestRequests {
   finish(key: FileBufferKey, generation: number): void {
     if (this.isCurrent(key, generation)) this.#generations.delete(key);
   }
+
+  clear(): void {
+    this.#generations.clear();
+  }
 }
+
+/** Monotonic read generations shared across loads, reopens, and event-driven refreshes (D22). */
+export const sharedBufferReadGenerations = new FilesBufferLatestRequests();
 
 export function bufferRequestIdentity(
   projectId: string,
-  buffer: Pick<FileBuffer, "rootId" | "path" | "jobId"> & Partial<Pick<FileBuffer, "branchId" | "documentId">>,
+  buffer: Pick<FileBuffer, "rootId" | "path" | "jobId"> & Partial<Pick<FileBuffer, "branchId" | "documentId" | "workspaceKey">>,
 ): string {
   return [
     projectId,
+    buffer.workspaceKey ?? "",
     buffer.rootId,
     buffer.path,
     buffer.jobId ?? "",

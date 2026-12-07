@@ -46,9 +46,10 @@ describe("lastWorkerToolActivity", () => {
     expect(lastWorkerToolActivity(messages)).toBe("git_branches");
   });
 
-  it("shows agent and brief line for task calls", () => {
-    const messages = [
+  it("shows the worker name or fallback for task calls", () => {
+    const named = [
       assistantCall("m1", "task", {
+        name: "checkers-builder",
         agent_type: "implementer",
         brief: {
           goal: "Transform this 3D Checkers game\nKeep the rules intact.",
@@ -56,9 +57,18 @@ describe("lastWorkerToolActivity", () => {
         },
       }),
     ];
-    expect(lastWorkerToolActivity(messages)).toBe(
-      "task · implementer · Transform this 3D Checkers game",
-    );
+    expect(lastWorkerToolActivity(named)).toBe("task · checkers-builder");
+
+    const unnamed = [
+      assistantCall("m2", "task", {
+        agent_type: "implementer",
+        brief: {
+          goal: "Transform this 3D Checkers game\nKeep the rules intact.",
+          done_when: ["Return the completed transformation."],
+        },
+      }),
+    ];
+    expect(lastWorkerToolActivity(unnamed)).toBe("task · Worker");
   });
 
   it("returns null when no tool calls exist", () => {

@@ -179,13 +179,18 @@ export function FilesTree(props: FilesTreeProps) {
   };
   const retryWorkspace = async (_workspaceKey: string) => {
     requestWorkerWorkspacesRefresh();
+    sourceView()?.invalidate();
+  };
+  const retryWorkers = () => {
+    requestWorkerWorkspacesRefresh();
+    sourceView()?.invalidate();
   };
   const openWorkerDetail = (workerId: string, section?: "changed-paths" | "restore-report") => {
     props.onOpenWorkerDetail?.(workerId, section);
   };
   const workerWorkspace = (workspaceKey: string) => {
-    const fromState = state()?.worker_workspaces?.find((ws) => ws.workspace_key === workspaceKey);
-    return fromState ?? workerWorkspaceDescriptor(props.projectId, workspaceKey);
+    return workerWorkspaceDescriptor(props.projectId, workspaceKey)
+      ?? state()?.worker_workspaces?.find((ws) => ws.workspace_key === workspaceKey);
   };
   const collapseAll = (scope?: FilesTreeFolderScope) => {
     const targets = scope ? [scope] : props.roots.map(root => ({ rootId: root.id, dir: "." }));
@@ -271,7 +276,8 @@ export function FilesTree(props: FilesTreeProps) {
       Object.entries(dirStates()).flatMap(([key, draft]) => {
         const address = splitFilesTreeDirKey(key);
         return address && (draft.naming || draft.createError) ? [{ ...address, naming: draft.naming, createError: draft.createError }] : [];
-      }));
+      }),
+      { workersUnavailable: Boolean(presentation?.state?.workers_unavailable) });
   };
   const displayModel = createMemo(() => modelForPresentation(presentedTree().presentation));
   const preferredTreeFocus = createMemo(() => {
@@ -305,6 +311,11 @@ export function FilesTree(props: FilesTreeProps) {
       }
     }
     return count;
+  });
+  const workersUnavailable = createMemo(() => {
+    const presentation = presentedTree().presentation;
+    if (presentation?.state?.workers_unavailable) return true;
+    return (presentation?.frames ?? []).some(frame => frame.workers_unavailable === true);
   });
 
   const { virtualWindow, stickySlots, stickyTops, stickyHeight, stickyFold, stickyKeys, forwardStickyWheel, layoutViewport } = scrolling.bind({
@@ -633,6 +644,8 @@ export function FilesTree(props: FilesTreeProps) {
     openFile,
     restoreWorkspace,
     retryWorkspace,
+    workersUnavailable,
+    retryWorkers,
     openWorkerDetail,
     workerWorkspace,
     startNaming: (...args) => startNaming(...args).catch(reportTreeError),

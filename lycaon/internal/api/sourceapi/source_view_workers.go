@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
@@ -17,8 +18,10 @@ import (
 )
 
 type workerWorkspaceProjection struct {
-	details []wire.WorkerWorkspaceDescriptor
-	tree    []sourcetree.WorkerWorkspace
+	details        []wire.WorkerWorkspaceDescriptor
+	tree           []sourcetree.WorkerWorkspace
+	branchRoots    map[string]struct{}
+	familySessions map[string]struct{}
 }
 
 // workerDescriptorKey is the D28 comparison tuple for chat-switch replacement.
@@ -103,10 +106,19 @@ func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope,
 	if err != nil {
 		return workerWorkspaceProjection{}, err
 	}
-	var out workerWorkspaceProjection
+	out := workerWorkspaceProjection{
+		branchRoots:    make(map[string]struct{}, len(descriptors)),
+		familySessions: map[string]struct{}{chatID: {}},
+	}
 	for _, d := range descriptors {
+		if d.ChildSessionID != "" {
+			out.familySessions[d.ChildSessionID] = struct{}{}
+		}
 		if d.State == workerworkspace.StateGone {
 			continue
+		}
+		if root := strings.TrimSpace(d.BranchRoot); root != "" {
+			out.branchRoots[filepath.Clean(root)] = struct{}{}
 		}
 		out.details = append(out.details, toWireWorkerWorkspaceDescriptor(d, nil))
 		out.tree = append(out.tree, sourcetree.WorkerWorkspace{
@@ -157,6 +169,7 @@ func (r *treeWorkerResolver) ResolveLive(ctx context.Context, workspaceKey, expe
 
 // refreshTreeWorkers recomputes the view's worker workspace descriptors from
 // the selected chat family and updates the paged tree if anything changed.
+// Failures mark the view's worker section unavailable rather than failing silently.
 func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	view.mu.Lock()
 	chatID := view.navigation.treeIntent.ChatID
@@ -167,8 +180,12 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	if !includeWorkers || chatID == "" || view.ctx.Err() != nil {
 		return
 	}
+	if s.Views == nil || s.Views.Workspace == nil || s.Views.Workspace.WorkerWorkspaces == nil {
+		return
+	}
 	proj, err := s.chatWorkerWorkspaces(ctx, scope, chatID, true)
 	if err != nil {
+		s.markTreeWorkersUnavailable(view, chatID)
 		return
 	}
 	view.mu.Lock()
@@ -176,12 +193,21 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 		view.mu.Unlock()
 		return
 	}
-	changed, err := view.navigation.tree.ReplaceWorkerWorkspaces(ctx, proj.tree)
+	tree := view.navigation.tree
+	changed, err := tree.ReplaceWorkerWorkspaces(ctx, proj.tree)
 	if err != nil {
 		view.mu.Unlock()
+		s.markTreeWorkersUnavailable(view, chatID)
 		return
 	}
+	clearedUnavailable := view.navigation.workersUnavailable
 	view.navigation.workers = proj.details
+	view.navigation.workerBranchRoots = proj.branchRoots
+	view.navigation.workerFamilySessions = proj.familySessions
+	view.navigation.workersUnavailable = false
+	if clearedUnavailable {
+		view.projectionRevision = uuid.NewString()
+	}
 	var previous *sourcetree.Filtered
 	if changed && view.navigation.treeIntent.Filter != "" {
 		previous = view.changeTreeFilter(view.navigation.treeIntent.Filter)
@@ -192,10 +218,41 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 		previous.Close()
 	}
 	if changed {
-		s.retainSourceWork(view, view.navigation.tree.Prepare())
+		s.retainSourceWork(view, tree.Prepare())
 		s.refreshTreeFilter(view)
 		view.notifier.Notify(true)
+	} else if clearedUnavailable {
+		view.notifier.Notify(true)
 	}
+}
+
+func (s *Trees) markTreeWorkersUnavailable(view *sourceView, chatID string) {
+	view.mu.Lock()
+	if view.ctx.Err() != nil || view.navigation.treeIntent.ChatID != chatID {
+		view.mu.Unlock()
+		return
+	}
+	alreadyUnavailable := view.navigation.workersUnavailable
+	view.navigation.workersUnavailable = true
+	if !alreadyUnavailable {
+		view.projectionRevision = uuid.NewString()
+	}
+	view.mu.Unlock()
+	if !alreadyUnavailable && view.notifier != nil {
+		view.notifier.Notify(true)
+	}
+}
+
+func (view *sourceView) ownsWorkerBranchRoot(branchRoot string) bool {
+	trimmed := strings.TrimSpace(branchRoot)
+	if trimmed == "" {
+		return false
+	}
+	clean := filepath.Clean(trimmed)
+	view.mu.Lock()
+	_, ok := view.navigation.workerBranchRoots[clean]
+	view.mu.Unlock()
+	return ok
 }
 
 // watchTreeWorkers subscribes a tree view with include_workers to the D29
@@ -221,9 +278,12 @@ func (s *Trees) watchTreeWorkers(view *sourceView) {
 	context.AfterFunc(view.ctx, unsubFeed)
 	context.AfterFunc(s.background.Context(), unsubFeed)
 
-	// 2. Branch incarnation advances (create, rebuild, restore, evict, lane switch).
+	// 2. Branch incarnation advances scoped to this view's current worker descriptors (V2).
 	if s.Views != nil && s.Views.Workspace != nil && s.Views.Workspace.WorkerWorkspaces != nil {
-		unsubInc := s.Views.Workspace.WorkerWorkspaces.SubscribeIncarnation(func(_ string) {
+		unsubInc := s.Views.Workspace.WorkerWorkspaces.SubscribeIncarnation(func(branchRoot string) {
+			if !view.ownsWorkerBranchRoot(branchRoot) {
+				return
+			}
 			s.background.Go(view.ctx, func(ctx context.Context) {
 				s.refreshTreeWorkers(ctx, view)
 			})
@@ -256,9 +316,12 @@ func (s *Trees) watchTreeWorkers(view *sourceView) {
 						if env.Topic != wire.EventTopicWorker {
 							continue
 						}
+						if len(env.Data) == 0 {
+							continue
+						}
 						var ev wire.WorkerEvent
-						if len(env.Data) > 0 {
-							_ = json.Unmarshal(env.Data, &ev)
+						if err := json.Unmarshal(env.Data, &ev); err != nil {
+							continue
 						}
 						s.handleWorkerLifecycleEvent(ctx, view, ev)
 					}
@@ -271,7 +334,12 @@ func (s *Trees) watchTreeWorkers(view *sourceView) {
 func (s *Trees) handleWorkerSourceNotice(view *sourceView, notice sourcefeed.Notice) {
 	view.mu.Lock()
 	workers := append([]wire.WorkerWorkspaceDescriptor(nil), view.navigation.workers...)
+	tree := view.navigation.tree
 	view.mu.Unlock()
+
+	if tree == nil || len(workers) == 0 {
+		return
+	}
 
 	byJob := make(map[string]string, len(workers))
 	for _, w := range workers {
@@ -291,26 +359,53 @@ func (s *Trees) handleWorkerSourceNotice(view *sourceView, notice sourcefeed.Not
 	seenKeys := make(map[string]bool)
 	for _, jobID := range notice.WorkerIDs {
 		wsKey := byJob[jobID]
-		if wsKey == "" && s.Views != nil && s.Views.Workspace != nil && s.Views.Workspace.Workers != nil {
-			if task, ok := s.Views.Workspace.Workers.Get(jobID); ok && task != nil {
-				wsKey = workerworkspace.Key(view.scope.Project, task.WorkerRecordID, task.ID)
-			}
-		}
 		if wsKey == "" || seenKeys[wsKey] {
 			continue
 		}
 		seenKeys[wsKey] = true
 		if len(dirsByRoot) == 0 {
-			view.navigation.tree.RefreshWorkerWorkspace(wsKey, "", nil)
+			tree.RefreshWorkerWorkspace(wsKey, "", nil)
 			continue
 		}
 		for rootID, dirs := range dirsByRoot {
-			view.navigation.tree.RefreshWorkerWorkspace(wsKey, rootID, dirs)
+			tree.RefreshWorkerWorkspace(wsKey, rootID, dirs)
 		}
 	}
 }
 
+func (view *sourceView) workerEventInScope(ev wire.WorkerEvent) bool {
+	view.mu.Lock()
+	defer view.mu.Unlock()
+	if !view.navigation.treeIntent.IncludeWorkers {
+		return false
+	}
+	chatID := view.navigation.treeIntent.ChatID
+	if chatID == "" {
+		return false
+	}
+	if ev.ParentSessionID != "" {
+		if ev.ParentSessionID == chatID {
+			return true
+		}
+		if _, ok := view.navigation.workerFamilySessions[ev.ParentSessionID]; ok {
+			return true
+		}
+	}
+	for _, w := range view.navigation.workers {
+		if ev.WorkerID != "" && w.BindingJobID == ev.WorkerID {
+			return true
+		}
+		if ev.WorkerRecordID != "" && w.WorkerRecordID == ev.WorkerRecordID {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Trees) handleWorkerLifecycleEvent(ctx context.Context, view *sourceView, ev wire.WorkerEvent) {
+	if !view.workerEventInScope(ev) {
+		return
+	}
 	// Recompute descriptors first so new workers, state changes, or lane
 	// refreshes appear immediately.
 	s.refreshTreeWorkers(ctx, view)
@@ -322,22 +417,23 @@ func (s *Trees) handleWorkerLifecycleEvent(ctx context.Context, view *sourceView
 	}
 	view.mu.Lock()
 	workers := append([]wire.WorkerWorkspaceDescriptor(nil), view.navigation.workers...)
+	tree := view.navigation.tree
 	view.mu.Unlock()
+
+	if tree == nil {
+		return
+	}
 
 	var wsKey string
 	for _, w := range workers {
-		if w.BindingJobID == ev.WorkerID {
+		if (ev.WorkerID != "" && w.BindingJobID == ev.WorkerID) ||
+			(ev.WorkerRecordID != "" && w.WorkerRecordID == ev.WorkerRecordID) {
 			wsKey = w.WorkspaceKey
 			break
 		}
 	}
-	if wsKey == "" && ev.WorkerID != "" && s.Views != nil && s.Views.Workspace != nil && s.Views.Workspace.Workers != nil {
-		if task, ok := s.Views.Workspace.Workers.Get(ev.WorkerID); ok && task != nil {
-			wsKey = workerworkspace.Key(view.scope.Project, task.WorkerRecordID, task.ID)
-		}
-	}
 	if wsKey != "" {
-		view.navigation.tree.RefreshWorkerWorkspace(wsKey, "", nil)
+		tree.RefreshWorkerWorkspace(wsKey, "", nil)
 	}
 }
 

@@ -1,4 +1,5 @@
 import { render } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import { ToolPartCard } from "./ToolPartCard.tsx";
@@ -76,6 +77,49 @@ describe("ToolPartCard", () => {
     expect(card?.getAttribute("data-status")).toBe("error");
     expect(card?.textContent).toContain("Start worker");
     expect(card?.textContent).toContain("Declined");
+  });
+
+  it("renders stored delegate_dispatch rows with Start worker label, worker fact, and preview matching task", () => {
+    const legacyDispatch: ToolPartView = {
+      id: "assistant-message:tc-legacy",
+      toolCallId: "tc-legacy",
+      assistantMessageId: "assistant-message",
+      messageId: "m3",
+      tool: "delegate_dispatch",
+      kind: "generic",
+      status: "completed",
+      title: "legacy-auditor",
+      args: {
+        name: "legacy-auditor",
+        agent_type: "implementer",
+        brief: { goal: "Audit legacy imports" },
+      },
+      action: {
+        label: "Start worker",
+        row_target: "legacy-auditor",
+        status: "done",
+        ran: { text: "Audit legacy imports", noun: "brief" },
+        facts: [{ kind: "worker", role: "implementer", state: "complete" }],
+        row: ["worker", "result"],
+        preview: { kind: "output", lines: [{ text: "Audited 14 legacy modules." }] },
+        links: [{ kind: "input" }, { kind: "output" }],
+      },
+      output: "<task/>",
+      error: null,
+    };
+    const { container } = render(() => (
+      <ToolPartCard part={legacyDispatch} layout="chat" />
+    ));
+    const card = container.querySelector('[data-testid="action-card"]');
+    expect(card).toBeTruthy();
+    expect(card?.textContent).toContain("Start worker");
+    expect(card?.textContent).toContain("legacy-auditor");
+    expect(card?.textContent).toContain("implementer · Finished");
+
+    const toggle = card?.querySelector<HTMLElement>(".den-transcript-disclosure-header");
+    flush(() => toggle?.click());
+    expect(card?.textContent).toContain("Audit legacy imports");
+    expect(card?.textContent).toContain("Audited 14 legacy modules.");
   });
 
   it("renders non-task tools as action cards", () => {

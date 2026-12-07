@@ -60,7 +60,8 @@ export const UNKNOWN_SUBTREE_END = Number.MAX_SAFE_INTEGER;
 
 /** Maps bounded frames into display coordinates. */
 export function buildPagedTreeModel(roots: readonly TreeRoot[], count: number,
-  frames: readonly SourceTreeFrame[], drafts: readonly TreeDraft[] = []): PagedTreeModel {
+  frames: readonly SourceTreeFrame[], drafts: readonly TreeDraft[] = [],
+  options?: { workersUnavailable?: boolean }): PagedTreeModel {
   const source = new Map<number, SourceTreeRow>();
   const ends = new Map<number, number>();
   for (const frame of frames) {
@@ -73,7 +74,8 @@ export function buildPagedTreeModel(roots: readonly TreeRoot[], count: number,
   }
   const sections = frames.flatMap(frame => frame.sections);
   const outsideStart = sections.find(section => section.kind === "outside")?.start;
-  const workersStart = sections.find(section => section.kind === "workers")?.start;
+  const workersUnavailable = Boolean(options?.workersUnavailable) || frames.some(frame => frame.workers_unavailable === true);
+  const workersStart = sections.find(section => section.kind === "workers")?.start ?? (workersUnavailable ? count : undefined);
   const firstExtraStart = [outsideStart, workersStart].filter((v): v is number => v !== undefined).sort((a, b) => a - b)[0];
   if (roots.length === 1 && source.get(0)?.address.path === "." && !source.get(0)?.address.workspace_key) {
     ends.set(0, firstExtraStart ?? count);

@@ -332,11 +332,6 @@
   white-space: nowrap;
 }
 
-.den-files-tree__twisty-spacer {
-  flex: 0 0 16px;
-  height: 26px;
-}
-
 .den-files-tree__worker-meta {
   flex: 0 1 auto;
   min-width: 0;
@@ -421,14 +416,6 @@
   font-size: var(--text-den-caption);
 }
 
-.den-files-editor__worker-banner-info {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
 .den-files-editor__worker-label {
   font-weight: 600;
   color: var(--den-text);
@@ -436,13 +423,6 @@
 
 .den-files-editor__worker-status {
   color: var(--den-text-muted);
-}
-
-.den-files-editor__worker-banner-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
 }
 
 .den-files-tree__twisty {

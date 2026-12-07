@@ -363,7 +363,10 @@ export function createFilesTreeSource(props: SourceProps, deps: {
     void deps.revealTreePath(rootId, path, isDir, "start", abort.signal, true, workspaceKey).then(completed => {
       if (!completed || abort.signal.aborted || generation !== revealPathGeneration) return;
       props.onSelectEntry({ rootId, path, kind: isDir ? "folder" : "file", ...(workspaceKey ? { workspaceKey } : {}) });
-      const selector = isDir ? ".den-files-tree__label--dir" : ".den-files-tree__label--file";
+      const isWorkspaceRoot = Boolean(workspaceKey && rootId === workspaceKey && path === ".");
+      const selector = isWorkspaceRoot
+        ? ".den-files-tree__label--workspace"
+        : isDir ? ".den-files-tree__label--dir" : ".den-files-tree__label--file";
       const button = [...deps.navElement()?.querySelectorAll<HTMLButtonElement>(selector) ?? []]
         .find(button => button.dataset.root === rootId && button.dataset.path === path && (button.dataset.workspaceKey ?? "") === (workspaceKey ?? ""));
       button?.focus({ preventScroll: true });

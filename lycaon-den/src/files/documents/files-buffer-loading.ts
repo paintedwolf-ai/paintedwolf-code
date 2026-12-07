@@ -19,7 +19,11 @@ import { closeFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "../documents/files-buffer-state.ts";
 import { applyProjectSourceLoadFailure } from "../components/project-files-load-error.ts";
 import { setProjectFilesRevealRequest } from "../tree/project-files-reveal.ts";
-import { bufferRequestIdentity, sharedBufferLoadRequests as bufferLoadRequests } from "./files-buffer-request-tracking.ts";
+import {
+  bufferRequestIdentity,
+  sharedBufferLoadRequests as bufferLoadRequests,
+  sharedBufferReadGenerations,
+} from "./files-buffer-request-tracking.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
 /** Transport failures reopen a file this many times before its read reports the failure. */
@@ -52,10 +56,12 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     let settledKey = bufferKey;
     const loadToken = bufferLoadRequests.begin(requestKey, buf);
     if (loadToken == null) return;
+    const readGeneration = sharedBufferReadGenerations.begin(requestKey);
     const isCurrent = () => {
       const current = projectFilesState(projectId()).byKey[settledKey];
       return (
         bufferLoadRequests.isCurrent(requestKey, loadToken) &&
+        sharedBufferReadGenerations.isCurrent(requestKey, readGeneration) &&
         current != null &&
         current.path === buf.path &&
         current.rootId === buf.rootId &&
@@ -203,6 +209,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         await adoption?.catch(() => undefined);
         reservation?.release();
         bufferLoadRequests.finish(requestKey, loadToken);
+        sharedBufferReadGenerations.finish(requestKey, readGeneration);
       }
     })();
   };
@@ -214,17 +221,24 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     const bufferKey = buf.key;
     const requestKey = bufferRequestIdentity(projectId(), buf);
     let settledKey = bufferKey;
-    const reopenToken = bufferLoadRequests.begin(requestKey, buf);
+    // An explicit reopen is always a new opening that supersedes any in-flight load.
+    const reopenToken = bufferLoadRequests.begin(requestKey, {});
     if (reopenToken == null) return;
+    const readGeneration = sharedBufferReadGenerations.begin(requestKey);
     markFilesBufferLoading(projectId(), bufferKey);
     const isCurrent = () =>
-      bufferLoadRequests.isCurrent(requestKey, reopenToken) && projectFilesState(projectId()).byKey[settledKey] != null;
+      bufferLoadRequests.isCurrent(requestKey, reopenToken) &&
+      sharedBufferReadGenerations.isCurrent(requestKey, readGeneration) &&
+      projectFilesState(projectId()).byKey[settledKey] != null;
     void (async () => {
       try {
-        const isWorker = Boolean(buf.workspaceKey || buf.jobId);
+        if (buf.jobId && !buf.workspaceKey) {
+          throw new Error("This worker workspace is not available.");
+        }
+        const isWorker = Boolean(buf.workspaceKey);
         const wt = isWorker ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
         const res = await c.getProjectSource(projectId(), buf.path, {
-          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, expectedIncarnation: buf.incarnation } : {}),
+          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
           rootId: buf.rootId || undefined,
           fileId: isWorker ? undefined : outsideFileId(projectId(), buf),
           sessionId: sourceSessionId(),
@@ -252,6 +266,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         applyProjectSourceLoadFailure(projectId(), settledKey, err);
       } finally {
         bufferLoadRequests.finish(requestKey, reopenToken);
+        sharedBufferReadGenerations.finish(requestKey, readGeneration);
       }
     })();
   };

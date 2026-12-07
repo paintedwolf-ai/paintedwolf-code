@@ -188,7 +188,12 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     const { request, address } = ready;
     setRequestedTreeReveal(null);
     if (!request.current()) return;
-    if (address) untrack(() => tree?.revealPath(address.rootId, address.path, request.isDir, request.workspaceKey), false);
+    if (address) {
+      untrack(() => {
+        if (request.workspaceKey) tree?.revealPath(address.rootId, address.path, request.isDir, request.workspaceKey);
+        else tree?.revealPath(address.rootId, address.path, request.isDir);
+      }, false);
+    }
   });
 
   const { ctxActions, openContextMenu } = createFileContextActions({

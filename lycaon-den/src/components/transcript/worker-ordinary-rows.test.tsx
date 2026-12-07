@@ -2,6 +2,7 @@ import { render } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActionDescriptor, Message } from "../../api/types.ts";
+import * as workerTranscriptModule from "../../chat/worker/worker-transcript.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
@@ -33,22 +34,19 @@ function makeInstrumentedStore() {
 }
 
 describe("ordinary worker rows rendering", () => {
-  afterEach(resetSessionTranscriptChatTest);
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await resetSessionTranscriptChatTest();
+  });
 
-  it("renders worker rows with an empty roster and performs zero roster, board, or child-transcript reads", () => {
+  it("renders worker rows with an empty roster and performs zero roster, board, checkpoint, or child-transcript reads", () => {
     const { store, forbiddenReads } = makeInstrumentedStore();
-    const childTranscriptGetter = vi.fn();
-    const childTranscripts = new Proxy(
-      {},
-      {
-        get(target, prop, receiver) {
-          childTranscriptGetter(String(prop));
-          return Reflect.get(target, prop, receiver);
-        },
-        ownKeys(target) {
-          childTranscriptGetter("ownKeys");
-          return Reflect.ownKeys(target);
-        },
+    let childTranscriptReads = 0;
+    const realWorkerTranscriptRows = workerTranscriptModule.workerTranscriptRows;
+    vi.spyOn(workerTranscriptModule, "workerTranscriptRows").mockImplementation(
+      (cache, workerId) => {
+        childTranscriptReads += 1;
+        return realWorkerTranscriptRows(cache, workerId);
       },
     );
 
@@ -193,7 +191,6 @@ describe("ordinary worker rows rendering", () => {
         sessionId="sess-1"
         messages={messages}
         workers={[]}
-        workerTranscripts={childTranscripts}
         checkpointAppStore={store}
       />
     ));
@@ -212,9 +209,13 @@ describe("ordinary worker rows rendering", () => {
     expect(cards[3]?.textContent).toContain("Answer decision");
     expect(cards[3]?.textContent).toContain("Answered");
 
+    // Expand an individual worker row card to prove details also make zero roster or child-transcript reads.
+    const rowToggle = cards[0]?.querySelector<HTMLElement>(".den-transcript-disclosure-header");
+    flush(() => rowToggle?.click());
+
     // Zero roster, board, checkpoint, or child-transcript reads from activity rows.
     expect(forbiddenReads).toEqual([]);
-    expect(childTranscriptGetter).not.toHaveBeenCalled();
+    expect(childTranscriptReads).toBe(0);
   });
 
   it("updates a round-starting row only on its message update while a queued instruction keeps Queued", () => {
