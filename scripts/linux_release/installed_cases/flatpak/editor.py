@@ -4,12 +4,12 @@ from __future__ import annotations
 from pathlib import Path
 import time
 
-from .app import InstalledApp
-from .desktop_ui import DesktopUI, retry_inventory
-from .process import run
-from .profile_observer import project_for_owned_root
-from .records import CaseFailed, CaseUnavailable
-from .ui_adapter import dismiss_first_run_gate
+from ..app import InstalledApp
+from ..desktop_ui import DesktopUI, retry_inventory
+from ..process import run
+from ..profile_observer import project_for_owned_root
+from ..records import CaseFailed, CaseUnavailable
+from ..ui_adapter import dismiss_first_run_gate
 
 
 def _match_accessible_label(raw_name: str | None, expected: str) -> bool:

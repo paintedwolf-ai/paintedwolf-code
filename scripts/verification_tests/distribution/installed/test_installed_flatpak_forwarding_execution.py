@@ -1,7 +1,7 @@
 """Unit and negative-control tests for external-files/flatpak-file-forwarding driver."""
 from __future__ import annotations
 
-from linux_release.installed_cases import flatpak_editor_ui
+from linux_release.installed_cases.flatpak import editor as flatpak_editor_ui
 
 import json
 from pathlib import Path
