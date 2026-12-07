@@ -200,18 +200,31 @@ def _exercise_ime_preedit_and_commit(
     if no preedit handler is active.
     """
     before = _read_entry_text(node)
-    # Real IME preedit sequence for U+00E8 ('è'): ctrl+shift+u, 0, 0, e, 8, Return
-    _send_keysyms(env, driver, ("ctrl+shift+u", "0", "0", "e", "8", "Return"))
-    time.sleep(0.2)
-    after = _read_entry_text(node)
-    delta = after[len(before):] if after.startswith(before) else after
-
     expected = "\u00e8"
+    # Phase 1: send real IME preedit keys WITHOUT the commit key and observe uncommitted state.
+    _send_keysyms(env, driver, ("ctrl+shift+u", "0", "0", "e", "8"))
+    time.sleep(0.15)
+    during_preedit = _read_entry_text(node)
+    preedit_delta = during_preedit[len(before):] if during_preedit.startswith(before) else during_preedit
+
+    # Phase 2: send the commit key and verify the composed UTF-8 character commits cleanly.
+    _send_keysyms(env, driver, ("Return",))
+    time.sleep(0.2)
+    after_commit = _read_entry_text(node)
+    delta = after_commit[len(before):] if after_commit.startswith(before) else after_commit
+
+    if expected in preedit_delta or (expected in delta and during_preedit == after_commit):
+        raise CaseFailed(
+            f"IME preedit phase was not distinct from committed text: during_preedit={preedit_delta!r} after_commit={delta!r}"
+        )
     if expected in delta:
         return {
             "backend": ime_info["backend"],
             "expected": expected,
+            "during_preedit": preedit_delta,
+            "after_commit": delta,
             "observed_delta": delta,
+            "preedit_distinct_from_committed": True,
             "committed": True,
         }
     if any(raw in delta.lower() for raw in ("u00e8", "00e8")):
