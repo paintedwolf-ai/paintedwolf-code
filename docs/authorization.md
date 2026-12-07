@@ -59,7 +59,7 @@ Posture chooses which eligible gates ask. **Light** keeps fewer judgement asks, 
 
 ### Approvals off
 
-Turning approvals off (Settings → Advanced → Approvals, `never_ask`) suppresses eligible asks and grants requested capabilities without a card. Commands still start sandboxed, deny rules and unsupported-capability refusals still apply, and the sealed context still records the posture and grant set.
+Turning approvals off (Settings → Advanced → Approvals, `never_ask`) suppresses eligible asks and grants requested capabilities without a card. Commands still start sandboxed, deny rules and unsupported-capability refusals still apply, and the sealed context records the posture and grants.
 
 ### Gates
 
