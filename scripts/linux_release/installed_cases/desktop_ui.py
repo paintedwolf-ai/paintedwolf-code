@@ -13,6 +13,11 @@ from .records import CaseFailed, CaseUnavailable
 from .x11 import ownership as _x11_ownership
 
 
+# Budget for one owned-window traversal that confirms keyboard focus; a window holding a long
+# result list takes several seconds to traverse over AT-SPI.
+FOCUS_SCAN_SECONDS = 10.0
+
+
 class _InventoryChanged(Exception):
     pass
 
@@ -319,7 +324,7 @@ class DesktopUI:
         node=None,
     ) -> bool:
         deadline = time.monotonic() + timeout
-        scan_deadline = deadline + 2.0
+        scan_deadline = deadline + FOCUS_SCAN_SECONDS
         while True:
             if self._entry_has_focus(
                 role,
@@ -558,7 +563,7 @@ class DesktopUI:
                 identity,
                 require_showing=require_showing,
                 dialog_name=dialog_name,
-                deadline=time.monotonic() + 2.0,
+                deadline=time.monotonic() + FOCUS_SCAN_SECONDS,
                 node=node,
             ):
                 return f'focus-lost-before-{op}'

@@ -150,6 +150,14 @@ class AtspiSurfaceTests(unittest.TestCase):
         surface.ui.fill.assert_called_once_with(surface.ui.api.ROLE_COMBO_BOX, 'Search query',
                                                 'kind:file module_1/file_2.py', prefer_keyboard=True)
 
+    def test_a_refused_search_entry_records_how_long_the_window_takes_to_traverse(self):
+        surface = self.surface(Node('w'))
+        surface.ui.fill.side_effect = CaseUnavailable('normal-native-editable-action-unavailable')
+        surface.ui.descendants.return_value = [Node(), Node(), Node()]
+        with self.assertRaises(CaseUnavailable) as raised:
+            surface.fill_search('kind:file module_1/file_2.py')
+        self.assertEqual(raised.exception.observations['window_traversal']['nodes'], 3)
+
     def test_an_editable_combo_box_accepts_keyboard_entry_and_a_read_only_one_does_not(self):
         from types import SimpleNamespace
         from linux_release.installed_cases import desktop_ui
