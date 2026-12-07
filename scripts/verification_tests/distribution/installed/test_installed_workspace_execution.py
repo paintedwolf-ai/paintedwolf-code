@@ -131,6 +131,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
     def test_native_observer_exception_preserves_partial_delivery_evidence(self):
         ui = MagicMock()
         ui.__enter__.return_value = ui
+        ui._x11_session_env.return_value = None
         error = RuntimeError('unretained native diagnostic prose')
         error.observations = {'native_input': {'completed': False, 'events': [{'ordinal': 0}]}}
         error.streams = {'fixed-proof': b'owned partial observation'}
@@ -163,6 +164,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
     def test_search_and_review_require_match_and_exact_seen_file(self):
         ui = MagicMock()
         ui.__enter__.return_value = ui
+        ui._x11_session_env.return_value = None
         checkbox = MagicMock()
         checkbox.getState.return_value.contains.side_effect = [False, True]
         checkbox.queryAction.return_value.nActions = 1
@@ -205,6 +207,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
         for action_result in (False, True):
             ui = MagicMock()
             ui.__enter__.return_value = ui
+            ui._x11_session_env.return_value = None
             checkbox = MagicMock()
             checkbox.getState.return_value.contains.return_value = False
             checkbox.queryAction.return_value.nActions = 1
@@ -249,6 +252,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             path.write_text(workspace.BEFORE)
             ui = MagicMock()
             ui.__enter__.return_value = ui
+            ui._x11_session_env.return_value = None
             ui.api.ROLE_TEXT, ui.api.ROLE_ENTRY = 1, 2
             keyboard = Mock(side_effect=lambda *args: (path.write_text(workspace.EDITOR_TEXT), {'focused_entry': True})[1])
             with patch.object(workspace, 'DesktopUI', return_value=ui), \
@@ -263,7 +267,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Settings')
             self.assertEqual(ui.fill.call_args_list[0].args, (2, 'Contents of ' + path.name, workspace.EDITOR_TEXT))
             self.assertEqual(ui.fill.call_args_list[1].args, (2, 'Find', 'qualification needle'))
-            self.assertEqual(ui.fill.call_args_list[1].kwargs, {'prefer_keyboard': True})
+            self.assertEqual(ui.fill.call_args_list[1].kwargs, {})
             self.assertIn('applied-edit-review-interaction', result['remaining_requirements'])
             cli.assert_called_once_with({}, 'pw', ['open', str(path.parent)], timeout=30)
             self.assertEqual([call.args[0] for call in ui.click.call_args_list[:3]], ['Skip', 'Files', path.name])
@@ -275,6 +279,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             path.write_text(workspace.BEFORE)
             ui = MagicMock()
             ui.__enter__.return_value = ui
+            ui._x11_session_env.return_value = None
             ui.api.ROLE_TEXT, ui.api.ROLE_ENTRY = 1, 2
             clicked = []
 
@@ -303,6 +308,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             path.write_text(workspace.EDITOR_TEXT)
             ui = MagicMock()
             ui.__enter__.return_value = ui
+            ui._x11_session_env.return_value = None
             ui.fill.side_effect = [None, workspace.CaseUnavailable('search unavailable')]
             with patch.object(workspace, 'DesktopUI', return_value=ui), \
                     patch.object(workspace, 'interactive_window', return_value={}), \
@@ -415,6 +421,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
     def test_accepted_keyboard_dispatch_without_saved_bytes_never_passes(self):
         ui = MagicMock()
         ui.__enter__.return_value = ui
+        ui._x11_session_env.return_value = None
         with patch.object(workspace, 'DesktopUI', return_value=ui), \
                 patch.object(workspace, 'interactive_window', return_value={}), \
                 patch.object(workspace, 'run', return_value={'exit_code': 0, 'timed_out': False,
@@ -459,6 +466,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
         for code, output in [(1, b'refused'), (0, b'x' * ((512 << 10) + 1))]:
             ui = MagicMock()
             ui.__enter__.return_value = ui
+            ui._x11_session_env.return_value = None
             with patch.object(workspace, 'DesktopUI', return_value=ui), patch.object(
                     workspace, 'interactive_window', return_value={}), patch.object(
                     workspace, 'run', return_value={'exit_code': code, 'timed_out': False,
@@ -473,6 +481,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
     def test_post_onboarding_shell_accepts_settings_without_open_a_folder(self):
         ui = MagicMock()
         ui.__enter__.return_value = ui
+        ui._x11_session_env.return_value = None
         ui.api.ROLE_PUSH_BUTTON = 11
 
         def click_gate(label: str):
