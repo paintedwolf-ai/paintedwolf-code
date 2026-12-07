@@ -205,7 +205,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             cases = []
             for case_index, case in enumerate(row["cases"]):
                 try:
-                    if (row["capability"], case) != ("conversation", "chat-and-workflow"):
+                    if (row["capability"], case) != ("conversation", "approvals-and-mcp"):
                         result = retain(binding, row["capability"], case, retained, "unverified", {"reason": "document rehearsal scope"})
                         cases.append(result)
                         continue
