@@ -73,7 +73,7 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
             doc = json.loads(
                 (root / "evidence/distribution/installation-owner-source-build-fallback/execution.json").read_text(),
             )
-            self.assertIn("source-build fallback exercise is not yet implemented", doc["observations"]["reason"])
+            self.assertIn("no admitted Nix source-build producer receipt", doc["observations"]["reason"])
 
     def test_negative_control_wrong_installation_owner_fails_not_unverified(self):
         with tempfile.TemporaryDirectory() as temporary:

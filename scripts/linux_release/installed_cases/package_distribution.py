@@ -30,6 +30,7 @@ from ..repository_setup_rehearsal import rehearse_upgrade as rehearse_setup_upgr
 from ..repository_transaction import configuration as native_configuration, publish as publish_native
 from ..repository_validation import admit as admit_native
 from ..signing import digest, verify
+from .nix_source_owner import observation as nix_source_build
 from .package_native import command, current_package, owner_commands
 from .products import require_owned_guest
 from .records import CaseFailed, CaseUnavailable, retain
@@ -459,10 +460,7 @@ def _case_installation_owner_source_build_fallback(binding: dict, family: str) -
     selected_owner = h_out.decode("utf-8", errors="strict").strip()
     if h_code or owner != "painted-wolf-code" or owner != selected_owner:
         raise CaseFailed("selected final package differs from installed launcher owner")
-    # Ownership is verified, but source-build fallback is not yet exercised; do not credit a pass.
-    raise CaseUnavailable(
-        f"installed package owner verified ({owner}), but source-build fallback exercise is not yet implemented",
-    )
+    return {"installation": family, "package_owner": owner, "nix_source_build": nix_source_build(binding)}
 
 
 def _case_source_and_channel_identity(family: str, work: Path) -> dict:
