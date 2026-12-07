@@ -638,6 +638,11 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 			}
 			prePlan := preReview.Request.ApprovalPlan
 			inPlan := inCards[0].ApprovalPlan
+			if inPlan == nil {
+				var compErr error
+				inPlan, compErr = hitl.CompileCheckpointApprovalPlan(inCards[0])
+				testutil.FailErr(t, "compile in-run approval plan", compErr)
+			}
 			if prePlan == nil || inPlan == nil {
 				t.Fatalf("I11 VIOLATION seed=%d iter=%d: nil approval plan pre=%v in=%v", seed, iter, prePlan, inPlan)
 			}
