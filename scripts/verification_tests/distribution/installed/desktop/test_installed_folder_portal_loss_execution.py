@@ -17,7 +17,11 @@ class PortalLossTests(unittest.TestCase):
             with self.subTest(owner=owner), socket.socket(socket.AF_UNIX) as listener:
                 daemon = MagicMock()
                 daemon.poll.return_value = None
+                bridge = MagicMock()
+                bridge.poll.return_value = None
                 def start(argv, **kwargs):
+                    if argv[0] == "/usr/bin/python3":
+                        return bridge
                     config, = [arg.split("=", 1)[1] for arg in argv if arg.startswith("--config-file=")]
                     self.assertNotIn("servicedir", Path(config).read_text())
                     address = ET.parse(config).getroot().findtext("listen").removeprefix("unix:path=")
@@ -26,8 +30,9 @@ class PortalLossTests(unittest.TestCase):
                 with patch.object(unavailable.shutil, "which", side_effect=lambda name: name), \
                         patch.object(unavailable, "_discover_real_session_and_atspi_buses", return_value=("real", "unix:atspi")), \
                         patch.object(unavailable.subprocess, "Popen", side_effect=start), \
-                        patch.object(unavailable.subprocess, "run", return_value=SimpleNamespace(
-                            returncode=0, stdout="b true" if owner else "b false")):
+                        patch.object(unavailable.subprocess, "run", side_effect=lambda args, **_: SimpleNamespace(
+                            returncode=0, stdout='s "unix:atspi"' if args[-1] == "GetAddress"
+                            else ("b true" if owner else "b false"))):
                     if owner:
                         with self.assertRaises(CaseFailed), unavailable.without_portal():
                             self.fail("an occupied bus reached the case")
