@@ -68,3 +68,45 @@ class CredentialReviewTests(unittest.TestCase):
                 (clean, ref, "clean", allowed)]:
             with self.assertRaises(CaseFailed):
                 review.verify_result(row, sha, decision, observed)
+
+    def test_three_submissions_complete_after_host_reassigns_each_wire_identity(self):
+        provider = review.CommandProvider([{"name": "command", "arguments": {}}])
+        messages = []
+        seen = set()
+        for index, decision in enumerate(("decline", "clean", "allow")):
+            remote = SimpleNamespace(url=f"http://127.0.0.1:{55000+index}/repo.git", port=55000+index)
+            provider.select(remote)
+            messages.append({"role": "user", "content": decision})
+            request = {"model": "installed-qualification", "messages": messages, "tools": [
+                {"type": "function", "function": {"name": "command"}}]}
+            emitted = provider.completion(request)["choices"][0]["message"]
+            self.assertEqual(len(emitted["tool_calls"]), 1)
+            outbound = emitted["tool_calls"][0]["id"]
+            self.assertNotIn(outbound, seen)
+            seen.add(outbound)
+            self.assertEqual(json.loads(emitted["tool_calls"][0]["function"]["arguments"]),
+                             provider.calls[0]["arguments"])
+            host_id = f"call_{index:08x}"
+            emitted["tool_calls"][0]["id"] = host_id
+            messages.extend([emitted, {"role": "tool", "tool_call_id": host_id, "content": decision}])
+            settled = provider.completion(request)["choices"][0]
+            self.assertEqual(settled["finish_reason"], "stop")
+            self.assertNotIn("tool_calls", settled["message"])
+            messages.append(settled["message"])
+
+    def test_host_call_lookup_checks_exact_args_and_session(self):
+        import sqlite3
+        from contextlib import nullcontext
+        from linux_release.installed_cases import profile_observer
+        session = "fedcba98-7654-4321-8765-432109abcdef"
+        args = {"command": "git ls-remote http://127.0.0.1:12345/repo.git refs/heads/main"}
+        cn = sqlite3.connect(":memory:")
+        self.addCleanup(cn.close)
+        cn.execute("CREATE TABLE messages (session_id TEXT, role TEXT, tool_calls_json TEXT)")
+        for identity, overrides in [
+                ("call_right", {}), ("call_wrong", {"args": {"command": "other"}}),
+                ("call_truncated", {"args_truncated": True}), ("call_bad", {"args_malformed": True})]:
+            call = {"id": identity, "wire_id": "qualification-0", "name": "command", "args": args, **overrides}
+            cn.execute("INSERT INTO messages VALUES (?, 'assistant', ?)", (session, json.dumps([call])))
+        with mock.patch.object(profile_observer, "_database", return_value=nullcontext(cn)):
+            self.assertEqual(profile_observer.fixture_call_ids(None, session, "command", args), {"call_right"})

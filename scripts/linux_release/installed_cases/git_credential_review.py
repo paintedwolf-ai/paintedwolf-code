@@ -11,7 +11,7 @@ from .app import InstalledApp
 from .conversation_gui import _wait_session_idle
 from .desktop_ui import DesktopUI
 from .git_credential_fixture import CredentialRemote, saved_credential
-from .profile_observer import _database, invocations
+from .profile_observer import _database, fixture_call_ids, invocations
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable
 from .ui_adapter import GuiToolTurn
@@ -94,15 +94,24 @@ def verify_result(row, ref, decision, counts):
 def operation(turn, provider, remote, decision, ref):
     provider.select(remote)
     command = provider.calls[0]["arguments"]["command"]
+    args = provider.calls[0]["arguments"]
+    before = fixture_call_ids(turn.app, turn.session_id, "command", args)
     turn.submit()
     reviews = {}
     deadline = time.monotonic() + 100
     while time.monotonic() < deadline:
+        host_ids = fixture_call_ids(turn.app, turn.session_id, "command", args) - before
+        if not host_ids:
+            time.sleep(0.15)
+            continue
+        if len(host_ids) != 1:
+            raise CaseFailed("multiple installed Git invocations matched one fixture command")
+        host_id = next(iter(host_ids))
         results = [row for row in invocations(turn.app, turn.session_id, ["command"], include_result=True)
-                   if row["tool_call_id"] == provider.call_id]
+                   if row["tool_call_id"] == host_id]
         if results:
             break
-        pending = pending_review(turn, provider.call_id)
+        pending = pending_review(turn, host_id)
         if pending and pending[0] not in reviews:
             reviews[pending[0]] = choose_review(turn.app, pending, remote, command, decision)
         time.sleep(0.15)
@@ -112,12 +121,19 @@ def operation(turn, provider, remote, decision, ref):
     expected = ["loopback_connect"] if decision == "clean" else ["loopback_connect", "secret"]
     if len(results) != 1 or kinds != expected:
         raise CaseFailed("installed Git operation lacks the required distinct consent decisions")
+    with _database(turn.app) as connection:
+        for checkpoint, review in reviews.items():
+            actual = connection.execute("SELECT status,resolved_by FROM checkpoints WHERE id=? AND session_id=?",
+                                        (checkpoint, turn.session_id)).fetchone()
+            expected_status = "rejected" if review["action"] == "No" else "approved"
+            if actual != (expected_status, "human"):
+                raise CaseFailed("installed consent control did not settle the matching checkpoint")
     counts = remote.counts()
     verify_result(results[0], ref, decision, counts)
     settled, _ = _wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id, 30)
     if not settled or turn.app.request("GET", "/health")["status"] != 200:
         raise CaseFailed("installed session did not recover after its Git command")
-    return {"operation": decision, "tool_call_id": provider.call_id, "message_id": results[0]["message_id"],
+    return {"operation": decision, "tool_call_id": host_id, "message_id": results[0]["message_id"],
             "reviews": list(reviews.values()), "requests": counts, "ref": ref if decision != "decline" else None}
 
 
