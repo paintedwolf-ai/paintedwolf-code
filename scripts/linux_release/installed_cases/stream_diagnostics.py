@@ -1,5 +1,9 @@
 """Scope the desktop's documented restart-applied logging preference to one installed case."""
 from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import stat
 import time
 
 from .app import InstalledApp
@@ -43,28 +47,47 @@ def diagnostic_checkbox(ui):
     raise CaseUnavailable(f'installed desktop diagnostics checkbox was unavailable after {sorted(visited)}')
 
 
-def set_diagnostics(binding, enabled):
+def saved_diagnostics():
+    path = Path.home() / '.config/paintedwolf/app-state-v1' / ('debug'.encode().hex() + '.json')
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > 8192:
+        raise CaseUnavailable('installed diagnostic preference has an unexpected file identity')
+    envelope = json.loads(path.read_bytes())
+    if envelope.get('key') != 'debug' or not isinstance(envelope.get('value'), dict):
+        raise CaseUnavailable('installed diagnostic preference has an unexpected envelope')
+    return envelope['value'].get('fullDebugLogging', False) is True
+
+
+@contextmanager
+def preference_control(binding):
     with InstalledApp(binding) as app, DesktopUI(app) as ui:
         dismiss_first_run_gate(ui)
-        node = diagnostic_checkbox(ui)
-        previous = node.getState().contains(ui.api.STATE_CHECKED)
-        if previous == enabled:
-            return previous
-        if not _activate_control(node):
-            raise CaseUnavailable('installed desktop refused its diagnostics checkbox')
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            if node.getState().contains(ui.api.STATE_CHECKED) == enabled:
-                return previous
-            time.sleep(.1)
-        raise CaseUnavailable('installed diagnostics preference did not reach the selected state')
+        yield ui, diagnostic_checkbox(ui)
+
+
+def set_diagnostics(ui, node, enabled):
+    if node.getState().contains(ui.api.STATE_CHECKED) != enabled and not _activate_control(node):
+        raise CaseUnavailable('installed desktop refused its diagnostics checkbox')
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        if node.getState().contains(ui.api.STATE_CHECKED) == enabled and saved_diagnostics() == enabled:
+            return
+        time.sleep(.1)
+    raise CaseUnavailable('installed diagnostics preference did not persist the selected state')
 
 
 @contextmanager
 def desktop_performance_capture(binding):
-    previous = set_diagnostics(binding, True)
+    restore = False
     try:
+        with preference_control(binding) as (ui, node):
+            restore = not node.getState().contains(ui.api.STATE_CHECKED)
+            set_diagnostics(ui, node, True)
         yield
     finally:
-        if not previous:
-            set_diagnostics(binding, False)
+        if restore:
+            with preference_control(binding) as (ui, node):
+                set_diagnostics(ui, node, False)
