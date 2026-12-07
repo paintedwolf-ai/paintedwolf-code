@@ -323,7 +323,12 @@ class InstalledUiAdapterTests(unittest.TestCase):
         ui_chat = MagicMock()
         ui_chat.__enter__.return_value = ui_chat
         ui_chat.api.ROLE_ENTRY = 'entry'
-        ui_chat.fill.side_effect = [CaseUnavailable('not Message'), None]
+        ui_chat.api.ROLE_PUSH_BUTTON = 'button'
+        tip = SimpleNamespace(name='Got it', getRole=lambda: 'button')
+        entry = SimpleNamespace(name='Message…', getRole=lambda: 'entry')
+        ui_chat.windows.return_value = [('owned', object())]
+        ui_chat.descendants.side_effect = [[tip], [entry]]
+        ui_chat.visible.return_value = True
         provider.gui_purpose = False
         provider.supports_vision = False
         provider.observations = [{'completed': False}]
@@ -359,6 +364,8 @@ class InstalledUiAdapterTests(unittest.TestCase):
             self.assertEqual(poll_count, 3)
             self.assertEqual(found[0]['outcome'], 'completed')
             self.assertEqual(turn.observations['session_id'], 'sess-1')
+            self.assertEqual([call.args[0] for call in ui_chat.click.call_args_list], ['Got it', 'Send message'])
+            self.assertEqual(ui_chat.fill.call_args.args[:2], ('entry', 'Message…'))
             rm_mock.assert_called_once_with(app, 'Installed UI 1')
 
         # GuiToolTurn failure paths: pw open refused, session timeout, composer unavailable, wait timeout
@@ -384,7 +391,8 @@ class InstalledUiAdapterTests(unittest.TestCase):
         ui_no_entry.__enter__.return_value = ui_no_entry
         ui_no_entry.api.ROLE_ENTRY = 'entry'
         ui_no_entry.fill.side_effect = CaseUnavailable('missing')
-        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_no_entry):
+        with patch.object(ui_adapter, 'DesktopUI', return_value=ui_no_entry), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 26.0]):
             with self.assertRaises(CaseUnavailable):
                 turn_err.submit()
         with patch.object(ui_adapter, 'invocations', return_value=[]), \
