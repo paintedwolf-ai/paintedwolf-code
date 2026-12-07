@@ -22,9 +22,9 @@ func createPage(ctx context.Context, b *rod.Browser) (*rod.Page, error) {
 	return createPageWithProxy(ctx, b, "", "")
 }
 
-// createPageWithProxy also fixes the context's downloads: denied unless downloadDir
-// names the destination the user chose.
-func createPageWithProxy(ctx context.Context, b *rod.Browser, proxyServer, downloadDir string) (*rod.Page, error) {
+// createPageWithProxy also fixes the context's downloads: denied unless downloadPath
+// names the staging folder for a destination the user chose.
+func createPageWithProxy(ctx context.Context, b *rod.Browser, proxyServer, downloadPath string) (*rod.Page, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func createPageWithProxy(ctx context.Context, b *rod.Browser, proxyServer, downl
 	}
 	browserContext, err := createCtxReq.Call(b.Context(lifetime))
 	if err == nil {
-		err = setDownloadBehavior(lifetime, b, browserContext.BrowserContextID, downloadDir)
+		err = setDownloadBehavior(lifetime, b, browserContext.BrowserContextID, downloadPath)
 	}
 	if err == nil {
 		target, err = (proto.TargetCreateTarget{URL: "about:blank", BrowserContextID: browserContext.BrowserContextID}).Call(b.Context(lifetime))

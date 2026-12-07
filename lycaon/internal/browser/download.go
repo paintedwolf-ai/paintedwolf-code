@@ -44,7 +44,7 @@ type DownloadRecord struct {
 }
 
 // setDownloadBehavior makes a page context's downloads explicit. Without a destination
-// the user chose, every download is denied; with one, files land only in that directory.
+// the user chose, every download is denied; with one, the browser saves into staging.
 func setDownloadBehavior(ctx context.Context, b *rod.Browser, id proto.BrowserBrowserContextID, dir string) error {
 	req := proto.BrowserSetDownloadBehavior{
 		Behavior:         proto.BrowserSetDownloadBehaviorBehaviorDeny,
@@ -64,8 +64,11 @@ type downloadEntry struct {
 	done   bool
 }
 
-// pageDownloads observes the attachments started by one page's frames.
+// pageDownloads observes the attachments started by one page's frames. The browser
+// saves into staging, inside its own write roots; the host publishes completed files
+// into dir, the destination the user chose.
 type pageDownloads struct {
+	staging string
 	dir     string
 	record  func(path string)
 	frame   proto.PageFrameID
@@ -79,8 +82,8 @@ type pageDownloads struct {
 // watchDownloads listens for the page's lifetime, or until ctx ends.
 //
 //nolint:contextcheck // Download events follow the page lifetime, bounded by the request.
-func watchDownloads(ctx context.Context, page *rod.Page, dir string, record func(path string)) *pageDownloads {
-	d := &pageDownloads{dir: dir, record: record, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
+func watchDownloads(ctx context.Context, page *rod.Page, staging, dir string, record func(path string)) *pageDownloads {
+	d := &pageDownloads{staging: staging, dir: dir, record: record, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
 	listenCtx, cancel := context.WithCancel(page.GetContext())
 	context.AfterFunc(ctx, cancel)
 	b := page.Browser().Context(listenCtx)
@@ -147,8 +150,8 @@ func (d *pageDownloads) settled() bool {
 	return true
 }
 
-// finish waits briefly for attachments the drive started, then publishes each
-// completed file under its sanitized suggested name inside the destination.
+// finish waits briefly for attachments the drive started, publishes each completed
+// file under its sanitized suggested name inside the destination, and removes staging.
 func (d *pageDownloads) finish(ctx context.Context) []DownloadRecord {
 	if d == nil {
 		return nil
@@ -180,26 +183,28 @@ wait:
 	out := make([]DownloadRecord, 0, len(d.entries))
 	for _, entry := range d.entries {
 		record := entry.record
-		if d.dir != "" {
-			staged := filepath.Join(d.dir, entry.guid)
-			if record.State == DownloadCompleted {
-				if err := publishDownload(d.dir, staged, d.record, &record); err != nil {
-					record.State = DownloadCanceled
-					record.Path = ""
-				}
-			}
-			if record.State != DownloadCompleted {
-				_ = os.Remove(staged)
+		if d.dir != "" && record.State == DownloadCompleted {
+			if err := publishDownload(d.dir, filepath.Join(d.staging, entry.guid), d.record, &record); err != nil {
+				record.State = DownloadCanceled
+				record.Path = ""
 			}
 		}
 		out = append(out, record)
 	}
+	if d.staging != "" {
+		_ = os.RemoveAll(d.staging)
+	}
 	return out
 }
 
-// publishDownload links the staged file to a free name in dir. recordPath, when set,
+// publishDownload copies the staged file to a free name in dir. recordPath, when set,
 // sees each candidate path before it is created so a rewind can remove the file.
 func publishDownload(dir, staged string, recordPath func(string), record *DownloadRecord) error {
+	src, err := os.Open(staged)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
 	name := safeDownloadName(record.SuggestedFilename)
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
@@ -212,32 +217,36 @@ func publishDownload(dir, staged string, recordPath func(string), record *Downlo
 		if recordPath != nil {
 			recordPath(target)
 		}
-		// Link refuses an existing name, so a chosen folder's files are never replaced.
-		err := os.Link(staged, target)
+		// Exclusive create refuses an existing name, so a chosen folder's files are never replaced.
+		dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // G302 — an ordinary user download
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		_ = os.Remove(staged)
-		return digestDownload(target, record)
+		if err := copyDownload(dst, src, target, record); err != nil {
+			_ = os.Remove(target)
+			return err
+		}
+		return nil
 	}
 	return os.ErrExist
 }
 
-func digestDownload(path string, record *DownloadRecord) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
+func copyDownload(dst *os.File, src io.Reader, target string, record *DownloadRecord) error {
 	h := sha256.New()
-	n, err := io.Copy(h, f)
+	n, err := io.Copy(io.MultiWriter(dst, h), src)
+	if err == nil {
+		err = dst.Sync()
+	}
+	if closeErr := dst.Close(); err == nil {
+		err = closeErr
+	}
 	if err != nil {
 		return err
 	}
-	record.Path, record.Bytes, record.SHA256 = path, n, hex.EncodeToString(h.Sum(nil))
+	record.Path, record.Bytes, record.SHA256 = target, n, hex.EncodeToString(h.Sum(nil))
 	return nil
 }
 
