@@ -685,3 +685,69 @@ it("ignores an echoed ready comparison event at the same revision without schedu
     vi.useRealTimers();
   }
 });
+
+it("clears dirty when an in-flight refresh installs the ready comparison announced during preparation", async () => {
+  vi.useFakeTimers();
+  const preparing: SourceComparisonView = {
+    kind: "comparison",
+    id: "cmp-prep",
+    intent_revision: "intent-1",
+    projection_revision: "proj-0",
+    state: "preparing",
+    extent: { rows: 0, complete: false },
+    expires_at: LEASE_EXPIRY,
+    intent: { mode: "changes" },
+  };
+  const ready: SourceComparisonView = {
+    ...preparing,
+    projection_revision: "proj-1",
+    state: "ready",
+    extent: { rows: 1, complete: true },
+  };
+  let reads = 0;
+  let releaseRead!: () => void;
+  const readHeld = new Promise<void>(resolve => { releaseRead = resolve; });
+  const client = createSourceViewsClient(async <T>(_path: string, init?: RequestInit): Promise<T> => {
+    if (init?.method === "POST") return preparing as T;
+    if (!init?.method) {
+      reads++;
+      if (reads === 1) await readHeld;
+      return ready as T;
+    }
+    return ready as T;
+  });
+  const session = new SourceViewSession(
+    client,
+    "project",
+    {
+      kind: "comparison",
+      client_id: "window:main",
+      operation_id: "create-cmp-prep",
+      source: { kind: "text", path: "a.ts", before: "a\n", after: "b\n" },
+      intent: { mode: "changes" },
+    },
+    frame => ({ rows: frame.rows.length, bytes: 256 }),
+  );
+  const detach = session.attach();
+  try {
+    await vi.waitFor(() => expect(reads).toBe(1));
+    // SSE announces readiness while the initial GET is still in flight.
+    receiveSourceViewEvent({
+      view_id: "cmp-prep",
+      kind: "comparison",
+      intent_revision: "intent-1",
+      projection_revision: "proj-1",
+      invalidated: false,
+      terminal: true,
+    });
+    releaseRead();
+    await session.ready();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads).toBe(1);
+  } finally {
+    releaseRead();
+    detach();
+    await session.close();
+    vi.useRealTimers();
+  }
+});
