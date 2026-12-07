@@ -328,9 +328,8 @@ def _exercise_installed_app_flatpak_editor_ui(
 
                 if portal_content_verified:
                     for instance in _list_flatpak_instances(flatpak_bin, app_id, env):
-                        pids = {instance["pid"], instance["child_pid"]}
                         try:
-                            result = _inspect_flatpak_editor_atspi(app, pids, fixture_name, ui_marker)
+                            result = _inspect_flatpak_editor_atspi(app, instance, fixture_name, ui_marker)
                         except CaseUnavailable:
                             continue
                         if result["marker_matched"]:
