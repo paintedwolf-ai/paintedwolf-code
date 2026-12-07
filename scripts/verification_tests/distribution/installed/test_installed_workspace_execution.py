@@ -167,16 +167,39 @@ class InstalledWorkspaceTests(unittest.TestCase):
         checkbox.getState.return_value.contains.side_effect = [False, True]
         checkbox.queryAction.return_value.nActions = 1
         checkbox.queryAction.return_value.doAction.return_value = True
-        ui.find.side_effect = [Mock(), checkbox, checkbox, Mock()]
+        ui.find.side_effect = [checkbox, checkbox, Mock()]
         observations = {}
         path = Path('/owned/fixture.txt')
-        with patch.object(workspace, 'DesktopUI', return_value=ui):
+        with patch.object(workspace, 'DesktopUI', return_value=ui), \
+                patch.object(workspace, 'require_find_status') as require_status:
             workspace.verify_search_and_review(Mock(), path, observations)
+        require_status.assert_called_once_with(ui, '1 of 1')
         self.assertEqual(observations['search']['matches'], 1)
         self.assertEqual(observations['review'], {'file': path.name, 'open_diffs': True, 'marked_seen': True})
-        self.assertEqual(ui.find.call_args_list[0].args, (ui.api.ROLE_STATIC, '1 of 1'))
         ui.find.assert_called_with(ui.api.ROLE_PUSH_BUTTON, 'Mark fixture.txt unseen')
         checkbox.queryAction.return_value.doAction.assert_called_once_with(0)
+
+    def test_search_status_reads_visible_text_within_the_find_bar(self):
+        ui, button, bar, result = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        ui.find.return_value = button
+        button.get_parent.return_value = bar
+        bar.name = 'Find in view'
+        ui.descendants.return_value = [result]
+        result.name = ''
+        result.getState.return_value.contains.side_effect = lambda key: key == ui.api.STATE_SHOWING
+        text = result.queryText.return_value
+        text.characterCount = 6
+        text.getText.return_value = '1 of 1'
+        workspace.require_find_status(ui, '1 of 1')
+        text.getText.assert_called_once_with(0, 6)
+        ui.descendants.assert_called_once()
+        self.assertIs(ui.descendants.call_args.args[0], bar)
+        text.getText.return_value = '0 of 1'
+        with patch.object(workspace.time, 'monotonic', side_effect=[0, 1, 9]), \
+                patch.object(workspace.time, 'sleep'):
+            with self.assertRaises(workspace.CaseUnavailable) as refusal:
+                workspace.require_find_status(ui, '1 of 1')
+        self.assertEqual(refusal.exception.observations['find_status']['observed'], ['0 of 1'])
 
     def test_review_requires_explicitly_checked_mark_my_edits(self):
         for action_result in (False, True):
@@ -186,9 +209,10 @@ class InstalledWorkspaceTests(unittest.TestCase):
             checkbox.getState.return_value.contains.return_value = False
             checkbox.queryAction.return_value.nActions = 1
             checkbox.queryAction.return_value.doAction.return_value = action_result
-            ui.find.side_effect = [Mock(), checkbox, checkbox]
+            ui.find.side_effect = [checkbox, checkbox]
             observations = {}
-            with patch.object(workspace, 'DesktopUI', return_value=ui):
+            with patch.object(workspace, 'DesktopUI', return_value=ui), \
+                    patch.object(workspace, 'require_find_status'):
                 with self.assertRaises(workspace.CaseUnavailable):
                     workspace.verify_search_and_review(Mock(), Path('/owned/fixture.txt'), observations)
             self.assertNotIn('review', observations)
