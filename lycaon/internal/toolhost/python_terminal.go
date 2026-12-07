@@ -12,10 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.ToolReject {
-	return pythonTerminalRejectionForTurn(resp, tools.ToolContext{})
-}
-
 // The receipt is already finalized. Use the host's typed stop and settled facts
 // without interpreting the guest's output or exit status.
 func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext) *toolrejection.ToolReject {
