@@ -1455,6 +1455,14 @@ Each case runs within its own time budget, 900 seconds unless its driver family 
 
 The dispatch-only `Linux installed desktop rehearsal` workflow exercises the same case runner on a GitHub-hosted Ubuntu desktop for amd64 or arm64. Its candidate is chosen through dispatch inputs; nothing is pinned in the repository. It fails unless the retained campaign is accepted, or, for partial diagnostic packages, unless the first-launch diagnosis passed. It grants no qualification or publication authority. Confinement boundaries have one installed smoke each; the confinement contract itself is `./task test:confine:linux`.
 
+Run the interrupted recovery case in a separate graphical account on the selected disposable guest. Its `~/.config/paintedwolf` directory must be absent so the case can own the complete fixture lifecycle. Pass `--case-inputs PATH` to the usual installed case invocation with this JSON:
+
+```json
+{"recovery":{"format_version":1,"fixture":"released-corpus-1.0.2"}}
+```
+
+The case prepares the released store, interrupts an observed migration capture, restarts the signed app, and exercises its **Restore snapshot** control. It leaves the recovered fixture and its diagnostic evidence in the disposable account. Use a fresh account for a later run.
+
 Architecture-specific performance limits (#455) and the full matrix (#456) remain tracked there; the campaign closes only after its required rows pass. Local execution records do not carry protected workflow provenance, and the release lane reads the exact-source Qualification record rather than these campaigns, so an accepted report grants nothing to a release.
 
 ### Updates
