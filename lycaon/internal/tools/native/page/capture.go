@@ -39,6 +39,7 @@ type capturePageArgs struct {
 	Capture       string                  `json:"capture"`
 	Routes        []browser.RouteRule     `json:"routes"`
 	Record        *browser.RecordOpts     `json:"record"`
+	DownloadDir   string                  `json:"download_dir"`
 }
 
 type captureViewport struct {
@@ -70,7 +71,8 @@ type capturePageResult struct {
 	// Coverage tells the reader whether the frame's text was fully screened.
 	Coverage *browser.MaskCoverage   `json:"coverage,omitempty"`
 	Frames   []capturePageFrame      `json:"frames,omitempty"`
-	Timeline *timelinearchive.Report `json:"timeline,omitempty"`
+	Timeline  *timelinearchive.Report  `json:"timeline,omitempty"`
+	Downloads []browser.DownloadRecord `json:"downloads,omitempty"`
 }
 
 // CaptureHandler builds the capture_page handler for driving a user's web app.
@@ -82,6 +84,10 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			return "", err
 		}
 		in.ProjectDir, err = resolveCaptureProjectDir(ctx, tctx, in.ProjectDir)
+		if err != nil {
+			return "", err
+		}
+		in.DownloadDir, err = resolveCaptureDownloadDir(ctx, tctx, in.DownloadDir)
 		if err != nil {
 			return "", err
 		}
@@ -120,6 +126,7 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			Routes:       in.Routes,
 			CaptureScope: captureScope(tctx),
 			Loopback:     loopbackPolicy(tctx),
+			DownloadDir:  in.DownloadDir,
 		}
 		if in.Record != nil {
 			req.Record = *in.Record
@@ -179,6 +186,7 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			Coverage:      out.Coverage,
 			Frames:        frames,
 			Timeline:      out.Timeline,
+			Downloads:     out.Downloads,
 		})
 		return string(payload), nil
 	}
@@ -212,6 +220,7 @@ func parseCapturePageArgs(args map[string]any) (capturePageArgs, error) {
 	in.Wait = strings.TrimSpace(in.Wait)
 	in.Caption = strings.TrimSpace(in.Caption)
 	in.Capture = strings.TrimSpace(in.Capture)
+	in.DownloadDir = strings.TrimSpace(in.DownloadDir)
 	mode, err := browser.NormalizeCaptureMode(in.Capture)
 	if err != nil {
 		return capturePageArgs{}, mapBrowserReject(err)
