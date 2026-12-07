@@ -50,3 +50,45 @@ class InstalledActivityRegionTests(unittest.TestCase):
         with patch.object(region, "DesktopUI", return_value=nullcontext(ui)):
             with self.assertRaisesRegex(CaseUnavailable, "ambiguous"):
                 region.activity_control(ui)
+
+    def test_settled_spinner_tracks_one_node_and_intersects_rotating_bounds(self):
+        for final_x in (200, 201):
+            with self.subTest(final_x=final_x):
+                app, ui, busy = MagicMock(), MagicMock(), MagicMock()
+                busy.getState().contains.return_value = True
+                extents = busy.queryComponent().getExtents
+                extents.side_effect = [
+                    SimpleNamespace(x=x, y=48, width=420, height=height)
+                    for x, height in ((210, 24), (200, 20), (200, 18), (final_x, 22))
+                ]
+                expected = (nullcontext() if final_x == 200 else
+                            self.assertRaisesRegex(CaseUnavailable, "did-not-remain-stable"))
+                with (
+                    patch.object(region, "DesktopUI", return_value=nullcontext(ui)),
+                    patch.object(region, "activity_control", return_value=busy) as control,
+                    patch.object(region.time, "monotonic", side_effect=[0.0, 0.1, 0.2, 0.3, 1.3]),
+                    patch.object(region.time, "sleep"),
+                    expected,
+                ):
+                    with region.settled_spinner(app) as bounds:
+                        self.assertEqual(bounds, (200, 48, 218, 66))
+                control.assert_called_once_with(ui)
+                self.assertEqual(extents.call_count, 4)
+
+    def test_provider_announces_the_held_response_and_requires_release(self):
+        provider = region.HeldGuiCompletion([{"name": "command", "arguments": {"command": "pwd"}}])
+        response = {"choices": []}
+
+        def wait_for_release(*, timeout):
+            self.assertTrue(provider.received.is_set())
+            self.assertEqual(timeout, 45)
+            return provider.release.is_set()
+
+        with (
+            patch.object(region.ProviderFixture, "completion", return_value=response),
+            patch.object(provider.release, "wait", side_effect=wait_for_release),
+        ):
+            with self.assertRaisesRegex(ValueError, "response deadline"):
+                provider.completion({})
+            provider.release.set()
+            self.assertIs(provider.completion({}), response)
