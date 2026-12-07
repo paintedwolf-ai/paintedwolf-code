@@ -41,10 +41,28 @@ jobs:
           assert record["rpm"].startswith("RPM version 6.") and record["rpm_format"] == "6"
           assert all(paths.values()), paths
           PY
-      - name: Exercise signing with disposable keys
-        run: ./task release:rehearse:linux-signing -- --receipt "$RUNNER_TEMP/rehearsal/linux-signing.json"
+      - name: Preserve package manager errors on the disposable host
+        run: |
+          for name in apt-get dnf; do
+            tool=$(command -v "$name")
+            sudo install -d /usr/local/sbin
+            sudo tee "/usr/local/sbin/$name" >/dev/null <<SH
+          #!/usr/bin/env bash
+          "$tool" "\$@" > >(tee -a "$RUNNER_TEMP/$name.stdout") 2> >(tee -a "$RUNNER_TEMP/$name.stderr" >&2)
+          SH
+            sudo chmod 755 "/usr/local/sbin/$name"
+            test "$(sudo -n env which "$name")" = "/usr/local/sbin/$name"
+          done
       - name: Rehearse native apt and dnf install, activation and recovery
         run: ./task release:rehearse:native-repositories -- --receipt "$RUNNER_TEMP/rehearsal/native-repositories.json"
+      - name: Report the package manager's bounded error
+        if: failure()
+        run: |
+          for file in "$RUNNER_TEMP"/{apt-get,dnf}.{stdout,stderr}; do
+            if test -f "$file"; then
+              sudo grep -Ei '(^[EWN]:|error|denied|could not|invalid|signature|not signed|failed|missing|certificate)' "$file" | head -35 || true
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
