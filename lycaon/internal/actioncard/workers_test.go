@@ -7,21 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func withTaskCatalogLabel(t *testing.T) {
-	t.Helper()
-	restore := SetCatalogLabelForTest(func(tool string) string {
-		if tool == "task" {
-			return "Start worker"
-		}
-		return toolpresentation.Label(tool)
-	})
-	t.Cleanup(restore)
-}
+const taskCatalogLabelFixture = "Start worker"
 
 func makeWorkerEnvelope(agentType string, status api.WorkerSummaryStatus, summary string) string {
 	out, _ := xml.MarshalIndent(workercompletionxml.Doc{
@@ -49,7 +39,6 @@ func assertNoTookOrReceipt(t *testing.T, d *api.ActionDescriptor) {
 }
 
 func TestTaskPresenterBeforeAndAfterCompletionEveryStatus(t *testing.T) {
-	withTaskCatalogLabel(t)
 	settled := time.Unix(200, 0)
 	baseResult := api.ToolResult{
 		Tool:       "task",
@@ -65,7 +54,7 @@ func TestTaskPresenterBeforeAndAfterCompletionEveryStatus(t *testing.T) {
 	}
 
 	// Before completion: worker fact is started, no preview, no generic completed.
-	before := ForResult(ResultInput{Result: baseResult, CallOrigin: api.MessageOriginModel})
+	before := ForResult(ResultInput{Result: baseResult, CallOrigin: api.MessageOriginModel, Label: taskCatalogLabelFixture})
 	if before == nil {
 		t.Fatal("expected descriptor for task")
 	}
@@ -112,6 +101,7 @@ func TestTaskPresenterBeforeAndAfterCompletionEveryStatus(t *testing.T) {
 				Result:        baseResult,
 				WorkerSummary: ws,
 				CallOrigin:    api.MessageOriginModel,
+				Label:         taskCatalogLabelFixture,
 			})
 			if after == nil {
 				t.Fatal("expected descriptor after completion")
@@ -142,7 +132,6 @@ func TestTaskPresenterBeforeAndAfterCompletionEveryStatus(t *testing.T) {
 }
 
 func TestHostOriginPairLabelAndWorkerName(t *testing.T) {
-	withTaskCatalogLabel(t)
 	for _, tc := range []struct {
 		name      string
 		status    api.WorkerSummaryStatus
@@ -195,7 +184,6 @@ func TestHostOriginPairLabelAndWorkerName(t *testing.T) {
 }
 
 func TestDelegateDispatchUsesStartWorkerLabel(t *testing.T) {
-	withTaskCatalogLabel(t)
 	d := ForResult(ResultInput{
 		Result: api.ToolResult{
 			Tool:       "delegate_dispatch",
@@ -204,6 +192,7 @@ func TestDelegateDispatchUsesStartWorkerLabel(t *testing.T) {
 			Dispatch:   &api.WorkerDispatch{WorkerID: "job-legacy", ChildSessionID: "child-legacy", AgentType: "implementer"},
 		},
 		CallOrigin: api.MessageOriginModel,
+		Label:      taskCatalogLabelFixture,
 	})
 	if d == nil {
 		t.Fatal("expected descriptor for delegate_dispatch")
@@ -319,8 +308,6 @@ func TestWorkerCancelGracefulAndFinal(t *testing.T) {
 }
 
 func TestAnswerDecisionAndRefusedWorkerCalls(t *testing.T) {
-	withTaskCatalogLabel(t)
-
 	answered := ForResult(ResultInput{
 		Result: api.ToolResult{
 			Tool:     "answer_decision",
@@ -348,14 +335,18 @@ func TestAnswerDecisionAndRefusedWorkerCalls(t *testing.T) {
 		{"answer_decision", map[string]any{"worker": "asker", "answer": "Yes"}, "DECISION_NOT_FOUND"},
 	} {
 		t.Run("refused_"+tc.tool, func(t *testing.T) {
-			d := ForResult(ResultInput{
+			in := ResultInput{
 				Result: api.ToolResult{
 					Tool:     tc.tool,
 					ToolArgs: tc.args,
 					Outcome:  api.ToolResultOutcomeRejected,
 					Codes:    []string{tc.code},
 				},
-			})
+			}
+			if tc.tool == "task" {
+				in.Label = taskCatalogLabelFixture
+			}
+			d := ForResult(in)
 			checkBounded(t, *d)
 			assertNoTookOrReceipt(t, d)
 			if d.Status != statusError {

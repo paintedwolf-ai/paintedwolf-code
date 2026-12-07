@@ -7,14 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/actioncard"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -99,14 +97,6 @@ func TestMessageOriginsBatchLookup(t *testing.T) {
 }
 
 func TestObservedRowWithOriginCrossBatchAndError(t *testing.T) {
-	restore := actioncard.SetCatalogLabelForTest(func(tool string) string {
-		if tool == "task" {
-			return "Start worker"
-		}
-		return toolpresentation.Label(tool)
-	})
-	t.Cleanup(restore)
-
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())

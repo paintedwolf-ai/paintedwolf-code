@@ -95,11 +95,6 @@ func fieldMarks(meta *api.HostSecretRedactionMeta, field string) []api.RedactedS
 	return out
 }
 
-// TranscriptMessages leaves the recorded messages untouched.
-func TranscriptMessages(msgs []api.Message) []api.Message {
-	return TranscriptMessagesWithOrigins(msgs, nil)
-}
-
 // TranscriptMessagesWithOrigins projects a slice of messages, resolving each
 // tool result's call_origin from its owning assistant message in msgs or from
 // extraAssistantOrigins (keyed by assistant message ID) across page edges.
