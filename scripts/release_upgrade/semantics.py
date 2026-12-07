@@ -34,8 +34,10 @@ def owned_endpoint(child, config, expected):
 
 
 def verify_semantics(config: Path, fixture: Path, observed: dict, evidence: Path, phase: str):
+    if config.parts[-2:] != (".config", "paintedwolf"):
+        raise ValueError("signed semantic reader requires the release account profile")
     token = secrets.token_urlsafe(32)
-    env = {**os.environ, "LYCAON_CONFIG_DIR": str(config), "LYCAON_ADDR": "127.0.0.1:0",
+    env = {**os.environ, "HOME": str(config.parent.parent), "LYCAON_ADDR": "127.0.0.1:0",
            "LYCAON_LLM_MOCK": "1", "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
     command = [observed["engine_executable"], "serve", "--db", str(config / "store.db")]
     with (evidence / f"semantics-{phase}.log").open("xb") as log:
