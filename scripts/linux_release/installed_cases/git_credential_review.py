@@ -127,6 +127,13 @@ def operation(turn, provider, remote, decision, ref):
     else:
         observations = {"operation": decision, "call": host_id, "requests": remote.counts(),
                         "controls": [item["action"] for item in reviews.values()]}
+        observations["provider_turns"] = len(provider.observations)
+        with _database(turn.app) as connection:
+            observations["messages"] = connection.execute(
+                "SELECT role, count(*) FROM messages WHERE session_id=? GROUP BY role", (turn.session_id,)).fetchall()
+            observations["checkpoints"] = connection.execute(
+                "SELECT kind, status, tool_name, json_extract(payload_json,'$.approval_plan.subject.kind') "
+                "FROM checkpoints WHERE session_id=? ORDER BY created_at DESC LIMIT 5", (turn.session_id,)).fetchall()
         raise CaseUnavailable("installed Git operation timed out: " + json.dumps(observations, sort_keys=True))
     kinds = [review["kind"] for review in reviews.values()]
     expected = ["loopback_connect"] if decision == "clean" else ["loopback_connect", "secret"]
