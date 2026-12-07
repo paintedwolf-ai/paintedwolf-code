@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { GitStrip } from "./GitStrip.tsx";
+import { ResidentPresenceProvider } from "../ui/resident-presence-context.tsx";
 import { applySourceChangesEvent, requestSourceProjectionResync } from "../files/source/source-events.ts";
 import { SOURCE_REFRESH_IDLE_MS } from "../files/source/source-refresh.ts";
 import { loadFailed, loaded, unloaded } from "../store/load-state.ts";
@@ -766,5 +767,71 @@ describe("GitStrip", () => {
     click(screen.getByTestId("git-commit"));
     await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(2));
     expect(onCommit).toHaveBeenLastCalledWith("feat: explicit signed", { sign: true });
+  });
+
+  it("rechecks refreshing status after commit without status_pending, stops when clean, and respects busy and resident idle", async () => {
+    vi.useFakeTimers();
+    try {
+      const [presence, setPresence] = createSignal<"active" | "idle">("active");
+      const [busy, setBusy] = createSignal(false);
+      const [status, setStatus] = createSignal<GitWorkspaceStatus>(dirty);
+      const repos = [repo({ repo_id: "rtest", label: "Orchard", status_pending: false })];
+      const refresh = vi.fn(async () => undefined);
+      const onCommit = vi.fn(async () => {
+        setStatus({ ...dirty, refreshing: true });
+        return true;
+      });
+      const view = render(() => (
+        <ResidentPresenceProvider presence={presence()}>
+          <GitStrip
+            {...base}
+            status={loaded(status())}
+            repos={repos}
+            busy={busy}
+            onCommit={onCommit}
+            onRefreshRepos={refresh}
+          />
+        </ResidentPresenceProvider>
+      ));
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      const input = screen.getByTestId("git-message") as HTMLTextAreaElement;
+      inputEvent(input, { target: { value: "feat: worktree change" } });
+      click(screen.getByTestId("git-commit"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onCommit).toHaveBeenCalledTimes(1);
+      expect(input.value).toBe("");
+
+      await vi.advanceTimersByTimeAsync(300);
+      expect(refresh).toHaveBeenCalledTimes(2);
+
+      setBusy(true);
+      flush();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      setBusy(false);
+      flush();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(refresh).toHaveBeenCalledTimes(3);
+
+      setPresence("idle");
+      flush();
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(refresh).toHaveBeenCalledTimes(3);
+      setPresence("active");
+      flush();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(refresh).toHaveBeenCalledTimes(4);
+
+      setStatus({ ...tracked, dirty: false, files: [], refreshing: false });
+      flush();
+      expect(screen.queryByTestId("git-message")).toBeNull();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(refresh).toHaveBeenCalledTimes(4);
+
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
