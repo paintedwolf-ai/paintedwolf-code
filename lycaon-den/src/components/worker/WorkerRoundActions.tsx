@@ -174,7 +174,7 @@ export function WorkerRoundActions(props: Props) {
 
       <Show when={selectedSummaryText()}>
         {(text) => (
-          <p class="den-worker-round-summary-text" data-testid="worker-selected-round-summary">
+          <p class="den-worker-history-body" data-testid="worker-selected-round-summary">
             {text()}
           </p>
         )}
