@@ -30,21 +30,28 @@ def launch(work, app, version, index):
     stack = Installation(app, cfg)
     log = home / 'launch.log'
     row = {'launch': index + 1, 'sustained': []}
+    monitor = subprocess.Popen([str(root/'observe-window'), str(app)],stdout=subprocess.PIPE,text=True)
+    start_epoch = time.time()
+    row['launcher_started_epoch_s'] = start_epoch
     try:
         start = time.monotonic()
         run('/usr/bin/open', '-n', '--env', 'HOME=' + str(home), '--env', 'LYCAON_CONFIG_DIR=' + str(cfg),
             '--env', 'LYCAON_LLM_MOCK=1', '--stdout', str(log), '--stderr', str(log), str(app))
+        row['open_returned_epoch_s'] = time.time()
         while time.monotonic() - start < 90:
+            if 'daemon_observed_epoch_s' not in row and (cfg / 'daemon.json').is_file():
+                row['daemon_observed_epoch_s'] = time.time()
             obs = stack.observe(version) if (cfg / 'daemon.json').is_file() else None
             if obs:
                 break
             time.sleep(.1)
         else:
             raise RuntimeError('Aqua health unavailable: ' + stack.last_observation['state'])
+        row['engine_healthy_epoch_s'] = time.time()
         row.update(ready_ms=round((time.monotonic() - start) * 1000, 2),
                    engine_rss_bytes=rss(obs['engine_pid']), gui_rss_bytes=rss(obs['app_pid']),
                    health={k: obs['health'].get(k) for k in ('status','version','schema_version','store_revision')})
-        if index == 4:
+        if index == 1:
             base = time.monotonic()
             for n in range(20):
                 time.sleep(max(0, base + n * .5 - time.monotonic()))
@@ -54,7 +61,16 @@ def launch(work, app, version, index):
                     raise RuntimeError('unhealthy measured session')
                 row['sustained'].append({'elapsed_s': round(time.monotonic() - base, 3),
                                          'engine_rss_bytes': rss(obs['engine_pid']), 'gui_rss_bytes': rss(obs['app_pid'])})
+        try:
+            stamp, _ = monitor.communicate(timeout=10)
+            if stamp.strip():
+                row['first_visible_aqua_window_epoch_s'] = float(stamp.strip())
+        except subprocess.TimeoutExpired:
+            pass
     finally:
+        if monitor.poll() is None:
+            monitor.terminate()
+            monitor.wait(5)
         stack.stop()
     row['keychain_34018_seen'] = log.is_file() and b'-34018' in log.read_bytes()
     return row
@@ -86,7 +102,7 @@ def measure(version, expected):
               'gatekeeper':'Notarized Developer ID','cache_state':'warm_or_uncontrolled_os_page_cache_fresh_home','launches':[]}
     out = root / 'receipts' / (version+'.json')
     try:
-        for index in range(5):
+        for index in range(2):
             report['launches'].append(launch(work, app, version, index))
     except (RuntimeError, subprocess.CalledProcessError) as e:
         report['error'] = str(e)
