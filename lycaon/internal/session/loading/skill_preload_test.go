@@ -200,10 +200,10 @@ func TestRenderSkillPreloadUsesLiveCoordinatorSurfaceAndPackConfig(t *testing.T)
 		t.Fatalf("dispatch surface preload = %#v", got)
 	}
 
-	m.renderSkillPreload(t.Context(), "s3", tools.ToolContext{Turn: tools.InvocationTurn{TurnSurfaceID: "await_user"}}, decision)
+	m.renderSkillPreload(t.Context(), "s3", tools.ToolContext{Turn: tools.InvocationTurn{TurnSurfaceID: "workflow_compose"}}, decision)
 	got = m.SkillPreload("s3")
 	if got == nil || got.Body != "cmd:no cfg:bounded" {
-		t.Fatalf("await_user surface preload = %#v", got)
+		t.Fatalf("workflow_compose surface preload = %#v", got)
 	}
 }
 
