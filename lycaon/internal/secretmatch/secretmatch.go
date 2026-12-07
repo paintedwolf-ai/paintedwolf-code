@@ -72,8 +72,10 @@ type Matcher struct {
 	ignoredSource IgnoredSource
 	// remember admits rule-confirmed values to the evidence base.
 	remember RememberFunc
-	// screenCache remembers catalog-pass spans by content digest.
+	// screenCache remembers catalog-pass spans by content digest, least recently
+	// used first out within a byte budget.
 	screenCache *screenCache
+	catalogScan func(context.Context, string) []Match
 	// Zero window sizes use the defaults.
 	windowBytes  int
 	overlapBytes int

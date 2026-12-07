@@ -168,7 +168,7 @@ export function createChatGitBinding(options: ChatGitOptions) {
       ),
     );
   },
-  onCommit: async (message) => {
+  onCommit: async (message, options) => {
     const repoId = gitScopedRepoId();
     if (!repoId) return false;
     return runGitAction((pid) =>
@@ -179,6 +179,8 @@ export function createChatGitBinding(options: ChatGitOptions) {
         repoId,
         message,
         gitSessionId(),
+        undefined,
+        options?.sign ? { sign: true } : undefined,
       ),
     );
   },

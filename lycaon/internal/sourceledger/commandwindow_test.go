@@ -49,7 +49,7 @@ func openDiskLedger(t *testing.T) diskLedger {
 	// waits at its start for events on their way nor, closed and still owing a
 	// pass, waits out the settle period.
 	setWindowTimer(store.Commands, func() <-chan time.Time { return time.After(0) })
-	store.Commands.startQuietGrace, store.Commands.startQuietWait = 0, 0
+	store.Commands.startUnprovenGrace, store.Commands.startQuietWait = 0, 0
 	return diskLedger{store: store, sqlDB: sqlDB, contentDir: contentDir, root: root}
 }
 
@@ -408,7 +408,7 @@ func TestInterruptedWindowsSettleWhenAFreshProcessOpensOne(t *testing.T) {
 	// A new process holds no memory of either window.
 	fresh := New(ledger.sqlDB, ledger.contentDir, Timing{})
 	setWindowTimer(fresh.Commands, func() <-chan time.Time { return time.After(0) })
-	fresh.Commands.startQuietGrace, fresh.Commands.startQuietWait = 0, 0
+	fresh.Commands.startUnprovenGrace, fresh.Commands.startQuietWait = 0, 0
 	next, err := fresh.Commands.OpenCommandWindow(ctx, CommandWindowInput{
 		ProjectID: "p1", Roots: onDiskRoots(root), SessionID: "s2", Turn: 1,
 		ToolName: "command", CommandLine: "cargo build",

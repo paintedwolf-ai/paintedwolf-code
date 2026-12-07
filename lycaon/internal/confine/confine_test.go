@@ -93,12 +93,20 @@ func confinedStdout(t *testing.T, self string, c confine.Confinement, name strin
 	}
 	defer release()
 	c.Roots = liveBoundaryRoots(c.Roots...)
-	cmd, cleanup, err := confinetest.Command(context.Background(), self, name, args, c)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd, cleanup, err := confinetest.Command(ctx, self, name, args, c)
 	testutil.FailErr(t, "confine.Command failed", err)
 	defer cleanup()
 	var errBuf strings.Builder
 	cmd.Stderr = &errBuf
-	out, _ := cmd.Output()
+	out, runErr := cmd.Output()
+	if ctx.Err() != nil {
+		t.Fatalf("confinedStdout %s %v timed out (%v): stdout=%q stderr=%q err=%v", name, args, ctx.Err(), string(out), errBuf.String(), runErr)
+	}
+	if cmd.ProcessState == nil {
+		t.Fatalf("confinedStdout %s %v failed without process state: %v (stderr=%q)", name, args, runErr, errBuf.String())
+	}
 	return cmd.ProcessState.ExitCode(), string(out), errBuf.String()
 }
 

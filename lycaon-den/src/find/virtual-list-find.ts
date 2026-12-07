@@ -10,7 +10,7 @@ export function bindVirtualListFind<T>(options: {
   items: () => readonly T[];
   host: () => HTMLElement | undefined;
   enabled: () => boolean;
-  ownsCorpus?: boolean;
+  ownsCorpus?: boolean | (() => boolean);
   corpus?: (item: T) => string;
   search?: (item: T, query: string, sensitive: boolean, signal: AbortSignal) => Promise<VirtualListMatch[]>;
   reveal: (index: number, match: VirtualListMatch) => void;
@@ -31,10 +31,13 @@ export function bindVirtualListFind<T>(options: {
   const id = `virtual-list-find:${crypto.randomUUID()}`;
   createEffect(() => {
     const host = options.host();
-    return host && options.enabled() ? host : undefined;
-  }, (host) => {
-    if (!host) return;
-    return registerFindRevealHost({ id, ownsCorpus: options.ownsCorpus ?? true, hostEl: () => host,
+    if (!host || !options.enabled()) return undefined;
+    const ownsCorpus = typeof options.ownsCorpus === "function" ? options.ownsCorpus() : (options.ownsCorpus ?? true);
+    return { host, ownsCorpus };
+  }, (binding) => {
+    if (!binding) return;
+    const { host, ownsCorpus } = binding;
+    return registerFindRevealHost({ id, ownsCorpus, hostEl: () => host,
       isCollapsed: () => false, revealForFind: () => () => {}, remoteMatches: matches,
       revealRemoteMatch: index => {
         if (active === index) return;

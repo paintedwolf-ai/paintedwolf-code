@@ -1,4 +1,4 @@
-import { invalidateSourceQueries } from "./source-invalidation.ts";
+import { invalidateSourceHistory, invalidateSourceQueries } from "./source-invalidation.ts";
 import type { SourceChangesEvent } from "../../api/types.ts";
 import { noteReviewLanding } from "../review/review-live.ts";
 import { applyBufferSourceChanged, applyBufferSourceResync } from "../documents/buffer-live.ts";
@@ -18,7 +18,11 @@ export function applySourceChangesEvent(event: SourceChangesEvent): void {
   const projectWorkspace = event.workspace_kind === "project";
   if (projectWorkspace) {
     applySourceTreeChanges(event);
-    invalidateSourceQueries({ projectId: pid, workspaceId: event.workspace_id });
+    const scope = { projectId: pid, workspaceId: event.workspace_id };
+    invalidateSourceHistory(scope);
+    if (event.changes.length > 0 || event.resync || event.git_changed === true) {
+      invalidateSourceQueries(scope);
+    }
   }
   if (projectWorkspace && event.resync) applyBufferSourceResync(pid);
   for (const change of event.changes) {
@@ -58,5 +62,6 @@ export function requestSourceProjectionResync(projectId: string): void {
   requestWalkRefresh(pid);
   refreshWalkPreviews(pid);
   invalidateTurnDiffs(pid);
+  invalidateSourceHistory({ projectId: pid });
   invalidateSourceQueries({ projectId: pid });
 }
