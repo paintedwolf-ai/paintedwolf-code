@@ -72,11 +72,18 @@ class SessionTests(unittest.TestCase):
         owner.assert_not_called()
         self.assertEqual(query.call_args_list[1].args[0][:3], ['loginctl', 'show-session', '1'])
 
+    def test_ended_login_session_does_not_invalidate_live_graphical_session(self):
+        own = 'User=1000\nActive=yes\nRemote=no\nType=x11\nDesktop=GNOME\n'
+        with patch.object(environment.os, 'getuid', return_value=1000), self.listing(
+                ['1 1000 tester seat0', '17 1000 tester'], [own, {'exit_code': 1}, '1 1000 tester seat0']):
+            self.assertEqual(environment.graphical_session()['id'], '1')
+
     def test_missing_ambiguous_or_undescribed_sessions_are_refused(self):
         own = 'User=1000\nActive=yes\nRemote=no\nType=x11\nDesktop=GNOME\n'
         refusals = [patch.object(environment, 'query', return_value={'exit_code': 1, 'stdout': ''}),
                     self.listing(['bad;id 1000 tester'], []),
-                    self.listing(['1 1000 tester'], [{'exit_code': 1, 'stdout': ''}]),
+                    self.listing(['1 1000 tester'], [{'exit_code': 1, 'stdout': ''}, '1 1000 tester']),
+                    self.listing(['1 1000 tester'], [{'exit_code': 1, 'stdout': ''}, '2 1000 tester']),
                     self.listing(['1 1000 tester', '2 1000 tester'], [own, own]),
                     self.listing(['1 1001 other'], ['User=1001\nActive=yes\nRemote=no\nType=x11\nDesktop=GNOME\n'])]
         for index, query in enumerate(refusals):
