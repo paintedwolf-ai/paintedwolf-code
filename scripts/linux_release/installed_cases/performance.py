@@ -6,16 +6,12 @@ import math
 import os
 from pathlib import Path
 import platform
-import secrets
-import socket
 import shutil
 import statistics
 import subprocess
 import tempfile
 import time
 
-from ..campaign.runtime import unchanged
-from . import parallel_workload
 from .app import InstalledApp, process_identity, session_environment
 from .desktop_workflow_latency_gui import _invocation_succeeded, _open_turn, workflow_samples_gui
 from .provider import ProviderFixture
@@ -648,64 +644,6 @@ def parallel_limits() -> dict:
     return _declared('parallel', ('index_ready_ms', 'search_request_ms', 'scan_complete_ms'))
 
 
-def parallel_samples(binding: dict) -> dict:
-    """Run the shared parallel workload against the installed engine started standalone in a scratch home."""
-    engine = unchanged(binding, 'pw')
-    ceilings = parallel_limits()
-    with tempfile.TemporaryDirectory(prefix='paintedwolf-installed-parallel-') as directory:
-        root = Path(directory)
-        (root / 'home').mkdir()
-        token = secrets.token_hex(24)
-        with socket.socket() as probe:
-            probe.bind(('127.0.0.1', 0))
-            port = probe.getsockname()[1]
-        environment = {'PATH': '/usr/bin:/bin', 'HOME': str(root / 'home'), 'LANG': 'C.UTF-8',
-                       'LYCAON_ADDR': f'127.0.0.1:{port}', 'LYCAON_API_TOKEN': token}
-        with (root / 'engine.log').open('wb') as log:
-            process = subprocess.Popen([str(engine), 'serve'], env=environment, stdin=subprocess.DEVNULL,
-                                       stdout=log, stderr=log, start_new_session=True)
-        api = parallel_workload.API(f'http://127.0.0.1:{port}', token)
-        try:
-            deadline = time.monotonic() + 60
-            while True:
-                try:
-                    if api.call('GET', '/health')[0] == 200:
-                        break
-                except OSError:
-                    pass
-                if process.poll() is not None or time.monotonic() > deadline:
-                    raise CaseUnavailable('standalone installed engine did not become healthy')
-                time.sleep(0.25)
-            time.sleep(parallel_workload.ENGINE_SETTLE_SECONDS)
-            result = parallel_workload.run(api, root / 'fixture')
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=10)
-    measured = {'index_ready_ms': result.get('index_ready_ms'),
-                'search_request_ms': (result.get('search_request_ms') or {}).get('maximum'),
-                'scan_complete_ms': result.get('scan_complete_ms')}
-    failures = [{'metric': f'parallel.{key}', 'measured': value, 'absolute_limit': ceilings[key]}
-                for key, value in measured.items() if value is None or value > ceilings[key]]
-    if result['errors'] or result.get('scan_coverage_status') != 'complete':
-        failures.append({'metric': 'parallel.completion', 'errors': result['errors'][:8],
-                         'scan_coverage_status': result.get('scan_coverage_status')})
-    return {**result, 'parallel_limits': ceilings, 'failures': failures}
-
-
-def workflow_and_parallel_samples(binding: dict) -> tuple[dict, dict]:
-    observations, streams = workflow_samples_gui(binding)
-    parallel = parallel_samples(binding)
-    observations['parallel_index_search_scan'] = parallel
-    observations['failures'] = list(observations.get('failures') or []) + parallel['failures']
-    observations['remaining_requirements'] = [item for item in observations['remaining_requirements']
-                                              if item != 'parallel-index-search-scan']
-    return observations, streams
-
-
 def architecture_thresholds(native: str) -> dict:
     """The declared ceilings that judge this architecture; no regression budget before a qualified baseline."""
     return {'architecture': native, 'absolute_limits': limits(), 'launch_limits': launch_limits(),
@@ -721,7 +659,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     native = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     if platform.system() != 'Linux' or native != binding['artifact']['architecture']:
         raise CaseUnavailable('installed performance requires the selected native Linux architecture')
-    drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_and_parallel_samples,
+    drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_samples_gui,
                'memory-and-sustained-load': resource_samples}
     try:
         if case == 'architecture-specific-thresholds':

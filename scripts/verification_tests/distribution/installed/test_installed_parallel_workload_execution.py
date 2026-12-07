@@ -1,16 +1,14 @@
-"""Parallel index, search and scan run against a real HTTP engine and are judged against declared ceilings."""
+"""The shared parallel workload indexes, searches and scans one project concurrently against an engine API."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from linux_release.installed_cases import parallel_workload, performance
-from linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases import parallel_workload
 
-CEILINGS = {'index_ready_ms': 2000.0, 'search_request_ms': 100.0, 'scan_complete_ms': 30000.0}
 FILES = parallel_workload.DIRECTORIES * parallel_workload.FILES_PER_DIRECTORY
 
 
@@ -98,65 +96,6 @@ class ParallelWorkloadTests(unittest.TestCase):
         self.assertIn({'scan': 'deadline'}, result['errors'])
         self.assertNotIn('index_ready_ms', result)
         self.assertNotIn('scan_complete_ms', result)
-
-
-def measured(index=500.0, search=20.0, scan=20000.0, coverage='complete', errors=()):
-    return {'index_ready_ms': index, 'search_request_ms': {'maximum': search}, 'scan_complete_ms': scan,
-            'scan_coverage_status': coverage, 'errors': list(errors)}
-
-
-class InstalledParallelSampleTests(unittest.TestCase):
-    def measure(self, result, healthy=True):
-        process = MagicMock()
-        process.poll.return_value = None if healthy else 1
-        with patch.object(performance, 'unchanged', return_value=Path('/opt/paintedwolf/bin/pw')) as engine, \
-                patch.object(performance, 'parallel_limits', return_value=CEILINGS), \
-                patch.object(performance.subprocess, 'Popen', return_value=process) as popen, \
-                patch.object(parallel_workload.API, 'call', return_value=(200 if healthy else 503, {}, 1.0)), \
-                patch.object(parallel_workload, 'ENGINE_SETTLE_SECONDS', 0), \
-                patch.object(parallel_workload, 'run', return_value=result) as run:
-            facts = performance.parallel_samples({'install_root': '/opt/paintedwolf'})
-        return facts, engine, popen, process, run
-
-    def test_installed_engine_runs_standalone_in_a_scratch_home_and_is_stopped(self):
-        facts, engine, popen, process, run = self.measure(measured())
-        engine.assert_called_once_with({'install_root': '/opt/paintedwolf'}, 'pw')
-        argv, environment = popen.call_args.args[0], popen.call_args.kwargs['env']
-        self.assertEqual(argv, ['/opt/paintedwolf/bin/pw', 'serve'])
-        self.assertTrue(environment['HOME'].startswith(tempfile.gettempdir()))
-        self.assertEqual(run.call_args.args[0].token, environment['LYCAON_API_TOKEN'])
-        self.assertEqual(run.call_args.args[0].origin, 'http://' + environment['LYCAON_ADDR'])
-        process.terminate.assert_called_once_with()
-        self.assertEqual(facts['failures'], [])
-        self.assertEqual(facts['parallel_limits'], CEILINGS)
-
-    def test_every_metric_beyond_its_ceiling_or_missing_is_a_failure(self):
-        facts, *_ = self.measure(measured(index=2500.0, search=None, scan=31000.0))
-        self.assertEqual([(item['metric'], item['measured']) for item in facts['failures']],
-                         [('parallel.index_ready_ms', 2500.0), ('parallel.search_request_ms', None),
-                          ('parallel.scan_complete_ms', 31000.0)])
-
-    def test_errors_or_partial_scan_coverage_fail(self):
-        for result in (measured(errors=[{'scan': 'deadline'}]), measured(coverage='partial')):
-            with self.subTest(result=result):
-                facts, *_ = self.measure(result)
-                self.assertEqual([item['metric'] for item in facts['failures']], ['parallel.completion'])
-
-    def test_an_engine_that_never_becomes_healthy_is_unavailable_and_stopped(self):
-        with self.assertRaises(CaseUnavailable):
-            self.measure(measured(), healthy=False)
-
-    def test_workflow_case_carries_parallel_failures_and_drops_the_requirement(self):
-        gui = {'failures': [{'metric': 'prompt_settle_ms'}],
-               'remaining_requirements': ['parallel-index-search-scan', 'bialy-latency']}
-        parallel = {'failures': [{'metric': 'parallel.scan_complete_ms'}]}
-        with patch.object(performance, 'workflow_samples_gui', return_value=(gui, {'s': b''})), \
-                patch.object(performance, 'parallel_samples', return_value=parallel):
-            facts, streams = performance.workflow_and_parallel_samples({})
-        self.assertEqual(streams, {'s': b''})
-        self.assertEqual(facts['parallel_index_search_scan'], parallel)
-        self.assertEqual([item['metric'] for item in facts['failures']], ['prompt_settle_ms', 'parallel.scan_complete_ms'])
-        self.assertEqual(facts['remaining_requirements'], ['bialy-latency'])
 
 
 if __name__ == '__main__':

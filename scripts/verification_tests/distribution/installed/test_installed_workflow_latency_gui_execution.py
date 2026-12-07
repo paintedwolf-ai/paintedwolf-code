@@ -148,7 +148,6 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
                 ),
             ),
             mock.patch.object(wlg.time, "monotonic", side_effect=mono),
-            mock.patch.object(performance, "parallel_samples", return_value={"failures": []}),
         ):
             res = performance.execute(BINDING, "performance", "workflow-and-bialy-latency", root)
         doc = json.loads((root / "performance" / "workflow-and-bialy-latency" / "execution.json").read_text())
@@ -167,7 +166,6 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             self.assertEqual(obs["sub_assertions"]["protected_gui_workflow_turn_latency"], "passed")
             self.assertIn("unverified", obs["sub_assertions"]["bialy_decision_latency"])
             self.assertNotIn("GUI-responsiveness", obs["remaining_requirements"])
-            self.assertNotIn("parallel-index-search-scan", obs["remaining_requirements"])
             self.assertEqual(obs["measurements_ms"]["session.prepare"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
             self.assertEqual(obs["measurements_ms"]["prompt.settle"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
 
