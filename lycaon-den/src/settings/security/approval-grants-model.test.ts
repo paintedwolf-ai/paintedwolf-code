@@ -192,9 +192,10 @@ describe("savedApprovalRowView property over every wire ApprovalGrantCategory", 
     const scopes: readonly ApprovalGrant["scope"][] = ["chat", "project", "device"];
     const trialsPerCategory = 6;
 
-    expect(allApprovalGrantCategories.length).toBeGreaterThan(0);
+    const categories = allApprovalGrantCategories();
+    expect(categories.length).toBeGreaterThan(0);
 
-    for (const category of allApprovalGrantCategories) {
+    for (const category of categories) {
       for (let trial = 0; trial < trialsPerCategory; trial++) {
         const scope = scopes[trial % scopes.length]!;
         const withCommand = trial % 2 === 0;
