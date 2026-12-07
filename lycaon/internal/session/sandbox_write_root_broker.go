@@ -223,7 +223,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	}
 
 	autoGrant := !in.AfterRefusal && (verdict != gate.Ask || (b.ApprovalsDisabled != nil && b.ApprovalsDisabled(projectDir)))
-	if autoGrant && len(creations) == 0 {
+	if autoGrant && !in.CreateDirectory {
 		if b.Authority != nil {
 			grant := writeRootChatGrant(hitl.ProposedAction{
 				Scope: hitl.ActionScope{

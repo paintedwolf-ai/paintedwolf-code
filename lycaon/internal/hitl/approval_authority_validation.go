@@ -356,6 +356,12 @@ func (p *ApprovalPlan) validateDirectoryScopes() error {
 		if primary == nil {
 			return fmt.Errorf("option %q directory differs from its authority", option.ID)
 		}
+		if primary.Access == pathgrant.AccessWrite && strings.HasPrefix(option.Coverage, CoverageReadsOfTree(option.DirectoryScope)) {
+			return fmt.Errorf("option %q directory differs from its authority", option.ID)
+		}
+		if primary.Access == pathgrant.AccessRead && strings.HasPrefix(option.Coverage, CoverageWritesTo(option.DirectoryScope)) {
+			return fmt.Errorf("option %q directory differs from its authority", option.ID)
+		}
 		for _, delta := range option.Authority {
 			if delta.Grant != nil && delta.Grant.Predicate.Path == nil {
 				return fmt.Errorf("option %q directory lease has no path authority", option.ID)
