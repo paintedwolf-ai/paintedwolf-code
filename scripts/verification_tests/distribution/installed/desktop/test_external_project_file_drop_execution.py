@@ -22,6 +22,7 @@ class ExternalProjectDrop(unittest.TestCase):
         path = Path("/tmp/source file.md")
         with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": repository}), mock.patch("builtins.print") as output:
             gtk_source.serve(path)
+            self.assertEqual(gi.require_version.call_args_list, [mock.call("Gdk", "3.0"), mock.call("Gtk", "3.0")])
             event, offer = tile.connect.call_args.args
             self.assertEqual(event, "drag-data-get")
             self.assertEqual(json.loads(output.call_args.args[0]), {"event": "ready", "x": 60, "y": 35})
