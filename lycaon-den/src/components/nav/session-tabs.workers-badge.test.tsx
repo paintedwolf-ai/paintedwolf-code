@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@solidjs/testing-library";
-import type { BoardView, WorkerTask } from "../../api/types.ts";
+import type { BoardView, Session, WorkerTask } from "../../api/types.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createSessionTabs } from "./session-tabs.tsx";
@@ -19,6 +19,14 @@ function task(overrides: Partial<WorkerTask> & Pick<WorkerTask, "id">): WorkerTa
 describe("session-tabs Workers badge chip and accessible name", () => {
   it("shows a numeric count on the chip and 'Workers, 1 need you' as the accessible name, excluding other chats' nested workers", () => {
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession({
+      id: "root-1",
+      project_id: "proj-1",
+      status: "idle",
+      posture: "build",
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    } as Session);
     appStore.actions.setWorkers([
       task({
         id: "job-child",
@@ -48,7 +56,11 @@ describe("session-tabs Workers badge chip and accessible name", () => {
         status: "running",
       }),
     ]);
-    appStore.actions.setPendingCheckpoints("root-1", 0, 0, [
+    appStore.actions.setPendingCheckpoints(
+      "root-1",
+      appStore.state.sessionViewEpoch,
+      appStore.state.checkpointEventEpoch,
+      [
       {
         checkpointId: "cp-gc",
         sessionId: "gc-1",
