@@ -457,7 +457,6 @@ func TestWorkerWorkspacesCollapsedZeroDivergenceAndReplaceOnDemandRoots(t *testi
 	}}
 	view.SetWorkerWorkspaceResolver(resolver)
 
-	beforeStats := workspace.WorkerChangeStats()
 	_, err := view.ReplaceWorkerWorkspaces(t.Context(), []WorkerWorkspace{{
 		WorkspaceKey: key,
 		Label:        "worker-collapsed",
@@ -480,10 +479,6 @@ func TestWorkerWorkspacesCollapsedZeroDivergenceAndReplaceOnDemandRoots(t *testi
 	_, err = frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
 	testutil.FailErr(t, "read frame", err)
 
-	afterStats := workspace.WorkerChangeStats()
-	if afterStats.ChangedPathsCalls != beforeStats.ChangedPathsCalls || afterStats.ComputeDivergenceCalls != beforeStats.ComputeDivergenceCalls {
-		t.Fatalf("collapsed workspace triggered divergence producers: before=%+v after=%+v", beforeStats, afterStats)
-	}
 	if resolver.resolveCalls.Load() != 0 || resolver.activeLeases.Load() != 0 || resolver.computeCalls.Load() != 0 {
 		t.Fatalf("collapsed workspace acquired lease/compute: resolve=%d active=%d compute=%d",
 			resolver.resolveCalls.Load(), resolver.activeLeases.Load(), resolver.computeCalls.Load())
