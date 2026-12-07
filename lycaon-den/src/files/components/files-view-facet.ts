@@ -7,7 +7,7 @@ type TreeEntry = { rootId: string; path: string; kind: string; workspaceKey?: st
 
 /**
  * What the files stage shows: its editor or diff, and the tree's selected folder while the tree is shown.
- * Interim D16 guard (WW06): never report worker files or folders as project targets; WW07 replaces this with positive worker facets.
+ * Guard: never report worker files or folders as project targets; dedicated worker facets handle worker selection separately.
  */
 export function filesViewFacet(buffer: FileBuffer | null | undefined, treeShown: boolean, entry: TreeEntry): ViewFacet {
   const facet: ViewFacet = {};

@@ -67,21 +67,21 @@ export type FileBuffer = {
   documentRevision: number | null;
   /** Worker whose live overlay serves this read-only view. */
   jobId?: string;
-  /** Worker workspace key (D8) addressing this private worker working lane. */
+  /** Worker workspace key addressing this worker's own copy of the project. */
   workspaceKey?: string;
   /** Incarnation token of the worker workspace when resolved/loaded. */
   incarnation?: string;
-  /** Human label for the worker workspace (D12). */
+  /** Human label for the worker workspace. */
   workerLabel?: string;
-  /** Display prefix for Copy path ("", or "@label/" for non-primary roots) (D15). */
+  /** Display prefix for Copy path ("", or "@label/" for non-primary roots). */
   workerDisplayPrefix?: string;
-  /** Structured change kind in this worker workspace (D11/D12). */
+  /** Structured change kind in this worker workspace. */
   workerChange?: WorkerWorkspaceChangeKind;
-  /** Previous path when workerChange is renamed (D11/D12). */
+  /** Previous path when workerChange is renamed. */
   workerRenamedFrom?: string;
-  /** True when change status could not be computed for this worker workspace (D12). */
+  /** True when change status could not be computed for this worker workspace. */
   workerChangesUnavailable?: boolean;
-  /** Typed lifecycle fault on an open worker document (D21/D22). */
+  /** Typed lifecycle fault on an open worker document. */
   workerFault?: "replaced" | "cleared" | "gone" | "volume_unavailable" | null;
   /** Scroll and emphasis target, cleared after presentation. */
   revealLine?: number | null;

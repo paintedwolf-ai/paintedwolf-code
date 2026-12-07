@@ -27,10 +27,10 @@ type sourceViewRead struct {
 }
 
 type sourceReadNavigation struct {
-	tree            *sourcetree.View
-	treeInitialized bool
-	treeIntent      wire.SourceTreeIntent
-	roots           []wire.ProjectRoot
+	tree               *sourcetree.View
+	treeInitialized    bool
+	treeIntent         wire.SourceTreeIntent
+	roots              []wire.ProjectRoot
 	outside            []wire.SourceChatLocation
 	workers            []wire.WorkerWorkspaceDescriptor
 	workersUnavailable bool

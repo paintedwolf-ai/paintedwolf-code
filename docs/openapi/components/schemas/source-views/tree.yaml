@@ -175,9 +175,9 @@ components:
         worker_workspaces:
           type: "array"
           description: >
-            The view's chat family's visible private worker working lanes, in
-            tree order after outside locations. Populated when include_workers
-            is enabled on the tree intent.
+            The view's chat family's visible worker workspaces, in tree order
+            after outside locations. Populated when include_workers is enabled
+            on the tree intent.
           items:
             $ref: "../session/worker-workspaces.yaml#/components/schemas/WorkerWorkspaceDescriptor"
         workers_unavailable:

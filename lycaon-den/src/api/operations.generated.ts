@@ -678,6 +678,7 @@ export const API_OPERATIONS = {
   replaceProjectManagedSecretValue: { method: "PUT", path: "/v1/projects/{id}/secrets/{secret_id}/value" },
   replaceProjectSource: { method: "PUT", path: "/v1/projects/{id}/source", query: [
     {"name":"session_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   replaceProjectView: { method: "PUT", path: "/v1/projects/{id}/view" },

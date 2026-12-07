@@ -22,15 +22,15 @@ export type FlatTreeRow = {
   workspaceKey?: string;
   /** True when this row represents a worker workspace top-level node. */
   isWorkspace?: boolean;
-  /** Lifecycle state of a worker workspace row (D9). */
+  /** Lifecycle state of a worker workspace row. */
   workspaceState?: WorkerWorkspaceState;
   /** Current opaque incarnation token for a ready worker workspace. */
   incarnation?: string;
-  /** Change summary counts on a disclosed worker workspace row (D11). */
+  /** Change summary counts on a disclosed worker workspace row. */
   changeSummary?: WorkerWorkspaceChangeSummary;
   /** True when structured change marks could not be computed for a disclosed worker workspace. */
   changesUnavailable?: boolean;
-  /** Structured change kind for a file inside a worker workspace (D11). */
+  /** Structured change kind for a file inside a worker workspace. */
   workerChange?: WorkerWorkspaceChangeKind;
   /** Previous root-relative path when workerChange is renamed and known. */
   renamedFrom?: string;

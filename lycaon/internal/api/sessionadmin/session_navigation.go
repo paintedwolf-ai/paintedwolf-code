@@ -105,7 +105,7 @@ func (s *Navigation) ResolveNavigationWorkspace(
 }
 
 // ResolveNavigationJob resolves navigation references for jobID using live
-// intent (no rebuild, no retention touch) and session-family membership (D17).
+// intent (no rebuild, no retention touch) and session-family membership.
 func (s *Navigation) ResolveNavigationJob(
 	ctx context.Context,
 	person people.Person,
@@ -138,11 +138,11 @@ func (s *Navigation) ResolveNavigationJob(
 	if !ok || task == nil || task.ProjectID != p.ID {
 		return unavailable("", "")
 	}
-	// Reviewer jobs resolve to their subject checkpoint, never to the project (D17).
+	// Reviewer jobs resolve to their subject checkpoint, never to the project.
 	if subjectID := strings.TrimSpace(task.ReviewOf); subjectID != "" {
 		return s.resolveReviewerNavigation(p, jobID, subjectID, refs, unavailable)
 	}
-	// Shared-scope workers resolve against the project trunk (D17).
+	// Shared-scope workers resolve against the project trunk.
 	if !task.EffectiveScope().IsWrite() {
 		out := s.sourceWorkspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, refs)
 		for i := range out {
@@ -175,6 +175,8 @@ func (s *Navigation) ResolveNavigationJob(
 				return unavailable(key, wire.NavigationUnavailableReasonWorkspaceGone)
 			case workerworkspace.FaultVolumeUnavailable:
 				return unavailable(key, wire.NavigationUnavailableReasonVolumeUnavailable)
+			case workerworkspace.FaultReplaced, workerworkspace.FaultUnavailable:
+				return unavailable(key, "")
 			case workerworkspace.FaultNotFound:
 				return unavailable("", "")
 			}

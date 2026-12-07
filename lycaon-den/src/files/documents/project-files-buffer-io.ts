@@ -71,7 +71,7 @@ export function markFilesBufferLoading(projectId: string, key: FileBufferKey): v
   });
 }
 
-/** Records a worker workspace lifecycle fault while preserving last-loaded bytes (D21, D22). */
+/** Records a worker workspace lifecycle fault while preserving last-loaded bytes. */
 export function applyFilesBufferWorkerFault(
   projectId: string,
   key: FileBufferKey,

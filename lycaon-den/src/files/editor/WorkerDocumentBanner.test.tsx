@@ -50,7 +50,7 @@ function openWorkerBuffer(overrides: Partial<Parameters<typeof openFilesBuffer>[
   return projectFilesState("p1").byKey[key]!;
 }
 
-describe("WorkerDocumentBanner & read-only worker chrome (D12, D15, D21, D22)", () => {
+describe("WorkerDocumentBanner & read-only worker chrome", () => {
   beforeEach(() => {
     clearFilesStoresForTests();
     clearWorkerWorkspacesForTests();
@@ -58,7 +58,7 @@ describe("WorkerDocumentBanner & read-only worker chrome (D12, D15, D21, D22)", 
     addToChat.mockClear();
   });
 
-  it("renders '<label> · read-only', change statuses, and D15 Copy path format", () => {
+  it("renders '<label> · read-only', change statuses, and worker Copy path format", () => {
     const buf = openWorkerBuffer({
       workerLabel: "Audit imports",
       workerDisplayPrefix: "@R2/",
@@ -197,7 +197,7 @@ describe("WorkerDocumentBanner & read-only worker chrome (D12, D15, D21, D22)", 
     expect(screen.getByTestId("files-editor-worker-gone").textContent).toContain("No longer available");
   });
 
-  it("enforces D15 action boundaries: no external openIn and no mutation menu items on worker targets", () => {
+  it("enforces worker action boundaries: no external openIn and no mutation menu items on worker targets", () => {
     recordWorkerWorkspaces("p1", [
       {
         workspace_key: "ws-1",

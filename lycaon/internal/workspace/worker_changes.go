@@ -18,10 +18,10 @@ import (
 )
 
 // ErrWorkerTreeChangesUnsupported reports a worker branch whose tree kind has
-// no structured divergence producer (D11).
+// no structured divergence producer.
 var ErrWorkerTreeChangesUnsupported = errors.New("worker tree divergence producer unavailable")
 
-// WorkerChangeKind classifies a changed file inside a worker workspace (D11).
+// WorkerChangeKind classifies a changed file inside a worker workspace.
 type WorkerChangeKind string
 
 const (
@@ -38,7 +38,7 @@ type WorkerFileChange struct {
 	RenamedFrom string
 }
 
-// WorkerTreeChangeSet is the structured divergence for a live worker branch (D11).
+// WorkerTreeChangeSet is the structured divergence for a live worker branch.
 type WorkerTreeChangeSet struct {
 	Files           []WorkerFileChange
 	Deleted         int
@@ -50,8 +50,7 @@ var (
 	workerChangedPathsCalls atomic.Int64
 )
 
-// WorkerChangeProducerStats reports cumulative structured producer invocations
-// for V2 verification.
+// WorkerChangeProducerStats reports cumulative structured producer invocations.
 type WorkerChangeProducerStats struct {
 	ComputeDivergenceCalls int64
 	ChangedPathsCalls      int64
@@ -66,7 +65,7 @@ func WorkerChangeStats() WorkerChangeProducerStats {
 }
 
 // ComputeWorkerTreeChanges computes structured file change marks for a live
-// worker branch against its own base (D11).
+// worker branch against its own base.
 //
 // Layered branches use consumer.ComputeDivergence (preserving added, changed,
 // renamed with previous path, and deleted counts). Materialized branches use
@@ -196,7 +195,7 @@ func ComputeWorkerTreeChanges(ctx context.Context, branchRoot string, roots []pr
 			case statErr != nil:
 				return WorkerTreeChangeSet{}, statErr
 			case live.IsDir():
-				// Directories are never marked themselves (D11).
+				// Directories are never marked themselves.
 				continue
 			default:
 				out.Files = append(out.Files, WorkerFileChange{

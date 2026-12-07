@@ -33,7 +33,7 @@ export type FilesContextTarget =
       deleted?: boolean;
       /** The chat location holding the row; its addresses are outside-namespace paths. */
       outsideLocation?: string;
-      /** Worker workspace key when the row belongs to a private worker working lane. */
+      /** Worker workspace key when the row belongs to a worker's own copy of the project. */
       workspaceKey?: string;
     }
   | { surface: "tree-background" }

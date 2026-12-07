@@ -34,7 +34,7 @@ type RootPath struct {
 }
 
 // ChangeMarks is an immutable snapshot of structured change marks for a
-// disclosed worker workspace (D11).
+// disclosed worker workspace.
 type ChangeMarks struct {
 	Files       map[RootPath]FileChangeMark
 	Dirs        map[RootPath]bool
@@ -81,7 +81,7 @@ func BuildChangeMarks(set workspace.WorkerTreeChangeSet) *ChangeMarks {
 }
 
 // UnavailableChangeMarks constructs a ChangeMarks snapshot reporting that the
-// structured divergence producer failed or did not handle the tree kind (D11).
+// structured divergence producer failed or did not handle the tree kind.
 func UnavailableChangeMarks() *ChangeMarks {
 	return &ChangeMarks{
 		Unavailable: true,
@@ -130,7 +130,7 @@ type ChangeProducer func(ctx context.Context, branchRoot string, roots []project
 
 // ChangeCoalescer runs at most one divergence computation at a time for one
 // disclosed worker workspace binding. Bursts of triggers arriving while a
-// computation is in flight coalesce into at most one rerun (D11, V2).
+// computation is in flight coalesce into at most one rerun.
 type ChangeCoalescer struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
