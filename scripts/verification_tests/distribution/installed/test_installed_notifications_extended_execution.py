@@ -368,7 +368,7 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             return node
 
         send, settings = button("Send test notification"), button("Settings")
-        with mock.patch.object(ne, "DesktopUI", return_value=ui):
+        with mock.patch.object(ne, "DesktopUI", return_value=ui), mock.patch.object(ne, "dismiss_first_run_gate", return_value=[]):
             ui.descendants.return_value = [settings, send]
             self.assertTrue(ne._open_notifications_settings_and_trigger(_FakeApp())["clicked_send_test"])
             settings.queryAction.assert_not_called()
@@ -432,6 +432,7 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
 
         with (
             mock.patch.object(ne, "DesktopUI", _FakeUI),
+            mock.patch.object(ne, "dismiss_first_run_gate", return_value=[]),
             mock.patch.object(ne.time, "sleep", return_value=None),
         ):
             steps = ne._open_notifications_settings_and_trigger(_FakeApp())
