@@ -494,6 +494,50 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 chat._background_owned_window(ui, {}, 'xdotool', {'pid': 13})
         run.assert_not_called()
 
+    def test_held_completion_only_renames_a_released_final_reply(self):
+        provider = chat._HeldCompletion()
+        with (
+            mock.patch.object(provider.release, 'wait', side_effect=[True, False]) as wait,
+            mock.patch.object(chat.ProviderFixture, 'completion', side_effect=[
+                {'choices': [{'message': {'content': None}}]},
+                {'choices': [{'message': {'content': 'Fixture complete.'}}]},
+                {'choices': [{'message': {'content': 'Fixture complete.'}}]},
+            ]),
+        ):
+            self.assertIsNone(provider.completion({})['choices'][0]['message']['content'])
+            self.assertFalse(provider.finished.is_set())
+            self.assertEqual(provider.completion({})['choices'][0]['message']['content'], chat._RESULT)
+            self.assertTrue(provider.finished.is_set())
+            with self.assertRaisesRegex(ValueError, 'did not release'):
+                provider.completion({})
+        self.assertEqual(wait.call_args_list, [mock.call(30), mock.call(30)])
+
+    def test_background_window_requires_an_observed_focus_change(self):
+        ui = mock.MagicMock()
+        ui._active_x11_window.side_effect = ['owned', 'owned', 'other']
+        with (
+            mock.patch.object(chat.subprocess, 'run') as run,
+            mock.patch.object(chat.time, 'monotonic', side_effect=[0, 1, 2]),
+            mock.patch.object(chat.time, 'sleep'),
+        ):
+            self.assertEqual(chat._background_owned_window(ui, {}, 'xdotool', {}), 'owned')
+        run.assert_called_once_with(['xdotool', 'windowminimize', 'owned'], env={},
+                                    capture_output=True, check=True, timeout=5)
+
+    def test_reply_requires_visible_exact_accessible_content(self):
+        ui, node = mock.MagicMock(), mock.MagicMock()
+        node.name = chat._RESULT
+        self.assertTrue(chat._shows_fixture_reply(ui, node))
+        ui.visible.return_value = False
+        self.assertFalse(chat._shows_fixture_reply(ui, node))
+        ui.visible.return_value = True
+        node.name = ''
+        node.getRole.return_value = -1
+        self.assertFalse(chat._shows_fixture_reply(ui, node))
+        node.getRole.return_value = ui.api.ROLE_TEXT
+        node.queryText.side_effect = NotImplementedError
+        self.assertFalse(chat._shows_fixture_reply(ui, node))
+
     def test_finished_notice_requires_an_app_delivered_actionable_identity(self):
         event = {'method': 'Notify', 'summary': 'Painted Wolf Code', 'body': 'Finished — Fixture',
                  'id': 12, 'replaces_id': 0, 'actions': ['default', 'Open']}
