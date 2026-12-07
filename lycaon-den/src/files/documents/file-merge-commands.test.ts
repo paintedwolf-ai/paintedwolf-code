@@ -14,10 +14,18 @@ const editorReplicaMock = vi.fn();
 vi.mock("./editor-document.ts", () => ({
   resolveEditorConflict: (...args: unknown[]) => resolveEditorConflictMock(...args),
   editorReplica: (...args: unknown[]) => editorReplicaMock(...args),
+  discardEditorDocument: vi.fn(),
+  evictEditorDocument: vi.fn(),
+  scheduleEditorDocumentDraft: vi.fn(),
+  flushEditorDocumentDraft: vi.fn(async () => undefined),
+  forgetEditorDocument: vi.fn(),
+  retainEditorDocument: vi.fn(),
 }));
 
 vi.mock("./files-draft-sync.ts", () => ({
   flushFilesDraftSyncFor: vi.fn(),
+  cancelFilesDraftSyncFor: vi.fn(),
+  resetFilesDraftSyncForTests: vi.fn(),
 }));
 
 const PROJECT_ID = "p1";
@@ -52,6 +60,7 @@ function sourceResponse(content = "theirs"): ProjectSourceReadResponse {
 }
 
 function makeHarness(bufferOverrides: Partial<FileBuffer> = {}) {
+  resetProjectFilesForTests();
   const key = openFilesBuffer(PROJECT_ID, {
     rootId: "r1",
     rootLabel: "repo",
