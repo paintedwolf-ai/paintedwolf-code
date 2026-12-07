@@ -80,7 +80,7 @@ export function buildPagedTreeModel(roots: readonly TreeRoot[], count: number,
   if (roots.length === 1 && source.get(0)?.address.path === "." && !source.get(0)?.address.workspace_key) {
     ends.set(0, firstExtraStart ?? count);
   }
-  return buildTreeRowsModel(roots, count, source, ends, drafts, outsideStart, workersStart);
+  return buildTreeRowsModel(roots, count, source, ends, drafts, outsideStart, workersStart, workersUnavailable);
 }
 
 /** Root metadata remains navigable before a host connection is available. */
@@ -95,7 +95,7 @@ function isNavigableRow(row: SourceTreeRow): boolean {
 }
 
 function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: Map<number, SourceTreeRow>,
-  ends: Map<number, number>, drafts: readonly TreeDraft[], outsideStart?: number, workersStart?: number): PagedTreeModel {
+  ends: Map<number, number>, drafts: readonly TreeDraft[], outsideStart?: number, workersStart?: number, workersUnavailable = false): PagedTreeModel {
   const labels = new Map(roots.map(root => [root.id, root.label]));
   const addresses = new Map<string, number>();
   for (const [index, row] of source) {
