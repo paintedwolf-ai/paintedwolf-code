@@ -10,7 +10,6 @@ type Observation struct {
 	Count      int
 	Available  bool
 	ids        map[uintptr]struct{}
-	ByFDClass  [fdClassCount]int
 }
 
 func confirmOpen() bool {

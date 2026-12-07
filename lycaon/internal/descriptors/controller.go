@@ -50,7 +50,6 @@ type Snapshot struct {
 	Identified int
 	Reserved   int
 	ByClass    [classCount]int
-	ByFDClass  [fdClassCount]int
 	Sampled    bool
 	SampleTime time.Time
 	Pressure   bool
@@ -110,7 +109,6 @@ func (c *Controller) refreshLocked() {
 		return
 	}
 	s.Measured = observed.Count
-	s.ByFDClass = observed.ByFDClass
 	if s.NativeSoft > 0 {
 		occupied := uint64(max(0, s.Measured))
 		if occupied+criticalReserve+margin >= s.NativeSoft {
@@ -126,12 +124,7 @@ func (c *Controller) refreshLocked() {
 		}
 	}
 
-	s.Identified = 0
-	for id := range c.known {
-		if _, ok := observed.ids[id]; ok {
-			s.Identified++
-		}
-	}
+	s.Identified = c.identified(observed.ids)
 	s.Unmanaged = max(0, s.Measured-s.Identified)
 	s.SampleTime = now
 	// The OS population includes inherited and opaque native handles. Counting
@@ -154,6 +147,16 @@ func (c *Controller) refreshLocked() {
 	default:
 		c.clearSamples = 0
 	}
+}
+
+func (c *Controller) identified(ids map[uintptr]struct{}) int {
+	count := 0
+	for id := range c.known {
+		if _, ok := ids[id]; ok {
+			count++
+		}
+	}
+	return count
 }
 
 func (c *Controller) Snapshot() Snapshot {

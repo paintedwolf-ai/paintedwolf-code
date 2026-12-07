@@ -264,23 +264,24 @@ func RecordRuntimeSample(gauges map[string]int64) {
 	}
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
+	measured, observedAt := captureRuntimeGauges(gauges)
 	capture.record(PerformanceRecord{
-		Time: time.Now().UTC(), Kind: "runtime",
+		Time: observedAt.UTC(), Kind: "runtime",
 		Runtime: &RuntimeSample{
 			HeapAllocBytes: mem.HeapAlloc, HeapInUseBytes: mem.HeapInuse,
 			HeapObjects: mem.HeapObjects, StackInUseBytes: mem.StackInuse,
 			Goroutines: runtime.NumGoroutine(), GCCount: mem.NumGC,
-			GCPauseTotalNS: mem.PauseTotalNs, Gauges: captureRuntimeGauges(gauges),
+			GCPauseTotalNS: mem.PauseTotalNs, Gauges: measured,
 		},
 	})
 }
 
-func captureRuntimeGauges(in map[string]int64) map[string]int64 {
+func captureRuntimeGauges(in map[string]int64) (map[string]int64, time.Time) {
 	out := make(map[string]int64, len(in))
 	for key, value := range in {
 		out[key] = value
 	}
-	state := descriptors.Process().Snapshot()
+	state, classes := descriptors.Process().PerformanceSnapshot()
 	gauge := "process_fds"
 	if runtime.GOOS == "windows" {
 		gauge = "process_handles"
@@ -297,7 +298,7 @@ func captureRuntimeGauges(in map[string]int64) map[string]int64 {
 	for class, count := range state.ByClass {
 		out["descriptor_reserved_"+descriptors.Class(class).String()] = int64(count)
 	}
-	for class, count := range state.ByFDClass {
+	for class, count := range classes {
 		if count > 0 {
 			out["process_fd_class_"+descriptors.FDClass(class).String()] = int64(count)
 		}

@@ -1,9 +1,11 @@
 package descriptors
 
 import (
+	"os"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClassifyFDTargetBoundedAndPrivacySafe(t *testing.T) {
@@ -52,22 +54,28 @@ func TestClassifyFDTargetBoundedAndPrivacySafe(t *testing.T) {
 	}
 }
 
-func TestObserveNativeLinuxPopulatesFDClasses(t *testing.T) {
+func TestPerformanceSnapshotSamplesFreshFDsWithoutChangingAdmissionCensus(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux /proc/self/fd classification only")
 	}
-	obs := ObserveNative()
-	if !obs.Available || obs.Count <= 0 {
-		t.Fatalf("ObserveNative() = %+v, want available with count > 0", obs)
+	now := time.Now()
+	controller := newController(func() Observation { return Observation{Count: 1, Available: true, limit: policyCeiling} }, func() time.Time { return now })
+	before := controller.Snapshot()
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer read.Close()
+	defer write.Close()
+	observed, classes := controller.PerformanceSnapshot()
 	total := 0
-	for _, n := range obs.ByFDClass {
-		if n < 0 {
-			t.Fatalf("negative FD class count in %+v", obs.ByFDClass)
-		}
-		total += n
+	for _, count := range classes {
+		total += count
 	}
-	if total != obs.Count {
-		t.Fatalf("sum(ByFDClass) = %d, want obs.Count = %d", total, obs.Count)
+	if !observed.Sampled || observed.Measured != total || classes[FDClassPipe] < 2 || observed.Measured <= before.Measured {
+		t.Fatalf("fresh census = %+v, classes = %v, before = %+v", observed, classes, before)
+	}
+	if after := controller.Snapshot(); after != before {
+		t.Fatalf("performance capture changed admission: before = %+v, after = %+v", before, after)
 	}
 }

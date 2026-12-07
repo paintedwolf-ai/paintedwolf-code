@@ -1,40 +1,20 @@
 package descriptors
 
-import (
-	"os"
-	"path/filepath"
-	"strconv"
-)
+func countNativeFDs() (map[uintptr]struct{}, bool) { return countDirectory("/proc/self/fd", nil) }
 
-func countNativeFDs() (map[uintptr]struct{}, [fdClassCount]int, bool) {
-	return countClassifiedDirectory("/proc/self/fd")
-}
-
-func countClassifiedDirectory(path string) (map[uintptr]struct{}, [fdClassCount]int, bool) {
+// PerformanceSnapshot takes a fresh classified census for an enabled capture.
+// Admission keeps its cached, count-only sample.
+func (c *Controller) PerformanceSnapshot() (Snapshot, [fdClassCount]int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refreshLocked()
+	state := c.state
 	var classes [fdClassCount]int
-	dir, err := os.Open(path) // #nosec G304 -- procfs descriptor directory
-	if err != nil {
-		return nil, classes, false
-	}
-	defer func() { _ = dir.Close() }()
-	names, err := dir.Readdirnames(-1)
-	if err != nil {
-		return nil, classes, false
-	}
-	selfFD := int(dir.Fd())
-	ids := make(map[uintptr]struct{}, len(names))
-	for _, name := range names {
-		id, err := strconv.Atoi(name)
-		if err != nil || id == selfFD {
-			continue
-		}
-		ids[uintptr(id)] = struct{}{}
-		target, linkErr := os.Readlink(filepath.Join(path, name))
-		if linkErr != nil {
-			classes[FDClassOther]++
-			continue
-		}
-		classes[ClassifyFDTarget(target)]++
-	}
-	return ids, classes, true
+	ids, ok := countDirectory("/proc/self/fd", &classes)
+	state.SampleTime = c.now()
+	state.Sampled = ok
+	state.Measured = len(ids)
+	state.Identified = c.identified(ids)
+	state.Unmanaged = max(0, state.Measured-state.Identified)
+	return state, classes
 }
