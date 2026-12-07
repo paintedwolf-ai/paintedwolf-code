@@ -146,27 +146,17 @@ func TestCountLiveNamespaceProcesses(t *testing.T) {
 	}
 }
 
-func TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker(t *testing.T) {
-	if os.Getenv("PW_TEST_RELAUNCH_MARKER_HELPER") != "1" {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker$")
-		cmd.Env = append(os.Environ(), "PW_TEST_RELAUNCH_MARKER_HELPER=1")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("relaunch error helper failed: %v\n%s", err, out)
-		}
-		return
-	}
-
+func runRelaunchErrorMarkerHelper() int {
 	r, w, err := os.Pipe()
 	if err != nil {
-		os.Exit(11)
+		return 11
 	}
 	defer func() { _ = r.Close() }()
 	defer func() { _ = w.Close() }()
 
 	dupFD, err := unix.FcntlInt(w.Fd(), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
-		os.Exit(12)
+		return 12
 	}
 	marker := os.NewFile(uintptr(dupFD), "lineage-marker-child")
 
@@ -181,16 +171,30 @@ func TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker(t *testing.T) {
 		return err
 	}()
 	if relaunchErr == nil {
-		os.Exit(13)
+		return 13
 	}
 	if !openBeforeClose {
-		os.Exit(14)
+		return 14
 	}
 	if _, err := unix.FcntlInt(uintptr(dupFD), unix.F_GETFD, 0); !errors.Is(err, syscall.EBADF) {
-		os.Exit(15)
+		return 15
 	}
 	if _, err := unix.FcntlInt(w.Fd(), unix.F_GETFD, 0); err != nil {
-		os.Exit(16)
+		return 16
 	}
-	os.Exit(0)
+	return 0
+}
+
+func TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker(t *testing.T) {
+	if os.Getenv("PW_TEST_RELAUNCH_MARKER_HELPER") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRelaunchErrorPreservesAndCallerClosesTemporaryMarker$")
+		cmd.Env = append(os.Environ(), "PW_TEST_RELAUNCH_MARKER_HELPER=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("relaunch error helper failed: %v\n%s", err, out)
+		}
+		return
+	}
+
+	os.Exit(runRelaunchErrorMarkerHelper())
 }
