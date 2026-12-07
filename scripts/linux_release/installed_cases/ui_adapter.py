@@ -206,24 +206,29 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         buttons, _ = _visible_controls(ui, min(deadline, time.monotonic() + 5.0))
         node = buttons.get('Settings')
-        if node is not None:
-            facts = {'expanded': expanded is not None and node.getState().contains(expanded),
-                     'previous': previous is not None,
-                     'same_accessible': previous is not None and ui._same_accessible(previous, node),
-                     'previous_defunct': previous is not None and previous.getState().contains(ui.api.STATE_DEFUNCT),
-                     'controls': sorted(set(buttons) & (SETTLED_SHELL_BUTTONS | {'Add a provider', 'Layout', 'General', 'Debug', 'Close settings', 'Get started', 'Continue'}))}
-            ancestor = node
-            facts['dialog_ancestor'] = False
-            for _ in range(24):
-                if ancestor is None:break
-                if ancestor.getRole() == ui.api.ROLE_DIALOG:
-                    facts['dialog_ancestor'] = True
-                    break
-                ancestor = ancestor.parent
-            if len(route)<10 and (not route or route[-1]!=facts):
-                route.append(facts)
-            if not facts['dialog_ancestor'] and previous is not None and facts['previous_defunct'] and not facts['same_accessible'] and not facts['expanded'] and 'Settings' not in forward and 'AI providers' in forward:
-                forward = ('AI providers', 'Add a provider', 'Settings')
+        try:
+            if node is not None:
+                facts = {'expanded': expanded is not None and node.getState().contains(expanded),
+                         'previous': previous is not None,
+                         'same_accessible': previous is not None and ui._same_accessible(previous, node),
+                         'previous_defunct': previous is not None and previous.getState().contains(ui.api.STATE_DEFUNCT),
+                         'controls': sorted(set(buttons) & (SETTLED_SHELL_BUTTONS | {'Add a provider', 'Layout', 'General', 'Debug', 'Close settings', 'Get started', 'Continue'}))}
+                ancestor = node
+                facts['dialog_ancestor'] = False
+                for _ in range(24):
+                    if ancestor is None:break
+                    if ancestor.getRole() == ui.api.ROLE_DIALOG:
+                        facts['dialog_ancestor'] = True
+                        break
+                    ancestor = ancestor.parent
+                if len(route)<10 and (not route or route[-1]!=facts):
+                    route.append(facts)
+                if not facts['dialog_ancestor'] and previous is not None and facts['previous_defunct'] and not facts['same_accessible'] and not facts['expanded'] and 'Settings' not in forward and 'AI providers' in forward:
+                    forward = ('AI providers', 'Add a provider', 'Settings')
+        except Exception as error:
+            if retry_inventory(ui.app, error):
+                continue
+            raise
         if 'Add AI provider' in buttons:
             return nav
         for label in forward:
