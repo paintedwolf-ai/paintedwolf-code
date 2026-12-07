@@ -103,18 +103,19 @@ func TestHomeFileReadOffersHomeAndAncestors(t *testing.T) {
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
+	wantHome := pathgrant.Canonical(home(t))
 	sawHome := false
 	for _, offer := range offers {
 		gp := offer.Grant.GrantedPath
 		if gp == nil || !pathgrant.Covers(pathgrant.Path{Path: gp.Path, Access: pathgrant.AccessRead, Tree: gp.Tree}, file, pathgrant.AccessRead) {
 			t.Fatalf("%s: offer must cover the file, got %+v", offer.Scope, gp)
 		}
-		if gp.Tree && gp.Path == home(t) {
+		if gp.Tree && gp.Path == wantHome {
 			sawHome = true
 		}
 	}
 	if !sawHome {
-		t.Fatalf("expected home folder %q as a wider rung", home(t))
+		t.Fatalf("expected home folder %q as a wider rung", wantHome)
 	}
 }
 

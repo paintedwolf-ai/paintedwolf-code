@@ -139,9 +139,10 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 			t.Fatalf("%s mode = %o, want %o (0666 less umask)", fileF, info.Mode().Perm(), wantFileMode)
 		}
 
-		// Restart requires fresh review.
+		// Restart requires fresh review (simulated with a fresh runtime).
+		restarted := &Installation{WriteRoots: approvalstate.NewSandboxPathGrantRuntime(), authorityMu: &sync.Mutex{}}
 		restoreCtx := hitl.WithRestoringChatGrant(t.Context())
-		if _, err := s.InstallApprovalOption(restoreCtx, "cp-restore", hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}); err == nil {
+		if _, err := restarted.InstallApprovalOption(restoreCtx, "cp-restore", hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}); err == nil {
 			t.Fatal("restore unexpectedly succeeded without fresh review")
 		}
 

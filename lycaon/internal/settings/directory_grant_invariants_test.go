@@ -5,8 +5,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -64,6 +67,16 @@ func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 }
 
 func TestBroadAttachedRootsRetainSensitiveReadReview(t *testing.T) {
+	keys, err := detectionpack.BundledKeyMaterialPaths()
+	testutil.FailErr(t, "load key-material pack", err)
+	stores, err := detectionpack.BundledCredentialStorePaths()
+	testutil.FailErr(t, "load credential-store pack", err)
+	prevKeys := confine.SetKeyMaterialPathsSource(func() []string { return keys })
+	prevStores := confine.SetCredentialStorePathsSource(func() []string { return stores })
+	t.Cleanup(func() {
+		confine.SetKeyMaterialPathsSource(prevKeys)
+		confine.SetCredentialStorePathsSource(prevStores)
+	})
 	stageBundledApprovals(t, nil)
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "open approvals", err)
@@ -81,9 +94,10 @@ func TestBroadAttachedRootsRetainSensitiveReadReview(t *testing.T) {
 			if !result.Required() || result.Decision.Primary != api.GateSensitiveLocation {
 				t.Fatalf("root %q concealed protected read %q: %+v", root, path, result)
 			}
+			wantPath := pathgrant.Canonical(path)
 			for _, offer := range review.GrantOffers(action, result) {
 				access := offer.Grant.GrantedPath
-				if access == nil || access.Tree || access.Write || access.Path != path || offer.DirectoryScope != "" {
+				if access == nil || access.Tree || access.Write || access.Path != wantPath || offer.DirectoryScope != "" {
 					t.Fatalf("protected read authority widened: %+v", offer)
 				}
 			}

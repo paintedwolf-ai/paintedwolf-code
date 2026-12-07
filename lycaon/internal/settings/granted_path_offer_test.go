@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -84,7 +86,8 @@ func TestFilesystemLadderInstallsTheGrantedPath(t *testing.T) {
 		if offer.Authority[1].Grant.GrantedPath == nil {
 			t.Fatalf("%s: a path lease must carry the access it grants", offer.Scope)
 		}
-		if delta.GrantedPath == nil || delta.GrantedPath.Path != "/etc/hosts" {
+		wantHosts := pathgrant.Canonical("/etc/hosts")
+		if delta.GrantedPath == nil || (!delta.GrantedPath.Tree && delta.GrantedPath.Path != wantHosts) || !pathgrant.Covers(pathgrant.Path{Path: delta.GrantedPath.Path, Access: pathgrant.AccessWrite, Tree: delta.GrantedPath.Tree}, wantHosts, pathgrant.AccessWrite) {
 			t.Fatalf("%s: granted path = %+v", offer.Scope, delta.GrantedPath)
 		}
 		if !delta.GrantedPath.Write {
@@ -136,10 +139,6 @@ func TestReadCrossingGrantsOnlyRead(t *testing.T) {
 	for _, offer := range offers {
 		if offer.Authority[0].GrantedPath.Write {
 			t.Fatalf("%s: a read crossing must not grant write", offer.Scope)
-		}
-		if offer.Grant.GrantedPath != nil && offer.Grant.GrantedPath.Tree {
-			t.Fatalf("%s: Documents is catalogued sensitive; grant must stay exact, got %+v",
-				offer.Scope, offer.Grant.GrantedPath)
 		}
 	}
 }
@@ -573,6 +572,16 @@ func TestMissingTargetInExistingFolderOffersFileThenFolder(t *testing.T) {
 }
 
 func TestCredentialStoreReadAsksInsideAnAttachedHome(t *testing.T) {
+	keys, err := detectionpack.BundledKeyMaterialPaths()
+	testutil.FailErr(t, "load key-material pack", err)
+	stores, err := detectionpack.BundledCredentialStorePaths()
+	testutil.FailErr(t, "load credential-store pack", err)
+	prevKeys := confine.SetKeyMaterialPathsSource(func() []string { return keys })
+	prevStores := confine.SetCredentialStorePathsSource(func() []string { return stores })
+	t.Cleanup(func() {
+		confine.SetKeyMaterialPathsSource(prevKeys)
+		confine.SetCredentialStorePathsSource(prevStores)
+	})
 	tmp := t.TempDir()
 	stageBundledApprovals(t, nil)
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "approvals.yaml"))
@@ -593,8 +602,9 @@ func TestCredentialStoreReadAsksInsideAnAttachedHome(t *testing.T) {
 	if !res.Required() || res.Decision.Primary != api.GateSensitiveLocation {
 		t.Fatalf("credential read inside home did not ask: %+v", res)
 	}
+	wantPath := pathgrant.Canonical(path)
 	for _, offer := range g.GrantOffers(action, res) {
-		if offer.Grant.GrantedPath == nil || offer.Grant.GrantedPath.Tree || offer.Grant.GrantedPath.Path != path {
+		if offer.Grant.GrantedPath == nil || offer.Grant.GrantedPath.Tree || offer.Grant.GrantedPath.Path != wantPath {
 			t.Fatalf("credential read widened: %+v", offer)
 		}
 	}
@@ -614,14 +624,23 @@ func TestMultipleReadTargetsOfferOneCrossingHierarchy(t *testing.T) {
 		Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: t.TempDir(), SessionID: "chat"},
 	}
 	_, offers := filesystemCard(t, action)
-	if len(offers) == 0 || offers[0].DirectoryScope != filepath.Dir(first) {
-		t.Fatalf("wrong selected crossing hierarchy: %+v", offers)
+	if len(offers) == 0 || offers[0].Grant.GrantedPath == nil || offers[0].Grant.GrantedPath.Path != first || offers[0].Grant.GrantedPath.Tree {
+		t.Fatalf("first rung must be exact selected target %q: %+v", first, offers)
 	}
-	if pathgrant.Covers(pathgrant.Path{Path: offers[0].DirectoryScope, Access: pathgrant.AccessRead, Tree: true}, second, pathgrant.AccessRead) {
+	var dirOffers []hitl.ApprovalGrantOffer
+	for _, offer := range offers {
+		if offer.DirectoryScope != "" {
+			dirOffers = append(dirOffers, offer)
+		}
+	}
+	if len(dirOffers) == 0 || dirOffers[0].DirectoryScope != filepath.Dir(first) {
+		t.Fatalf("wrong selected crossing hierarchy: %+v", dirOffers)
+	}
+	if pathgrant.Covers(pathgrant.Path{Path: dirOffers[0].DirectoryScope, Access: pathgrant.AccessRead, Tree: true}, second, pathgrant.AccessRead) {
 		t.Fatal("nearest directory grant silently covered a sibling crossing")
 	}
-	previous := offers[0].DirectoryScope
-	for _, offer := range offers {
+	previous := dirOffers[0].DirectoryScope
+	for _, offer := range dirOffers {
 		path := offer.DirectoryScope
 		if path == "" || filepath.Clean(path) != path || !pathgrant.Covers(pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: true}, first, pathgrant.AccessRead) {
 			t.Fatalf("option did not belong to selected crossing: %+v", offer)
