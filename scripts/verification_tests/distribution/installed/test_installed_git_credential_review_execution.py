@@ -110,3 +110,66 @@ class CredentialReviewTests(unittest.TestCase):
             cn.execute("INSERT INTO messages VALUES (?, 'assistant', ?)", (session, json.dumps([call])))
         with mock.patch.object(profile_observer, "_database", return_value=nullcontext(cn)):
             self.assertEqual(profile_observer.fixture_call_ids(None, session, "command", args), {"call_right"})
+
+    def test_vault_receives_disposable_value_on_stdin_and_cleans_up_on_failure(self):
+        remote = SimpleNamespace(origin="http://127.0.0.1:54321", token="only-for-this-test")
+        with mock.patch.object(fixture, "probe_path", return_value=Path("/package/pw")), \
+             mock.patch.object(fixture.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as invoked:
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                with fixture.saved_credential({}, remote):
+                    raise RuntimeError("interrupted")
+        saving, removal = invoked.call_args_list
+        self.assertEqual(saving.args[0], ["/package/pw", "credentials", "git", "set", remote.origin,
+                                          "--username", "fixture"])
+        self.assertEqual(saving.kwargs["input"], b"only-for-this-test\n")
+        self.assertEqual(removal.args[0], ["/package/pw", "credentials", "git", "remove", remote.origin])
+        self.assertEqual(removal.kwargs["input"], b"")
+
+    def test_review_is_scoped_to_the_matching_pending_command(self):
+        from contextlib import nullcontext
+        cn = mock.Mock()
+        cursor = cn.execute.return_value
+        turn = SimpleNamespace(app=None, session_id="session")
+        with mock.patch.object(review, "_database", return_value=nullcontext(cn)):
+            cursor.fetchall.return_value = []
+            self.assertIsNone(review.pending_review(turn, "call_expected"))
+            correct = ("checkpoint", "call_expected", "secret", "origin", "names", "command", "ports")
+            cursor.fetchall.return_value = [correct]
+            self.assertEqual(review.pending_review(turn, "call_expected"), correct)
+            with self.assertRaises(CaseFailed):
+                review.pending_review(turn, "call_other")
+            cursor.fetchall.return_value = [correct, correct]
+            with self.assertRaises(CaseFailed):
+                review.pending_review(turn, "call_expected")
+
+    def test_credential_review_and_terminal_result_share_one_host_identity(self):
+        from contextlib import ExitStack, nullcontext
+        ref = "b" * 40
+        remote = SimpleNamespace(url="http://127.0.0.1:1234/repo.git", origin="http://127.0.0.1:1234",
+                                 port=1234, counts=lambda: dict(authorization_received=0, authorized=0, challenges=1))
+        turn = mock.Mock(session_id="session", observations={"project_id": "project"})
+        turn.app.request.return_value = {"status": 200}
+        provider = review.CommandProvider([{"name": "command", "arguments": {}}])
+        host_id = "call_host"
+        result = dict(tool_call_id=host_id, message_id="msg", codes=["OUTBOUND_SECRET_DENIED"], outcome="rejected",
+                      content=json.dumps({"status": 2, "refusal": {"code": "OUTBOUND_SECRET_DENIED"}}))
+        cn = mock.Mock()
+        cn.execute.return_value.fetchone.side_effect = [("approved", "human"), ("rejected", "human")]
+        loop = ("network-card", host_id, "loopback_connect", None, None,
+                "git ls-remote " + remote.url + " refs/heads/main", "[1234]")
+        secret = ("secret-card", host_id, "secret", remote.origin, '["Saved Git credential"]', None, None)
+        with ExitStack() as stack:
+            calls = stack.enter_context(mock.patch.object(review, "fixture_call_ids",
+                side_effect=[set(), {host_id}, {host_id}, {host_id}]))
+            stack.enter_context(mock.patch.object(review, "invocations", side_effect=[[], [], [result]]))
+            stack.enter_context(mock.patch.object(review, "pending_review", side_effect=[loop, secret]))
+            ui = stack.enter_context(mock.patch.object(review, "DesktopUI"))
+            stack.enter_context(mock.patch.object(review, "_database", return_value=nullcontext(cn)))
+            stack.enter_context(mock.patch.object(review, "_wait_session_idle", return_value=(True, "idle")))
+            stack.enter_context(mock.patch.object(review.time, "sleep"))
+            output = review.operation(turn, provider, remote, "decline", ref)
+        self.assertEqual(output["tool_call_id"], host_id)
+        self.assertEqual(output["message_id"], "msg")
+        self.assertEqual(ui.return_value.__enter__.return_value.click.call_args_list,
+                         [mock.call("Allow for this chat"), mock.call("No")])
+        self.assertEqual(calls.call_args.args[-1]["capability_request"], {"loopback_connect": {"ports": [1234]}})
