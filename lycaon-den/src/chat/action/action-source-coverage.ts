@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode } from "../../api/http.ts";
 import type { ActionFact, CommandObservationStatus } from "../../api/types.ts";
-import { subscribeSourceInvalidation } from "../../files/source/source-invalidation.ts";
+import { subscribeSourceHistoryInvalidation } from "../../files/source/source-invalidation.ts";
 import { BOUNDARY_REASONS, GAP_REASONS } from "../../files/source/source-command-window.ts";
 import { withSourceObservation, type CardAction } from "./action-merge.ts";
 
@@ -75,7 +75,7 @@ export function useActionCoverage(
       } while (again && pending.size);
       refreshing = false;
     };
-    const unsubscribe = subscribeSourceInvalidation((event) => {
+    const unsubscribe = subscribeSourceHistoryInvalidation((event) => {
       if (event.projectId === projectId && pending.size) void refresh();
     });
     void refresh();

@@ -2,7 +2,8 @@ import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import type { ActionFact } from "../../api/types.ts";
-import { invalidateSourceQueries } from "../../files/source/source-invalidation.ts";
+import { applySourceChangesEvent } from "../../files/source/source-events.ts";
+import { invalidateSourceHistory, invalidateSourceQueries, subscribeSourceInvalidation } from "../../files/source/source-invalidation.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { CardAction } from "./action-merge.ts";
 import { activityCoverageNotices, useActionCoverage } from "./action-source-coverage.ts";
@@ -65,9 +66,9 @@ describe("useActionCoverage", () => {
       await vi.waitFor(() => expect(getObservation).toHaveBeenCalledTimes(1));
       await flush();
 
-      invalidateSourceQueries({ projectId: "proj-1" });
+      invalidateSourceHistory({ projectId: "proj-1" });
       await flush();
-      invalidateSourceQueries({ projectId: "proj-1" });
+      invalidateSourceHistory({ projectId: "proj-1" });
       await flush();
 
       expect(getObservation).toHaveBeenCalledTimes(1);
@@ -89,7 +90,7 @@ describe("useActionCoverage", () => {
     first();
     second();
     const reopened = mount("chat");
-    invalidateSourceQueries({ projectId: "proj" });
+    invalidateSourceHistory({ projectId: "proj" });
     await flush();
     expect(lookup).toHaveBeenCalledTimes(1);
     reopened();
@@ -123,11 +124,11 @@ describe("useActionCoverage", () => {
       await vi.waitFor(() => expect(getObservation).toHaveBeenCalledTimes(1));
       await flush();
 
-      invalidateSourceQueries({ projectId: "proj-1" });
+      invalidateSourceHistory({ projectId: "proj-1" });
       await vi.waitFor(() => expect(getObservation).toHaveBeenCalledTimes(2));
       await flush();
 
-      invalidateSourceQueries({ projectId: "proj-1" });
+      invalidateSourceHistory({ projectId: "proj-1" });
       await flush();
       expect(getObservation).toHaveBeenCalledTimes(2);
     } finally {
@@ -168,7 +169,7 @@ describe("useActionCoverage", () => {
       await flush();
       expect(resolved().facts.find((f) => f.kind === "source_observation")?.caption).toContain("unavailable");
 
-      invalidateSourceQueries({ projectId: "proj-1" });
+      invalidateSourceHistory({ projectId: "proj-1" });
       await vi.waitFor(() => expect(livePolls).toBe(2));
       await flush();
       expect(prunedPolls).toBe(1);
@@ -176,12 +177,62 @@ describe("useActionCoverage", () => {
         { folder: "/srv/shared", coverage: "not_observed", reason: "time_budget" },
       ]);
 
-      invalidateSourceQueries({ projectId: "proj-1" });
+      invalidateSourceHistory({ projectId: "proj-1" });
       await flush();
       expect(livePolls).toBe(2);
       expect(prunedPolls).toBe(1);
     } finally {
       dispose();
+    }
+  });
+
+  it("resolves a pending command window after a history-only source_changed event without notifying content subscribers", async () => {
+    const getObservation = vi.fn()
+      .mockResolvedValueOnce({ settling: true, coverage: [] })
+      .mockResolvedValueOnce({
+        settling: false,
+        coverage: [{ folder: "/work/app", coverage: "not_observed" as const, reason: "time_budget" as const }],
+      });
+    const client = stubClient({ getProjectSourceCommandObservation: getObservation });
+    const contentSubscriber = vi.fn();
+    const unsubContent = subscribeSourceInvalidation(contentSubscriber);
+    let resolved!: () => CardAction;
+    const dispose = createRoot((d) => {
+      resolved = useActionCoverage(() => actionWithWindows(["win-history-only"]), {
+        client,
+        projectId: "proj-history",
+        sessionId: "sess-1",
+      });
+      return d;
+    });
+    try {
+      await vi.waitFor(() => expect(getObservation).toHaveBeenCalledTimes(1));
+      await flush();
+
+      // Content-only invalidation does not re-poll a history subscriber.
+      invalidateSourceQueries({ projectId: "proj-history" });
+      await flush();
+      expect(getObservation).toHaveBeenCalledTimes(1);
+      expect(contentSubscriber).toHaveBeenCalledTimes(1);
+
+      // A history-only source_changed event resolves the settling window without notifying content subscribers.
+      applySourceChangesEvent({
+        project_id: "proj-history",
+        workspace_id: "ws-main",
+        workspace_kind: "project",
+        resync: false,
+        changes: [],
+      });
+      await vi.waitFor(() => expect(getObservation).toHaveBeenCalledTimes(2));
+      await flush();
+
+      expect(contentSubscriber).toHaveBeenCalledTimes(1);
+      expect(resolved().facts.find((f) => f.kind === "source_observation")?.source_coverage).toEqual([
+        { folder: "/work/app", coverage: "not_observed", reason: "time_budget" },
+      ]);
+    } finally {
+      dispose();
+      unsubContent();
     }
   });
 });
