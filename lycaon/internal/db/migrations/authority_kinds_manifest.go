@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const authorityKindsShape = "PENDING_SHAPE"
+const authorityKindsShape = "2dd7be8d3cfbfaf55c9c32841511ecb5503a7c036657a8bd08c8d5e06275ecc7"
 
 var authorityKindsStep = Step{
 	ID:       "authority-kinds",

@@ -278,10 +278,11 @@ func TestAuthorityKindsI7IndependentOracle(t *testing.T) {
 		if got.Kind != hitl.AuthorityGrant || got.Grant == nil || got.Grant.Predicate.LocalPort == nil {
 			t.Fatalf("%s: unexpected migrated delta %s", tc.id, gotJSON)
 		}
+		lp := got.Grant.Predicate.LocalPort
 		for _, port := range []int{80, 8080, 9090, 9999} {
 			for _, dir := range []struct{ l, c bool }{{true, false}, {false, true}, {true, true}} {
 				oldOK := independentPortOracle(tc.raw, port, dir.l, dir.c)
-				newOK := got.Grant.Predicate.LocalPort.Covers(port, dir.l, dir.c)
+				newOK := (!dir.l || lp.Listen) && (!dir.c || lp.Connect) && (lp.Port == 0 || lp.Port == port)
 				if newOK != oldOK {
 					t.Fatalf("I7 violation for %s port=%d l=%v c=%v: old=%v new=%v", tc.id, port, dir.l, dir.c, oldOK, newOK)
 				}
