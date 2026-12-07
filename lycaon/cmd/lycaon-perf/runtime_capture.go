@@ -67,9 +67,22 @@ func (s *runState) collectInternalPerformance(resources *resourceSummary) error 
 			if !present || value <= 0 || uint64(value) > uint64(^uint(0)>>1) {
 				return fmt.Errorf("performance capture has missing or invalid process descriptor measurement")
 			}
-			if int(value) > resources.PeakFDs {
-				resources.PeakFDs = int(value)
+			resources.PeakFDs = max(resources.PeakFDs, int(value))
+			if resources.PeakFDSample == nil || int(value) > resources.PeakFDSample.ProcessFDs {
 				resources.PeakFDSample = extractPeakDescriptorSample(record, s.phaseAt(record.Time))
+			}
+			// Admission may observe a transient between classified samples. Keep its original growth and peak input.
+			if admission, ok := record.Runtime.Gauges["admission_fds"]; ok {
+				stamp := record.Runtime.Gauges["admission_fd_sample_unix_nano"]
+				if admission < 0 || stamp <= 0 {
+					return fmt.Errorf("performance capture has invalid admission descriptor measurement")
+				}
+				at := time.Unix(0, stamp).UTC()
+				resources.PeakFDs = max(resources.PeakFDs, int(admission))
+				if resources.PeakAdmissionFDSample == nil || int(admission) > resources.PeakAdmissionFDSample.ProcessFDs {
+					resources.PeakAdmissionFDSample = &peakDescriptorSample{Time: at, ProcessFDs: int(admission), WorkloadPhase: s.phaseAt(at)}
+				}
+				value = admission
 			}
 			if !record.Time.Before(s.workloadBaseline) && !record.Time.After(s.workloadEnd) {
 				descriptorSamples = append(descriptorSamples, processResourceSample{fds: int(value)})

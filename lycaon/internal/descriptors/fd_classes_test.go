@@ -67,7 +67,10 @@ func TestPerformanceSnapshotSamplesFreshFDsWithoutChangingAdmissionCensus(t *tes
 	}
 	defer read.Close()
 	defer write.Close()
-	observed, classes := controller.PerformanceSnapshot()
+	observed, classes, admission := controller.PerformanceSnapshot()
+	if admission != before {
+		t.Fatalf("returned admission census = %+v, want %+v", admission, before)
+	}
 	total := 0
 	for _, count := range classes {
 		total += count

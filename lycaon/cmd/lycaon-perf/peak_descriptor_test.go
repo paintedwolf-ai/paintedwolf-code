@@ -115,6 +115,10 @@ func TestCollectInternalPerformanceRetainsPeakFDSampleAndKeepsBudgetAt128(t *tes
 		{Time: t2, Kind: "runtime", Runtime: &observability.RuntimeSample{HeapAllocBytes: 2000, Goroutines: 820, Gauges: baseGauges(156, 120, "prompt.run")}},
 		{Time: t3, Kind: "runtime", Runtime: &observability.RuntimeSample{HeapAllocBytes: 1500, Goroutines: 60, Gauges: baseGauges(42, 22, "")}},
 	}
+	// The controller sampled a larger transient before the classified prompt snapshot.
+	records[1].Runtime.Gauges["admission_fds"] = 160
+	records[1].Runtime.Gauges["admission_fd_sample_unix_nano"] = t1.UnixNano()
+
 	var buf strings.Builder
 	for _, r := range records {
 		line, err := json.Marshal(r)
@@ -142,9 +146,14 @@ func TestCollectInternalPerformanceRetainsPeakFDSampleAndKeepsBudgetAt128(t *tes
 	if err := state.collectInternalPerformance(&resources); err != nil {
 		t.Fatalf("collectInternalPerformance: %v", err)
 	}
-	if resources.PeakFDs != 156 {
-		t.Fatalf("PeakFDs = %d, want 156", resources.PeakFDs)
+	if resources.PeakFDs != 160 {
+		t.Fatalf("PeakFDs = %d, want combined peak 160", resources.PeakFDs)
 	}
+	admission := resources.PeakAdmissionFDSample
+	if admission == nil || admission.ProcessFDs != 160 || !admission.Time.Equal(t1) || admission.WorkloadPhase != state.phaseAt(t1) || len(admission.FDClasses) != 0 || len(admission.ActiveOperations) != 0 {
+		t.Fatalf("admission peak borrowed another sample's attribution: %+v", admission)
+	}
+
 	if resources.PeakFDSample == nil {
 		t.Fatal("PeakFDSample was nil")
 	}

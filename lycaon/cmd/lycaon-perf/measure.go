@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 )
 
 type measurements struct {
@@ -90,8 +91,11 @@ func printReport(w io.Writer, value report, path string) {
 	fmt.Fprintf(w, "  peak RSS %.1f MiB, heap %.1f MiB, goroutines %d, FDs %d\n",
 		float64(value.Resources.PeakRSSBytes)/(1<<20), float64(value.Resources.PeakHeapBytes)/(1<<20),
 		value.Resources.PeakGoroutines, value.Resources.PeakFDs)
+	if sample := value.Resources.PeakAdmissionFDSample; sample != nil {
+		fmt.Printf("  peak admission FD sample: fds=%d phase=%q at=%s\n", sample.ProcessFDs, sample.WorkloadPhase, sample.Time.Format(time.RFC3339Nano))
+	}
 	if s := value.Resources.PeakFDSample; s != nil {
-		fmt.Fprintf(w, "  peak FD sample: fds=%d phase=%q goroutines=%d unmanaged=%d classes=%s reserved=%s active_ops=%s\n",
+		fmt.Fprintf(w, "  peak classified FD sample: fds=%d phase=%q goroutines=%d unmanaged=%d classes=%s reserved=%s active_ops=%s\n",
 			s.ProcessFDs, s.WorkloadPhase, s.Goroutines, s.Unmanaged,
 			formatIntCounts(s.FDClasses), formatInt64Counts(s.Reserved), formatInt64Counts(s.ActiveOperations))
 	}

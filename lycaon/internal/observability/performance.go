@@ -281,7 +281,11 @@ func captureRuntimeGauges(in map[string]int64) (map[string]int64, time.Time) {
 	for key, value := range in {
 		out[key] = value
 	}
-	state, classes := descriptors.Process().PerformanceSnapshot()
+	state, classes, admission := descriptors.Process().PerformanceSnapshot()
+	if runtime.GOOS == "linux" && admission.Sampled {
+		out["admission_fds"] = int64(admission.Measured)
+		out["admission_fd_sample_unix_nano"] = admission.SampleTime.UnixNano()
+	}
 	gauge := "process_fds"
 	if runtime.GOOS == "windows" {
 		gauge = "process_handles"
