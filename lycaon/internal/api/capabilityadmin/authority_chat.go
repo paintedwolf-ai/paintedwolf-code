@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
 
@@ -165,7 +166,7 @@ func directIPGrantMatches(existing approvalstate.DirectIPChatGrant, requested hi
 func writeRootGrantSetMatches(existing []approvalstate.PathChatGrant, id string, requested []string) bool {
 	want := make(map[string]struct{}, len(requested))
 	for _, root := range requested {
-		if normalized := confine.NormalizeWriteRootKey(root); normalized != "" {
+		if normalized := pathgrant.Canonical(root); normalized != "" {
 			want[normalized] = struct{}{}
 		}
 	}

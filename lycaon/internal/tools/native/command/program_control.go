@@ -238,6 +238,11 @@ func (d *ProgramDispatcher) reportRefusal(w io.Writer, report commandprogram.Ref
 	if reject == nil {
 		reject = &toolrejection.ToolReject{Code: report.Code}
 	}
+	if d != nil && d.run != nil {
+		if mapped := mapOrchestrateCommandEffectReject(d.run.tc, reject); mapped != nil {
+			reject = mapped
+		}
+	}
 	if programResourceRefusal(reject) {
 		if d.claimStopLine() {
 			writeLimitRefusal(w, report.Operation, report.Operand, reject)
