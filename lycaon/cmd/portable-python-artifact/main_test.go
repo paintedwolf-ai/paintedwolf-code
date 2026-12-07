@@ -243,4 +243,24 @@ portable_python_engine_selection:
 	if err == nil || !strings.Contains(err.Error(), "source_commit mismatch") {
 		t.Fatalf("expected source_commit mismatch error, got %v", err)
 	}
+
+	// Wrong-platform target against a linux/amd64 build identity fails closed pre-sign.
+	writeAM("pw-cpython-wasi-engine-v0.6.0", linuxCommit)
+	err = run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", root, "-goos", "darwin", "-goarch", "arm64", "-build-identity", encoded})
+	if err == nil || !strings.Contains(err.Error(), "platform mismatch") {
+		t.Fatalf("expected platform mismatch error, got %v", err)
+	}
+
+	// Substituted library bytes/hash fails closed pre-sign.
+	testutil.FailErr(t, "write tampered stub lib", os.WriteFile(filepath.Join(engineDir, "libpw_cpython_wasi.so"), []byte("tampered-so-payload"), 0o644))
+	err = run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", root, "-goos", "linux", "-goarch", "amd64", "-build-identity", encoded})
+	if err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
+		t.Fatalf("expected sha256 mismatch error for substituted library, got %v", err)
+	}
+
+	// verify-bundle fails closed when manifest cannot be loaded.
+	err = run([]string{"-mode", "verify-bundle", "-manifest", filepath.Join(dir, "missing.yaml"), "-root", root, "-goos", "linux", "-goarch", "amd64", "-build-identity", encoded})
+	if err == nil {
+		t.Fatalf("expected error for missing manifest in verify-bundle")
+	}
 }

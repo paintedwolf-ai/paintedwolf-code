@@ -2,6 +2,7 @@ package pythonruntime
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -517,6 +518,69 @@ func TestBuildIdentityPreservesPerPlatformEngineProvenance(t *testing.T) {
 			}
 			if _, err := VerifyEngineArtifactManifestFile(badCommitPath, bound, boundArt); err == nil || !strings.Contains(err.Error(), "source_commit mismatch") {
 				t.Fatalf("expected source_commit mismatch for tampered staged manifest, got %v", err)
+			}
+
+			// Mismatched library_sha256 in staged artifact-manifest.json must fail closed under bound build identity.
+			badHashAM := am
+			badHashAM.LibrarySHA256 = strings.Repeat("a", 64)
+			badHashRaw, err := json.Marshal(badHashAM)
+			if err != nil {
+				t.Fatalf("marshal bad hash artifact manifest: %v", err)
+			}
+			badHashPath := filepath.Join(dir, plat.goos+"-"+plat.goarch+"-bad-hash.json")
+			if err := os.WriteFile(badHashPath, badHashRaw, 0o644); err != nil {
+				t.Fatalf("write bad hash artifact manifest: %v", err)
+			}
+			if _, err := VerifyEngineArtifactManifestFile(badHashPath, bound, boundArt); err == nil || !strings.Contains(err.Error(), "library_sha256 mismatch") {
+				t.Fatalf("expected library_sha256 mismatch for tampered staged manifest, got %v", err)
+			}
+
+			// Cross-platform lookup on a bound manifest must fail closed rather than falling back.
+			otherGOOS, otherGOARCH := "darwin", "arm64"
+			if plat.goos == "darwin" {
+				otherGOOS, otherGOARCH = "linux", "amd64"
+			}
+			if _, err := bound.ArtifactForPlatform(otherGOOS, otherGOARCH); err == nil || !strings.Contains(err.Error(), "platform mismatch") {
+				t.Fatalf("expected platform mismatch for bound %s/%s requesting %s/%s, got %v", plat.goos, plat.goarch, otherGOOS, otherGOARCH, err)
+			}
+
+			// Substituted build-identity fields must be rejected at bind time.
+			rawID, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil {
+				t.Fatalf("decode build identity: %v", err)
+			}
+			var decodedID EngineBuildIdentity
+			if err := json.Unmarshal(rawID, &decodedID); err != nil {
+				t.Fatalf("unmarshal build identity: %v", err)
+			}
+			encodeID := func(id EngineBuildIdentity) string {
+				b, err := json.Marshal(id)
+				if err != nil {
+					t.Fatalf("marshal build identity: %v", err)
+				}
+				return base64.StdEncoding.EncodeToString(b)
+			}
+			mutations := []struct {
+				name    string
+				mutate  func(*EngineBuildIdentity)
+				wantErr string
+			}{
+				{"substituted_tag", func(id *EngineBuildIdentity) { id.EngineTag = "pw-cpython-wasi-engine-v9.9.9" }, "engine_tag mismatch"},
+				{"omitted_tag", func(id *EngineBuildIdentity) { id.EngineTag = "" }, "engine_tag mismatch"},
+				{"substituted_source", func(id *EngineBuildIdentity) { id.SourceCommit = strings.Repeat("e", 40) }, "source_commit mismatch"},
+				{"omitted_source", func(id *EngineBuildIdentity) { id.SourceCommit = "" }, "source_commit mismatch"},
+				{"substituted_version", func(id *EngineBuildIdentity) { id.Version = "3.12.0+paintedwolf.99" }, "version mismatch"},
+				{"substituted_library_name", func(id *EngineBuildIdentity) { id.LibraryName = "libwrong.so" }, "library_name mismatch"},
+				{"substituted_hash", func(id *EngineBuildIdentity) { id.LibrarySHA256 = strings.Repeat("b", 64) }, "library_sha256 mismatch"},
+				{"substituted_bytes", func(id *EngineBuildIdentity) { id.LibraryBytes++ }, "library_bytes mismatch"},
+				{"unpinned_platform", func(id *EngineBuildIdentity) { id.GOOS, id.GOARCH = "windows", "amd64" }, "is not pinned"},
+			}
+			for _, tc := range mutations {
+				mutated := decodedID
+				tc.mutate(&mutated)
+				if _, err := ManifestWithEngineBuildIdentity(manifest, encodeID(mutated)); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("mutation %s: expected error containing %q, got %v", tc.name, tc.wantErr, err)
+				}
 			}
 		})
 	}
