@@ -134,7 +134,7 @@ func revokeViaCapabilityAdmin(t *testing.T, admin *capabilityadmin.Handler, gran
 }
 
 func randTag(rng *rand.Rand, prefix string) string {
-	return fmt.Sprintf("%s-%x", prefix, rng.Uint64())
+	return fmt.Sprintf("%s_%x", prefix, rng.Uint64())
 }
 
 // TestBootAuthorityWiringI12 verifies systemic invariant I12:
@@ -210,7 +210,8 @@ func TestBootAuthorityWiringI12(t *testing.T) {
 			if _, ok := unsealed.PutAskQuiet(hitl.AskQuiet{ID: qID, ChatSessionID: chat, Key: key}, 120); ok {
 				t.Fatal("unsealed PutAskQuiet returned created=true")
 			}
-			if _, ok := appConsumers.gate.PutAskQuiet(hitl.AskQuiet{ID: qID, ChatSessionID: chat, Key: key, Label: "quiet"}, 120); !ok {
+			stored, ok := appConsumers.gate.PutAskQuiet(hitl.AskQuiet{ID: qID, ChatSessionID: chat, Key: key, Label: "quiet"}, 120)
+			if !ok {
 				t.Fatal("sealed PutAskQuiet returned created=false")
 			}
 			if _, live := appConsumers.gate.AskQuietLive(chat, key); !live {
@@ -222,8 +223,8 @@ func TestBootAuthorityWiringI12(t *testing.T) {
 			if _, live := appConsumers.gate.AskQuietLive(chat, otherKey); live {
 				t.Fatal("AskQuietLive leaked to other key")
 			}
-			if !appConsumers.gate.RevokeAskQuiet(qID) {
-				t.Fatal("RevokeAskQuiet returned false")
+			if !appConsumers.gate.RevokeAskQuiet(stored.ID) {
+				t.Fatalf("RevokeAskQuiet(%s) returned false", stored.ID)
 			}
 			if _, live := appConsumers.gate.AskQuietLive(chat, key); live {
 				t.Fatal("AskQuietLive still live after RevokeAskQuiet")
@@ -335,7 +336,7 @@ func verifyPathGrantI12(t *testing.T, rng *rand.Rand, unsealed *settings.Deferre
 		target = child
 	}
 	canonTarget, canonChild, canonSibling := pathgrant.Canonical(target), pathgrant.Canonical(child), pathgrant.Canonical(sibling)
-	grantID := randTag(rng, "grant-path")
+	grantID := randTag(rng, "grant_path")
 	grant := hitl.ApprovalGrant{
 		ID: grantID, Title: "i12-path", Scope: scope,
 		Predicate: hitl.ApprovalGrantPredicate{
@@ -407,7 +408,7 @@ func verifyPortGrantI12(t *testing.T, rng *rand.Rand, unsealed *settings.Deferre
 	t.Helper()
 	sessionID, otherSession := randTag(rng, "chat-lp"), randTag(rng, "chat-lp-other")
 	projectID, otherProject := randTag(rng, "proj-lp"), randTag(rng, "proj-lp-other")
-	grantID := randTag(rng, "grant-port")
+	grantID := randTag(rng, "grant_port")
 	lpCopy := lp
 	grant := hitl.ApprovalGrant{
 		ID: grantID, Title: "i12-port", Scope: scope,
@@ -477,7 +478,7 @@ func verifySocketGrantI12(t *testing.T, rng *rand.Rand, unsealed *settings.Defer
 	target := hitl.ApprovalSocketTarget{ApprovedPath: sockGrant.ApprovedPath, ResolvedPath: sockGrant.ResolvedPath, Binding: sockGrant.Binding}
 
 	chat, otherChat, restoreChat := randTag(rng, "chat-s"), randTag(rng, "chat-s-other"), randTag(rng, "chat-s-rest")
-	grantID, restoreID := randTag(rng, "grant-sock"), randTag(rng, "grant-sock-rest")
+	grantID, restoreID := randTag(rng, "grant_sock"), randTag(rng, "grant_sock_rest")
 	grant := hitl.ApprovalGrant{
 		ID: grantID, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: chat,
 		ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding,
@@ -532,7 +533,7 @@ func verifySocketGrantI12(t *testing.T, rng *rand.Rand, unsealed *settings.Defer
 func verifyDirectIPGrantI12(t *testing.T, rng *rand.Rand, unsealed *settings.DeferredGate, app i12DiscoveredApp) {
 	t.Helper()
 	chat, otherChat := randTag(rng, "chat-dip"), randTag(rng, "chat-dip-other")
-	grantID := randTag(rng, "grant-dip")
+	grantID := randTag(rng, "grant_dip")
 	lease := hitl.DirectIPLease{
 		ActionDigest: randTag(rng, "act"), RequestDigest: randTag(rng, "req"),
 		ConfinementDigest: randTag(rng, "conf"), ChatConfinementDigest: randTag(rng, "roots:dip"),
@@ -577,7 +578,7 @@ func verifyControlPlaneGrantI12(t *testing.T, rng *rand.Rand, unsealed *settings
 	cpID := confine.ControlPlaneInvocation{ProjectID: projectID, SessionID: chat, ToolCallID: callID}
 	otherID := confine.ControlPlaneInvocation{ProjectID: projectID, SessionID: otherChat, ToolCallID: callID}
 	grant := hitl.ApprovalGrant{
-		ID: randTag(rng, "grant-cp"), Scope: hitl.ApprovalGrantScopeOnce, ChatSessionID: chat,
+		ID: randTag(rng, "grant_cp"), Scope: hitl.ApprovalGrantScopeOnce, ChatSessionID: chat,
 		Permit: &hitl.PermitBinding{
 			Identity:     hitl.EffectPermitIdentity{SessionID: chat, ToolCallID: callID},
 			ActionDigest: digest,
@@ -616,7 +617,7 @@ func verifyHostGrantI12(t *testing.T, rng *rand.Rand, unsealed *settings.Deferre
 	if rng.IntN(2) == 1 {
 		scope = hitl.ApprovalGrantScopeProject
 	}
-	grantID := randTag(rng, "grant-host")
+	grantID := randTag(rng, "grant_host")
 	subj := hitl.HostSubjectFromPattern(host)
 	grant := hitl.ApprovalGrant{
 		ID: grantID, Title: "i12-host", Scope: scope,
