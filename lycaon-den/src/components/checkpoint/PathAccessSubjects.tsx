@@ -73,11 +73,7 @@ function PathAccessRow(props: {
     if (!chosen) return;
     const elRect = el.getBoundingClientRect();
     const chosenRect = chosen.getBoundingClientRect();
-    if (elRect.height <= 0 || chosenRect.height <= 0) {
-      const target = Math.max(0, chosen.offsetTop - el.clientHeight / 2 + chosen.offsetHeight / 2);
-      el.scrollTop = target;
-      return;
-    }
+    if (elRect.height <= 0 || chosenRect.height <= 0) return;
     const deltaTop = chosenRect.top - elRect.top;
     const target = el.scrollTop + deltaTop - (el.clientHeight - chosenRect.height) / 2;
     el.scrollTop = Math.max(0, Math.min(Math.max(0, el.scrollHeight - el.clientHeight), target));

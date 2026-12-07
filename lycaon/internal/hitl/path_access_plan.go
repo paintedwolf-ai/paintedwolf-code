@@ -289,7 +289,7 @@ func pathAccessTitle(subjects []ApprovalPathSubject) string {
 	case hasRead && !hasWrite && hasExact && allFolders:
 		return "Read a folder of key or credential files"
 	case hasRead && !hasWrite && hasExact:
-		return "Read a protected file"
+		return "Read a key or credential file"
 	case hasRead && !hasWrite:
 		return "Read outside the project"
 	default:
