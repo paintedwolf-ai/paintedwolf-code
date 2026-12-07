@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
@@ -88,6 +89,16 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 				grant.DirectoryIdentity = id
 				if undo != nil {
 					undos = append(undos, undo)
+				}
+			}
+		}
+		if !grant.Unavailable && len(grant.SocketTargets()) > 0 {
+			for _, target := range grant.SocketTargets() {
+				if err := confine.RevalidateSocketGrant(confine.SocketGrant{
+					ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding,
+				}); err != nil {
+					undoDirectories()
+					return nil, err
 				}
 			}
 		}

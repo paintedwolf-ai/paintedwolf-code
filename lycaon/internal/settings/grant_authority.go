@@ -414,7 +414,7 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 			if err := target.Binding.ValidateShape(); err != nil {
 				return false, err
 			}
-			if !grant.Unavailable {
+			if !grant.Unavailable && grant.Scope != hitl.ApprovalGrantScopeOnce {
 				if err := confine.RevalidateSocketGrant(confine.SocketGrant{
 					ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding,
 				}); err != nil {
