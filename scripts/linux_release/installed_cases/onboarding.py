@@ -127,14 +127,14 @@ def form(api, app, deadline=None, ready=None):
             continue
         before = process_identity(pid)
         count = application.childCount
+        if type(count) is not int or not -1 <= count <= 64:
+            failure = ValueError('installed accessibility window inventory exceeds its bound')
+            failure.observations = {'window_count': count if type(count) is int else None, 'maximum': 64}
+            raise failure
         if count == -1:
             error = _InventoryChanged(0, 0)
             error.identity = before
             raise error
-        if type(count) is not int or not 0 <= count <= 64:
-            failure = ValueError('installed accessibility window inventory exceeds its bound')
-            failure.observations = {'window_count': count if type(count) is int else None, 'maximum': 64}
-            raise failure
         for offset in range(count):
             if time.monotonic() >= deadline:
                 raise CaseUnavailable('normal native vault inventory deadline exceeded')

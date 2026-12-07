@@ -218,10 +218,12 @@ class InstalledOnboardingTests(unittest.TestCase):
             with self.assertRaises(onboarding._InventoryChanged) as changed:
                 onboarding.form(api, object())
             self.assertEqual(changed.exception.identity, IDENTITY)
-            application.childCount = 65
-            with self.assertRaisesRegex(ValueError, "window inventory exceeds") as rejected:
-                onboarding.form(api, object())
-            self.assertEqual(rejected.exception.observations, {"window_count": 65, "maximum": 64})
+            for count, diagnostic in ((65, 65), (-2, -2), (-1.0, None), (True, None)):
+                with self.subTest(count=count):
+                    application.childCount = count
+                    with self.assertRaisesRegex(ValueError, "window inventory exceeds") as rejected:
+                        onboarding.form(api, object())
+                    self.assertEqual(rejected.exception.observations, {"window_count": diagnostic, "maximum": 64})
 
     def test_invalidated_inventory_passively_retries_only_the_same_owned_process(self):
         for owned in (True, False):
