@@ -322,11 +322,13 @@ elif [[ "${HOST_KIND}" == "windows" ]]; then
     BUILD_CONFIG+=(--config "${WINDOWS_CONFIG}")
   fi
 elif [[ "${HOST_KIND}" == "darwin" && -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-  # Updater archives require the app bundle beside the disk image.
-  BUNDLE_KIND="app,dmg"
+  # Build the signed, notarized .app and updater archive independently from the
+  # DMG so a transient macOS hdiutil busy race never discards notarization.
+  BUNDLE_KIND="app"
 elif [[ "${HOST_KIND}" == "darwin" ]]; then
-  echo "warning: TAURI_SIGNING_PRIVATE_KEY not set — building dmg only, WITHOUT" >&2
+  echo "warning: TAURI_SIGNING_PRIVATE_KEY not set — building app+dmg WITHOUT" >&2
   echo "         updater artifacts (.app.tar.gz/.sig). Release publishes must set it." >&2
+  BUNDLE_KIND="app"
 fi
 
 BUNDLE_DIR="${TAURI_DIR}/target/${TARGET}/release/bundle"
@@ -391,7 +393,18 @@ fi
 
 DMG_PATH=""
 if [[ "${HOST_KIND}" == "darwin" ]]; then
-  DMG_PATH="$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' -print -quit 2>/dev/null || true)"
+  [[ -n "${APP_PATH}" ]] || { echo "error: tauri bundle produced no .app under ${BUNDLE_DIR}/macos" >&2; exit 1; }
+  PRODUCT_NAME="$(jq -r '.productName' "${TAURI_DIR}/tauri.conf.json")"
+  TAURI_VERSION="$(jq -r '.version' "${TAURI_DIR}/tauri.conf.json")"
+  DMG_ARCH="${TARGET%%-*}"
+  if [[ "${DMG_ARCH}" == "x86_64" ]]; then DMG_ARCH="x64"; fi
+  DMG_PATH="${BUNDLE_DIR}/dmg/${PRODUCT_NAME}_${TAURI_VERSION}_${DMG_ARCH}.dmg"
+  echo "den:bundle — creating macOS DMG (${DMG_PATH})" >&2
+  python3 "${ROOT}/scripts/macos_dmg_bundle.py" \
+    --app "${APP_PATH}" \
+    --output "${DMG_PATH}" \
+    --volume-name "${PRODUCT_NAME}" \
+    --signing-identity "${SIGNING_IDENTITY}"
 fi
 
 DMG_NOTARIZED=0
