@@ -135,6 +135,7 @@ func TestDeferredGatePathGrantsReachEnforcingRuntimes(t *testing.T) {
 			grantID := fmt.Sprintf("deferred-grant-%d", i)
 			grant := hitl.ApprovalGrant{
 				ID:    grantID,
+				Title: tc.name,
 				Scope: tc.scope,
 				Predicate: hitl.ApprovalGrantPredicate{
 					Category: hitl.ApprovalGrantCategoryPath,
