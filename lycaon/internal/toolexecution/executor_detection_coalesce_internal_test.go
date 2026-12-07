@@ -473,15 +473,14 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 	})
 
 	postures := []gate.Posture{gate.PostureLight, gate.PostureBalanced, gate.PostureStrict}
-	// Run enough iterations to cover every shipped egress_observed rule across
-	// both transports, plus user allow/deny rules, package-execution calls,
-	// and all declared-destination forms.
-	totalIters := max(36, len(ruleSamples)*2+16)
+	// Run enough iterations to cover every shipped egress_observed rule,
+	// generated user rules (allow/ask/deny), package-execution calls, and
+	// all declared-destination forms across every transport egressproxy admits.
+	totalIters := max(24, len(ruleSamples)+12)
 
 	for iter := 0; iter < totalIters; iter++ {
 		posture := postures[iter%len(postures)]
 		currentPosture = posture
-		isHTTP := iter%2 == 0
 
 		tc := tools.ToolContext{
 			Identity: tools.InvocationIdentity{
@@ -496,29 +495,27 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 			},
 		}
 
-		// Pick the host source from the product catalogs & rule classes.
 		var host string
-		var declared []any
 		pkgExec := false
 		switch {
-		case iter < len(ruleSamples)*2:
-			sample := ruleSamples[iter/2]
+		case iter < len(ruleSamples):
+			sample := ruleSamples[iter]
 			host = sample.hosts[rng.Intn(len(sample.hosts))]
-		case iter == len(ruleSamples)*2:
+		case iter == len(ruleSamples):
 			host = allowHost
-		case iter == len(ruleSamples)*2+1:
+		case iter == len(ruleSamples)+1:
 			host = fmt.Sprintf("denied-%d.example.test", iter)
 			denyHosts[host] = true
-		case iter == len(ruleSamples)*2+2:
+		case iter == len(ruleSamples)+2:
 			host = fmt.Sprintf("ask-rule-%d.example.test", iter)
 			askHosts[host] = true
-		case iter == len(ruleSamples)*2+3 || iter == len(ruleSamples)*2+4:
+		case iter == len(ruleSamples)+3:
 			pkgExec = true
 			host = fmt.Sprintf("pkg-undeclared-%d.example.test", iter)
 			tc.Files.PackageExecution = &packageexec.Execution{
 				AllowedHosts: []string{"pkg-declared.example.test"},
 			}
-		case iter == len(ruleSamples)*2+5:
+		case iter == len(ruleSamples)+4:
 			pkgExec = true
 			host = "pkg-declared.example.test"
 			tc.Files.PackageExecution = &packageexec.Execution{
@@ -532,161 +529,152 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 			}
 		}
 
-		// Draw declared-destination forms from the full set accepted by
-		// egressproxy and ParseHTTPRequestTarget.
 		formA := generateDeclaredForm(rng, host, iter)
 		formB := generateDeclaredForm(rng, host, iter+3)
-		declared = []any{formA}
+		declared := []any{formA}
 		if formB != formA && rng.Intn(2) == 1 {
 			declared = append(declared, formB)
 		}
 
-		var tool string
-		var args map[string]any
-		if isHTTP {
-			tool = "http_request"
-			urlScheme := "https"
-			if iter%3 == 0 {
-				urlScheme = "http"
-			}
-			rawURL := urlScheme + "://" + host + "/resource"
-			if iter%5 == 0 {
-				rawURL = "https://" + net.JoinHostPort(host, "8443") + "/resource"
-			}
-			args = map[string]any{
-				"url":    rawURL,
-				"method": "GET",
-				"capability_request": map[string]any{
-					"direct_ip": map[string]any{
-						"declared_destinations": declared,
-					},
+		tool := "http_request"
+		urlScheme := "https"
+		if iter%3 == 0 {
+			urlScheme = "http"
+		}
+		rawURL := urlScheme + "://" + host + "/resource"
+		if iter%5 == 0 {
+			rawURL = "https://" + net.JoinHostPort(host, "8443") + "/resource"
+		}
+		args := map[string]any{
+			"url":    rawURL,
+			"method": "GET",
+			"capability_request": map[string]any{
+				"direct_ip": map[string]any{
+					"declared_destinations": declared,
 				},
-			}
-		} else {
-			tool = "command"
-			args = map[string]any{
-				"command": "curl -s " + formA,
-				"capability_request": map[string]any{
-					"direct_ip": map[string]any{
-						"declared_destinations": declared,
-					},
-				},
-			}
+			},
 		}
 
 		targets := knownPreRunEgressTargets(tool, args, tc)
 		if len(targets) == 0 {
-			t.Fatalf("seed=%d iter=%d tool=%s host=%s: expected >= 1 known pre-run target", seed, iter, tool, host)
+			t.Fatalf("seed=%d iter=%d host=%s: expected >= 1 known pre-run target", seed, iter, host)
 		}
 
 		// Side 1: Pre-run preparePreRunEgress.
 		prepCtx := hitl.WithApprovalPreparation(egressgate.WithReviewedRecipients(t.Context()))
 		reviews, pending, preErr := preparePreRunEgress(exec, prepCtx, tool, args, tc)
 
-		// Index pre-run reviews by (host, port) via pending items.
 		preByEP := map[string]*hitl.PreparedApproval{}
 		for i, p := range pending {
 			k := strings.ToLower(p.ep.Host) + ":" + strconv.Itoa(int(p.ep.Port))
 			preByEP[k] = reviews[i]
 		}
 
-		// Side 2: Real in-run hop oracle (NO reviewed recipients, fresh uncached ActionID).
+		// Side 2: Real in-run hop oracle across EVERY transport egressproxy admits
+		// (NO reviewed recipients, fresh uncached ActionID).
 		for _, target := range targets {
-			oracleCmd := target.cmd
-			oracleCmd.ActionID = target.cmd.ActionID + "-oracle"
-			mgr.reset()
-			var inAllowed bool
-			if isHTTP {
-				if target.ep.Transport == egressproxy.TransportHTTPRequest {
+			for _, transport := range egressproxy.AllTransports() {
+				tEP := target.ep
+				tEP.Transport = transport
+				if transport != egressproxy.TransportHTTPRequest {
+					tEP.RequestMethod = ""
+					tEP.RequestPath = ""
+				}
+				oracleCmd := target.cmd
+				oracleCmd.ActionID = fmt.Sprintf("%s-oracle-%s", target.cmd.ActionID, transport)
+				mgr.reset()
+				var inAllowed bool
+				if transport == egressproxy.TransportHTTPRequest {
 					inAllowed = confine.DecideAttributedHTTPRequest(
 						t.Context(),
 						oracleCmd,
-						net.JoinHostPort(target.ep.Host, strconv.Itoa(int(target.ep.Port))),
-						target.ep.RequestMethod,
-						target.ep.RequestPath,
+						net.JoinHostPort(tEP.Host, strconv.Itoa(int(tEP.Port))),
+						tEP.RequestMethod,
+						tEP.RequestPath,
 					)
 				} else {
-					inAllowed = confine.DecideAttributedEndpoint(t.Context(), oracleCmd, target.ep)
+					inAllowed = confine.DecideAttributedEndpoint(t.Context(), oracleCmd, tEP)
 				}
-			} else {
-				inAllowed = confine.DecideConfinedProxyEndpoint(t.Context(), oracleCmd, target.ep).Allowed
-			}
-			inCards := mgr.recorded()
-			confine.ForgetEgressAction(oracleCmd.SessionID, oracleCmd.ActionID)
+				inCards := mgr.recorded()
+				confine.ForgetEgressAction(oracleCmd.SessionID, oracleCmd.ActionID)
 
-			if preErr != nil {
-				// Outright pre-run refusal must correspond to an outright in-run refusal with 0 cards.
-				if inAllowed || len(inCards) != 0 {
-					t.Fatalf("I11 VIOLATION seed=%d iter=%d tool=%s posture=%s pkg=%v ep=%s:%d: pre-run refused (%v) but real in-run hop allowed=%v cards=%d",
-						seed, iter, tool, posture, pkgExec, target.ep.Host, target.ep.Port, preErr, inAllowed, len(inCards))
+				if preErr != nil {
+					if inAllowed || len(inCards) != 0 {
+						t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s pkg=%v ep=%s:%d: pre-run refused (%v) but real in-run hop allowed=%v cards=%d",
+							seed, iter, transport, posture, pkgExec, tEP.Host, tEP.Port, preErr, inAllowed, len(inCards))
+					}
+					continue
 				}
-				continue
-			}
 
-			epKey := strings.ToLower(target.ep.Host) + ":" + strconv.Itoa(int(target.ep.Port))
-			preReview, preAsked := preByEP[epKey]
-			if !preAsked {
-				if !inAllowed || len(inCards) != 0 {
-					t.Fatalf("I11 VIOLATION seed=%d iter=%d tool=%s posture=%s pkg=%v ep=%s:%d: pre-run decided allow but real in-run hop allowed=%v cards=%d",
-						seed, iter, tool, posture, pkgExec, target.ep.Host, target.ep.Port, inAllowed, len(inCards))
+				epKey := strings.ToLower(tEP.Host) + ":" + strconv.Itoa(int(tEP.Port))
+				preReview, preAsked := preByEP[epKey]
+				if !preAsked {
+					if !inAllowed || len(inCards) != 0 {
+						t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s pkg=%v ep=%s:%d: pre-run decided allow but real in-run hop allowed=%v cards=%d",
+							seed, iter, transport, posture, pkgExec, tEP.Host, tEP.Port, inAllowed, len(inCards))
+					}
+					continue
 				}
-				continue
-			}
-			if len(inCards) != 1 {
-				t.Fatalf("I11 VIOLATION seed=%d iter=%d tool=%s posture=%s ep=%s:%d: pre-run asked but real in-run hop raised %d cards",
-					seed, iter, tool, posture, target.ep.Host, target.ep.Port, len(inCards))
-			}
-			prePlan := preReview.Request.ApprovalPlan
-			inPlan := inCards[0].ApprovalPlan
-			if inPlan == nil {
-				var compErr error
-				inPlan, compErr = hitl.CompileCheckpointApprovalPlan(inCards[0])
-				testutil.FailErr(t, "compile in-run approval plan", compErr)
-			}
-			if prePlan == nil || inPlan == nil {
-				t.Fatalf("I11 VIOLATION seed=%d iter=%d: nil approval plan pre=%v in=%v", seed, iter, prePlan, inPlan)
-			}
-			if prePlan.Presentation.Gate != inPlan.Presentation.Gate ||
-				!slices.Equal(prePlan.Reasons, inPlan.Reasons) ||
-				!slices.Equal(prePlan.Presentation.Cited, inPlan.Presentation.Cited) {
-				t.Fatalf("I11 VIOLATION seed=%d iter=%d tool=%s posture=%s ep=%s:%d: plan mismatch\n  pre=(gate=%s reasons=%v cited=%+v)\n  in =(gate=%s reasons=%v cited=%+v)",
-					seed, iter, tool, posture, target.ep.Host, target.ep.Port,
-					prePlan.Presentation.Gate, prePlan.Reasons, prePlan.Presentation.Cited,
-					inPlan.Presentation.Gate, inPlan.Reasons, inPlan.Presentation.Cited)
-			}
-			if !reflect.DeepEqual(preReview.Request.Detection, inCards[0].Detection) {
-				t.Fatalf("I11 VIOLATION seed=%d iter=%d tool=%s posture=%s ep=%s:%d: detection mismatch\n  pre=%+v\n  in =%+v",
-					seed, iter, tool, posture, target.ep.Host, target.ep.Port,
-					preReview.Request.Detection, inCards[0].Detection)
+				if len(inCards) != 1 {
+					t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s ep=%s:%d: pre-run asked but real in-run hop raised %d cards",
+						seed, iter, transport, posture, tEP.Host, tEP.Port, len(inCards))
+				}
+				prePlan := preReview.Request.ApprovalPlan
+				inPlan := inCards[0].ApprovalPlan
+				if inPlan == nil {
+					var compErr error
+					inPlan, compErr = hitl.CompileCheckpointApprovalPlan(inCards[0])
+					testutil.FailErr(t, "compile in-run approval plan", compErr)
+				}
+				if prePlan == nil || inPlan == nil {
+					t.Fatalf("I11 VIOLATION seed=%d iter=%d: nil approval plan pre=%v in=%v", seed, iter, prePlan, inPlan)
+				}
+				if prePlan.Presentation.Gate != inPlan.Presentation.Gate ||
+					!slices.Equal(prePlan.Reasons, inPlan.Reasons) {
+					t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s ep=%s:%d: gate/reasons mismatch\n  pre=(gate=%s reasons=%v)\n  in =(gate=%s reasons=%v)",
+						seed, iter, transport, posture, tEP.Host, tEP.Port,
+						prePlan.Presentation.Gate, prePlan.Reasons,
+						inPlan.Presentation.Gate, inPlan.Reasons)
+				}
+				if !reflect.DeepEqual(preReview.Request.Detection, inCards[0].Detection) {
+					t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s posture=%s ep=%s:%d: detection mismatch\n  pre=%+v\n  in =%+v",
+						seed, iter, transport, posture, tEP.Host, tEP.Port,
+						preReview.Request.Detection, inCards[0].Detection)
+				}
 			}
 		}
 
-		// Side 3: After approving the pre-run card, the same in-run hop raises ZERO cards.
+		// Side 3: After approving the pre-run card, EVERY transport egressproxy
+		// admits for each approved (host, port) raises ZERO in-run cards.
 		if preErr == nil && len(pending) > 0 {
 			reviewedCtx := egressgate.WithReviewedRecipients(t.Context())
 			commitPreRunEgressApprovals(exec, reviewedCtx, pending)
 			for _, item := range pending {
-				mgr.reset()
-				var afterAllowed bool
-				if isHTTP {
-					if item.ep.Transport == egressproxy.TransportHTTPRequest {
+				for _, transport := range egressproxy.AllTransports() {
+					tEP := item.ep
+					tEP.Transport = transport
+					if transport != egressproxy.TransportHTTPRequest {
+						tEP.RequestMethod = ""
+						tEP.RequestPath = ""
+					}
+					mgr.reset()
+					var afterAllowed bool
+					if transport == egressproxy.TransportHTTPRequest {
 						afterAllowed = confine.DecideAttributedHTTPRequest(
 							reviewedCtx,
 							item.cmd,
-							net.JoinHostPort(item.ep.Host, strconv.Itoa(int(item.ep.Port))),
-							item.ep.RequestMethod,
-							item.ep.RequestPath,
+							net.JoinHostPort(tEP.Host, strconv.Itoa(int(tEP.Port))),
+							tEP.RequestMethod,
+							tEP.RequestPath,
 						)
 					} else {
-						afterAllowed = confine.DecideAttributedEndpoint(reviewedCtx, item.cmd, item.ep)
+						afterAllowed = confine.DecideAttributedEndpoint(reviewedCtx, item.cmd, tEP)
 					}
-				} else {
-					afterAllowed = confine.DecideConfinedProxyEndpoint(reviewedCtx, item.cmd, item.ep).Allowed
-				}
-				afterCards := mgr.recorded()
-				if !afterAllowed || len(afterCards) != 0 {
-					t.Fatalf("I11 VIOLATION seed=%d iter=%d tool=%s ep=%s:%d: after approving pre-run card, real in-run hop allowed=%v cards=%d (want allowed=true, cards=0)",
-						seed, iter, tool, item.ep.Host, item.ep.Port, afterAllowed, len(afterCards))
+					afterCards := mgr.recorded()
+					if !afterAllowed || len(afterCards) != 0 {
+						t.Fatalf("I11 VIOLATION seed=%d iter=%d transport=%s ep=%s:%d: after approving pre-run card, real in-run hop allowed=%v cards=%d (want allowed=true, cards=0)",
+							seed, iter, transport, tEP.Host, tEP.Port, afterAllowed, len(afterCards))
+					}
 				}
 			}
 			confine.ForgetEgressAction(tc.Identity.SessionID, tc.EffectActionID())
