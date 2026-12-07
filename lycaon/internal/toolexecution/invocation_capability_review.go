@@ -447,7 +447,8 @@ func collectPreInvokeApprovals(
 					return out, err
 				}
 			}
-			if len(out.reviews) > 0 {
+			_, isProgramEntry := e.programEntries[tool]
+			if len(out.reviews) > 0 && !isProgramEntry {
 				if err := evalPolicy(tool); err != nil {
 					return out, err
 				}
