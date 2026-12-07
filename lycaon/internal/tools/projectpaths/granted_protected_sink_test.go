@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -216,7 +215,7 @@ func TestPathGrantsAreSessionScopedWithoutGlobalState(t *testing.T) {
 // that review will not see; access a person granted does.
 func TestReliesOnPreparedAccessOnlyWithoutAGrant(t *testing.T) {
 	abs := canon(t, t.TempDir())
-	grant := hitl.GrantedPathDelta{Path: grantedpath.Normalize(abs), Access: pathgrant.AccessWrite}
+	grant := hitl.GrantedPathDelta{Path: pathgrant.Canonical(abs), Access: pathgrant.AccessWrite}
 	review := func(context.Context, []tools.FileChange) error { return nil }
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session-1"}}
 	if projectpaths.ReliesOnPreparedAccess(tctx, abs) {

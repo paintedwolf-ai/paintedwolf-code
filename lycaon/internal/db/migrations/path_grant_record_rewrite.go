@@ -450,7 +450,7 @@ func rewriteNativeAuthorityBody(body string) (string, string, bool, error) {
 		if !ok {
 			return "", "", false, fmt.Errorf("native authority option must be an object")
 		}
-		c, err := rewriteOptionMap(opt)
+		c, err := rewriteNativeOptionMap(opt)
 		if err != nil {
 			return "", "", false, err
 		}
@@ -467,6 +467,75 @@ func rewriteNativeAuthorityBody(body string) (string, string, bool, error) {
 	}
 	sum := sha256.Sum256([]byte(encoded))
 	return encoded, hex.EncodeToString(sum[:]), true, nil
+}
+
+func rewriteNativeOptionMap(opt map[string]any) (bool, error) {
+	auth, _ := opt["authority"].([]any)
+	if len(auth) == 0 {
+		return false, nil
+	}
+	// Remember which zero-valued struct keys were explicitly encoded on input
+	// so native_approval_authority_v1 strict field checks keep seeing them.
+	hasChatSession := false
+	hasWriteRoots := false
+	hasReadPaths := false
+	hasGrantedPath := false
+	for _, raw := range auth {
+		if dm, ok := raw.(map[string]any); ok {
+			if _, ok := dm["chat_session_id"]; ok {
+				hasChatSession = true
+			}
+			if _, ok := dm["write_roots"]; ok {
+				hasWriteRoots = true
+			}
+			if _, ok := dm["read_paths"]; ok {
+				hasReadPaths = true
+			}
+			if _, ok := dm["granted_path"]; ok {
+				hasGrantedPath = true
+			}
+		}
+	}
+	next, changed, err := rewriteAuthoritySlice(auth)
+	if err != nil {
+		return false, err
+	}
+	for _, raw := range next {
+		dm, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if hasChatSession {
+			if _, ok := dm["chat_session_id"]; !ok {
+				dm["chat_session_id"] = ""
+			}
+		}
+		if hasWriteRoots {
+			if _, ok := dm["write_roots"]; !ok {
+				dm["write_roots"] = nil
+			}
+		}
+		if hasReadPaths {
+			if _, ok := dm["read_paths"]; !ok {
+				dm["read_paths"] = nil
+			}
+		}
+		if hasGrantedPath {
+			if _, ok := dm["granted_path"]; !ok {
+				dm["granted_path"] = nil
+			}
+		}
+		if g, ok := dm["grant"].(map[string]any); ok && g != nil {
+			if _, hasRemoved := g["granted_path"]; hasRemoved {
+				delete(g, "granted_path")
+				changed = true
+			}
+		}
+	}
+	if changed {
+		opt["authority"] = next
+	}
+	return changed, nil
 }
 
 func decodeNativeAuthorityEnvelope(raw string) (any, error) {

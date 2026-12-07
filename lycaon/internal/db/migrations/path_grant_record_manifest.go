@@ -11,7 +11,7 @@ var pathGrantRecordStep = Step{
 	ID:       "path-grant-record",
 	From:     Baseline{Revision: 5, Shape: sessionDeleteReclamationsShape},
 	To:       Baseline{Revision: 5, Shape: pathGrantRecordShape},
-	Checksum: "29412f0fb5ebb2c55686da798091d9dfc684703c8be145a7ad2001c34d378562",
+	Checksum: "2ccf6ebb2073bd6c6c12c2e1094565a0f57bf4b945791605c6961641903b021a",
 }
 
 // WithPathGrantRecord extends every registered format through session delete
