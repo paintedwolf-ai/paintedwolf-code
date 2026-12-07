@@ -205,7 +205,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             cases = []
             for case_index, case in enumerate(row["cases"]):
                 try:
-                    if (row["capability"], case) != ("git", "lfs-and-signing"):
+                    if (row["capability"], case) != ("files", "watch-exhaustion-recovery"):
                         result = retain(binding, row["capability"], case, retained, "unverified", {"reason": "git signing rehearsal scope"})
                         cases.append(result)
                         continue

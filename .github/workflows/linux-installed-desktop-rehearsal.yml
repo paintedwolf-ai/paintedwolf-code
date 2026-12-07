@@ -35,7 +35,7 @@ permissions:
 # Rehearsals are read-only on ephemeral hosted VMs; serialize per architecture so
 # amd64 and arm64 run concurrently and cannot displace scheduled maintenance jobs.
 concurrency:
-  group: installed-git-signing-rehearsal-${{ inputs.architecture }}
+  group: installed-watch-recovery-rehearsal-${{ inputs.architecture }}
   cancel-in-progress: false
 jobs:
   observe:
@@ -124,7 +124,7 @@ jobs:
           contract=/var/lib/paintedwolf-installed-rehearsal/contract.json
           go_bin="$(dirname "$(command -v go)")"
           sudo -H -u paintedwolf-test /bin/bash -c 'cd /home/paintedwolf-test/controller && exec "$@"' -- \
-            env "PATH=$go_bin:/usr/bin:/bin" ./task test:linux:installed -- --run-cases \
+            env "PATH=$go_bin:/usr/bin:/bin" PW_ALLOW_INOTIFY_SYSCTL=1 ./task test:linux:installed -- --run-cases \
             --source-commit "$APPLICATION_COMMIT" --driver-tree "$(jq -r .controller_tree "$SELECTION")" \
             --artifact-id "$(jq -r .artifact_id "$contract")" --environment-id "$(jq -r .environment_id "$contract")" \
             --variant-id "$(jq -r .variant_id "$contract")" --snapshot "$(jq -c .snapshot "$contract")" \
@@ -139,7 +139,7 @@ jobs:
           contract=/var/lib/paintedwolf-installed-rehearsal/contract.json
           go_bin="$(dirname "$(command -v go)")"
           sudo -H -u paintedwolf-test /bin/bash -c 'cd /home/paintedwolf-test/controller && exec "$@"' -- \
-            env "PATH=$go_bin:/usr/bin:/bin" ./task test:linux:installed -- --diagnose-first-launch \
+            env "PATH=$go_bin:/usr/bin:/bin" PW_ALLOW_INOTIFY_SYSCTL=1 ./task test:linux:installed -- --diagnose-first-launch \
             --candidate-inputs /var/lib/paintedwolf-installed-rehearsal \
             --artifact-id "$(jq -r .artifact_id "$contract")" \
             --candidate-run-id "$(jq -r .candidate_provenance.run_id "$contract")" \
