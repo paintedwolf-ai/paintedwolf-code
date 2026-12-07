@@ -46,6 +46,7 @@ type Results struct {
 	closure        ProgressClosureReader
 	workerNames    workercompletion.WorkerNames
 	resultNotices  ResultNotices
+	resultFacts    ResultFactsLookup
 }
 
 // ResultNotices describes a settled worker round for its coordinator's
@@ -82,6 +83,10 @@ func (m *Results) SetWorkerNames(names workercompletion.WorkerNames) {
 
 // SetResultNotices sets how a settled round is described to its coordinator.
 func (m *Results) SetResultNotices(notices ResultNotices) { m.resultNotices = notices }
+
+// SetResultFacts sets the lightweight live lookup of a round's disposition and
+// acknowledgement state used by CompletionOwed.
+func (m *Results) SetResultFacts(facts ResultFactsLookup) { m.resultFacts = facts }
 
 // ValidateWorkflow rejects incomplete worker-to-workflow composition.
 func (m *Results) ValidateWorkflow() error {

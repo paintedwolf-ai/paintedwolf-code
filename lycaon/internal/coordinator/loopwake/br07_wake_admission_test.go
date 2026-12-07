@@ -60,11 +60,11 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 	anchor.SetDefaultRegistry(reg)
 	bus.SetRegistry(reg)
 
-	completionOwed := func(_ context.Context, _ string, jobID string) bool {
+	completionOwed := func(_ context.Context, _ string, jobID string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		st, ok := jobs[jobID]
-		return !ok || st.owed()
+		return !ok || st.owed(), nil
 	}
 
 	f.deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, excludingJobID string) (bool, error) {
@@ -169,7 +169,8 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 	// At turn opening (kick staging), researcher's stale kick is suppressed.
 	skip := func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
-			return !completionOwed(t.Context(), "session", subject)
+			owed, err := completionOwed(t.Context(), "session", subject)
+			return err == nil && !owed
 		}
 		return false
 	}
@@ -196,10 +197,10 @@ func TestBR07Decision003OwedCompletionWithNoParkedWaitStagesKick(t *testing.T) {
 	anchor.SetDefaultRegistry(reg)
 	bus.SetRegistry(reg)
 
-	f.deps.CompletionOwed = func(_ context.Context, _ string, jobID string) bool {
+	f.deps.CompletionOwed = func(_ context.Context, _ string, jobID string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return owed[jobID]
+		return owed[jobID], nil
 	}
 	f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 		bus.Emit(ctx, sessionID, inform, env)
@@ -228,7 +229,8 @@ func TestBR07Decision003OwedCompletionWithNoParkedWaitStagesKick(t *testing.T) {
 
 	skip := func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
-			return !f.deps.CompletionOwed(t.Context(), "session", subject)
+			owed, err := f.deps.CompletionOwed(t.Context(), "session", subject)
+			return err == nil && !owed
 		}
 		return false
 	}
@@ -258,10 +260,10 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 	bus.SetRegistry(reg)
 
 	f.deps.WorkerName = func(_ context.Context, _ string) string { return "app-builder" }
-	f.deps.CompletionOwed = func(_ context.Context, _ string, jobID string) bool {
+	f.deps.CompletionOwed = func(_ context.Context, _ string, jobID string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return owed[jobID]
+		return owed[jobID], nil
 	}
 	f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 		bus.Emit(ctx, sessionID, inform, env)
@@ -307,7 +309,8 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 
 	skip := func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
-			return !f.deps.CompletionOwed(t.Context(), "session", subject)
+			owed, err := f.deps.CompletionOwed(t.Context(), "session", subject)
+			return err == nil && !owed
 		}
 		return false
 	}
@@ -363,11 +366,11 @@ func TestBR07SameCompletionAndInvariantI8Property(t *testing.T) {
 		waitParked := false
 		var pendingWakesByJob = map[string]bool{}
 
-		completionOwed := func(_ context.Context, _ string, jobID string) bool {
+		completionOwed := func(_ context.Context, _ string, jobID string) (bool, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			st, ok := byID[jobID]
-			return !ok || st.owed()
+			return !ok || st.owed(), nil
 		}
 
 		f.deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, excludingJobID string) (bool, error) {
@@ -493,7 +496,8 @@ func TestBR07SameCompletionAndInvariantI8Property(t *testing.T) {
 			case 5: // open turn (kick staging boundary)
 				skip := func(id, subject string) bool {
 					if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
-						return !completionOwed(t.Context(), "session", subject)
+						owed, err := completionOwed(t.Context(), "session", subject)
+						return err == nil && !owed
 					}
 					return false
 				}
@@ -568,4 +572,89 @@ func TestBR07SameCompletionAndInvariantI8Property(t *testing.T) {
 	}
 	t.Logf("property coverage across 60 seeds: owed_no_wait=%d settled_after_wake=%d stale_suppressed=%d",
 		seenOwedNoWait, seenSettledAfterWake, seenStaleSuppressed)
+}
+
+// TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision verifies
+// that a transient live-state read failure at wake admission preserves the wake
+// obligation for retry (neither discarding it nor settling the parked wait on
+// unavailable state), and delivers the wake once the read recovers with an open
+// decision.
+func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *testing.T) {
+	f := newQueuedWaitFixture(t)
+	var mu sync.Mutex
+	var deliveries []WaitDelivery
+	readErr := context.DeadlineExceeded
+	job := &br07JobState{
+		worker:          "builder",
+		finished:        true,
+		disposition:     "landed",
+		acknowledged:    true,
+		decisionPending: true,
+	}
+
+	f.deps.WorkerName = func(_ context.Context, _ string) string { return job.worker }
+	f.deps.CompletionOwed = func(_ context.Context, _ string, _ string) (bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if readErr != nil {
+			return true, readErr
+		}
+		return job.owed(), nil
+	}
+	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
+		mu.Lock()
+		deliveries = append(deliveries, delivery)
+		mu.Unlock()
+		return &promptresult.Result{}, delivery.Admitted()
+	}
+	f.loop.SetDeps(f.deps)
+
+	// Park wait(next_worker_done).
+	deadline := time.Now().Add(time.Hour)
+	_, err := f.store.Arm(t.Context(), awaitstore.Lease{
+		SessionID: "session", ProjectID: testdbseed.DefaultProjectID,
+		ToolCallID: "wait-decision", ProfileID: "coordinator", Deadline: deadline,
+		Conditions: []awaitstore.Condition{{Kind: string(WaitTriggerNextWorkerDone)}},
+	})
+	testutil.FailErr(t, "arm wait", err)
+	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "decision",
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+
+	// 1. Transient decision-store read failure: wake is deferred/preserved,
+	// wait is NOT settled on unavailable state, no turn opened.
+	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
+		t.Context(), "session", "job-open-decision",
+		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{Subject: "job-open-decision"},
+	)
+	f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), "session", "job-open-decision")
+	f.loop.Turns.WaitForAsyncTurns(t.Context())
+
+	mu.Lock()
+	duringErr := len(deliveries)
+	mu.Unlock()
+	if duringErr != 0 || f.prompts.Load() != 0 {
+		t.Fatalf("wake fired during read error: deliveries=%d prompts=%d", duringErr, f.prompts.Load())
+	}
+	if !f.loop.Waits.IsSleeping("session") {
+		t.Fatal("transient read error broke sleep")
+	}
+	if !f.loop.Nudges.HasPendingLoopWakes("session") {
+		t.Fatal("transient read error permanently discarded the wake instead of preserving it for retry")
+	}
+
+	// 2. Decision store recovers with an open decision: retrying deferred wakes
+	// settles the parked wait once with next_worker_done (satisfied).
+	mu.Lock()
+	readErr = nil
+	mu.Unlock()
+	f.loop.Nudges.DrainPending(t.Context(), "session")
+	f.loop.Turns.WaitForAsyncTurns(t.Context())
+
+	mu.Lock()
+	got := append([]WaitDelivery(nil), deliveries...)
+	mu.Unlock()
+	if len(got) != 1 || got[0].Condition.Kind != string(WaitTriggerNextWorkerDone) ||
+		got[0].Condition.Outcome != "satisfied" || !slices.Equal(got[0].Condition.Handles, []string{"builder"}) {
+		t.Fatalf("after recovery: deliveries = %+v, want 1 next_worker_done (satisfied) for builder", got)
+	}
 }

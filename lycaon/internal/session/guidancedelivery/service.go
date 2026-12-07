@@ -34,8 +34,8 @@ type CycleState interface {
 }
 type RoundNotices interface {
 	RoundRunning(string) bool
-	CompletionOwed(context.Context, string, string) (bool, workeroutcomes.ResultFacts)
-	CompletedResult(context.Context, string, string) (map[string]any, bool, error)
+	CompletionOwed(context.Context, string, string) (bool, workeroutcomes.ResultFacts, error)
+	ObserveCompletion(context.Context, string, string) (workeroutcomes.CompletionObservation, error)
 }
 type WorkflowDomains struct {
 	Policy WorkflowPolicy
