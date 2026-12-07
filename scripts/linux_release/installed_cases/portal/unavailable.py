@@ -1,7 +1,6 @@
 """Observe an installed folder chooser against a private bus without a portal provider."""
 from contextlib import contextmanager
 from pathlib import Path
-import os
 import shutil
 import subprocess
 import tempfile
@@ -19,7 +18,7 @@ _UNAVAILABLE = "The desktop file chooser portal is unavailable"
 _CONFIG = """<busconfig>
 <type>session</type><auth>EXTERNAL</auth>
 <policy context="default"><allow own="*"/><allow send_destination="*"/>
-<allow receive_sender="*"/><allow eavesdrop="true"/></policy>
+<allow receive_sender="*"/></policy>
 </busconfig>"""
 
 
