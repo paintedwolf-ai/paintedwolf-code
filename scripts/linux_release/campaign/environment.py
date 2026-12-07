@@ -81,7 +81,7 @@ def graphical_session() -> dict:
                         "--property=Remote", "--property=Class", "--property=Display", "--property=Seat"])
         if result["exit_code"] != 0:
             current = set(listed_session_ids())
-            if session_id not in current and current.issubset(session_ids):
+            if session_id not in current and {row["id"] for row in sessions} <= current <= set(session_ids):
                 continue
             raise ValueError("login manager could not describe a listed session")
         row = properties(result["stdout"])

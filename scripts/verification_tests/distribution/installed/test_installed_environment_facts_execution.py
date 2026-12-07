@@ -85,6 +85,7 @@ class SessionTests(unittest.TestCase):
                     self.listing(['1 1000 tester'], [{'exit_code': 1, 'stdout': ''}, '1 1000 tester']),
                     self.listing(['1 1000 tester'], [{'exit_code': 1, 'stdout': ''}, '2 1000 tester']),
                     self.listing(['1 1000 tester', '2 1000 tester'], [own, own]),
+                    self.listing(['1 1000 tester', '2 1000 tester'], [own, {'exit_code': 1}, '']),
                     self.listing(['1 1001 other'], ['User=1001\nActive=yes\nRemote=no\nType=x11\nDesktop=GNOME\n'])]
         for index, query in enumerate(refusals):
             with self.subTest(index=index), patch.object(environment.os, 'getuid', return_value=1000), query, \
