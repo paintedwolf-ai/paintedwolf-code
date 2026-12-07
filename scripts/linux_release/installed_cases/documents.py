@@ -280,12 +280,11 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         observations, streams = visual_roundtrip(binding, True)
         status = 'passed'
     elif case == 'ocr-and-documents':
-        from .document_recovery import observe
+        from .raster_ocr_recovery import observe
         observations, streams = observe(binding)
-        # This branch observes only the Python subset of the broader OCR/document case.
-        status = 'unverified' if (
-            len(observations['cases']) == 16 and all(row['passed'] for row in observations['cases'])
-            and observations.get('final_health') == 200) else 'failed'
+        status = 'unverified' if observations.get('health') == 200 and len(observations['cases']) == 24 and all(
+            row['passed'] for row in observations['cases']) and all(
+            row['passed'] for row in observations['diagnostics'].values()) else 'failed'
     else:
         raise ValueError('document case belongs to a different fixed probe owner')
     return retain(binding, capability, case, root, status, observations, streams)
