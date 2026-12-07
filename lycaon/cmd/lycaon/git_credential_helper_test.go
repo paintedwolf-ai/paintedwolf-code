@@ -5,12 +5,13 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitcredential"
+	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -38,11 +39,13 @@ func TestGitCredentialVaultCommandRoutesAndReportsErrors(t *testing.T) {
 }
 
 func TestGitCredentialVaultCommandForwardsOnlyToSelectedSocket(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "git.sock")
-	listener, err := net.Listen("unix", path)
+	listener, dir, err := githelper.Listen(t.Context(), "probe")
 	testutil.FailErr(t, "open disposable credential fixture", err)
-	t.Cleanup(func() { _ = listener.Close() })
-	t.Setenv(gitcredential.SocketEnv, path)
+	t.Cleanup(func() {
+		_ = listener.Close()
+		_ = os.RemoveAll(dir)
+	})
+	t.Setenv(gitcredential.SocketEnv, filepath.Join(dir, "probe"))
 
 	type receipt struct {
 		request string
@@ -50,7 +53,7 @@ func TestGitCredentialVaultCommandForwardsOnlyToSelectedSocket(t *testing.T) {
 	}
 	seen := make(chan receipt, 1)
 	go func() {
-		conn, err := listener.Accept()
+		conn, err := listener.AcceptUnix()
 		if err != nil {
 			seen <- receipt{err: err}
 			return
