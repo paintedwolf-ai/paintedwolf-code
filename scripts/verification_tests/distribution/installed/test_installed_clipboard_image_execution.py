@@ -456,6 +456,25 @@ class InstalledImageClipboardTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(text, "pw-clipboard-marker-12345")
 
+    def test_stale_atspi_object_does_not_exist_is_treated_as_stale_not_case_failed(self):
+        class _StaleAtspiNode:
+            def queryComponent(self):
+                raise RuntimeError('atspi_error: Object does not exist at path "/org/a11y/atspi/accessible/123" (1)')
+
+            def queryText(self):
+                raise RuntimeError('atspi_error: Object does not exist at path "/org/a11y/atspi/accessible/123" (1)')
+
+            def getState(self):
+                raise RuntimeError('atspi_error: Object does not exist at path "/org/a11y/atspi/accessible/123" (1)')
+
+        ui = _FakeDesktopUI(lambda: [])
+        ui.api = types.SimpleNamespace(DESKTOP_COORDS=0, STATE_FOCUSED=11)
+        node = _StaleAtspiNode()
+        self.assertIsNone(desktop_clipboard._focus_composer(node))
+        self.assertEqual(desktop_clipboard._read_atspi_text(node), "")
+        self.assertIsNone(desktop_clipboard._composer_center(ui, node))
+        self.assertIsNone(desktop_clipboard._composer_has_atspi_focus(ui, node))
+
 
 if __name__ == "__main__":
     unittest.main()
