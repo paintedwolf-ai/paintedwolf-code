@@ -21,7 +21,8 @@ class DevelopmentStopTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.engine = self.bin / "pw"
-        self.engine.symlink_to(shutil.which("sleep"))
+        # Multicall sleep implementations may refuse execution through a different name.
+        self.engine.symlink_to(Path(sys.executable).resolve())
         self.config = self.root / "dev"
         (self.config / "locks").mkdir(parents=True)
         self.env = dict(os.environ, LYCAON_CONFIG_DIR=str(self.config), LYCAON_ADDR="127.0.0.1:0",
@@ -44,7 +45,8 @@ class DevelopmentStopTests(unittest.TestCase):
             server.listen()
             port = server.getsockname()[1]
             held.append(server)
-        args = [str(self.engine), "900"] if engine else [sys.executable, "-c", "import time; time.sleep(900)"]
+        executable = str(self.engine) if engine else sys.executable
+        args = [executable, "-c", "import time; time.sleep(900)"]
         child = subprocess.Popen(args, pass_fds=tuple(item.fileno() for item in held))
         self.processes.append(child)
         for item in held:
