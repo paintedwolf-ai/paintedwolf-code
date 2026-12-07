@@ -1,5 +1,6 @@
 import type { CheckpointDecisionMeta, Message, ToolCall, ToolResult, WorkerReportAcceptance } from "../../../../api/types.ts";
 import { fileEditPreviewFixture } from "../../../../test/file-edit-fixture.ts";
+import { TOOL_CHAT_ITEMS, TOOL_CHICKLET_TITLE_KEYS, type ToolChatItem } from "../../../tool/tool-presentation.generated.ts";
 
 /** Transcripts whose rows every session kind can hold, for checks that one projection serves them all. */
 export type CatalogTranscript = { name: string; messages: Message[] };
@@ -38,7 +39,25 @@ function builder() {
     const assistant = calls(id, toolCalls);
     return [assistant, ...toolCalls.map((call, index) => result(`${id}-r${index}`, assistant, call, tools[index]![2]))];
   };
-  return { user, calls, result, note, answer, turn };
+  return { user, calls, result, note, answer, turn, next };
+}
+
+/** Every catalog tool whose call reads as the given chat item, with the argument that carries its words. */
+export function checkInTools(item: ToolChatItem): { tool: string; textKey: string }[] {
+  return Object.entries(TOOL_CHAT_ITEMS)
+    .filter(([, chatItem]) => chatItem === item)
+    .map(([tool]) => ({ tool, textKey: TOOL_CHICKLET_TITLE_KEYS[tool]![0]! }));
+}
+
+/** A worker round with `count` check-ins of `tool`, each between two tool turns. */
+export function checkInTranscript(tool: { tool: string; textKey: string }, count: number, needsReply = false): Message[] {
+  const b = builder();
+  const messages: Message[] = [b.user("u1", "Implement the change"), ...b.turn("w0", [["read", { path: "a.go" }]])];
+  for (let i = 1; i <= count; i++) {
+    messages.push(...b.turn(`check-${i}`, [[tool.tool, { [tool.textKey]: `Check-in ${i}`, needs_reply: needsReply }]]));
+    messages.push(...b.turn(`w${i}`, [["command", { command: `go test ./step${i}` }]]));
+  }
+  return messages;
 }
 
 const approval = (id: string, status: CheckpointDecisionMeta["status"]): CheckpointDecisionMeta => ({
@@ -58,7 +77,9 @@ export function transcriptCatalog(): CatalogTranscript[] {
   const writes = builder();
   const workers = builder();
   const closeout = builder();
+  const [noteTool] = checkInTools("note");
   return [
+    ...(noteTool ? [{ name: "check-in notes", messages: checkInTranscript(noteTool, 2) }] : []),
     {
       name: "tool-only turns",
       messages: [

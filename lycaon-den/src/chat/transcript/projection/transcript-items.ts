@@ -9,6 +9,7 @@ import { projectActivityGroups } from "./activity-group-projection.ts";
 import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.ts";
 import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
 import { toolPartFromCall, toolPartStableId } from "../../tool/tool-part-model.ts";
+import { TOOL_CHAT_ITEMS, TOOL_CHICKLET_TITLE_KEYS } from "../../tool/tool-presentation.generated.ts";
 import { isCoordinatorDraftWire } from "./draft-model.ts";
 import { isDenTranscriptMessage, isInternalTranscriptUserMessage, isWorkflowBoundaryMessage } from "./message-transcript.ts";
 import { workflowBoundaryLabel } from "../../workflow/workflow-boundary-label.ts";
@@ -31,6 +32,17 @@ type TranscriptToolBuildOpts = {
   verboseMode: boolean;
   sessionId?: string;
 };
+
+function toolChatItem(toolName: string) {
+  return TOOL_CHAT_ITEMS[toolName.trim().toLowerCase()];
+}
+
+/** The check-in's own words: the argument its catalog entry titles the call with. */
+function checkInText(toolName: string, args: Record<string, unknown>): string {
+  const key = TOOL_CHICKLET_TITLE_KEYS[toolName.trim().toLowerCase()]?.[0];
+  const value = key ? args[key] : undefined;
+  return typeof value === "string" ? value.trim() : "";
+}
 
 type ToolMessageIndex = {
   messages: Map<string, Message>;
@@ -73,6 +85,8 @@ function appendRunningToolsForAssistant(
     const hasResult = index.results.get(msg.id.trim())?.has(wireId);
     if (hasResult) continue;
     if (!call.name?.trim()) continue;
+    // A check-in note is drawn once the host records it.
+    if (toolChatItem(call.name) === "note") continue;
     const sessionId = opts.sessionId;
     const shownInFlight = sessionId !== undefined && !opts.verboseMode &&
       PROGRAM_ACTIVITY_TOOLS.has(call.name.toLowerCase()) &&
@@ -122,6 +136,18 @@ function appendToolResultRow(
   const stableId = toolPartStableId(assistantMessageId, call);
   if (renderedToolKeys.has(stableId)) return;
   const decision = msg.tool_result?.checkpoint_decision;
+  // A refused check-in reached no one; it stays the call it was.
+  if (toolChatItem(toolName) === "note" && msg.tool_result?.outcome === "completed") {
+    const args = assistant && callIndex >= 0 ? assistant.tool_calls![callIndex]!.args : call.args;
+    renderedToolKeys.add(stableId);
+    items.push({
+      kind: "assistant",
+      key: msg.id,
+      text: checkInText(toolName, args),
+      note: { needsReply: args.needs_reply === true },
+    });
+    return;
+  }
   const report = msg.tool_result?.worker_report;
   if (report) {
     // The host accepted this close-out: it is the round's answer, not an activity.

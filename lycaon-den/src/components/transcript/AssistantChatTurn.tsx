@@ -59,7 +59,7 @@ export function AssistantChatTurn(props: Props) {
   const rowKey = () => props.item.key;
   const content = () => props.item.text;
   const wireRow = createMemo(() => props.wireRow());
-  const grounding = createMemo(() => wireRow()?.grounding ?? props.item.grounding);
+  const grounding = createMemo(() => props.item.note ? undefined : wireRow()?.grounding ?? props.item.grounding);
   const proseCitations = createMemo(() => buildProseCitationIndex(grounding()));
   const proseNavigation = createMemo(() =>
     buildProseNavigationIndex(wireRow()?.navigation_refs),
@@ -72,7 +72,7 @@ export function AssistantChatTurn(props: Props) {
     return spans.length > 0 ? spans : undefined;
   });
   const isAgentNote = createMemo(
-    () => wireRow()?.kind === "agent_note",
+    () => wireRow()?.kind === "agent_note" || props.item.note !== undefined,
   );
   // The accepted answer controls its superseded variants.
   const showVersionRail = createMemo(() => {

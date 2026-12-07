@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "../../../api/types.ts";
-import { asWorkerChildSession, transcriptCatalog } from "../testdata/catalog/transcript-catalog.ts";
+import { asWorkerChildSession, checkInTools, checkInTranscript, transcriptCatalog } from "../testdata/catalog/transcript-catalog.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 import type { DisplayTranscriptItem } from "./transcript-item-model.ts";
 
@@ -77,4 +77,50 @@ describe("a round's close-out", () => {
     const kinds = project([...messages, later, laterResult], false).map((item) => item.kind);
     expect(kinds).toEqual(["user", "activity_group", "assistant", "activity_group"]);
   });
+});
+
+describe("check-in notes", () => {
+  const tools = checkInTools("note");
+
+  it("has a note tool in the catalog", () => {
+    expect(tools.length).toBeGreaterThan(0);
+  });
+
+  for (const tool of tools) {
+    for (const count of [0, 1, 3]) {
+      it(`splits a round with ${count} ${tool.tool} check-ins into ${count + 1} activity groups and ${count} notes`, () => {
+        const items = project(asWorkerChildSession(checkInTranscript(tool, count)), false);
+        const groups = items.filter((item) => item.kind === "activity_group");
+        const notes = items.flatMap((item) => item.kind === "assistant" && item.note ? [item] : []);
+        expect(groups).toHaveLength(count + 1);
+        expect(notes.map((note) => note.text)).toEqual(Array.from({ length: count }, (_, i) => `Check-in ${i + 1}`));
+        expect(items.map((item) => item.kind)).toEqual([
+          "user",
+          ...Array.from({ length: count }, () => ["activity_group", "assistant"]).flat(),
+          "activity_group",
+        ]);
+        expect(groups.every((group) => group.kind === "activity_group" &&
+          group.entries.every((entry) => entry.kind !== "tool" || entry.part.tool !== tool.tool))).toBe(true);
+      });
+    }
+
+    it(`carries ${tool.tool}'s reply request as a typed fact`, () => {
+      const [asking] = project(checkInTranscript(tool, 1, true), false)
+        .flatMap((item) => item.kind === "assistant" && item.note ? [item] : []);
+      const [telling] = project(checkInTranscript(tool, 1, false), false)
+        .flatMap((item) => item.kind === "assistant" && item.note ? [item] : []);
+      expect(asking?.note).toEqual({ needsReply: true });
+      expect(telling?.note).toEqual({ needsReply: false });
+    });
+
+    it(`keeps a refused ${tool.tool} call as an activity`, () => {
+      const messages = checkInTranscript(tool, 1).map((message): Message =>
+        message.tool_result?.tool === tool.tool
+          ? { ...message, tool_result: { ...message.tool_result, outcome: "rejected" } }
+          : message);
+      const items = project(messages, false);
+      expect(items.some((item) => item.kind === "assistant" && item.note)).toBe(false);
+      expect(items.map((item) => item.kind)).toEqual(["user", "activity_group"]);
+    });
+  }
 });

@@ -68,6 +68,8 @@ export type TranscriptItem =
       text: string;
       grounding?: CitationGrounding;
       navigationRefs?: NavigationReference[];
+      /** A check-in the sender sent while it kept working; it reads as a note. */
+      note?: { needsReply: boolean };
     }
   | {
       kind: "draft";
