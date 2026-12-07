@@ -162,7 +162,7 @@ func TestCloseoutHandleMembership(t *testing.T) {
 				t.Fatalf("host-bound = %v want %v (tokens %v)", got, tc.wantBound, eval.BindAdvisoryTokens)
 			}
 			if tc.wantCode == "" && !tc.wantBound {
-				wire := guidance.ResolveCitedEvidenceForWire(evidence.CitationRoots{}, ev.Ledger, report.CitedEvidence)
+				wire := guidance.ResolveCitedEvidenceForWire(evidence.CitationRoots{}, ev, report.CitedEvidence)
 				if len(wire) != 1 || wire[0].Handle != "read#1" || wire[0].Path != "src/a.go" {
 					t.Fatalf("wire cited evidence = %+v", wire)
 				}

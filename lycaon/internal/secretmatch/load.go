@@ -121,7 +121,7 @@ func cloneMatcherTemplate(tpl *Matcher, cfg gconfig.Config, ocrConfusions ocrCon
 		localIDs:       tpl.localIDs,
 		vendorIDs:      tpl.vendorIDs,
 		requirements:   tpl.requirements,
-		screenCache:    newScreenCache(),
+		screenCache:    newScreenCache(screenCacheBudgetBytes),
 		catalogVersion: tpl.catalogVersion,
 		placeholders:   tpl.placeholders,
 		ocr:            newOCRState(cfg, ocrConfusions),
@@ -345,7 +345,7 @@ func matcherFromUnits(units []catalogUnit) *Matcher {
 		severities:  map[string]string{},
 		localIDs:    map[string]struct{}{},
 		vendorIDs:   map[string]struct{}{},
-		screenCache: newScreenCache(),
+		screenCache: newScreenCache(screenCacheBudgetBytes),
 	}
 	for _, u := range units {
 		if !u.enabled() {

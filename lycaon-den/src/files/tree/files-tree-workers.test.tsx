@@ -29,7 +29,6 @@ import {
   clearWorkerWorkspacesForTests,
   recordWorkerWorkspaces,
   restoreWorkerWorkspace,
-  unsearchedWorkspacesCopy,
 } from "../source/worker-workspaces.ts";
 import { WorkerDocumentBanner } from "../editor/WorkerDocumentBanner.tsx";
 import { clearFilesStoresForTests, projectFilesState } from "../documents/files-buffer-state.ts";
@@ -49,7 +48,6 @@ function createWorkerTreeFixture(args: {
   roots: ProjectRoot[];
   rows: SourceTreeRow[];
   sections: SourceTreeSection[];
-  unsearched_workspaces?: number;
   worker_workspaces: WorkerWorkspaceDescriptor[];
 }) {
   const createdIntents: SourceTreeIntent[] = [];
@@ -88,7 +86,6 @@ function createWorkerTreeFixture(args: {
         intent_revision: viewState.intent_revision,
         projection_revision: viewState.projection_revision,
         sections: args.sections,
-        unsearched_workspaces: args.unsearched_workspaces,
         extent: viewState.extent,
         span: { start, end },
         anchor: args.rows[start]?.address ?? { root_id: "r1", path: "." },
@@ -199,7 +196,7 @@ describe("FilesTree Workers section UI", () => {
     clearWorkerWorkspacesForTests();
   });
 
-  it("renders Workers section, D9 states, change marks, unsearched notice, and runs Restore flow", async () => {
+  it("renders Workers section, D9 states, change marks, and runs Restore flow", async () => {
     const readyWs = workerDescriptor({
       workspace_key: "ws-ready",
       binding_job_id: "job-ready",
@@ -293,7 +290,6 @@ describe("FilesTree Workers section UI", () => {
         { kind: "project", start: 0 },
         { kind: "workers", start: 1 },
       ],
-      unsearched_workspaces: 1,
       worker_workspaces: [readyWs, clearedWs, recoveringWs, unavailWs],
     });
 
@@ -322,10 +318,6 @@ describe("FilesTree Workers section UI", () => {
         onOpenFile={onOpenFile}
         onOpenWorkerDetail={onOpenWorkerDetail}
         createEntry={vi.fn(async () => "x")}
-        filterOpen={true}
-        filterQuery="imports"
-        onFilterQueryChange={vi.fn()}
-        onFilterClose={vi.fn()}
       />
     ));
 
@@ -335,11 +327,6 @@ describe("FilesTree Workers section UI", () => {
 
     // CreateSourceView intent included include_workers: true.
     expect(fixture.createdIntents[0]?.include_workers).toBe(true);
-
-    // Filter status line reports unsearched closed workspaces (D14).
-    const unsearched = await screen.findByTestId("files-tree-unsearched-workspaces");
-    expect(unsearched.textContent).toBe("1 closed workspace wasn't searched");
-    expect(unsearchedWorkspacesCopy(3)).toBe("3 closed workspaces weren't searched");
 
     // Ready row shows single highest-priority change summary segment ("2 changed") with full summary in data-tip.
     const changedEl = screen.getByTestId("files-tree-workspace-changed-count");

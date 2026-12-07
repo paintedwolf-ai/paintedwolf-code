@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -89,7 +90,8 @@ type Source struct {
 	Reader  workerops.Reader
 	Touches Touches
 	// Shown records the questions each request frame shows.
-	Shown *ShownQuestions
+	Shown          *ShownQuestions
+	ChangedSummary func(jobID string) (*workercompletion.ChangedPathSummary, bool)
 }
 
 // Build returns the roster for a coordinator session, bounded to MaxRows.
@@ -483,8 +485,8 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	if hasNames && names.Handle != "" {
 		notice["result_handle"] = names.Handle
 	}
-	changed := bound(s.changedPaths(jobID))
-	notice["changed"], notice["changed_omitted"] = changed.Shown, changed.Omitted
+	summary := s.resultChangedSummary(job)
+	notice["changed"], notice["changed_omitted"] = summary.Sample, summary.Omitted
 	missed, err := s.Reader.Records.NotApplied(ctx, actor, w.ID, round.Ordinal)
 	if err != nil {
 		return nil, false, err

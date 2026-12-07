@@ -97,10 +97,6 @@ export type FilesTreeProps = {
   ) => void;
   onRevertFile?: (rootId: string, path: string) => void;
   createEntry: CreateEntry;
-  filterQuery?: string;
-  onFilterQueryChange?: (q: string) => void;
-  filterOpen?: boolean;
-  onFilterClose?: () => void;
   renaming?: { rootId: string; path: string } | null;
   onCommitRename?: (
     rootId: string,

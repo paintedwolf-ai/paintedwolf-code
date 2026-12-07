@@ -138,7 +138,7 @@ func TestWorkerWorkspaces100CollapsedTakeZeroLeasesAndExpandReleasesCleanly(t *t
 	}
 }
 
-func TestWorkerWorkspacesMarksAncestorsLocateAndFilter(t *testing.T) {
+func TestWorkerWorkspacesMarksAncestorsAndLocate(t *testing.T) {
 	view, projectRoot := viewFixture(t)
 	outsideDir := t.TempDir()
 	testutil.FailErr(t, "write outside file", os.WriteFile(filepath.Join(outsideDir, "config-outside.ts"), []byte("out"), 0o600))
@@ -298,22 +298,6 @@ func TestWorkerWorkspacesMarksAncestorsLocateAndFilter(t *testing.T) {
 		t.Fatalf("collapsed B locate = %+v, want workspace B row visible=false", locB)
 	}
 
-	// Filter for "config": matches A's src/config.ts and B's label, reports unsearched_workspaces=1, zero leases for B!
-	resolvesBeforeFilter := resolver.resolveCalls.Load()
-	filtered, err := view.Filter(t.Context(), "config")
-	testutil.FailErr(t, "filter for config", err)
-	defer filtered.Close()
-	if resolver.resolveCalls.Load() != resolvesBeforeFilter {
-		t.Fatalf("filter mounted a collapsed workspace: resolves %d -> %d", resolvesBeforeFilter, resolver.resolveCalls.Load())
-	}
-	ff, err := filtered.Frame(t.Context(), FrameRequest{Limit: 100})
-	testutil.FailErr(t, "filtered frame", err)
-	if ff.UnsearchedWorkspaces != 1 {
-		t.Fatalf("unsearched_workspaces = %d, want 1 (collapsed B)", ff.UnsearchedWorkspaces)
-	}
-	if len(ff.Sections) == 0 || ff.Sections[len(ff.Sections)-1].Kind != SectionWorkers {
-		t.Fatalf("filtered sections = %+v, want workers section", ff.Sections)
-	}
 	// Verify lane refresh / incarnation change keeps one row and updates prefix proof.
 	prefixBefore := frame.Prefix
 	resolver.mu.Lock()
@@ -484,9 +468,6 @@ func TestWorkerWorkspacesCollapsedZeroDivergenceAndReplaceOnDemandRoots(t *testi
 
 	_, err = frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
 	testutil.FailErr(t, "read frame", err)
-	filtered, err := view.Filter(t.Context(), "main")
-	testutil.FailErr(t, "filter", err)
-	filtered.Close()
 
 	afterStats := workspace.WorkerChangeStats()
 	if afterStats.ChangedPathsCalls != beforeStats.ChangedPathsCalls || afterStats.ComputeDivergenceCalls != beforeStats.ComputeDivergenceCalls {
@@ -504,7 +485,7 @@ func TestWorkerWorkspacesCollapsedZeroDivergenceAndReplaceOnDemandRoots(t *testi
 	}
 }
 
-func TestSectionCoordinatesForZeroOneAndTwoExtraSectionsFilteredAndUnfiltered(t *testing.T) {
+func TestSectionCoordinatesForZeroOneAndTwoExtraSections(t *testing.T) {
 	view, projectRoot := viewFixture(t)
 	testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(projectRoot.Path, "match-project.txt"), []byte("p"), 0o600))
 
@@ -539,27 +520,15 @@ func TestSectionCoordinatesForZeroOneAndTwoExtraSectionsFilteredAndUnfiltered(t 
 
 	// 0 extra sections: [project]
 	f0, err := frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
-	testutil.FailErr(t, "0 extra unfiltered", err)
-	assertSections("0 extra unfiltered", f0.Sections, []SectionKind{SectionProject})
-	flt0, err := view.Filter(t.Context(), "match")
-	testutil.FailErr(t, "0 extra filter", err)
-	ff0, err := flt0.Frame(t.Context(), FrameRequest{Limit: 50})
-	flt0.Close()
-	testutil.FailErr(t, "0 extra filtered frame", err)
-	assertSections("0 extra filtered", ff0.Sections, []SectionKind{SectionProject})
+	testutil.FailErr(t, "0 extra", err)
+	assertSections("0 extra", f0.Sections, []SectionKind{SectionProject})
 
 	// 1 extra section (outside only): [project, outside]
 	_, err = view.ReplaceOnDemandRoots(t.Context(), []Root{outside})
 	testutil.FailErr(t, "add outside", err)
 	f1o, err := frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
-	testutil.FailErr(t, "1 extra outside unfiltered", err)
-	assertSections("1 extra outside unfiltered", f1o.Sections, []SectionKind{SectionProject, SectionOutside})
-	flt1o, err := view.Filter(t.Context(), "match")
-	testutil.FailErr(t, "1 extra outside filter", err)
-	ff1o, err := flt1o.Frame(t.Context(), FrameRequest{Limit: 50})
-	flt1o.Close()
-	testutil.FailErr(t, "1 extra outside filtered frame", err)
-	assertSections("1 extra outside filtered", ff1o.Sections, []SectionKind{SectionProject, SectionOutside})
+	testutil.FailErr(t, "1 extra outside", err)
+	assertSections("1 extra outside", f1o.Sections, []SectionKind{SectionProject, SectionOutside})
 
 	// 1 extra section (workers only): [project, workers]
 	_, err = view.ReplaceOnDemandRoots(t.Context(), nil)
@@ -567,25 +536,13 @@ func TestSectionCoordinatesForZeroOneAndTwoExtraSectionsFilteredAndUnfiltered(t 
 	_, err = view.ReplaceWorkerWorkspaces(t.Context(), []WorkerWorkspace{ws})
 	testutil.FailErr(t, "add worker", err)
 	f1w, err := frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
-	testutil.FailErr(t, "1 extra workers unfiltered", err)
-	assertSections("1 extra workers unfiltered", f1w.Sections, []SectionKind{SectionProject, SectionWorkers})
-	flt1w, err := view.Filter(t.Context(), "match")
-	testutil.FailErr(t, "1 extra workers filter", err)
-	ff1w, err := flt1w.Frame(t.Context(), FrameRequest{Limit: 50})
-	flt1w.Close()
-	testutil.FailErr(t, "1 extra workers filtered frame", err)
-	assertSections("1 extra workers filtered", ff1w.Sections, []SectionKind{SectionProject, SectionWorkers})
+	testutil.FailErr(t, "1 extra workers", err)
+	assertSections("1 extra workers", f1w.Sections, []SectionKind{SectionProject, SectionWorkers})
 
 	// 2 extra sections: [project, outside, workers]
 	_, err = view.ReplaceOnDemandRoots(t.Context(), []Root{outside})
 	testutil.FailErr(t, "re-add outside", err)
 	f2, err := frameForTest(t, view, t.Context(), FrameRequest{Limit: 50})
-	testutil.FailErr(t, "2 extra unfiltered", err)
-	assertSections("2 extra unfiltered", f2.Sections, []SectionKind{SectionProject, SectionOutside, SectionWorkers})
-	flt2, err := view.Filter(t.Context(), "match")
-	testutil.FailErr(t, "2 extra filter", err)
-	ff2, err := flt2.Frame(t.Context(), FrameRequest{Limit: 50})
-	flt2.Close()
-	testutil.FailErr(t, "2 extra filtered frame", err)
-	assertSections("2 extra filtered", ff2.Sections, []SectionKind{SectionProject, SectionOutside, SectionWorkers})
+	testutil.FailErr(t, "2 extra", err)
+	assertSections("2 extra", f2.Sections, []SectionKind{SectionProject, SectionOutside, SectionWorkers})
 }

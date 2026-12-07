@@ -48,6 +48,10 @@ const (
 // the same way. ended counts live processes still in the launch's PID namespace
 // when the target exited.
 func Relaunch(self string, args []string, plan []byte, network Network, marker, refusals *os.File, inherited []*os.File) (code int, sig syscall.Signal, ended int, err error) {
+	// Keep marker alive for the full lifetime of Relaunch so any caller-owned
+	// *os.File finalizer cannot close the outer helper's lineage marker while
+	// the forwarder is dialing the egress broker.
+	defer runtime.KeepAlive(marker)
 	// The parent-death signal is tied to the thread that forks.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()

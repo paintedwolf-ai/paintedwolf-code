@@ -62,6 +62,7 @@ describe("FocusedProjectNav", () => {
         activeChat={null}
       />
     ));
+    expect(screen.getByTestId("focused-project-nav").getAttribute("data-project-id")).toBeNull();
     expect(screen.getByTestId("focused-project-nav-no-project")).toBeTruthy();
   });
 
@@ -104,6 +105,7 @@ describe("FocusedProjectNav", () => {
         onOpenLauncher={onOpenLauncher}
       />
     ));
+    expect(screen.getByTestId("focused-project-nav").getAttribute("data-project-id")).toBe("p1");
     expect(screen.getByTestId("project-cluster")).toBeTruthy();
     expect(screen.getByTestId("project-switcher")).toBeTruthy();
     expect(screen.getByTestId("project-folder-zone")).toBeTruthy();

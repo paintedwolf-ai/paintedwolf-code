@@ -122,8 +122,8 @@ export function createScrollportFixture(opts?: {
   };
 }
 
-/** Flushes settle, reclaim, and tail-confirmation frames, then any glide the viewport runs. */
-export async function flushRetainedExtentReclaim(viewport?: HTMLElement): Promise<void> {
+/** Flushes tail-confirmation frames, then any settle glide the viewport runs. */
+export async function flushTailSettle(viewport?: HTMLElement): Promise<void> {
   await new Promise<void>((resolve) => queueMicrotask(resolve));
   for (let frame = 0; frame < 6; frame += 1) {
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));

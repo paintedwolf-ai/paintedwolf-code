@@ -26,8 +26,6 @@ type KeyboardPorts = {
   clearViewport(): void;
   scrollToDisplayIndex(index: number, align?: "nearest" | "start", complete?: () => void): boolean;
   reportTreeError(error: unknown): void;
-  filterOpen(): boolean;
-  clearFilter(): void;
   openRowMenuAt(anchor: ContextMenuAnchor, target: FilesContextTarget): void;
 };
 export function createFilesTreeKeyboard(ports: KeyboardPorts) {
@@ -120,12 +118,6 @@ export function createFilesTreeKeyboard(ports: KeyboardPorts) {
   let typeaheadRequest: AbortController | undefined;
   onCleanup(() => typeaheadRequest?.abort());
   const onKeyDown = (e: KeyboardEvent) => {
-    if (ports.filterOpen() && e.key === "Escape") {
-      ports.clearFilter();
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
     if (!ports.navElement()) return;
     const target =
       e.target instanceof HTMLElement

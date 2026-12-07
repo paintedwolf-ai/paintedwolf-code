@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -250,7 +251,7 @@ class ProvisionTests(unittest.TestCase):
             self.assertEqual(coverage_changes.main(["python", "--provision"]), 0)
         installed = [call.args[0] for call in provision.call_args_list]
         self.assertEqual(installed, [coverage_changes.python_coverage.REQUIREMENTS,
-                                     coverage_changes.ROOT / "scripts/workflow_lint/requirements.txt",
+                                     ROOT / "scripts/ci_policy/runner-requirements.txt",
                                      ROOT / "scripts/generation/requirements-test.txt",
                                      ROOT / "scripts/generation/requirements-conversion-test.txt",
                                      ROOT / "scripts/portable-python/requirements-test.txt",
@@ -264,6 +265,20 @@ class DeclaredSuiteTests(unittest.TestCase):
         suite = coverage_policy.python_suites()["test:runner"]
         self.assertEqual(runner_tests.discovery_arguments([]),
                          ["unittest", "discover", "-s", str(ROOT / suite["start"]), "-p", suite["pattern"]])
+
+    def test_runner_prepares_and_uses_its_declared_requirements(self):
+        suite = coverage_policy.python_suites()["test:runner"]
+        requirements = ROOT / suite["requirements"]
+        with patch.object(python_tools, "provision") as provision, \
+                patch.object(python_tools, "prepared", return_value=Path("/tools/runner")) as prepared, \
+                patch.object(runner_tests.unittest, "main") as discovery, patch.object(sys, "path", sys.path[:]):
+            runner_tests.main(["--provision"])
+            provision.assert_called_once_with(requirements)
+            discovery.assert_not_called()
+            runner_tests.main([])
+            prepared.assert_called_once_with(requirements)
+            self.assertEqual(sys.path[0], "/tools/runner")
+            discovery.assert_called_once()
 
     def test_every_suite_runs_with_its_requirements_and_failures_are_named(self):
         suites = {"test:runner": {"start": "scripts", "pattern": "test_*execution.py", "requirements": "runner.txt"},

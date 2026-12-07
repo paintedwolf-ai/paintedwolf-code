@@ -215,7 +215,6 @@ const CRUMB_SEL = "[data-files-ctx='breadcrumb']";
 const IMAGE_VIEWER_SEL = "[data-files-ctx='image-viewer']";
 const INFO_CARD_SEL = "[data-files-ctx='info-card']";
 const CHANGED_FILE_SEL = "[data-files-ctx='changed-file']";
-const FILTER_SEL = "[data-testid='files-tree-filter']";
 const RENAME_SEL = "[data-testid='files-tree-rename-input']";
 const CREATE_SEL = "[data-testid='files-tree-new-entry-input']";
 
@@ -224,7 +223,6 @@ export function resolveFilesContextTarget(
 ): FilesContextTarget {
   if (!(target instanceof Element)) return { surface: "fallback" };
   if (
-    target.closest(FILTER_SEL) ||
     target.closest(RENAME_SEL) ||
     target.closest(CREATE_SEL) ||
     target.closest(NO_MENU_SEL)
