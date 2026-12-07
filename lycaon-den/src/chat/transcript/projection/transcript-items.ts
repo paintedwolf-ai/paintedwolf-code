@@ -325,7 +325,7 @@ export function messagesToTranscriptItems(
     }
 
     // A worker's decision answer carries the same typed question card as the chat's.
-    if (msg.kind === "workflow_feedback" || msg.workflow_feedback) {
+    if (msg.kind === "workflow_feedback" || msg.kind === "worker_decision_answer" || msg.workflow_feedback) {
       const meta = msg.workflow_feedback;
       const prompt = (meta?.prompt ?? msg.content).trim();
       if (prompt) {
@@ -381,6 +381,7 @@ export function messagesToTranscriptItems(
         text: msg.content,
         contentParts: msg.content_parts,
         artifactIds: artifactIds.length > 0 ? artifactIds : undefined,
+        ...(msg.kind === "worker_assignment" ? { from: "coordinator" as const } : {}),
       });
       continue;
     }

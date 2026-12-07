@@ -14,7 +14,8 @@ describe("one projection for every session", () => {
       it(`projects ${name} identically as a chat and as a worker child session (verbose ${verboseMode})`, () => {
         const chat = project(messages, verboseMode);
         expect(chat.length).toBeGreaterThan(0);
-        expect(project(asWorkerChildSession(messages), verboseMode)).toEqual(chat);
+        const child = project(asWorkerChildSession(messages), verboseMode);
+        expect(child.map(({ from: _from, ...item }: DisplayTranscriptItem & { from?: unknown }) => item)).toEqual(chat);
       });
     }
   }
@@ -31,7 +32,8 @@ describe("one projection for every session", () => {
     for (const { messages } of transcriptCatalog()) {
       const child = asWorkerChildSession(messages);
       const assignment = child.find((message) => message.kind === "worker_assignment")!;
-      expect(project(child, false)[0]).toMatchObject({ kind: "user", key: assignment.id, text: assignment.content });
+      expect(project(child, false)[0]).toMatchObject({ kind: "user", key: assignment.id, text: assignment.content, from: "coordinator" });
+      expect(project(messages, false)[0]).not.toHaveProperty("from");
     }
   });
 

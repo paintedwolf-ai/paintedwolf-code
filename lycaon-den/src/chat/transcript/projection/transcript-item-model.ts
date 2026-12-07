@@ -54,6 +54,8 @@ export type TranscriptItem =
       text: string;
       contentParts?: MessageContentPart[];
       artifactIds?: string[];
+      /** Set when the request came from the coordinator rather than a person. */
+      from?: "coordinator";
     }
   | {
       /** Local presentation, never a host message or turn boundary. */
