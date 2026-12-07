@@ -139,6 +139,10 @@ func (s *sessionGrants) liveLocked(sessionID string, set map[string]hitl.Approva
 				out = append(out, copySecretGrant(grant))
 				continue
 			}
+			if grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP {
+				out = append(out, copySecretGrant(grant))
+				continue
+			}
 			delete(set, id)
 			delete(s.byID, id)
 			continue
