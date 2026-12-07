@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const localPortGrantShape = "0000000000000000000000000000000000000000000000000000000000000000"
+const localPortGrantShape = "6cfb1dfe42d9974ff345bfe53343316feda84b4803c48b56c4819fb214a52a66"
 
 var localPortGrantStep = Step{
 	ID:       "local-port-grant",
