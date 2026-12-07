@@ -52,9 +52,17 @@ func (s *Handler) editorProjectWithLive(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Handler) HandleOpenEditorDocument(w http.ResponseWriter, r *http.Request) {
+	if strings.TrimSpace(r.URL.Query().Get("workspace_key")) != "" {
+		s.responses.Fail(w, wire.ApiErrorCodeSourceReadOnly, "worker workspaces are read-only")
+		return
+	}
 	var req wire.OpenEditorDocumentRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
+		return
+	}
+	if strings.TrimSpace(req.WorkspaceKey) != "" {
+		s.responses.Fail(w, wire.ApiErrorCodeSourceReadOnly, "worker workspaces are read-only")
 		return
 	}
 	release := requestscope.BeginRuntime(s.MutationGate, s.responses, w, r, strings.TrimSpace(chi.URLParam(r, "id")))

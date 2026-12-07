@@ -24,8 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/sourceworkspace"
-	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,21 +38,22 @@ func (s *Workspace) HandleGetProjectSource(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	p, ok = requestscope.ProjectForRequest(s.SessionQueries, s.responses, w, r, p)
-	if !ok {
-		return
-	}
 	req, includeDeleted, err := sourceViewerRequest(r)
 	if err != nil {
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	workerID := strings.TrimSpace(r.URL.Query().Get("worker_id"))
-	branchRoot, workspaceID, workspaceKind, branch, releaseBranch := s.sourceReadWorkspace(r.Context(), p, workerID)
-	defer releaseBranch()
-	p, err = requestscope.SourceProjectInBranch(p, branchRoot)
-	if err != nil {
-		s.writeSourceReadError(w, r, err)
+	workspaceKey, expectedIncarnation, invalidField, invalidReason := validateSourceReadSelectors(r, includeDeleted)
+	if invalidField != "" {
+		s.responses.InvalidField(w, invalidField, invalidReason)
+		return
+	}
+	if workspaceKey != "" {
+		s.handleGetWorkerSource(w, r, p, workspaceKey, expectedIncarnation, req)
+		return
+	}
+	p, ok = requestscope.ProjectForRequest(s.SessionQueries, s.responses, w, r, p)
+	if !ok {
 		return
 	}
 	p, err = s.resolveSourceReadAddress(r, p, &req)
@@ -62,27 +61,14 @@ func (s *Workspace) HandleGetProjectSource(w http.ResponseWriter, r *http.Reques
 		s.writeSourceReadError(w, r, err)
 		return
 	}
-	if !branch.IsWorker() {
-		rootID, rootErr := sourceRootID(p, req.RootID)
-		if rootErr != nil {
-			s.writeSourceReadError(w, r, rootErr)
-			return
-		}
-		branch = p.BranchForRoot(rootID)
+	rootID, rootErr := sourceRootID(p, req.RootID)
+	if rootErr != nil {
+		s.writeSourceReadError(w, r, rootErr)
+		return
 	}
-	scope := sourceViewerWorkspace{id: workspaceID, kind: workspaceKind, branch: branch}
-	if layeredRes, handled, lErr := s.readLayeredWorkerProjectSource(r.Context(), w, branchRoot, r.URL.Query().Get("checkpoint_id"), p, req, scope); handled {
-		if lErr == nil && layeredRes != nil {
-			httpio.WriteJSON(w, http.StatusOK, *layeredRes)
-			return
-		}
-		if !errors.Is(lErr, projectsource.ErrSourceNotFound) || !includeDeleted {
-			s.writeSourceReadError(w, r, lErr)
-			return
-		}
-	}
+	scope := sourceViewerWorkspace{id: p.WorkspaceID(), kind: wire.SourceWorkspaceKindProject, branch: p.BranchForRoot(rootID)}
 	observation, err := projectsource.ObserveProjectSource(p, req)
-	if errors.Is(err, projectsource.ErrSourceNotFound) && includeDeleted && (workerID == "" || branch.IsWorker()) {
+	if errors.Is(err, projectsource.ErrSourceNotFound) && includeDeleted {
 		var deleted *wire.ProjectSourceReadResponse
 		deleted, err = s.readDeletedSource(r.Context(), p, req, scope, strings.TrimSpace(r.URL.Query().Get("file_id")))
 		if err == nil {
@@ -256,27 +242,6 @@ func SourceWatchCoverageDTO(coverage repochange.WatchCoverage) wire.SourceWatchC
 	return out
 }
 
-// sourceReadWorkspace resolves a read against a worker overlay. The branch is
-// leased until release is called, so it stays on disk for the read.
-func (s *Workspace) sourceReadWorkspace(
-	ctx context.Context,
-	p *project.Project,
-	workerID string,
-) (branchRoot, workspaceID string, kind wire.SourceWorkspaceKind, branch sourcebranch.ID, release func()) {
-	workspaceID, kind, branch = p.WorkspaceID(), wire.SourceWorkspaceKindProject, p.SourceBranch
-	branchRoot, release = s.WorkerBranchRoot(ctx, p.ID, workerID)
-	if branchRoot == "" {
-		return "", workspaceID, kind, branch, release
-	}
-	task, _ := s.Workers.Get(workerID)
-	roots := worker.TaskRootRefs(ctx, task, s.ProjectRegistry)
-	workerBranch, branchErr := sourcebranch.ForWorker(workerID)
-	if workerWorkspace := sourceworkspace.ID(p.ID, roots); workerWorkspace != "" && branchErr == nil {
-		workspaceID, kind, branch = workerWorkspace, wire.SourceWorkspaceKindWorker, workerBranch
-	}
-	return branchRoot, workspaceID, kind, branch, release
-}
-
 func (s *Workspace) writeSourceWorkspaceMismatch(
 	w http.ResponseWriter,
 	expectedWorkspaceID string,
@@ -294,7 +259,6 @@ func (s *Workspace) writeSourceWorkspaceMismatch(
 func (s *Workspace) currentSourceWorkspaceID(
 	w http.ResponseWriter,
 	r *http.Request,
-	workerID string,
 ) (string, bool) {
 	current, ok := requestscope.ProjectByURLID(s.ProjectRegistry, s.responses, w, r)
 	if !ok {
@@ -304,18 +268,15 @@ func (s *Workspace) currentSourceWorkspaceID(
 	if !ok {
 		return "", false
 	}
-	_, actualWorkspaceID, _, _, releaseBranch := s.sourceReadWorkspace(r.Context(), current, workerID)
-	releaseBranch()
-	return actualWorkspaceID, true
+	return current.WorkspaceID(), true
 }
 
 func (s *Workspace) sourceWorkspaceStillCurrent(
 	w http.ResponseWriter,
 	r *http.Request,
 	expectedWorkspaceID string,
-	workerID string,
 ) bool {
-	actualWorkspaceID, ok := s.currentSourceWorkspaceID(w, r, workerID)
+	actualWorkspaceID, ok := s.currentSourceWorkspaceID(w, r)
 	if !ok {
 		return false
 	}
@@ -331,24 +292,25 @@ func (s *Workspace) HandleGetProjectSourceRaw(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
+	workspaceKey, expectedIncarnation, invalidField, invalidReason := validateSourceReadSelectors(r, false)
+	if invalidField != "" {
+		s.responses.InvalidField(w, invalidField, invalidReason)
+		return
+	}
+	if workspaceKey != "" {
+		s.handleGetWorkerSourceRaw(w, r, p, workspaceKey, expectedIncarnation)
+		return
+	}
 	p, ok = requestscope.ProjectForRequest(s.SessionQueries, s.responses, w, r, p)
 	if !ok {
 		return
 	}
 	q := r.URL.Query()
-	workerID := strings.TrimSpace(q.Get("worker_id"))
-	branchRoot, _, _, _, releaseBranch := s.sourceReadWorkspace(r.Context(), p, workerID)
-	defer releaseBranch()
-	p, err := requestscope.SourceProjectInBranch(p, branchRoot)
-	if err != nil {
-		s.writeSourceReadError(w, r, err)
-		return
-	}
 	req := projectsource.SourceReadRequest{
 		Path:   strings.TrimSpace(q.Get("path")),
 		RootID: strings.TrimSpace(q.Get("root_id")),
 	}
-	p, err = s.resolveSourceReadAddress(r, p, &req)
+	p, err := s.resolveSourceReadAddress(r, p, &req)
 	if err != nil {
 		s.writeSourceReadError(w, r, err)
 		return
@@ -370,37 +332,12 @@ func (s *Workspace) HandleGetProjectSourceRaw(w http.ResponseWriter, r *http.Req
 
 func (s *Workspace) resolveSourceReadAddress(r *http.Request, p *project.Project, req *projectsource.SourceReadRequest) (*project.Project, error) {
 	fileID := strings.TrimSpace(r.URL.Query().Get("file_id"))
-	if fileID != "" && r.URL.Query().Get("worker_id") != "" {
-		return nil, projectsource.ErrSourcePathInvalid
-	}
 	p, target, err := outsideaccess.Resolve(r.Context(), s.SourceLedger, p, outsideaccess.Address{RootID: req.RootID, Path: req.Path, FileID: fileID})
 	if err != nil {
 		return nil, err
 	}
 	req.RootID, req.Path = target.RootID, target.Path
 	return p, nil
-}
-
-// A usable worker overlay stays leased until release; unavailable trees return no root.
-func (s *Workspace) WorkerBranchRoot(ctx context.Context, projectID, rawWorkerID string) (string, func()) {
-	noop := func() {}
-	workerID := strings.TrimSpace(rawWorkerID)
-	if workerID == "" {
-		return "", noop
-	}
-	task, ok := s.Workers.Get(workerID)
-	if !ok || task == nil {
-		return "", noop
-	}
-	if strings.TrimSpace(task.ProjectID) != strings.TrimSpace(projectID) || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return "", noop
-	}
-	_, lease, err := s.Branches.EnsureWorkerBranch(ctx, workerID)
-	if err != nil {
-		s.responses.Logger.DebugContext(ctx, "worker overlay unavailable for source read", "worker_id", workerID, "err", err)
-		return "", noop
-	}
-	return lease.Root, lease.Release
 }
 
 func (s *Workspace) HandleBrowseProjectSource(w http.ResponseWriter, r *http.Request) {
@@ -420,7 +357,7 @@ func (s *Workspace) HandleBrowseProjectSource(w http.ResponseWriter, r *http.Req
 		s.writeSourceReadError(w, r, err)
 		return
 	}
-	if !s.sourceWorkspaceStillCurrent(w, r, workspaceID, "") {
+	if !s.sourceWorkspaceStillCurrent(w, r, workspaceID) {
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, toSourceDirListingDTO(listing))

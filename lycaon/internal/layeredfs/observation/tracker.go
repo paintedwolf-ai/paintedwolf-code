@@ -302,6 +302,13 @@ func (t *Tracker) Observations() []SourceObservation {
 	return out
 }
 
+// NegativeLookupCount reports the number of recorded negative lookups.
+func (t *Tracker) NegativeLookupCount() int {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return len(t.store.negativeLookups)
+}
+
 // ObservationsForPath returns all recorded observations for qpath in chronological order.
 func (t *Tracker) ObservationsForPath(qpath layeredfs.QualifiedPath) []SourceObservation {
 	qpath = normalizeQPath(qpath)

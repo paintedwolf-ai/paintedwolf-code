@@ -320,19 +320,19 @@ func (b *BranchService) discardOverlay(ctx context.Context, overlayPath string) 
 
 // EnsureWorkerBranch hands back the job's branch tree, rebuilding it first
 // when retention reclaimed it.
-func (b *BranchService) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *BranchLease, error) {
+func (b *BranchService) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *BranchLease, BranchEnsureReport, error) {
 	task, ok := b.store.getTask(ctx, strings.TrimSpace(jobID))
 	if !ok || task == nil {
-		return nil, nil, fmt.Errorf("%w: job %q not found", ErrWorkerBranchUnavailable, jobID)
+		return nil, nil, BranchEnsureReport{}, fmt.Errorf("%w: job %q not found: %w", ErrWorkerBranchUnavailable, jobID, ErrWorkerBranchGone)
 	}
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
-	lease, err := ensureWorkerBranch(ctx, task, ws)
+	lease, report, err := ensureWorkerBranch(ctx, task, ws)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, BranchEnsureReport{}, err
 	}
-	return task, lease, nil
+	return task, lease, report, nil
 }
 
 func createTaskBranch(ctx context.Context, ws WorkerWorkspaceManager, roots []projectroot.RootRef, activeID, jobID, parentCheckpoint string) (*workspace.Binding, workspace.SandboxLayout, error) {

@@ -21,14 +21,25 @@ import (
 // stay; nothing is deleted or rebuilt until the volume returns.
 var ErrBranchVolumeUnavailable = errors.New("worker branch volume is unavailable")
 
-// branchVolumeAvailable runs before anything creates directories under a placed
+// BranchVolumeKey names the placement volume folder for branchRoot, or "" when
+// the branch lives in the default state directory.
+func BranchVolumeKey(branchRoot string) string {
+	return enginepaths.WorkerPlacementFolderOf(branchRoot)
+}
+
+// BranchVolumeAvailable reports whether the volume holding branchRoot is
+// currently present. It runs before anything creates directories under a placed
 // branch, since a bare mount point would otherwise take them.
-func branchVolumeAvailable(branchRoot string) error {
+func BranchVolumeAvailable(branchRoot string) error {
 	folder := enginepaths.WorkerPlacementFolderOf(branchRoot)
 	if folder == "" || workerplacement.FolderPresent(folder) {
 		return nil
 	}
 	return fmt.Errorf("%w: %s", ErrBranchVolumeUnavailable, branchRoot)
+}
+
+func branchVolumeAvailable(branchRoot string) error {
+	return BranchVolumeAvailable(branchRoot)
 }
 
 // With no regular file to try, the volume itself answers.

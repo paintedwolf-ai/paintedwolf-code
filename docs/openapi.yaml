@@ -3686,13 +3686,13 @@ paths:
         unsupported_encoding (never source_binary).
         Successful text reads carry encoding and writable.
 
-        Pass worker_id to read a write worker's file as the worker left it. A write
-        worker mutates an isolated overlay copy, not the project roots, so until
-        promote lands the change the path exists only on that overlay. With
-        worker_id an available overlay is the exclusive source, including when
-        a file is absent there; it never falls through to a primary copy.
-        Without an available overlay, only the project roots are searched. A worker_id that is unknown or belongs to another project
-        contributes no overlay — the read falls back to the project roots.
+        Pass workspace_key (with session_id) to read a session family's private
+        worker working lane strictly without fallback to project roots. Worker
+        reads always return writable: false, never renew retention last-use, and
+        never rebuild an evicted tree. Pass expected_incarnation to detect a
+        replaced workspace (409 worker_workspace_replaced). Combining
+        workspace_key with file_id, worktree_id, or include_deleted, or passing
+        the retired worker_id parameter, is rejected with 400 invalid_request.
 
         Pass root_id to pin the read to one attached root. Omitted, every root
         is searched primary-first — ambiguous when two roots hold the same
@@ -3703,7 +3703,7 @@ paths:
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: file_id
           in: query
-          description: Recorded file ID. Required for outside files. Use without path, root_id or worker_id.
+          description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
           schema:
             type: string
             format: uuid
@@ -3721,15 +3721,24 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: worker_id
+        - name: workspace_key
           in: query
           required: false
           description: |
-            Worker job whose live overlay contains this path. Reads stay within
-            that overlay while it is available, including absent files.
+            Worker workspace key (UUIDv5) of a private working lane in the
+            request's session family. Strict resolution with no project fallback.
           schema:
             type: string
             format: uuid
+        - name: expected_incarnation
+          in: query
+          required: false
+          description: |
+            Expected opaque incarnation token for workspace_key. Returns 409
+            worker_workspace_replaced if the workspace was replaced.
+          schema:
+            type: string
+            minLength: 1
         - name: include_deleted
           in: query
           description: Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths.
@@ -3776,7 +3785,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Physical workspace changed while the file was being read
+          description: Physical workspace or worker workspace incarnation changed while the file was being read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
           content:
             application/json:
               schema:
@@ -3787,6 +3802,12 @@ paths:
           description: |
             Unsupported codepage text (unsupported_encoding). details.detected is
             unknown. Distinct from binary metadata on 200.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
           content:
             application/json:
               schema:
@@ -4005,6 +4026,13 @@ paths:
           description: Required true when deleting a non-empty folder
           schema:
             type: boolean
+        - name: workspace_key
+          in: query
+          required: false
+          description: Worker workspace selector; always refused with 403 source_read_only.
+          schema:
+            type: string
+            format: uuid
       responses:
         '202':
           description: Accepted durable file operation. Read status using operation_id; disconnecting does not cancel it.
@@ -5481,7 +5509,7 @@ paths:
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: file_id
           in: query
-          description: Recorded file ID. Required for outside files. Use without path, root_id or worker_id.
+          description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
           schema:
             type: string
             format: uuid
@@ -5499,13 +5527,20 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: worker_id
+        - name: workspace_key
           in: query
           required: false
-          description: Worker job whose live overlay contains this path
+          description: Worker workspace key (UUIDv5) of a private working lane in the session family
           schema:
             type: string
             format: uuid
+        - name: expected_incarnation
+          in: query
+          required: false
+          description: Expected opaque incarnation token for workspace_key
+          schema:
+            type: string
+            minLength: 1
       responses:
         '200':
           description: Image bytes
@@ -5563,7 +5598,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Physical workspace changed after the image metadata read
+          description: Physical workspace or worker workspace incarnation changed after the image metadata read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
           content:
             application/json:
               schema:
@@ -5576,6 +5617,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '415':
           description: Not a sniffed image type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
           content:
             application/json:
               schema:
@@ -30767,6 +30814,11 @@ components:
         - source_inventory_pending
         - source_trash_failed
         - source_unavailable
+        - worker_workspace_not_found
+        - worker_workspace_replaced
+        - worker_workspace_cleared
+        - worker_workspace_gone
+        - worker_workspace_volume_unavailable
         - provider_not_found
         - provider_in_use
         - provider_not_configured
@@ -37142,6 +37194,13 @@ components:
           description: Physical project or worker workspace that served this read.
         workspace_kind:
           $ref: '#/components/schemas/SourceWorkspaceKind'
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when this read was served from a private worker lane.
+        incarnation:
+          type: string
+          description: Opaque incarnation token of the worker workspace at read time.
         path:
           type: string
           description: Normalized repo-relative path (slash-separated)
@@ -37228,6 +37287,10 @@ components:
           type: string
           format: uuid
           description: Attached root the save lands on; omitted searches every root primary-first
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         content:
           type: string
           description: Full replacement UTF-8 editor text without a byte-order mark. Decoded text is bounded to 8 MiB to allow UTF-16 expansion; the encoded file, including its byte-order mark, must fit 4 MiB. The JSON envelope permits escaping of the full supported content.
@@ -37299,6 +37362,10 @@ components:
           type: string
           format: uuid
           description: Attached root the new entry lands on; omitted uses the primary root
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
     SourceWatchState:
       type: string
       description: |
@@ -37977,6 +38044,10 @@ components:
           type: string
           format: uuid
           description: Attached root that contains the file.
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         client_id:
           type: string
           minLength: 1
@@ -39226,6 +39297,10 @@ components:
           minLength: 1
           format: uuid
           description: Attached root that contains the file.
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         base_sha256:
           type: string
           minLength: 1
@@ -39407,6 +39482,10 @@ components:
           type: string
           format: uuid
           description: Attached root both paths must stay under; omitted uses the primary root
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         from:
           type: string
           minLength: 1
@@ -39435,6 +39514,10 @@ components:
           type: string
           format: uuid
           description: Attached root both paths must stay under; omitted uses the primary root
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         from:
           type: string
           minLength: 1

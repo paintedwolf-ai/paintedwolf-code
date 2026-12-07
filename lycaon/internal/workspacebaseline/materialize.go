@@ -21,6 +21,9 @@ type MaterializeReport struct {
 	// Unavailable lists opaque baseline paths with no stand-in on disk; the
 	// rebuilt tree lacks them.
 	Unavailable []string
+	// Substituted lists opaque baseline paths where the project's current copy
+	// stood in for the unpinned baseline body.
+	Substituted []string
 }
 
 // Materialize rebuilds a branch tree from its baseline and overlay manifests,
@@ -193,7 +196,11 @@ func (m *materializer) standIn(entry Entry, src string) error {
 			return fmt.Errorf("restore %s: %w", entry.Path, err)
 		}
 	}
-	return m.finish(abs, f)
+	if err := m.finish(abs, f); err != nil {
+		return err
+	}
+	m.report.Substituted = append(m.report.Substituted, entry.Path)
+	return nil
 }
 
 func (m *materializer) finish(abs string, f File) error {

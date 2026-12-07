@@ -2641,6 +2641,8 @@ type CopyProjectSourceRequest struct {
 	OperationID string `json:"operation_id"`
 	// Attached root both paths must stay under; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Existing root-relative path to copy
 	From string `json:"from"`
 	// Destination root-relative path in the same root; must not already exist
@@ -2838,6 +2840,8 @@ type CreateProjectSourceEntryRequest struct {
 	Kind string `json:"kind"`
 	// Attached root the new entry lands on; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 }
 
 // CreateProviderRequest
@@ -4849,6 +4853,8 @@ type MakeProjectSourceEditableRequest struct {
 	Path string `json:"path"`
 	// Attached root that contains the file.
 	RootID string `json:"root_id"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// SHA-256 from the matching source read; stale bytes are refused with 409 source_write_conflict.
 	BaseSHA256 string `json:"base_sha256"`
 }
@@ -5277,6 +5283,8 @@ type OpenEditorDocumentRequest struct {
 	Path string `json:"path,omitempty"`
 	// Attached root that contains the file.
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Stable id for the client view opening the document.
 	ClientID string `json:"client_id"`
 	// Explicit decoding for BOM-less UTF-16 text.
@@ -5873,6 +5881,10 @@ type ProjectSourceReadResponse struct {
 	// Physical project or worker workspace that served this read.
 	WorkspaceID   string              `json:"workspace_id"`
 	WorkspaceKind SourceWorkspaceKind `json:"workspace_kind"`
+	// Worker workspace key when this read was served from a private worker lane.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace at read time.
+	Incarnation string `json:"incarnation,omitempty"`
 	// Normalized repo-relative path (slash-separated)
 	Path string `json:"path"`
 	// Supported host grammar for this path, matching the editor_language contribution fact. Omitted when no supported grammar applies.
@@ -6214,6 +6226,8 @@ type PutProjectSourceRequest struct {
 	Path string `json:"path"`
 	// Attached root the save lands on; omitted searches every root primary-first
 	RootID string `json:"root_id"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Full replacement UTF-8 editor text without a byte-order mark. Decoded text is bounded to 8 MiB to allow UTF-16 expansion; the encoded file, including its byte-order mark, must fit 4 MiB. The JSON envelope permits escaping of the full supported content.
 	Content string `json:"content"`
 	// Exact encoding from the matching read. The host restores UTF-8 and
@@ -6309,6 +6323,8 @@ type RenameProjectSourceRequest struct {
 	OperationID string `json:"operation_id"`
 	// Attached root both paths must stay under; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Existing root-relative path to rename or move
 	From string `json:"from"`
 	// Destination root-relative path in the same root; must not already exist

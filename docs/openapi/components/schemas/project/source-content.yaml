@@ -133,6 +133,13 @@ components:
           description: Physical project or worker workspace that served this read.
         workspace_kind:
           $ref: 'source-workspace.yaml#/components/schemas/SourceWorkspaceKind'
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when this read was served from a private worker lane.
+        incarnation:
+          type: string
+          description: Opaque incarnation token of the worker workspace at read time.
         path:
           type: string
           description: Normalized repo-relative path (slash-separated)
@@ -234,6 +241,10 @@ components:
           type: string
           format: uuid
           description: Attached root the save lands on; omitted searches every root primary-first
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         content:
           type: string
           description: Full replacement UTF-8 editor text without a byte-order mark. Decoded text is bounded to 8 MiB to allow UTF-16 expansion; the encoded file, including its byte-order mark, must fit 4 MiB. The JSON envelope permits escaping of the full supported content.
@@ -267,6 +278,10 @@ components:
           minLength: 1
           format: uuid
           description: Attached root that contains the file.
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         base_sha256:
           type: string
           minLength: 1
@@ -331,6 +346,10 @@ components:
           type: string
           format: uuid
           description: Attached root the new entry lands on; omitted uses the primary root
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
     ProjectSourceEntryCreatedResponse:
       x-go-generate: true
       type: object
@@ -365,6 +384,10 @@ components:
           type: string
           format: uuid
           description: Attached root both paths must stay under; omitted uses the primary root
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         from:
           type: string
           minLength: 1
@@ -393,6 +416,10 @@ components:
           type: string
           format: uuid
           description: Attached root both paths must stay under; omitted uses the primary root
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         from:
           type: string
           minLength: 1

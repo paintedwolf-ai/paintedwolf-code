@@ -129,6 +129,7 @@ export const API_OPERATIONS = {
     {"name":"recursive","type":"boolean"},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   deleteProjectSourcePin: { method: "DELETE", path: "/v1/projects/{id}/source/pins/{pin_id}" },
@@ -286,12 +287,13 @@ export const API_OPERATIONS = {
   ] },
   getProjectSource: { method: "GET", path: "/v1/projects/{id}/source", query: [
     {"name":"decode_as","type":"string","enum":["utf-16le","utf-16be"]},
+    {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"file_id","type":"string"},
     {"name":"include_deleted","type":"boolean"},
     {"name":"path","type":"string","minLength":1},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
-    {"name":"worker_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceAttribution: { method: "GET", path: "/v1/projects/{id}/source/attribution", query: [
@@ -339,11 +341,12 @@ export const API_OPERATIONS = {
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceRaw: { method: "GET", path: "/v1/projects/{id}/source/raw", query: [
+    {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"file_id","type":"string"},
     {"name":"path","type":"string","minLength":1},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
-    {"name":"worker_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceRevisionReview: { method: "GET", path: "/v1/projects/{id}/source/revisions/review", query: [

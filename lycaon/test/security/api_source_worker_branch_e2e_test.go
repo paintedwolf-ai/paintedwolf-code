@@ -11,12 +11,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-// worker_id reads unpromoted files from the worker branch.
+// workspace_key reads unpromoted files from the worker branch strictly without fallback.
 func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 	h := wiring.BuildForTest(t)
 	httpSrv := httptest.NewServer(h.Server)
@@ -25,15 +26,18 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 
 	projectDir := t.TempDir()
 	project := CreateAPIProjectAtPath(t, base, projectDir)
+	session := CreateSessionForProjectHTTP(t, h.Server, project.ID, wire.SessionPostureBuild)
 
 	workerID, err := h.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
-		Prompt:        "fixture",
-		Brief:         "fixture",
-		ProjectID:     project.ID,
-		WorkspacePath: projectDir,
-		Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+		Prompt:          "fixture",
+		Brief:           "fixture",
+		ProjectID:       project.ID,
+		ParentSessionID: session.ID,
+		WorkspacePath:   projectDir,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
+	workspaceKey := workerworkspace.Key(project.ID, "", workerID)
 
 	// The first isolating operation provisions the private branch.
 	claimed, err := h.Workers.Queue.ClaimNext(t.Context(), worker.ClaimRequest{
@@ -68,17 +72,18 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 		return "/v1/projects/" + project.ID + "/source?" + query.Encode()
 	}
 
-	t.Run("without worker_id the project roots do not have it yet", func(t *testing.T) {
+	t.Run("without workspace_key the project roots do not have it yet", func(t *testing.T) {
 		getJSON[map[string]any](t, base, sourcePath(url.Values{
 			"path": {rel},
 		}), http.StatusNotFound)
 	})
 
-	t.Run("worker_id serves the file as the worker left it", func(t *testing.T) {
+	t.Run("workspace_key serves the file as the worker left it", func(t *testing.T) {
 		assertWorkerSourceOverlay(t, h, project.ID, workerID, overlayDir, abs)
 		got := getJSON[wire.ProjectSourceReadResponse](t, base, sourcePath(url.Values{
-			"path":      {rel},
-			"worker_id": {workerID},
+			"path":          {rel},
+			"session_id":    {session.ID},
+			"workspace_key": {workspaceKey},
 		}), http.StatusOK)
 		if got.Path != rel {
 			t.Fatalf("path = %q want %q", got.Path, rel)
@@ -86,34 +91,44 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 		if got.Content != content {
 			t.Fatalf("content = %q want %q", got.Content, content)
 		}
+		if got.Writable {
+			t.Fatal("worker source read must return writable: false")
+		}
+		if got.WorkspaceKey != workspaceKey || got.Incarnation == "" {
+			t.Fatalf("missing workspace metadata: %+v", got)
+		}
 	})
 
 	t.Run("a branch never widens the jail", func(t *testing.T) {
 		getJSON[map[string]any](t, base, sourcePath(url.Values{
-			"path":      {"/etc/passwd"},
-			"worker_id": {workerID},
+			"path":          {"/etc/passwd"},
+			"session_id":    {session.ID},
+			"workspace_key": {workspaceKey},
 		}), http.StatusForbidden)
 	})
 
-	t.Run("unknown worker_id falls back to the project roots", func(t *testing.T) {
-		getJSON[map[string]any](t, base, sourcePath(url.Values{
+	t.Run("retired worker_id is rejected with 400 invalid_request", func(t *testing.T) {
+		errBody := getJSON[wire.Error](t, base, sourcePath(url.Values{
 			"path":      {rel},
-			"worker_id": {"3f2a1b0c-0000-4000-8000-000000000000"},
-		}), http.StatusNotFound)
+			"worker_id": {workerID},
+		}), http.StatusBadRequest)
+		if errBody.Code != wire.ApiErrorCodeInvalidRequest {
+			t.Fatalf("code = %q want invalid_request", errBody.Code)
+		}
 	})
 
-	// Released branches resolve reads against the promoted project files.
-	t.Run("released overlay falls back to the promoted file", func(t *testing.T) {
+	t.Run("unknown workspace_key never falls back to the project file", func(t *testing.T) {
 		landed := filepath.Join(projectDir, filepath.FromSlash(rel))
 		testutil.FailErr(t, "mkdir primary", os.MkdirAll(filepath.Dir(landed), 0o755))
 		testutil.FailErr(t, "write primary", os.WriteFile(landed, []byte(content), 0o644))
 
-		got := getJSON[wire.ProjectSourceReadResponse](t, base, sourcePath(url.Values{
-			"path":      {rel},
-			"worker_id": {"3f2a1b0c-0000-4000-8000-000000000000"},
-		}), http.StatusOK)
-		if got.Content != content {
-			t.Fatalf("content = %q", got.Content)
+		errBody := getJSON[wire.Error](t, base, sourcePath(url.Values{
+			"path":          {rel},
+			"session_id":    {session.ID},
+			"workspace_key": {"3f2a1b0c-0000-4000-8000-000000000000"},
+		}), http.StatusNotFound)
+		if errBody.Code != wire.ApiErrorCodeWorkerWorkspaceNotFound {
+			t.Fatalf("code = %q want worker_workspace_not_found", errBody.Code)
 		}
 	})
 }
@@ -134,11 +149,6 @@ func assertWorkerSourceOverlay(t *testing.T, h *wiring.Harness, projectID, worke
 	}
 	if filepath.Clean(roots[0].Path) != filepath.Clean(expectedRoot) {
 		t.Fatalf("branch root path = %q, want %q", roots[0].Path, expectedRoot)
-	}
-	resolved, release := h.Server.Sources.Workspace.WorkerBranchRoot(t.Context(), projectID, workerID)
-	defer release()
-	if filepath.Clean(resolved) != filepath.Clean(expectedRoot) {
-		t.Fatalf("source reader lost claimed worker branch: got=%q want=%q", resolved, expectedRoot)
 	}
 	info, err := os.Stat(file)
 	testutil.FailErr(t, "stat worker overlay source", err)

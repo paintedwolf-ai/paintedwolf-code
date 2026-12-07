@@ -154,12 +154,12 @@ func TestDeletedWorkerSourceDoesNotOpenThePrimaryReplacement(t *testing.T) {
 	q := url.Values{"root_id": {rootID}, "path": {"gone.go"}, "worker_id": {workerID}, "include_deleted": {"true"}}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source?"+q.Encode(), nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("worker read = %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("retired worker_id read = %d %s, want 400", rec.Code, rec.Body.String())
 	}
-	var result wire.ProjectSourceReadResponse
-	testutil.FailErr(t, "decode worker source", json.Unmarshal(rec.Body.Bytes(), &result))
-	if result.WorkspaceKind != wire.SourceWorkspaceKindWorker || result.Deleted == nil || contractfixture.DeletedSourceTextForTest(t, srv, p.ID, result.Deleted) != "worker before deletion\n" || result.Content != "" {
-		t.Fatalf("worker source = %+v", result)
+	var errResp wire.Error
+	testutil.FailErr(t, "decode error", json.Unmarshal(rec.Body.Bytes(), &errResp))
+	if errResp.Code != wire.ApiErrorCodeInvalidRequest {
+		t.Fatalf("code = %q want invalid_request", errResp.Code)
 	}
 }

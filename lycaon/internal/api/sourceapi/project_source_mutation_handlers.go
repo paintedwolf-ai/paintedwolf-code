@@ -15,10 +15,21 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+func (s *Mutations) rejectWorkerMutation(w http.ResponseWriter, workspaceKey string) bool {
+	if strings.TrimSpace(workspaceKey) == "" {
+		return false
+	}
+	s.responses.Fail(w, wire.ApiErrorCodeSourceReadOnly, "worker workspaces are read-only")
+	return true
+}
+
 func (s *Mutations) beginProjectSourceMutation(
 	w http.ResponseWriter,
 	r *http.Request,
 ) (*project.Project, func(), bool) {
+	if s.rejectWorkerMutation(w, r.URL.Query().Get("workspace_key")) {
+		return nil, nil, false
+	}
 	if held, ok := r.Context().Value(sourceRequestProjectKey{}).(*project.Project); ok && held.ID == strings.TrimSpace(chi.URLParam(r, "id")) {
 		return held, func() {}, true
 	}
@@ -48,6 +59,9 @@ func (s *Mutations) HandleReplaceProjectSource(w http.ResponseWriter, r *http.Re
 	var req wire.PutProjectSourceRequest
 	if err := httpio.DecodeSourceJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
+		return
+	}
+	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
 	operationID, err := uuid.Parse(strings.TrimSpace(req.OperationID))
@@ -95,6 +109,9 @@ func (s *Mutations) HandleMakeProjectSourceEditable(w http.ResponseWriter, r *ht
 		s.responses.DecodeError(w, r, err)
 		return
 	}
+	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
+		return
+	}
 	if strings.TrimSpace(req.Path) == "" || strings.TrimSpace(req.RootID) == "" || strings.TrimSpace(req.BaseSHA256) == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "path, root_id, and base_sha256 are required")
 		return
@@ -121,6 +138,9 @@ func (s *Mutations) HandleCreateProjectSourceEntry(w http.ResponseWriter, r *htt
 	var req wire.CreateProjectSourceEntryRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
+		return
+	}
+	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
 	if strings.TrimSpace(req.Path) == "" {
@@ -156,6 +176,9 @@ func (s *Mutations) HandleRenameProjectSource(w http.ResponseWriter, r *http.Req
 	var req wire.RenameProjectSourceRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
+		return
+	}
+	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
 	if strings.TrimSpace(req.From) == "" || strings.TrimSpace(req.To) == "" {
@@ -214,6 +237,9 @@ func (s *Mutations) HandleCopyProjectSource(w http.ResponseWriter, r *http.Reque
 	var req wire.CopyProjectSourceRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
+		return
+	}
+	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
 	if strings.TrimSpace(req.From) == "" || strings.TrimSpace(req.To) == "" {

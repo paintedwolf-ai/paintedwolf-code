@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/homestart"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -68,6 +69,13 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Board: deps.Workflow.Board, CommitDrafter: deps.Providers.CommitDrafter, Database: deps.Core.Database, LLMService: deps.Providers.LLM, MutationGate: deps.Core.MutationGate, ProjectRegistry: deps.Core.Projects,
 		RepoSetCache: deps.Workflow.RepoSetCache, SessionStore: deps.Core.Store, Sessions: deps.Core.Sessions, Worktrees: deps.Source.Worktrees, DataDir: s.dataDir,
 	})
+	workerWorkspaces := workerworkspace.New(workerworkspace.Dependencies{
+		Database: deps.Core.Database,
+		Sessions: deps.Core.Store.Sessions,
+		Workers:  deps.Workflow.Workers,
+		Branches: deps.Workflow.Branches,
+		Projects: deps.Core.Projects,
+	})
 	var attachmentStore func(context.Context, string) (blobstore.Store, bool)
 	var tryRunPromotion func(context.Context, string)
 	s.Sources = sourceapi.New(&s.responses, &s.background, sourceOperations, sourceapi.Deps{Branches: deps.Workflow.Branches,
@@ -84,7 +92,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		SecretSpans: deps.Approvals.SecretSpans, SessionStore: deps.Core.Store, SourceInventory: deps.Source.SourceInventory,
 		ScratchFolders: deps.Core.Sessions.Runner.Execution.ScratchFolders(),
 		SourceLedger:   deps.Source.SourceLedger, SourceMutations: deps.Source.SourceMutations, VisualStore: deps.Source.VisualStore,
-		Workers: deps.Workflow.Workers, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) }, TryRunPromotion: func(ctx context.Context, id string) { tryRunPromotion(ctx, id) },
+		Workers: deps.Workflow.Workers, WorkerWorkspaces: workerWorkspaces, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) }, TryRunPromotion: func(ctx context.Context, id string) { tryRunPromotion(ctx, id) },
 	})
 	s.Search = searchadmin.New(&s.responses, searchadmin.Dependencies{Database: deps.Core.Database, Projects: deps.Core.Projects, SessionStore: deps.Core.Store.Sessions, Rerank: deps.Providers.Rerank, EditorDocuments: deps.Source.EditorDocuments, SourceMutations: deps.Source.SourceMutations, ChatAffiliation: s.Sources.Workspace.UserSourceChatAffiliation, WriteSourceError: s.Sources.Workspace.WriteProjectSourceError})
 	s.Admin.Prompt = promptadmin.New(&s.responses, &s.background, promptadmin.Deps{

@@ -2,6 +2,7 @@ package sourceapi
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workscope"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,9 +73,10 @@ type Deps struct {
 	SourceLedger    *sourceledger.Store
 	// SourceMutations applies source writes.
 	SourceMutations *projectsource.SourceMutationService
-	VisualStore     visual.Store
-	Workers         worker.WorkerQueue
-	AttachmentStore func(context.Context, string) (blobstore.Store, bool)
+	VisualStore      visual.Store
+	Workers          worker.WorkerQueue
+	WorkerWorkspaces *workerworkspace.Service
+	AttachmentStore  func(context.Context, string) (blobstore.Store, bool)
 	TryRunPromotion func(context.Context, string)
 }
 
@@ -238,9 +241,10 @@ type Workspace struct {
 	SessionQueries  requestscope.Sessions
 	ScratchFolders  *scratch.Folders
 	SourceLedger    *sourceledger.Store
-	Watch           *Watch
-	Workers         worker.WorkerQueue
-	responses       *httpio.Responder
+	Watch            *Watch
+	Workers          worker.WorkerQueue
+	WorkerWorkspaces *workerworkspace.Service
+	responses        *httpio.Responder
 }
 
 type Operation struct{ ID, Method, Path string }
@@ -287,7 +291,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	h.Trees = &Trees{ProjectRegistry: deps.ProjectRegistry, SourceLedger: deps.SourceLedger, background: background, responses: responses, sourceViews: sourceViews}
 	h.Views = &Views{Events: deps.Events, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, background: background, responses: responses, sourceReaders: sourceReaders, sourceViews: sourceViews}
 	h.Watch = &Watch{CatalogSnapshot: deps.CatalogSnapshot, EditorDocuments: deps.EditorDocuments, Git: deps.Git, ProjectRegistry: deps.ProjectRegistry, ScanCadence: deps.ScanCadence, SourceInventory: deps.SourceInventory, WatchNeedsSeed: deps.WatchNeedsSeed, StartCredentialIndex: deps.StartCredentialIndex, background: background, responses: responses, sourceWatchJobs: make(map[string]*sourceWatchJob)}
-	h.Workspace = &Workspace{Branches: deps.Branches, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, ScratchFolders: deps.ScratchFolders, SourceLedger: deps.SourceLedger, Workers: deps.Workers, responses: responses}
+	h.Workspace = &Workspace{Branches: deps.Branches, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, ScratchFolders: deps.ScratchFolders, SourceLedger: deps.SourceLedger, Workers: deps.Workers, WorkerWorkspaces: deps.WorkerWorkspaces, responses: responses}
 	h.Analysis.Workspace = h.Workspace
 	h.ComparisonViews.Comparisons = h.Comparisons
 	h.ComparisonViews.Views = h.Views
@@ -312,7 +316,23 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	h.Views.Trees = h.Trees
 	h.Views.Workspace = h.Workspace
 	h.Workspace.Watch = h.Watch
-	h.Briefings = briefingadmin.New(responses, briefingadmin.Dependencies{EditorDocuments: deps.EditorDocuments, Briefings: deps.Briefings, ProjectRegistry: deps.ProjectRegistry, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, WorkerBranchRoot: h.Workspace.WorkerBranchRoot})
+	briefingBranchRoot := func(ctx context.Context, projectID, rawWorkerID string) (string, func()) {
+		noop := func() {}
+		workerID := strings.TrimSpace(rawWorkerID)
+		if workerID == "" {
+			return "", noop
+		}
+		task, ok := deps.Workers.Get(workerID)
+		if !ok || task == nil || strings.TrimSpace(task.ProjectID) != strings.TrimSpace(projectID) || strings.TrimSpace(task.WorkspaceRoot) == "" {
+			return "", noop
+		}
+		lease, err := worker.LeaseExistingBranch(ctx, task, worker.BranchLeaseOptions{Touch: false})
+		if err != nil {
+			return "", noop
+		}
+		return lease.Root, lease.Release
+	}
+	h.Briefings = briefingadmin.New(responses, briefingadmin.Dependencies{EditorDocuments: deps.EditorDocuments, Briefings: deps.Briefings, ProjectRegistry: deps.ProjectRegistry, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, WorkerBranchRoot: briefingBranchRoot})
 	return h
 }
 
