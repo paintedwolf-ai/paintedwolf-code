@@ -908,12 +908,21 @@ class InstalledImageClipboardTests(unittest.TestCase):
             "pw_bin": "/usr/bin/pw",
         }
 
-        # 1. Fresh profile: first lookup misses composer -> ProviderFixture + GuiToolTurn mounts it -> passes.
+        # 0. Real ProviderFixture.gui([]) must fail constructor validation while the 1-call placeholder succeeds.
+        with self.assertRaisesRegex(ValueError, "one to sixteen tool calls"):
+            desktop_clipboard.ProviderFixture.gui([])
+
+        # 1. Fresh profile: first lookup misses composer -> real ProviderFixture.gui(...) + GuiToolTurn mounts it -> passes.
         composer = _Composer()
         staged = {"text": ""}
-        fake_provider_cm = mock.MagicMock()
-        fake_provider_cm.__enter__.return_value = object()
-        fake_provider_cm.__exit__.return_value = False
+        created_fixtures: list = []
+        real_gui = desktop_clipboard.ProviderFixture.gui
+
+        def _validated_gui(calls, *, vision=False):
+            fixture = real_gui(calls, vision=vision)
+            created_fixtures.append(fixture)
+            return fixture
+
         fake_turn_cm = mock.MagicMock()
         fake_turn_cm.__enter__.return_value = types.SimpleNamespace(observations={"turn_mounted": True})
         fake_turn_cm.__exit__.return_value = False
@@ -937,7 +946,9 @@ class InstalledImageClipboardTests(unittest.TestCase):
                     ({"pid": 4242, "window_id": "0x123"}, composer),
                 ],
             ),
-            mock.patch.object(desktop_clipboard.ProviderFixture, "gui", return_value=fake_provider_cm) as mock_pf,
+            mock.patch.object(desktop_clipboard.ProviderFixture, "gui", side_effect=_validated_gui) as mock_pf,
+            mock.patch.object(desktop_clipboard.ProviderFixture, "__enter__", autospec=True, side_effect=lambda self: self),
+            mock.patch.object(desktop_clipboard.ProviderFixture, "__exit__", return_value=False),
             mock.patch.object(desktop_clipboard, "GuiToolTurn", return_value=fake_turn_cm) as mock_turn,
             mock.patch.object(desktop_clipboard, "_invoke_named_control", return_value="Got it") as mock_got_it,
             mock.patch.object(desktop_clipboard, "_set_x11_clipboard", side_effect=lambda t, _e, _x: staged.__setitem__("text", t)),
@@ -959,8 +970,14 @@ class InstalledImageClipboardTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "passed")
         self.assertEqual(doc["observations"]["session_setup"], {"turn_mounted": True})
-        mock_pf.assert_called_once_with([])
+        expected_calls = [{"name": "command", "arguments": {"command": "true"}}]
+        mock_pf.assert_called_once_with(expected_calls)
+        self.assertEqual(len(created_fixtures), 1)
+        self.assertIsInstance(created_fixtures[0], desktop_clipboard.ProviderFixture)
+        self.assertTrue(created_fixtures[0].gui_purpose)
+        self.assertEqual(created_fixtures[0].calls, expected_calls)
         mock_turn.assert_called_once()
+        self.assertIs(mock_turn.call_args.args[1], created_fixtures[0])
         mock_got_it.assert_called_once()
 
         # 2. Non-matching CaseUnavailable re-raises without launching ProviderFixture or GuiToolTurn.
