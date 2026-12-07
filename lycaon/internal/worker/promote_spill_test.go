@@ -386,7 +386,7 @@ func TestOverlayToolResultPropertyCeilingAndAccounting(t *testing.T) {
 			st = api.WorkerMergeStatusMerged
 			conflicts = 0
 		}
-		out := makeSyntheticMergeResult(mode, st, clean, conflicts, dropped, pathLen, resBytes, "", fmt.Sprintf("rand-%d", i))
+		out := makeSyntheticMergeResult(mode, st, clean, conflicts, dropped, pathLen, resBytes, t.TempDir(), fmt.Sprintf("rand-%d", i))
 		proj := mustProjectOverlay(t, out)
 		assertOverlayResultInvariants(t, out, proj)
 	}
@@ -1065,5 +1065,94 @@ func TestShrinkPriority1AccountsForSourceEvidenceRefsAndNestedChangedCeiling(t *
 	assertOverlayResultInvariants(t, outNear, projNear)
 	if projNear.Changed == nil || projNear.Changed.PathsRef == "" {
 		t.Fatalf("expected paths_ref on near-4096 changed summary")
+	}
+}
+
+func TestOmissionWithMissingSpillStorageFailsExplicitly(t *testing.T) {
+	// Preview with omission and empty hostDataDir must NOT silently succeed.
+	outPreview := makeSyntheticMergeResult("preview", api.WorkerMergeStatusPending, 40, 0, 0, 32, 0, "", "no-host-dir")
+	_, err := worker.ProjectOverlayToolResult(outPreview)
+	if err == nil {
+		t.Fatal("expected explicit persistence-failure error when hostDataDir is empty on omitted preview")
+	}
+	if !strings.Contains(err.Error(), "spill storage unavailable") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Preview with omission and empty JobID/ResultHandle must NOT silently succeed.
+	outNoID := makeSyntheticMergeResult("preview", api.WorkerMergeStatusPending, 40, 0, 0, 32, 0, t.TempDir(), "")
+	outNoID.JobID = ""
+	outNoID.ResultHandle = ""
+	_, err = worker.ProjectOverlayToolResult(outNoID)
+	if err == nil {
+		t.Fatal("expected explicit persistence-failure error when spill ID is empty on omitted preview")
+	}
+
+	// Committed merge with empty hostDataDir preserves merge_status=merged and explains spill failure.
+	outMerge := makeSyntheticMergeResult("merge", api.WorkerMergeStatusMerged, 40, 0, 0, 32, 0, "", "no-host-dir-merge")
+	projMerge, err := worker.ProjectOverlayToolResult(outMerge)
+	testutil.FailErr(t, "committed merge should not return bare error", err)
+	assertOverlayResultInvariants(t, outMerge, projMerge)
+	if projMerge.Status != api.WorkerMergeStatusMerged || !strings.Contains(projMerge.Error, "promotion succeeded") {
+		t.Fatalf("expected merged status with post-mutation spill warning, got status=%q err=%q", projMerge.Status, projMerge.Error)
+	}
+}
+
+func TestPartialPromotionSpillFailurePreservesAppliedAndWarnsNoWholesaleRetry(t *testing.T) {
+	hostDir := t.TempDir()
+	// Partial promotion: 30 paths applied, 5 paths still pending conflict, overall Status=pending.
+	out := makeSyntheticMergeResult("merge", api.WorkerMergeStatusPending, 0, 5, 0, 32, 128, hostDir, "partial-promote")
+	for i := 0; i < 30; i++ {
+		p := fmt.Sprintf("src/applied/a%02d.go", i)
+		out.Paths = append(out.Paths, p)
+		out.Applied = append(out.Applied, p)
+		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied})
+		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
+	}
+	out.SpillMaxBytes = 64 // force spill failure
+
+	proj, err := worker.ProjectOverlayToolResult(out)
+	testutil.FailErr(t, "partial promotion must return receipt preserving applied paths, not bare error", err)
+	assertOverlayResultInvariants(t, out, proj)
+	if proj.Status != api.WorkerMergeStatusPending {
+		t.Fatalf("status=%q want pending", proj.Status)
+	}
+	if proj.StatusCounts[api.WorkerPromotePathOutcomeApplied] != 30 {
+		t.Fatalf("status_counts[applied]=%d want 30", proj.StatusCounts[api.WorkerPromotePathOutcomeApplied])
+	}
+	if proj.SpillPath != "" || (proj.Changed != nil && proj.Changed.PathsRef != "") {
+		t.Fatalf("must not advertise unreadable spill refs: spill=%q paths_ref=%q", proj.SpillPath, proj.Changed.PathsRef)
+	}
+	if !strings.Contains(proj.Error, "partial promotion applied 30 path(s)") || !strings.Contains(proj.Error, "do not retry wholesale") {
+		t.Fatalf("expected unambiguous partial-promotion warning, got %q", proj.Error)
+	}
+}
+
+func TestNearlyFullPromotionReceiptSpillFailureStaysWithin16KiBAndFullSpillID(t *testing.T) {
+	hostDir := t.TempDir()
+	// Pack receipt near 16 KiB with many conflicts + applied paths, then force spill failure
+	// so appending the failure note requires refitting the final response.
+	out := makeSyntheticMergeResult("merge", api.WorkerMergeStatusPending, 0, 80, 0, 120, 200, hostDir, "nearly-full")
+	for i := 0; i < 10; i++ {
+		p := fmt.Sprintf("src/applied/a%02d.go", i)
+		out.Paths = append(out.Paths, p)
+		out.Applied = append(out.Applied, p)
+		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied})
+		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: "file"})
+	}
+	out.SpillMaxBytes = 64
+	proj, err := worker.ProjectOverlayToolResult(out)
+	testutil.FailErr(t, "nearly-full partial promotion receipt", err)
+	raw := assertOverlayResultInvariants(t, out, proj)
+	if len(raw) > worker.MaxOverlayResultBytes {
+		t.Fatalf("final error receipt exceeded 16 KiB: %d", len(raw))
+	}
+
+	// Verify full collision-resistant 128-bit (32 hex char) nonce on normal spill IDs.
+	outNormal := makeSyntheticMergeResult("preview", api.WorkerMergeStatusPending, 30, 0, 0, 32, 0, hostDir, "fullid")
+	projNormal := mustProjectOverlay(t, outNormal)
+	nonce := strings.TrimSuffix(strings.TrimPrefix(projNormal.SpillPath, "promote-spills/fullid-"), ".json")
+	if len(nonce) != 32 {
+		t.Fatalf("expected 32-hex-char 128-bit collision-resistant spill nonce, got %q (len %d)", nonce, len(nonce))
 	}
 }

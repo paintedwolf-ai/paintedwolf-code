@@ -81,9 +81,9 @@ func nextPromoteSpillID(base string) string {
 	if base == "" {
 		base = "spill"
 	}
-	var nonce [4]byte
+	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return base
+		return ""
 	}
 	return base + "-" + hex.EncodeToString(nonce[:])
 }
@@ -234,30 +234,34 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 	}
 
 	needSpill := strings.TrimSpace(out.SpillPath) != "" || hasOverlayOmission(proj)
-	if !needSpill || hostDataDir == "" || spillID == "" {
+	if !needSpill {
 		return proj, nil
 	}
 
 	var wroteJSONHere bool
 	var jsonErr, pathsErr error
-	if strings.TrimSpace(proj.SpillPath) == "" {
-		rel, err := WritePromoteSpillWithCap(hostDataDir, spillID, out, out.SpillMaxBytes)
-		if err != nil {
-			jsonErr = err
-		} else if rel != "" {
-			proj.SpillPath = rel
-			wroteJSONHere = true
+	if hostDataDir == "" || spillID == "" {
+		jsonErr = fmt.Errorf("spill storage unavailable (host data dir or overlay id missing)")
+	} else {
+		if strings.TrimSpace(proj.SpillPath) == "" {
+			rel, err := WritePromoteSpillWithCap(hostDataDir, spillID, out, out.SpillMaxBytes)
+			if err != nil {
+				jsonErr = err
+			} else if rel != "" {
+				proj.SpillPath = rel
+				wroteJSONHere = true
+			}
 		}
-	}
 
-	manifestRows := buildPromotePathManifestRows(pathStatuses, changedEntries, out.SuggestedPaths)
-	if len(manifestRows) > 0 && jsonErr == nil {
-		rel, err := WritePromoteSpillPathsWithCap(hostDataDir, spillID, manifestRows, out.SpillMaxBytes)
-		if err != nil {
-			pathsErr = err
-		} else if rel != "" && proj.Changed != nil {
-			fitted := proj.Changed.WithPathsRef(rel)
-			proj.Changed = &fitted
+		manifestRows := buildPromotePathManifestRows(pathStatuses, changedEntries, out.SuggestedPaths)
+		if len(manifestRows) > 0 && jsonErr == nil {
+			rel, err := WritePromoteSpillPathsWithCap(hostDataDir, spillID, manifestRows, out.SpillMaxBytes)
+			if err != nil {
+				pathsErr = err
+			} else if rel != "" && proj.Changed != nil {
+				fitted := proj.Changed.WithPathsRef(rel)
+				proj.Changed = &fitted
+			}
 		}
 	}
 
@@ -267,18 +271,24 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 
 	// Spill detail could not be persisted completely.
 	cause := spillWriteFailureSummary(jsonErr, pathsErr)
-	if out.Mode == "merge" && out.Status == api.WorkerMergeStatusMerged {
-		// Post-mutation committed promotion: never return an ambiguous error that
-		// could cause a retry, and never advertise an unreadable spill path.
+	mutated := out.Mode == "merge" && (out.Status == api.WorkerMergeStatusMerged || len(out.Applied) > 0)
+	if mutated {
+		// Post-mutation full or partial promotion: never return an ambiguous error
+		// that could trigger a wholesale retry, and never advertise unreadable refs.
 		if jsonErr != nil {
 			proj.SpillPath = ""
 		}
-		if pathsErr != nil && proj.Changed != nil {
+		if (jsonErr != nil || pathsErr != nil) && proj.Changed != nil {
 			cp := proj.Changed.Clone()
 			cp.PathsRef = ""
 			proj.Changed = cp
 		}
-		note := fmt.Sprintf("promotion succeeded and changes are landed, but complete receipt spill could not be written (%s)", cause)
+		var note string
+		if out.Status == api.WorkerMergeStatusMerged {
+			note = fmt.Sprintf("promotion succeeded and changes are landed, but complete receipt spill could not be written (%s)", cause)
+		} else {
+			note = fmt.Sprintf("partial promotion applied %d path(s) with work still pending, but complete receipt spill could not be written (%s); do not retry wholesale", len(out.Applied), cause)
+		}
 		if proj.Error != "" {
 			proj.Error = runeclamp.Clamp(proj.Error+"; "+note, 300)
 		} else {
@@ -326,6 +336,42 @@ func refitOverlayToolResult(proj OverlayToolResult) OverlayToolResult {
 	for len(proj.NotClean) > 0 && !fits(proj) {
 		proj.NotClean = proj.NotClean[:len(proj.NotClean)-1]
 		proj.NotCleanOmitted++
+	}
+	if proj.Changed != nil && !fits(proj) {
+		cp := proj.Changed.Clone()
+		for len(cp.Sample) > 0 && !fits(proj) {
+			cp.Sample = cp.Sample[:len(cp.Sample)-1]
+			cp.Omitted++
+			proj.Changed = cp
+		}
+		for len(cp.Groups) > 0 && !fits(proj) {
+			last := cp.Groups[len(cp.Groups)-1]
+			cp.Groups = cp.Groups[:len(cp.Groups)-1]
+			cp.GroupsOmitted++
+			cp.GroupsOmittedFiles += last.Files
+			proj.Changed = cp
+		}
+	}
+	for len(proj.OverlapOverlayIDs) > 0 && !fits(proj) {
+		proj.OverlapOverlayIDs = proj.OverlapOverlayIDs[:len(proj.OverlapOverlayIDs)-1]
+		proj.OverlapOverlayIDsOmitted++
+	}
+	for len(proj.BlockedBy) > 0 && !fits(proj) {
+		proj.BlockedBy = proj.BlockedBy[:len(proj.BlockedBy)-1]
+		proj.BlockedByOmitted++
+	}
+	for len(proj.PromoteAfter) > 0 && !fits(proj) {
+		proj.PromoteAfter = proj.PromoteAfter[:len(proj.PromoteAfter)-1]
+		proj.PromoteAfterOmitted++
+	}
+	if proj.SourceEvidence != nil && !fits(proj) {
+		for len(proj.SourceEvidence.EvidenceRefs) > 0 && !fits(proj) {
+			proj.SourceEvidence.EvidenceRefs = proj.SourceEvidence.EvidenceRefs[:len(proj.SourceEvidence.EvidenceRefs)-1]
+			proj.SourceEvidenceRefsOmitted++
+		}
+	}
+	for len(proj.Error) > 64 && !fits(proj) {
+		proj.Error = runeclamp.Clamp(proj.Error, len(proj.Error)/2)
 	}
 	return proj
 }
