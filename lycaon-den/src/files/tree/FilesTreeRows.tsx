@@ -175,7 +175,7 @@ function WorkspaceEntryRow(props: {
   const sticky = () => props.surface === "sticky";
   const wsKey = () => row().workspaceKey ?? row().rootId;
   const descriptor = () => ctx.workerWorkspace(wsKey());
-  const state = () => row().workspaceState ?? descriptor()?.state ?? "ready";
+  const state = () => descriptor()?.state ?? row().workspaceState ?? "ready";
   const restore = () => workerRestoreState(ctx.props.projectId, wsKey());
   const label = () => workerWorkspaceLabel(descriptor(), row().name);
   const expandable = () => state() === "ready";
