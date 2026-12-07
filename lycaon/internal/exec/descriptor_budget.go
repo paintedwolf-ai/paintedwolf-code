@@ -19,9 +19,9 @@ type ownerLease struct {
 
 var owners = struct {
 	sync.Mutex
-	active      map[string]int
-	total, peak int
-}{active: make(map[string]int)}
+	active, seen map[string]int
+	total, peak  int
+}{active: make(map[string]int), seen: make(map[string]int)}
 
 func (l *ownerLease) Release() {
 	if l.owner != "" {
@@ -61,9 +61,10 @@ func traceChildLease(l *descriptors.Lease) *ownerLease {
 	defer owners.Unlock()
 	owners.active[w.owner]++
 	owners.total++
-	if owners.total > owners.peak {
-		owners.peak = owners.total
-		v, _ := json.Marshal(map[string]any{"at": time.Now().UTC(), "peak": owners.peak, "owners": owners.active})
+	owners.seen[w.owner]++
+	if owners.total > owners.peak || owners.seen[w.owner] == 1 {
+		owners.peak = max(owners.peak, owners.total)
+		v, _ := json.Marshal(map[string]any{"at": time.Now().UTC(), "peak": owners.peak, "concurrent": owners.total, "owners": owners.active, "new_owner": owners.seen[w.owner] == 1})
 		fmt.Fprintln(os.Stderr, "PW_REHEARSAL_CHILD_OWNERS "+string(v))
 	}
 	return w
