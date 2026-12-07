@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -61,10 +62,14 @@ func revokeGrantHTTP(t *testing.T, h *Handler, id string) wire.ApprovalGrantRevo
 // and scope (chat, project, device, plus attached external path grants), and
 // verifies that once grants are never listed.
 func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
+	admissiontest.Enable(t)
+	testutil.RequireConfinement(t, confine.Available())
+
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	t.Cleanup(gate.Close)
+	wireHostEgressEnforcement(t, gate)
 	ledger := &fakeChatGrantLedger{ids: map[string]bool{}}
 	handler := New(&httpio.Responder{}, withHost(t, Deps{
 		Settings:  &settings.Service{Approvals: store},
@@ -100,6 +105,7 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 	sockRoot, err := os.MkdirTemp("/tmp", "i8s-") //nolint:usetesting // Kernel Unix socket path length limit.
 	testutil.FailErr(t, "socket dir", err)
 	t.Cleanup(func() { _ = os.RemoveAll(sockRoot) })
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(sockRoot, "state"))
 	sockPath := filepath.Join(sockRoot, "svc.sock")
 	ln, err := net.Listen("unix", sockPath)
 	testutil.FailErr(t, "listen unix", err)
@@ -114,11 +120,20 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 	lease := hitl.DirectIPLease{
 		ActionDigest: "act-i8", RequestDigest: "req-i8", ConfinementDigest: "conf-i8",
 		ChatConfinementDigest: "roots:i8", CommandSummary: "curl https://www.gutenberg.org/cache/epub/1342/pg1342.txt",
+		DeclaredDestinations: []string{"203.0.113.10:443"},
 	}
-	hostAction := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{Tool: "network", Args: map[string]any{"host": "api.example.test"}},
-		Scope:      hitl.ActionScope{SessionID: chatID, RootSessionID: chatID, ProjectID: projectID},
+	egressCmd := confine.EgressCommand{
+		ProjectID:     projectID,
+		ProjectDir:    dir,
+		SessionID:     chatID,
+		RootSessionID: chatID,
+		ToolCallID:    "egress-saved-i8",
 	}
+	hostWitness := hitl.BoundaryWitness(hitl.Contained{
+		FSJailed: true,
+		Egress:   hitl.ContainedEgressProxy,
+		Roots:    []string{dir},
+	})
 	hostSubj := hitl.HostSubjectFromPattern("*.example.test")
 
 	grantsToInstall := []hitl.ApprovalGrant{
@@ -174,7 +189,7 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 			ID: "grant_host_project", Scope: hitl.ApprovalGrantScopeProject, ProjectID: projectID,
 			Title: hitl.TitleAllowForThisProject, Coverage: "requests to *.example.test", GrantedAt: now, ExpiresAt: &future,
 			ExpiresWhen: hitl.ExpiresIn7DaysOrRevoked, ReaskWhen: "host changes",
-			Witness:   hitl.BoundaryWitness(hostAction.Execution.Contained),
+			Witness:   hostWitness,
 			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "*.example.test", Host: &hostSubj},
 		},
 	}
@@ -224,7 +239,7 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 		t.Fatalf("attached folder grant summary = %q, want everything in attached/", byID["grant_path_attached_folder"].Subject.Summary)
 	}
 
-	// Verify enforcement sees every grant before revocation.
+	// Verify real enforcement points see every grant before revocation (reusing UA08 assertions).
 	if _, ok := grantedRT.Covers(chatID, projectID, chatFile, grantedpath.ModeWrite); !ok {
 		t.Fatal("chat file grant not active before revoke")
 	}
@@ -237,20 +252,12 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 	if _, ok := grantedRT.Covers(chatID, projectID, filepath.Join(deviceDir, "b.txt"), grantedpath.ModeWrite); !ok {
 		t.Fatal("device write grant not active before revoke")
 	}
-	if ok, ports := listenRT.SessionPorts(chatID); !ok || len(ports) != 1 || ports[0] != 18765 {
-		t.Fatalf("port grant not active before revoke: %v %v", ok, ports)
-	}
-	if len(socketsRT.AppliedGrants(chatID)) != 1 {
-		t.Fatal("socket grant not active before revoke")
-	}
-	if !directIPRT.LeaseCovers(chatID, lease) {
-		t.Fatal("direct_ip grant not active before revoke")
-	}
-	if !gate.GrantCovers(hostAction) {
-		t.Fatal("host grant not active before revoke")
-	}
+	assertLocalPortEnforcement(t, listenRT, chatID, dir, 18765, true)
+	assertSocketEnforcement(t, socketsRT, chatID, dir, sockTarget, true)
+	assertDirectIPEnforcement(t, directIPRT, chatID, dir, lease, true)
+	assertHostEgressEnforcement(t, egressCmd, "api.example.test", true)
 
-	// Revoke every grant by ID and verify list, ledger, store, and enforcement are empty.
+	// Revoke every grant by ID and verify list, ledger, store, and real enforcement points refuse.
 	for _, g := range grantsToInstall {
 		res := revokeGrantHTTP(t, h, g.ID)
 		if !res.Revoked {
@@ -281,18 +288,12 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 	if len(writeRT.SessionWriteRoots(chatID, projectID)) != 0 {
 		t.Fatal("write root view still active after revoke")
 	}
-	if ok, _ := listenRT.SessionPorts(chatID); ok {
-		t.Fatal("port grant still active after revoke")
-	}
-	if len(socketsRT.AppliedGrants(chatID)) != 0 {
-		t.Fatal("socket grant still active after revoke")
-	}
-	if directIPRT.LeaseCovers(chatID, lease) {
-		t.Fatal("direct_ip grant still active after revoke")
-	}
-	if gate.GrantCovers(hostAction) {
-		t.Fatal("host grant still active after revoke")
-	}
+	assertLocalPortEnforcement(t, listenRT, chatID, dir, 18765, false)
+	assertSocketEnforcement(t, socketsRT, chatID, dir, sockTarget, false)
+	assertDirectIPEnforcement(t, directIPRT, chatID, dir, lease, false)
+	afterEgressCmd := egressCmd
+	afterEgressCmd.ToolCallID = "egress-saved-i8-after"
+	assertHostEgressEnforcement(t, afterEgressCmd, "api.example.test", false)
 }
 
 // TestDevStoreEveningReplaySavedApprovalsList replays the 2026-12-06 dev-store
