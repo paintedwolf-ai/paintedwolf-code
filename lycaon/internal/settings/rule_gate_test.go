@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -529,8 +530,8 @@ func TestRuleApprovalGateSubstrateInvariant(t *testing.T) {
 		}
 		foundPath := false
 		for _, offer := range offers {
-			gp := offer.Grant.GrantedPath
-			if gp != nil && !gp.Tree && gp.Path == "/Users/me/plans/x.md" && gp.Write {
+			gp := offer.Grant.Predicate.Path
+			if gp != nil && !gp.Tree && gp.Path == "/Users/me/plans/x.md" && gp.Access == pathgrant.AccessWrite {
 				foundPath = true
 				break
 			}

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -91,7 +90,7 @@ func resolveGranted(tctx tools.ToolContext, modelPath string, op sandbox.PathOp)
 }
 
 func lookupGrantedAccess(tctx tools.ToolContext, rootSession, abs string, write bool) (Access, bool) {
-	accesses := append([]hitl.GrantedPathDelta(nil), tctx.Files.ApprovedFileAccess...)
+	accesses := append([]pathgrant.Path(nil), tctx.Files.ApprovedFileAccess...)
 	if tctx.Files.FileChangeReview != nil {
 		accesses = append(accesses, tctx.Files.PreparedFileAccess...)
 	}
@@ -100,11 +99,7 @@ func lookupGrantedAccess(tctx tools.ToolContext, rootSession, abs string, write 
 		reqAccess = pathgrant.AccessWrite
 	}
 	for _, access := range accesses {
-		grantAccess := pathgrant.AccessRead
-		if access.Write {
-			grantAccess = pathgrant.AccessWrite
-		}
-		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: access.Path, Access: grantAccess, Tree: access.Tree}, abs, reqAccess) {
+		if pathgrant.CoversCanonicalTarget(access, abs, reqAccess) {
 			return Access{Path: pathgrant.Canonical(access.Path), Tree: access.Tree}, true
 		}
 	}
@@ -130,11 +125,7 @@ func ReliesOnPreparedAccess(tctx tools.ToolContext, abs string) bool {
 	}
 	prepared := false
 	for _, access := range tctx.Files.PreparedFileAccess {
-		grantAccess := pathgrant.AccessRead
-		if access.Write {
-			grantAccess = pathgrant.AccessWrite
-		}
-		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: access.Path, Access: grantAccess, Tree: access.Tree}, abs, pathgrant.AccessWrite) {
+		if pathgrant.CoversCanonicalTarget(access, abs, pathgrant.AccessWrite) {
 			prepared = true
 			break
 		}

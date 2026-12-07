@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -212,11 +213,13 @@ func (p ApprovalPlan) OptionContinues(option ApprovalOption) bool {
 			}
 		case ApprovalSubjectWriteRootSet:
 			if delta.Kind == AuthorityWriteRootChat || delta.Kind == AuthorityGrantedPath ||
+				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessWrite) ||
 				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessWrite) {
 				return true
 			}
 		case ApprovalSubjectReadPathSet:
 			if delta.Kind == AuthorityReadPathChat ||
+				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access.Permits(pathgrant.AccessRead)) ||
 				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessRead) {
 				return true
 			}
@@ -257,6 +260,14 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategorySecret {
 				covered["secret"] = true
 				continue
+			}
+			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+				if delta.Grant.Predicate.Path.Access == pathgrant.AccessWrite {
+					covered["write_path"] = true
+				}
+				if delta.Grant.Predicate.Path.Access.Permits(pathgrant.AccessRead) {
+					covered["read_path"] = true
+				}
 			}
 			if delta.Kind == AuthorityCurrentAction {
 				covered["secret"] = true

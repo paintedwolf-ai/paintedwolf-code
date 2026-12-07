@@ -20,7 +20,6 @@ components:
       - mcp
       - path
       - host
-      - write_root
       - host_resource
     ApprovalConfigResponse:
       x-go-generate: true
@@ -283,10 +282,14 @@ components:
           type: boolean
           description: >
             True when the granted target no longer exists on this host — a
-            write_root whose path fails Lstat, or a socket_path whose approved
+            path grant whose path fails Lstat, or a socket_path whose approved
             path no longer resolves to a usable socket, or whose retained binding
             is unavailable after replacement or engine restart. Saved intent is
             preserved until renewed or revoked.
+        path:
+          x-go-pointer: true
+          $ref: "#/components/schemas/ApprovalGrantPath"
+          description: Canonical path predicate for category path grants.
         action_count:
           type: integer
           minimum: 1
@@ -337,6 +340,29 @@ components:
           description: >
             Host copy for revoke consequences. Socket grants use
             "Applies to the next local-service operation. Already-running processes and admitted requests retain access."
+    ApprovalGrantPathAccess:
+      type: string
+      enum:
+      - read
+      - write
+    ApprovalGrantPath:
+      x-go-generate: true
+      type: object
+      required:
+      - path
+      - access
+      - tree
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+          description: Canonical path covered by this grant.
+        access:
+          x-go-type: "string"
+          $ref: "#/components/schemas/ApprovalGrantPathAccess"
+        tree:
+          type: boolean
+          description: True when the grant covers the folder and every descendant; false for exact path only.
     ApprovalGrantScope:
       type: string
       enum:
@@ -351,7 +377,6 @@ components:
       - mcp
       - path
       - host
-      - write_root
       - action_set
       - socket_path
       - host_resource

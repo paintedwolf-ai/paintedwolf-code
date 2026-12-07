@@ -55,7 +55,7 @@ func EvaluateWriteRootRule(rules []ApprovalRule, root string) (ApprovalRule, boo
 	}
 	var matches []ApprovalRule
 	for _, rule := range rules {
-		if rule.Category != ApprovalCategoryWriteRoot {
+		if rule.Category != ApprovalCategoryPath {
 			continue
 		}
 		if pathgrant.Covers(pathgrant.Path{Path: rule.Pattern, Access: pathgrant.AccessWrite, Tree: false}, root, pathgrant.AccessWrite) {

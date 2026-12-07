@@ -26,7 +26,7 @@ func GrantPredicateForAction(action hitl.ProposedAction) ApprovalRule {
 		return ApprovalRule{Category: ApprovalCategoryMCP, Pattern: strings.TrimSpace(action.Resources.ApprovalSubject)}
 	case tool == "write_root":
 		root, _ := action.Invocation.Args["proposed_write_root"].(string)
-		return ApprovalRule{Category: ApprovalCategoryWriteRoot, Pattern: strings.TrimSpace(root)}
+		return ApprovalRule{Category: ApprovalCategoryPath, Pattern: strings.TrimSpace(root)}
 	case tool == "network":
 		host, _ := action.Invocation.Args["host"].(string)
 		if strings.TrimSpace(host) == "" {

@@ -3,11 +3,10 @@ package capabilityadmin
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
 
@@ -52,8 +51,6 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 		return nil, nil
 	case hitl.AuthoritySocketChat,
 		hitl.AuthorityDirectIPChat,
-		hitl.AuthorityWriteRootChat,
-		hitl.AuthorityReadPathChat,
 		hitl.AuthorityLocalListenChat,
 		hitl.AuthorityLoopbackConnectChat:
 		return s.installChatApprovalDelta(ctx, checkpointID, delta)
@@ -63,15 +60,48 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 		}
 		grant := *delta.Grant
 		grant.OwnerOperationID = checkpointID
+		var undoEntries func()
+		if len(delta.CreateDirectories) > 0 {
+			if grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
+				return nil, fmt.Errorf("creation requires a write path predicate")
+			}
+			for _, existing := range s.Gate.ListGrants(grant.ChatSessionID) {
+				if existing.ID == grant.ID && existing.Predicate.Path != nil &&
+					existing.Predicate.Path.Path == grant.Predicate.Path.Path &&
+					existing.Predicate.Path.Access == grant.Predicate.Path.Access &&
+					existing.Predicate.Path.Tree == grant.Predicate.Path.Tree {
+					return nil, nil
+				}
+			}
+			createdIDs, createdFiles, undo, err := realizeApprovedCreations(ctx, delta.CreateDirectories, []string{grant.Predicate.Path.Path})
+			if err != nil {
+				return nil, err
+			}
+			undoEntries = undo
+			if id := createdIDs[grant.Predicate.Path.Path]; id != "" && !createdFiles[grant.Predicate.Path.Path] {
+				grant.DirectoryIdentity = id
+			}
+		}
 		created, err := s.Gate.ApplyGrant(grant)
 		if err != nil {
+			if undoEntries != nil {
+				undoEntries()
+			}
 			return nil, err
 		}
 		if !created {
+			if undoEntries != nil {
+				undoEntries()
+			}
 			return nil, nil
 		}
 		id := delta.Grant.ID
-		return func() { _, _ = s.Gate.RevokeGrantInstalledBy(id, checkpointID) }, nil
+		return func() {
+			_, _ = s.Gate.RevokeGrantInstalledBy(id, checkpointID)
+			if undoEntries != nil {
+				undoEntries()
+			}
+		}, nil
 	case hitl.AuthoritySocketPermit:
 		if s.Sockets == nil {
 			return nil, fmt.Errorf("socket approval authority is not configured")
@@ -123,50 +153,6 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 		}
 		s.DirectIP.IssuePermit(delta.PermitIdentity(), lease.ActionDigest, lease.RequestDigest, lease.ConfinementDigest)
 		return func() { s.DirectIP.RevokePermit(delta.PermitIdentity(), lease.ActionDigest) }, nil
-	case hitl.AuthorityGrantedPath:
-		if s.GrantedPaths == nil || delta.Grant == nil || delta.GrantedPath == nil {
-			return nil, fmt.Errorf("granted-path approval authority is not configured")
-		}
-		var undoEntries func()
-		if len(delta.CreateDirectories) > 0 {
-			var err error
-			_, _, undoEntries, err = realizeApprovedCreations(ctx, delta.CreateDirectories, []string{delta.GrantedPath.Path})
-			if err != nil {
-				return nil, err
-			}
-		}
-		mode := grantedpath.ModeRead
-		if delta.GrantedPath.Write {
-			mode = grantedpath.ModeWrite
-		}
-		created, err := s.GrantedPaths.Grant(delta.ChatSession(), grantedpath.Grant{
-			ID:                 delta.Grant.ID,
-			SourceCheckpointID: checkpointID,
-			Path:               delta.GrantedPath.Path,
-			Mode:               mode,
-			Tree:               delta.GrantedPath.Tree,
-			// Resolve relative TTLs when approval is applied.
-			ExpiresAt: delta.Grant.ResolveExpiry(time.Now()),
-		})
-		if err != nil {
-			if undoEntries != nil {
-				undoEntries()
-			}
-			return nil, err
-		}
-		if !created {
-			if undoEntries != nil {
-				undoEntries()
-			}
-			return nil, nil
-		}
-		chatSessionID, id := delta.ChatSession(), delta.Grant.ID
-		return func() {
-			s.GrantedPaths.RevokeInstalledBy(chatSessionID, id, checkpointID)
-			if undoEntries != nil {
-				undoEntries()
-			}
-		}, nil
 	case hitl.AuthorityTrustDestination:
 		if s.LLMService == nil || delta.TrustDestination == nil {
 			return nil, fmt.Errorf("provider trust authority is not configured")
@@ -236,18 +222,6 @@ func (s *Installation) RollbackApprovalOption(ctx context.Context, checkpointID 
 		case hitl.AuthorityDirectIPChat:
 			if s.DirectIP != nil && delta.Grant != nil {
 				_, _ = s.DirectIP.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
-			}
-		case hitl.AuthorityGrantedPath:
-			if s.GrantedPaths != nil && delta.Grant != nil {
-				s.GrantedPaths.RevokeInstalledBy(delta.ChatSession(), delta.Grant.ID, checkpointID)
-			}
-		case hitl.AuthorityWriteRootChat:
-			if s.WriteRoots != nil && delta.Grant != nil {
-				_, _ = s.WriteRoots.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
-			}
-		case hitl.AuthorityReadPathChat:
-			if s.ReadPaths != nil && delta.Grant != nil {
-				_, _ = s.ReadPaths.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
 			}
 		case hitl.AuthorityLocalListenChat:
 			if s.Listen != nil && delta.Grant != nil {

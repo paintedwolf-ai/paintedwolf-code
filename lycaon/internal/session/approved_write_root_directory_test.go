@@ -49,7 +49,7 @@ func TestWriteRootApprovalDisclosesNewDirectoryBeforeAnyMutation(t *testing.T) {
 	if _, err := os.Lstat(root); !os.IsNotExist(err) {
 		t.Fatalf("declined directory was created: %v", err)
 	}
-	if got := runtime.SessionWriteRoots("chat"); len(got) != 0 {
+	if got := runtime.SessionWriteRoots("chat", ""); len(got) != 0 {
 		t.Fatalf("declined directory received authority: %v", got)
 	}
 }
@@ -205,8 +205,8 @@ func TestRedirectSubjectCarriesNestedCreationsThroughBroker(t *testing.T) {
 		t.Fatalf("declined redirect = %+v", got)
 	}
 	plan := checkpoints.requested.ApprovalPlan
-	if len(plan.Options) == 0 || len(plan.Options[0].Authority) == 0 {
-		t.Fatalf("missing options on redirect plan: %+v", plan)
+	if len(plan.Options) == 0 || len(plan.Options[0].Authority) != 1 || plan.Options[0].Authority[0].Kind != hitl.AuthorityGenericGrant {
+		t.Fatalf("missing generic_grant option on redirect plan: %+v", plan)
 	}
 	creations := plan.Options[0].Authority[0].CreateDirectories
 	if len(creations) != 3 || creations[0].Path != dirA || creations[0].File ||

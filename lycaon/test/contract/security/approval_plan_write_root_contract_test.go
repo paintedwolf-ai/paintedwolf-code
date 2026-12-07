@@ -281,7 +281,7 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 		Checkpoints: mgr, Runtime: runtime,
 		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
 			return settings.ApprovalRule{
-				Category: settings.ApprovalCategoryWriteRoot,
+				Category: settings.ApprovalCategoryPath,
 				Effect:   settings.ApprovalEffectDeny,
 			}, true
 		},
@@ -299,7 +299,7 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 		Checkpoints: mgr, Runtime: runtime,
 		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
 			return settings.ApprovalRule{
-				Category: settings.ApprovalCategoryWriteRoot,
+				Category: settings.ApprovalCategoryPath,
 				Pattern:  outside,
 				Effect:   settings.ApprovalEffectAsk,
 			}, true

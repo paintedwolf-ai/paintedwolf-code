@@ -6,7 +6,6 @@ export const GRANT_KIND_LABELS: Record<ApprovalGrantCategory, string> = {
   mcp: "MCP",
   path: "File",
   host: "Network host",
-  write_root: "Write access",
   action_set: "Commands",
   socket_path: "Local service",
   host_resource: "Host access",

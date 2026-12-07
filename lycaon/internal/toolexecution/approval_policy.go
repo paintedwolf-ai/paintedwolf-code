@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -267,7 +268,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
 			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
-			ApprovedFileAccess:  append([]hitl.GrantedPathDelta(nil), eval.ApprovedFileAccess...),
+			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,
 		},

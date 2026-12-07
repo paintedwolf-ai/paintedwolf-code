@@ -2484,7 +2484,17 @@ CREATE TABLE IF NOT EXISTS chat_grants (
     chat_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     id TEXT NOT NULL,
     checkpoint_id TEXT NOT NULL,
-    delta_json TEXT NOT NULL CHECK (json_valid(delta_json)),
+    delta_json TEXT NOT NULL CHECK (
+        json_valid(delta_json) AND
+        json_extract(delta_json, '$.kind') IN (
+            'generic_grant',
+            'socket_chat',
+            'direct_ip_chat',
+            'local_listen_chat',
+            'loopback_connect_chat',
+            'ask_quiet'
+        )
+    ),
     created_at TEXT NOT NULL,
     expires_at TEXT,
     -- Lossless native authority; the JSON columns hold only its screened display.
