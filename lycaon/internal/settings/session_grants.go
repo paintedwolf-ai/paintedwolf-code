@@ -274,7 +274,7 @@ func resolveGrantPath(path, root string) string {
 		return ""
 	}
 	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "~/") && path != "~" && root != "" {
-		path = filepath.Join(root, path)
+		path = strings.TrimRight(root, string(filepath.Separator)) + string(filepath.Separator) + path
 	}
 	return pathgrant.Canonical(path)
 }

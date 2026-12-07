@@ -320,3 +320,51 @@ func flipCase(s string) string {
 	}
 	return b.String()
 }
+
+func TestCoversRefusesSymlinkEscapeAndDotDotTraversal(t *testing.T) {
+	base := t.TempDir()
+	realBase := Canonical(base)
+	granted := filepath.Join(realBase, "granted")
+	outsideSub := filepath.Join(realBase, "outside", "sub")
+	testutil.FailErr(t, "mkdir granted", os.MkdirAll(granted, 0o755))
+	testutil.FailErr(t, "mkdir outside/sub", os.MkdirAll(outsideSub, 0o755))
+	outsideExisting := filepath.Join(realBase, "outside", "secret.txt")
+	testutil.FailErr(t, "write secret", os.WriteFile(outsideExisting, []byte("x"), 0o600))
+
+	testutil.FailErr(t, "symlink escape", os.Symlink(outsideSub, filepath.Join(granted, "link")))
+	testutil.FailErr(t, "dangling escape", os.Symlink(filepath.Join(realBase, "outside", "missing_sub"), filepath.Join(granted, "dangling")))
+
+	grant := Path{Path: granted, Access: AccessWrite, Tree: true}
+	escapedTargets := []string{
+		filepath.Join(granted, "link", "leaf.txt"),
+		granted + "/link/../secret.txt",
+		granted + "/link/../missing_secret.txt",
+		filepath.Join(granted, "dangling", "leaf.txt"),
+		granted + "/dangling/../missing_secret.txt",
+		granted + "/../outside/secret.txt",
+	}
+	for _, target := range escapedTargets {
+		if Covers(grant, target, AccessRead) || Covers(grant, target, AccessWrite) {
+			t.Fatalf("grant on %q must not cover escaped target %q (canonical=%q)", granted, target, Canonical(target))
+		}
+	}
+
+	// Exact root grant covers "/" only, not descendants; tree root grant covers descendants.
+	exactRoot := Path{Path: "/", Access: AccessWrite, Tree: false}
+	if !Covers(exactRoot, "/", AccessRead) || Covers(exactRoot, granted, AccessRead) {
+		t.Fatalf("exact root grant must cover / only")
+	}
+	treeRoot := Path{Path: "/", Access: AccessWrite, Tree: true}
+	if !Covers(treeRoot, "/", AccessRead) || !Covers(treeRoot, granted, AccessWrite) {
+		t.Fatalf("tree root grant must cover / and descendants")
+	}
+
+	// Symlinked HOME with ~/../ must resolve HOME's symlink before applying "..".
+	t.Setenv("HOME", filepath.Join(granted, "link"))
+	if got, want := Canonical("~/../secret.txt"), outsideExisting; got != want {
+		t.Fatalf("Canonical(\"~/../secret.txt\") = %q, want %q", got, want)
+	}
+	if Covers(grant, "~/../secret.txt", AccessRead) {
+		t.Fatalf("grant on %q must not cover ~/../secret.txt escaping via symlinked HOME", granted)
+	}
+}

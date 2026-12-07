@@ -94,12 +94,13 @@ func redirectWriteRoot(path string, requested ...string) (string, bool) {
 	}
 	var narrowest string
 	for _, root := range requested {
-		if !filepath.IsAbs(root) || !confine.PathWithinRoots(path, []string{root}) {
+		canonRoot := pathgrant.Canonical(root)
+		if canonRoot == "" || !pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: canonRoot, Access: pathgrant.AccessWrite, Tree: true}, path, pathgrant.AccessWrite) {
 			continue
 		}
-		if grantable(root) &&
-			(narrowest == "" || confine.PathWithinRoots(root, []string{narrowest})) {
-			narrowest = root
+		if grantable(canonRoot) &&
+			(narrowest == "" || pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: narrowest, Access: pathgrant.AccessWrite, Tree: true}, canonRoot, pathgrant.AccessWrite)) {
+			narrowest = canonRoot
 		}
 	}
 	if narrowest != "" {

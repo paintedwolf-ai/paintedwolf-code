@@ -59,7 +59,7 @@ func Canonical(path string) string {
 		if path == "~" {
 			path = home
 		} else {
-			path = filepath.Join(home, path[2:])
+			path = strings.TrimRight(home, string(filepath.Separator)) + string(filepath.Separator) + path[2:]
 		}
 	}
 	if !filepath.IsAbs(path) {
