@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
@@ -346,7 +347,7 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 	sort.Strings(groupOrder)
 	volCache := make(map[string]bool)
 	volumePresent := func(branchRoot string) bool {
-		volKey := workspace.BranchVolumeKey(branchRoot)
+		volKey := enginepaths.WorkerPlacementFolderOf(branchRoot)
 		if volKey == "" {
 			return true
 		}
