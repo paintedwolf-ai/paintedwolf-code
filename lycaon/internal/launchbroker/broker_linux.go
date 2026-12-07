@@ -23,9 +23,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+var peerInspectTimeout = 2 * time.Second
 
 const (
 	// Version is the only request shape the broker accepts.
@@ -303,14 +306,32 @@ func InspectPeer(socket *os.File, local, remote netip.AddrPort, handles []uint64
 	if err != nil {
 		return PeerMatch{}, err
 	}
-	_ = unix.SetsockoptTimeval(pair[0], unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 2})
+	if err := unix.SetNonblock(pair[0], true); err != nil {
+		_ = unix.Close(pair[0])
+		_ = unix.Close(pair[1])
+		return PeerMatch{}, err
+	}
 	channel := os.NewFile(uintptr(pair[0]), "broker-peer-query")
 	defer func() { _ = channel.Close() }()
-	err = unix.Sendmsg(int(socket.Fd()), payload, unix.UnixRights(pair[1]), nil, 0)
-	runtime.KeepAlive(socket)
-	_ = unix.Close(pair[1])
-	if err != nil {
+	if err := channel.SetReadDeadline(time.Now().Add(peerInspectTimeout)); err != nil {
+		_ = unix.Close(pair[1])
 		return PeerMatch{}, err
+	}
+	conn, err := socket.SyscallConn()
+	if err != nil {
+		_ = unix.Close(pair[1])
+		return PeerMatch{}, err
+	}
+	var sendErr error
+	if err := conn.Control(func(fd uintptr) {
+		sendErr = unix.Sendmsg(int(fd), payload, unix.UnixRights(pair[1]), nil, 0)
+	}); err != nil {
+		_ = unix.Close(pair[1])
+		return PeerMatch{}, err
+	}
+	_ = unix.Close(pair[1])
+	if sendErr != nil {
+		return PeerMatch{}, sendErr
 	}
 	event, err := ReadEvent(channel)
 	if err != nil {

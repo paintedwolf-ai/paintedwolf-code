@@ -177,6 +177,9 @@ func inspectLoopbackPeer(p procFS, selfPID int, local, remote netip.AddrPort, ha
 	if err != nil || len(holders[sockInode]) == 0 {
 		return 0, 0, false
 	}
+	overallBestIndex := len(handles)
+	overallBestPID := 0
+	var overallBestHandle uint64
 	for _, pid := range holders[sockInode] {
 		if pid <= 0 || pid == selfPID {
 			continue
@@ -186,7 +189,7 @@ func inspectLoopbackPeer(p procFS, selfPID int, local, remote netip.AddrPort, ha
 			continue
 		}
 		hasSocket := false
-		bestIndex := len(handles)
+		bestIndex := overallBestIndex
 		var bestHandle uint64
 		p.forEachFD(pid, func(fd, target string) {
 			if inode, ok := linkInode(target, "socket:["); ok && inode == sockInode {
@@ -210,9 +213,19 @@ func inspectLoopbackPeer(p procFS, selfPID int, local, remote netip.AddrPort, ha
 		if after, ok := p.processIdentity(pid); !ok || after != before {
 			continue
 		}
-		return pid, bestHandle, true
+		if bestIndex < overallBestIndex {
+			overallBestIndex = bestIndex
+			overallBestPID = pid
+			overallBestHandle = bestHandle
+			if overallBestIndex == 0 {
+				return overallBestPID, overallBestHandle, true
+			}
+		}
 	}
-	return 0, 0, false
+	if overallBestHandle == 0 {
+		return 0, 0, false
+	}
+	return overallBestPID, overallBestHandle, true
 }
 
 // /proc/net reports every socket in the namespace to any reader.

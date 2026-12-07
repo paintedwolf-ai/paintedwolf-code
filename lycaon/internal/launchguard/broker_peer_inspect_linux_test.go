@@ -191,3 +191,58 @@ func TestBrokerAgentInspectPeerGuards(t *testing.T) {
 		t.Fatal("invalid endpoints must return an error event")
 	}
 }
+
+func TestBrokerAgentShutdownDrainsInFlightPeerQuery(t *testing.T) {
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatalf("socketpair: %v", err)
+	}
+	clientBroker := os.NewFile(uintptr(pair[0]), "client-broker")
+	serverBroker := os.NewFile(uintptr(pair[1]), "server-broker")
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	agent := &brokerAgent{
+		calls: map[int]*brokerCall{},
+		inspectPeerFn: func(_ netip.AddrPort, _ netip.AddrPort, handles []uint64) (int, uint64, bool) {
+			close(entered)
+			<-release
+			return 27117, handles[0], true
+		},
+	}
+	agentDone := make(chan struct{})
+	go func() {
+		defer close(agentDone)
+		agent.serve(serverBroker)
+	}()
+
+	type result struct {
+		match launchbroker.PeerMatch
+		err   error
+	}
+	resCh := make(chan result, 1)
+	local := netip.MustParseAddrPort("127.0.0.1:46281")
+	remote := netip.MustParseAddrPort("127.0.0.1:51234")
+	go func() {
+		match, err := launchbroker.InspectPeer(clientBroker, local, remote, []uint64{88528})
+		resCh <- result{match: match, err: err}
+	}()
+
+	<-entered
+	// Close the broker socket while the peer inspection is still in flight.
+	if err := clientBroker.Close(); err != nil {
+		t.Fatalf("close client broker: %v", err)
+	}
+	select {
+	case <-agentDone:
+		t.Fatal("broker agent exited before in-flight peer query completed")
+	default:
+	}
+
+	close(release)
+	res := <-resCh
+	if res.err != nil || !res.match.Matched || res.match.PID != 27117 || res.match.Handle != 88528 {
+		t.Fatalf("in-flight peer query failed during shutdown: match=%+v err=%v", res.match, res.err)
+	}
+	<-agentDone
+}

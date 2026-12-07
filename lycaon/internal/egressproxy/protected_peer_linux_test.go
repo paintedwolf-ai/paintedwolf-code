@@ -32,8 +32,11 @@ func TestBrokerProtectedPeerFailClosedAndAllow(t *testing.T) {
 	allowMatch := make(chan bool, 2)
 	allowMatch <- true
 	allowMatch <- false
+	close(allowMatch)
 
+	serverDone := make(chan struct{})
 	go func() {
+		defer close(serverDone)
 		payload := make([]byte, launchbroker.MaxRequest+1)
 		control := make([]byte, launchbroker.ControlSpace())
 		for matched := range allowMatch {
@@ -56,7 +59,6 @@ func TestBrokerProtectedPeerFailClosedAndAllow(t *testing.T) {
 			}
 		}
 	}()
-	defer close(allowMatch)
 
 	broker := egressproxy.New(func(context.Context, string, egressproxy.Endpoint) bool { return true })
 	broker.SetPeerResolver(func(local, remote netip.AddrPort) (egressproxy.Peer, bool) {
@@ -108,6 +110,7 @@ func TestBrokerProtectedPeerFailClosedAndAllow(t *testing.T) {
 	}
 
 	// 3. Negative control: closed broker fails closed -> 403 egress_unattributable.
+	<-serverDone
 	_ = serverBroker.Close()
 	resp3, err := client.Get(upstream.URL)
 	if err != nil {

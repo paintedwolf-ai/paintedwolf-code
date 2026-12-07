@@ -70,14 +70,20 @@ func resolveProtectedPeer(state protectedLaunch, local, remote netip.AddrPort, h
 	if !state.protected || state.err != nil || state.broker == nil || len(handles) == 0 {
 		return 0, 0, false
 	}
-	if len(handles) > launchbroker.MaxPeerHandles {
-		handles = handles[:launchbroker.MaxPeerHandles]
+	for start := 0; start < len(handles); start += launchbroker.MaxPeerHandles {
+		end := start + launchbroker.MaxPeerHandles
+		if end > len(handles) {
+			end = len(handles)
+		}
+		match, err := launchbroker.InspectPeer(state.broker, local, remote, handles[start:end])
+		if err != nil {
+			return 0, 0, false
+		}
+		if match.Matched && match.PID > 0 && match.Handle != 0 {
+			return match.PID, match.Handle, true
+		}
 	}
-	match, err := launchbroker.InspectPeer(state.broker, local, remote, handles)
-	if err != nil || !match.Matched || match.PID <= 0 || match.Handle == 0 {
-		return 0, 0, false
-	}
-	return match.PID, match.Handle, true
+	return 0, 0, false
 }
 
 var protectedState = sync.OnceValue(func() protectedLaunch {

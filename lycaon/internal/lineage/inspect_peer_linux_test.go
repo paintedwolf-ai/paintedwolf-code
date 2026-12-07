@@ -84,6 +84,24 @@ func TestInspectLoopbackPeerPositiveAndNegativeControls(t *testing.T) {
 	if pid, hdl, ok := inspectLoopbackPeer(fakeProc, 9999, nonLoopback, remote, []uint64{liveHandle}, allWritable); ok {
 		t.Fatalf("non-loopback endpoint must fail closed: pid=%d hdl=%d", pid, hdl)
 	}
+
+	// Precedence across multiple processes holding the same socket inode:
+	// lower PID holds retired handle, higher PID holds live handle -> live wins.
+	const lowerRetiredPID = peerPIDNum - 1
+	retiredFDDir := filepath.Join(root, fmt.Sprintf("%d", lowerRetiredPID), "fd")
+	if err := os.MkdirAll(retiredFDDir, 0o755); err != nil {
+		t.Fatalf("create lower PID fd dir: %v", err)
+	}
+	if err := os.Symlink(fmt.Sprintf("socket:[%d]", sockInode), filepath.Join(retiredFDDir, "10")); err != nil {
+		t.Fatalf("symlink lower PID socket fd: %v", err)
+	}
+	if err := os.Symlink(fmt.Sprintf("pipe:[%d]", retiredHdl), filepath.Join(retiredFDDir, "199")); err != nil {
+		t.Fatalf("symlink lower PID retired pipe fd: %v", err)
+	}
+	pid, hdl, ok = inspectLoopbackPeer(fakeProc, 9999, local, remote, []uint64{liveHandle, retiredHdl}, allWritable)
+	if !ok || pid != peerPIDNum || hdl != liveHandle {
+		t.Fatalf("live holder must beat lower-PID retired holder: got pid=%d hdl=%d ok=%v, want pid=%d hdl=%d", pid, hdl, ok, peerPIDNum, liveHandle)
+	}
 }
 
 func TestOfPeerExternalResolverFallbackAndFailClosed(t *testing.T) {

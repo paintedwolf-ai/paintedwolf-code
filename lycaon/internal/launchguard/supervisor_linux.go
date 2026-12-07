@@ -4,6 +4,7 @@ package launchguard
 
 import (
 	"errors"
+	"net/netip"
 	"os"
 	"os/signal"
 	"runtime"
@@ -23,10 +24,11 @@ const maxConcurrentPeerQueries = 32
 // brokerAgent starts brokered programs and is their parent: one reaper
 // collects them and reports each exit on its call channel.
 type brokerAgent struct {
-	mu          sync.Mutex
-	closing     bool
-	calls       map[int]*brokerCall
-	peerQueries int
+	mu            sync.Mutex
+	closing       bool
+	calls         map[int]*brokerCall
+	peerQueries   int
+	inspectPeerFn func(local, remote netip.AddrPort, handles []uint64) (int, uint64, bool)
 }
 
 // serve answers the broker until every protected holder of the socket has
@@ -56,6 +58,7 @@ func (s *brokerAgent) serve(broker *os.File) {
 		select {
 		case <-sigchld:
 		case <-done:
+			done = nil
 			_, noChildren := s.reapAvailable()
 			if s.shouldExit(noChildren) {
 				return
@@ -199,7 +202,11 @@ func (s *brokerAgent) inspectPeer(query *launchbroker.PeerQuery, channel int) {
 			launchbroker.SendEvent(channel, launchbroker.Event{Error: err.Error()})
 			return
 		}
-		pid, handle, matched := lineage.InspectLoopbackPeer(local, remote, query.Handles)
+		inspect := s.inspectPeerFn
+		if inspect == nil {
+			inspect = lineage.InspectLoopbackPeer
+		}
+		pid, handle, matched := inspect(local, remote, query.Handles)
 		launchbroker.SendEvent(channel, launchbroker.Event{
 			Peer: &launchbroker.PeerMatch{
 				Matched: matched,
