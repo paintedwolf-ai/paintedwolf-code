@@ -29,6 +29,13 @@ _ONBOARDING_ADVANCE_LABELS = ("Continue", "Get started")
 _ATSPI_INTERFACE_UNAVAILABLE = (NotImplementedError, AttributeError)
 
 
+def _is_stale_atspi_error(error: Exception) -> bool:
+    if getattr(error, "domain", None) in {"atspi_error", "g-dbus-error-quark"}:
+        return True
+    text = str(error).lower()
+    return "atspi_error" in text or "object does not exist" in text
+
+
 def _clipboard_env(app: InstalledApp) -> dict[str, str]:
     session_env = session_environment(app.observations.get("session", {}))
     env = dict(os.environ)
@@ -381,6 +388,8 @@ def _composer_center(ui: DesktopUI, composer) -> tuple[int, int] | None:
     except _ATSPI_INTERFACE_UNAVAILABLE:
         return None
     except Exception as error:
+        if _is_stale_atspi_error(error):
+            return None
         raise CaseFailed(
             f"installed app composer AT-SPI getExtents() failed unexpectedly: {type(error).__name__}: {error}"
         ) from None
@@ -403,6 +412,8 @@ def _composer_has_atspi_focus(ui: DesktopUI | None, composer) -> bool | None:
     except _ATSPI_INTERFACE_UNAVAILABLE:
         return None
     except Exception as error:
+        if _is_stale_atspi_error(error):
+            return None
         raise CaseFailed(
             f"installed app composer AT-SPI getState() failed unexpectedly: {type(error).__name__}: {error}"
         ) from None
@@ -655,9 +666,9 @@ def _read_atspi_text(node) -> str:
     except _ATSPI_INTERFACE_UNAVAILABLE:
         return ""
     except Exception as error:
-        raise CaseFailed(
-            f"installed app composer AT-SPI queryText() failed unexpectedly: {type(error).__name__}: {error}"
-        ) from None
+        if _is_stale_atspi_error(error):
+            return ""
+        raise CaseFailed(f"installed app composer AT-SPI queryText() failed unexpectedly: {type(error).__name__}: {error}") from None
     if text_iface is None:
         return ""
     try:
@@ -665,9 +676,9 @@ def _read_atspi_text(node) -> str:
     except _ATSPI_INTERFACE_UNAVAILABLE:
         return ""
     except Exception as error:
-        raise CaseFailed(
-            f"installed app composer AT-SPI characterCount failed unexpectedly: {type(error).__name__}: {error}"
-        ) from None
+        if _is_stale_atspi_error(error):
+            return ""
+        raise CaseFailed(f"installed app composer AT-SPI characterCount failed unexpectedly: {type(error).__name__}: {error}") from None
     if type(length) is not int or length < 0:
         raise CaseFailed("installed app composer returned invalid AT-SPI text length")
     if length == 0:
@@ -677,9 +688,9 @@ def _read_atspi_text(node) -> str:
     except _ATSPI_INTERFACE_UNAVAILABLE:
         return ""
     except Exception as error:
-        raise CaseFailed(
-            f"installed app composer AT-SPI getText() failed unexpectedly: {type(error).__name__}: {error}"
-        ) from None
+        if _is_stale_atspi_error(error):
+            return ""
+        raise CaseFailed(f"installed app composer AT-SPI getText() failed unexpectedly: {type(error).__name__}: {error}") from None
 
 
 def _focus_composer(node) -> bool | None:
@@ -688,9 +699,9 @@ def _focus_composer(node) -> bool | None:
     except _ATSPI_INTERFACE_UNAVAILABLE:
         return None
     except Exception as error:
-        raise CaseFailed(
-            f"installed app composer AT-SPI queryComponent() failed unexpectedly: {type(error).__name__}: {error}"
-        ) from None
+        if _is_stale_atspi_error(error):
+            return None
+        raise CaseFailed(f"installed app composer AT-SPI queryComponent() failed unexpectedly: {type(error).__name__}: {error}") from None
     if component is None:
         return None
     try:
@@ -698,9 +709,9 @@ def _focus_composer(node) -> bool | None:
     except _ATSPI_INTERFACE_UNAVAILABLE:
         return None
     except Exception as error:
-        raise CaseFailed(
-            f"installed app composer AT-SPI grabFocus() failed unexpectedly: {type(error).__name__}: {error}"
-        ) from None
+        if _is_stale_atspi_error(error):
+            return None
+        raise CaseFailed(f"installed app composer AT-SPI grabFocus() failed unexpectedly: {type(error).__name__}: {error}") from None
 
 
 def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
@@ -756,35 +767,44 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     "role": int(composer.getRole()),
                     "name": composer.name or "",
                 }
-                focused = _focus_composer(composer)
+
+                def _refresh_composer():
+                    nonlocal composer
+                    try:
+                        _, composer = _find_installed_composer(ui, timeout=1.5, allow_settings_nav=False)
+                    except CaseUnavailable:
+                        pass
+                    return composer
+
+                def _focus_live() -> bool | None:
+                    res = _focus_composer(composer)
+                    return res if res is not None else _focus_composer(_refresh_composer())
+
+                def _center_live() -> tuple[int, int] | None:
+                    pt = _composer_center(ui, composer)
+                    return pt if pt is not None else _composer_center(ui, _refresh_composer())
+
+                focused = _focus_live()
                 observations["composer_focused"] = bool(focused)
                 if focused is False:
                     raise CaseFailed("installed app composer refused AT-SPI grabFocus()")
                 if focused is None:
                     observations["composer_component_unavailable"] = True
 
-                click_point = _composer_center(ui, composer)
+                click_point = _center_live()
                 if click_point is not None:
                     observations["composer_center"] = {"x": click_point[0], "y": click_point[1]}
                 if focused is not True and click_point is None:
                     raise CaseUnavailable("installed-app-composer-component-unavailable")
                 _set_x11_clipboard(marker, env, xclip_bin)
                 candidate_pids = [
-                    pid
-                    for pid in (
-                        identity.get("pid"),
-                        getattr(app.process, "pid", None),
-                    )
+                    pid for pid in (identity.get("pid"), getattr(app.process, "pid", None))
                     if isinstance(pid, int) and pid > 0
                 ]
                 target_wid = _send_paste_keystroke(
-                    env,
-                    xdotool_bin,
-                    window_id=identity.get("window_id"),
-                    pids=candidate_pids,
-                    focus_callback=lambda: _focus_composer(composer),
-                    click_point=click_point,
-                    geometry_callback=lambda: _composer_center(ui, composer),
+                    env, xdotool_bin, window_id=identity.get("window_id"), pids=candidate_pids,
+                    focus_callback=_focus_live, click_point=click_point,
+                    geometry_callback=_center_live,
                     focus_state_callback=lambda: _composer_has_atspi_focus(ui, composer),
                 )
                 observations["paste_target_window_id"] = target_wid
@@ -798,32 +818,19 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                         break
                     if not observed_text and not refreshed_once:
                         refreshed_once = True
-                        try:
-                            _, fresh_composer = _find_installed_composer(ui, timeout=1.5, allow_settings_nav=False)
-                            composer = fresh_composer
-                            observed_text = _read_atspi_text(composer)
-                            if marker in observed_text:
-                                matched, observation_channel = True, "atspi_text"
-                                break
-                        except CaseUnavailable:
-                            pass
+                        observed_text = _read_atspi_text(_refresh_composer())
+                        if marker in observed_text:
+                            matched, observation_channel = True, "atspi_text"
+                            break
                     time.sleep(0.1)
 
                 if not matched:
                     readback_text, readback_matched = _readback_pasted_via_app_copy(
-                        composer,
-                        env,
-                        xclip_bin,
-                        xdotool_bin,
-                        marker,
-                        ui=ui,
-                        window_id=target_wid,
-                        pids=candidate_pids,
+                        composer, env, xclip_bin, xdotool_bin, marker,
+                        ui=ui, window_id=target_wid, pids=candidate_pids,
                     )
                     if readback_matched:
-                        observed_text = readback_text
-                        matched = True
-                        observation_channel = "app_copy_readback"
+                        observed_text, matched, observation_channel = readback_text, True, "app_copy_readback"
 
                 observations["composer_text_length"] = len(observed_text)
                 observations["marker_observed_in_composer_atspi"] = observation_channel == "atspi_text"
@@ -837,17 +844,11 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
 
                 try:
                     observations["image_clipboard"] = verify_image_clipboard_paste(
-                        ui,
-                        env,
-                        xclip_bin,
+                        ui, env, xclip_bin,
                         lambda: _send_paste_keystroke(
-                            env,
-                            xdotool_bin,
-                            window_id=target_wid,
-                            pids=candidate_pids,
-                            focus_callback=lambda: _focus_composer(composer),
-                            click_point=click_point,
-                            geometry_callback=lambda: _composer_center(ui, composer),
+                            env, xdotool_bin, window_id=target_wid, pids=candidate_pids,
+                            focus_callback=_focus_live, click_point=click_point,
+                            geometry_callback=_center_live,
                             focus_state_callback=lambda: _composer_has_atspi_focus(ui, composer),
                         ),
                     )
