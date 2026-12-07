@@ -111,7 +111,7 @@ describe("SessionTranscript workers and synthesis", () => {
     expect(cards).toHaveLength(2);
     expect(cards[0]?.textContent).toContain("Start worker");
     expect(cards[1]?.textContent).toContain("Start worker");
-    // Activity rows never bind to the roster or open workers directly (D2).
+    // Activity rows never bind to the roster or open workers directly.
     cards[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(onOpenWorker).not.toHaveBeenCalled();
   });
