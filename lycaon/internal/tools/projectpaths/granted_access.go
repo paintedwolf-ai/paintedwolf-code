@@ -41,20 +41,43 @@ func resolveGranted(tctx tools.ToolContext, modelPath string, op sandbox.PathOp)
 		// Missing parents need an existing effect anchor; authority stays on the leaf.
 		anchor = existingEffectAnchor(filepath.Dir(anchor))
 	}
-	scopeRel, err := filepath.Rel(anchor, abs)
-	if err != nil || scopeRel == ".." || strings.HasPrefix(scopeRel, ".."+string(filepath.Separator)) {
+	scopeRel, ok := relativeUnderAnchor(anchor, abs)
+	if !ok {
 		return Resolved{}, false
-	}
-	if scopeRel == "." {
-		scopeRel = ""
 	}
 	return Resolved{
 		Abs:         abs,
 		DisplayPath: abs,
-		ScopeRel:    filepath.ToSlash(scopeRel),
+		ScopeRel:    scopeRel,
 		Root:        projectroot.RootRef{Path: anchor, External: true},
 		External:    true,
 	}, true
+}
+
+func relativeUnderAnchor(anchor, abs string) (string, bool) {
+	if scopeRel, err := filepath.Rel(anchor, abs); err == nil && scopeRel != ".." && !strings.HasPrefix(scopeRel, ".."+string(filepath.Separator)) {
+		if scopeRel == "." {
+			return "", true
+		}
+		return filepath.ToSlash(scopeRel), true
+	}
+	if !confine.PathAtOrUnder(abs, anchor) {
+		return "", false
+	}
+	if confine.PathEqual(abs, anchor) {
+		return "", true
+	}
+	cleanAnchor := filepath.Clean(anchor)
+	cleanAbs := filepath.Clean(abs)
+	if cleanAnchor == string(filepath.Separator) {
+		return filepath.ToSlash(strings.TrimPrefix(cleanAbs, string(filepath.Separator))), true
+	}
+	anchorParts := strings.Split(cleanAnchor, string(filepath.Separator))
+	absParts := strings.Split(cleanAbs, string(filepath.Separator))
+	if len(absParts) <= len(anchorParts) {
+		return "", false
+	}
+	return filepath.ToSlash(filepath.Join(absParts[len(anchorParts):]...)), true
 }
 
 func lookupGrantedAccess(tctx tools.ToolContext, abs string, write bool) (Access, bool) {
