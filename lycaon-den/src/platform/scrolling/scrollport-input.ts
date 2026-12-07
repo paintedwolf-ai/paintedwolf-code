@@ -233,8 +233,9 @@ export class ScrollportInput {
     this.lastViewportTail = current;
     if (!previous || !current || current.height <= previous.height) return;
     const { height, offset: tail } = current;
-    const offset = this.viewport.scrollTop;
-    if (offset <= tail || offset > previous.offset + SCROLL_EPSILON_PX) return;
+    // Native layout can clamp scrollTop before the resize observer sees the wheel's old floor.
+    const floor = this.ports.directInputFloor();
+    if (floor <= tail || floor > previous.offset + SCROLL_EPSILON_PX) return;
     // Growing into an unchanged content end must not turn a wheel's old offset into blank range.
     if (Math.abs(height + tail - previous.height - previous.offset) > SCROLL_EPSILON_PX) return;
     this.directInputLease.lower(tail, "direct_input:viewport_grew_at_tail");
