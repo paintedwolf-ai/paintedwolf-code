@@ -1,5 +1,5 @@
 name: Nightly short sidecar diagnostic
-run-name: Paired conventional and all-tools Packboard sidecar workloads
+run-name: Final Packboard background-budget conventional and all-tools verification
 on:
   workflow_dispatch:
 
@@ -66,10 +66,8 @@ jobs:
               '{source: $source, tree: $tree, task_status: $status}' > "$reports/$label-source.json"
             if (( status != 0 )); then failed=1; fi
           done <<'CASES'
-          owners-before-conventional 440846033de32d4c95fbb622c65775c2ce743611 91a7fee0e7b872b3e7aedf7a153768f4b2f11dd2
-          owners-before-all-tools 440846033de32d4c95fbb622c65775c2ce743611 91a7fee0e7b872b3e7aedf7a153768f4b2f11dd2
-          owners-after-conventional 3872c496d284995d90931e7e0eec3f038dd9ce52 9bc09375b04ad002016cd4d3a9627a3a6cfd65c6
-          owners-after-all-tools 3872c496d284995d90931e7e0eec3f038dd9ce52 9bc09375b04ad002016cd4d3a9627a3a6cfd65c6
+          owners-after-conventional 62bc81cf3d95e72e6799aa032dcf2c26ad88cd78 4f090aebf41b5aeeec99303af5d7f86cfe0bc13f
+          owners-after-all-tools 62bc81cf3d95e72e6799aa032dcf2c26ad88cd78 4f090aebf41b5aeeec99303af5d7f86cfe0bc13f
           CASES
           exit "$failed"
       - name: Retain every source and short workload result
