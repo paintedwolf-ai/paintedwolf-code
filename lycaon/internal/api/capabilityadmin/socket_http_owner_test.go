@@ -86,7 +86,7 @@ func (r *socketOwnerReview) RequestCheckpoint(ctx context.Context, req hitl.Chec
 			chosen = option.ID
 		}
 		for _, delta := range option.Authority {
-			if option.Rung == hitl.ApprovalRungChat && (delta.Kind == hitl.AuthoritySocketChat || (delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Socket != nil)) {
+			if option.Rung == hitl.ApprovalRungChat && (delta.Kind == hitl.AuthoritySocketChat || (delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && delta.Grant.Predicate.Socket != nil)) {
 				chosen, socketChoice = option.ID, true
 			}
 		}
