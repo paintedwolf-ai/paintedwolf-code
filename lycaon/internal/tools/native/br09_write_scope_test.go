@@ -95,6 +95,13 @@ func TestBR09AssertMkdirWritePathOnOrchestrateVsInvestigate(t *testing.T) {
 	_, err = assertMkdirWritePath(t.Context(), boundary, reviewCtx, filepath.Join("Books"), coordinatorProfileID)
 	assertBR09OrchestrateReject(t, "assertMkdirWritePath/review", err, surface.SurfaceImplementOverlayReview, 1, 1, true)
 
+	// Link and PublishAccepted also route through writeScopeReject on orchestrate surfaces.
+	wt := &WriteTool{Boundary: boundary}
+	err = wt.Link(t.Context(), LinkInput{Path: "Books/link.md", Target: "README.md"}, reviewCtx)
+	assertBR09OrchestrateReject(t, "WriteTool.Link/review", err, surface.SurfaceImplementOverlayReview, 1, 1, true)
+	_, err = wt.PublishAccepted(t.Context(), reviewCtx, nil, tools.EditorDocumentPublication{Path: "Books/chapter1.md"})
+	assertBR09OrchestrateReject(t, "WriteTool.PublishAccepted/review", err, surface.SurfaceImplementOverlayReview, 1, 1, true)
+
 	// On implement_investigate, the same mkdir path is admitted.
 	invCtx := reviewCtx
 	invCtx.Turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate

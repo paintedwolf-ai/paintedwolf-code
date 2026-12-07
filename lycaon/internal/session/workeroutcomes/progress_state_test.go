@@ -116,3 +116,74 @@ func TestSessionStateCountsDeliveredWorkers(t *testing.T) {
 		}
 	}
 }
+
+type fakeCycleLedger struct {
+	inFlight []api.WorkerTask
+	pending  []api.WorkerTask
+}
+
+func (f fakeCycleLedger) ListBySession(_ context.Context, _, _ string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	if slices.Contains(statuses, api.WorkerStatusRunning) {
+		return f.inFlight, nil
+	}
+	return f.pending, nil
+}
+
+func (f fakeCycleLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
+	return f.pending, nil
+}
+
+func (f fakeCycleLedger) Get(string) (*api.WorkerTask, bool) { return nil, false }
+
+type fakeWorkflowVars map[string]any
+
+func (f fakeWorkflowVars) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
+	return f, nil
+}
+
+func TestCountsForSessionAndDeliveredIDsErrors(t *testing.T) {
+	var nilState *workeroutcomes.State
+	if got := nilState.CountsForSession(t.Context(), &api.Session{ID: "coord"}); got.WorkersInFlight != 0 {
+		t.Fatalf("nil state = %+v", got)
+	}
+	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
+		Workers: fakeCycleLedger{
+			inFlight: []api.WorkerTask{{ID: "run-1", ProjectID: "p1", ParentSessionID: "coord", Status: api.WorkerStatusRunning}},
+			pending: []api.WorkerTask{{
+				ID: "ov-1", ProjectID: "p1", ParentSessionID: "coord",
+				Status:        api.WorkerStatusComplete,
+				Scope:         &api.TaskScope{Mode: api.TaskScopeModeWrite},
+				WorkspaceRoot: "/tmp/wt",
+				MergeStatus:   api.WorkerMergeStatusPending,
+			}},
+		},
+		SessionStore:    &progressSessions{},
+		TranscriptStore: &progressSessions{},
+		Workflows:       fakeWorkflowVars{"batch_phase": "integrate", "batch_seq": 3},
+	})
+	if got := state.CountsForSession(t.Context(), nil); got.WorkersInFlight != 0 {
+		t.Fatalf("nil session = %+v", got)
+	}
+
+	// Delivered fallback (without deliveredIDs).
+	state.SetDeliveredWorkers(func(context.Context, string) (int, error) { return 2, nil })
+	sess := &api.Session{ID: "coord", ProjectID: "p1"}
+	got := state.CountsForSession(t.Context(), sess)
+	if got.WorkersInFlight != 1 || len(got.PendingOverlayIDs) != 1 || got.PendingOverlayIDs[0] != "ov-1" || got.WorkersDelivered != 2 {
+		t.Fatalf("CountsForSession fallback = %+v", got)
+	}
+
+	// DeliveredIDs takes precedence.
+	state.SetDeliveredWorkerIDs(func(context.Context, string) ([]string, error) { return []string{"ov-1", "job-2"}, nil })
+	got = state.CountsForSession(t.Context(), sess)
+	if got.WorkersDelivered != 2 || !slices.Equal(got.DeliveredJobIDs, []string{"ov-1", "job-2"}) {
+		t.Fatalf("CountsForSession deliveredIDs = %+v", got)
+	}
+
+	// ForSession logs and tolerates deliveredIDs error.
+	state.SetDeliveredWorkerIDs(func(context.Context, string) ([]string, error) { return nil, errors.New("ledger down") })
+	full := state.ForSession(t.Context(), sess)
+	if full.WorkersDelivered != 0 || len(full.DeliveredJobIDs) != 0 {
+		t.Fatalf("ForSession on deliveredIDs error = %+v", full)
+	}
+}
