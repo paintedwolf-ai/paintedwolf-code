@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/egressproxy"
@@ -214,6 +215,43 @@ func (a testEgressDetectionAdapter) Escalates(match confine.EgressDetectionCitat
 	return detectionpack.Escalates(detectionpack.Level(match.Level), posture)
 }
 
+func loadShippedDetectionPacks(t *testing.T) []detectionpack.Pack {
+	t.Helper()
+	entries, err := config.List(config.DetectionPacksDir)
+	testutil.FailErr(t, "list bundled detection packs", err)
+	var packs []detectionpack.Pack
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := config.DetectionPacksDir.Join(entry.Name())
+		manifest, err := config.Read(dir.Join(detectionpack.PackManifestFile))
+		testutil.FailErr(t, "read pack manifest "+entry.Name(), err)
+		files := detectionpack.PackFiles{
+			DirName:  dir.Base(),
+			Source:   detectionpack.SourceBundled,
+			Manifest: manifest,
+		}
+		rulesDir := dir.Join(detectionpack.PackRulesDir)
+		if ruleEnts, rErr := config.List(rulesDir); rErr == nil {
+			for _, re := range ruleEnts {
+				if _, ok := detectionpack.RuleFileSlug(re.Name()); re.IsDir() || !ok {
+					continue
+				}
+				body, readErr := config.Read(rulesDir.Join(re.Name()))
+				testutil.FailErr(t, "read rule "+re.Name(), readErr)
+				files.Rules = append(files.Rules, detectionpack.RuleFile{Name: re.Name(), Body: body})
+			}
+		}
+		pack, warnings := detectionpack.ParsePack(files)
+		if len(warnings) != 0 || pack == nil {
+			t.Fatalf("parse bundled detection pack %s: %v", entry.Name(), warnings)
+		}
+		packs = append(packs, *pack)
+	}
+	return packs
+}
+
 // TestPreRunEgressVerdictMatchesInRunHopProperty verifies Decision 037:
 // for every generated call with known hosts (including calls matching shipped
 // detection rules), the pre-run evaluateEgress verdict, posture, citations, and
@@ -227,7 +265,9 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 	}
 	rng := rand.New(rand.NewSource(seed))
 
-	cat, err := detectionpack.LoadCatalog(detectionpack.Input{})
+	cat, err := detectionpack.LoadCatalog(detectionpack.Input{
+		Contributed: loadShippedDetectionPacks(t),
+	})
 	testutil.FailErr(t, "load shipped detection catalog", err)
 	egressSource := detectionpack.NewEgressSource(detectionpack.NewMatcher(cat))
 	var currentPosture gate.Posture = gate.PostureBalanced
