@@ -91,3 +91,35 @@ func TestPendingCheckpointScopeAgeAndIsolation(t *testing.T) {
 		t.Fatalf("parent oldest after child resolution = %s", ages["parent"])
 	}
 }
+
+func TestParentCheckpointQueryIncludesGrandchildAndResolvesFamilyRoot(t *testing.T) {
+	database := testdbfixture.Open(t, "grandchild-checkpoints.db")
+	for _, id := range []string{"root", "child", "grandchild", "other"} {
+		testdbseed.InsertSession(t, database, id, "p")
+	}
+	_, err := database.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'root', root_session_id = 'root', mode = NULL, started = 0 WHERE id = 'child'`)
+	testutil.FailErr(t, "link child session", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'child', root_session_id = 'root', mode = NULL, started = 0 WHERE id = 'grandchild'`)
+	testutil.FailErr(t, "link grandchild session", err)
+
+	store := hitl.NewSQLStore(database)
+	for _, id := range []string{"grandchild", "other"} {
+		testutil.FailErr(t, "insert checkpoint", store.Insert(t.Context(), hitl.StoredCheckpoint{
+			ID: "cp-" + id, ProjectID: "p", SessionID: id,
+			Kind: api.CheckpointKindToolApproval, Status: hitl.DecisionStatusPending,
+			Type: hitl.DecisionTypeApprove, CreatedAt: time.Now().UTC(),
+		}))
+	}
+
+	fromRoot, err := store.ListPendingForParent(t.Context(), "root", nil)
+	testutil.FailErr(t, "read root family pending checkpoints", err)
+	if len(fromRoot) != 1 || fromRoot[0].ID != "cp-grandchild" {
+		t.Fatalf("root family scope = %+v, want [cp-grandchild]", fromRoot)
+	}
+
+	fromChild, err := store.ListPendingForParent(t.Context(), "child", nil)
+	testutil.FailErr(t, "read child family pending checkpoints", err)
+	if len(fromChild) != 1 || fromChild[0].ID != "cp-grandchild" {
+		t.Fatalf("child family scope = %+v, want [cp-grandchild]", fromChild)
+	}
+}

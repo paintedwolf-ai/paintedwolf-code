@@ -10945,6 +10945,8 @@ export interface components {
             worker_record_id?: string;
             /** @description Canonical worker name on the session roster. */
             worker_name?: string;
+            /** @description Canonical name of the parent worker when another worker started this job. */
+            parent_worker_name?: string;
             /** @description 1-based round ordinal within the worker record. */
             round?: number;
             /**
@@ -11058,6 +11060,7 @@ export interface components {
             review_of?: string;
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
+            worker_summary?: components["schemas"]["WorkerSummaryMeta"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -21113,7 +21116,7 @@ export interface operations {
             query?: {
                 kind?: components["schemas"]["CheckpointKind"];
                 status?: components["schemas"]["CheckpointStatus"];
-                /** @description Include pending checkpoints belonging to worker children of this session. */
+                /** @description Include pending checkpoints across this session's worker family. */
                 include_children?: boolean;
             };
             header?: never;
@@ -27515,6 +27518,8 @@ export interface operations {
                 /** @description Coordinator session whose worker tasks are returned. */
                 session_id: string;
                 status?: components["schemas"]["WorkerStatus"];
+                /** @description Direct returns jobs whose parent_session_id equals session_id; family resolves the session's root coordinator and returns every descendant worker job. */
+                scope?: "direct" | "family";
             };
             header?: never;
             path?: never;
