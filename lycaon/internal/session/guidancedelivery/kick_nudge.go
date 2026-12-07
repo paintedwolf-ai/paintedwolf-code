@@ -74,12 +74,20 @@ func (m *Service) PendingIDs(ctx context.Context, sessionID string) []string {
 func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 	feedbackPending := anchor.InformRender(anchor.FeedbackPending)
 	roundNotice := anchor.InformRender(anchor.WorkerRoundNotice)
+	workerFinished := anchor.InformRender(anchor.WorkerTaskFinished)
 	return func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.ReviewLoopContinue) || anchor.SameInform(id, anchor.ReviewLoopDecide) {
 			return m.workflows != nil && !m.workflows.Policy.ActiveReviewVerdictPending(ctx, sessionID)
 		}
 		if id == roundNotice {
-			return !m.rounds.RoundRunning(subject)
+			return m.rounds != nil && !m.rounds.RoundRunning(subject)
+		}
+		if id == workerFinished || anchor.SameInform(id, anchor.WorkerTaskFinished) {
+			if m.rounds != nil && strings.TrimSpace(subject) != "" {
+				owed, _ := m.rounds.CompletionOwed(ctx, sessionID, subject)
+				return !owed
+			}
+			return false
 		}
 		if id != feedbackPending {
 			return false
@@ -125,7 +133,18 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		if kickID == "" {
 			return nil
 		}
-		nudge, lease, ok, err := kicks.RenderPendingNudge(ctx, sessionID, renderCtx)
+		itemRenderCtx := renderCtx
+		if anchor.SameInform(kickID, anchor.WorkerTaskFinished) {
+			if subject := strings.TrimSpace(kicks.StagedSubject(sessionID)); subject != "" && m.rounds != nil {
+				notice, ok, err := m.rounds.CompletedResult(ctx, sessionID, subject)
+				if err != nil {
+					slog.WarnContext(ctx, "load live worker result for kick render", "session_id", sessionID, "job_id", subject, "error", err)
+				} else if ok {
+					itemRenderCtx.CompletedResult = notice
+				}
+			}
+		}
+		nudge, lease, ok, err := kicks.RenderPendingNudge(ctx, sessionID, itemRenderCtx)
 		if err != nil {
 			return fmt.Errorf("render pending coordinator kick: %w", err)
 		}
@@ -228,6 +247,7 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 		state := m.state.ForSession(ctx, sess)
 		rc.BatchPhase = state.BatchPhase
 		rc.BatchSeq = state.BatchSeq
+		rc.WorkersInFlight = state.WorkersInFlight
 		rc.PendingOverlays = len(state.PendingOverlayIDs)
 	}
 	msgs, err := m.transcriptStore.GetMessages(ctx, sessionID)

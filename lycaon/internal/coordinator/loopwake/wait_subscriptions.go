@@ -24,6 +24,7 @@ type WaitSubscriptionsDeps struct {
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
 	WorkerCycleIdle           WorkerCycleIdle
 	WorkerName                func(ctx context.Context, jobID string) string
+	CompletionOwed            func(ctx context.Context, sessionID, jobID string) bool
 }
 type WaitSubscriptions struct {
 	Policy *HostWakePolicy
@@ -94,6 +95,10 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 	pending pendingLoopWake,
 ) (handled, preserveSleep bool) {
 	wake, legID, completingJobID, env := pending.wake, pending.legID, pending.completingJobID, pending.env
+	if l.staleWorkerCompletion(ctx, sessionID, wake, completingJobID) {
+		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
+		return true, true
+	}
 	store := l.durableWaitStore()
 	if store == nil {
 		return false, false
@@ -172,6 +177,9 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	if store == nil || strings.TrimSpace(jobID) == "" {
 		return
 	}
+	if !l.completionOwed(ctx, sessionID, jobID) {
+		return
+	}
 	lease, active, err := store.ForSession(ctx, sessionID)
 	if err != nil || !active || lease.WorkerJobID != "" {
 		return
@@ -179,6 +187,7 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	triggers, _ := triggersFromConditions(lease.Conditions)
 	winner, matched := waitConditionForWake(triggers, waitMatchInput{
 		Wake: anchor.WorkerTaskFinished, CompletingJobID: jobID,
+		Worker:    l.workerName(ctx, jobID, ""),
 		CycleIdle: l.Cycles.workerCycleIdle(ctx, sessionID, jobID),
 	})
 	if !matched {
@@ -311,6 +320,7 @@ func (l *WaitSubscriptions) waitWakeAccepted(
 		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, completingJobID),
 		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID),
 		NeedsDecision:     env.HasWorkerDecision(),
+		CompletionNotOwed: l.staleWorkerCompletion(ctx, sessionID, wake, completingJobID),
 	}
 	return waitEventMatches(triggers, in)
 }
@@ -325,6 +335,7 @@ func (l *WaitSubscriptions) matchesActiveWait(ctx context.Context, sessionID str
 		RefusalHandles:    l.Waits.activeRefusalHandles(sessionID),
 		CycleIdle:         l.Cycles.workerCycleIdle(ctx, sessionID, pending.completingJobID),
 		OverlayPromoteDue: l.OverlayPromoteDue(ctx, sessionID), NeedsDecision: pending.env.HasWorkerDecision(),
+		CompletionNotOwed: l.staleWorkerCompletion(ctx, sessionID, pending.wake, pending.completingJobID),
 	})
 	return matched
 }

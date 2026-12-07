@@ -32,7 +32,11 @@ type Transcript interface {
 type CycleState interface {
 	ForSession(context.Context, *api.Session) surface.ImplementSessionState
 }
-type RoundNotices interface{ RoundRunning(string) bool }
+type RoundNotices interface {
+	RoundRunning(string) bool
+	CompletionOwed(context.Context, string, string) (bool, workeroutcomes.ResultFacts)
+	CompletedResult(context.Context, string, string) (map[string]any, bool, error)
+}
 type WorkflowDomains struct {
 	Policy WorkflowPolicy
 	Runs   WorkflowRuns
