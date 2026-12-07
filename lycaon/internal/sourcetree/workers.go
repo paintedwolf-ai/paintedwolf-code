@@ -272,10 +272,10 @@ func (v *View) openWorkerDirsLocked(workspaceKey, capturedRootID string, singleR
 	return out
 }
 
-func (v *View) loadWorkerLocked(workspaceKey, capturedRootID string, surrogate sourcecatalog.Root, dir string) <-chan struct{} {
+func (v *View) loadWorkerLocked(workspaceKey, capturedRootID string, surrogate sourcecatalog.Root, dir string) {
 	address := Address{WorkspaceKey: workspaceKey, Root: capturedRootID, Path: dir}
 	if existing := v.loading[address]; existing != nil {
-		return existing
+		return
 	}
 	done := make(chan struct{})
 	v.loading[address] = done
@@ -291,7 +291,6 @@ func (v *View) loadWorkerLocked(workspaceKey, capturedRootID string, surrogate s
 			v.notify()
 		}
 	}()
-	return done
 }
 
 // ensureWorkerMount acquires a live lease, surrogate catalog roots, and change
@@ -491,6 +490,7 @@ func (w *workerWorkspaceProjection) frameRows(ctx context.Context, start int64, 
 		Depth:   0,
 		Index:   0,
 		End:     w.rows,
+		Deleted: wsRow.Deleted,
 	}
 
 	if len(w.roots) == 1 {
