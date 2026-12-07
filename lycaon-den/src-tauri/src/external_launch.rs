@@ -46,6 +46,13 @@ impl External {
         self
     }
 
+    /// Capture a short external operation under the protected Linux launch.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn broker_output(self, timeout: std::time::Duration, limit: usize) -> Option<io::Result<std::process::Output>> {
+        crate::protected_launch::broker().map(|broker|
+            brokered::bounded::output(broker, &self.environment(), &self.argv(), timeout, limit))
+    }
+
     /// Run to completion with no captured output.
     pub(crate) fn status(self) -> io::Result<ExitStatus> {
         self.run(false).map(|finished| finished.status)
@@ -119,6 +126,7 @@ fn protected_only(key: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 pub(crate) mod brokered {
+    pub(super) mod bounded;
     use super::Finished;
     use std::io::{self, Read};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
