@@ -20,9 +20,6 @@ type Frame struct {
 	Prefix, RetainedPrefix *FramePrefix
 	// Sections lists the ordered section boundaries for this frame's revision.
 	Sections []Section
-	// UnsearchedWorkspaces is the count of collapsed worker workspaces whose
-	// contents were not searched by an active filter (D14).
-	UnsearchedWorkspaces int
 }
 type FrameRequest struct {
 	Offset int64

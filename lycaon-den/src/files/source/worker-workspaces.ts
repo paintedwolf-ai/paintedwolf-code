@@ -306,13 +306,6 @@ export function workerDocumentChangeStatusCopy(args: {
   return "Not changed in this workspace";
 }
 
-/** Exact D14 filter status notice for collapsed workspaces. */
-export function unsearchedWorkspacesCopy(count: number): string {
-  return count === 1
-    ? "1 closed workspace wasn't searched"
-    : `${count} closed workspaces weren't searched`;
-}
-
 /** Exact D15 "Copy path" format: `<worker label>: <display_prefix><path>`. */
 export function formatWorkerCopyPath(
   workerLabel: string,

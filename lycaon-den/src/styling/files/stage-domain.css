@@ -410,14 +410,6 @@
   background: var(--den-accent);
 }
 
-.den-files-tree__filter-status {
-  margin: 0;
-  padding: 4px 10px 6px;
-  color: var(--den-text-muted);
-  font-size: var(--text-den-hint);
-  border-bottom: 1px solid var(--den-line);
-}
-
 .den-files-editor__worker-banner {
   display: flex;
   flex-wrap: wrap;

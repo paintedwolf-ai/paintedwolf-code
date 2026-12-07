@@ -64,9 +64,7 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     anchor: ContextMenuAnchor;
     items: ContextMenuItem[];
   } | null>(null);
-  const [filterOpen, setFilterOpen] = createSignal(false);
-  const [filterQuery, setFilterQuery] = createSignal("");
-  const { selectedEntry, setSelectedEntry, selectedProjectRoot, selectedFolder } = createFilesSelection({ ...scope, setFilterQuery });
+  const { selectedEntry, setSelectedEntry, selectedProjectRoot, selectedFolder } = createFilesSelection(scope);
   const [renaming, setRenaming] = createSignal<{
     rootId: string;
     path: string;
@@ -170,7 +168,6 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     const intent = beginSourceNavigation();
     showFilesTree();
     setFilesStagePaneMode(props.projectId, "files");
-    setFilterQuery("");
     const resolved = workspaceKey ? rootId : resolveRootId(rootId);
     setExplicitTreeReveal(isDir ? null : { rootId: resolved, path, revision: state().aimRevision, ...(workspaceKey ? { workspaceKey } : {}) });
     setRequestedTreeReveal({ rootId: resolved, path, isDir, ...(workspaceKey ? { workspaceKey } : {}), current: intent.current });
@@ -311,7 +308,7 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
 
 
   return { selectedEntry, setSelectedEntry, selectedProjectRoot, selectedFolder,
-    filterOpen, setFilterOpen, filterQuery, setFilterQuery, renaming, setRenaming,
+    renaming, setRenaming,
     mutations, trashConfirm, commitRename, onMovePath, sourceHistory, runSourceHistory,
     tree: () => tree, setTreeHandle: (handle: FilesTreeHandle) => { tree = handle; applyPendingTreeReveal(); },
     browse, treeReveal, lifecycleHooks, createTargetDir, explicitTreeReveal, revealInTree,
