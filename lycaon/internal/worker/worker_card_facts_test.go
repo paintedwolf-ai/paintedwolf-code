@@ -33,7 +33,7 @@ func TestInstructWorkerQueuedStatesWorkerCardFact(t *testing.T) {
 func TestWorkerCancelStatesGracefulAndFinalCardFacts(t *testing.T) {
 	t.Run("graceful cancel states cancellation_requested", func(t *testing.T) {
 		f := newWorkerToolsFixture(t)
-		graceful := workerresults.NewGracefulCancelRegistry()
+		graceful := workerresults.NewGracefulCancel()
 		testutil.FailErr(t, "register cancel", RegisterWorkerCancelTool(f.reg, CancelToolDeps{
 			Cancel:  &CancelService{Queue: f.queue, Graceful: graceful},
 			Workers: f.ops,
