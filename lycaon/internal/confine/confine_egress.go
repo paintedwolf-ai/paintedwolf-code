@@ -308,6 +308,29 @@ func currentEgressDetection(cmd EgressCommand) (EgressDetectionSource, gate.Post
 	return egressDetectionSrc, posture
 }
 
+// MatchEgressDetection evaluates the registered detection overlay for (cmd, ep)
+// using the exact same observation and posture escalation check as in-run dials.
+func MatchEgressDetection(cmd EgressCommand, ep egressproxy.Endpoint) *EgressDetectionCitation {
+	src, posture := currentEgressDetection(cmd)
+	if src == nil {
+		return nil
+	}
+	observation := EgressDetectionObservation{
+		Endpoint:      ep,
+		Image:         cmd.Image,
+		CommandLine:   cmd.CommandLine,
+		SessionID:     cmd.SessionID,
+		ActionID:      cmd.EffectActionID(),
+		Origin:        "egress",
+		DecisionStage: "pre_dial",
+	}
+	if m, ok := src.Match(observation); ok && src.Escalates(m, posture) {
+		cit := m
+		return &cit
+	}
+	return nil
+}
+
 // loopbackConnectAuthority projects the boundary's local port grant.
 func loopbackConnectAuthority(c *Confinement) func(uint16) bool {
 	if c == nil || !c.LoopbackConnect {

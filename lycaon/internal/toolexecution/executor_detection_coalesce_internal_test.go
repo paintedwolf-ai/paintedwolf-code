@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,9 +14,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -175,6 +176,44 @@ func TestSingleEndpointSubjectStillNamesItsHost(t *testing.T) {
 	}
 }
 
+type testEgressDetectionAdapter struct {
+	source *detectionpack.EgressSource
+}
+
+func (a testEgressDetectionAdapter) Match(observation confine.EgressDetectionObservation) (confine.EgressDetectionCitation, bool) {
+	if a.source == nil {
+		return confine.EgressDetectionCitation{}, false
+	}
+	destinationIP := ""
+	if addr, err := netip.ParseAddr(observation.Endpoint.Host); err == nil {
+		destinationIP = addr.String()
+	}
+	m, ok := a.source.Match(detectionpack.EgressObservation{
+		DestinationHostname: observation.Endpoint.Host,
+		DestinationPort:     observation.Endpoint.Port,
+		DestinationIP:       destinationIP,
+		Transport:           string(observation.Endpoint.Transport),
+		SessionID:           observation.SessionID,
+		ActionID:            observation.ActionID,
+		Origin:              observation.Origin,
+		DecisionStage:       observation.DecisionStage,
+		RequestMethod:       observation.Endpoint.RequestMethod,
+		RequestPath:         observation.Endpoint.RequestPath,
+	}, observation.Image, observation.CommandLine)
+	if !ok {
+		return confine.EgressDetectionCitation{}, false
+	}
+	return confine.EgressDetectionCitation{
+		PackID: m.PackID, RuleID: m.RuleID, RuleTitle: m.RuleTitle, Level: m.Level,
+		External: m.External, Local: m.Local, Unrecoverable: m.Unrecoverable, Tagged: m.Tagged,
+		CorrelationID: m.CorrelationID,
+	}, true
+}
+
+func (a testEgressDetectionAdapter) Escalates(match confine.EgressDetectionCitation, posture gate.Posture) bool {
+	return detectionpack.Escalates(detectionpack.Level(match.Level), posture)
+}
+
 // TestPreRunEgressVerdictMatchesInRunHopProperty verifies Decision 037:
 // for every generated call with known hosts (including calls matching shipped
 // detection rules), the pre-run evaluateEgress verdict, posture, citations, and
@@ -187,6 +226,17 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 		seed = parsed
 	}
 	rng := rand.New(rand.NewSource(seed))
+
+	cat, err := detectionpack.LoadCatalog(detectionpack.Input{})
+	testutil.FailErr(t, "load shipped detection catalog", err)
+	egressSource := detectionpack.NewEgressSource(detectionpack.NewMatcher(cat))
+	var currentPosture gate.Posture = gate.PostureBalanced
+	confine.SetEgressDetectionSource(testEgressDetectionAdapter{source: egressSource})
+	confine.SetDetectionApprovalPosture(func(confine.EgressCommand) gate.Posture { return currentPosture })
+	t.Cleanup(func() {
+		confine.SetEgressDetectionSource(nil)
+		confine.SetDetectionApprovalPosture(nil)
+	})
 
 	root := t.TempDir()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
@@ -202,6 +252,7 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 
 	for iter := 0; iter < 36; iter++ {
 		posture := postures[rng.Intn(len(postures))]
+		currentPosture = posture
 		exec.Network.SetEgressPostureSource(func(string) gate.Posture { return posture })
 
 		isHTTP := rng.Intn(2) == 1
@@ -248,7 +299,7 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 					},
 				}
 			}
-			inRunCmd = httpaction.EgressAttribution(tc)
+			inRunCmd = tools.HTTPRequestEgressAttribution(tc)
 		} else {
 			tool = "command"
 			host := fmt.Sprintf("api-%d.example.test", iter)
@@ -275,7 +326,7 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 					},
 				},
 			}
-			inRunCmd = CommandEgressIdentity(tc, tool, cmdLine)
+			inRunCmd = tools.CommandEgressIdentity(tc, tool, cmdLine)
 		}
 
 		targets := knownPreRunEgressTargets(tool, args, tc)
@@ -288,8 +339,10 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 		}
 
 		for _, target := range targets {
-			preRaise, preAsk, preAllowed := exec.Network.evaluateEgress(t.Context(), target.cmd, target.ep, nil)
-			inRaise, inAsk, inAllowed := exec.Network.evaluateEgress(t.Context(), inRunCmd, target.ep, nil)
+			preDet := confine.MatchEgressDetection(target.cmd, target.ep)
+			inDet := confine.MatchEgressDetection(inRunCmd, target.ep)
+			preRaise, preAsk, preAllowed := exec.Network.evaluateEgress(t.Context(), target.cmd, target.ep, preDet)
+			inRaise, inAsk, inAllowed := exec.Network.evaluateEgress(t.Context(), inRunCmd, target.ep, inDet)
 
 			if preAsk != inAsk || preAllowed != inAllowed {
 				t.Fatalf("seed=%d iter=%d tool=%s ep=%s:%d: pre=(ask=%v,allow=%v) != inRun=(ask=%v,allow=%v)",
