@@ -10,6 +10,52 @@ from linux_release.installed_input import focus as focus_owner
 
 
 class InstalledWorkspaceTests(unittest.TestCase):
+    def test_x11_keyboard_uses_only_the_focused_owned_frame(self):
+        ui = Mock()
+        focus = {'frame': {'pid': 42}}
+        actor = Mock()
+        actor.observe.return_value = focus
+        ui._x11_session_env.return_value = {'DISPLAY': ':1'}
+        ui._active_x11_window.return_value = '123'
+        ui._x11_window_is_owned_active.return_value = True
+        with patch.object(workspace.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(workspace.subprocess, 'run', return_value=SimpleNamespace(stdout=b'42\n')) as native:
+            with patch.object(workspace, 'EntryFocus', return_value=actor):
+                observed = workspace.fixed_editor_keyboard(SimpleNamespace(binding={}), ui, Path('/owned/fixture'))
+            self.assertEqual(observed['keyboard_transport'], 'x11-xtest')
+            commands = [call.args[0][1:] for call in native.call_args_list]
+            self.assertEqual(commands, [
+                ['getwindowpid', '123'],
+                ['key', '--clearmodifiers', 'ctrl+a'],
+                ['type', '--clearmodifiers', '--delay', '5', '--', workspace.EDITOR_TEXT],
+                ['key', '--clearmodifiers', 'ctrl+s'],
+            ])
+            self.assertEqual(ui._x11_window_is_owned_active.call_count, 3)
+            native.reset_mock()
+            native.return_value = SimpleNamespace(stdout=b'99\n')
+            with self.assertRaises(workspace.CaseUnavailable):
+                workspace.x11_editor_keyboard(ui, actor)
+            native.assert_called_once()
+            native.reset_mock()
+            native.return_value = SimpleNamespace(stdout=b'42\n')
+            ui._x11_window_is_owned_active.side_effect = [True, False]
+            with self.assertRaises(workspace.CaseUnavailable):
+                workspace.x11_editor_keyboard(ui, actor)
+            self.assertEqual(native.call_count, 2)
+
+    def test_x11_keyboard_requires_a_graphical_session_and_keyboard_tool(self):
+        ui, actor = Mock(), Mock()
+        ui._x11_session_env.return_value = None
+        self.assertFalse(workspace.x11_editor_keyboard(ui, actor))
+        ui._x11_session_env.return_value = {'DISPLAY': ':1'}
+        with patch.object(workspace.shutil, 'which', return_value=None):
+            with self.assertRaises(workspace.CaseUnavailable):
+                workspace.x11_editor_keyboard(ui, actor)
+        with patch.object(workspace.shutil, 'which', return_value='/usr/bin/xdotool'):
+            ui._active_x11_window.return_value = None
+            with self.assertRaises(workspace.CaseUnavailable):
+                workspace.x11_editor_keyboard(ui, actor)
+
     def test_passive_focus_retry_never_mutates_and_respects_one_operation_deadline(self):
         actor = focus_owner.EntryFocus.__new__(focus_owner.EntryFocus)
         actor.deadline = 90

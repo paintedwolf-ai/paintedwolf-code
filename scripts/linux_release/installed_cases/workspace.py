@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import stat
+import subprocess
 import tempfile
 import time
 
@@ -37,6 +39,34 @@ def observed_file(path: Path) -> dict:
         os.close(descriptor)
 
 
+def x11_editor_keyboard(ui, actor: EntryFocus) -> bool:
+    env = ui._x11_session_env()
+    if env is None:
+        return False
+    tool = shutil.which('xdotool')
+    if tool is None:
+        raise CaseUnavailable('owned X11 editor keyboard requires xdotool')
+    focus = actor.observe()
+    window = ui._active_x11_window(env, tool)
+    if not window:
+        raise CaseUnavailable('owned X11 editor has no active window')
+    frame = focus['frame']
+    result = subprocess.run([tool, 'getwindowpid', window], env=env,
+                            check=True, capture_output=True, timeout=5)
+    if result.stdout.strip() != str(frame['pid']).encode():
+        raise CaseUnavailable('active X11 window belongs to another process')
+    commands = (
+        ['key', '--clearmodifiers', 'ctrl+a'],
+        ['type', '--clearmodifiers', '--delay', '5', '--', EDITOR_TEXT],
+        ['key', '--clearmodifiers', 'ctrl+s'],
+    )
+    for command in commands:
+        if actor.observe() != focus or not ui._x11_window_is_owned_active(env, tool, window, frame):
+            raise CaseUnavailable('owned X11 editor lost focus before keyboard delivery')
+        subprocess.run([tool, *command], env=env, check=True, capture_output=True, timeout=10)
+    return True
+
+
 def fixed_editor_keyboard(app, ui, path: Path, native=None) -> dict:
     selected = getattr(app, 'binding', {}).get('native_input')
     if selected is not None:
@@ -45,13 +75,17 @@ def fixed_editor_keyboard(app, ui, path: Path, native=None) -> dict:
             raise ValueError('native input configuration differs from its fixed binding')
         return {'physical_vm_keyboard': perform(selected['binding'], selected['vm_id'],
             EntryFocus(app, ui, 'Contents of ' + path.name))}
+    actor = EntryFocus(app, ui, 'Contents of ' + path.name)
+    identity = actor.entry
+    if native is None and x11_editor_keyboard(ui, actor):
+        return {'normal_keyboard_replace_and_save': True, 'focused_entry': True,
+                'active_owned_frame': True, 'ui_identity': identity, 'text_readback': False,
+                'keyboard_transport': 'x11-xtest'}
     if native is None:
         import gi
         gi.require_version('Atspi', '2.0')
         from gi.repository import Atspi
         native = Atspi
-    actor = EntryFocus(app, ui, 'Contents of ' + path.name)
-    identity = actor.entry
 
     def require_focus():
         actor.observe()
