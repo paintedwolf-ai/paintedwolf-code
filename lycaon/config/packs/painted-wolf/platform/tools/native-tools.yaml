@@ -164,6 +164,8 @@ mutates_path:
   - content_apply
   # render_view writes only when the model supplies `dest`.
   - render_view
+  # capture_page writes only into a `download_dir` the model supplies.
+  - capture_page
   - code_rewrite
 
 # Tools whose arguments resolve managed-secret references, and the outbound
