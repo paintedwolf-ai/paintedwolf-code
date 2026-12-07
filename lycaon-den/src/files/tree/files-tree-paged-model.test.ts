@@ -127,23 +127,29 @@ it("handles section coordinates for 0, 1, and 2 extra sections", () => {
   expect(zeroExtra.length).toBe(2);
   expect(zeroExtra.displayIndex(1)).toBe(1);
 
-  // 1 extra section (workers only): no outside heading inserted
+  // 1 extra section (workers only): workers heading inserted, no outside heading
   const workersOnly = buildPagedTreeModel(roots, 3, [{
     ...frame(0, [...projectRows, workerRow]), extent: { rows: 3, complete: true }, ancestors: [],
     sections: [{ kind: "project", start: 0 }, { kind: "workers", start: 2 }],
   }]);
-  expect(workersOnly.length).toBe(3);
+  expect(workersOnly.length).toBe(5);
+  expect(workersOnly.rowAt(2)?.kind).toBe("section-gap");
+  expect(workersOnly.rowAt(3)?.kind).toBe("workers-section");
+  expect(workersOnly.displayIndex(2)).toBe(4);
+  expect(workersOnly.sourceIndex(4)).toBe(2);
   expect(Array.from({ length: workersOnly.length }, (_, i) => workersOnly.rowAt(i)?.kind)).not.toContain("outside-section");
 
-  // 2 extra sections (project + outside + workers): outside heading at start=2, display indices shift by 2
+  // 2 extra sections (project + outside + workers): outside heading at start=2, workers heading at start=4
   const twoExtra = buildPagedTreeModel([...roots, { id: "location", label: "notes" }], 5, [{
     ...frame(0, [...projectRows, ...outsideRows, workerRow]), extent: { rows: 5, complete: true }, ancestors: [],
     sections: [{ kind: "project", start: 0 }, { kind: "outside", start: 2 }, { kind: "workers", start: 4 }],
   }]);
-  expect(twoExtra.length).toBe(7);
+  expect(twoExtra.length).toBe(9);
   expect(twoExtra.rowAt(2)?.kind).toBe("section-gap");
   expect(twoExtra.rowAt(3)?.kind).toBe("outside-section");
+  expect(twoExtra.rowAt(6)?.kind).toBe("section-gap");
+  expect(twoExtra.rowAt(7)?.kind).toBe("workers-section");
   expect(twoExtra.indexOfEntry("location", ".")).toBe(4);
-  expect(twoExtra.displayIndex(4)).toBe(6);
-  expect(twoExtra.sourceIndex(6)).toBe(4);
+  expect(twoExtra.displayIndex(4)).toBe(8);
+  expect(twoExtra.sourceIndex(8)).toBe(4);
 });
