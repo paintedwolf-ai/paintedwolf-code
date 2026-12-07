@@ -3,7 +3,7 @@ set -euo pipefail
 # Retry transient `hdiutil create ... Resource busy` races inside Tauri's
 # bundle_dmg.sh without re-bundling, re-signing, or re-notarizing the .app.
 if [[ "${1:-}" == "create" ]]; then
-  ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-  exec python3 "${ROOT}/scripts/macos_dmg_bundle.py" "$@"
+  DIR="$(cd "$(dirname "$0")" && pwd)"
+  exec python3 "${DIR}/hdiutil_retry.py" "$@"
 fi
 exec /usr/bin/hdiutil "$@"
