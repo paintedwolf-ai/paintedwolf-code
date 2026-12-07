@@ -77,7 +77,7 @@ func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 					return tc, declined
 				}
 				if outcome == "approved" {
-					tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: target}}
+					tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: target, Access: pathgrant.AccessRead}}
 				}
 				return tc, nil
 			}
