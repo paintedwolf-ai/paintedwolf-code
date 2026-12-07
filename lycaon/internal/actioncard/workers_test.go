@@ -1,13 +1,14 @@
 package actioncard
 
 import (
+	"encoding/xml"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
+	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,14 +24,13 @@ func withTaskCatalogLabel(t *testing.T) {
 }
 
 func makeWorkerEnvelope(agentType string, status api.WorkerSummaryStatus, summary string) string {
-	return workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
-		Worker:         "fixer",
-		JobID:          "job-1",
-		ChildSessionID: "child-1",
-		AgentType:      agentType,
-		State:          string(status),
-		Summary:        summary,
-	})
+	out, _ := xml.MarshalIndent(workercompletionxml.Doc{
+		Worker:    "fixer",
+		AgentType: agentType,
+		State:     string(status),
+		Summary:   summary,
+	}, "", "  ")
+	return strings.ReplaceAll(string(out), "&#xA;", "\n")
 }
 
 func assertNoTookOrReceipt(t *testing.T, d *api.ActionDescriptor) {

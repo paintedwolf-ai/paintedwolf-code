@@ -3,7 +3,7 @@ package actioncard
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -233,11 +233,11 @@ func workerSummaryPreview(ws *api.WorkerSummaryMeta) *api.ActionPreview {
 	if ws == nil || strings.TrimSpace(ws.Envelope) == "" {
 		return nil
 	}
-	env, ok := workercompletion.ParseWorkerCompletionEnvelope(ws.Envelope)
-	if !ok || strings.TrimSpace(env.Summary) == "" {
+	doc, ok := workercompletionxml.Unmarshal(ws.Envelope)
+	if !ok || (strings.TrimSpace(doc.State) == "" && strings.TrimSpace(doc.AgentType) == "") || strings.TrimSpace(doc.Summary) == "" {
 		return nil
 	}
-	rawLines := strings.Split(strings.ReplaceAll(env.Summary, "\r\n", "\n"), "\n")
+	rawLines := strings.Split(strings.ReplaceAll(strings.TrimSpace(doc.Summary), "\r\n", "\n"), "\n")
 	var nonEmpty []string
 	for _, line := range rawLines {
 		trimmed := strings.TrimSpace(line)

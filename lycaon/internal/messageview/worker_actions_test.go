@@ -1,13 +1,14 @@
 package messageview
 
 import (
+	"encoding/xml"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/actioncard"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
+	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -95,14 +96,13 @@ func TestTranscriptMessagesPassesOwningCallOriginNotToolOrigin(t *testing.T) {
 		{"host pair held", api.MessageOriginHost, api.WorkerSummaryStatusHeld, "Worker paused", "fixer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			env := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
-				Worker:         "fixer",
-				JobID:          "job-1",
-				ChildSessionID: "child-1",
-				AgentType:      "implementer",
-				State:          string(tc.status),
-				Summary:        "Finished the round cleanly",
-			})
+			rawEnv, _ := xml.MarshalIndent(workercompletionxml.Doc{
+				Worker:    "fixer",
+				AgentType: "implementer",
+				State:     string(tc.status),
+				Summary:   "Finished the round cleanly",
+			}, "", "  ")
+			env := strings.ReplaceAll(string(rawEnv), "&#xA;", "\n")
 			asst := api.Message{
 				ID:     "asst-1",
 				Role:   api.MessageRoleAssistant,
