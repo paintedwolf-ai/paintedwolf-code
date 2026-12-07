@@ -65,7 +65,7 @@ class NixGuiApprovalTests(unittest.TestCase):
         def find(role, label):
             if role == ui.api.ROLE_COMBO_BOX and label == 'Other choices':
                 return menu
-            if role == ui.api.ROLE_MENU_ITEM and label == 'Allow once':
+            if role == ui.api.ROLE_MENU_ITEM and label == '1: Allow once':
                 return item
             self.fail('unexpected GUI control')
         ui.find.side_effect = find
