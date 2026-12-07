@@ -44,17 +44,34 @@ func TestExceptionalCapabilitiesReleasePermitsAtRunEndAndGrantsAtChatDisposal(t 
 	cancel()
 	previous := tools.ExternalAccessBuilder
 	t.Cleanup(func() { tools.SetExternalAccessBuilder(previous) })
-	testutil.FailErr(t, "bind exceptional capabilities", runtime.BuildExceptional(ctx, control, nil, nil, func(string) bool { return false }, host.Resources, audit, func(h protection.DirectIPReconstructHook) { recovered = h }))
+	grantStore := settings.NewMemoryCapabilityGrantStore()
+	testutil.FailErr(t, "bind exceptional capabilities", runtime.BuildExceptional(ctx, control, nil, grantStore, func(string) bool { return false }, host.Resources, audit, func(h protection.DirectIPReconstructHook) { recovered = h }))
 	socket, owner := exceptionalSocketFixture(t)
 	t.Cleanup(runtime.Sockets.Close)
-	if !runtime.Sockets.GrantChat("chat", socket, "socket-grant", "checkpoint", "digest", nil) {
-		t.Fatal("socket grant was not installed")
+	sockTarget := hitl.ApprovalSocketTarget{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding}
+	if created, err := grantStore.ApplyGrant(hitl.ApprovalGrant{
+		ID:               "socket-grant",
+		Scope:            hitl.ApprovalGrantScopeChat,
+		ChatSessionID:    "chat",
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: socket.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{sockTarget}}},
+		ApprovedPath:     socket.ApprovedPath,
+		ResolvedPath:     socket.ResolvedPath,
+		Binding:          socket.Binding,
+		OwnerOperationID: "checkpoint",
+	}); err != nil || !created {
+		t.Fatalf("socket grant was not installed: created=%v err=%v", created, err)
 	}
 	owner.Close()
 	runtime.Sockets.IssuePermit("chat", hitl.EffectPermitIdentity{SessionID: "chat", ToolCallID: "call"}, "digest", socket)
 	lease := hitl.DirectIPLease{ActionDigest: "action", RequestDigest: "request", ConfinementDigest: "roots", ChatConfinementDigest: "chat-roots"}
-	if !runtime.DirectIP.GrantChat("chat", lease, "ip-grant", "checkpoint", nil) {
-		t.Fatal("direct-IP grant was not installed")
+	if created, err := grantStore.ApplyGrant(hitl.ApprovalGrant{
+		ID:               "ip-grant",
+		Scope:            hitl.ApprovalGrantScopeChat,
+		ChatSessionID:    "chat",
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: lease.ChatConfinementDigest, DirectIP: &hitl.DirectIPSubject{Lease: lease}},
+		OwnerOperationID: "checkpoint",
+	}); err != nil || !created {
+		t.Fatalf("direct-IP grant was not installed: created=%v err=%v", created, err)
 	}
 	runtime.DirectIP.IssuePermit(hitl.EffectPermitIdentity{SessionID: "chat", ToolCallID: "call"}, "action", "request", "roots")
 	testutil.FailErr(t, "release run resources", host.Resources.Registry.Release(t.Context(), resourcelifecycle.SessionScope("chat")))
@@ -64,7 +81,7 @@ func TestExceptionalCapabilitiesReleasePermitsAtRunEndAndGrantsAtChatDisposal(t 
 	if runtime.DirectIP.Authorized(hitl.EffectPermitIdentity{SessionID: "chat", ToolCallID: "call"}, "action") {
 		t.Fatal("run cleanup retained direct-IP permit")
 	}
-	if len(runtime.Sockets.ListChatGrants("chat")) != 1 || len(runtime.DirectIP.ListChatGrants("chat")) != 1 {
+	if len(grantStore.ListGrants("chat")) != 2 {
 		t.Fatal("run cleanup revoked reusable chat grants")
 	}
 	host.Resources.Dispose(t.Context(), "chat")
@@ -74,7 +91,7 @@ func TestExceptionalCapabilitiesReleasePermitsAtRunEndAndGrantsAtChatDisposal(t 
 		}
 		t.Fatalf("chat disposal retained socket reference: %v", err)
 	}
-	if len(runtime.Sockets.ListChatGrants("chat")) != 0 || len(runtime.DirectIP.ListChatGrants("chat")) != 0 {
+	if len(grantStore.ListGrants("chat")) != 0 {
 		t.Fatal("chat disposal retained exceptional grants")
 	}
 	recovered("chat", "worker", "ignored")
@@ -118,12 +135,23 @@ func (l failingExceptionalLifetime) RegisterDisposal(string, int, func(context.C
 func TestExceptionalSocketRuntimeClosesOnPartialWiringFailure(t *testing.T) {
 	failure := errors.New("session resources unavailable")
 	var runtime Runtime
-	err := runtime.BuildExceptional(t.Context(), &toolexecution.Capabilities{}, nil, nil, nil, failingExceptionalLifetime{err: failure}, nil, nil)
+	grantStore := settings.NewMemoryCapabilityGrantStore()
+	err := runtime.BuildExceptional(t.Context(), &toolexecution.Capabilities{}, nil, grantStore, nil, failingExceptionalLifetime{err: failure}, nil, nil)
 	if !errors.Is(err, failure) {
 		t.Fatalf("wiring failure=%v", err)
 	}
 	grant, _ := exceptionalSocketFixture(t)
-	if runtime.Sockets.GrantChat("chat", grant, "grant", "checkpoint", "digest", nil) {
+	target := hitl.ApprovalSocketTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}
+	if created, _ := grantStore.ApplyGrant(hitl.ApprovalGrant{
+		ID:               "grant",
+		Scope:            hitl.ApprovalGrantScopeChat,
+		ChatSessionID:    "chat",
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
+		ApprovedPath:     grant.ApprovedPath,
+		ResolvedPath:     grant.ResolvedPath,
+		Binding:          grant.Binding,
+		OwnerOperationID: "checkpoint",
+	}); created {
 		t.Fatal("failed wiring left socket authority open")
 	}
 }

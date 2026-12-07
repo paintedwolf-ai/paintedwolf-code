@@ -83,7 +83,7 @@ func (c *capabilityReviewCheckpoints) RequestCheckpoint(_ context.Context, req h
 func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta) {
 	switch delta.Kind {
 	case hitl.AuthorityGenericGrant:
-		if delta.Grant != nil && (delta.Grant.Predicate.Path != nil || delta.Grant.Predicate.LocalPort != nil) {
+		if delta.Grant != nil {
 			if delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && c.omitRead {
 				return
 			}
@@ -94,10 +94,6 @@ func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta)
 				}
 				_, _ = c.authority.ApplyGrant(grant)
 			}
-		}
-	case hitl.AuthoritySocketChat:
-		for _, socket := range delta.Sockets {
-			c.sockets.GrantChat(delta.ChatSession(), confine.SocketGrant{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding}, delta.Grant.ID, "cp-1", delta.ActionDigest, nil)
 		}
 	case hitl.AuthoritySocketPermit:
 		for _, socket := range delta.Sockets {
