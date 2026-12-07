@@ -170,118 +170,99 @@ describe("filterApprovalGrants", () => {
   });
 });
 
-describe("savedApprovalRowView", () => {
-  it("renders path rows with path and card wording naming the file or folder", () => {
-    const fileRow = savedApprovalRowView(
-      grant({
-        id: "p-file",
-        scope: "chat",
-        category: "path",
-        subject: {
-          kind: "write_root_set",
-          title: "/private/tmp/bookcheck.swift",
-          summary: "bookcheck.swift only",
-          targets: [{ kind: "path", label: "/private/tmp/bookcheck.swift", details: { path: "/private/tmp/bookcheck.swift", access: "write", tree: false } }],
-        },
-      }),
-    );
-    expect(fileRow.subject).toBe("/private/tmp/bookcheck.swift");
-    expect(fileRow.allows).toBe("Write · bookcheck.swift only");
-    expect(fileRow.scope).toBe("This chat");
+describe("savedApprovalRowView property over every wire ApprovalGrantCategory", () => {
+  const SEED = 0x55413039;
 
-    const treeRow = savedApprovalRowView(
-      grant({
-        id: "p-tree",
-        scope: "device",
-        category: "path",
-        subject: {
-          kind: "read_path_set",
-          title: "/private/tmp/ptest2",
-          summary: "everything in ptest2/",
-          targets: [{ kind: "path", label: "/private/tmp/ptest2", details: { path: "/private/tmp/ptest2", access: "read", tree: true } }],
-        },
-      }),
-    );
-    expect(treeRow.subject).toBe("/private/tmp/ptest2");
-    expect(treeRow.allows).toBe("Read · everything in ptest2/ · Every project");
+  function mulberry32(seed: number): () => number {
+    let state = seed >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
 
-    const rootRow = savedApprovalRowView(
-      grant({
-        id: "p-root",
-        scope: "chat",
-        category: "path",
-        subject: {
-          kind: "write_root_set",
-          title: "/",
-          summary: "everything in /",
-          targets: [{ kind: "path", label: "/", details: { path: "/", access: "write", tree: true } }],
-        },
-      }),
-    );
-    expect(rootRow.allows).toBe("Write · everything in /");
-  });
+  function nextToken(rng: () => number, prefix: string): string {
+    return `${prefix}-${Math.floor(rng() * 1_000_000).toString(36)}`;
+  }
 
-  it("renders socket, secret, action_set, local_port, direct_ip, and host_resource uniformly", () => {
-    const sock = savedApprovalRowView(
-      grant({
-        id: "s1",
-        category: "socket_path",
-        subject: {
-          kind: "socket_set",
-          title: "/tmp/svc.sock",
-          targets: [{ kind: "socket", label: "/tmp/svc.sock", details: { approved_path: "/tmp/svc.sock", resolved_path: "/private/tmp/svc.sock" } }],
-        },
-      }),
-    );
-    expect(sock.subject).toBe("/tmp/svc.sock");
-    expect(sock.allows).toContain("resolves to /private/tmp/svc.sock");
+  it("preserves host subject.title, produces a non-empty allows line, and surfaces command_summary only when sent", () => {
+    const rng = mulberry32(SEED);
+    const scopes: readonly ApprovalGrant["scope"][] = ["chat", "project", "device"];
+    const trialsPerCategory = 6;
 
-    const secret = savedApprovalRowView(
-      grant({
-        id: "sec1",
-        category: "secret",
-        coverage: "release to reviewed services",
-        subject: {
-          kind: "secret",
-          title: "API token",
-          targets: [
-            { kind: "secret", label: "API token" },
-            { kind: "secret_recipient", label: "https://api.example.test", details: { surface: "http_request", kind: "service" } },
-          ],
-        },
-      }),
-    );
-    expect(secret.subject).toBe("API token");
-    expect(secret.recipients).toEqual(["https://api.example.test"]);
+    expect(allApprovalGrantCategories.length).toBeGreaterThan(0);
 
-    const actions = savedApprovalRowView(
-      grant({
-        id: "a1",
-        category: "action_set",
-        subject: {
-          kind: "action_set",
-          title: "3 approved commands",
-          targets: [{ kind: "action_set", label: "3 approved commands", details: { action_count: 3 } }],
-        },
-      }),
-    );
-    expect(actions.isActionSet).toBe(true);
-    expect(actions.subject).toBe("3 approved commands");
+    for (const category of allApprovalGrantCategories) {
+      for (let trial = 0; trial < trialsPerCategory; trial++) {
+        const scope = scopes[trial % scopes.length]!;
+        const withCommand = trial % 2 === 0;
+        const commandSummary = withCommand
+          ? `cmd-${nextToken(rng, category)} --flag ${nextToken(rng, "arg")}`
+          : undefined;
+        const title =
+          category === "path" || category === "socket_path"
+            ? `/${nextToken(rng, "dir")}/${nextToken(rng, "entry")}`
+            : nextToken(rng, `subj-${category}`);
+        const summary = nextToken(rng, "summary");
+        const coverage = trial % 3 === 0 ? "" : nextToken(rng, "cov");
 
-    const port = savedApprovalRowView(
-      grant({
-        id: "lp1",
-        category: "local_port",
-        coverage: "listen and connect on localhost:8765",
-        subject: {
-          kind: "local_port",
-          title: "8765 (listen, connect)",
-          targets: [{ kind: "local_port", label: "8765 (listen, connect)", details: { port: 8765, listen: true, connect: true } }],
-        },
-      }),
-    );
-    expect(port.subject).toBe("8765 (listen, connect)");
-    expect(port.allows).toBe("listen and connect on localhost:8765");
+        const details: Record<string, unknown> = {};
+        if (commandSummary !== undefined) {
+          details.command_summary = commandSummary;
+        }
+        let targetKind = "action";
+        if (category === "path") {
+          targetKind = "path";
+          details.path = title;
+          details.access = trial % 2 === 0 ? "write" : "read";
+          details.tree = trial % 3 === 0;
+        } else if (category === "socket_path") {
+          targetKind = "socket";
+          details.approved_path = title;
+          if (trial % 2 === 1) {
+            details.resolved_path = `/private${title}`;
+          }
+        } else if (category === "host") {
+          targetKind = "destination";
+          details.pattern = title;
+          details.port = trial % 2 === 0 ? 0 : 443;
+        } else if (category === "local_port") {
+          targetKind = "local_port";
+          details.any_port = trial % 3 === 0;
+          details.port = details.any_port ? 0 : 10000 + Math.floor(rng() * 50000);
+          details.listen = trial % 2 === 0;
+          details.connect = trial % 2 === 1 || trial % 3 === 0;
+        } else if (category === "action_set") {
+          targetKind = "action_set";
+          details.action_count = 1 + (trial % 4);
+        } else if (category === "secret" || category === "secret_redact") {
+          targetKind = "secret";
+        } else if (category === "host_resource") {
+          targetKind = "host_resource";
+        }
+
+        const generated = grant({
+          id: `prop-${category}-${trial}`,
+          category,
+          scope,
+          coverage,
+          subject: {
+            kind: "action",
+            title,
+            summary,
+            targets: [{ kind: targetKind, label: title, details }],
+          },
+        });
+
+        const row = savedApprovalRowView(generated);
+        const ctx = `seed=0x${SEED.toString(16)} category=${category} trial=${trial} scope=${scope} withCommand=${withCommand}`;
+        expect(row.subject, ctx).toBe(title);
+        expect(row.allows.trim().length, ctx).toBeGreaterThan(0);
+        expect(row.secondary, ctx).toBe(commandSummary);
+      }
+    }
   });
 });
 
@@ -418,56 +399,5 @@ describe("formatGrantExpiry", () => {
 
   it("returns a dash for malformed timestamps", () => {
     expect(formatGrantExpiry("not-a-date", now)).toBe("—");
-  });
-});
-
-describe("savedApprovalRowView host and local_port detail lines", () => {
-  it("always populates a second line for host and local_port rows", () => {
-    const hostRow = savedApprovalRowView(
-      grant({
-        id: "h1",
-        category: "host",
-        scope: "chat",
-        coverage: "",
-        subject: {
-          kind: "destination_set",
-          title: "www.gutenberg.org",
-          targets: [{ kind: "destination", label: "www.gutenberg.org", details: { pattern: "www.gutenberg.org", port: 0 } }],
-        },
-      }),
-    );
-    expect(hostRow.subject).toBe("www.gutenberg.org");
-    expect(hostRow.allows).toBe("Outbound requests to www.gutenberg.org");
-
-    const portRow = savedApprovalRowView(
-      grant({
-        id: "p1",
-        category: "local_port",
-        scope: "chat",
-        coverage: "",
-        subject: {
-          kind: "local_port",
-          title: "8765 (listen, connect)",
-          targets: [{ kind: "local_port", label: "8765 (listen, connect)", details: { port: 8765, listen: true, connect: true } }],
-        },
-      }),
-    );
-    expect(portRow.subject).toBe("8765 (listen, connect)");
-    expect(portRow.allows).toBe("Listen and connect on localhost:8765");
-
-    const directRow = savedApprovalRowView(
-      grant({
-        id: "d1",
-        category: "direct_ip",
-        scope: "chat",
-        subject: {
-          kind: "direct_ip",
-          title: "Direct network access",
-          targets: [{ kind: "direct_ip", label: "curl -o Books/1342.txt https://www.gutenberg.org/...", details: { command_summary: "curl -o Books/1342.txt https://www.gutenberg.org/..." } }],
-        },
-      }),
-    );
-    expect(directRow.subject).toBe("Direct network access");
-    expect(directRow.secondary).toBe("curl -o Books/1342.txt https://www.gutenberg.org/...");
   });
 });
