@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -33,12 +34,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "ssh-proxy-command" {
 		os.Exit(runSSHProxyCommand(os.Args[2:]))
 	}
-	// git-credential-vault runs inside confined Git commands as a stateless
-	// stdin/stdout forwarder to the host credential service socket (holding no
-	// vault keys or secrets). Dispatching it before DisableDumps keeps the
-	// confinement supervisor able to inspect its connect syscall on Linux.
-	if status, handled := gitCredentialVaultCommand(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
-		os.Exit(status)
+	// On Linux, let the supervisor inspect the helper's connect and let the
+	// broker verify its identity before the helper makes itself non-dumpable.
+	// The helper handles credential bytes only after protecting its memory.
+	if runtime.GOOS == "linux" && len(os.Args) > 1 && os.Args[1] == "git-credential-vault" && !configdir.IsDevelopmentBuild() {
+		os.Exit(runGitCredentialVault(os.Args[2:]))
 	}
 	if len(os.Args) > 1 && os.Args[1] == execpkg.ReaperCommand {
 		os.Exit(execpkg.RunReaper(os.Stdin))
@@ -48,19 +48,16 @@ func main() {
 	os.Exit(runCLI(os.Args[1:]))
 }
 
-func gitCredentialVaultCommand(args []string, in io.Reader, out, stderr io.Writer) (int, bool) {
-	if len(args) == 0 || args[0] != "git-credential-vault" {
-		return 0, false
+func runGitCredentialVault(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "pw: usage: pw git-credential-vault {get|store|erase}")
+		return 1
 	}
-	if len(args) != 2 {
-		fmt.Fprintln(stderr, "pw: usage: pw git-credential-vault {get|store|erase}")
-		return 1, true
+	if err := gitcredential.ForwardProtected(args[0], os.Getenv(gitcredential.SocketEnv), os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "pw: %v\n", err)
+		return 1
 	}
-	if err := gitcredential.Forward(args[1], os.Getenv(gitcredential.SocketEnv), in, out); err != nil {
-		fmt.Fprintf(stderr, "pw: %v\n", err)
-		return 1, true
-	}
-	return 0, true
+	return 0
 }
 
 // runCLI manages the signal-aware process context.
