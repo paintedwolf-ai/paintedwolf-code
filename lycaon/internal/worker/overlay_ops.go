@@ -116,7 +116,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 			SuggestedPaths: taskSuggestedPaths(work.task),
 		}
 		if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, work.task, work.roots, work.checkpointID); entriesErr == nil {
-			out.ChangedEntries = overlayChangedEntriesFromCompletion(entries, work.paths)
+			attachOverlayChangedEntries(&out, entries, work.paths)
 		}
 		fillMergeResult(&out, assessment, promoteOutputOpts{Detail: in.Detail})
 		s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
@@ -231,10 +231,6 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
-	var changedEntries any
-	if entries, entriesErr := session.InspectOverlayChangedEntries(claimCtx, work.task, work.roots, work.checkpointID); entriesErr == nil {
-		changedEntries = overlayChangedEntriesFromCompletion(entries, work.paths)
-	}
 	out := api.WorkerMergeResult{
 		JobID:          work.overlayID,
 		Mode:           "merge",
@@ -243,7 +239,9 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		Rebased:        rebased,
 		SpillHostDir:   s.hostDataDirFor(work.task),
 		SuggestedPaths: taskSuggestedPaths(work.task),
-		ChangedEntries: changedEntries,
+	}
+	if entries, entriesErr := session.InspectOverlayChangedEntries(claimCtx, work.task, work.roots, work.checkpointID); entriesErr == nil {
+		attachOverlayChangedEntries(&out, entries, work.paths)
 	}
 	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {

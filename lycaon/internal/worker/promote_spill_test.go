@@ -129,8 +129,7 @@ func TestPreviewForSessionRejectsUnchangedPath(t *testing.T) {
 const maxPromoteRejectRenderedBytes = 4096
 
 func appendChangedEntry(out *api.WorkerMergeResult, p string, kind workercompletion.ChangedEntryKind) {
-	entries, _ := out.ChangedEntries.([]workercompletion.ChangedEntry)
-	out.ChangedEntries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: kind})
+	out.AddChangedEntry(p, string(kind), false)
 }
 
 func makeSyntheticMergeResult(mode string, status api.WorkerMergeStatus, cleanCount, conflictCount, droppedCount int, pathLen int, resolutionPayloadBytes int, hostDataDir, jobID string) api.WorkerMergeResult {
@@ -144,7 +143,6 @@ func makeSyntheticMergeResult(mode string, status api.WorkerMergeStatus, cleanCo
 		SuggestedPaths: []string{"src/**"},
 		Paths:          make([]string, 0, total),
 		PathStatus:     make([]api.WorkerPromotePathStatus, 0, total),
-		ChangedEntries: make([]workercompletion.ChangedEntry, 0, total),
 	}
 	pad := ""
 	if pathLen > 32 {

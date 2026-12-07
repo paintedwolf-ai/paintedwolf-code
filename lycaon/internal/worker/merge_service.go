@@ -196,7 +196,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.SuggestedPaths = taskSuggestedPaths(task)
 	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
 	if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, task, s.taskRootRefs(ctx, task), checkpointID); entriesErr == nil {
-		out.ChangedEntries = overlayChangedEntriesFromCompletion(entries, mergePaths)
+		attachOverlayChangedEntries(&out, entries, mergePaths)
 	}
 	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID)
 	if err != nil {
