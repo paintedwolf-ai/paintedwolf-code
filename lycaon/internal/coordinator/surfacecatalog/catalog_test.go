@@ -138,7 +138,7 @@ func TestPublishingSurfaces(t *testing.T) {
 	want := map[string]bool{}
 	for _, id := range []string{
 		"implement_routing", "implement_dispatch", "orchestrate_plan", "recon_reconcile", "implement_overlay_promote",
-		"implement_investigate", "implement_park", "workflow_compose", "plan_stub", "plan_research", "plan_approve",
+		"implement_overlay_review", "implement_investigate", "implement_park", "workflow_compose", "plan_stub", "plan_research", "plan_approve",
 		"plan_review", "survey_execute", "review_adjudicate", "decision_adjudicate", "await_user", "await_host",
 		"plan_execute", "observe_investigate", "observe_plan", NoFolderAllowlistID,
 	} {
