@@ -492,10 +492,12 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 	}
 	rawPaths = append(rawPaths, inScope...)
 
+	dir := t.TempDir()
 	q := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID)
 	task := api.WorkerTask{
 		ID:              "job-forensic-3574",
 		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
 		ParentSessionID: "sess-forensic",
 		WorkerName:      "swift-builder",
 		AgentType:       "implementer",
@@ -538,7 +540,6 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 		},
 	}))
 
-	dir := t.TempDir()
 	raw, err := reg.Run(t.Context(), "pack_board", map[string]any{"detail_level": "forensic"}, tools.ToolContext{
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
 		Identity: tools.InvocationIdentity{SessionID: "sess-forensic"},
