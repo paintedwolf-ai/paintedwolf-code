@@ -154,7 +154,11 @@ func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
 			filepath.Join(homeLink, rel),
 			"~/" + rel,
 			filepath.Join(home, "Alpha", "..", rel),
-			filepath.Join(homeLink, "Work", "..", rel) + string(filepath.Separator),
+		}
+		// Trailing slash is a valid spelling only for directories and absent paths,
+		// not existing regular files (where POSIX returns ENOTDIR).
+		if info, err := os.Stat(filepath.Join(home, rel)); err != nil || info.IsDir() {
+			out = append(out, filepath.Join(homeLink, "Work", "..", rel)+string(filepath.Separator))
 		}
 		if runtime.GOOS == "darwin" {
 			if rest, ok := strings.CutPrefix(realHome, "/private/tmp/"); ok {
