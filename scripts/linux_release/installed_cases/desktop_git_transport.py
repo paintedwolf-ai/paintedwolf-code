@@ -250,21 +250,15 @@ def _clone_http_loopback(
     return clone_res, ok
 
 
-def _verify_app_credential_cancel(binding: dict, git_bin: Path, install_root: Path) -> dict:
+def _verify_app_credential_cancel(binding: dict, git_bin: Path, bare: Path) -> dict:
     from .git_credential_review import verify
     if not isinstance(binding.get("launcher"), dict):
         raise CaseUnavailable("installed Git credential witness needs a graphical launcher")
-    with tempfile.TemporaryDirectory(prefix="pw-credential-remote-") as directory:
-        base = Path(directory)
-        home = base / "home"
-        home.mkdir(mode=0o700)
-        env = _thin_git_env(home)
-        bare, _ = _seed_bare_repo(git_bin, env, base, "review")
-        result = _run_sealed_git(git_bin, ["rev-parse", "refs/heads/main"], env, cwd=bare)
-        ref = result["stdout"].strip()
-        if result["exit_code"] or result["timed_out"] or not re.fullmatch("[0-9a-f]{40}", ref):
-            raise CaseFailed("unable to bind the installed Git fixture ref")
-        return verify(binding, bare, ref)
+    result = _run_sealed_git(git_bin, ["rev-parse", "refs/heads/main"], _thin_git_env(bare.parent), cwd=bare)
+    ref = result["stdout"].strip()
+    if result["exit_code"] or result["timed_out"] or not re.fullmatch("[0-9a-f]{40}", ref):
+        raise CaseFailed("unable to bind the installed Git fixture ref")
+    return verify(binding, bare, ref)
 
 
 def _expected_canary_from_bare(git_bin: Path, bare_repo: Path, env: dict[str, str]) -> str:
@@ -576,7 +570,7 @@ def _run_credential_cancel(binding: dict, git_bin: Path, install_root: Path, obs
         obs["sub_assertions"]["subsequent_operation_succeeded"] = "passed"
 
         try:
-            app_res = _verify_app_credential_cancel(binding, git_bin, install_root)
+            app_res = _verify_app_credential_cancel(binding, git_bin, bare)
             obs["installed_app_credential_cancel"] = app_res
             if not app_res.get("passed"):
                 obs["sub_assertions"]["installed_app_credential_cancel"] = "failed"
