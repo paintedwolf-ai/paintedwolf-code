@@ -10167,20 +10167,16 @@ export interface components {
             pattern: string;
             effect: components["schemas"]["ApprovalEffect"];
         };
-        /** @description One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Unix socket leases use category socket_path with approved_path and resolved_path. Managed-secret leases name their secrets and recipients; local connection leases remain separately revocable. */
+        /** @description One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Each grant carries its typed subject (the same ApprovalSubject union as checkpoint plans) in place of per-kind fields. */
         ApprovalGrant: {
             /** @description Host-classified elevated authority; empty for ordinary approvals. */
             elevated_effects?: components["schemas"]["ElevatedAccessEffect"][];
-            /** @description Display names of the protected values covered by this lease. */
-            secret_names?: string[];
-            /** @description Reviewed receivers, without secret values or fingerprints. */
-            secret_recipients?: components["schemas"]["ApprovalSecretRecipient"][];
             /** @description Opaque id bound to the complete authority and security witness. */
             id: string;
             scope: components["schemas"]["ApprovalGrantScope"];
             category: components["schemas"]["ApprovalGrantCategory"];
-            /** @description Searchable host label. For socket_path this mirrors approved_path; authority matching also checks the host-owned enforcement mode and live socket binding. Secret releases expose only a count label; their fingerprints stay host-only. */
-            pattern: string;
+            /** @description Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire. */
+            subject: components["schemas"]["ApprovalSubject"];
             /** @description Host-rendered bounded-lease label. */
             title: string;
             /**
@@ -10203,18 +10199,6 @@ export interface components {
             project_dir?: string;
             /** @description True when the granted target no longer exists on this host — a path grant whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked. */
             unavailable?: boolean;
-            /** @description Canonical path predicate for category path grants. */
-            path?: components["schemas"]["ApprovalGrantPath"];
-            /** @description Canonical local-port predicate for category local_port grants. */
-            local_port?: components["schemas"]["ApprovalGrantLocalPort"];
-            /** @description Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire. */
-            action_count?: number;
-            /** @description Host resource ids for host_resource leases. Coverage composes per id. */
-            resource_ids?: string[];
-            /** @description Exact AF_UNIX path the human approved (socket_path grants). */
-            approved_path?: string;
-            /** @description Current host-resolved target for the approved path. */
-            resolved_path?: string;
             /** @description True when re-resolution succeeds but the target differs from the stored resolved_path (grant is not applied until renewed). */
             repointed?: boolean;
             /** @description True when expires_at is in the past (display; list may still return it briefly). */
@@ -10222,7 +10206,7 @@ export interface components {
             effective_authority?: components["schemas"]["SocketCapabilityAuthority"];
             /** @description Host copy stating the service runs outside the sandbox and may act on files, processes, devices, and network. */
             authority_warning?: string;
-            /** @description Origin of the lease (settings, checkpoint, recovery). */
+            /** @description Origin of the lease (settings, checkpoint, recovery, attachment). */
             source?: string;
             /**
              * Format: uuid
@@ -17196,23 +17180,6 @@ export interface components {
             code: "project_unreadable" | "project_fields_forbidden" | "invalid_entry";
             /** @description What was wrong, for display beside the part. */
             detail: string;
-        };
-        /** @enum {string} */
-        ApprovalGrantPathAccess: "read" | "write";
-        ApprovalGrantPath: {
-            /** @description Canonical path covered by this grant. */
-            path: string;
-            access: components["schemas"]["ApprovalGrantPathAccess"];
-            /** @description True when the grant covers the folder and every descendant; false for exact path only. */
-            tree: boolean;
-        };
-        ApprovalGrantLocalPort: {
-            /** @description Local TCP/UDP port number; 0 means any local port. */
-            port: number;
-            /** @description True when the grant permits binding/accepting on this port. */
-            listen?: boolean;
-            /** @description True when the grant permits connecting to this port on loopback. */
-            connect?: boolean;
         };
         /** @enum {string} */
         SocketCapabilityAuthority: "outside_sandbox_daemon";
@@ -34488,9 +34455,6 @@ export type ThinkingOverride = components["schemas"]["ThinkingOverride"];
 export type ApprovalRuleScope = components["schemas"]["ApprovalRuleScope"];
 export type ManagedApprovalRule = components["schemas"]["ManagedApprovalRule"];
 export type ApprovalOverlayRejectedRow = components["schemas"]["ApprovalOverlayRejectedRow"];
-export type ApprovalGrantPathAccess = components["schemas"]["ApprovalGrantPathAccess"];
-export type ApprovalGrantPath = components["schemas"]["ApprovalGrantPath"];
-export type ApprovalGrantLocalPort = components["schemas"]["ApprovalGrantLocalPort"];
 export type SocketCapabilityAuthority = components["schemas"]["SocketCapabilityAuthority"];
 export type AskQuiet = components["schemas"]["AskQuiet"];
 export type RevokeApprovalGrantsRequest = components["schemas"]["RevokeApprovalGrantsRequest"];

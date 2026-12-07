@@ -489,20 +489,16 @@ type ApprovalFileChange struct {
 	PreviewNote string `json:"preview_note,omitempty"`
 }
 
-// ApprovalGrant One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Unix socket leases use category socket_path with approved_path and resolved_path. Managed-secret leases name their secrets and recipients; local connection leases remain separately revocable.
+// ApprovalGrant One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Each grant carries its typed subject (the same ApprovalSubject union as checkpoint plans) in place of per-kind fields.
 type ApprovalGrant struct {
 	// Host-classified elevated authority; empty for ordinary approvals.
 	ElevatedEffects []ElevatedAccessEffect `json:"elevated_effects,omitempty"`
-	// Display names of the protected values covered by this lease.
-	SecretNames []string `json:"secret_names,omitempty"`
-	// Reviewed receivers, without secret values or fingerprints.
-	SecretRecipients []ApprovalSecretRecipient `json:"secret_recipients,omitempty"`
 	// Opaque id bound to the complete authority and security witness.
 	ID       string                `json:"id"`
 	Scope    ApprovalGrantScope    `json:"scope"`
 	Category ApprovalGrantCategory `json:"category"`
-	// Searchable host label. For socket_path this mirrors approved_path; authority matching also checks the host-owned enforcement mode and live socket binding. Secret releases expose only a count label; their fingerprints stay host-only.
-	Pattern string `json:"pattern"`
+	// Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire.
+	Subject ApprovalSubject `json:"subject"`
 	// Host-rendered bounded-lease label.
 	Title string `json:"title"`
 	// When the host minted the lease.
@@ -518,18 +514,6 @@ type ApprovalGrant struct {
 	ProjectDir string `json:"project_dir,omitempty"`
 	// True when the granted target no longer exists on this host — a path grant whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked.
 	Unavailable bool `json:"unavailable,omitempty"`
-	// Canonical path predicate for category path grants.
-	Path *ApprovalGrantPath `json:"path,omitempty"`
-	// Canonical local-port predicate for category local_port grants.
-	LocalPort *ApprovalGrantLocalPort `json:"local_port,omitempty"`
-	// Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire.
-	ActionCount int `json:"action_count,omitempty"`
-	// Host resource ids for host_resource leases. Coverage composes per id.
-	ResourceIDs []string `json:"resource_ids,omitempty"`
-	// Exact AF_UNIX path the human approved (socket_path grants).
-	ApprovedPath string `json:"approved_path,omitempty"`
-	// Current host-resolved target for the approved path.
-	ResolvedPath string `json:"resolved_path,omitempty"`
 	// True when re-resolution succeeds but the target differs from the stored resolved_path (grant is not applied until renewed).
 	Repointed bool `json:"repointed,omitempty"`
 	// True when expires_at is in the past (display; list may still return it briefly).
@@ -537,7 +521,7 @@ type ApprovalGrant struct {
 	EffectiveAuthority SocketCapabilityAuthority `json:"effective_authority,omitempty"`
 	// Host copy stating the service runs outside the sandbox and may act on files, processes, devices, and network.
 	AuthorityWarning string `json:"authority_warning,omitempty"`
-	// Origin of the lease (settings, checkpoint, recovery).
+	// Origin of the lease (settings, checkpoint, recovery, attachment).
 	Source string `json:"source,omitempty"`
 	// The chat's root session id when scope is chat.
 	ChatSessionID string `json:"chat_session_id,omitempty"`
@@ -545,25 +529,6 @@ type ApprovalGrant struct {
 	SessionTitle string `json:"session_title,omitempty"`
 	// Host copy for revoke consequences. Socket grants use "Applies to the next local-service operation. Already-running processes and admitted requests retain access."
 	RevokeAppliesTo string `json:"revoke_applies_to,omitempty"`
-}
-
-// ApprovalGrantLocalPort
-type ApprovalGrantLocalPort struct {
-	// Local TCP/UDP port number; 0 means any local port.
-	Port int `json:"port"`
-	// True when the grant permits binding/accepting on this port.
-	Listen bool `json:"listen,omitempty"`
-	// True when the grant permits connecting to this port on loopback.
-	Connect bool `json:"connect,omitempty"`
-}
-
-// ApprovalGrantPath
-type ApprovalGrantPath struct {
-	// Canonical path covered by this grant.
-	Path   string `json:"path"`
-	Access string `json:"access"`
-	// True when the grant covers the folder and every descendant; false for exact path only.
-	Tree bool `json:"tree"`
 }
 
 // ApprovalGrantRevokeResult

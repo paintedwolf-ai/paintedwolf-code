@@ -30,9 +30,20 @@ func TestApprovalGrantsMapsBoundedLeasesAndUnavailableRoot(t *testing.T) {
 			Title:     "Allow for this project for 7 days", Coverage: missing,
 			GrantedAt: now, ExpiresAt: &expires, ExpiresWhen: "in 7 days", ReaskWhen: "project changes",
 		},
+		{
+			ID: "grant-file", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+			Predicate: hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryPath), Pattern: existing, Path: &pathgrant.Path{Path: existing, Access: pathgrant.AccessRead, Tree: false}},
+			Title:     "Allow for this chat", Coverage: existing,
+			GrantedAt: now, ExpiresWhen: "when this chat is deleted", ReaskWhen: "chat deleted",
+		},
+		{
+			ID: "grant-once", Scope: hitl.ApprovalGrantScopeOnce,
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: "once"},
+			GrantedAt: now,
+		},
 	})
-	if len(grants) != 2 {
-		t.Fatalf("grants = %+v", grants)
+	if len(grants) != 3 {
+		t.Fatalf("grants = %+v, want 3 (once excluded)", grants)
 	}
 	byID := map[string]wire.ApprovalGrant{}
 	for _, grant := range grants {
@@ -41,12 +52,21 @@ func TestApprovalGrantsMapsBoundedLeasesAndUnavailableRoot(t *testing.T) {
 	if byID["grant-root"].Unavailable {
 		t.Fatalf("existing root marked unavailable: %+v", byID["grant-root"])
 	}
+	if byID["grant-root"].Subject.Kind != wire.ApprovalSubjectKindWriteRootSet ||
+		byID["grant-root"].Subject.Title != existing ||
+		byID["grant-root"].Subject.Summary != "everything in" {
+		t.Fatalf("unexpected tree path subject: %+v", byID["grant-root"].Subject)
+	}
+	if byID["grant-file"].Subject.Kind != wire.ApprovalSubjectKindReadPathSet ||
+		byID["grant-file"].Subject.Summary != "this file only" {
+		t.Fatalf("unexpected file path subject: %+v", byID["grant-file"].Subject)
+	}
 	if !byID["grant-missing"].Unavailable {
 		t.Fatalf("missing root should be unavailable: %+v", byID["grant-missing"])
 	}
 }
 
-func TestApprovalGrantsMapsStructuredFieldsAndSocketUnavailable(t *testing.T) {
+func TestApprovalGrantsMapsStructuredSubjectsAndSocketUnavailable(t *testing.T) {
 	now := time.Now().UTC()
 	missingSock := filepath.Join(t.TempDir(), "gone.sock")
 	grants := approvals.ApprovalGrants([]hitl.ApprovalGrant{
@@ -77,12 +97,12 @@ func TestApprovalGrantsMapsStructuredFieldsAndSocketUnavailable(t *testing.T) {
 		byID[grant.ID] = grant
 	}
 	actions := byID["grant-actions"]
-	if actions.ActionCount != 2 {
-		t.Fatalf("action count not on wire: %+v", actions)
+	if actions.Subject.Kind != wire.ApprovalSubjectKindActionSet || actions.Subject.Targets[0].Details["action_count"] != 2 {
+		t.Fatalf("action count not in subject: %+v", actions.Subject)
 	}
 	resources := byID["grant-resources"]
-	if len(resources.ResourceIDs) != 2 || resources.ResourceIDs[0] != "audio.input" || resources.ResourceIDs[1] != "screen.capture" {
-		t.Fatalf("resource ids not split: %+v", resources)
+	if len(resources.Subject.Targets) != 2 || resources.Subject.Targets[0].Label != "audio.input" || resources.Subject.Targets[1].Label != "screen.capture" {
+		t.Fatalf("resource ids not in subject targets: %+v", resources.Subject)
 	}
 	sock := byID["grant-sock"]
 	if !sock.Unavailable {
@@ -90,5 +110,8 @@ func TestApprovalGrantsMapsStructuredFieldsAndSocketUnavailable(t *testing.T) {
 	}
 	if sock.Repointed {
 		t.Fatalf("missing socket must not read as repointed: %+v", sock)
+	}
+	if sock.Subject.Kind != wire.ApprovalSubjectKindSocketSet || sock.Subject.Title != missingSock || sock.Subject.Targets[0].Details["approved_path"] != missingSock {
+		t.Fatalf("socket subject = %+v, want %s", sock.Subject, missingSock)
 	}
 }
