@@ -215,16 +215,39 @@ type i7RunResult struct {
 	writeBackFrame         *inject.CoordinatorTurnFrame
 }
 
-func runI7Build(
-	t *testing.T,
-	pe *prompts.FileTemplateEngine,
+type i7Fixture struct {
+	history        []api.Message
+	sess           *api.Session
+	transcript     *i7CountingTranscript
+	orient         *i7CountingOrientRecorder
+	orientRecorder assembly.BoardOrientReadyRecorder
+	stateSrc       *i7CountingStateSource
+	board          *i7BoardHook
+	frameSrc       *i7FrameSource
+	synth          *i7SynthesisEvidence
+	ctxDeps        ContextDeps
+}
+
+func i7PolicyToolMetas() []tools.ToolMeta {
+	return []tools.ToolMeta{
+		{Name: "command", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "python", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "read", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "edit", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "task", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "wait", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "update_progress", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "request_tools", ArgsSchema: map[string]any{"type": "object"}},
+	}
+}
+
+func newI7Fixture(
 	profiles []sandbox.ToolProfile,
 	shape i7TurnShape,
 	independentRef bool,
 	refFinalWrites int,
 	refFinalBoardBlock string,
-) i7RunResult {
-	t.Helper()
+) *i7Fixture {
 	rng := rand.New(rand.NewPCG(uint64(shape.transcriptLen+1), 99))
 	history := generateI7Transcript(rng, shape.transcriptLen)
 	sess := &api.Session{
@@ -235,10 +258,8 @@ func runI7Build(
 		Posture:       api.SessionPostureBuild,
 		WorkspacePath: "/tmp/i7-workspace",
 	}
-
 	transcript := &i7CountingTranscript{messages: history}
-	phases := []string{"boot", "work", "verify"}
-	orient := &i7CountingOrientRecorder{phases: phases}
+	orient := &i7CountingOrientRecorder{phases: []string{"boot", "work", "verify"}}
 	if independentRef {
 		// Independent reference starts directly at the post-write state and
 		// phase, never observing pre-write state, and takes fresh readings at
@@ -255,10 +276,7 @@ func runI7Build(
 			WrapupGatesLoaded:      shape.wrapupGatesReady,
 		},
 	}
-	board := &i7BoardHook{
-		orient:       orient,
-		targetWrites: shape.boardWrites,
-	}
+	board := &i7BoardHook{orient: orient, targetWrites: shape.boardWrites}
 	var orientRecorder assembly.BoardOrientReadyRecorder = orient
 	if independentRef {
 		orientRecorder = nil
@@ -273,7 +291,6 @@ func runI7Build(
 		runID:     "run-i7",
 		agents:    []string{"implementer", "skeptic"},
 	}
-
 	hostFacts := prompts.HostFacts{
 		SessionMode:    string(api.SessionModeAgent),
 		Profiles:       profiles,
@@ -281,25 +298,8 @@ func runI7Build(
 		WebSearch:      true,
 		SpawnAllowlist: spawn.AmbientAllowedAgents(),
 	}
-	policyMetas := []tools.ToolMeta{
-		{Name: "command", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "python", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "read", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "edit", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "task", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "wait", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "update_progress", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "request_tools", ArgsSchema: map[string]any{"type": "object"}},
-	}
-
-	var (
-		turnReaderFrames       []inject.CoordinatorTurnFrame
-		turnReaderWritesAtCall []int
-		writeBackFrame         *inject.CoordinatorTurnFrame
-	)
-
 	ctxDeps := ContextDeps{
-		Policy:                i7PolicyStub{metas: policyMetas},
+		Policy:                i7PolicyStub{metas: i7PolicyToolMetas()},
 		ImplementSessionState: stateSrc.ForSession,
 		LoadedTools:           func(string) map[string]bool { return map[string]bool{"command": true} },
 		ProjectRootCount:      func(context.Context, *api.Session) int { return 1 },
@@ -309,11 +309,33 @@ func runI7Build(
 			CoordinatorFrame: frameSrc,
 		},
 	}
+	return &i7Fixture{
+		history:        history,
+		sess:           sess,
+		transcript:     transcript,
+		orient:         orient,
+		orientRecorder: orientRecorder,
+		stateSrc:       stateSrc,
+		board:          board,
+		frameSrc:       frameSrc,
+		synth:          &i7SynthesisEvidence{},
+		ctxDeps:        ctxDeps,
+	}
+}
 
+func newI7Engine(
+	f *i7Fixture,
+	pe *prompts.FileTemplateEngine,
+	shape i7TurnShape,
+	independentRef bool,
+	refFinalBoardBlock string,
+	turnReaderFrames *[]inject.CoordinatorTurnFrame,
+	turnReaderWritesAtCall *[]int,
+) *assembly.AssemblyEngine {
 	engine := &assembly.AssemblyEngine{}
-	engine.BeginPromptTurn(sess.ID)
+	engine.BeginPromptTurn(f.sess.ID)
 	if shape.iteration > 0 {
-		turn := engine.Cache().LoadTurn(sess.ID)
+		turn := engine.Cache().LoadTurn(f.sess.ID)
 		turn.Iteration = shape.iteration
 		turn.BoardBlock = "prior-board"
 		turn.SurfaceID = shape.surfaceID
@@ -331,50 +353,35 @@ func runI7Build(
 			turn.BoardSurfaceID = shape.surfaceID
 		}
 	}
-
-	synth := &i7SynthesisEvidence{}
 	engine.SetDeps(assembly.AssemblyDeps{
 		Prompts:               pe,
 		Injects:               prompts.NewInjectRenderer(pe),
-		CoordinatorFrame:      frameSrc,
-		Board:                 board,
-		BoardOrientReady:      orientRecorder,
-		ImplementSessionState: stateSrc.ForSession,
-		SynthesisEvidence:     synth,
+		CoordinatorFrame:      f.frameSrc,
+		Board:                 f.board,
+		BoardOrientReady:      f.orientRecorder,
+		ImplementSessionState: f.stateSrc.ForSession,
+		SynthesisEvidence:     f.synth,
 		WebSearchEnabled:      func() bool { return true },
 		WorkspaceRoots: func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
-			return []map[string]any{{"path": sess.WorkspacePath}}, 1, sess.WorkspacePath, 0
+			return []map[string]any{{"path": f.sess.WorkspacePath}}, 1, f.sess.WorkspacePath, 0
 		},
-		TurnReader: func(ctx context.Context, s *api.Session, h []api.Message, f inject.CoordinatorTurnFrame) (prompts.Reader, error) {
-			turnReaderFrames = append(turnReaderFrames, f)
-			turnReaderWritesAtCall = append(turnReaderWritesAtCall, orient.writes)
+		TurnReader: func(ctx context.Context, s *api.Session, h []api.Message, fr inject.CoordinatorTurnFrame) (prompts.Reader, error) {
+			*turnReaderFrames = append(*turnReaderFrames, fr)
+			*turnReaderWritesAtCall = append(*turnReaderWritesAtCall, f.orient.writes)
 			if independentRef {
-				f.SessionState = nil
+				fr.SessionState = nil
 			}
-			return TurnReader(ctx, ctxDeps, s, h, f)
+			return TurnReader(ctx, f.ctxDeps, s, h, fr)
 		},
 	})
+	return engine
+}
 
-	ctxDeps.BuildMessages = func(ctx context.Context, s *api.Session, h []api.Message, f *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-		msgs, err := engine.BuildCompletionMessages(ctx, s, h, f)
-		if err != nil {
-			return nil, err
-		}
-		if f != nil {
-			cp := *f
-			writeBackFrame = &cp
-			if independentRef {
-				f.SessionState = nil
-			}
-		}
-		return msgs, nil
-	}
-
-	turn := NewPromptLoop(PromptLoopDeps{Context: ctxDeps}).Model
-
+func newI7TurnState(t *testing.T, f *i7Fixture, shape i7TurnShape) *promptLoopTurnState {
+	t.Helper()
 	st := &promptLoopTurnState{}
 	if shape.framePresent {
-		initialFrame, err := frameSrc.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
+		initialFrame, err := f.frameSrc.BuildCoordinatorTurnFrame(t.Context(), f.sess.ID, f.sess)
 		testutil.FailErr(t, "initial frame", err)
 		st.coordinatorFrame = initialFrame
 		st.coordinatorFrameReady = true
@@ -393,8 +400,44 @@ func runI7Build(
 			actionBasis: &basis,
 		}
 	}
+	return st
+}
 
-	req, err := turn.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, shape.iteration, 8, false, st)
+func runI7Build(
+	t *testing.T,
+	pe *prompts.FileTemplateEngine,
+	profiles []sandbox.ToolProfile,
+	shape i7TurnShape,
+	independentRef bool,
+	refFinalWrites int,
+	refFinalBoardBlock string,
+) i7RunResult {
+	t.Helper()
+	f := newI7Fixture(profiles, shape, independentRef, refFinalWrites, refFinalBoardBlock)
+	var (
+		turnReaderFrames       []inject.CoordinatorTurnFrame
+		turnReaderWritesAtCall []int
+		writeBackFrame         *inject.CoordinatorTurnFrame
+	)
+	engine := newI7Engine(f, pe, shape, independentRef, refFinalBoardBlock, &turnReaderFrames, &turnReaderWritesAtCall)
+	f.ctxDeps.BuildMessages = func(ctx context.Context, s *api.Session, h []api.Message, fr *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+		msgs, err := engine.BuildCompletionMessages(ctx, s, h, fr)
+		if err != nil {
+			return nil, err
+		}
+		if fr != nil {
+			cp := *fr
+			writeBackFrame = &cp
+			if independentRef {
+				fr.SessionState = nil
+			}
+		}
+		return msgs, nil
+	}
+
+	turn := NewPromptLoop(PromptLoopDeps{Context: f.ctxDeps}).Model
+	st := newI7TurnState(t, f, shape)
+	req, err := turn.buildTurnRequest(t.Context(), f.sess, f.sess.ID, f.history, prompts.CoordinatorProfileID, shape.iteration, 8, false, st)
 	testutil.FailErr(t, "buildTurnRequest", err)
 
 	// SessionState must never outlive its request on st.coordinatorFrame.
@@ -402,18 +445,17 @@ func runI7Build(
 		t.Fatalf("st.coordinatorFrame.SessionState leaked past buildTurnRequest")
 	}
 
-	finalBlock := board.lastBlock
+	finalBlock := f.board.lastBlock
 	if finalBlock == "" && shape.iteration > 0 {
-		finalBlock = engine.Cache().LoadTurn(sess.ID).BoardBlock
+		finalBlock = engine.Cache().LoadTurn(f.sess.ID).BoardBlock
 	}
-
 	return i7RunResult{
 		req:                    req,
-		stateReadings:          stateSrc.readings,
-		transcriptReads:        transcript.reads,
-		boardWrites:            orient.writes,
+		stateReadings:          f.stateSrc.readings,
+		transcriptReads:        f.transcript.reads,
+		boardWrites:            f.orient.writes,
 		finalBoardBlock:        finalBlock,
-		synthesisState:         synth.lastState,
+		synthesisState:         f.synth.lastState,
 		turnReaderFrames:       turnReaderFrames,
 		turnReaderWritesAtCall: turnReaderWritesAtCall,
 		writeBackFrame:         writeBackFrame,
