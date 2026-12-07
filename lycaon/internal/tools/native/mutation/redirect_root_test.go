@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -73,7 +74,7 @@ func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 					return tc, declined
 				}
 				if outcome == "approved" {
-					tc.Files.SessionReadPaths = []string{target}
+					tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: target}}
 				}
 				return tc, nil
 			}
@@ -89,8 +90,8 @@ func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 				}
 			case "approved":
 				testutil.FailErr(t, "bind reviewed input redirect", err)
-				if bound.Resolved.Abs != path || len(tc.Files.SessionReadPaths) != 1 || tc.Files.SessionReadPaths[0] != path {
-					t.Fatalf("bound path %q with grants %v", bound.Resolved.Abs, tc.Files.SessionReadPaths)
+				if bound.Resolved.Abs != path || len(tc.Files.ApprovedFileAccess) != 1 || tc.Files.ApprovedFileAccess[0].Path != path {
+					t.Fatalf("bound path %q with grants %v", bound.Resolved.Abs, tc.Files.ApprovedFileAccess)
 				}
 			}
 		})
