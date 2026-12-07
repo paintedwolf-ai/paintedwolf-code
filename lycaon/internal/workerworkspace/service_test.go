@@ -37,9 +37,11 @@ type countingBranches struct {
 	gate      chan struct{}
 	entered   chan struct{}
 	enterOnce sync.Once
+	exited    atomic.Bool
 }
 
 func (c *countingBranches) EnsureWorkerBranch(ctx context.Context, jobID string) (*wire.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
+	defer c.exited.Store(true)
 	c.calls.Add(1)
 	if c.entered != nil {
 		c.enterOnce.Do(func() { close(c.entered) })
@@ -774,4 +776,108 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 	if stats.FamilyLookups != 1 || stats.FamilyJobsRead != 3 {
 		t.Fatalf("V2 stats = %+v, want FamilyLookups=1 FamilyJobsRead=3", stats)
 	}
+}
+
+type testBackgroundRunner struct {
+	ctx context.Context
+	wg  sync.WaitGroup
+}
+
+func (r *testBackgroundRunner) Go(_ context.Context, fn func(ctx context.Context)) {
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		fn(r.ctx)
+	}()
+}
+
+func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	testutil.FailErr(t, "write primary file", os.WriteFile(filepath.Join(primary, "a.go"), []byte("package primary\n"), 0o600))
+
+	reg := branchgen.New()
+	branchesDir := enginepaths.WorkerBranchesRootUnder(db.DataDir(database))
+	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
+	q.Branches.SetWorkerWorkspaceManager(mgr)
+	roots := []projectroot.RootRef{{ID: p.Roots[0].ID, Label: p.Roots[0].Label, Path: primary, IsPrimary: true}}
+
+	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-close")
+	testutil.FailErr(t, "create branch", err)
+	testutil.FailErr(t, "write edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package close\n"), 0o600))
+	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	testutil.FailErr(t, "publish checkpoint", err)
+	if !handled {
+		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
+	}
+
+	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID: "job-close", Prompt: "c", Brief: "c", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary, WorkspaceRoot: b.Root,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue", err)
+	workertest.BindBranch(t, database, jobID, b.Root)
+	key := workerworkspace.Key(p.ID, "", jobID)
+	owner := people.Person{ID: sess.OwnerPersonID}
+	testutil.FailErr(t, "evict branch", mgr.EvictWorkerBranch(t.Context(), b.Root))
+
+	// 1. Closing the service while a gated Restore flight is blocked cancels
+	// the flight, returns context.Canceled to all waiters, waits for exit,
+	// and leaves no lease.
+	bgCtx, bgCancel := context.WithCancel(t.Context())
+	defer bgCancel()
+	bg := &testBackgroundRunner{ctx: bgCtx}
+	counter := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter,
+		Projects: projects, Incarnations: reg, Background: bg,
+	})
+	joined := make(chan struct{}, 1)
+	svc.SetRestoreJoinHookForTest(func() { joined <- struct{}{} })
+
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		res, rErr := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+		if res != nil {
+			res.Release()
+		}
+		errs[0] = rErr
+	}()
+	<-counter.entered
+	go func() {
+		defer wg.Done()
+		res, rErr := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+		if res != nil {
+			res.Release()
+		}
+		errs[1] = rErr
+	}()
+	<-joined
+
+	svc.Close()
+	if !counter.exited.Load() {
+		t.Fatal("Close returned before in-flight EnsureWorkerBranch exited")
+	}
+	wg.Wait()
+	bg.wg.Wait()
+
+	for i, rErr := range errs {
+		if !errors.Is(rErr, context.Canceled) {
+			t.Fatalf("waiter[%d] err = %v, want context.Canceled", i, rErr)
+		}
+	}
+	// Restore after Close fails immediately without starting a new flight.
+	if res, rErr := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore); !errors.Is(rErr, context.Canceled) {
+		if res != nil {
+			res.Release()
+		}
+		t.Fatalf("post-Close Resolve = %v, want context.Canceled", rErr)
+	}
+	if got := counter.calls.Load(); got != 1 {
+		t.Fatalf("EnsureWorkerBranch calls = %d, want 1", got)
+	}
+	testutil.FailErr(t, "evict after Close proves zero leaked leases", workspace.EvictJobTree(t.Context(), b.Root))
 }
