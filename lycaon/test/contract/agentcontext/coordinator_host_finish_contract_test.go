@@ -20,6 +20,7 @@ var hostProseFinishContract = map[string]bool{
 	"implement_synthesis":       true,
 	"implement_dispatch":        false,
 	"implement_overlay_promote": false,
+	"implement_overlay_review":  false,
 	"implement_park":            false,
 	"implement_investigate":     true,
 	"observe_investigate":       true,

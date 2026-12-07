@@ -23,6 +23,7 @@ func proseGroundingSurfaceUniverse(t *testing.T) []string {
 		spawn.SurfaceImplementRouting:            {},
 		surface.SurfaceImplementDispatch:         {},
 		surface.SurfaceImplementOverlayPromote:   {},
+		surface.SurfaceImplementOverlayReview:    {},
 		surface.SurfaceImplementPark:             {},
 		toolcontract.SurfaceImplementInvestigate: {},
 	}
