@@ -20,9 +20,21 @@ class DevelopmentStopTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        self.engine = self.bin / "pw"
-        # Multicall sleep implementations may refuse execution through a different name.
-        self.engine.symlink_to(Path(sys.executable).resolve())
+        engine = self.bin / "pw"
+        self.foreign_command = [sys.executable, "-c", "import time; time.sleep(900)"]
+        if sys.platform == "darwin":
+            # Darwin's ps resolves symlinks and the Python framework launcher.
+            subprocess.run(
+                ["cc", "-x", "c", "-", "-o", str(engine)],
+                input="#include <unistd.h>\nint main(void) { sleep(900); return 0; }\n",
+                text=True,
+                check=True,
+            )
+            self.engine_command = [str(engine)]
+        else:
+            # Multicall sleep implementations may refuse execution through a different name.
+            engine.symlink_to(Path(sys.executable).resolve())
+            self.engine_command = [str(engine), *self.foreign_command[1:]]
         self.config = self.root / "dev"
         (self.config / "locks").mkdir(parents=True)
         self.env = dict(os.environ, LYCAON_CONFIG_DIR=str(self.config), LYCAON_ADDR="127.0.0.1:0",
@@ -45,8 +57,7 @@ class DevelopmentStopTests(unittest.TestCase):
             server.listen()
             port = server.getsockname()[1]
             held.append(server)
-        executable = str(self.engine) if engine else sys.executable
-        args = [executable, "-c", "import time; time.sleep(900)"]
+        args = self.engine_command if engine else self.foreign_command
         child = subprocess.Popen(args, pass_fds=tuple(item.fileno() for item in held))
         self.processes.append(child)
         for item in held:
