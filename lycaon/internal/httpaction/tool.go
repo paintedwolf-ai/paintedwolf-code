@@ -281,7 +281,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 	// A caller that already attributes the action (native curl names its
 	// command line) keeps that attribution and its lifetime.
 	if egressgate.From(ctx) == nil {
-		ctx = egressgate.WithAttribution(ctx, EgressAttribution(tctx))
+		ctx = egressgate.WithAttribution(ctx, tools.HTTPRequestEgressAttribution(tctx))
 		defer confine.ForgetEgressAction(tctx.Identity.SessionID, tctx.EffectActionID())
 	}
 	lastHop := cookieSpec
@@ -365,69 +365,9 @@ func afterResponse(resp outboundhttp.Response, err error) error {
 	return &ResponseSettlementError{&outboundhttp.ExchangeError{RequestsStarted: hops, ResponsesReceived: hops, LastStatus: resp.Status, Err: err}}
 }
 
-// EgressAttribution builds the confine.EgressCommand used for both pre-run
-// egress review and in-run hop admission of an http_request call.
-func EgressAttribution(tctx tools.ToolContext) confine.EgressCommand {
-	return confine.EgressCommand{
-		SessionID: tctx.Identity.SessionID, RootSessionID: tctx.ChatSessionID(), ProjectID: tctx.Identity.ProjectID,
-		ProjectDir: tctx.ActiveRootPath(), ToolCallID: tctx.Identity.ToolCallID, Image: "http_request", ToolName: "http_request",
-		ActionID: tctx.EffectActionID(),
-	}
-}
-
-// RequestTarget is the validated destination identity of an http_request call.
-type RequestTarget struct {
-	Method      string
-	URL         *url.URL
-	UnixSocket  string
-	HostHeader  string
-	RecipientID string
-}
-
-// ParseRequestTarget parses and validates the destination fields of an
-// http_request call using the exact same rules as request execution.
-func ParseRequestTarget(args map[string]any) (RequestTarget, error) {
-	method, _ := args["method"].(string)
-	method = strings.ToUpper(strings.TrimSpace(method))
-	if method == "" {
-		method = "GET"
-	}
-	rawURL, _ := args["url"].(string)
-	if err := referencesOutsideTheirFields(rawURL, args["host_header"]); err != nil {
-		return RequestTarget{}, err
-	}
-	target, err := outboundhttp.NormalizeURL(rawURL)
-	if err != nil {
-		return RequestTarget{}, err
-	}
-	unixSocket, err := parseUnixSocket(args["unix_socket"])
-	if err != nil {
-		return RequestTarget{}, err
-	}
-	hostHeader, err := parseHostHeader(args["host_header"])
-	if err != nil {
-		return RequestTarget{}, err
-	}
-	var recipientID string
-	if unixSocket == "" {
-		recipientID, _ = requestDestination(requestSpec{
-			target:     target,
-			unixSocket: unixSocket,
-			hostHeader: hostHeader,
-		})
-	}
-	return RequestTarget{
-		Method:      method,
-		URL:         target,
-		UnixSocket:  unixSocket,
-		HostHeader:  hostHeader,
-		RecipientID: recipientID,
-	}, nil
-}
-
 // parseRequestSpec validates declared fields before screening or transport.
 func parseRequestSpec(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, args map[string]any, prepared []byte, form []string) (requestSpec, error) {
-	dest, err := ParseRequestTarget(args)
+	dest, err := egressgate.ParseHTTPRequestTarget(args)
 	if err != nil {
 		return requestSpec{}, err
 	}

@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -291,7 +290,8 @@ func preparePreRunEgress(
 		if preRunRecipientsReviewed(prepCtx, target.recipientIDs) {
 			continue
 		}
-		raise, needsAsk, _ := e.Network.evaluateEgress(prepCtx, target.cmd, target.ep, nil)
+		detection := confine.MatchEgressDetection(target.cmd, target.ep)
+		raise, needsAsk, _ := e.Network.evaluateEgress(prepCtx, target.cmd, target.ep, detection)
 		if !needsAsk {
 			continue
 		}
@@ -334,28 +334,6 @@ func preRunRecipientsReviewed(ctx context.Context, ids []string) bool {
 	return false
 }
 
-// CommandEgressIdentity builds the confine.EgressCommand used by both pre-run
-// egress review and in-run command launches so both paths evaluate identical
-// attribution and detection facts.
-func CommandEgressIdentity(tctx tools.ToolContext, toolName, commandLine string) confine.EgressCommand {
-	identity := confine.EgressCommand{
-		OwnedLoopbackPorts: append([]uint16(nil), tctx.Local.OwnedLoopbackPorts...),
-		SessionID:          tctx.Identity.SessionID,
-		RootSessionID:      tctx.ChatSessionID(),
-		ProjectID:          tctx.Identity.ProjectID,
-		ProjectDir:         tctx.ActiveRootPath(),
-		ToolCallID:         tctx.Identity.ToolCallID,
-		ActionID:           tctx.EffectActionID(),
-		ToolName:           toolName,
-		CommandLine:        commandLine,
-	}
-	if tctx.Files.PackageExecution != nil {
-		identity.DeclaredHosts = append([]string(nil), tctx.Files.PackageExecution.AllowedHosts...)
-		identity.ReducedPackageExecution = true
-	}
-	return identity
-}
-
 func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolContext) []preRunEgressTarget {
 	type endpointKey struct {
 		host string
@@ -380,7 +358,7 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 	}
 
 	if tool == "http_request" {
-		if dest, err := httpaction.ParseRequestTarget(args); err == nil && dest.UnixSocket == "" && dest.URL != nil {
+		if dest, err := egressgate.ParseHTTPRequestTarget(args); err == nil && dest.UnixSocket == "" && dest.URL != nil {
 			if ep, ok := httpEndpointForURL(dest.URL, dest.Method); ok {
 				var ids []string
 				if dest.RecipientID != "" {
@@ -423,9 +401,9 @@ func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolCon
 
 func preRunEgressCommand(tool string, args map[string]any, tc tools.ToolContext) confine.EgressCommand {
 	if tool == "http_request" {
-		return httpaction.EgressAttribution(tc)
+		return tools.HTTPRequestEgressAttribution(tc)
 	}
-	return CommandEgressIdentity(tc, tool, commandsurface.PrimaryCommandLine(args, nil))
+	return tools.CommandEgressIdentity(tc, tool, commandsurface.PrimaryCommandLine(args, nil))
 }
 
 func httpEndpointForURL(target *url.URL, method string) (egressproxy.Endpoint, bool) {

@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -84,7 +83,7 @@ func CanonicalCommandKey(tctx tools.ToolContext, args map[string]any) string {
 
 // commandEgressIdentity supplies the shared subject for posture, leases, and attribution.
 func commandEgressIdentity(tctx tools.ToolContext, toolName, commandLine string) confine.EgressCommand {
-	return toolexecution.CommandEgressIdentity(tctx, toolName, commandLine)
+	return tools.CommandEgressIdentity(tctx, toolName, commandLine)
 }
 
 // commandNetworkPosture is the ask-line in force for this dispatch.
