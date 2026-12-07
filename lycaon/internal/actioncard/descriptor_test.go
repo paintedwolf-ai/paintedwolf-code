@@ -213,7 +213,7 @@ func TestWorkerToolsAreDescribedAsOrdinaryActions(t *testing.T) {
 		res := ForResult(ResultInput{Result: api.ToolResult{
 			Tool:     tool,
 			ToolArgs: map[string]any{"name": "auditor"},
-			Dispatch: &api.ToolDispatch{WorkerID: "job-1", AgentType: "implementer"},
+			Dispatch: &api.WorkerDispatch{WorkerID: "job-1", AgentType: "implementer"},
 			Content:  "x",
 		}})
 		if res == nil || res.Label != "Start worker" || res.RowTarget != "auditor" {
