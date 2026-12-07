@@ -177,10 +177,10 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
 
 _GDK_SCREENSHOT_SCRIPT = (
     "import gi, sys; gi.require_version('Gdk', '3.0'); from gi.repository import Gdk; "
-    "w = Gdk.get_default_root_window(); "
-    "assert w is not None; "
+    "Gdk.init([]); w = Gdk.get_default_root_window(); "
+    "assert w is not None, 'no default root window'; "
     "pb = Gdk.pixbuf_get_from_window(w, 0, 0, w.get_width(), w.get_height()); "
-    "assert pb is not None; pb.savev(sys.argv[1], 'png', [], [])"
+    "assert pb is not None, 'pixbuf capture failed'; pb.savev(sys.argv[1], 'png', [], [])"
 )
 
 
@@ -195,7 +195,8 @@ def _screenshot_command(session: dict, output_path: Path) -> list[str] | None:
     if shutil.which("gnome-screenshot"):
         return ["gnome-screenshot", "-f", str(output_path)]
     if session.get("DISPLAY") or session.get("Display") or session.get("Type") == "x11":
-        return [sys.executable, "-c", _GDK_SCREENSHOT_SCRIPT, str(output_path)]
+        py = "/usr/bin/python3" if Path("/usr/bin/python3").is_file() else sys.executable
+        return [py, "-c", _GDK_SCREENSHOT_SCRIPT, str(output_path)]
     return None
 
 
