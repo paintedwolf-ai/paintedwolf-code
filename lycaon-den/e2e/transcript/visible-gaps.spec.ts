@@ -94,12 +94,14 @@ for (const scale of [1, 53 / 17]) {
       }).toBeLessThanOrEqual(0.5);
     }
     for (const chip of [diff.locator("button").first(), grounded.locator("button").first(), delta.locator("button").first()]) {
-      await chip.scrollIntoViewIfNeeded();
-      await expect.poll(() => chip.evaluate((button) => {
-        const rect = button.getBoundingClientRect();
-        return [rect.top + 0.5, rect.bottom - 0.5].every((y) =>
-          button.contains(document.elementFromPoint(rect.left + rect.width / 2, y)));
-      })).toBe(true);
+      await expect.poll(async () => {
+        await chip.scrollIntoViewIfNeeded();
+        return chip.evaluate((button) => {
+          const rect = button.getBoundingClientRect();
+          return [rect.top + 0.5, rect.bottom - 0.5].every((y) =>
+            button.contains(document.elementFromPoint(rect.left + rect.width / 2, y)));
+        });
+      }).toBe(true);
     }
     for (const [message, lastEdge, following] of [[user, user, created], [prose, label(grounded), review]] as const) {
       const actions = message.locator("xpath=ancestor::*[contains(@class,'transcript-viewport-row')][1]").locator(".den-msg-actions");
