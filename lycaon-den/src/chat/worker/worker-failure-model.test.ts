@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { WorkerTask } from "../../api/types.ts";
 import {
   workerFailureDisplay,
-  workerFailureFromDispatchReject,
   workerFailureStatusLines,
 } from "./worker-failure-model.ts";
 
@@ -40,10 +39,5 @@ describe("workerFailureDisplay", () => {
       error: "context canceled",
     });
     expect(display?.message).toBe("context canceled");
-  });
-
-  it("maps dispatch rejects to structured failure copy", () => {
-    const failure = workerFailureFromDispatchReject("PROGRESS_MISSING");
-    expect(failure.code).toBe("PROGRESS_MISSING");
   });
 });

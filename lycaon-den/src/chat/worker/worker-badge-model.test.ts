@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BoardView, WorkerTask } from "../../api/types.ts";
 import { toolApprovalFixture } from "../checkpoint/approval-test-fixtures.ts";
 import type { PendingCheckpoint } from "../checkpoint/checkpoint-model.ts";
-import { runningWorkerCount, workersTabBadge } from "./worker-badge-model.ts";
+import { workersTabBadge } from "./worker-badge-model.ts";
 
 function task(overrides: Partial<WorkerTask> & Pick<WorkerTask, "id">): WorkerTask {
   return {
@@ -78,7 +78,6 @@ describe("worker-badge-model", () => {
       } as NonNullable<BoardView["workers"]>[number],
     ]);
 
-    expect(runningWorkerCount([asking], board)).toBe(1);
     expect(workersTabBadge([asking], [], board)).toEqual({
       kind: "running",
       count: 1,
@@ -132,7 +131,6 @@ describe("worker-badge-model", () => {
       } as NonNullable<BoardView["workers"]>[number],
     ]);
 
-    expect(runningWorkerCount([held, openOverlay, waiting], board)).toBe(0);
     expect(workersTabBadge([held, openOverlay, waiting], [], board)).toBeUndefined();
   });
 
@@ -149,7 +147,6 @@ describe("worker-badge-model", () => {
       merge_status: "pending",
       scope: { mode: "write" },
     });
-    expect(runningWorkerCount([held, openOverlay])).toBe(0);
     expect(workersTabBadge([held, openOverlay], [])).toBeUndefined();
   });
 
@@ -167,7 +164,6 @@ describe("worker-badge-model", () => {
       status: "running",
       created_at: "2026-12-01T00:05:00Z",
     });
-    expect(runningWorkerCount([r1, r2])).toBe(1);
     expect(workersTabBadge([r1, r2], [])).toEqual({
       kind: "running",
       count: 1,
