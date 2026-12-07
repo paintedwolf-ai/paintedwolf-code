@@ -157,7 +157,9 @@ export function GitStrip(props: Props) {
   onCleanup(pendingStatusRefresh.cancel);
   createEffect(
     () => live() && !busy()
-      && (repoSummaryPending(repos()) || statusError()?.includes("Git status is still loading") === true),
+      && (repoSummaryPending(repos())
+        || status()?.refreshing === true
+        || statusError()?.includes("Git status is still loading") === true),
     pendingStatusRefresh.setEnabled,
   );
   const available = () => status()?.available === true;
