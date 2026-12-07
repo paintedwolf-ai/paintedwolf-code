@@ -11,38 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 )
 
-func (s *Installation) installWriteRootChat(ctx context.Context, checkpointID string, delta hitl.ApprovalAuthorityDelta) (func(), error) {
-	createdIDs, createdFiles, undoEntries, err := realizeApprovedCreations(ctx, delta.CreateDirectories, delta.WriteRoots)
-	if err != nil {
-		return nil, err
-	}
-	chat := delta.ChatSession()
-	revoke := func() { _, _ = s.WriteRoots.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID) }
-	created := false
-	for _, root := range delta.WriteRoots {
-		expiry := chatExpiry(delta.TTLSeconds)
-		id := createdIDs[root]
-		if id == "" || createdFiles[root] {
-			created = s.WriteRoots.GrantChat(chat, root, delta.Grant.ID, checkpointID, expiry) || created
-			continue
-		}
-		if !s.WriteRoots.GrantCreatedDirectory(chat, root, id, delta.Grant.ID, checkpointID, expiry) {
-			revoke()
-			undoEntries()
-			return nil, fmt.Errorf("created directory changed before authority installation")
-		}
-		created = true
-	}
-	if !created {
-		undoEntries()
-		return nil, nil
-	}
-	return func() {
-		revoke()
-		undoEntries()
-	}, nil
-}
-
 func realizeApprovedCreations(
 	ctx context.Context,
 	entries []hitl.ApprovedWriteRootCreation,

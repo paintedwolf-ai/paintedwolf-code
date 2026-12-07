@@ -94,7 +94,7 @@ func TestGrantOfferLadderShape(t *testing.T) {
 		},
 		{
 			name:  "write root carries the full ladder",
-			rule:  ApprovalRule{Category: ApprovalCategoryWriteRoot, Pattern: "/tmp/cache"},
+			rule:  ApprovalRule{Category: ApprovalCategoryPath, Pattern: "/tmp/cache"},
 			reuse: gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice},
 			scopes: []hitl.ApprovalGrantScope{
 				hitl.ApprovalGrantScopeProject,
@@ -485,8 +485,8 @@ func TestWriteRootGrantOffersDespiteFilesystemPrimary(t *testing.T) {
 	if offers[0].TTLSeconds == 0 || offers[0].Title != hitl.TitleAllowFor1Day {
 		t.Fatalf("first offer = %+v, want the day rung", offers[0])
 	}
-	if offers[0].Grant.Predicate.Category != string(ApprovalCategoryWriteRoot) {
-		t.Fatalf("day predicate = %+v, want write_root", offers[0].Grant.Predicate)
+	if offers[0].Grant.Predicate.Category != string(ApprovalCategoryPath) || offers[0].Grant.Predicate.Path == nil {
+		t.Fatalf("day predicate = %+v, want path", offers[0].Grant.Predicate)
 	}
 	if offers[0].Grant.ProjectID != "proj-wr" {
 		t.Fatalf("day grant project_id = %q, want proj-wr", offers[0].Grant.ProjectID)

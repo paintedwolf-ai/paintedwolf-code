@@ -103,8 +103,9 @@ describe("filterApprovalGrants", () => {
     grant({
       id: "b",
       title: "Write root /tmp/gone",
-      category: "write_root",
+      category: "path",
       pattern: "/tmp/gone",
+      path: { path: "/tmp/gone", access: "write", tree: true },
       unavailable: true,
     }),
     grant({
@@ -130,7 +131,8 @@ describe("filterApprovalGrants", () => {
   ];
 
   it("matches search across title, pattern, category, and structured fields", () => {
-    expect(filterApprovalGrants(rows, "WRITE_ROOT", "all").map((g) => g.id)).toEqual(["b"]);
+    expect(filterApprovalGrants(rows, "write", "all").map((g) => g.id)).toEqual(["b"]);
+    expect(filterApprovalGrants(rows, "/tmp/gone", "all").map((g) => g.id)).toEqual(["b"]);
     expect(filterApprovalGrants(rows, "verification", "all").map((g) => g.id)).toEqual(["c"]);
     expect(filterApprovalGrants(rows, "audio.input", "all").map((g) => g.id)).toEqual(["d"]);
     expect(filterApprovalGrants(rows, "localstack", "all").map((g) => g.id)).toEqual(["e"]);
@@ -138,7 +140,7 @@ describe("filterApprovalGrants", () => {
 
   it("filters by category", () => {
     expect(filterApprovalGrants(rows, "", "action_set").map((g) => g.id)).toEqual(["c"]);
-    expect(filterApprovalGrants(rows, "", "write_root").map((g) => g.id)).toEqual(["b"]);
+    expect(filterApprovalGrants(rows, "", "path").map((g) => g.id)).toEqual(["b"]);
   });
 });
 

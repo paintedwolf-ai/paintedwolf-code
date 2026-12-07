@@ -20,7 +20,7 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "state")
 	kind, target, subject := AuthorityWriteRootChat, "write_root", ApprovalSubjectWriteRootSet
-	category := ApprovalGrantCategoryWriteRoot
+	category := ApprovalGrantCategoryPath
 	scope := ApprovalGrantScopeChat
 	title := TitleAllowForThisChat
 	expires := ExpiresWhenChatDeleted
@@ -29,7 +29,7 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 		expires = ExpiresIn1DayOrChatDeleted
 	}
 	if read {
-		kind, target, subject, category = AuthorityReadPathChat, "read_path", ApprovalSubjectReadPathSet, ApprovalGrantCategoryReadPath
+		kind, target, subject, category = AuthorityReadPathChat, "read_path", ApprovalSubjectReadPathSet, ApprovalGrantCategoryPath
 	}
 	action := ProposedAction{
 		Invocation: ActionInvocation{
@@ -270,7 +270,7 @@ func TestMissingTargetLeadsTheApprovalCard(t *testing.T) {
 		}
 		grant := ApprovalGrant{
 			ID: "grant_read", Scope: ApprovalGrantScopeChat, ChatSessionID: "session", ProjectID: "project",
-			Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryReadPath, Pattern: "/mnt/data/notes.md"},
+			Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryPath, Pattern: "/mnt/data/notes.md"},
 			Title:     TitleAllowForThisChat, Coverage: "/mnt/data/notes.md", GrantedAt: time.Now().UTC(),
 			ExpiresWhen: ExpiresWhenChatDeleted, ReaskWhen: ReaskWhenDifferentPath,
 		}

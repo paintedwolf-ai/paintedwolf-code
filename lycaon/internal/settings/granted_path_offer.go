@@ -30,17 +30,17 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	}
 	var offers []hitl.ApprovalGrantOffer
 	for i, rung := range subject.Rungs {
-		delta := hitl.GrantedPathDelta{
-			Path:  rung,
-			Write: subject.Access == pathgrant.AccessWrite,
-			Tree:  i > 0 || subject.Folder,
+		delta := pathgrant.Path{
+			Path:   rung,
+			Access: subject.Access,
+			Tree:   i > 0 || subject.Folder,
 		}
 		offers = append(offers, grantedPathOffersForAccess(action, target, decision, delta, creations)...)
 	}
 	return offers
 }
 
-func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, access hitl.GrantedPathDelta, creations []hitl.ApprovedWriteRootCreation) []hitl.ApprovalGrantOffer {
+func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, access pathgrant.Path, creations []hitl.ApprovedWriteRootCreation) []hitl.ApprovalGrantOffer {
 	ceiling := decision.Reuse().Scope
 	if ceiling == gate.ScopeNone || strings.TrimSpace(target.Path) == "" {
 		return nil
@@ -109,10 +109,11 @@ func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarg
 		if rung.rung == hitl.ApprovalRungDevice {
 			rungCoverage = coverage + hitl.DeviceCoverageSuffix
 		}
+		accessCopy := access
 		grant := hitl.ApprovalGrant{
 			ID:            grantedPathGrantID(action, access, rung.scope, rung.rung),
 			Scope:         rung.scope,
-			Predicate:     hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryPath), Pattern: access.Path},
+			Predicate:     hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryPath), Pattern: access.Path, Path: &accessCopy},
 			ChatSessionID: action.Scope.ChatSession(),
 			ProjectID:     action.Scope.ProjectID,
 			ProjectDir:    action.Scope.ProjectDir,
@@ -124,18 +125,12 @@ func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarg
 			ExpiresWhen:   rung.expires,
 			ReaskWhen:     reaskWhen,
 			Source:        "checkpoint",
-			GrantedPath:   &access,
 		}
-		accessCopy := access
 		grantCopy := grant
 		authority := []hitl.ApprovalAuthorityDelta{{
-			Kind:              hitl.AuthorityGrantedPath,
+			Kind:              hitl.AuthorityGenericGrant,
 			Grant:             &grantCopy,
-			ChatSessionID:     action.Scope.ChatSession(),
-			GrantedPath:       &accessCopy,
 			CreateDirectories: creations,
-		}, {
-			Kind: hitl.AuthorityGenericGrant, Grant: &grantCopy,
 		}}
 		offer := hitl.ApprovalGrantOffer{
 			ID: grant.ID, Rung: rung.rung, Scope: rung.scope, Title: rung.title, Coverage: rungCoverage,
@@ -153,8 +148,8 @@ func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarg
 	return offers
 }
 
-func grantedPathCoverage(access hitl.GrantedPathDelta) string {
-	if access.Write {
+func grantedPathCoverage(access pathgrant.Path) string {
+	if access.Access == pathgrant.AccessWrite {
 		return hitl.CoverageWritesTo(access.Path)
 	}
 	if access.Tree {
@@ -164,11 +159,11 @@ func grantedPathCoverage(access hitl.GrantedPathDelta) string {
 }
 
 func grantedPathGrantID(
-	action hitl.ProposedAction, access hitl.GrantedPathDelta,
+	action hitl.ProposedAction, access pathgrant.Path,
 	scope hitl.ApprovalGrantScope, rung hitl.ApprovalOptionRung,
 ) string {
 	mode := "read"
-	if access.Write {
+	if access.Access == pathgrant.AccessWrite {
 		mode = "write"
 	}
 	shape := "exact"

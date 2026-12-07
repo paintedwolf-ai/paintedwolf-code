@@ -73,29 +73,26 @@ func TestFilesystemLadderInstallsTheGrantedPath(t *testing.T) {
 		if offer.Grant.ProjectID != "project-1" {
 			t.Fatalf("%s: project id = %q", offer.Scope, offer.Grant.ProjectID)
 		}
+		if len(offer.Authority) != 1 {
+			t.Fatalf("%s: authority deltas = %d, want 1", offer.Scope, len(offer.Authority))
+		}
 		delta := offer.Authority[0]
-		if delta.Kind != hitl.AuthorityGrantedPath {
-			t.Fatalf("%s: kind = %s, want granted_path", offer.Scope, delta.Kind)
+		if delta.Kind != hitl.AuthorityGenericGrant {
+			t.Fatalf("%s: kind = %s, want generic_grant", offer.Scope, delta.Kind)
 		}
-		// Both authority records share one revocation identity.
-		if len(offer.Authority) != 2 {
-			t.Fatalf("%s: authority deltas = %d", offer.Scope, len(offer.Authority))
-		}
-		if offer.Authority[1].Kind != hitl.AuthorityGenericGrant {
-			t.Fatalf("%s: second delta = %s, want the lease record", offer.Scope, offer.Authority[1].Kind)
-		}
-		if offer.Authority[1].Grant.GrantedPath == nil {
-			t.Fatalf("%s: a path lease must carry the access it grants", offer.Scope)
+		if delta.Grant == nil || delta.Grant.Predicate.Path == nil {
+			t.Fatalf("%s: a path lease must carry the path predicate", offer.Scope)
 		}
 		wantHosts := pathgrant.Canonical("/etc/hosts")
-		if delta.GrantedPath == nil || (!delta.GrantedPath.Tree && delta.GrantedPath.Path != wantHosts) || !pathgrant.Covers(pathgrant.Path{Path: delta.GrantedPath.Path, Access: pathgrant.AccessWrite, Tree: delta.GrantedPath.Tree}, wantHosts, pathgrant.AccessWrite) {
-			t.Fatalf("%s: granted path = %+v", offer.Scope, delta.GrantedPath)
+		gp := delta.Grant.Predicate.Path
+		if (!gp.Tree && gp.Path != wantHosts) || !pathgrant.Covers(*gp, wantHosts, pathgrant.AccessWrite) {
+			t.Fatalf("%s: path predicate = %+v", offer.Scope, gp)
 		}
-		if !delta.GrantedPath.Write {
+		if gp.Access != pathgrant.AccessWrite {
 			t.Fatalf("%s: a write tool must grant write", offer.Scope)
 		}
-		if delta.ChatSessionID != "chat-1" {
-			t.Fatalf("%s: chat session = %q", offer.Scope, delta.ChatSessionID)
+		if delta.Grant.ChatSessionID != "chat-1" {
+			t.Fatalf("%s: chat session = %q", offer.Scope, delta.Grant.ChatSessionID)
 		}
 	}
 }
@@ -138,8 +135,8 @@ func TestReadCrossingGrantsOnlyRead(t *testing.T) {
 	}
 	_, offers := filesystemCard(t, action)
 	for _, offer := range offers {
-		if offer.Authority[0].GrantedPath.Write {
-			t.Fatalf("%s: a read crossing must not grant write", offer.Scope)
+		if offer.Grant.Predicate.Path == nil || offer.Grant.Predicate.Path.Access != pathgrant.AccessRead {
+			t.Fatalf("%s: a read crossing must grant read only, got %+v", offer.Scope, offer.Grant.Predicate.Path)
 		}
 	}
 }
@@ -212,7 +209,7 @@ func TestCardNamesTheUncoveredCrossing(t *testing.T) {
 		ProjectID:         "project-1",
 		Title:             hitl.TitleAllowOnThisDevice,
 		Coverage:          hitl.CoverageReadsOf(covered),
-		GrantedPath:       &hitl.GrantedPathDelta{Path: covered},
+		Path:              &pathgrant.Path{Path: covered, Access: pathgrant.AccessRead},
 	}
 	_, err = store.UpsertGlobalGrant(grant)
 	testutil.FailErr(t, "UpsertGlobalGrant failed", err)
@@ -233,11 +230,11 @@ func TestCardNamesTheUncoveredCrossing(t *testing.T) {
 	}
 	// Outside-root read offers cover the parent folder of the uncovered path.
 	for _, offer := range g.GrantOffers(action, res) {
-		p := offer.Grant.GrantedPath
+		p := offer.Grant.Predicate.Path
 		if p == nil {
 			continue
 		}
-		if !pathgrant.Covers(pathgrant.Path{Path: p.Path, Access: pathgrant.AccessRead, Tree: p.Tree}, uncovered, pathgrant.AccessRead) {
+		if !pathgrant.Covers(*p, uncovered, pathgrant.AccessRead) {
 			t.Fatalf("offer %s mints a grant over %q, which does not cover %q", offer.ID, p.Path, uncovered)
 		}
 	}
@@ -412,7 +409,7 @@ func TestFilesystemLadderCompilesIntoAPlan(t *testing.T) {
 func grantedPathCount(option hitl.ApprovalOption) int {
 	n := 0
 	for _, delta := range option.Authority {
-		if delta.Kind == hitl.AuthorityGrantedPath {
+		if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
 			n++
 		}
 	}
@@ -436,7 +433,7 @@ func TestALeaseOnOnePathDoesNotCoverAnother(t *testing.T) {
 	created, err := g.ApplyGrant(hitl.ApprovalGrant{
 		ID:            "grant_tree",
 		Scope:         hitl.ApprovalGrantScopeChat,
-		Predicate:     hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryPath), Pattern: covered},
+		Predicate:     hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryPath), Pattern: covered, Path: &pathgrant.Path{Path: covered, Access: pathgrant.AccessRead, Tree: true}},
 		ChatSessionID: "chat-1",
 		ProjectID:     "proj-1",
 		Title:         hitl.TitleAllowForThisChat,
@@ -444,7 +441,6 @@ func TestALeaseOnOnePathDoesNotCoverAnother(t *testing.T) {
 		GrantedAt:     time.Now().UTC(),
 		ExpiresWhen:   hitl.ExpiresWhenChatDeleted,
 		ReaskWhen:     hitl.ReaskWhenOutsideFolder,
-		GrantedPath:   &hitl.GrantedPathDelta{Path: covered, Tree: true},
 	})
 	testutil.FailErr(t, "ApplyGrant failed", err)
 	if !created {
@@ -534,7 +530,7 @@ func TestMissingTargetStartsExactAndOffersAncestors(t *testing.T) {
 	if len(offers) == 0 {
 		t.Fatal("a missing target must still offer rungs")
 	}
-	if gp := offers[0].Grant.GrantedPath; gp == nil || gp.Tree || gp.Path != file {
+	if gp := offers[0].Grant.Predicate.Path; gp == nil || gp.Tree || gp.Path != file {
 		t.Fatalf("first rung must be exact target %q, got %+v", file, gp)
 	}
 }
@@ -557,12 +553,12 @@ func TestMissingTargetInExistingFolderOffersFileThenFolder(t *testing.T) {
 	if len(offers) == 0 {
 		t.Fatal("expected granted-path offers")
 	}
-	if gp := offers[0].Grant.GrantedPath; gp == nil || gp.Tree || gp.Path != file {
+	if gp := offers[0].Grant.Predicate.Path; gp == nil || gp.Tree || gp.Path != file {
 		t.Fatalf("first rung must be exact file %q, got %+v", file, gp)
 	}
 	sawFolder := false
 	for _, offer := range offers {
-		if gp := offer.Grant.GrantedPath; gp != nil && gp.Tree && gp.Path == folder {
+		if gp := offer.Grant.Predicate.Path; gp != nil && gp.Tree && gp.Path == folder {
 			sawFolder = true
 			break
 		}
@@ -605,7 +601,7 @@ func TestCredentialStoreReadAsksInsideAnAttachedHome(t *testing.T) {
 	}
 	wantPath := pathgrant.Canonical(path)
 	for _, offer := range g.GrantOffers(action, res) {
-		if offer.Grant.GrantedPath == nil || offer.Grant.GrantedPath.Tree || offer.Grant.GrantedPath.Path != wantPath {
+		if offer.Grant.Predicate.Path == nil || offer.Grant.Predicate.Path.Tree || offer.Grant.Predicate.Path.Path != wantPath {
 			t.Fatalf("credential read widened: %+v", offer)
 		}
 	}
@@ -625,7 +621,7 @@ func TestMultipleReadTargetsOfferOneCrossingHierarchy(t *testing.T) {
 		Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: t.TempDir(), SessionID: "chat"},
 	}
 	_, offers := filesystemCard(t, action)
-	if len(offers) == 0 || offers[0].Grant.GrantedPath == nil || offers[0].Grant.GrantedPath.Path != first || offers[0].Grant.GrantedPath.Tree {
+	if len(offers) == 0 || offers[0].Grant.Predicate.Path == nil || offers[0].Grant.Predicate.Path.Path != first || offers[0].Grant.Predicate.Path.Tree {
 		t.Fatalf("first rung must be exact selected target %q: %+v", first, offers)
 	}
 	var dirOffers []hitl.ApprovalGrantOffer

@@ -42,6 +42,7 @@ import (
 type capabilityReviewCheckpoints struct {
 	cannedWriteRootCheckpoints
 	requests      []hitl.CheckpointRequest
+	authority     *settings.RuleApprovalGate
 	write, read   *approvalstate.SandboxPathGrantRuntime
 	sockets       *approvalstate.SocketCapabilityRuntime
 	listen        *approvalstate.SandboxPortGrantRuntime
@@ -81,14 +82,17 @@ func (c *capabilityReviewCheckpoints) RequestCheckpoint(_ context.Context, req h
 
 func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta) {
 	switch delta.Kind {
-	case hitl.AuthorityWriteRootChat:
-		for _, path := range delta.WriteRoots {
-			c.write.GrantSessionWriteRoot(delta.ChatSession(), path)
-		}
-	case hitl.AuthorityReadPathChat:
-		if !c.omitRead {
-			for _, path := range delta.ReadPaths {
-				c.read.GrantSessionWriteRoot(delta.ChatSession(), path)
+	case hitl.AuthorityGenericGrant:
+		if delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+			if delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && c.omitRead {
+				return
+			}
+			if c.authority != nil {
+				grant := *delta.Grant
+				if !grant.Granted() {
+					grant.GrantedByPersonID = testutil.HostOwner().ID
+				}
+				_, _ = c.authority.ApplyGrant(grant)
 			}
 		}
 	case hitl.AuthoritySocketChat:
@@ -130,13 +134,19 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	t.Cleanup(func() { testutil.FailErr(t, "close fixture socket", listener.Close()) })
 	// A temporary home can already be writable under the default confinement.
 	write := filepath.Join(filepath.VolumeName(dir)+string(filepath.Separator), "capability-review", filepath.Base(dir), "build-state")
-	read := filepath.Join(t.TempDir(), "protected-config")
+	read := filepath.Join(fspath.CanonicalPath(t.TempDir()), "protected-config")
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create fixture approval store", err)
 	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	ruleGate := authority.(*settings.RuleApprovalGate)
+	writeRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+	readRT := approvalstate.NewSandboxPathGrantRuntime()
+	readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
 	c := &capabilityReviewCheckpoints{
 		cannedWriteRootCheckpoints: cannedWriteRootCheckpoints{approve: approve},
-		write:                      approvalstate.NewSandboxPathGrantRuntime(), read: approvalstate.NewSandboxPathGrantRuntime(), sockets: approvalstate.NewSocketCapabilityRuntime(),
+		authority:                  ruleGate,
+		write:                      writeRT, read: readRT, sockets: approvalstate.NewSocketCapabilityRuntime(),
 		listen: approvalstate.NewSandboxPortGrantRuntime(), loopback: approvalstate.NewSandboxPortGrantRuntime(),
 	}
 	broker := &WriteRootCheckpointBroker{Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
@@ -257,7 +267,7 @@ func TestInvocationCapabilityRejectionNeverExecutesOrInstalls(t *testing.T) {
 	if err == nil || f.invocations != 0 || len(f.checkpoints.requests) != 1 {
 		t.Fatalf("denied review: err=%v executions=%d reviews=%d", err, f.invocations, len(f.checkpoints.requests))
 	}
-	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID)) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID)) != 0 || len(f.checkpoints.sockets.AppliedGrants(f.context.Identity.SessionID)) != 0 {
+	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 || len(f.checkpoints.sockets.AppliedGrants(f.context.Identity.SessionID)) != 0 {
 		t.Fatal("denied review installed authority")
 	}
 }
@@ -297,7 +307,7 @@ func TestInvocationCapabilityInvalidSocketDoesNotPromptForPaths(t *testing.T) {
 	if err == nil || f.invocations != 0 || len(f.checkpoints.requests) != 0 {
 		t.Fatalf("invalid socket: err=%v executions=%d reviews=%d", err, f.invocations, len(f.checkpoints.requests))
 	}
-	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID)) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID)) != 0 {
+	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 {
 		t.Fatal("failed preparation installed path grants")
 	}
 }
@@ -455,10 +465,10 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	if len(f.checkpoints.requests) != 1 {
 		t.Fatalf("overlapping observations created %d reviews for one call", len(f.checkpoints.requests))
 	}
-	if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+	if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID, ""); len(roots) != 0 {
 		t.Fatalf("pending approval installed write roots: %v", roots)
 	}
-	if paths := f.checkpoints.read.SessionWriteRoots(in.SessionID); len(paths) != 0 {
+	if paths := f.checkpoints.read.SessionWriteRoots(in.SessionID, ""); len(paths) != 0 {
 		t.Fatalf("pending approval installed read paths: %v", paths)
 	}
 }
@@ -510,7 +520,10 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 				t.Fatalf("unexpected folder review: %+v", plan.Subject.Targets)
 			}
 			option, ok := plan.Option(plan.RecommendedOptionID)
-			if !ok || len(option.Authority) != 1 || !slices.Equal(option.Authority[0].WriteRoots, []string{wantRoot}) {
+			if !ok || len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGenericGrant ||
+				option.Authority[0].Grant == nil || option.Authority[0].Grant.Predicate.Path == nil ||
+				option.Authority[0].Grant.Predicate.Path.Path != wantRoot ||
+				option.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessWrite {
 				t.Fatalf("unexpected proposed write authority: %+v", option)
 			}
 			creation := option.Authority[0].CreateDirectories
@@ -520,7 +533,7 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 			if _, err := os.Lstat(target); !os.IsNotExist(err) {
 				t.Fatalf("pending approval created the directory: %v", err)
 			}
-			if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+			if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID, ""); len(roots) != 0 {
 				t.Fatalf("pending approval installed write roots: %v", roots)
 			}
 		})
@@ -645,7 +658,10 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 					plan.Subject.Targets, wantRoot, tc.directory)
 			}
 			opt, ok := plan.Option(plan.RecommendedOptionID)
-			if !ok || len(opt.Authority) != 1 || !slices.Equal(opt.Authority[0].WriteRoots, []string{wantRoot}) {
+			if !ok || len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGenericGrant ||
+				opt.Authority[0].Grant == nil || opt.Authority[0].Grant.Predicate.Path == nil ||
+				opt.Authority[0].Grant.Predicate.Path.Path != wantRoot ||
+				opt.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessWrite {
 				t.Fatalf("unexpected proposed write authority: %+v", opt)
 			}
 			creation := opt.Authority[0].CreateDirectories

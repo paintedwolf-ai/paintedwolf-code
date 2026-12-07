@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -156,8 +157,9 @@ func TestProjectWriteRootOnlyAppliesToOriginatingProject(t *testing.T) {
 	global, _, _ := testSettingsPaths(t)
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	root := filepath.Join(t.TempDir(), "writes")
-	grant := durableGrant(settings.ApprovalCategoryWriteRoot, root, hitl.ApprovalGrantScopeProject, "proj-1")
+	root := pathgrant.Canonical(filepath.Join(t.TempDir(), "writes"))
+	grant := durableGrant(settings.ApprovalCategoryPath, root, hitl.ApprovalGrantScopeProject, "proj-1")
+	grant.Path = &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
 	_, err = store.UpsertGlobalGrant(grant)
 	testutil.FailErr(t, "UpsertGlobalGrant", err)
 	if got := store.WriteRootsForProject("proj-1"); len(got) != 1 || got[0] != root {
@@ -172,8 +174,9 @@ func TestDeviceWriteRootAppliesAcrossProjects(t *testing.T) {
 	global, _, _ := testSettingsPaths(t)
 	store, err := settings.NewApprovalStoreAt(global)
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	root := filepath.Join(t.TempDir(), "writes")
-	grant := durableGrant(settings.ApprovalCategoryWriteRoot, root, hitl.ApprovalGrantScopeDevice, "proj-1")
+	root := pathgrant.Canonical(filepath.Join(t.TempDir(), "writes"))
+	grant := durableGrant(settings.ApprovalCategoryPath, root, hitl.ApprovalGrantScopeDevice, "proj-1")
+	grant.Path = &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
 	_, err = store.UpsertGlobalGrant(grant)
 	testutil.FailErr(t, "UpsertGlobalGrant", err)
 	for _, id := range []string{"proj-1", "proj-2"} {
