@@ -3,11 +3,7 @@ package capabilityadmin
 import (
 	"context"
 	"fmt"
-<<<<<<< HEAD
 	"path/filepath"
-	"time"
-=======
->>>>>>> dad6ef27bc
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"

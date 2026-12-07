@@ -97,13 +97,12 @@ function PathAccessRow(props: {
       >
         <For each={segments()}>
           {(_, segIndex) => {
-            const j = segIndex();
-            const fullPath = () => joinPathSegments(segments(), j);
-            const inGrant = () => j <= pickIndex();
-            const isPicked = () => j === pickIndex();
-            const isLocked = () => Boolean(props.subject.exact && j !== lastIndex());
-            const rungForSeg = () => segmentIndexToRung(segments(), j);
-            const label = () => segmentButtonLabel(segments(), j, Boolean(props.subject.folder));
+            const fullPath = () => joinPathSegments(segments(), segIndex());
+            const inGrant = () => segIndex() <= pickIndex();
+            const isPicked = () => segIndex() === pickIndex();
+            const isLocked = () => Boolean(props.subject.exact && segIndex() !== lastIndex());
+            const rungForSeg = () => segmentIndexToRung(segments(), segIndex());
+            const label = () => segmentButtonLabel(segments(), segIndex(), Boolean(props.subject.folder));
             return (
               <button
                 type="button"
@@ -114,11 +113,11 @@ function PathAccessRow(props: {
                   isLocked() ? "den-approval-path-seg--locked" : "",
                 ]}
                 data-path-index={props.index}
-                data-seg={j}
+                data-seg={segIndex()}
                 data-rung={rungForSeg()}
                 aria-label={fullPath()}
                 aria-pressed={isPicked() ? "true" : "false"}
-                title={fullPath()}
+                data-tip={fullPath()}
                 disabled={props.disabled || isLocked()}
                 onClick={() => props.onSelectRung(rungForSeg())}
               >
@@ -137,7 +136,6 @@ function PathAccessRow(props: {
         <span class="den-approval-path-allow-label">{props.allowLabel}</span>
         <span
           class="den-approval-path-scope-now"
-          aria-live="polite"
           data-testid={`approval-path-scope-${props.index}`}
         >
           {scopeWords()}

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApprovalPathSubject } from "../../api/types.ts";
@@ -155,7 +155,7 @@ describe("PathAccessCard (UA05 / D19)", () => {
     // Open duration menu and pick 1 day -> sends path_access_day with pathRungs: [1].
     fireEvent.click(view.getByTestId("approval-grant-face"));
     flush();
-    const dayItem = view.getByRole("menuitem", { name: /Allow for 1 day/ });
+    const dayItem = screen.getByRole("menuitem", { name: /Allow for 1 day/ });
     expect(dayItem.textContent).toContain("/private/tmp/pw-ua/");
     fireEvent.click(dayItem);
     flush();
