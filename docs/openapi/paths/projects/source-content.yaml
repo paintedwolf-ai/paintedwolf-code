@@ -57,7 +57,7 @@ paths:
         in: query
         required: false
         description: |
-          Worker workspace key (UUIDv5) of a private working lane in the
+          Worker workspace key (UUIDv5) for a worker's own copy of the project in the
           request's session family. Strict resolution with no project fallback.
         schema:
           type: string
@@ -464,7 +464,7 @@ paths:
       - name: workspace_key
         in: query
         required: false
-        description: Worker workspace key (UUIDv5) of a private working lane in the session family
+        description: Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family
         schema:
           type: string
           format: uuid

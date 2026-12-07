@@ -42,7 +42,7 @@ type VerifiedLiveFileOpenTarget = {
   selectCheckout?: boolean;
 };
 
-/** Typed target for a read-only file inside a private worker working lane (D12, D15). */
+/** Typed target for a read-only file inside a worker's own copy of the project. */
 export type WorkerFileTarget = {
   kind: "worker";
   projectId: string;

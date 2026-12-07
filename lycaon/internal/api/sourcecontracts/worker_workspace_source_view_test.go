@@ -33,7 +33,7 @@ func createTreeViewForTest(t *testing.T, srv *hostapi.Server, p *wire.Project, w
 		Tree: &wire.SourceTreeViewCreate{
 			Kind:        "tree",
 			OperationID: uuid.NewString(),
-			ClientID:    "ww05-test-client",
+			ClientID:    "worker-tree-test-client",
 			WorkspaceID: workspaceID,
 			Intent:      intent,
 		},
@@ -115,8 +115,8 @@ func applyTreeCommandForTest(t *testing.T, srv *hostapi.Server, projectID, viewI
 	return *out.Tree
 }
 
-func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndD28ChatSwitch(t *testing.T) {
-	database := testdbfixture.Open(t, "ww05_http.db")
+func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) {
+	database := testdbfixture.Open(t, "worker_tree_http.db")
 	queue := worker.NewSQLServices(database, 1).Queue
 	projects := project.NewSQLRegistry(database)
 	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
@@ -134,7 +134,7 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndD28ChatSwitch(t *testing.
 	rootID := p.Roots[0].ID
 
 	// Two chats in the same project with identical (empty) outside locations,
-	// each owning a distinct private worker workspace (D28).
+	// each owning a distinct worker workspace.
 	chat1 := contractfixture.CreateSessionForProject(t, srv, p.ID)
 	chat2 := contractfixture.CreateSessionForProject(t, srv, p.ID)
 
@@ -235,7 +235,7 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndD28ChatSwitch(t *testing.
 		t.Fatalf("malformed workspace_key locate = %d %s, want 400", badLocRec.Code, badLocRec.Body.String())
 	}
 
-	// 4. D29: write a new file into branch1 and emit a worker-kind sourcefeed event -> disclosed workspace refreshes!
+	// 4. Write a new file into branch1 and emit a worker-kind sourcefeed event -> disclosed workspace refreshes!
 	testutil.FailErr(t, "write live file", os.WriteFile(filepath.Join(branch1, "live-update.ts"), []byte("live\n"), 0o644))
 	sourcefeed.Emit(t.Context(), sourcefeed.Change{
 		ProjectID:     p.ID,
@@ -247,7 +247,7 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndD28ChatSwitch(t *testing.
 		Origin:        wire.SourceChangeOriginAgent,
 		JobID:         job1,
 	})
-	testutil.WaitFor(t, "D29 worker-kind source event refreshes disclosed workspace", func() bool {
+	testutil.WaitFor(t, "worker-kind source event refreshes disclosed workspace", func() bool {
 		pid, _ := acquireTreePresentationForTest(t, srv, p.ID, view.ID)
 		f := readTreeFrameForTest(t, srv, p.ID, view.ID, pid, nil)
 		for _, row := range f.Rows {
@@ -258,7 +258,7 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndD28ChatSwitch(t *testing.
 		return false
 	})
 
-	// 5. D28: switch chat to chat2 (equal outside locations = empty, different workers) -> alpha replaced by beta!
+	// 5. Switch chat to chat2 (equal outside locations = empty, different workers) -> alpha replaced by beta!
 	view = applyTreeCommandForTest(t, srv, p.ID, view.ID, view.IntentRevision, wire.SourceTreeCommand{
 		SelectChat: &wire.SourceTreeSelectChat{
 			Kind:   "select_chat",
@@ -266,20 +266,20 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndD28ChatSwitch(t *testing.
 		},
 	})
 	if len(view.WorkerWorkspaces) != 1 || view.WorkerWorkspaces[0].WorkspaceKey != key2 {
-		t.Fatalf("after D28 chat switch: worker_workspaces = %+v, want only key2", view.WorkerWorkspaces)
+		t.Fatalf("after chat switch: worker_workspaces = %+v, want only key2", view.WorkerWorkspaces)
 	}
 	pres2, _ := acquireTreePresentationForTest(t, srv, p.ID, view.ID)
 	frame2 := readTreeFrameForTest(t, srv, p.ID, view.ID, pres2, nil)
 	var sawBeta bool
 	for _, row := range frame2.Rows {
 		if row.WorkspaceKey == key1 {
-			t.Fatalf("chat1 worker leaked into chat2 tree after D28 switch: %+v", row)
+			t.Fatalf("chat1 worker leaked into chat2 tree after chat switch: %+v", row)
 		}
 		if row.Kind == "workspace" && row.WorkspaceKey == key2 && row.WorkspaceState == wire.WorkerWorkspaceStateReady {
 			sawBeta = true
 		}
 	}
 	if !sawBeta {
-		t.Fatalf("expected chat2 worker beta in frame after D28 switch: %+v", frame2.Rows)
+		t.Fatalf("expected chat2 worker beta in frame after chat switch: %+v", frame2.Rows)
 	}
 }

@@ -136,7 +136,7 @@ components:
         workspace_key:
           type: string
           format: uuid
-          description: Worker workspace key when this read was served from a private worker lane.
+          description: Worker workspace key when this read was served from a worker's own copy of the project.
         incarnation:
           type: string
           description: Opaque incarnation token of the worker workspace at read time.

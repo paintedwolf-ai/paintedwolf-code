@@ -173,7 +173,7 @@ export function FilesTree(props: FilesTreeProps) {
       // Expand the restored workspace row so the person immediately sees its tree.
       await disclose(workspaceKey, ".", true, false, workspaceKey).catch(() => undefined);
     } catch {
-      // Inline error state is rendered on the workspace row (D10).
+      // Inline error state is rendered on the workspace row.
     }
   };
   const retryWorkspace = async (_workspaceKey: string) => {

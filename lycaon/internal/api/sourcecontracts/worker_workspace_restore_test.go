@@ -32,7 +32,7 @@ import (
 )
 
 func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
-	database := testdbfixture.Open(t, "ww04_restore.db")
+	database := testdbfixture.Open(t, "worker_workspace_restore.db")
 	reg := branchgen.New()
 	branchesDir := enginepaths.WorkerBranchesRootUnder(db.DataDir(database))
 	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
@@ -203,7 +203,7 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 }
 
 func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.T) {
-	database := testdbfixture.Open(t, "ww04_restore_opaque.db")
+	database := testdbfixture.Open(t, "worker_workspace_restore_opaque.db")
 	dataDir := db.DataDir(database)
 	reg := branchgen.New()
 	branchesDir := enginepaths.WorkerBranchesRootUnder(dataDir)

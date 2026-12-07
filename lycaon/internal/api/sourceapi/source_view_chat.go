@@ -15,7 +15,7 @@ func (view *sourceView) outsideLocations() []wire.SourceChatLocation {
 }
 
 // selectTreeChat replaces the appended outside roots and worker workspaces
-// under the current intent journal (D28).
+// under the current intent journal.
 func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID string) error {
 	project, err := s.ProjectRegistry.Get(ctx, view.scope.Project)
 	if err != nil {

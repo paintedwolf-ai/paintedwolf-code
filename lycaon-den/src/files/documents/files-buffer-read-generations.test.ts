@@ -45,7 +45,7 @@ function workerSource(content: string, sha256: string): ProjectSourceReadRespons
   };
 }
 
-describe("worker document read generations (D22)", () => {
+describe("worker document read generations", () => {
   beforeEach(() => {
     clearFilesStoresForTests();
     sharedBufferLoadRequests.clear();

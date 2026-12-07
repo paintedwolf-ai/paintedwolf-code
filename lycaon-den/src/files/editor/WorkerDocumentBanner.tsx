@@ -32,7 +32,7 @@ export type WorkerDocumentBannerProps = {
   onReload?: () => void;
 };
 
-/** Read-only document chrome for private worker workspace files (D12, D15, D21, D22). */
+/** Read-only document chrome for files in a worker's own copy of the project. */
 export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
   const [copiedPath, setCopiedPath] = createSignal(false);
 

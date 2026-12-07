@@ -87,12 +87,12 @@ components:
       - path
       - display_path
       additionalProperties: false
-      description: A read-only file from a private worker workspace shown in a visible viewer (D16).
+      description: A read-only file from a worker workspace shown in a visible viewer.
       properties:
         workspace_key:
           type: string
           format: uuid
-          description: Worker workspace key addressing the private worker working lane.
+          description: Worker workspace key addressing the worker workspace.
         worker_name:
           type: string
           minLength: 1
@@ -134,11 +134,11 @@ components:
         workspace_key:
           type: string
           format: uuid
-          description: Worker workspace key when the path belongs to a private worker working lane (D16).
+          description: Worker workspace key when the path belongs to a worker workspace.
         worker_name:
           type: string
           minLength: 1
-          description: Worker session name when the path belongs to a private worker working lane (D16).
+          description: Worker session name when the path belongs to a worker workspace.
     ViewLocation:
       x-go-generate: true
       type: object

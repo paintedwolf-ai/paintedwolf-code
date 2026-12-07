@@ -171,7 +171,7 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	})
 	testutil.FailErr(t, "seed worker on tree", err)
 
-	// Exercise D29 notice & lifecycle handlers directly while worker is present.
+	// Exercise worker notice & lifecycle handlers directly while worker is present.
 	server.Trees.handleWorkerSourceNotice(view, sourcefeed.Notice{
 		WorkspaceKind: wire.SourceWorkspaceKindWorker,
 		WorkerIDs:     []string{"job-1"},
@@ -232,7 +232,7 @@ func (r *testStaticWorkerResolver) ResolveLive(_ context.Context, _, _ string) (
 	}, nil
 }
 
-func TestSecondChatEventsDoZeroDescriptorReadsAndZeroEnumerationsV2(t *testing.T) {
+func TestSecondChatEventsDoZeroDescriptorReadsAndZeroEnumerations(t *testing.T) {
 	server := newSourceHandlerFixture(t)
 	p := sourceViewFixtureProject(t, server)
 	owner := testutil.HostOwner()
@@ -260,7 +260,7 @@ func TestSecondChatEventsDoZeroDescriptorReadsAndZeroEnumerationsV2(t *testing.T
 	req := wire.SourceTreeViewCreate{
 		Kind:        "tree",
 		OperationID: uuid.NewString(),
-		ClientID:    "window:v2-scope",
+		ClientID:    "window:chat-scope",
 		WorkspaceID: p.WorkspaceID(),
 		Intent:      wire.SourceTreeIntent{ChatID: chat1ID, IncludeWorkers: true},
 	}
@@ -369,7 +369,7 @@ func TestShellWriteWithoutSourceNoticeAppearsAfterRoundFinishedEvent(t *testing.
 	req := wire.SourceTreeViewCreate{
 		Kind:        "tree",
 		OperationID: uuid.NewString(),
-		ClientID:    "window:shell-d29",
+		ClientID:    "window:shell-refresh",
 		WorkspaceID: p.WorkspaceID(),
 		Intent:      wire.SourceTreeIntent{ChatID: chatID, IncludeWorkers: true},
 	}
@@ -413,7 +413,7 @@ func TestShellWriteWithoutSourceNoticeAppearsAfterRoundFinishedEvent(t *testing.
 		return false
 	})
 
-	// Simulate a shell write directly to disk with NO worker-kind sourcefeed event (D29).
+	// Simulate a shell write directly to disk with NO worker-kind sourcefeed event.
 	testutil.FailErr(t, "shell write", os.WriteFile(filepath.Join(branchDir, "shell-output.txt"), []byte("from shell\n"), 0o600))
 
 	// Round-finished lifecycle event triggers refresh of the disclosed binding, surfacing the shell write.
