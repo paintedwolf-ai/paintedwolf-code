@@ -108,7 +108,7 @@ func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools
 		return tools.LocalListenResult{Authorized: true, Ports: covered}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
-		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{Port: 0, Listen: true}}); err != nil {
+		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{AnyPort: true, Listen: true}}); err != nil {
 			return out, err
 		}
 		return tools.LocalListenResult{Authorized: true}, nil
@@ -171,7 +171,7 @@ func (b *LocalNetworkCheckpointBroker) AwaitLoopback(ctx context.Context, in too
 		return tools.LoopbackConnectResult{Authorized: true, Ports: covered}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
-		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{Port: 0, Connect: true}}); err != nil {
+		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{AnyPort: true, Connect: true}}); err != nil {
 			return out, err
 		}
 		return tools.LoopbackConnectResult{Authorized: true}, nil
@@ -244,7 +244,7 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 		return tools.LocalNetworkResult{Authorized: true}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
-		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{Port: 0, Listen: true, Connect: true}}); err != nil {
+		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, []hitl.LocalPort{{AnyPort: true, Listen: true, Connect: true}}); err != nil {
 			return out, err
 		}
 		return tools.LocalNetworkResult{Authorized: true}, nil

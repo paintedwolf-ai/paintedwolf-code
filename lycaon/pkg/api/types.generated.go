@@ -549,8 +549,10 @@ type ApprovalGrant struct {
 
 // ApprovalGrantLocalPort
 type ApprovalGrantLocalPort struct {
-	// Local TCP/UDP port number; 0 means any local port.
-	Port int `json:"port"`
+	// Specific local TCP/UDP port number (1-65535); mutually exclusive with any_port.
+	Port int `json:"port,omitempty"`
+	// True when the grant permits any local port; mutually exclusive with a specific port.
+	AnyPort bool `json:"any_port,omitempty"`
 	// True when the grant permits binding/accepting on this port.
 	Listen bool `json:"listen,omitempty"`
 	// True when the grant permits connecting to this port on loopback.

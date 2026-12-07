@@ -44,7 +44,7 @@ func TestPortGrantRuntimeViewSemantics(t *testing.T) {
 	}
 
 	// One unrestricted grant (port 0) covers any port for its direction only.
-	grants["chat"] = append(grants["chat"], hitl.LocalPort{Port: 0, Listen: true})
+	grants["chat"] = append(grants["chat"], hitl.LocalPort{AnyPort: true, Listen: true})
 	if granted, ports := listenRT.SessionPorts("chat"); !granted || ports != nil {
 		t.Fatalf("unnarrowed listen grant: granted=%v ports=%v", granted, ports)
 	}
