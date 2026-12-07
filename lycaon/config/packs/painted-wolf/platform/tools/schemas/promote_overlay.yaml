@@ -5,7 +5,7 @@ schema:
   properties:
     overlay_id:
       type: string
-      description: The result handle from the worker's result notice or the roster.
+      description: Result handle from the worker notice or roster.
     resolutions:
       type: array
       description: One object per conflicting path; put action, content or hunks beside path
@@ -14,12 +14,12 @@ schema:
         additionalProperties: false
         properties:
           path:
-            description: "Session-folder-relative conflict path (key matching the overlay's changed paths, not an addressed path)."
+            description: "Session-folder-relative conflict path matching the overlay's changed paths (not an addressed path)."
             type: string
           action:
             type: string
             enum: [keep_both, keep_theirs, keep_ours, drop]
-            description: keep_both=union · keep_theirs=worker · keep_ours=primary · drop=leave the project's path as it is
+            description: keep_both=union · keep_theirs=worker · keep_ours=primary · drop=leave project path as-is
           content:
             type: string
             description: Optional — your own merged file (overrides action)
@@ -45,16 +45,16 @@ schema:
       type: array
       items:
         type: string
-      description: Paths or folders to leave as they are in the project; a folder covers everything below it. A dropped path is reported as `dropped` and nothing is created or removed for it.
+      description: Paths or folders to leave as-is in the project; a folder covers everything below it. Reported as `dropped`; nothing is created or removed.
     detail:
       type: string
       enum: [hunks, full]
-      description: Conflict payload shape — hunks (default) omits full base/primary/branch bodies; full includes them inline
+      description: Conflict shape — hunks (default) omits full bodies; full includes them inline
     syntax_override_reason:
       type: string
       minLength: 1
       maxLength: 1024
       pattern: '\S'
-      description: Recorded reason to override final syntax validation for this call. Other mutation checks still apply.
+      description: Reason to override final syntax validation for this call; other checks still apply.
   required: [overlay_id]
   additionalProperties: false
