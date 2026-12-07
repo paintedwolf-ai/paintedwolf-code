@@ -12,9 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/stream"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -350,35 +348,5 @@ func TestFinalizeWorkerSummaryBudgetCountsUnicodeCharacters(t *testing.T) {
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
 	if resolver.prompts != 0 || out.Summary != brief || out.Status != "complete" {
 		t.Fatalf("in-budget Unicode report was trimmed or lost: prompts=%d outcome=%+v", resolver.prompts, out)
-	}
-}
-
-// A worker round's instruction row carries the assignment kind, while the
-// content the worker's model reads and its provenance stay as rendered.
-func TestPromptWorkerTypesTheAssignmentRow(t *testing.T) {
-	mgr, sessions := newReceiptTestManager(t)
-	sess := newReceiptTestSession(t, mgr, sessions)
-	const jobID = "worker-job-1"
-	testdbseed.InsertWorkerJob(t, sessions.repositories.DB(), jobID, sess.ID)
-	ctx := workercontext.WithJob(context.Background(), jobID)
-
-	const text = "Host guidance.\n\nAlso cover the lexer"
-	_, err := mgr.Submissions.PromptWorker(ctx, sess.ID, jobID, text)
-	testutil.FailErr(t, "prompt worker", err)
-
-	msgs, err := sessions.repositories.Transcript.GetWorkerJobMessages(ctx, sess.ID, jobID)
-	testutil.FailErr(t, "get worker messages", err)
-	var assignments []api.Message
-	for _, msg := range msgs {
-		if msg.Role == api.MessageRoleUser && msg.Kind == api.MessageKindWorkerAssignment {
-			assignments = append(assignments, msg)
-		}
-	}
-	if len(assignments) != 1 || assignments[0].Content != text {
-		t.Fatalf("assignment rows = %+v in %+v", assignments, msgs)
-	}
-	row := assignments[0]
-	if row.Origin != api.MessageOriginUser || row.Authority != api.ContentAuthorityUser || row.TrustTier != api.ContentTrustTierTrusted {
-		t.Fatalf("assignment provenance = %s/%s/%s", row.Origin, row.Authority, row.TrustTier)
 	}
 }

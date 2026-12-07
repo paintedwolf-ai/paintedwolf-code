@@ -1,7 +1,6 @@
 package history
 
 import (
-	"slices"
 	"testing"
 	"time"
 
@@ -61,7 +60,12 @@ func TestTypedCoordinatorRowsLeaveTheWorkerRequestUnchanged(t *testing.T) {
 	if len(untyped) <= len(workerCoordinatorTranscript(false)) {
 		t.Fatalf("untyped request has %d messages", len(untyped))
 	}
-	if !slices.Equal(typed, untyped) {
-		t.Fatalf("typed rows changed the worker request:\ntyped   %q\nuntyped %q", typed, untyped)
+	if len(typed) != len(untyped) {
+		t.Fatalf("typed rows changed the worker request from %d to %d messages", len(untyped), len(typed))
+	}
+	for i := range typed {
+		if typed[i] != untyped[i] {
+			t.Fatalf("typed rows changed request message %d:\ntyped   %s\nuntyped %s", i, typed[i], untyped[i])
+		}
 	}
 }
