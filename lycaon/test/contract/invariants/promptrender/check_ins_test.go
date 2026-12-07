@@ -59,17 +59,11 @@ func profileTools(p sandbox.ToolProfile) []string {
 	return out
 }
 
-// rosterRows maps each agent id to its roster row.
+// rosterRows maps each agent id to its roster row and the lines under it.
 func rosterRows(text string) map[string]string {
 	rows := map[string]string{}
-	for _, line := range strings.Split(text, "\n") {
-		rest, ok := strings.CutPrefix(line, "- **`")
-		if !ok {
-			continue
-		}
-		if id, _, ok := strings.Cut(rest, "`**"); ok {
-			rows[id] = line
-		}
+	for _, b := range splitRosterClaims(text).rows {
+		rows[b.agentID] = b.text
 	}
 	return rows
 }
@@ -153,8 +147,8 @@ func TestAssignmentCheckInsFollowCatalog(t *testing.T) {
 	coords, err := cachedCoordinatorReps()
 	contractcheck.FailErr(t, "coordinator reps", err)
 	for _, cr := range coords {
-		if v, ok := cr.auth.Reader.Facts()["check_ins"].([]map[string]any); ok && len(v) > 0 {
-			t.Errorf("coordinator %s has check_ins %v", cr.state.ID, v)
+		if v, ok := cr.auth.Reader.Facts()["worker_check_ins"].([]map[string]any); ok && len(v) > 0 {
+			t.Errorf("coordinator %s has worker_check_ins %v", cr.state.ID, v)
 		}
 	}
 	workers, err := cachedWorkerReps()
@@ -200,7 +194,7 @@ func TestAssignmentCheckInsFollowCatalog(t *testing.T) {
 		base, err := engine.Render(t.Context(), "inject/worker-task-assignment.md", vars)
 		contractcheck.FailErr(t, "render base assignment", err)
 		plan := append(append(wr.auth.Reader.Offered(), wr.auth.Reader.Requestable()...), addedCheckIn)
-		vars["check_ins"] = prompts.CheckInVars(prompts.CheckInsFrom(plan, added))
+		vars["worker_check_ins"] = prompts.CheckInVars(prompts.CheckInsFrom(plan, added))
 		withAdded, err := engine.Render(t.Context(), "inject/worker-task-assignment.md", vars)
 		contractcheck.FailErr(t, "render assignment with added check-in", err)
 		if got, want := namedCheckIns(withAdded, added), catalogCheckIns(plan, added); !slices.Equal(got, want) || base == withAdded {

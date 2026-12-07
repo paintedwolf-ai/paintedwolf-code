@@ -65,9 +65,6 @@ facts:
   - name: card_only_tools
     type: "[]string"
     states: Surface card tool list when the surface offers a fixed read-only floor.
-  - name: check_ins
-    type: "[]map[string]any"
-    states: Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators.
   - name: command_external_hidden
     type: bool
     states: The explicit external selector on command is hidden for this session.
@@ -275,6 +272,9 @@ facts:
   - name: web_search_enabled
     type: bool
     states: Web search and fetch are enabled for this session.
+  - name: worker_check_ins
+    type: "[]map[string]any"
+    states: Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators.
   - name: write_globs
     type: "[]string"
     states: Writable path globs for this reader scope.
