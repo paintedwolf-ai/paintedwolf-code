@@ -504,6 +504,7 @@ describe("SessionTranscript tools and progress", () => {
       '[data-testid="activity-span-card"] > .den-transcript-disclosure-header',
     );
     flush(() => spanToggle?.click());
+    await Promise.resolve();
     const cardBefore = container.querySelector('[data-testid="action-card"]')?.textContent;
     expect(cardBefore).toContain("Start worker");
     expect(cardBefore).toContain("trend-researcher");
