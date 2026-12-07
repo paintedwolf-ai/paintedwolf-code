@@ -8,10 +8,10 @@ import sqlite3
 import time
 from uuid import UUID, uuid4
 
-from .app import InstalledApp
+from .app import InstalledApp, process_identity
 from .desktop_ui import DesktopUI, interactive_window
 from .products import require_owned_guest
-from .records import CaseFailed
+from .records import CaseFailed, CaseUnavailable
 from . import recovery_capture, recovery_corpus
 
 
@@ -43,7 +43,8 @@ def restored(directory, manifest, expected):
 
 
 def run(binding):
-    if binding['case_inputs']['recovery'] != {'format_version': 1, 'fixture': 'released-corpus-1.0.2'}:
+    requested = binding['case_inputs']['recovery']
+    if requested != {'format_version': 1, 'fixture': 'released-corpus-1.0.2'} or type(requested['format_version']) is not int:
         raise ValueError('unknown installed interrupted recovery fixture')
     require_owned_guest(binding)
     directory = Path.home() / '.config/paintedwolf'
@@ -61,6 +62,12 @@ def run(binding):
         if migrated <= before_revision or name != original_name or retried.request('GET', '/health')['status'] != 200:
             raise CaseFailed('normal restart did not migrate and preserve the released project')
         point = published(recovery, partial, source, migrated)
+    engine = retried.observations['engine_identity']
+    try:
+        if process_identity(engine['pid'])['start_time_ticks'] == engine['start_time_ticks']:
+            raise CaseUnavailable('migrated installed engine still owns the recovery fixture')
+    except (FileNotFoundError, ProcessLookupError):
+        pass
     marker = 'recovery-negative-control-' + uuid4().hex
     recovery_corpus.incompatible_copy(directory, manifest, migrated, original_name, marker)
     restore = InstalledApp(binding)
