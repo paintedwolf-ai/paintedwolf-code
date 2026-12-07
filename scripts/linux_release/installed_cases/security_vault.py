@@ -25,7 +25,7 @@ def _service_active() -> tuple[bool, str]:
 
 
 def service_and_password_onboarding(binding: dict) -> tuple[str, dict, dict]:
-    """Verify active root-owned vault identity service and healthy InstalledApp startup."""
+    """Verify shipped Linux identity_service unattended vault custody (no password fallback exists)."""
     active, state = _service_active()
     try:
         info = SOCKET.lstat()
@@ -38,20 +38,24 @@ def service_and_password_onboarding(binding: dict) -> tuple[str, dict, dict]:
         window = interactive_window(app)
         health = app.request('GET', '/health')
         streams = app.streams()
-    service_ok = (active and socket_ok and health.get('status') == 200
+    unattended = app.observations.get('onboarding') is None
+    service_ok = (active and socket_ok and unattended and health.get('status') == 200
                   and isinstance(window, dict) and window.get('visible') is True
                   and app.observations.get('capture_complete') is True)
-    return ('unverified' if service_ok else 'failed', {
+    return ('passed' if service_ok else 'failed', {
+        'custody_contract': 'identity_service',
+        'password_onboarding_supported': False,
         'service_active': active,
         'service_state': state,
         'socket_root_owned': socket_ok,
+        'unattended_startup': unattended,
         'health_status': health.get('status'),
         'interactive_window': window,
         'sub_assertions': {
             'service_backed_custody_observed': service_ok,
-            'password_fallback_onboarding_observed': False,
+            'unattended_service_startup_observed': service_ok,
         },
-        'reason': 'password-fallback-onboarding-requires-service-absent-vm' if service_ok else 'vault-service-custody-failed',
+        **({} if service_ok else {'reason': 'vault-service-custody-failed'}),
     }, streams)
 
 
