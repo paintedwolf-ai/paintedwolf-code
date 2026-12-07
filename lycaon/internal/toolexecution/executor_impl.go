@@ -386,10 +386,6 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	tc.Files.FileChangeReview = e.Boundary.fileChangeReviewer(tool, args, tc)
 	tc.Invocation.EntryTool = tool
 	ctx = egressgate.WithReviewedRecipients(ctx)
-	ctx, args, tc, err = e.reviewProgramCallCapabilities(ctx, tool, profileID, args, tc)
-	if err != nil {
-		return "", err
-	}
 	out, err := e.Metadata.registry.Run(ctx, tool, args, tc)
 	if tr := toolrejection.AsToolReject(err); tr != nil {
 		return out, e.Rejections.settleReject(ctx, tool, profileID, args, toolrejection.CompleteFailureMetadata(tr, tool, tc.Invocation.Contract.Owner))

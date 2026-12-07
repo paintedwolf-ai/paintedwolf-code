@@ -138,8 +138,6 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 	af := newAskComposedFixture(t)
 	af.askMode = false
 	af.sessionMode = api.SessionModeAgent
-	// programtest.New pins LYCAON_SANDBOX_NETWORK=deny; restore default mediated network so direct_ip requests are evaluated normally.
-	t.Setenv("LYCAON_SANDBOX_NETWORK", "")
 
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
@@ -365,11 +363,14 @@ func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 			capReq["read_path"] = paths
 		}
 		if withDirectIP {
+			t.Setenv("LYCAON_SANDBOX_NETWORK", "")
 			dip := map[string]any{}
 			if withKnownHost {
 				dip["declared_destinations"] = []any{fmt.Sprintf("pipe-%d.example.test", iter)}
 			}
 			capReq["direct_ip"] = dip
+		} else {
+			t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 		}
 		if withHostExec {
 			capReq["host_execution"] = true

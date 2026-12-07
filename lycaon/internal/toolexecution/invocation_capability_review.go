@@ -25,6 +25,7 @@ import (
 type capabilityReviewRootsKey struct{}
 type capabilityReviewSecretKey struct{}
 type preInvokeToolPolicyApprovedKey struct{}
+type preInvokeToolPolicyCaptureKey struct{}
 
 // Secret targets remain available until every capability replays the held subject.
 func approveCapabilitySecretPermission(ctx context.Context, tc tools.ToolContext, permission *hitl.SecretPermission) {
@@ -33,11 +34,17 @@ func approveCapabilitySecretPermission(ctx context.Context, tc tools.ToolContext
 	}
 }
 
+type preInvokeToolPolicyApproved struct {
+	final    *hitl.CheckpointResponse
+	approval *hitl.ApprovalResult
+}
+
 type preparedPreInvokeCollection struct {
-	reviews          []*hitl.PreparedApproval
-	pendingEgress    []preRunEgressApproval
-	toolPolicyReview *hitl.PreparedApproval
-	secretPermission *hitl.SecretPermission
+	reviews            []*hitl.PreparedApproval
+	pendingEgress      []preRunEgressApproval
+	toolPolicyReview   *hitl.PreparedApproval
+	toolPolicyApproval *hitl.ApprovalResult
+	secretPermission   *hitl.SecretPermission
 }
 
 // reviewPreInvokeApprovals runs every pre-run gate in preparation mode, refuses
@@ -122,7 +129,10 @@ func (e *Executor) reviewPreInvokeApprovals(
 	}
 	e.commitPreRunEgressApprovals(ctx, collected.pendingEgress)
 	if collected.toolPolicyReview != nil {
-		ctx = context.WithValue(ctx, preInvokeToolPolicyApprovedKey{}, final)
+		ctx = context.WithValue(ctx, preInvokeToolPolicyApprovedKey{}, preInvokeToolPolicyApproved{
+			final:    final,
+			approval: collected.toolPolicyApproval,
+		})
 	}
 	if raise.SecretScreenHit && collected.secretPermission != nil {
 		ctx = context.WithValue(ctx, capabilityReviewSecretKey{}, collected.secretPermission)
@@ -367,8 +377,12 @@ func (e *Executor) collectPreInvokeApprovals(
 	out.reviews = append(out.reviews, egressReviews...)
 	out.pendingEgress = append(out.pendingEgress, pendingEgress...)
 
-	// 7. Tool policy preflight.
-	if includeToolPolicy {
+	// 7. Tool policy preflight: only needed in preparation when at least one
+	// earlier pre-run gate already needs approval (so tool policy joins the
+	// same composed card or refuses outright before anything is asked).
+	// When len(out.reviews) == 0, applyPreInvokePolicy runs once in the normal
+	// path without duplicating policy evaluation.
+	if includeToolPolicy && len(out.reviews) > 0 {
 		prepConfReq := e.Boundary.actionConfineRequest(prepCtx, prepTC)
 		prepTC.Files.GrantedWriteRoots = append([]string(nil), prepConfReq.GrantedWriteRoots...)
 		if sockets != nil && sockets.ReviewedApproval != nil {
@@ -387,11 +401,14 @@ func (e *Executor) collectPreInvokeApprovals(
 			len(prepTC.Socket.AuthorizedSocketDigests) > 0 ||
 			prepTC.HasExecutionApproval() ||
 			executionPrepared
-		_, policyErr := e.applyPreInvokePolicy(prepCtx, tool, profileID, inspectArgs, &prepTC, prepConfReq, prepBoundaryApproved)
+		var capturedApproval *hitl.ApprovalResult
+		captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
+		_, policyErr := e.applyPreInvokePolicy(captureCtx, tool, profileID, inspectArgs, &prepTC, prepConfReq, prepBoundaryApproved)
 		if review, cErr := collect(policyErr); cErr != nil {
 			return out, cErr
 		} else if review != nil {
 			out.toolPolicyReview = review
+			out.toolPolicyApproval = capturedApproval
 		}
 	}
 
