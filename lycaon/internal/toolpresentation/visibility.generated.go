@@ -11,6 +11,7 @@ var longRunningSet = map[string]struct{}{
 	"python":          {},
 	"summarize":       {},
 	"survey_repo":     {},
+	"task":            {},
 	"verify":          {},
 	"wait":            {},
 }
@@ -224,6 +225,7 @@ var actionLabels = map[string]string{
 	"submit_verdict":                 "Verdict",
 	"summarize":                      "Summarize",
 	"survey_repo":                    "Map codebase",
+	"task":                           "Start worker",
 	"terminal_close":                 "Terminal session",
 	"terminal_open":                  "Terminal session",
 	"terminal_read":                  "Terminal session",
@@ -270,6 +272,7 @@ var titleFallbacks = map[string]string{
 	"scan_query":       "Scan findings",
 	"scan_summary":     "Scan results",
 	"source_history":   "Session changes",
+	"task":             "Worker",
 	"terminal_close":   "Terminal session",
 	"terminal_read":    "Terminal session",
 	"terminal_send":    "Terminal session",
@@ -367,7 +370,7 @@ var titleKeys = map[string][]string{
 	"submit_verdict":                 {},
 	"summarize":                      {"task", "path"},
 	"survey_repo":                    {"bundle", "path"},
-	"task":                           {},
+	"task":                           {"name"},
 	"terminal_close":                 {},
 	"terminal_open":                  {"command", "cwd"},
 	"terminal_read":                  {},
@@ -393,6 +396,3 @@ var titleKeys = map[string][]string{
 	"write":                          {"path"},
 }
 var fallbackTitleKeys = []string{"path", "file", "file_path", "command", "pattern", "query", "name_glob", "blueprint_path", "recipe", "url", "ref", "message", "to_agent", "tools", "paths", "refs"}
-var taskTools = map[string]bool{
-	"task": true,
-}

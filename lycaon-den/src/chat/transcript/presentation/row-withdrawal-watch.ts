@@ -48,12 +48,6 @@ export function visibleRowContinuity(
       }
       continue;
     }
-    if (item.kind === "worker_group") {
-      for (const part of item.parts) {
-        rows.set(toolRowContinuityKey(part.id), "tool");
-      }
-      continue;
-    }
     rows.set(continuityKeyOfItem(item), item.kind);
   }
   return rows;

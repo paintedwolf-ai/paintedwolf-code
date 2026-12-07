@@ -69,112 +69,7 @@ describe("SessionTranscript workers and synthesis", () => {
   });
 
 
-  it.each<{
-    name: string;
-    messages: Message[];
-    workers?: WorkerTask[];
-    assert: (container: HTMLElement, onOpenWorker: ReturnType<typeof vi.fn>) => void;
-  }>([
-    {
-      name: "labels the canonical worker card when the roster is empty",
-      messages: dispatchPair({
-        assistantId: "a1",
-        tcId: "tc1",
-        trId: "tr1",
-        agentType: "implementer",
-        goal: "Verify index.html",
-        jobId: "job-cv",
-      }),
-      assert: (container, onOpenWorker) => {
-        const group = container.querySelector('[data-testid="worker-group-card"]');
-        expect(group).toBeTruthy();
-        expect(group?.getAttribute("aria-label")).toBe("1 worker");
-        const cards = container.querySelectorAll('[data-testid="task-card"]');
-        expect(cards.length).toBe(1);
-        expect(container.querySelector('[data-testid="activity-span-card"]')).toBeNull();
-        expect(container.querySelector('[data-testid="task-card-agent"]')?.textContent).toContain("implementer");
-        cards[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        expect(onOpenWorker).toHaveBeenCalledWith("job-cv");
-      },
-    },
-    {
-      name: "labels and opens each card from its own dispatch row",
-      messages: [
-        ...dispatchPair({
-          assistantId: "a-research",
-          tcId: "tc-research",
-          trId: "tr-research",
-          agentType: "web-researcher",
-          goal: "Research browser game libraries",
-          jobId: "job-research",
-          ts: ["t1", "t2"],
-			ord: [1, 2],
-        }),
-        {
-          id: "a-verify",
-          role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-          content: "Overlay promoted. Now verify the result.",
-          created_at: "t3",
-			ord: 3,
-        },
-        ...dispatchPair({
-          assistantId: "a-dispatch",
-          tcId: "tc-cv",
-          trId: "tr-cv",
-          agentType: "implementer",
-          goal: "Verify the single-file build",
-          jobId: "job-cv",
-          ts: ["t5", "t6"],
-			ord: [4, 5],
-        }),
-      ],
-      assert: (container, onOpenWorker) => {
-        const cards = container.querySelectorAll('[data-testid="task-card"]');
-        expect(cards.length).toBe(2);
-        const agents = [...container.querySelectorAll('[data-testid="task-card-agent"]')]
-          .map((el) => el.textContent ?? "");
-        expect(agents.some((label) => label.includes("web-researcher"))).toBe(true);
-        expect(agents.some((label) => label.includes("implementer"))).toBe(true);
-        cards[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        expect(onOpenWorker).toHaveBeenCalledWith("job-research");
-      },
-    },
-    {
-      name: "renders the canonical task card (not a worker-summary card)",
-      messages: dispatchPair({
-        assistantId: "a-research",
-        tcId: "tc-research",
-        trId: "tr-research",
-        agentType: "web-researcher",
-        goal: "Research browser game libraries",
-        jobId: "job-research",
-        ts: ["t1", "t2"],
-      }),
-      workers: [],
-      assert: (container, onOpenWorker) => {
-        expect(container.querySelector('[data-task-kind="worker-summary"]')).toBeNull();
-        const taskCard = container.querySelector('[data-task-kind="task"]');
-        expect(taskCard).toBeTruthy();
-        expect(taskCard?.querySelector('[data-testid="task-card-agent"]')?.textContent).toContain("web-researcher");
-        taskCard?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        expect(onOpenWorker).toHaveBeenCalledWith("job-research");
-      },
-    },
-  ])("worker card labels — $name", ({ messages, workers, assert }) => {
-    const onOpenWorker = vi.fn();
-    const { container } = render(() => (
-      <SessionTranscript
-        layout="chat"
-        messages={messages}
-        sessionId="sess-1"
-        workers={workers}
-        onOpenWorker={onOpenWorker}
-      />
-    ));
-    assert(container, onOpenWorker);
-  });
-
-  it("groups consecutive worker cards in an always-open clickable list", () => {
+  it("renders worker dispatches as ordinary Activities entries with an empty roster", () => {
     const messages = [
       ...dispatchPair({
         assistantId: "a-one",
@@ -201,18 +96,24 @@ describe("SessionTranscript workers and synthesis", () => {
         layout="chat"
         messages={messages}
         sessionId="sess-1"
+        workers={[]}
         onOpenWorker={onOpenWorker}
       />
     ));
 
-    const group = container.querySelector('[data-testid="worker-group-card"]');
-    expect(group).toBeTruthy();
-    expect(group?.tagName).toBe("SECTION");
-    expect(group?.querySelectorAll('[data-testid="task-card"]')).toHaveLength(2);
-
-    const second = group?.querySelectorAll('[data-testid="task-card"]')[1];
-    second?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(onOpenWorker).toHaveBeenCalledWith("job-two");
+    const groups = container.querySelectorAll('[data-testid="activity-group-card"]');
+    expect(groups).toHaveLength(1);
+    const toggle = groups[0]?.querySelector<HTMLElement>(
+      '[data-testid="activity-span-card"] > .den-transcript-disclosure-header',
+    );
+    flush(() => toggle?.click());
+    const cards = container.querySelectorAll('[data-testid="action-card"]');
+    expect(cards).toHaveLength(2);
+    expect(cards[0]?.textContent).toContain("Start worker");
+    expect(cards[1]?.textContent).toContain("Start worker");
+    // Activity rows never bind to the roster or open workers directly (D2).
+    cards[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onOpenWorker).not.toHaveBeenCalled();
   });
 
   it("hides internal coordinator prose by default and shows it in verbose mode", async () => {

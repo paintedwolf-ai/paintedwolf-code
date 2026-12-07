@@ -116,8 +116,6 @@ function leaves(items: readonly DisplayTranscriptItem[], messages: readonly Mess
       for (const entry of item.entries) {
         if (entry.kind === "tool") out.push({ key: entry.part.id, kind: "call", step: entry.part.assistantMessageId });
       }
-    } else if (item.kind === "worker_group") {
-      for (const part of item.parts) out.push({ key: part.id, kind: "call", step: part.assistantMessageId });
     } else if (item.kind === "tool") {
       out.push({ key: item.part.id, kind: "call", step: item.part.assistantMessageId });
     } else if (item.kind === "file_edit" || item.kind === "worker_file_edit") {

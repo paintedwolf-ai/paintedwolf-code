@@ -434,10 +434,10 @@ describe("activity span membership", () => {
     expect(span.entries).toHaveLength(1);
   });
 
-  it("keeps worker groups outside activity spans", () => {
+  it("includes worker dispatch calls as ordinary entries inside activity spans", () => {
     const projected = projectActivitySpans([
       tool(part("r1", "read", "source")),
-      tool(part("t1", "task", "worker", { kind: "task" })),
+      tool(part("t1", "task", "worker")),
       tool(part("d1", "request_decision", "question")),
       tool(
         part("p1", "page_snapshot", "final state", {
@@ -452,44 +452,48 @@ describe("activity span membership", () => {
       ),
     ]);
 
-    expect(projected.map((item) => item.kind)).toEqual([
-      "activity_span",
-      "worker_group",
-      "activity_span",
-    ]);
-    expect(projected[1]).toMatchObject({
-      kind: "worker_group",
-      parts: [{ tool: "task" }],
-    });
-    const trailing = projected[2];
-    expect(trailing?.kind).toBe("activity_span");
-    if (trailing?.kind === "activity_span") {
-      expect(trailing.entries).toHaveLength(2);
+    expect(projected.map((item) => item.kind)).toEqual(["activity_span"]);
+    const span = projected[0];
+    expect(span?.kind).toBe("activity_span");
+    if (span?.kind === "activity_span") {
+      expect(
+        span.entries.map((entry) =>
+          entry.kind === "tool" ? entry.part.tool : entry.kind,
+        ),
+      ).toEqual(["read", "task", "request_decision", "page_snapshot"]);
     }
   });
 
-  it("uses the worker group for both runs and singletons", () => {
+  it("folds consecutive and singleton worker dispatches into ordinary activity spans", () => {
     const projected = projectActivitySpans([
-      tool(part("t1", "task", "first worker", { kind: "task" })),
-      tool(part("t2", "delegate_dispatch", "second worker", { kind: "task" })),
+      tool(part("t1", "task", "first worker")),
+      tool(part("t2", "delegate_dispatch", "second worker")),
       { kind: "user", key: "u1", text: "continue" },
-      tool(part("t3", "task", "third worker", { kind: "task" })),
+      tool(part("t3", "task", "third worker")),
     ]);
 
     expect(projected.map((item) => item.kind)).toEqual([
-      "worker_group",
+      "activity_span",
       "user",
-      "worker_group",
+      "activity_span",
     ]);
-    const group = projected[0];
-    expect(group?.kind).toBe("worker_group");
-    if (group?.kind === "worker_group") {
-      expect(group.parts.map((entry) => entry.id)).toEqual(["t1", "t2"]);
+    const first = projected[0];
+    expect(first?.kind).toBe("activity_span");
+    if (first?.kind === "activity_span") {
+      expect(
+        first.entries.map((entry) =>
+          entry.kind === "tool" ? entry.part.id : entry.key,
+        ),
+      ).toEqual(["t1", "t2"]);
     }
     const singleton = projected[2];
-    expect(singleton?.kind).toBe("worker_group");
-    if (singleton?.kind === "worker_group") {
-      expect(singleton.parts.map((entry) => entry.id)).toEqual(["t3"]);
+    expect(singleton?.kind).toBe("activity_span");
+    if (singleton?.kind === "activity_span") {
+      expect(
+        singleton.entries.map((entry) =>
+          entry.kind === "tool" ? entry.part.id : entry.key,
+        ),
+      ).toEqual(["t3"]);
     }
   });
 });

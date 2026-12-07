@@ -16,7 +16,6 @@ import {
   resetBackgroundProcessStoreForTests,
 } from "./background-process-store.ts";
 import { messagesToTranscriptItems } from "../transcript/projection/transcript-items.ts";
-import { subagentType } from "../task/task-card-model.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
 
 const f = fixtures as Record<string, Message>;
@@ -90,24 +89,9 @@ describe("tool-part-model", () => {
     expect(classifyToolKind("write")).toBe("write");
     expect(classifyToolKind("command")).toBe("command");
     expect(classifyToolKind("pack_board")).toBe("generic");
-    expect(classifyToolKind("delegate_dispatch")).toBe("task");
+    expect(classifyToolKind("task")).toBe("generic");
+    expect(classifyToolKind("delegate_dispatch")).toBe("generic");
     expect(classifyToolKind("unknown_tool")).toBe("generic");
-  });
-
-  it("subagentType labels delegate_dispatch as delegation", () => {
-    const part: ToolPartView = {
-      id: "tc-d",
-      toolCallId: "tc-d",
-      assistantMessageId: "assistant-message",
-      messageId: "m1",
-      tool: "delegate_dispatch",
-      kind: "task",
-      status: "completed",
-      args: { leg_id: "leg-1" },
-      output: null,
-      error: null,
-    };
-    expect(subagentType(part)).toBe("delegation");
   });
 
   it("marks coordinator orchestration tools as internal to parent chat", () => {
@@ -321,10 +305,7 @@ describe("tool-part-model", () => {
     expect(shouldOmitToolPartFromTranscript(undefined, "read", chat)).toBe(
       true,
     );
-    expect(shouldOmitToolPartFromTranscript(undefined, "task", chat)).toBe(true);
-    expect(
-      shouldOmitToolPartFromTranscript(undefined, "delegate_dispatch", chat),
-    ).toBe(true);
+    expect(shouldOmitToolPartFromTranscript(undefined, "task", chat)).toBe(false);
     expect(shouldOmitToolPartFromTranscript(undefined, "instruct_worker", chat)).toBe(false);
     for (const name of ["summarize", "command", "verify"]) {
       expect(shouldOmitToolPartFromTranscript(undefined, name, chat)).toBe(true);
@@ -377,14 +358,8 @@ describe("tool-part-model", () => {
     expect(shouldOmitToolPartFromTranscript(benignRejected, "summarize", chat)).toBe(true);
     expect(shouldOmitToolPartFromTranscript(benignRejected, "survey_repo", { ...chat, shownInFlight: true })).toBe(false);
     expect(shouldOmitToolPartFromTranscript(benignRejected, "task", chat)).toBe(
-      true,
+      false,
     );
-    expect(
-      shouldOmitToolPartFromTranscript(benignRejected, "task", {
-        verboseMode: true,
-        layout: "chat",
-      }),
-    ).toBe(false);
 
     const benignCompletedDoomLoop: Message = {
       id: "tr-doom",

@@ -28,10 +28,6 @@ export function groundingEvidenceEntryKey(rowKey: string): string {
   return `${rowKey.trim()}:evidence`;
 }
 
-export function workerGroupEnterFadeKey(rowKey: string): string {
-	return `${rowKey.trim()}:worker-group`;
-}
-
 const MAX_TRANSIENT_LIVE_KEYS_PER_SESSION = 128;
 
 const enteredKeysBySession = new Map<string, Set<string>>();
@@ -172,12 +168,6 @@ function collectTranscriptEntryKeys(item: TranscriptItem, keys: Set<string>): vo
       }
       break;
     }
-    case "worker_group":
-      keys.add(workerGroupEnterFadeKey(key));
-      for (const part of item.parts) {
-        collectToolPartEntryKeys(part, keys);
-      }
-      break;
     default:
       break;
   }

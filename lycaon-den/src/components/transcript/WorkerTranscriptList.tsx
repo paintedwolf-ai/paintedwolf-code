@@ -1,7 +1,7 @@
 import { Show, createMemo, onCleanup, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
-import type { Message, WorkerTask } from "../../api/types.ts";
+import type { Message } from "../../api/types.ts";
 import { TOOL_CONTENT_REVEAL_EVENT } from "../../chat/tool/tool-part-find.ts";
 import type { TranscriptSeam } from "../../chat/transcript/layout/transcript-spacing.ts";
 import {
@@ -17,8 +17,6 @@ import {
   searchWorkerItem,
   workerItemHasExternalFind,
 } from "../../chat/worker/worker-item-find.ts";
-import type { WorkerTranscriptCache } from "../../chat/worker/worker-transcript.ts";
-import type { OpenWorkerOptions } from "../../chat/worker/workers-model.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { CitationExploreContext } from "../citation/CitationGroundingPanel.tsx";
 import { VirtualCardList } from "../primitives/VirtualCardList.tsx";
@@ -32,13 +30,9 @@ export type WorkerTranscriptListProps = {
   sessionId?: string | null;
   branchJobId?: string;
   seamForItem: (key: string) => TranscriptSeam | undefined;
-  taskMatches: Accessor<ReadonlyMap<string, WorkerTask>>;
-  workers: WorkerTask[];
   messages: Message[];
   messageById: Accessor<Map<string, Message>>;
   reviewTurns: Accessor<ReturnType<typeof reviewTurnsByAssistant>>;
-  workerTranscripts?: WorkerTranscriptCache;
-  onOpenWorker?: (workerId: string, opts?: OpenWorkerOptions) => void;
   checkpointClient?: LycaonClient | null;
   checkpointAppStore?: AppStore;
   projectId?: string;

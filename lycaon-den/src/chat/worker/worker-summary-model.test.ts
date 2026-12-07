@@ -44,7 +44,7 @@ const summaryMessage: Message = {
 };
 
 describe("worker-summary-model", () => {
-  it("maps worker summary status to task-card status", () => {
+  it("maps worker summary status to worker detail status", () => {
     expect(workerSummaryTaskStatus(summaryMessage.worker_summary, worker)).toBe(
       "done",
     );

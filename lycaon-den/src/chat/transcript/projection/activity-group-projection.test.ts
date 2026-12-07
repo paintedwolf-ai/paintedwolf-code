@@ -254,7 +254,6 @@ describe("projectActivityGroups", () => {
     expect(items.map((i) => i.kind)).toEqual([
       "user",
       "activity_group",
-      "worker_group",
       "workflow_feedback",
       "activity_group",
     ]);
@@ -262,6 +261,7 @@ describe("projectActivityGroups", () => {
     expect(firstGroup.entries.map((e) => (e.kind === "tool" ? e.part.toolCallId : e.key))).toEqual([
       "c1",
       "c2",
+      "c-task",
     ]);
   });
 

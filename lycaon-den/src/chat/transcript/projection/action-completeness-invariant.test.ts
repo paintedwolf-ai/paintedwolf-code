@@ -7,8 +7,6 @@ import { activityDecision, activityFact, activityProgram, activityTool, outputRe
 import { foldActionEntries } from "../../action/part-action.ts";
 import { FORM_PROGRAM_TOOLS } from "../../tool/command-activity-facts.ts";
 import { createCommandActivityProjection } from "../../tool/command-activity-model.ts";
-import { taskCardStatus } from "../../task/task-card-model.ts";
-import { isTaskToolName } from "../../tool/tool-part-model.ts";
 import { PROGRAM_ACTIVITY_TOOLS } from "../../tool/tool-transcript-visibility.ts";
 
 function taskJobMessages(status: string): Message[] {
@@ -93,10 +91,6 @@ function toolCards(
   return items.flatMap((item) =>
     item.kind === "tool" && (!tool || item.part.tool === tool)
       ? [{ kind: "tool" as const, part: item.part }]
-      : item.kind === "worker_group"
-        ? item.parts
-            .filter((part) => !tool || part.tool === tool)
-            .map((part) => ({ kind: "tool" as const, part }))
       : item.kind === "activity_span" || item.kind === "activity_group"
       ? item.entries.filter(
           (
@@ -113,7 +107,7 @@ function taskCards(items: readonly TranscriptItem[]) {
 }
 
 function inFlightVisibleToolArgs(tool: string) {
-  return isTaskToolName(tool)
+  return tool === "task" || tool === "delegate_dispatch"
     ? {
         agent_type: "implementer",
         brief: { goal: "build", done_when: ["Return results."] },
@@ -193,7 +187,7 @@ describe("action completeness invariant", () => {
     const items = createTranscriptDisplayProjector()(taskJobMessages("canceled"), undefined)[0]!;
     const cards = taskCards(items);
     expect(cards).toHaveLength(1);
-    expect(taskCardStatus(cards[0]!.part)).toBe("canceled");
+    expect(cards[0]!.part.workerSummary?.status).toBe("canceled");
   });
 
   it.each([...PROGRAM_ACTIVITY_TOOLS])("%s omits pre-admission benign refusals in quiet chat", (tool) => {

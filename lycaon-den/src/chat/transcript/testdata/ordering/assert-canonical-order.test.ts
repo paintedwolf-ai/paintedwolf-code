@@ -21,7 +21,7 @@ describe("ordering golden fixture", () => {
 
   it("backing rows that are not chat items are excluded from canonical_order", () => {
     const keys = new Set(fixture.canonical_order.map((row) => row.key));
-    // worker_summary patches into the canonical worker card; internal/compacted
+    // worker_summary updates the round-starting tool row in place; internal/compacted
     // are visibility-filtered. Transcript-visible workflow_boundary rows are
     // ord-ordered timeline markers (m2 start, m16 end).
     expect(keys.has("m2")).toBe(true);

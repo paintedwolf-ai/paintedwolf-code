@@ -191,9 +191,7 @@ describe("scalable layout chrome", () => {
   });
 
   it("choice marks share a rem floor; text inputs keep a 24px floor", () => {
-    const toolDomain = read("tool-domain.css");
     const tw = read("tailwind.css");
-    expect(toolDomain).toMatch(/\.den-task-card-status[\s\S]*?min-height:\s*max\(24px/);
     const radioWidth = tw.match(/@utility den-radio\s*\{[\s\S]*?width:\s*([^;]+)/)?.[1];
     const checkboxWidth = tw.match(/@utility den-checkbox\s*\{[\s\S]*?width:\s*([^;]+)/)?.[1];
     expect(radioWidth).toBe(checkboxWidth);

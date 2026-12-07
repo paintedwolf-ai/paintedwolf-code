@@ -135,8 +135,6 @@ export function transcriptRowMessageIds(item: TranscriptItem): string[] {
     }
     case "activity_span":
       return activitySpanToolParts(item.entries).map((part) => part.messageId);
-    case "worker_group":
-      return item.parts.map((part) => part.messageId);
     case "turn_load":
       return [item.row.anchorMessageId];
     case "file_edit":

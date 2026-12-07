@@ -17,7 +17,6 @@
 #   read    — file content.
 #   write   — file mutation.
 #   command — command output.
-#   task    — worker dispatch.
 #   skill   — host-stamped skill projection.
 #
 # path_entry names what the tool's `path` argument addresses (file or
@@ -457,8 +456,11 @@ tools:
     running_label: "Recalling…"
     activity: {headline: "recalling context", salience: supporting, role: investigation}
   task:
-    kind: task
+    label: "Start worker"
+    title_keys: [name]
+    title_fallback: "Worker"
     running_label: "Spawning worker…"
+    visibility: long_running
     activity: {headline: "delegating work", salience: defining, role: coordination}
   terminal_close:
     label: "Terminal session"

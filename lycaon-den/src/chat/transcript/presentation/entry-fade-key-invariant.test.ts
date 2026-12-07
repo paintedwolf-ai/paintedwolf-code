@@ -5,7 +5,6 @@ import { createTranscriptDisplayProjector } from "../projection/transcript-displ
 import {
   activitySpanEnterFadeKey,
   transcriptEntryKeysFromMessages,
-  workerGroupEnterFadeKey,
 } from "./transcript-entry.ts";
 
 /** Row identity distinguishes repeated tool-call IDs across turns. */
@@ -57,10 +56,6 @@ function collectItemKeys(messages: readonly Message[]): Set<string> {
   const keys = new Set<string>();
   for (const item of createTranscriptDisplayProjector()(messages, undefined)[0]!) {
     keys.add(item.key);
-    if (item.kind === "worker_group") {
-      keys.add(workerGroupEnterFadeKey(item.key));
-      for (const part of item.parts) keys.add(part.id);
-    }
     if (item.kind === "activity_group") {
       keys.add(activitySpanEnterFadeKey(item.key));
       if (item.entries[0]) {

@@ -68,7 +68,6 @@ export function transcriptItemContainsMessage(item: TranscriptItem, messageId: s
     );
   }
   if (item.kind === "tool") return item.part.messageId === id;
-  if (item.kind === "worker_group") return item.parts.some((part) => part.messageId === id);
   if (item.kind === "activity_span") {
     return activitySpanToolParts(item.entries).some((part) => part.messageId === id);
   }

@@ -47,13 +47,13 @@ describe("transcriptToolTarget", () => {
   it("returns the visible card around a nested tool marker", () => {
     const root = document.createElement("div");
     root.innerHTML = `
-      <article data-testid="task-card">
+      <article class="den-tool-part">
         <div data-tool-call-id="t1"></div>
       </article>
     `;
 
     expect(transcriptToolTarget(root, "t1")).toBe(
-      root.querySelector('[data-testid="task-card"]'),
+      root.querySelector(".den-tool-part"),
     );
   });
 

@@ -23,7 +23,21 @@ const OUTCOMES: Readonly<Record<string, string>> = {
   created: "Created", updated: "Updated", deleted: "Deleted", moved: "Moved", copied: "Copied",
   committed: "Committed", merged: "Merged", checked_out: "Checked out", answered: "Answered",
   approved: "Approved", declined: "Declined", pass: "Pass", fail: "Fail", captured: "Captured",
-  loaded: "Loaded", canceled: "Canceled",
+  loaded: "Loaded", canceled: "Canceled", cancellation_requested: "Cancellation requested",
+};
+
+const WORKER_STATES: Readonly<Record<string, string>> = {
+  started: "Started",
+  applied: "Applied",
+  queued: "Queued",
+  not_applied: "Not applied",
+  complete: "Finished",
+  partial: "Partly finished",
+  failed: "Failed",
+  canceled: "Canceled",
+  held: "Paused",
+  open: "Not landed yet",
+  needs_decision: "Needs a decision",
 };
 
 const SINGULAR: Readonly<Record<string, string>> = {
@@ -111,7 +125,7 @@ export function formatFact(fact: ActionFact): string {
     case "steps": return steps(fact);
     case "stopped_by": return stoppedBy(fact);
     case "network": return [(fact.hosts ?? []).join(", "), fact.egress === "proxy_only" ? "proxy only" : fact.egress === "local_only" ? "local only" : fact.egress === "direct" ? "direct" : ""].filter(Boolean).join(" · ");
-    case "worker": return [fact.role, fact.state].filter(Boolean).join(" · ");
+    case "worker": return [fact.role, fact.state ? WORKER_STATES[fact.state] ?? fact.state : ""].filter(Boolean).join(" · ");
     case "budget": return fact.limit ? `${Math.round(((fact.used ?? 0) / fact.limit) * 100)}% of ${fact.limit.toLocaleString()}` : (fact.used ?? 0).toLocaleString();
     case "process": return [fact.state === "running" ? "Running" : "Finished", fact.port !== undefined ? `listening on ${fact.port}` : ""].filter(Boolean).join(" · ");
     case "captured": return fact.caption ?? "";

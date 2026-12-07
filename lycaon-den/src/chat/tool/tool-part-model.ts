@@ -48,7 +48,6 @@ export type ToolPartKind =
   | "read"
   | "write"
   | "command"
-  | "task"
   | "skill"
   | "generic";
 
@@ -131,22 +130,14 @@ const TOOL_PART_KINDS = new Set<string>([
   "read",
   "write",
   "command",
-  "task",
   "skill",
   "generic",
 ]);
 
 /** Host-declared card rendering family. */
 export function classifyToolKind(toolName: string): ToolPartKind {
-  const lower = toolName.toLowerCase();
-  if (lower === "delegate_dispatch") return "task";
-  const kind = TOOL_CARD_KINDS[lower];
+  const kind = TOOL_CARD_KINDS[toolName.toLowerCase()];
   return kind && TOOL_PART_KINDS.has(kind) ? (kind as ToolPartKind) : "generic";
-}
-
-/** Worker dispatch tools — TaskCard routing, roster binding, worker transcript. */
-export function isTaskToolName(tool: string): boolean {
-  return classifyToolKind(tool) === "task";
 }
 
 function toolOutputText(msg?: Message): string | null {

@@ -157,7 +157,6 @@ export function SessionTranscript(props: Props) {
     tailSeam,
     rowInsetsByItemKey,
     rowInsetPx,
-    taskMatches,
     exploreContext,
     rowHeightScope,
     artifactPlacements,
@@ -538,13 +537,9 @@ export function SessionTranscript(props: Props) {
               sessionId={props.sessionId}
               branchJobId={props.branchJobId}
               seamForItem={seamForItem}
-              taskMatches={taskMatches}
-              workers={workers()}
               messages={props.messages}
               messageById={messageById}
               reviewTurns={reviewTurns}
-              workerTranscripts={props.workerTranscripts}
-              onOpenWorker={props.onOpenWorker}
               checkpointClient={props.checkpointClient}
               checkpointAppStore={props.checkpointAppStore}
               projectId={props.projectId}
@@ -659,13 +654,9 @@ export function SessionTranscript(props: Props) {
                                   >
                                     <TranscriptItemRow
                                       item={item}
-                                      taskMatches={taskMatches}
-                                      workers={workers()}
                                       messages={props.messages}
                                       messageById={messageById}
                                       reviewTurns={reviewTurns}
-                                      workerTranscripts={props.workerTranscripts}
-                                      onOpenWorker={props.onOpenWorker}
                                       layout="chat"
                                       visibleTurnActive={
                                         props.visibleTurnActive ?? false
