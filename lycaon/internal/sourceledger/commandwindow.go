@@ -217,13 +217,25 @@ func (s *Commands) anchorStart(ctx context.Context, projectID string, roots []Ro
 	}
 	// A save that just landed moves the change token once the watcher barrier
 	// flushes and the expedited burst delivers; roots without a provable
-	// barrier fall back to a timed quiet wait.
+	// barrier fall back to a timed quiet wait, and any root whose delivery
+	// could not be proven forces an authoritative start baseline read.
+	deliveryProven := true
 	for _, root := range roots {
-		if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) == repochange.SettleUnproven {
+		switch repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) {
+		case repochange.SettleQuiet:
+		case repochange.SettleUnproven:
+			deliveryProven = false
 			repochange.WaitQuiet(ctx, root.Path, s.startUnprovenGrace, s.startQuietWait)
+		case repochange.SettleUnsettled, repochange.SettleUnwatched:
+			deliveryProven = false
 		}
 	}
-	req.Force = !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
+	if !deliveryProven {
+		req.Force = true
+		req.Verify = sourcesnapshot.VerifyContent
+	} else {
+		req.Force = !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
+	}
 	req.Wait = true
 	if err := s.inventory.EnsureInventory(ctx, req); err != nil {
 		return "", err
