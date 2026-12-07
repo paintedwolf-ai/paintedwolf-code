@@ -26,6 +26,7 @@ from .desktop_pointer_dnd import execute_pointer_and_drag_drop
 from .desktop_reflink_storage import execute_ext4_and_reflink_storage
 from .desktop_ime_dead_keys import IME_DEAD_KEY_CASES, execute_ime_dead_keys_case
 from .desktop_ui import interactive_window
+from .desktop_geometry_recovery import execute_geometry_recovery
 from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
 from .records import CaseUnavailable, retain
 
@@ -132,6 +133,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return execute_flatpak_file_forwarding(binding, root)
     if (capability, case) in PURE_WAYLAND_CASES:
         return execute_pure_wayland_case(binding, capability, case, root)
+    if (capability, case) == ("windowing", "geometry-recovery"):
+        return execute_geometry_recovery(binding, root)
     if (capability, case) in MENU_AND_NOTIFICATION_CASES:
         return execute_menu_or_notification_case(binding, capability, case, root)
     if (capability, case) == ("clipboard", "primary-selection"):
