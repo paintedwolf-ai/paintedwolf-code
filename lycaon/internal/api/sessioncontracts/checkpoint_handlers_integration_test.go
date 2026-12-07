@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session"
@@ -321,7 +322,7 @@ func TestCheckpointGrantOfferCreatesProjectLease(t *testing.T) {
 	}
 }
 
-func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
+func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv(configdir.EnvConfigDir, tmp)
 	svc, err := settings.NewService()
@@ -344,8 +345,9 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 	pub := &events.Publisher{Hub: hub}
 	chkMgr := hitl.NewCheckpoints(hitl.NewSQLStore(sqlDB), pub, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(sqlDB)}})
 
-	approvals := settings.NewRuleApprovalGate(svc.Approvals, settingstest.EmptySources())
+	approvals := settings.NewRuleApprovalGate(svc.Approvals, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	writeRootRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRootRT.SetPathGrantsSource(approvals.PathGrants, pathgrant.AccessWrite)
 	srv := api.NewServer(apitest.Dependencies(t, api.Dependencies{Core: api.CoreDependencies{
 		Store: store, Projects: reg, Sessions: session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil),
 		Settings: svc}, Host: api.HostDependencies{Events: hub}, Approvals: api.ApprovalsDependencies{Checkpoints: chkMgr, ApprovalGate: approvals,
@@ -408,6 +410,9 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 		t.Fatalf("resolve status = %d body = %s", w.Code, w.Body.String())
 	}
 
+	if roots := writeRootRT.SessionWriteRoots(sess.ID, p.ID); len(roots) != 1 || roots[0] != proposed {
+		t.Fatalf("projected write roots = %v, want [%s]", roots, proposed)
+	}
 	if roots := svc.Approvals.WriteRootsForProject(p.ID); len(roots) != 1 || roots[0] != proposed {
 		t.Fatalf("WriteRootsForProject = %v want [%s]", roots, proposed)
 	}
@@ -423,14 +428,13 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 	if err := json.Unmarshal(listW.Body.Bytes(), &grants); err != nil {
 		testutil.FailErr(t, "decode grants", err)
 	}
-	found := false
-	for _, g := range grants.Grants {
-		if g.ID == selected.ID && g.Pattern == proposed && g.Category == wire.ApprovalGrantCategoryPath && g.Path != nil && g.Path.Access == "write" && g.Path.Tree {
-			found = true
-		}
+	if len(grants.Grants) != 1 {
+		t.Fatalf("expected one path grant, got %+v", grants.Grants)
 	}
-	if !found {
-		t.Fatalf("expected durable %q path grant in %+v", selected.ID, grants.Grants)
+	grant := grants.Grants[0]
+	if grant.ID != selected.ID || grant.Pattern != proposed || grant.Scope != wire.ApprovalGrantScopeDevice ||
+		grant.Category != wire.ApprovalGrantCategoryPath || grant.Path == nil || grant.Path.Access != "write" || !grant.Path.Tree {
+		t.Fatalf("expected durable %q path grant, got %+v", selected.ID, grant)
 	}
 
 	revokeBody := `{"ids":["` + selected.ID + `"]}`
@@ -442,8 +446,8 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 	if revokeW.Code != http.StatusOK {
 		t.Fatalf("revoke status = %d body = %s", revokeW.Code, revokeW.Body.String())
 	}
-	if roots := writeRootRT.SessionWriteRoots(sess.ID); len(roots) != 0 {
-		t.Fatalf("task write roots after revoke = %v", roots)
+	if roots := writeRootRT.SessionWriteRoots(sess.ID, p.ID); len(roots) != 0 {
+		t.Fatalf("projected write roots after revoke = %v", roots)
 	}
 	if roots := svc.Approvals.WriteRootsForProject(p.ID); len(roots) != 0 {
 		t.Fatalf("durable write roots after revoke = %v", roots)
