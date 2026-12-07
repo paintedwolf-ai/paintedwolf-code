@@ -9,7 +9,7 @@ import time
 from .approval import selection
 from .desktop_ui import DesktopUI
 from .nix_workflows import SCRIPT, SOCKET
-from .profile_observer import _database, identifier
+from .profile_observer import _database
 from .records import CaseUnavailable
 
 
@@ -61,7 +61,7 @@ def pending(turn, arguments):
 def resolved(turn, checkpoint, option):
     with _database(turn.app) as db:
         row = db.execute(
-            "SELECT status,resolved_by,resolved_by_person_id,CASE WHEN length(CAST(result_json AS BLOB))"
+            "SELECT status,resolved_by,EXISTS (SELECT 1 FROM people WHERE id=resolved_by_person_id),CASE WHEN length(CAST(result_json AS BLOB))"
             "<=65536 THEN result_json END FROM checkpoints WHERE id=? AND session_id=? AND kind='tool_approval'",
             (checkpoint, turn.session_id)).fetchone()
     if row is None:
@@ -70,7 +70,6 @@ def resolved(turn, checkpoint, option):
         return False
     if row[:2] != ('approved', 'human') or not row[2]:
         raise ValueError('owned Nix checkpoint was not approved by a person')
-    identifier(row[2])
     result = json.loads(row[3])
     decision = result.get('tool', result)
     if decision.get('Approved') is not True or decision.get('OptionID') != option or decision.get('GrantIDs'):

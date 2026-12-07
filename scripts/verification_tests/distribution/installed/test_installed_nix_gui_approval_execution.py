@@ -1,0 +1,100 @@
+"""The installed offline Nix approval stays bound to the visible single-use decision."""
+from contextlib import nullcontext
+import copy
+import json
+from pathlib import Path
+import shlex
+import sqlite3
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, patch
+
+from linux_release.installed_cases import nix_gui_approval as gui
+from verification_tests.distribution.installed.test_installed_approval_execution import ARGS, CALL, CHECKPOINT, PLAN, SESSION
+
+
+class NixGuiApprovalTests(unittest.TestCase):
+    def setUp(self):
+        self.project = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.turn = SimpleNamespace(project=self.project, session_id=SESSION, observations={}, app=SimpleNamespace(binding={}))
+        self.db = sqlite3.connect(':memory:')
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+            CREATE TABLE checkpoints(id,session_id,kind,status,payload_json,resolved_by,resolved_by_person_id,result_json);
+            CREATE TABLE messages(session_id,role,tool_calls_json);
+            CREATE TABLE people(id);
+            INSERT INTO people VALUES('person-local');
+        """)
+        self.enterContext(patch.object(gui, '_database', side_effect=lambda _: nullcontext(self.db)))
+        self.payload = copy.deepcopy(PLAN['tool_approval'])
+        self.payload['approval_plan'] = self.payload.pop('plan')
+        self.payload['approval_plan']['options'][0]['title'] = 'Allow once'
+        self.db.execute("INSERT INTO messages VALUES(?,'assistant',?)", (SESSION, json.dumps([CALL])))
+        self.db.execute("INSERT INTO checkpoints VALUES(?,?,'tool_approval','pending',?,NULL,NULL,NULL)",
+                        (CHECKPOINT, SESSION, json.dumps(self.payload)))
+
+    def finish(self, option='opaque_once', person='person-local', grants=None):
+        decision = {'Approved': True, 'OptionID': option, 'GrantIDs': grants}
+        self.db.execute("UPDATE checkpoints SET status='approved',resolved_by='human',resolved_by_person_id=?,result_json=?",
+                        (person, json.dumps({'tool': decision})))
+
+    def test_visible_one_shot_and_persisted_person_decision_must_match(self):
+        ui = MagicMock()
+        button = ui.find.return_value
+        action = button.queryAction.return_value
+        action.nActions = 1
+        def click(_):
+            self.finish()
+            return True
+        action.doAction.side_effect = click
+        with patch.object(gui, 'fixed_nix_command'), patch.object(gui, 'DesktopUI', return_value=nullcontext(ui)):
+            result = gui.approve_nix_host_once(self.turn, ARGS)
+        ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Allow once')
+        self.assertEqual(result['checkpoint_id'], CHECKPOINT)
+        self.assertEqual(result['option_id'], 'opaque_once')
+        self.assertEqual(result, self.turn.observations['host_execution_approval'])
+
+    def test_pending_rejects_other_session_ambiguous_call_and_changed_arguments(self):
+        with self.assertRaisesRegex(ValueError, 'exact fixed command'):
+            gui.pending(self.turn, {**ARGS, 'command': 'other'})
+        self.db.execute("INSERT INTO messages SELECT * FROM messages")
+        with self.assertRaisesRegex(ValueError, 'exact fixed command'):
+            gui.pending(self.turn, ARGS)
+        self.db.execute("UPDATE checkpoints SET session_id='other'")
+        with self.assertRaisesRegex(ValueError, 'one pending desktop checkpoint'):
+            gui.pending(self.turn, ARGS)
+        self.db.execute('DELETE FROM checkpoints')
+        self.assertIsNone(gui.pending(self.turn, ARGS))
+
+    def test_unresolved_wider_or_unattributed_decision_is_not_a_receipt(self):
+        self.assertFalse(gui.resolved(self.turn, CHECKPOINT, 'opaque_once'))
+        for args in ({'option': 'other'}, {'person': 'unknown'}, {'grants': ['persistent']}):
+            self.finish(**args)
+            with self.assertRaises(ValueError):
+                gui.resolved(self.turn, CHECKPOINT, 'opaque_once')
+        self.db.execute('DELETE FROM checkpoints')
+        with self.assertRaisesRegex(ValueError, 'vanished'):
+            gui.resolved(self.turn, CHECKPOINT, 'opaque_once')
+
+    def test_fixed_command_checks_pinned_offline_probe_and_inputs(self):
+        script = self.project / 'nix-workflow.py'
+        script.write_text(gui.SCRIPT)
+        command = [str(Path(sys.executable).resolve()), str(script), '/usr/bin/nix', gui.SOCKET, 'a'*32, 'daemon', '', '']
+        def packaged():
+            return {'command': shlex.join(command), 'capability_request': {'host_execution': True}}
+        prefix = 'linux_release.installed_cases.package_development.'
+        with patch(prefix+'native_nix_client', return_value=Path('/usr/bin/nix')), \
+                patch(prefix+'native_source_target', return_value=('pinned', 'store-path')):
+            gui.fixed_nix_command(self.turn, packaged())
+            command[5:] = ['develop', 'pinned', 'store-path']
+            gui.fixed_nix_command(self.turn, packaged())
+            command[-1] = 'other'
+            with self.assertRaisesRegex(ValueError, 'native inputs'):
+                gui.fixed_nix_command(self.turn, packaged())
+            script.write_text('unknown probe')
+            with self.assertRaisesRegex(ValueError, 'fixed offline'):
+                gui.fixed_nix_command(self.turn, packaged())
+            with self.assertRaisesRegex(ValueError, 'single host-execution'):
+                gui.fixed_nix_command(self.turn, {**packaged(), 'extra': 'option'})
