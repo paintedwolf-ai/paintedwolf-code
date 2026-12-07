@@ -17,6 +17,7 @@ from pathlib import Path
 import tempfile
 import time
 
+from . import conversation_workflow
 from .app import InstalledApp
 from .desktop_ui import interactive_window
 from .profile_observer import project_for_owned_root, sessions_for_project
@@ -58,31 +59,31 @@ def chat_and_workflow_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                             'interactive_window': window,
                             'health_status': health.get('status'),
                         }, app.streams()
+                    label = 'Read the installed workflow fixture'
+                    workflow_facts = {}
+                    workflow_ok = False
                     with GuiToolTurn(app, provider, project_dir) as turn:
+                        project_id = turn.observations['project_id']
+                        before = conversation_workflow.snapshot(app, turn.session_id, project_id, label)
                         turn.submit()
                         results = turn.wait(timeout=60)
-                        project_id = turn.observations['project_id']
                         settled_idle, final_status = _wait_session_idle(app, project_id, turn.session_id)
-                    command_ok = bool(results) and all(row.get('outcome') == 'completed' for row in results)
+                        command_ok = bool(results) and all(row.get('outcome') == 'completed' for row in results)
+                        if command_ok and settled_idle:
+                            workflow_ok, workflow_facts = conversation_workflow.verify(
+                                turn, provider, label, before, _wait_session_idle)
                     observations = {
-                        'via': 'protected_gui_atspi',
-                        'interactive_window': window,
-                        'health_status': health.get('status'),
-                        'turn': turn.observations,
-                        'provider_requests': provider.observations,
-                        'session_final_status': final_status,
+                        'via': 'protected_gui_atspi', 'interactive_window': window,
+                        'health_status': health.get('status'), 'turn': turn.observations,
+                        'provider_requests': provider.observations, 'session_final_status': final_status,
+                        'workflow': workflow_facts,
                         'sub_assertions': {
                             'ordinary_command_tool_turn_observed': command_ok,
                             'session_settled_idle_observed': settled_idle,
-                            'multi_step_workflow_behavior_observed': False,
+                            'multi_step_workflow_behavior_observed': workflow_ok,
                         },
-                        'remaining_requirements': ['multi-step-workflow-behavior'],
                     }
-                    if not (command_ok and settled_idle):
-                        observations['reason'] = 'protected-gui-command-turn-or-idle-settle-failed'
-                        return 'failed', observations, app.streams()
-                    observations['reason'] = 'multi-step-workflow-behavior-unobserved'
-                    return 'unverified', observations, app.streams()
+                    return ('passed' if workflow_ok else 'failed'), observations, app.streams()
             finally:
                 app.stop()
 
