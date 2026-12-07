@@ -71,15 +71,20 @@ export function pathScopeSummary(subject: ApprovalPathSubject, rung: number): st
   const chosenPath = joinPathSegments(segments, pick);
   const hasCreate = (subject.create?.length ?? 0) > 0;
   if (pick === last && !subject.folder) {
+    if (subject.access === "read") {
+      return hasCreate
+        ? `creates and reads \`${chosenPath}\` only`
+        : `reads \`${chosenPath}\` only`;
+    }
     return hasCreate
-      ? `creates and ${verb} to \`${chosenPath}\` only`
-      : `${verb} to \`${chosenPath}\` only`;
+      ? `creates and writes to \`${chosenPath}\` only`
+      : `writes to \`${chosenPath}\` only`;
   }
   const folderPath = chosenPath === "/" ? "/" : `${chosenPath}/`;
   if (pick === last && subject.folder && hasCreate) {
     return `creates \`${folderPath}\`; ${verb} anything in it`;
   }
-  return `${verb} anywhere in \`${folderPath}\``;
+  return `${verb} anything in \`${folderPath}\``;
 }
 
 /** Combined coverage summary across all path_subjects at their chosen rungs. */
@@ -97,9 +102,9 @@ export function pathPrimaryButtonLabel(
   subjects: readonly ApprovalPathSubject[],
   rungs: readonly number[],
   optionTitle: string,
-  optionRung: ApprovalOptionRung,
+  _optionRung?: ApprovalOptionRung,
 ): string {
-  if (subjects.length !== 1 || optionRung === "once") return optionTitle;
+  if (subjects.length !== 1) return optionTitle;
   const subject = subjects[0];
   if (!subject) return optionTitle;
   const segments = splitCanonicalPath(subject.path);

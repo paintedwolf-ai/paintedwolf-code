@@ -30,7 +30,7 @@ export function PathAccessSubjects(props: PathAccessSubjectsProps) {
             showAccessLabel={props.subjects.length > 1}
             rung={props.rungs[index()] ?? 0}
             disabled={props.disabled}
-            exactNote={copy.exactNote}
+            exactNote={subject.folder ? copy.exactFolderNote : copy.exactNote}
             allowLabel={copy.allowLabel}
             widerLabel={copy.wider}
             narrowerLabel={copy.narrower}
