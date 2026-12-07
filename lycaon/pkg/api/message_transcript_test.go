@@ -28,14 +28,14 @@ func TestFilterPromptHistoryDropsAllTranscriptChrome(t *testing.T) {
 	in := []Message{
 		{ID: "u1", Role: MessageRoleUser, Content: "redesign ibm.com"},
 		{ID: "warm", Role: MessageRoleSystem, Kind: MessageKindIndexWarming, Content: "Warmed web index — 5 hosts, 5 pages · Define directions"},
-		{ID: "warm-meta", Role: MessageRoleSystem, IndexWarming: &IndexWarmingMeta{Trigger: "search", Pages: 2}, Content: "Warmed web index — 2 pages"},
+		{ID: "warm-meta", Role: MessageRoleSystem, Kind: MessageKindIndexWarming, IndexWarming: &IndexWarmingMeta{Trigger: "search", Pages: 2}, Content: "Warmed web index — 2 pages"},
 		{ID: "pu", Role: MessageRoleSystem, Kind: MessageKindProgressUpdate},
-		{ID: "pc", Role: MessageRoleSystem, ProgressComplete: &ProgressCompleteMeta{}},
-		{ID: "fb", Role: MessageRoleSystem, WorkflowFeedback: &WorkflowFeedbackMeta{Prompt: "pick one"}},
+		{ID: "pc", Role: MessageRoleSystem, Kind: MessageKindProgressComplete, ProgressComplete: &ProgressCompleteMeta{}},
+		{ID: "fb", Role: MessageRoleSystem, Kind: MessageKindWorkflowFeedback, WorkflowFeedback: &WorkflowFeedbackMeta{Prompt: "pick one"}},
 		{ID: "explain", Role: MessageRoleSystem, Kind: MessageKindWorkflowExplain, Content: "A full scan runs first"},
-		{ID: "explain-meta", Role: MessageRoleSystem, WorkflowExplain: &WorkflowExplainMeta{PhaseID: "ingest"}},
+		{ID: "explain-meta", Role: MessageRoleSystem, Kind: MessageKindWorkflowExplain, WorkflowExplain: &WorkflowExplainMeta{PhaseID: "ingest"}},
 		{ID: "plan", Role: MessageRoleSystem, Kind: MessageKindBlueprint, Blueprint: &BlueprintMeta{}},
-		{ID: "bound", Role: MessageRoleSystem, WorkflowBoundary: &WorkflowBoundaryMeta{}},
+		{ID: "bound", Role: MessageRoleSystem, Kind: MessageKindWorkflowBoundary, WorkflowBoundary: &WorkflowBoundaryMeta{}},
 		{ID: "a1", Role: MessageRoleAssistant, Content: "here are options"},
 	}
 	out := FilterPromptHistory(in)
@@ -44,6 +44,29 @@ func TestFilterPromptHistoryDropsAllTranscriptChrome(t *testing.T) {
 	}
 	if out[0].ID != "u1" || out[1].ID != "a1" {
 		t.Fatalf("ids = %v want u1,a1", []string{out[0].ID, out[1].ID})
+	}
+}
+
+// Chrome classification reads only a row's kind: attaching any payload object
+// to a row of any kind leaves its chrome and prompt-history class unchanged.
+func TestTranscriptChromeDependsOnlyOnKind(t *testing.T) {
+	messageType := reflect.TypeFor[Message]()
+	for _, kind := range append(AllMessageKindValues(), "") {
+		for _, role := range []MessageRole{MessageRoleUser, MessageRoleAssistant, MessageRoleSystem} {
+			bare := Message{ID: "row", Role: role, Kind: kind, Content: "text"}
+			for i := range messageType.NumField() {
+				field := messageType.Field(i)
+				if field.Type.Kind() != reflect.Pointer || field.Type.Elem().Kind() != reflect.Struct {
+					continue
+				}
+				withPayload := bare
+				reflect.ValueOf(&withPayload).Elem().Field(i).Set(reflect.New(field.Type.Elem()))
+				if IsTranscriptChromeMessage(withPayload) != IsTranscriptChromeMessage(bare) ||
+					IsPromptHistoryMessage(withPayload) != IsPromptHistoryMessage(bare) {
+					t.Fatalf("%s row of kind %q changed class with %s attached", role, kind, field.Name)
+				}
+			}
+		}
 	}
 }
 
