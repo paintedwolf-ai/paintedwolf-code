@@ -17,16 +17,16 @@ class InstalledWorkspaceTests(unittest.TestCase):
         actor.observe.return_value = focus
         ui._x11_session_env.return_value = {'DISPLAY': ':1'}
         ui._active_x11_window.return_value = '123'
+        ui._x11_window_local_client_pid.return_value = 42
         ui._x11_window_is_owned_active.return_value = True
         with patch.object(workspace.shutil, 'which', return_value='/usr/bin/xdotool'), \
-                patch.object(workspace.subprocess, 'run', return_value=SimpleNamespace(stdout=b'42\n')) as native:
+                patch.object(workspace.subprocess, 'run') as native:
             with patch.object(workspace, 'EntryFocus', return_value=actor):
                 observed = workspace.fixed_editor_keyboard(SimpleNamespace(binding={}), ui, Path('/owned/fixture'))
             self.assertEqual(observed['keyboard_transport'], 'x11-xtest')
             commands = [call.args[0][1:] for call in native.call_args_list]
             lines = workspace.EDITOR_TEXT.splitlines()
             self.assertEqual(commands, [
-                ['getwindowpid', '123'],
                 ['key', '--clearmodifiers', 'ctrl+a'],
                 ['type', '--clearmodifiers', '--delay', '5', '--', lines[0]],
                 ['key', '--clearmodifiers', 'Return'],
@@ -36,16 +36,42 @@ class InstalledWorkspaceTests(unittest.TestCase):
             ])
             self.assertEqual(ui._x11_window_is_owned_active.call_count, 6)
             native.reset_mock()
-            native.return_value = SimpleNamespace(stdout=b'99\n')
+            ui._x11_window_local_client_pid.return_value = 99
             with self.assertRaises(workspace.CaseUnavailable):
                 workspace.x11_editor_keyboard(ui, actor)
-            native.assert_called_once()
-            native.reset_mock()
-            native.return_value = SimpleNamespace(stdout=b'42\n')
+            native.assert_not_called()
+            ui._x11_window_local_client_pid.return_value = 42
             ui._x11_window_is_owned_active.side_effect = [True, False]
             with self.assertRaises(workspace.CaseUnavailable):
                 workspace.x11_editor_keyboard(ui, actor)
-            self.assertEqual(native.call_count, 2)
+            native.assert_called_once()
+
+    def test_x11_activates_verified_shell_before_grabbing_entry_focus(self):
+        identity = {'pid': 123, 'parent_pid': 1, 'start_time_ticks': 42}
+        env, tool = {'DISPLAY': ':1'}, '/usr/bin/xdotool'
+        ui = MagicMock()
+        app = SimpleNamespace(observations={'launch_identity': identity, 'session': {'Type': 'x11'}},
+                              require_running=lambda: None)
+        ui._x11_session_env.return_value = env
+        ui._activate_x11_window.return_value = '345'
+        ui._x11_window_is_owned_active.return_value = False
+        entry = ui.find.return_value
+        entry.get_process_id.return_value = 123
+        entry.queryComponent.return_value.grabFocus.return_value = True
+        with patch.object(focus_owner, 'process_identity', return_value=identity), \
+                patch.object(focus_owner, 'owned_process', return_value=True), \
+                patch.object(focus_owner.shutil, 'which', return_value=tool), \
+                patch.object(focus_owner.EntryFocus, 'observe') as observe:
+            with self.assertRaisesRegex(workspace.CaseUnavailable, 'x11-activation-refused'):
+                focus_owner.EntryFocus(app, ui, 'Contents of fixture')
+            entry.queryComponent.assert_not_called()
+            observe.assert_not_called()
+            ui._activate_x11_window.assert_called_once_with(env, tool, pids=[123])
+            ui._x11_window_is_owned_active.assert_called_once_with(env, tool, '345', identity)
+            ui._x11_window_is_owned_active.return_value = True
+            focus_owner.EntryFocus(app, ui, 'Contents of fixture')
+            entry.queryComponent.return_value.grabFocus.assert_called_once_with()
+            observe.assert_called_once_with()
 
     def test_x11_keyboard_requires_a_graphical_session_and_keyboard_tool(self):
         ui, actor = Mock(), Mock()
