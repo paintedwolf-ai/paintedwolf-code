@@ -96,7 +96,7 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
         other_project = root / ('other-' + root.name)
         project_dir.mkdir()
         other_project.mkdir()
-        app1 = InstalledApp(binding)
+        app1 = InstalledApp(binding, performance_capture=root / "session-stream-performance.jsonl")
         with ReconnectProvider() as provider:
             try:
                 with app1:
@@ -105,8 +105,9 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
                     rev1 = (h1.get('body') or {}).get('store_revision')
                     pid1 = (app1.observations.get('engine_identity') or {}).get('pid')
                     with GuiToolTurn(app1, provider, project_dir) as turn:
+                        submitted_at = time.time()
                         turn.submit()
-                        reconnect = reconnect_during_turn(turn, provider, other_project)
+                        reconnect = reconnect_during_turn(turn, provider, other_project, submitted_at)
                         results = turn.wait(timeout=60)
                         project_id = turn.observations['project_id']
                         session_id = turn.session_id
@@ -159,12 +160,12 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
         'sub_assertions': {
             'pre_restart_gui_turn_observed': turn_ok,
             'post_restart_session_retained_observed': session_retained,
-            'live_stream_reconnect_observed': reconnect['displayed_new_delta_before_completion'],
+            'live_stream_reconnect_observed': reconnect['live_stream_reopened_before_completion'],
         },
     }
     streams = {**{'first-' + k: v for k, v in streams1.items()}, **{'second-' + k: v for k, v in streams2.items()}}
     if not (process_restarted and turn_ok and transcript_retained
-            and reconnect.get('displayed_new_delta_before_completion') is True):
+            and reconnect.get('live_stream_reopened_before_completion') is True):
         observations['reason'] = 'protected-gui-restart-continuity-failed'
         return 'failed', observations, streams
     return 'passed', observations, streams

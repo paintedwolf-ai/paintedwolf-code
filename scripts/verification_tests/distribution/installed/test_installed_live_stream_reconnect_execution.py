@@ -1,5 +1,7 @@
 """The reconnect receipt requires a new visible delta before the provider finishes."""
 from pathlib import Path
+import json
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -49,23 +51,22 @@ class LiveStreamReconnectTests(unittest.TestCase):
         with self.assertRaises(reconnect.CaseUnavailable):
             reconnect.current_project(ui, Path('project'))
         ui.windows.return_value = [('owned', window)]
-        marker = MagicMock()
-        marker.getRole.return_value = api.ROLE_PARAGRAPH
-        marker.name = 'marker'
-        marker.getState.return_value.contains.side_effect = lambda flag: flag == api.STATE_SHOWING
-        ui.descendants.return_value = [window, marker]
-        reconnect.displayed_marker(ui, 'marker')
-        marker.getState.return_value.contains.side_effect = lambda flag: flag in (api.STATE_SHOWING, api.STATE_DEFUNCT)
-        self.assertFalse(reconnect.marker_in_frame(ui, window, 'marker', 1, {'visited': 0, 'containing': 0, 'exact': 0}))
-        marker.getState.return_value.contains.side_effect = lambda flag: flag == api.STATE_SHOWING
-        marker.name = ''
-        marker.queryText.return_value.characterCount = 6
-        marker.queryText.return_value.getText.return_value = 'marker'
-        reconnect.displayed_marker(ui, 'marker')
-        marker.queryText.side_effect = NotImplementedError()
-        with patch.object(reconnect.time, 'monotonic', side_effect=[0, 1, 31]), patch.object(reconnect.time, 'sleep'):
+    def test_exact_body_free_stream_route_must_span_the_native_switch(self):
+        record = {'kind': 'operation','operation':'http.request','outcome':'canceled',
+                  'dimensions':{'method':'GET','route':'/v1/sessions/{id}/stream','status':'200'},
+                  'time':'1970-01-01T00:00:12Z','duration_us':4_000_000}
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'performance.jsonl'
+            self.assertEqual(reconnect.canceled_streams(path,7,10),[])
+            rows = [record, {**record, 'outcome':'ok'}, {**record, 'dimensions':{**record['dimensions'], 'route':'/bootstrap'}}]
+            path.write_text(''.join(json.dumps(row)+'\n' for row in rows)+'{')
+            self.assertEqual(reconnect.wait_canceled_stream(path,7,10),
+                             {'started_at':8.0,'finished_at':12.0,'duration_us':4_000_000})
+            self.assertEqual(reconnect.canceled_streams(path,9,10),[])
+            self.assertEqual(reconnect.canceled_streams(path,7,13),[])
+            path.write_text((json.dumps(record)+'\n')*2)
             with self.assertRaises(reconnect.CaseUnavailable):
-                reconnect.displayed_marker(ui, 'marker')
+                reconnect.wait_canceled_stream(path,7,10)
 
     def test_only_a_verified_transient_invalidates_an_accessibility_sample(self):
         ui = MagicMock()
@@ -76,14 +77,8 @@ class LiveStreamReconnectTests(unittest.TestCase):
         with patch.object(reconnect, 'retry_inventory', return_value=True) as retry, patch.object(reconnect.time, 'sleep'):
             reconnect.current_project(ui, Path('owned'))
             retry.assert_called_once_with(ui.app, stale)
-        ui.windows.side_effect = [stale, [('owner', frame)]]
-        with patch.object(reconnect, 'retry_inventory', return_value=True), patch.object(reconnect.time, 'sleep'), \
-                patch.object(reconnect, 'marker_in_frame', return_value=True):
-            reconnect.displayed_marker(ui, 'from this fixture')
         ui.windows.side_effect = stale
         with patch.object(reconnect, 'retry_inventory', return_value=False):
-            with self.assertRaises(RuntimeError):
-                reconnect.displayed_marker(ui, 'unchanged')
             with self.assertRaises(RuntimeError):
                 reconnect.current_project(ui, Path('owned'))
 
@@ -100,15 +95,18 @@ class LiveStreamReconnectTests(unittest.TestCase):
                 turn.open_project.side_effect = restore
                 other = SimpleNamespace(observations={'project_id': other_id})
                 provider = reconnect.ReconnectProvider()
+                provider.first_flushed.set()
+                provider.second_flushed.set()
                 with patch.object(reconnect, 'DesktopUI'), patch.object(reconnect, 'current_project'), \
-                        patch.object(reconnect, 'displayed_marker') as marker, patch.object(reconnect, 'GuiToolTurn') as adapter, \
+                        patch.object(reconnect, 'wait_canceled_stream', return_value={'duration_us': 1000}) as span, patch.object(reconnect, 'GuiToolTurn') as adapter, \
                         patch.object(reconnect, 'sessions_for_project', return_value=[{'id': 's', 'status': status}]):
                     adapter.return_value.open_project.return_value = other
                     if passes:
-                        row = reconnect.reconnect_during_turn(turn, provider, Path('other-project'))
-                        self.assertTrue(row['displayed_new_delta_before_completion'])
-                        self.assertEqual(marker.call_args.args[1], provider.before + provider.after)
+                        row = reconnect.reconnect_during_turn(turn, provider, Path('other-project'), 1)
+                        self.assertTrue(row['live_stream_reopened_before_completion'])
+                        self.assertEqual(span.call_count, 2)
+                        self.assertEqual(len(row['session_stream_requests']), 2)
                     else:
                         with self.assertRaises(reconnect.CaseFailed):
-                            reconnect.reconnect_during_turn(turn, provider, Path('other-project'))
+                            reconnect.reconnect_during_turn(turn, provider, Path('other-project'), 1)
                     self.assertTrue(provider.observed.is_set())

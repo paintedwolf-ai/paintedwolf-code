@@ -96,7 +96,7 @@ class ProtectedGuiConversationTests(unittest.TestCase):
         # The active stream and the subsequent process restart have independent witnesses.
         with patch.object(conversation_gui, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=1001), _fake_app(rev=5, pid=1002)]), \
                 patch.object(conversation_gui, 'ReconnectProvider', return_value=provider), \
-                patch.object(conversation_gui, 'reconnect_during_turn', return_value={'displayed_new_delta_before_completion': True}), \
+                patch.object(conversation_gui, 'reconnect_during_turn', return_value={'live_stream_reopened_before_completion': True}), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
                 patch.object(conversation_gui, 'invocations', return_value=_fake_turn().wait.return_value), \
@@ -116,7 +116,7 @@ class ProtectedGuiConversationTests(unittest.TestCase):
         # Negative control: session lost after restart -> failed
         with patch.object(conversation_gui, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=1001), _fake_app(rev=5, pid=1002)]), \
                 patch.object(conversation_gui, 'ReconnectProvider', return_value=provider), \
-                patch.object(conversation_gui, 'reconnect_during_turn', return_value={'displayed_new_delta_before_completion': True}), \
+                patch.object(conversation_gui, 'reconnect_during_turn', return_value={'live_stream_reopened_before_completion': True}), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
                 patch.object(conversation_gui, 'invocations', return_value=_fake_turn().wait.return_value), \
