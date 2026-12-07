@@ -57,7 +57,7 @@ The pages below are a map, not a linear book. Read the path that matches the cha
 
 1. [Extend](extend.md) — pack resolution, contribution kinds, desired state, and publishing.
 2. [Workflows](workflows.md) — workflow manifests and reusable primitives.
-3. [Adding a tool](adding-tools.md) — native Go and confined MCP choices.
+3. [Adding a tool](tools.md#adding-a-tool) — native Go and confined MCP choices.
 4. [Open Agent Rules](open-agent-rules.md) — typed observations and host effects.
 5. [Agent prompt template](agent-prompt-template.md) — anchors, bindings, and prompt composition.
 6. [Theme tokens](theme-tokens.md) — the generated theme vocabulary.
@@ -85,7 +85,7 @@ The pages below are a map, not a linear book. Read the path that matches the cha
 | Client behavior | [First run](first-run.md) · [Den session switch](den-session-switch.md) · [Den chat items](den-chat-items.md) · [Den notices](den-notices.md) · [Context menus](den-context-menus.md) · [Keyboard shortcuts](keyboard-shortcuts.md) · [Den styling](den-styling-tailwind.md) · [Accessibility](accessibility.md) |
 | Models and external tools | [Providers](providers.md) · [MCP](mcp.md) · [HTTP actions](tools.md#http-actions) · [Web research](tools.md#web-research-sources) · [Cost](cost.md) |
 | Visual output | [Visual surface](visual-surface.md) · [Theme tokens](theme-tokens.md) |
-| Extensions | [Extend](extend.md) · [Adding a tool](adding-tools.md) · [Licensing](licensing.md) · [Trademarks](trademarks.md) |
+| Extensions | [Extend](extend.md) · [Adding a tool](tools.md#adding-a-tool) · [Licensing](licensing.md) · [Trademarks](trademarks.md) |
 | Operations | [Dev tasks](dev-tasks.md) · [Test strategy](test-strategy.md) · [Coordinator benchmark](coordinator-benchmark.md) · [SQL persistence](sql-persistence.md) · [Package layering](package-layering.md) · [Dependencies](dependencies.md) · [Dependency inventory](operations/dependency-inventory.md) |
 
 ## Machine contracts

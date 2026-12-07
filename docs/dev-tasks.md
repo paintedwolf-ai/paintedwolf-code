@@ -709,15 +709,15 @@ preserve the target in the most recent protected tool exchange.
 
 ## Add a tool
 
-**Envelope-only analysis tools** (`jq`, `grep`, `find`, `list_dir`, `stat`, `wc` class — [Tools § Classification](adding-tools.md#classification-which-tools-may-use-the-envelope)) are Go handlers on the shared safety envelope. Reuse `internal/tools/safecmd`; do not re-implement confinement / caps / altitude / rejects in a parallel helper.
+**Envelope-only analysis tools** (`jq`, `grep`, `find`, `list_dir`, `stat`, `wc` class — [Tools § Classification](tools.md#safe-command-envelope)) are Go handlers on the shared safety envelope. Reuse `internal/tools/safecmd`; do not re-implement confinement / caps / altitude / rejects in a parallel helper.
 
 | Path | When | Author writes |
 |------|------|---------------|
 | **Native Go** | First-party operation | Handler under `internal/tools/native`; schema, catalog, profile/surface membership, transcript presentation, and one pack `policy/<CODE>.yaml` per structured reject |
 | **Confined MCP** | External / arbitrary logic | Ordinary MCP server + gate + hints; host supplies confined spawn, `roots`, per-call caps, and bridges declared `code` → hint + `mcp_error_code` |
-| **Host-coupled Go** | `read` / `write` / `edit` / `command` (and anything that touches `WorkerCoord` / `Out` / session) | Go handler plus the additional subsystem-owner wiring required by its live host dependencies ([Tools § Classification](adding-tools.md#classification-which-tools-may-use-the-envelope)) |
+| **Host-coupled Go** | `read` / `write` / `edit` / `command` (and anything that touches `WorkerCoord` / `Out` / session) | Go handler plus the additional subsystem-owner wiring required by its live host dependencies ([Tools § Classification](tools.md#safe-command-envelope)) |
 
-Authoring SSOT (envelope contract, caps, classification, reject convention, author checklists): [Adding a tool](adding-tools.md); the envelope's place in the capability model is in [`tools.md` § Safe-command envelope](tools.md#safe-command-envelope). Runtime: native Go under `internal/tools/native`, the shared `internal/tools/safecmd` envelope, and confined MCP in `internal/mcp`. Guards: `./task test:contract -- -run 'TestInvariants/forbidden-calls/(envelope-only-tools-use-safecmd|mcp-error-bridge-reads-codes)'`.
+Authoring SSOT (envelope contract, caps, classification, reject convention, author checklists): [Adding a tool](tools.md#adding-a-tool); the envelope's place in the capability model is in [`tools.md` § Safe-command envelope](tools.md#safe-command-envelope). Runtime: native Go under `internal/tools/native`, the shared `internal/tools/safecmd` envelope, and confined MCP in `internal/mcp`. Guards: `./task test:contract -- -run 'TestInvariants/forbidden-calls/(envelope-only-tools-use-safecmd|mcp-error-bridge-reads-codes)'`.
 
 ## Task reference
 
