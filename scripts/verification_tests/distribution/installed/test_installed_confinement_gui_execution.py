@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 from pathlib import Path
 import shlex
 import tempfile
@@ -111,6 +112,16 @@ def _boundary_witness_from_provider(provider, **overrides):
 
 
 class InstalledConfinementGuiTests(unittest.TestCase):
+    def test_owned_egress_control_serves_the_fixture_and_releases_its_listener(self):
+        with patch.dict(os.environ, {"PW_NON_LOOPBACK_EGRESS_PEER": ""}), \
+                patch.object(drv, "_owned_non_loopback_ipv4", return_value="127.0.0.1"):
+            with drv._non_loopback_control() as endpoint:
+                control = drv.probe_non_loopback_peer(*endpoint)
+                self.assertEqual(control["http_status"], 200)
+                self.assertEqual(control["control_response"], {"fixture": "installed-egress-positive-control"})
+            with self.assertRaisesRegex(drv.CaseUnavailable, "non-loopback-egress-peer-unreachable"):
+                drv.probe_non_loopback_peer(*endpoint)
+
     @patch.object(drv, "_owned_non_loopback_ipv4", return_value=None)
     def test_filesystem_egress_protected_gui_positive_and_negative_controls(self, _loopback_only):
         gui_results = [{"message_id": "11111111-1111-4111-8111-111111111111", "tool_call_id": "call-1", "tool": "command", "outcome": "completed"}]
