@@ -666,6 +666,8 @@ class PortalFileDriverTests(unittest.TestCase):
         fake_app.observations["session"] = {"Display": ":0", "Type": "x11"}
 
         selected = []
+        wrong_folder = False
+
         def select_folder(_env, _wid, path):
             self.assertTrue(path.is_dir())
             selected.append(path)
@@ -679,6 +681,8 @@ class PortalFileDriverTests(unittest.TestCase):
             def __exit__(self, *args):
                 return False
             def snapshot(self):
+                if wrong_folder:
+                    return accepted_log
                 return accepted_log.replace("file:///home/paintedwolf-test/d253-pick-folder", selected[-1].as_uri())
 
         def fake_run(cmd, **kwargs):
@@ -709,6 +713,9 @@ class PortalFileDriverTests(unittest.TestCase):
             mock.patch.object(desktop_portal_files.time, "sleep", return_value=None),
         ):
             res = desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+            wrong_folder = True
+            with self.assertRaisesRegex(CaseFailed, "different folder"):
+                desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
         self.assertTrue(res["small_screen_constrained"])
         self.assertEqual(res["viewport"], "800x600")
         self.assertEqual(res["response_code"], 0)
