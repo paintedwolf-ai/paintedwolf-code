@@ -49,3 +49,35 @@ func TestCanonicalPathOrMissingRefusesAnythingButAMissingName(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalPathOrMissingResolvesSymlinkBeforeDotDot(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "filepath.EvalSymlinks failed", err)
+	granted := filepath.Join(root, "granted")
+	outsideSub := filepath.Join(root, "outside", "sub")
+	testutil.FailErr(t, "mkdir granted", os.MkdirAll(granted, 0o755))
+	testutil.FailErr(t, "mkdir outside/sub", os.MkdirAll(outsideSub, 0o755))
+	existingSecret := filepath.Join(root, "outside", "secret.txt")
+	testutil.FailErr(t, "write secret", os.WriteFile(existingSecret, []byte("s"), 0o600))
+	regularFile := filepath.Join(granted, "file.txt")
+	testutil.FailErr(t, "write file", os.WriteFile(regularFile, []byte("f"), 0o600))
+
+	testutil.FailErr(t, "symlink to outside/sub", os.Symlink(outsideSub, filepath.Join(granted, "link")))
+	testutil.FailErr(t, "dangling symlink to outside/missing_sub", os.Symlink(filepath.Join(root, "outside", "missing_sub"), filepath.Join(granted, "dangling")))
+
+	// Raw string paths preserve ".." before CanonicalPathOrMissing sees them.
+	cases := map[string]string{
+		granted + "/link/../secret.txt":     existingSecret,
+		granted + "/link/../new_secret.txt": filepath.Join(root, "outside", "new_secret.txt"),
+		granted + "/dangling/../new.txt":    filepath.Join(root, "outside", "new.txt"),
+	}
+	for raw, want := range cases {
+		got, ok := CanonicalPathOrMissing(raw)
+		if !ok || got != want {
+			t.Errorf("CanonicalPathOrMissing(%q) = %q, %v; want %q, true", raw, got, ok, want)
+		}
+	}
+	if got, ok := CanonicalPathOrMissing(regularFile + "/../secret.txt"); ok {
+		t.Errorf("CanonicalPathOrMissing(%q) = %q, true; want refused", regularFile+"/../secret.txt", got)
+	}
+}
