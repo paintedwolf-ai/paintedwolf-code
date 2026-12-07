@@ -393,8 +393,13 @@ func TestProtectedReadSetSharesOneReview(t *testing.T) {
 		}
 	}
 	slices.Sort(reviewed)
-	if !slices.Equal(reviewed, f.readPaths) {
-		t.Fatalf("approved paths = %v, want %v", reviewed, f.readPaths)
+	wantReviewed := make([]string, 0, len(f.readPaths))
+	for _, p := range f.readPaths {
+		wantReviewed = append(wantReviewed, pathgrant.Canonical(p))
+	}
+	slices.Sort(wantReviewed)
+	if !slices.Equal(reviewed, wantReviewed) {
+		t.Fatalf("approved paths = %v, want %v", reviewed, wantReviewed)
 	}
 }
 
