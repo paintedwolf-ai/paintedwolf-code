@@ -31,12 +31,12 @@ type CartesianSummary struct {
 	PythonRoutingViolations        []string
 	CoordinatingReadOnlyViolations []string
 	CoordinatorPromptCount         int
-	CoordinatorProcCount    int
-	WorkerArtifactCount     int
-	KickAndNudgeCount       int
-	InjectAndGuidanceCount  int
-	ToolDescriptionCount    int
-	OARRuleEvalCount        int
+	CoordinatorProcCount           int
+	WorkerArtifactCount            int
+	KickAndNudgeCount              int
+	InjectAndGuidanceCount         int
+	ToolDescriptionCount           int
+	OARRuleEvalCount               int
 
 	// Owned by a single sweep or the top-level run, not accumulated across sweeps.
 	FolderlessParkVerified bool
