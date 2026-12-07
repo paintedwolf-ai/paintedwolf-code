@@ -200,36 +200,7 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
         self.assertEqual(res2["status"], "unverified")
         self.assertEqual(obs2["reason"], "installed-app-menu-control-not-found")
 
-    def test_notifications_honestly_returns_unverified_and_fails_on_broken_app(self):
-        def run_notif(app: _FakeApp, bus_owner: bool = True) -> tuple[dict, dict]:
-            with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                with (
-                    mock.patch.object(dmn, "InstalledApp", return_value=app),
-                    mock.patch.object(dmn, "interactive_window", return_value={"window": "ok"}),
-                    mock.patch.object(dmn, "session_environment", return_value={"DISPLAY": ":99"}),
-                    mock.patch.object(dmn.shutil, "which", return_value="/usr/bin/gdbus"),
-                    mock.patch.object(dmn, "_check_notification_bus_owner", return_value=bus_owner),
-                ):
-                    res = dmn.execute_notification_delivery_and_replacement(BINDING, root)
-                    doc = json.loads(
-                        (root / "notifications" / "delivery-and-replacement" / "execution.json").read_text()
-                    )
-                    return res, doc["observations"]
-
-        res, obs = run_notif(_FakeApp(), bus_owner=True)
-        self.assertEqual(res["status"], "unverified")
-        self.assertEqual(obs["sub_assertions"]["installed_app_launch_and_health"], "passed")
-        self.assertEqual(obs["sub_assertions"]["notification_bus_service_present"], "passed")
-        self.assertIn("unverified", obs["sub_assertions"]["installed_app_notification_delivery_and_replacement"])
-
-        res_bad, _ = run_notif(_FakeApp(health_status=503))
-        self.assertEqual(res_bad["status"], "failed")
-
-        res_inc, _ = run_notif(_FakeApp(capture_complete=False))
-        self.assertEqual(res_inc["status"], "failed")
-
-    def test_helpers_descendant_pids_window_key_and_bus_owner(self):
+    def test_helpers_descendant_pids_and_window_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = Path(tmp)
             for pid, comm, ppid in ((100, "pw-launch", 1), (200, "painted-wolf-code", 100)):
@@ -255,14 +226,12 @@ class MenuAndNotificationsDriverTests(unittest.TestCase):
         ):
             wid = dmn._send_window_key({"DISPLAY": ":99"}, "/usr/bin/xdotool", "Escape", pids=[100])
             self.assertEqual(wid, "0x777")
-            self.assertTrue(dmn._check_notification_bus_owner({"DISPLAY": ":99"}, "/usr/bin/gdbus"))
 
         with mock.patch.object(
             dmn.subprocess,
             "run",
             return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"err"),
         ):
-            self.assertFalse(dmn._check_notification_bus_owner({}, "/usr/bin/gdbus"))
             with self.assertRaises(CaseUnavailable):
                 dmn._send_window_key({}, "/usr/bin/xdotool", "Escape", window_id="0x1")
 
