@@ -345,7 +345,12 @@ def _exercise_installed_app_flatpak_editor_ui(
 
             if observed_doc_id is None or not portal_content_verified:
                 failure = CaseFailed("installed app Open in Flatpak editor did not export the fixture via xdg-document-portal")
-                failure.observations = {"open_receipt": open_receipt, "portal_content_verified": portal_content_verified,
+                from .flatpak_editor_ui import editor_failure_notice
+                try:
+                    notice = editor_failure_notice(app, display_name)
+                except (CaseUnavailable, CaseFailed, LookupError, RuntimeError) as error:
+                    notice = str(error)
+                failure.observations = {"editor_notice": notice, "open_receipt": open_receipt, "portal_content_verified": portal_content_verified,
                                         "selected_editor_marker_seen": matched_instance is not None}
                 raise failure
             if matched_instance is None:

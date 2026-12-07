@@ -302,3 +302,22 @@ def _inspect_flatpak_editor_atspi(
         "observed_titles": observed_titles[:10],
         "matched_app_names": matched_app_names[:10],
     }
+
+def editor_failure_notice(app, display_name):
+    title = f"Could not complete “{display_name}”"
+    with DesktopUI(app) as ui:
+        ui.click("Painted Wolf Code")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            for _, window in ui.windows(deadline):
+                for node in ui.descendants(window, deadline):
+                    if node.getRole() != ui.api.ROLE_LIST_ITEM or title not in (node.name or ""):
+                        continue
+                    for child in ui.descendants(node, deadline):
+                        if child.getRole() == ui.api.ROLE_PUSH_BUTTON and child.name == "Show details":
+                            _activate_node(child)
+                            break
+                    time.sleep(.2)
+                    return (node.name or "")[:700]
+            time.sleep(.1)
+    return None
