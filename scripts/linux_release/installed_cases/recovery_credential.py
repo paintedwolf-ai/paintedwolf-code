@@ -9,7 +9,8 @@ from .desktop_ui import DesktopUI, interactive_window
 from .interrupted_recovery import published, restored
 from .products import require_owned_guest
 from .provider import ProviderFixture
-from .provider_onboarding import first_credential_turn, reconnect_credential_turn
+from .provider_onboarding import reconnect_credential_turn
+from .recovery_provider import save_and_use, seed_definition
 from .records import CaseFailed, CaseUnavailable
 from . import recovery_corpus
 
@@ -60,6 +61,7 @@ def run(binding):
 def observe(binding, directory, manifest, original_revision, original_name, progress):
     calls = [{"name":"command","arguments":{"command":"/usr/bin/true"}}]
     with ProviderFixture.gui(calls) as provider:
+        definition = seed_definition(directory, provider)
         with InstalledApp(binding) as first:
             interactive_window(first)
             migrated, name = recovery_corpus.stored(directory, manifest)
@@ -68,7 +70,7 @@ def observe(binding, directory, manifest, original_revision, original_name, prog
             progress.update(phase="snapshot publication", migrated_revision=migrated)
             point = published(directory / "upgrade-recovery", None, manifest["schema_identity"], migrated)
             progress["phase"] = "first authenticated turn"
-            credential = first_credential_turn(first, provider)
+            credential = save_and_use(first, provider, definition)
             before = vault_custody(directory)
         progress["phase"] = "isolated historical control"
         engine_stopped(first)

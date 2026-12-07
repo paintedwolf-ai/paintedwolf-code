@@ -64,7 +64,8 @@ class RecoveryCredentialTests(unittest.TestCase):
         self.enterContext(patch.object(case,"InstalledApp",return_value=real))
         self.enterContext(patch.object(case,"interactive_window"))
         self.enterContext(patch.object(case,"published",side_effect=note("snapshot",{"id":"original-point"})))
-        self.enterContext(patch.object(case,"first_credential_turn",side_effect=note("store_credential",{
+        self.enterContext(patch.object(case,"seed_definition",return_value=("label","device-provider")))
+        self.enterContext(patch.object(case,"save_and_use",side_effect=note("store_credential",{
             "provider_id":"device-provider","turn":{"tool_call_id":"tool-before"}})))
         self.enterContext(patch.object(case,"vault_custody",side_effect=note("custody",{"mode":"0o600"})))
         self.enterContext(patch.object(case,"engine_stopped",side_effect=note("stopped")))
