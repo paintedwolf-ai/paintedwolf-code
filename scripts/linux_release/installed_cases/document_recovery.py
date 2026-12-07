@@ -137,7 +137,7 @@ def one_turn(turn, provider, label, code=None, marker=None, stop=None, visual=Fa
             and body.get("engine_tag") == "pw-cpython-wasi-engine-v0.6.0" and row["outcome"] == "completed")
     stopped = observed_stop == stop or stop in row["codes"]
     idle, status = _wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id, 40)
-    return {"label": label, "passed": bool(idle and (good if marker is not None else stopped)),
+    return {"label": label, "passed": bool(idle and ((marker is not None and good) or (stop is not None and stopped))),
             "session_status": status, "tool_outcome": row["outcome"], "codes": row["codes"],
             "message_id": row["message_id"], "host_call_id": row["tool_call_id"], "stop_code": observed_stop, "engine_tag": body.get("engine_tag"),
             "backend": body.get("backend"), "exit_code": body.get("exit_code"),
@@ -161,12 +161,22 @@ def observe(binding):
                         observations["cases"].append(observation)
                         if observation.get("error") or "TOOL_OWNER_FAILED" in observation.get("codes", []):
                             raise ValueError("Installed Python tool did not execute")
+                    memory_marker = token + "-memory-allocation-refused"
+                    memory_script = """assert len(bytearray(1024)) == 1024
+try:
+    bytearray(300 * 1024 * 1024)
+except MemoryError:
+    print(%r)
+else:
+    raise AssertionError("allocation above the guest memory ceiling succeeded")
+""" % memory_marker
                     for name, script, stop in [
                         ("output-ceiling", "print('x' * 1100000)", "PYTHON_OUTPUT_LIMIT_EXCEEDED"),
                         ("fuel-ceiling", "n=0\nfor i in range(100000000): n += i", "PYTHON_WORK_LIMIT_EXCEEDED"),
-                        ("memory-ceiling", "data = bytearray(300 * 1024 * 1024)", "PYTHON_MEMORY_LIMIT_EXCEEDED"),
+                        ("memory-ceiling", memory_script, "PYTHON_MEMORY_LIMIT_EXCEEDED"),
                     ]:
-                        observations["cases"].append(one_turn(turn, provider, name, script, stop=stop))
+                        observations["cases"].append(one_turn(turn, provider, name, script, stop=stop,
+                            marker=memory_marker if name == "memory-ceiling" else None))
                         marker = token + "-after-" + name
                         observations["cases"].append(one_turn(turn, provider, marker,
                             document_script("pdf", marker), marker=marker))
