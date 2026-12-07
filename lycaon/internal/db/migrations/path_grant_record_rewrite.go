@@ -282,6 +282,22 @@ func rewriteLegacyGenericGrant(d map[string]any) bool {
 		delete(g, "granted_path")
 		return true
 	}
+	if cat == "read_path" {
+		rawPath, _ := pred["pattern"].(string)
+		canonical := canonicalMigrationPath(rawPath)
+		if canonical == "" {
+			canonical = strings.TrimSpace(rawPath)
+		}
+		pred["category"] = "path"
+		pred["pattern"] = canonical
+		pred["path"] = map[string]any{
+			"path":   canonical,
+			"access": "read",
+			"tree":   false,
+		}
+		delete(g, "granted_path")
+		return true
+	}
 	if gp, _ := g["granted_path"].(map[string]any); gp != nil {
 		rawPath, _ := gp["path"].(string)
 		canonical := canonicalMigrationPath(rawPath)
