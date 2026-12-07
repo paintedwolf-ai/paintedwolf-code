@@ -399,9 +399,10 @@ func TestBuildDropsReplacedPreviewAndKeepsLivePlaces(t *testing.T) {
 		}),
 	)
 
-	got := f.m.build(t.Context(), workerScope)
-	if got == nil {
-		t.Fatal("Build returned nil; want live folder and live worker file preserved")
+	f.m.Record(t.Context(), coordinator(), workerScope, "u1", []api.Message{prompt("u1", "alex", nil)})
+	got, ok := f.store.patched["u1"]
+	if !ok {
+		t.Fatal("Record did not patch u1; want live folder and live worker file preserved")
 	}
 	wantFiles := []api.ViewWorkerFile{
 		{WorkspaceKey: wsLive, WorkerName: "worker-b", RootID: primary, Path: "src/other.ts", DisplayPath: "src/other.ts"},
