@@ -19,12 +19,10 @@ func TestCanonicalBasicAndMissingPaths(t *testing.T) {
 		t.Fatalf("Canonical(%q) returned empty", base)
 	}
 
-	// Symlinked prefix pointing to base.
 	linkRoot := t.TempDir()
 	link := filepath.Join(linkRoot, "alias")
 	testutil.FailErr(t, "create symlink", os.Symlink(base, link))
 
-	// Existing file and missing nested path under both real and symlinked prefix.
 	existingDir := filepath.Join(base, "sub")
 	testutil.FailErr(t, "mkdir sub", os.MkdirAll(existingDir, 0o755))
 	existingFile := filepath.Join(existingDir, "note.txt")
@@ -34,7 +32,6 @@ func TestCanonicalBasicAndMissingPaths(t *testing.T) {
 		t.Fatalf("existing symlinked path = %q, want %q", got, want)
 	}
 
-	// Missing directory and file: canonical spelling must match before and after creation.
 	missingViaLink := filepath.Join(link, "newdir", "nested", "out.txt")
 	missingViaReal := filepath.Join(realBase, "newdir", "nested", "out.txt")
 	beforeLink := Canonical(missingViaLink)
@@ -49,8 +46,7 @@ func TestCanonicalBasicAndMissingPaths(t *testing.T) {
 		t.Fatalf("canonical changed after creation: before=%q after=%q", beforeLink, after)
 	}
 
-	// Non-absolute and empty paths are rejected.
-	for _, bad := range []string{"", "   ", "relative/path", "./local", "../up", "foo\x00bar", "/tmp/bad\x00file"} {
+	for _, bad := range []string{"", "   ", "relative/path", "./local", "../up", "~other/file", "foo\x00bar", "/tmp/bad\x00file"} {
 		if got := Canonical(bad); got != "" {
 			t.Fatalf("Canonical(%q) = %q, want empty", bad, got)
 		}
@@ -79,40 +75,66 @@ func TestCanonicalTildeAndTmpAlias(t *testing.T) {
 	}
 }
 
-// TestInvariantI1SpellingEquivalenceProperty verifies I1 over generated grants
-// (existing and missing, file and tree, read and write) and targets spelled
-// directly, via a symlinked prefix, via ~, via /tmp <-> /private/tmp on macOS,
-// with ".." segments, and with flipped case where the volume's case folding
-// governs the verdict.
+// oracleCovers computes the expected coverage verdict purely from generated
+// relative paths (forward-slash separated, no leading slash) without calling
+// Covers.
+func oracleCovers(grantRel string, grantAccess Access, tree bool, targetRel string, reqAccess Access) bool {
+	if grantAccess != AccessWrite && grantAccess != reqAccess {
+		return false
+	}
+	if targetRel == grantRel {
+		return true
+	}
+	if !tree {
+		return false
+	}
+	return strings.HasPrefix(targetRel, grantRel+"/")
+}
+
+// TestInvariantI1SpellingEquivalenceProperty verifies I1 against an independent
+// oracle over generated grants (existing and missing, file and tree, read and
+// write) and targets spelled directly, via a symlinked prefix, via ~, via
+// /tmp <-> /private/tmp on macOS, with ".." segments, and with flipped case
+// governed by confine.FoldsCase. It also verifies Decision 002 refusal edges
+// (under regular file, symlink loop, unreadable folder) and missing-to-existing
+// creation transitions inside the property.
 func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	realHome := Canonical(home)
 
-	// Create a symlink alias pointing to home.
 	linkParent := t.TempDir()
 	homeLink := filepath.Join(linkParent, "home-link")
 	testutil.FailErr(t, "symlink home", os.Symlink(home, homeLink))
 
-	// Seed a few existing directories and files inside home.
-	existingDirs := []string{"Alpha", "Alpha/Beta", "Work"}
-	for _, rel := range existingDirs {
+	// Seed existing directories and files, including prefix-sharing names.
+	for _, rel := range []string{"Alpha", "Alpha/Beta", "Alpha/BetaTwo", "Work"} {
 		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(home, rel), 0o755))
 	}
-	existingFiles := []string{"Alpha/One.txt", "Alpha/Beta/Two.txt", "Work/Main.go"}
-	for _, rel := range existingFiles {
+	for _, rel := range []string{"Alpha/One.txt", "Alpha/Beta/Two.txt", "Alpha/BetaTwo/Three.txt", "Work/Main.go"} {
 		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(home, rel), []byte("ok"), 0o644))
 	}
 
-	// Candidate relative paths mixing existing and missing locations.
+	// Unresolvable fixtures for Decision 002.
+	loopPath := filepath.Join(home, "Loop")
+	testutil.FailErr(t, "symlink loop", os.Symlink(loopPath, loopPath))
+	lockedDir := filepath.Join(home, "Locked")
+	testutil.FailErr(t, "mkdir locked", os.Mkdir(lockedDir, 0o700))
+	testutil.FailErr(t, "chmod locked", os.Chmod(lockedDir, 0))
+	t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o700) })
+
+	// Candidate relative paths mixing existing, missing, and prefix-sharing names.
 	candidates := []string{
 		"Alpha",
 		"Alpha/Beta",
+		"Alpha/BetaTwo",
 		"Alpha/One.txt",
 		"Alpha/Beta/Two.txt",
-		"Alpha/MissingFile.txt",
+		"Alpha/BetaTwo/Three.txt",
+		"Alpha/Missing",
 		"Alpha/MissingDir",
 		"Alpha/MissingDir/Deep.txt",
+		"Alpha/Missing/File.txt",
 		"Work",
 		"Work/Main.go",
 		"Work/NewSub/File.swift",
@@ -134,8 +156,6 @@ func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
 			filepath.Join(home, "Alpha", "..", rel),
 			filepath.Join(homeLink, "Work", "..", rel) + string(filepath.Separator),
 		}
-		// On macOS, if home sits under /private/var or /private/tmp, also test
-		// the /tmp alias when applicable.
 		if runtime.GOOS == "darwin" {
 			if rest, ok := strings.CutPrefix(realHome, "/private/tmp/"); ok {
 				out = append(out, filepath.Join("/tmp", rest, rel))
@@ -144,59 +164,128 @@ func TestInvariantI1SpellingEquivalenceProperty(t *testing.T) {
 		return out
 	}
 
+	checkPair := func(label, grantRel string, grantAccess Access, tree bool, targetRel string, reqAccess Access) {
+		t.Helper()
+		want := oracleCovers(grantRel, grantAccess, tree, targetRel, reqAccess)
+		grantSpellings := spellings(grantRel)
+		targetSpellings := spellings(targetRel)
+
+		for _, gs := range grantSpellings {
+			g := Path{Path: gs, Access: grantAccess, Tree: tree}
+			for _, ts := range targetSpellings {
+				if got := Covers(g, ts, reqAccess); got != want {
+					t.Fatalf("%s: Covers(%+v, %q, %s) = %v, want %v (oracle)",
+						label, g, ts, reqAccess, got, want)
+				}
+				if got := CoversCanonicalTarget(g, Canonical(ts), reqAccess); got != want {
+					t.Fatalf("%s: CoversCanonicalTarget(%+v, %q, %s) = %v, want %v (oracle)",
+						label, g, ts, reqAccess, got, want)
+				}
+			}
+		}
+
+		// Case-variant spelling of the target: governed by volume case folding.
+		flippedRel := flipCase(targetRel)
+		if flippedRel != targetRel {
+			flippedTarget := filepath.Join(realHome, flippedRel)
+			wantFlipped := false
+			if folds {
+				wantFlipped = want
+			}
+			baseGrant := Path{Path: grantSpellings[0], Access: grantAccess, Tree: tree}
+			if got := Covers(baseGrant, flippedTarget, reqAccess); got != wantFlipped {
+				t.Fatalf("%s: case variant (folds=%v): grant=%+v target=%q flipped=%q req=%s got=%v want=%v",
+					label, folds, baseGrant, targetRel, flippedRel, reqAccess, got, wantFlipped)
+			}
+		}
+	}
+
 	for iter := 0; iter < 250; iter++ {
 		grantRel := candidates[rng.Intn(len(candidates))]
 		targetRel := candidates[rng.Intn(len(candidates))]
 		grantAccess := accesses[rng.Intn(len(accesses))]
 		reqAccess := accesses[rng.Intn(len(accesses))]
 		tree := rng.Intn(2) == 0
+		checkPair("matrix", grantRel, grantAccess, tree, targetRel, reqAccess)
+	}
 
-		grantSpellings := spellings(grantRel)
-		targetSpellings := spellings(targetRel)
+	// Explicit segment-boundary prefix checks against the oracle.
+	checkPair("prefix-boundary-beta", "Alpha/Beta", AccessWrite, true, "Alpha/BetaTwo/Three.txt", AccessRead)
+	checkPair("prefix-boundary-missing", "Alpha/Missing", AccessWrite, true, "Alpha/MissingDir/Deep.txt", AccessWrite)
 
-		baseGrant := Path{Path: grantSpellings[0], Access: grantAccess, Tree: tree}
-		want := Covers(baseGrant, targetSpellings[0], reqAccess)
+	// Decision 002 refusal edges: non-directory component, symlink loop, unreadable folder.
+	alphaTree := Path{Path: filepath.Join(homeLink, "Alpha"), Access: AccessWrite, Tree: true}
+	rootTree := Path{Path: "/", Access: AccessWrite, Tree: true}
+	underFile := filepath.Join(home, "Alpha/One.txt/x")
+	if got := Canonical(underFile); got != "" {
+		t.Fatalf("Canonical(%q) = %q, want empty", underFile, got)
+	}
+	if Covers(alphaTree, underFile, AccessRead) || Covers(rootTree, underFile, AccessWrite) {
+		t.Fatalf("path under regular file %q must not be covered by Alpha or /", underFile)
+	}
+	if Covers(Path{Path: underFile, Access: AccessWrite, Tree: true}, filepath.Join(home, "Alpha/One.txt"), AccessRead) {
+		t.Fatalf("grant on unresolvable path %q must cover nothing", underFile)
+	}
 
-		// All equivalent spellings of both grant and target must yield the same verdict.
-		for _, gs := range grantSpellings {
-			g := Path{Path: gs, Access: grantAccess, Tree: tree}
-			for _, ts := range targetSpellings {
-				if got := Covers(g, ts, reqAccess); got != want {
-					t.Fatalf("iter %d: spelling disagreement: grant=%+v target=%q req=%s got=%v want=%v",
-						iter, g, ts, reqAccess, got, want)
-				}
+	loopTarget := filepath.Join(home, "Loop/child")
+	if got := Canonical(loopTarget); got != "" {
+		t.Fatalf("Canonical(%q) = %q, want empty", loopTarget, got)
+	}
+	if Covers(rootTree, loopTarget, AccessRead) || Covers(rootTree, loopTarget, AccessWrite) {
+		t.Fatalf("symlink loop %q must not be covered by /", loopTarget)
+	}
+	if Covers(Path{Path: loopTarget, Access: AccessWrite, Tree: true}, filepath.Join(home, "Alpha/One.txt"), AccessRead) {
+		t.Fatalf("symlink loop grant must cover nothing")
+	}
+
+	if os.Geteuid() != 0 {
+		lockedTarget := filepath.Join(home, "Locked/child")
+		if got := Canonical(lockedTarget); got != "" {
+			t.Fatalf("Canonical(%q) = %q, want empty", lockedTarget, got)
+		}
+		if Covers(rootTree, lockedTarget, AccessRead) || Covers(rootTree, lockedTarget, AccessWrite) {
+			t.Fatalf("unreadable folder target %q must not be covered by /", lockedTarget)
+		}
+		if Covers(Path{Path: lockedTarget, Access: AccessWrite, Tree: true}, filepath.Join(home, "Alpha/One.txt"), AccessRead) {
+			t.Fatalf("unreadable folder grant must cover nothing")
+		}
+	}
+
+	// Missing-becomes-existing transition (D2 + D7): check before creation,
+	// create missing grant and target paths, then check every spelling again
+	// against the same oracle.
+	type transition struct {
+		grantRel  string
+		targetRel string
+		tree      bool
+		isFile    bool
+	}
+	transitions := []transition{
+		{grantRel: "CreatedTree", targetRel: "CreatedTree/Sub/Out.txt", tree: true, isFile: true},
+		{grantRel: "CreatedExact/Only.txt", targetRel: "CreatedExact/Only.txt", tree: false, isFile: true},
+		{grantRel: "CreatedExact/Only.txt", targetRel: "CreatedExact/Sibling.txt", tree: false, isFile: true},
+		{grantRel: "CreatedDir", targetRel: "CreatedDir", tree: true, isFile: false},
+	}
+	for _, tr := range transitions {
+		for _, ga := range accesses {
+			for _, ra := range accesses {
+				checkPair("before-create", tr.grantRel, ga, tr.tree, tr.targetRel, ra)
 			}
 		}
-
-		// Case-variant spelling of the target: must match iff the volume folds case
-		// (when the base target was covered) or never match when the base wasn't.
-		flippedRel := flipCase(targetRel)
-		if flippedRel != targetRel {
-			flippedTarget := filepath.Join(realHome, flippedRel)
-			gotFlipped := Covers(baseGrant, flippedTarget, reqAccess)
-			// If the flipped path only differs in an existing ancestor on a folding volume,
-			// Canonical already resolves it; if it differs in a missing tail, confine.FoldsCase
-			// decides. Either way, when folds==true the verdict must equal want; when folds==false
-			// a different-case path cannot match unless the difference is strictly below a
-			// matching tree grant's root with identical prefix case.
-			if folds {
-				if gotFlipped != want {
-					t.Fatalf("iter %d: folding volume case variant disagreed: grant=%+v target=%q flipped=%q req=%s got=%v want=%v",
-						iter, baseGrant, targetRel, flippedRel, reqAccess, gotFlipped, want)
-				}
-			} else if want {
-				// On a case-sensitive volume, flipping the case of the entire relative path
-				// changes the first component's case, so neither PathEqual nor PathAtOrUnder
-				// can match grantRel (every candidate starts with an uppercase ASCII letter).
-				if gotFlipped {
-					t.Fatalf("iter %d: case-sensitive volume matched flipped case: grant=%+v target=%q flipped=%q req=%s",
-						iter, baseGrant, targetRel, flippedRel, reqAccess)
-				}
+		targetFull := filepath.Join(home, tr.targetRel)
+		if tr.isFile {
+			testutil.FailErr(t, "mkdir parent", os.MkdirAll(filepath.Dir(targetFull), 0o755))
+			testutil.FailErr(t, "create file", os.WriteFile(targetFull, []byte("created"), 0o644))
+		} else {
+			testutil.FailErr(t, "mkdir target", os.MkdirAll(targetFull, 0o755))
+		}
+		for _, ga := range accesses {
+			for _, ra := range accesses {
+				checkPair("after-create", tr.grantRel, ga, tr.tree, tr.targetRel, ra)
 			}
 		}
 	}
 
-	// Also explicitly check /tmp <-> /private/tmp on macOS with a missing path.
 	if runtime.GOOS == "darwin" {
 		g := Path{Path: "/tmp/pw-ua01-nonexistent-dir", Access: AccessWrite, Tree: true}
 		if !Covers(g, "/private/tmp/pw-ua01-nonexistent-dir/file.txt", AccessWrite) {

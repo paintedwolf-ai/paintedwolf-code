@@ -65,7 +65,11 @@ func Canonical(path string) string {
 	if !filepath.IsAbs(path) {
 		return ""
 	}
-	return fspath.CanonicalPath(path)
+	resolved, ok := fspath.CanonicalPathOrMissing(path)
+	if !ok {
+		return ""
+	}
+	return resolved
 }
 
 // Covers reports whether grant permits access to target. Both grant.Path and
@@ -77,13 +81,22 @@ func Covers(grant Path, target string, access Access) bool {
 	if !grant.Access.Permits(access) {
 		return false
 	}
+	return CoversCanonicalTarget(grant, Canonical(target), access)
+}
+
+// CoversCanonicalTarget is Covers for callers that already canonicalised
+// target once via Canonical(target) before iterating over a set of grants.
+// grant.Path is still canonicalised so grants stored before UA03 match.
+func CoversCanonicalTarget(grant Path, canonicalTarget string, access Access) bool {
+	if !grant.Access.Permits(access) || canonicalTarget == "" {
+		return false
+	}
 	grantPath := Canonical(grant.Path)
-	targetPath := Canonical(target)
-	if grantPath == "" || targetPath == "" {
+	if grantPath == "" {
 		return false
 	}
 	if grant.Tree {
-		return confine.PathAtOrUnder(targetPath, grantPath)
+		return confine.PathAtOrUnder(canonicalTarget, grantPath)
 	}
-	return confine.PathEqual(targetPath, grantPath)
+	return confine.PathEqual(canonicalTarget, grantPath)
 }
