@@ -87,7 +87,13 @@ function grantMatchesQuery(
     grant.category,
     grant.path?.path,
     grant.path?.access,
-    grant.local_port ? (grant.local_port.port > 0 ? String(grant.local_port.port) : "any") : undefined,
+    grant.local_port
+      ? grant.local_port.any_port
+        ? "any"
+        : grant.local_port.port && grant.local_port.port > 0
+          ? String(grant.local_port.port)
+          : undefined
+      : undefined,
     grant.approved_path,
     grant.resolved_path,
     grant.session_title,

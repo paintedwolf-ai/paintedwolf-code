@@ -111,3 +111,116 @@ func TestSecretLeaseRecoveryPreservesOtherApprovalsAndRequiresReapproval(t *test
 		t.Fatal("new approval widened to another recipient")
 	}
 }
+
+func TestLocalPortYAMLRefusesMissingPortAndPortZeroWithoutMutation(t *testing.T) {
+	invalidCases := []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "missing port without any_port",
+			yaml: `version: 2
+grants:
+  - id: bad_missing_port
+    scope: device
+    category: local_port
+    pattern: "any (listen)"
+    local_port:
+      listen: true
+    title: Allow on this device
+    coverage: listening on any local port
+`,
+		},
+		{
+			name: "port zero without any_port",
+			yaml: `version: 2
+grants:
+  - id: bad_zero_port
+    scope: device
+    category: local_port
+    pattern: "0 (connect)"
+    local_port:
+      port: 0
+      connect: true
+    title: Allow on this device
+    coverage: connecting to local port 0
+`,
+		},
+		{
+			name: "both any_port and specific port",
+			yaml: `version: 2
+grants:
+  - id: bad_both_port
+    scope: device
+    category: local_port
+    pattern: "8080 (listen)"
+    local_port:
+      port: 8080
+      any_port: true
+      listen: true
+    title: Allow on this device
+    coverage: listening on local port 8080
+`,
+		},
+		{
+			name: "missing direction",
+			yaml: `version: 2
+grants:
+  - id: bad_no_dir
+    scope: device
+    category: local_port
+    pattern: "8080"
+    local_port:
+      port: 8080
+    title: Allow on this device
+    coverage: local port 8080
+`,
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "approvals.yaml")
+			orig := []byte(tc.yaml)
+			testutil.FailErr(t, "write invalid approvals.yaml", os.WriteFile(path, orig, 0o600))
+			if _, err := NewApprovalStoreAt(path); err == nil {
+				t.Fatalf("NewApprovalStoreAt unexpectedly accepted %s", tc.name)
+			}
+			after, err := os.ReadFile(path)
+			testutil.FailErr(t, "read approvals.yaml after refusal", err)
+			if !bytes.Equal(orig, after) {
+				t.Fatalf("refused approvals.yaml was mutated:\nbefore:\n%s\nafter:\n%s", orig, after)
+			}
+		})
+	}
+
+	// Valid explicit any_port: true and specific port: 8765 load cleanly.
+	validPath := filepath.Join(t.TempDir(), "approvals.yaml")
+	validYAML := []byte(`version: 2
+grants:
+  - id: good_any_port
+    scope: device
+    category: local_port
+    pattern: "any (listen)"
+    local_port:
+      any_port: true
+      listen: true
+    title: Allow on this device
+    coverage: listening on any local port
+  - id: good_specific_port
+    scope: device
+    category: local_port
+    pattern: "8765 (connect)"
+    local_port:
+      port: 8765
+      connect: true
+    title: Allow on this device
+    coverage: connecting to local port 8765
+`)
+	testutil.FailErr(t, "write valid approvals.yaml", os.WriteFile(validPath, validYAML, 0o600))
+	store, err := NewApprovalStoreAt(validPath)
+	testutil.FailErr(t, "load valid local_port approvals.yaml", err)
+	if len(store.GlobalGrants()) != 2 {
+		t.Fatalf("loaded grants = %d, want 2", len(store.GlobalGrants()))
+	}
+}
