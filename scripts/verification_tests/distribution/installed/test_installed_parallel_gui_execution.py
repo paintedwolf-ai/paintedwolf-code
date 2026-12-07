@@ -179,42 +179,32 @@ class AtspiSurfaceTests(unittest.TestCase):
             surface.fill_search('kind:file module_1/file_2.py')
         self.assertEqual(raised.exception.observations['focused'][-1], ['panel', 'kind:'])
 
-    def test_a_combo_box_keeps_focus_while_its_active_suggestion_holds_the_focused_state(self):
+    def test_keyboard_entry_waits_for_focus_to_return_between_keys(self):
         from types import SimpleNamespace
         from linux_release.installed_cases import desktop_ui
-        api = SimpleNamespace(ROLE_ENTRY=79, ROLE_COMBO_BOX=11, ROLE_LIST_BOX=31, ROLE_LIST_ITEM=56,
-                              STATE_FOCUSED=12, STATE_EDITABLE=7, STATE_READ_ONLY=8, RELATION_CONTROLLER_FOR=1)
-
-        def accessible(role, name='', states=(), children=(), controls=()):
-            node = MagicMock(childCount=len(children))
-            node.name = name
-            node.getRole.return_value = role
-            node.__getitem__.side_effect = list(children).__getitem__
-            node.getState.return_value.contains.side_effect = lambda state: state in states
-            relation = MagicMock(getNTargets=MagicMock(return_value=len(controls)))
-            relation.getRelationType.return_value = api.RELATION_CONTROLLER_FOR
-            relation.getTarget.side_effect = list(controls).__getitem__
-            node.getRelationSet.return_value = [relation] if controls else []
-            return node
-
-        identity = {'pid': 5}
-        for role, option_states, controlled, focused in (
-                (11, (12,), True, True), (11, (), True, False), (11, (12,), False, False), (79, (12,), True, False)):
-            option = accessible(56, 'kind:', option_states)
-            popup = accessible(31, 'Field suggestions', children=[option])
-            combo = accessible(role, 'Search query', (7,), controls=[popup] if controlled else [])
-            window = accessible(0, 'Painted Wolf Code', children=[combo, popup])
-            ui = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
-            ui.api, ui.app = api, MagicMock()
-            ui.app.process.poll.return_value = None
-            with self.subTest(role=role, option_states=option_states, controlled=controlled), \
-                    patch.object(desktop_ui, 'process_identity', return_value=identity), \
-                    patch.object(desktop_ui, 'owned_process', return_value=True), \
-                    patch.object(ui, 'windows', return_value=[(identity, window)]), \
-                    patch.object(ui, 'visible', return_value=True):
-                self.assertIs(ui._entry_has_focus(role, 'Search query', identity, require_showing=True,
-                                                  dialog_name=None, deadline=float('inf')), focused)
-
+        ui = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
+        ui.api, ui.app = SimpleNamespace(STATE_FOCUSED=12), MagicMock()
+        node = MagicMock()
+        for samples, outcome in (([True, True, False, False, True, True], None),
+                                 ([True, True, False, False, False, False], 'focus-lost-before-key')):
+            clock = iter(range(1000))
+            sent = []
+            with self.subTest(samples=samples), \
+                    patch.object(desktop_ui.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                    patch.object(desktop_ui.time, 'monotonic', side_effect=lambda: next(clock) * 0.5), \
+                    patch.object(desktop_ui.time, 'sleep'), \
+                    patch.object(ui, '_x11_session_env', return_value={'DISPLAY': ':0'}), \
+                    patch.object(ui, '_activate_x11_window_with_reason', return_value=('0x1', None)), \
+                    patch.object(ui, '_x11_window_is_owned_active', return_value=True), \
+                    patch.object(ui, '_entry_has_focus', side_effect=samples + [True] * 8), \
+                    patch.object(desktop_ui.subprocess, 'run',
+                                 side_effect=lambda cmd, **_: sent.append(cmd[1:3]) or MagicMock(returncode=0)):
+                error = ui._fill_via_keyboard_fallback(node, 'kind:file a', role=11, name='Search query',
+                                                       identity={'pid': 5}, require_showing=True, dialog_name=None)
+                self.assertEqual(error, outcome)
+                self.assertEqual(sent, [['key', '--clearmodifiers'], ['key', '--clearmodifiers'],
+                                        ['type', '--clearmodifiers']] if outcome is None
+                                 else [['key', '--clearmodifiers']])
 
 class InstalledParallelTests(unittest.TestCase):
     def drive(self, opened=None, registered=True, result=None):
