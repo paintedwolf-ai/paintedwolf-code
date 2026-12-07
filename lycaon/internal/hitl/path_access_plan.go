@@ -199,7 +199,6 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		Action:          title,
 		Tool:            tool,
 		Command:         command,
-		Impact:          pathAccessImpact(wireSubjects),
 		Who:             "this chat and its workers",
 		Lead:            leadFact(primaryGate, cited),
 		Gate:            primaryGate,
@@ -266,6 +265,7 @@ func cloneApprovalPathSubjects(in []ApprovalPathSubject) []ApprovalPathSubject {
 
 func pathAccessTitle(subjects []ApprovalPathSubject) string {
 	hasRead, hasWrite, hasExact := false, false, false
+	allFolders := len(subjects) > 0
 	for _, s := range subjects {
 		if s.Access == pathgrant.AccessWrite {
 			hasWrite = true
@@ -275,33 +275,26 @@ func pathAccessTitle(subjects []ApprovalPathSubject) string {
 		if s.Exact {
 			hasExact = true
 		}
+		if !s.Folder {
+			allFolders = false
+		}
 	}
 	switch {
+	case hasWrite && !hasRead && hasExact && allFolders:
+		return "Write in a folder of key or credential files"
 	case hasWrite && !hasRead && hasExact:
 		return "Write a key or credential file"
 	case hasWrite && !hasRead:
 		return "Write outside the project"
+	case hasRead && !hasWrite && hasExact && allFolders:
+		return "Read a folder of key or credential files"
 	case hasRead && !hasWrite && hasExact:
-		return "Read a protected file"
+		return "Read a key or credential file"
 	case hasRead && !hasWrite:
 		return "Read outside the project"
 	default:
 		return "Access files outside the project"
 	}
-}
-
-func pathAccessImpact(subjects []ApprovalPathSubject) string {
-	hasWrite := false
-	for _, s := range subjects {
-		if s.Access == pathgrant.AccessWrite {
-			hasWrite = true
-			break
-		}
-	}
-	if hasWrite {
-		return "Allow file write access for the selected scope."
-	}
-	return "Allow file read access for the selected scope."
 }
 
 func pathAccessGateFacts(decision *gate.Decision, subjects []ApprovalPathSubject) (api.ApprovalGate, []PresentedFact, []api.ApprovalGate) {
@@ -499,7 +492,7 @@ func pathAccessTemplateCoverage(subjects []ApprovalPathSubject) string {
 func pathCoverageFor(p pathgrant.Path) string {
 	if p.Access == pathgrant.AccessWrite {
 		if p.Tree {
-			return "writes anywhere in `" + p.Path + "`"
+			return "writes anything in `" + p.Path + "`"
 		}
 		return CoverageWritesTo(p.Path)
 	}

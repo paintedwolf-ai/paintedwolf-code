@@ -44,7 +44,8 @@ func (p ApprovalPlan) Validate() error {
 			}
 		}
 	}
-	if strings.TrimSpace(p.Presentation.Action) == "" || strings.TrimSpace(p.Presentation.Impact) == "" {
+	if strings.TrimSpace(p.Presentation.Action) == "" ||
+		(strings.TrimSpace(p.Presentation.Impact) == "" && p.Subject.Kind != ApprovalSubjectPathAccess) {
 		return fmt.Errorf("approval plan presentation is incomplete")
 	}
 	if err := p.validateGateProvenance(); err != nil {

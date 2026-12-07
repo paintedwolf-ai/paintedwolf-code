@@ -85,7 +85,7 @@ export function useToolApprovalChoices(props: ApprovalCardProps) {
   });
   const optionMeta = (option: ApprovalOption): string => {
     const subjects = pathSubjects();
-    if (subjects.length === 0 || option.rung === "once" || option.kind === "quiet") {
+    if (subjects.length === 0 || option.kind === "quiet") {
       return option.coverage;
     }
     const summary = pathSubjectsSummary(subjects, pathRungs());

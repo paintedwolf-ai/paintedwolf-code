@@ -181,21 +181,27 @@
 /* Secondary fact beneath the grant subject. */
 @utility den-approval-card-subject-fact {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: baseline;
   gap: 4px 8px;
   margin: 7px 0 0;
+  min-width: 0;
   font-size: var(--text-den-label);
   line-height: 1.45;
   color: var(--den-text-muted);
 
   & span {
+    flex: none;
     font-weight: 600;
   }
 
   & code {
+    min-width: 0;
     font-family: var(--den-font-mono);
     color: var(--den-text);
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
@@ -389,6 +395,7 @@
 }
 
 @utility den-approval-path-ladder {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;

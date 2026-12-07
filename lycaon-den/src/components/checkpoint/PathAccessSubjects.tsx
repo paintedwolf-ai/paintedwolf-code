@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { ApprovalPathSubject } from "../../api/types.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
@@ -30,7 +30,7 @@ export function PathAccessSubjects(props: PathAccessSubjectsProps) {
             showAccessLabel={props.subjects.length > 1}
             rung={props.rungs[index()] ?? 0}
             disabled={props.disabled}
-            exactNote={copy.exactNote}
+            exactNote={subject.folder ? copy.exactFolderNote : copy.exactNote}
             allowLabel={copy.allowLabel}
             widerLabel={copy.wider}
             narrowerLabel={copy.narrower}
@@ -56,7 +56,7 @@ function PathAccessRow(props: {
   requestedAsLabel: string;
   onSelectRung: (rung: number) => void;
 }) {
-  let boxEl: HTMLDivElement | undefined;
+  const [boxEl, setBoxEl] = createSignal<HTMLDivElement | undefined>(undefined);
   const segments = createMemo(() => splitCanonicalPath(props.subject.path));
   const lastIndex = () => Math.max(0, segments().length - 1);
   const maxRung = () => lastIndex();
@@ -68,14 +68,40 @@ function PathAccessRow(props: {
   const showRequested = () =>
     Boolean(props.subject.requested && props.subject.requested !== props.subject.path);
 
+  const scrollChosenIntoView = (el: HTMLDivElement, idx: number) => {
+    const chosen = el.querySelector<HTMLButtonElement>(`[data-seg="${idx}"]`);
+    if (!chosen) return;
+    const elRect = el.getBoundingClientRect();
+    const chosenRect = chosen.getBoundingClientRect();
+    if (elRect.height <= 0 || chosenRect.height <= 0) return;
+    const deltaTop = chosenRect.top - elRect.top;
+    const target = el.scrollTop + deltaTop - (el.clientHeight - chosenRect.height) / 2;
+    el.scrollTop = Math.max(0, Math.min(Math.max(0, el.scrollHeight - el.clientHeight), target));
+  };
+
   createEffect(
-    () => pickIndex(),
-    (idx) => {
-      if (!boxEl) return;
-      const chosen = boxEl.querySelector<HTMLButtonElement>(`[data-seg="${idx}"]`);
-      if (!chosen) return;
-      const target = Math.max(0, chosen.offsetTop - boxEl.offsetTop - boxEl.clientHeight / 2);
-      boxEl.scrollTop = target;
+    () => [boxEl(), pickIndex()] as const,
+    ([el, idx]) => {
+      if (!el) return;
+      scrollChosenIntoView(el, idx);
+      let raf2 = 0;
+      const raf1 =
+        typeof requestAnimationFrame === "function"
+          ? requestAnimationFrame(() => {
+              scrollChosenIntoView(el, idx);
+              raf2 = requestAnimationFrame(() => scrollChosenIntoView(el, idx));
+            })
+          : 0;
+      let observer: ResizeObserver | undefined;
+      if (typeof ResizeObserver !== "undefined") {
+        observer = new ResizeObserver(() => scrollChosenIntoView(el, idx));
+        observer.observe(el);
+      }
+      return () => {
+        if (raf1 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf1);
+        if (raf2 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf2);
+        observer?.disconnect();
+      };
     },
   );
 
@@ -87,9 +113,7 @@ function PathAccessRow(props: {
         </span>
       </Show>
       <div
-        ref={(el) => {
-          boxEl = el;
-        }}
+        ref={setBoxEl}
         class="den-approval-card-command den-approval-path-ladder"
         role="group"
         aria-label="Path"
