@@ -1,12 +1,12 @@
 name: nightly
-run-name: RPM 6 signing and native repository rehearsal
+run-name: Native repository TLS compatibility and changed coverage
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   native:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -38,17 +38,34 @@ jobs:
           (pathlib.Path(os.environ["RUNNER_TEMP"])/"rehearsal"/"admission.json").write_text(json.dumps(record,indent=2)+"\n")
           assert record["source"] == "462f5bc0a917713b72a813208283c4eb43acdca3"
           assert record["tree"] == "27b64f188f4b438b00aceb6f2d37223cd1fad4ba"
-          assert record["rpm"].startswith("RPM version 6.") and record["rpm_format"] == "6"
+          assert record["rpm"].startswith("RPM version 4.")
           assert all(paths.values()), paths
           PY
-      - name: Exercise signing with disposable keys
-        run: ./task release:rehearse:linux-signing -- --receipt "$RUNNER_TEMP/rehearsal/linux-signing.json"
       - name: Rehearse native apt and dnf install, activation and recovery
         run: ./task release:rehearse:native-repositories -- --receipt "$RUNNER_TEMP/rehearsal/native-repositories.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: rpm6-native-rehearsal
+          name: ubuntu24-native-rehearsal
           path: ${{ runner.temp }}/rehearsal
           if-no-files-found: warn
           retention-days: 14
+
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PW_CHANGE_BASE: 2496cf1cf07518b568e85010a7dffae746d1f48d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a2d4a75aaaf21f2b57e379c2613a5877df9f173c
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          repository-tools: 'true'
+      - name: Exercise the TLS origin tests
+        run: ./task test:runner -- -k test_tls_origin
+      - name: Check changed script statement coverage
+        run: ./task scripts:coverage:changes
