@@ -41,3 +41,50 @@ func TestMessageProvenanceRoundTrips(t *testing.T) {
 		t.Fatalf("part = %+v", part)
 	}
 }
+
+func TestMessageOriginsBatchLookup(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	st := NewSQL(sqlDB)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{
+		Posture: api.SessionPostureBuild, ProjectID: testdbseed.DefaultProjectID,
+	}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	other, err := st.Sessions.Create(ctx, api.CreateSessionRequest{
+		Posture: api.SessionPostureBuild, ProjectID: testdbseed.DefaultProjectID,
+	}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create other session", err)
+
+	testutil.FailErr(t, "append session messages", st.Transcript.AppendMessages(ctx, sess.ID,
+		api.Message{ID: "asst-model", Role: api.MessageRoleAssistant, Origin: api.MessageOriginModel, Content: "hi"},
+		api.Message{ID: "asst-host", Role: api.MessageRoleAssistant, Origin: api.MessageOriginHost, Content: ""},
+	))
+	testutil.FailErr(t, "append other session message", st.Transcript.AppendMessages(ctx, other.ID,
+		api.Message{ID: "other-host", Role: api.MessageRoleAssistant, Origin: api.MessageOriginHost, Content: ""},
+	))
+
+	// Empty slice returns nil, nil.
+	if got, err := st.Transcript.MessageOrigins(ctx, sess.ID, nil); err != nil || got != nil {
+		t.Fatalf("empty ids = (%v, %v), want (nil, nil)", got, err)
+	}
+
+	// Non-matching IDs (including another session's ID) return nil, nil.
+	if got, err := st.Transcript.MessageOrigins(ctx, sess.ID, []string{"missing", "other-host"}); err != nil || got != nil {
+		t.Fatalf("missing ids = (%v, %v), want (nil, nil)", got, err)
+	}
+
+	// Matching IDs return their stored origins, ignoring unknown or cross-session IDs.
+	got, err := st.Transcript.MessageOrigins(ctx, sess.ID, []string{"asst-model", "asst-host", "missing", "other-host"})
+	testutil.FailErr(t, "lookup origins", err)
+	if len(got) != 2 || got["asst-model"] != api.MessageOriginModel || got["asst-host"] != api.MessageOriginHost {
+		t.Fatalf("origins = %v, want asst-model=model, asst-host=host", got)
+	}
+
+	// Canceled context surfaces query error.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := st.Transcript.MessageOrigins(canceledCtx, sess.ID, []string{"asst-model"}); err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+}
