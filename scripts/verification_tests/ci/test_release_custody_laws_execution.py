@@ -122,6 +122,30 @@ class CredentialCustodyLaws(unittest.TestCase):
         self.assertIsNone(replay.environment)
         self.assertEqual(replay.secrets(), set())
 
+    def test_qualification_and_release_forward_secrets_only_to_release_secrets_check(self):
+        probe_target = "./.github/workflows/release-secrets-check.yml"
+        for caller_name, expected_source_expr in (
+            ("release", "${{ needs.classify.outputs.source_sha }}"),
+            ("qualification", "${{ needs.source.outputs.source-sha }}"),
+        ):
+            caller = workflow(caller_name)
+            creds = caller.jobs["credentials"]
+            self.assertEqual(creds.raw.get("uses"), probe_target, caller_name)
+            self.assertEqual(creds.raw.get("secrets"), "inherit", caller_name)
+            self.assertEqual((creds.raw.get("with") or {}).get("source_sha"), expected_source_expr, caller_name)
+        qualification = workflow("qualification")
+        for job_name, job in qualification.jobs.items():
+            if job_name == "credentials":
+                continue
+            self.assertIsNone(job.raw.get("secrets"), f"qualification.{job_name} must not forward secrets")
+            self.assertEqual(job.secrets(), set(), f"qualification.{job_name} must not hold secrets directly")
+        probe = workflow("release-secrets-check")
+        self.assertEqual(probe.jobs["signing"].environment, SIGNING)
+        self.assertEqual(probe.jobs["macos-signing"].environment, SIGNING)
+        self.assertEqual(probe.jobs["publication"].environment, PUBLICATION)
+        self.assertEqual(probe.jobs["nix-cache-credential"].environment, PUBLICATION)
+        self.assertEqual(probe.jobs["feed-credentials"].environment, PUBLICATION)
+
 
 class ArtifactFlowLaws(unittest.TestCase):
     def test_every_consumed_artifact_is_produced_by_a_job_the_consumer_waits_for(self):

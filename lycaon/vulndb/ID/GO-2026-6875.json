@@ -11,6 +11,9 @@
      "events": [
       {
        "introduced": "4.0.0"
+      },
+      {
+       "fixed": "4.16.3"
       }
      ],
      "type": "SEMVER"
@@ -73,7 +76,7 @@
  },
  "details": "Reverse Proxy Forwards Attacker-Supplied X-Real-IP to Upstream by Default in github.com/labstack/echo",
  "id": "GO-2026-6875",
- "modified": "2026-11-05T22:54:32Z",
+ "modified": "2026-11-24T15:56:00Z",
  "published": "2026-11-05T22:54:32Z",
  "references": [
   {
@@ -82,7 +85,15 @@
   },
   {
    "type": "FIX",
+   "url": "https://github.com/labstack/echo/commit/ebbb855f5827b76fb206e267dd91d020000baf66"
+  },
+  {
+   "type": "FIX",
    "url": "https://github.com/labstack/echo/commit/fc410094b2f3415cf2bf5204082137b205bfd5af"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/labstack/echo/releases/tag/v4.16.3"
   },
   {
    "type": "WEB",

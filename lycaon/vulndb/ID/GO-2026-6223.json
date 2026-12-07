@@ -64,7 +64,7 @@
     {
      "events": [
       {
-       "introduced": "4.0.0"
+       "introduced": "0"
       },
       {
        "fixed": "4.0.6"
@@ -85,7 +85,7 @@
  },
  "details": "Argo Workflows: ArtifactGC.PodSpecPatch bypasses Strict/Secure template reference allow-list (Incomplete fix for CVE-2026-31892) in github.com/argoproj/argo-workflows",
  "id": "GO-2026-6223",
- "modified": "2026-08-18T14:32:29Z",
+ "modified": "2026-12-04T21:11:31Z",
  "published": "2026-08-18T14:32:29Z",
  "references": [
   {

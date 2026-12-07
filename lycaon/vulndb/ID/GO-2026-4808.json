@@ -18,7 +18,21 @@
    ]
   },
   {
-   "ecosystem_specific": {},
+   "ecosystem_specific": {
+    "custom_ranges": [
+     {
+      "events": [
+       {
+        "introduced": "0"
+       },
+       {
+        "fixed": "3.4.42"
+       }
+      ],
+      "type": "ECOSYSTEM"
+     }
+    ]
+   },
    "package": {
     "ecosystem": "Go",
     "name": "go.etcd.io/etcd/v3"
@@ -26,12 +40,6 @@
    "ranges": [
     {
      "events": [
-      {
-       "introduced": "0"
-      },
-      {
-       "fixed": "3.4.42"
-      },
       {
        "introduced": "3.5.0-alpha.0"
       },
@@ -60,7 +68,7 @@
  },
  "details": "Nested etcd transactions bypass RBAC authorization checks in go.etcd.io/etcd",
  "id": "GO-2026-4808",
- "modified": "2026-04-07T14:58:41Z",
+ "modified": "2026-12-04T21:11:31Z",
  "published": "2026-04-07T14:58:41Z",
  "references": [
   {

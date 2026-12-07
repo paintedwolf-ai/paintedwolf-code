@@ -98,6 +98,12 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 		}
 	}
 
+	// Prepare and tighten store files ONLY before any SQLite connection is open
+	// in this process, so fd open/close never drops POSIX fcntl advisory locks.
+	if err := preparePrivateStoreFiles(dbPath); err != nil {
+		return nil, ClassifyStoreFailure(err)
+	}
+
 	writer, err := openWriter(ctx, dbPath, opts)
 	if err != nil {
 		return nil, ClassifyStoreFailure(err)
@@ -140,13 +146,10 @@ func OpenWithOptions(ctx context.Context, dbPath string, hooks UpgradeHooks, opt
 		return nil, ClassifyStoreFailure(fmt.Errorf("repair historical notice search: %w", err))
 	}
 
-	if created {
-		if err := os.Chmod(dbPath, defaultDBFileMode); err != nil { // #nosec G703 -- local SQLite store path
-			_ = writer.Close()
-			return nil, fmt.Errorf("chmod database: %w", err)
-		}
-	} else {
-		_ = os.Chmod(dbPath, defaultDBFileMode) // #nosec G703 -- local SQLite store path
+	// Metadata-only (os.Lstat) check while writer is live; opens zero fds.
+	if err := verifyPrivateStoreFiles(dbPath); err != nil {
+		_ = writer.Close()
+		return nil, ClassifyStoreFailure(err)
 	}
 
 	reader, err := OpenReadOnly(ctx, dbPath)

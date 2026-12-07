@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -347,7 +348,7 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("list session spill references: %w", err)
 	}
 	spillRefs := spillRefsFromTreeRows(spillRows)
-	removed, err := db.DeleteSessionTree(ctx, tx, id)
+	removed, projectID, err := db.DeleteSessionTreeOnly(ctx, tx, id)
 	if err != nil {
 		return err
 	}
@@ -362,11 +363,20 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit session delete: %w", err)
 	}
+	// Logical delete and outbox events are durably committed; always run
+	// post-commit invalidation, spill reclaim, and outbox delivery before
+	// bounded physical reclamation.
 	for _, treeID := range treeIDs {
 		invalidateUntrusted(core, treeID)
 		invalidateSecretExposure(core, treeID)
 	}
 	reclaimUnreferencedSpills(ctx, core, spillRefs)
 	core.outbox.Notify()
+	if projectID != "" {
+		if err := db.ReclaimDeletedSessionsForProject(ctx, core.db, projectID); err != nil {
+			slog.WarnContext(ctx, "deleted session physical reclamation deferred to store maintenance",
+				"session_id", id, "project_id", projectID, "err", err)
+		}
+	}
 	return nil
 }

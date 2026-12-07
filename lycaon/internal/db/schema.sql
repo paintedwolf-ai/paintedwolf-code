@@ -3200,7 +3200,7 @@ CREATE INDEX IF NOT EXISTS idx_source_files_project ON source_files(project_id, 
 -- Outside files a chat touched. A reference keeps the file's history; deleting
 -- the chat releases it.
 CREATE TABLE IF NOT EXISTS source_chat_files (
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL,
     file_id TEXT NOT NULL REFERENCES source_files(id) ON DELETE CASCADE,
     changed INTEGER NOT NULL DEFAULT 0 CHECK (changed IN (0, 1)),
     read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
@@ -3211,6 +3211,14 @@ CREATE TABLE IF NOT EXISTS source_chat_files (
     PRIMARY KEY (session_id, file_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_source_chat_files_file ON source_chat_files(file_id);
+
+-- Deleted sessions whose detached source_chat_files and unreferenced outside
+-- files still await bounded physical reclamation.
+CREATE TABLE IF NOT EXISTS session_delete_reclamations (
+    session_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_session_delete_reclamations_project ON session_delete_reclamations(project_id);
 
 -- A reference names a root chat and a file of the chat's project.
 CREATE TRIGGER IF NOT EXISTS source_chat_files_chat_insert
