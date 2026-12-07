@@ -76,10 +76,10 @@ class Host:
 
     def __init__(self, *, revision=CONTROLLER, cloned=CONTROLLER, marker_present=False, account_exists=False,
                  session_entry='gnome-xorg', gdm_uid=0, session=SESSION, authority_mode=0o600,
-                 overview_active=b'(<false>,)\n', overview_set_error=None):
+                 overview_states=(b'(<false>,)\n',), overview_set_error=None):
         self.revision, self.cloned, self.marker_present, self.account_exists = revision, cloned, marker_present, account_exists
         self.session_entry, self.gdm_uid, self.session, self.authority_mode = session_entry, gdm_uid, session, authority_mode
-        self.overview_active, self.overview_set_error = overview_active, overview_set_error
+        self.overview_states, self.overview_set_error = iter(overview_states), overview_set_error
         self.calls, self.fresh = [], []
 
     def run(self, arguments, *, input=None, timeout=1200, cwd=None):
@@ -95,7 +95,10 @@ class Host:
                     raise self.overview_set_error
                 return b'()\n'
             if 'gdbus' in arguments and 'org.freedesktop.DBus.Properties.Get' in arguments and 'OverviewActive' in arguments:
-                return self.overview_active
+                state = next(self.overview_states)
+                if isinstance(state, Exception):
+                    raise state
+                return state
             return json.dumps(self.session).encode()
         if arguments[:2] == ['loginctl', 'show-session']:
             return b'no\n'
@@ -122,6 +125,8 @@ class Host:
         native = desktop.Path
         present, absent = Node('/usr/share/applications'), Node('/usr/share/icons', present=False)
         accounts = [KeyError(USER)] if not self.account_exists else [self.account]
+        active_x11 = self.session.get('Type') == 'x11' and self.session.get('User') == '1001'
+        clock = [0, 1, 2, *range(3, 32), 500, 500] if active_x11 else [0, 1, 2, 500]
         self.patches = [patch.object(desktop, 'validate_host'), patch.object(desktop, 'release', return_value={'ID': 'ubuntu'}),
                         patch.dict(desktop.os.environ, {'GITHUB_SHA': CONTROLLER, 'GITHUB_RUN_ID': '77'}),
                         patch.object(desktop, 'run', side_effect=self.run),
@@ -131,7 +136,7 @@ class Host:
                         patch.object(desktop, 'DESKTOP_PARENTS', (present, absent)),
                         patch.object(desktop, 'fresh', side_effect=lambda path, text, mode=0o644: self.fresh.append((str(path), text, mode))),
                         patch.object(desktop.os, 'chown'), patch.object(desktop.os, 'lchown'),
-                        patch.object(desktop.time, 'sleep'), patch.object(desktop.time, 'monotonic', side_effect=[0.0, 1.0, 2.0, 500.0, 500.0])]
+                        patch.object(desktop.time, 'sleep'), patch.object(desktop.time, 'monotonic', side_effect=clock)]
         self.mocks = [item.start() for item in self.patches]
         return self
 
@@ -151,7 +156,7 @@ class PrepareTests(unittest.TestCase):
     def test_the_disposable_account_desktop_session_and_record_come_from_the_selected_controller(self):
         with Host() as host:
             result = host.prepare()
-            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
+            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
             self.assertEqual(host.calls[1][0], ['apt-get', 'update'])
             self.assertEqual(host.calls[2][0][:4], ['apt-get', 'install', '-y', '--no-install-recommends'])
             self.assertEqual(host.calls[3][0], ['useradd', '--create-home', '--shell', '/bin/bash', USER])
@@ -172,10 +177,8 @@ class PrepareTests(unittest.TestCase):
             self.assertIn('org.gnome.ScreenSaver.SetActive', host.calls[15][0])
             self.assertIn('org.gnome.Shell', host.calls[16][0])
             self.assertIn('OverviewActive', host.calls[16][0])
-            self.assertIn('<false>', host.calls[16][0])
-            self.assertIn('org.freedesktop.DBus.Properties.Get', host.calls[17][0])
-            self.assertIn('OverviewActive', host.calls[17][0])
-            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[18][0])
+            self.assertIn('org.freedesktop.DBus.Properties.Get', host.calls[16][0])
+            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[17][0])
             self.assertTrue((host.home / '.ssh').is_dir())
             self.assertEqual(stat.S_IMODE((host.home / '.ssh').stat().st_mode), 0o700)
             self.assertTrue((host.home / '.Xauthority').is_symlink())
@@ -256,29 +259,28 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(host.commands().count('runuser'), 2)
         self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
 
-    def test_prepare_refuses_when_gnome_overview_remains_active_or_dismissal_fails(self):
-        with Host(overview_active=b'(<true>,)\n') as host, self.assertRaises(OSError):
-            host.prepare()
-        self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
-        with Host(overview_set_error=subprocess.CalledProcessError(1, ['gdbus'])) as host, self.assertRaises(OSError):
-            host.prepare()
-        self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
+    def test_prepare_dismisses_an_observed_startup_overview_until_inactive(self):
+        with Host(overview_states=(OSError('Shell is starting'), b'(<true>,)', b'(<true>,)', b'(<false>,)')) as host:
+            result = host.prepare()
+            overview_calls = [args for args, _, _ in host.calls if 'OverviewActive' in args]
+        self.assertEqual(
+            [args[args.index('--method') + 1].rsplit('.', 1)[-1] for args in overview_calls],
+            ['Get', 'Get', 'Set', 'Get', 'Set', 'Get'],
+        )
+        self.assertTrue(all(args[-1] == '<false>' for args in overview_calls if args[-1] != 'OverviewActive'))
+        self.assertEqual(result['session_lock_state']['overview_active'], '(<false>,)')
 
-    def test_prepare_retries_gnome_overview_dismissal_until_transition_completes(self):
-        reads = iter([b'(<true>,)\n', b'(<false>,)\n'])
-        with Host() as host:
-            orig_run = host.run
-            def flaky_overview_run(arguments, *, input=None, timeout=1200, cwd=None):
-                if arguments[0] == 'runuser' and 'gdbus' in arguments and 'org.freedesktop.DBus.Properties.Get' in arguments and 'OverviewActive' in arguments:
-                    host.calls.append((arguments, input, cwd))
-                    return next(reads)
-                return orig_run(arguments, input=input, timeout=timeout, cwd=cwd)
-            with patch.object(desktop, 'run', side_effect=flaky_overview_run), \
-                    patch.object(desktop.time, 'monotonic', side_effect=[0.0, 1.0, 2.0, 3.0, 4.0]):
-                result = host.prepare()
-            self.assertEqual(result['session_lock_state']['overview_active'], '(<false>,)')
-            set_calls = [args for args, _, _ in host.calls if 'org.freedesktop.DBus.Properties.Set' in args and 'OverviewActive' in args]
-            self.assertEqual(len(set_calls), 2)
+    def test_prepare_refuses_unresolved_gnome_overview_without_writing_a_marker(self):
+        error = subprocess.CalledProcessError(1, ['gdbus'])
+        for state, set_error in ((b'(<true>,)', None), (b'(<true>,)', error), (b'(unknown,)', None)):
+            with self.subTest(state=state, set_error=set_error):
+                with Host(overview_states=[state] * 32, overview_set_error=set_error) as host:
+                    with self.assertRaisesRegex(OSError, 'did not become inactive') as failure:
+                        host.prepare()
+                self.assertIs(failure.exception.__cause__, set_error)
+                self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
+                if state != b'(<true>,)':
+                    self.assertFalse(any('<false>' in args for args, _, _ in host.calls))
 
     def test_a_shared_display_authority_is_refused(self):
         with Host(authority_mode=0o644) as host, self.assertRaises(ValueError):
