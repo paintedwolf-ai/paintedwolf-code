@@ -47,9 +47,8 @@ export function ActionCard(props: Props) {
   const action = useActionCoverage(() => props.action, props);
   const [processRevision, setProcessRevision] = createSignal(0);
   const members = () => [props.part, ...(props.part.foldMembers ?? [])];
-  const jobHandle = () =>
-    props.part.commandActivity?.fact.job_handle ??
-    members().map(liveToolProcess).find((live) => live !== null)?.handle;
+  const recordedProcess = () => members().map(liveToolProcess).find((live) => live !== null);
+  const jobHandle = () => props.part.commandActivity?.fact.job_handle ?? recordedProcess()?.handle;
   onCleanup(
     subscribeBackgroundProcessStore(() => {
       setProcessRevision((n) => n + 1);
@@ -60,8 +59,10 @@ export function ActionCard(props: Props) {
     (member.externalAccess?.endpoints ?? []).filter((endpoint) => endpoint.decision === "allow").map((endpoint) => endpoint.host)));
   const process = () => {
     const sessionId = props.sessionId;
-    const handle = sessionId ? members().map(liveToolProcess).find((live) => live !== null) : undefined;
-    return sessionId && handle ? { sessionId, handle } : undefined;
+    const handle = jobHandle();
+    if (!sessionId || !handle) return undefined;
+    const record = recordedProcess();
+    return { sessionId, handle, record: record?.handle === handle ? record : undefined };
   };
   const snapshot = () => {
     processRevision();
@@ -84,7 +85,7 @@ export function ActionCard(props: Props) {
     if (action().status === "error" || live?.running) return formatActionRow(action());
     const sessionId = props.sessionId;
     const handle = jobHandle();
-    const reason = live?.terminationReason ?? process()?.handle.termination_reason ??
+    const reason = live?.terminationReason ?? process()?.record?.termination_reason ??
       (sessionId && handle ? getRecordedBackgroundTerminationReason(sessionId, handle) : undefined);
     if (reason && reason !== "exited") return formatBackgroundTerminationReason(reason);
     return live?.activity?.outcome ?? formatActionRow(action());
@@ -118,13 +119,13 @@ export function ActionCard(props: Props) {
         {props.slots?.summary}
         <ActionFacts facts={facts()} allowedHosts={allowedHosts()} />
         <Show when={process()} keyed>
-          {(live) => <ActionProcess sessionId={live.sessionId} processId={live.handle.handle} initialRunning={live.handle.running} terminationReason={live.handle.termination_reason} port={port()} />}
+          {(live) => <ActionProcess sessionId={live.sessionId} processId={live.handle} initialRunning={live.record?.running} terminationReason={live.record?.termination_reason} port={port()} />}
         </Show>
         <ActionWatchControls
           part={props.part}
           sessionId={props.sessionId}
           projectId={props.projectId}
-          processId={process()?.handle.handle}
+          processId={process()?.handle}
           client={props.client}
         />
         <Show when={props.action.preview} keyed>
