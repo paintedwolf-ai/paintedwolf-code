@@ -1,5 +1,5 @@
 name: Nightly short sidecar diagnostic
-run-name: Short hosted Linux sidecar census at 1141ee204a
+run-name: Paired short sidecar censuses on TF06 and TF02
 on:
   workflow_dispatch:
 
@@ -36,12 +36,40 @@ jobs:
           setup: verification
           ci-input-profile: verification
           runtime-engines: 'true'
-      - name: Measure the short sidecar workload
-        run: ./task perf:sidecar
-      - name: Retain the exact short workload report
+      - name: Compare both revisions and both measurement modes
+        env:
+          PERF_ROOT: ${{ steps.setup.outputs.artifact-root }}/perf
+        run: |
+          set -euo pipefail
+          reports="$RUNNER_TEMP/paired-descriptor-reports"
+          mkdir "$reports"
+          failed=0
+          while read -r label commit tree; do
+            git switch --detach "$commit"
+            test "$(git rev-parse HEAD)" = "$commit"
+            test "$(git write-tree)" = "$tree"
+            test ! -e "$PERF_ROOT/sidecar.json"
+            status=0
+            ./task perf:sidecar || status=$?
+            if [[ -f "$PERF_ROOT/sidecar.json" ]]; then
+              mv "$PERF_ROOT/sidecar.json" "$reports/$label.json"
+            else
+              failed=1
+            fi
+            jq -n --arg source "$commit" --arg tree "$tree" --argjson status "$status" \
+              '{source: $source, tree: $tree, task_status: $status}' > "$reports/$label-source.json"
+            if (( status != 0 )); then failed=1; fi
+          done <<'CASES'
+          tf06-original 3f73be215a6a009f07bd5d06ccb33d0072f618f5 ed0926ea7e671d0e731614f98cc6107c92b42913
+          tf06-dual 94d97057df9d9597c87323cb17c376915844bb25 24a7e95d9886a8f9188042c0e3bf0f778cf39da6
+          tf02-dual 1141ee204af60f45151f50d561ce407e9263f97c e0e5e475db51080ed0431f05b5445ecc0bf1c3bc
+          tf02-original 2496cf1cf07518b568e85010a7dffae746d1f48d ffb7c065d36c5fb65871ed6949b2c4348a9e6a08
+          CASES
+          exit "$failed"
+      - name: Retain every source and short workload result
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: readiness-short-descriptor-census
-          path: ${{ steps.setup.outputs.artifact-root }}/perf/sidecar.json
+          name: paired-short-descriptor-census
+          path: ${{ runner.temp }}/paired-descriptor-reports
           if-no-files-found: error
