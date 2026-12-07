@@ -481,6 +481,7 @@ class InstalledPerformanceTests(unittest.TestCase):
                 self.observations = {
                     'engine_identity': {'pid': 200},
                     'launch_identity': {'pid': 100},
+                    'session': {'id': '3'},
                     'capture_complete': True,
                     'output_limit': False,
                 }
@@ -511,6 +512,7 @@ class InstalledPerformanceTests(unittest.TestCase):
             }
 
         with patch.object(performance, 'InstalledApp', _MeasuringFakeApp), \
+                patch.object(performance, 'session_environment', return_value={'DISPLAY': ':3'}), \
                 patch.object(performance, '_probe_graphical_session', return_value=session_ok), \
                 patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
                 patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked), \
