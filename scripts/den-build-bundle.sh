@@ -394,17 +394,12 @@ fi
 DMG_PATH=""
 if [[ "${HOST_KIND}" == "darwin" ]]; then
   [[ -n "${APP_PATH}" ]] || { echo "error: tauri bundle produced no .app under ${BUNDLE_DIR}/macos" >&2; exit 1; }
-  PRODUCT_NAME="$(jq -r '.productName' "${TAURI_DIR}/tauri.conf.json")"
-  TAURI_VERSION="$(jq -r '.version' "${TAURI_DIR}/tauri.conf.json")"
-  DMG_ARCH="${TARGET%%-*}"
-  if [[ "${DMG_ARCH}" == "x86_64" ]]; then DMG_ARCH="x64"; fi
-  DMG_PATH="${BUNDLE_DIR}/dmg/${PRODUCT_NAME}_${TAURI_VERSION}_${DMG_ARCH}.dmg"
-  echo "den:bundle — creating macOS DMG (${DMG_PATH})" >&2
+  echo "den:bundle — tauri bundle (--bundles dmg, target ${TARGET})" >&2
   python3 "${ROOT}/scripts/macos_dmg_bundle.py" \
-    --app "${APP_PATH}" \
-    --output "${DMG_PATH}" \
-    --volume-name "${PRODUCT_NAME}" \
-    --signing-identity "${SIGNING_IDENTITY}"
+    --dmg-dir "${BUNDLE_DIR}/dmg" \
+    --cwd "${DEN_DIR}" \
+    -- bun run tauri bundle --bundles "dmg" --target "${TARGET}" "${BUILD_CONFIG[@]}"
+  DMG_PATH="$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' -print -quit 2>/dev/null || true)"
 fi
 
 DMG_NOTARIZED=0
