@@ -4,6 +4,7 @@ import type { GitFileEntry, GitStatusSummary } from "../../api/types.ts";
 
 /** One repository's status summary joined with the changed files of the same revision. */
 export type GitWorkspaceStatus = Omit<GitStatusSummary, "revision" | "refreshing"> & {
+  refreshing?: boolean;
   files: GitFileEntry[];
 };
 
@@ -76,6 +77,6 @@ async function readChanges(
 }
 
 function workspaceStatus(summary: GitStatusSummary, files: GitFileEntry[]): GitWorkspaceStatus {
-  const { revision: _revision, refreshing: _refreshing, ...status } = summary;
-  return { ...status, files };
+  const { revision: _revision, refreshing, ...status } = summary;
+  return refreshing ? { ...status, refreshing: true, files } : { ...status, files };
 }
