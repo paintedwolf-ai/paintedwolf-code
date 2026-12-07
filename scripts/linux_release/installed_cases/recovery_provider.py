@@ -5,7 +5,8 @@ import time
 from uuid import uuid4
 
 from .desktop_ui import DesktopUI
-from .provider import GUI_API_KEY, MODEL
+from .provider import MODEL
+from .recovery_key_field import RecoveryKeyField
 from .provider_onboarding import credential_turn
 from .records import CaseFailed
 from .ui_adapter import dismiss_first_run_gate, open_ai_providers_settings
@@ -51,7 +52,8 @@ def save_and_use(app, provider, definition):
         ui.find(ui.api.ROLE_PUSH_BUTTON, "Save key")
         role = ui.api.ROLE_PASSWORD_TEXT
         field = unique_control(ui, {role}, lambda name: "API key" in name, "provider API key field")
-        ui.fill(role, field.name, GUI_API_KEY)
-        ui.click("Save key")
+        field_name = field.name
+    with RecoveryKeyField(app, instance) as target:
+        target.save_fixture_key(field_name)
     return {"provider_id": instance, "provider_label": label,
             "engine_pid": app.observations["engine_identity"]["pid"], "turn": credential_turn(app, provider, instance)}
