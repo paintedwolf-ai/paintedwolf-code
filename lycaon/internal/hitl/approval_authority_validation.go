@@ -285,12 +285,31 @@ func (p ApprovalPlan) validateGrantSubject(delta ApprovalAuthorityDelta) error {
 	pred := delta.Grant.Predicate
 	switch p.Subject.Kind {
 	case ApprovalSubjectSocketSet:
-		if (pred.Category != ApprovalGrantCategorySocketPath && pred.Category != ApprovalGrantCategorySocketCapability) ||
-			pred.Socket == nil || !pred.Socket.Valid() {
+		switch pred.Category {
+		case ApprovalGrantCategorySocketPath, ApprovalGrantCategorySocketCapability:
+			if pred.Socket == nil || !pred.Socket.Valid() {
+				return fmt.Errorf("grant category %q has invalid socket predicate for socket_set subject", pred.Category)
+			}
+		case ApprovalGrantCategoryPath:
+			if pred.Path == nil || pred.Path.Access != pathgrant.AccessWrite {
+				return fmt.Errorf("grant category %q must be a write path on socket_set subject", pred.Category)
+			}
+		case ApprovalGrantCategoryDirectIP:
+			if pred.DirectIP == nil || !pred.DirectIP.Valid() {
+				return fmt.Errorf("grant category %q has invalid direct_ip predicate for socket_set subject", pred.Category)
+			}
+		case ApprovalGrantCategoryHost, ApprovalGrantCategoryEgressCommand, ApprovalGrantCategoryActionSet:
+		default:
 			return fmt.Errorf("grant category %q does not match socket_set subject", pred.Category)
 		}
 	case ApprovalSubjectDirectIP:
-		if pred.Category != ApprovalGrantCategoryDirectIP || pred.DirectIP == nil || !pred.DirectIP.Valid() {
+		switch pred.Category {
+		case ApprovalGrantCategoryDirectIP:
+			if pred.DirectIP == nil || !pred.DirectIP.Valid() {
+				return fmt.Errorf("grant category %q has invalid direct_ip predicate for direct_ip subject", pred.Category)
+			}
+		case ApprovalGrantCategoryHost, ApprovalGrantCategoryEgressCommand, ApprovalGrantCategoryActionSet:
+		default:
 			return fmt.Errorf("grant category %q does not match direct_ip subject", pred.Category)
 		}
 	case ApprovalSubjectLocalPort:

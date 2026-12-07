@@ -115,7 +115,7 @@ func TestEveryDirectoryChoiceResolvesAfterRestartWithinProductionCapacity(t *tes
 			if row.Status != hitl.DecisionStatusApproved || row.Result.OptionID != chosen.ID || len(installer.installed) != 1 {
 				t.Fatal("directory decision did not commit exactly once")
 			}
-			if !reflect.DeepEqual(installer.installed[0].Authority[0].GrantedPath, chosen.Authority[0].GrantedPath) {
+			if !reflect.DeepEqual(installer.installed[0].Authority[0].Grant.Predicate.Path, chosen.Authority[0].Grant.Predicate.Path) {
 				t.Fatal("installed directory scope changed")
 			}
 			_, err = resolving.manager.Authority.ResolveApprovalOption(ctx, "session", checkpointID, chosen.ID)

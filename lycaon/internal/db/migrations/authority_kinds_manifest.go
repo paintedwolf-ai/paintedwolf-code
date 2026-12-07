@@ -11,7 +11,7 @@ var authorityKindsStep = Step{
 	ID:       "authority-kinds",
 	From:     Baseline{Revision: 5, Shape: capabilityGrantStoreShape},
 	To:       Baseline{Revision: 5, Shape: authorityKindsShape},
-	Checksum: "e63a4e3ab0f9440352987e16229d978b9b773a7a4aed187189f09ad708d5fd4b",
+	Checksum: "7858a9126494f9ee679df54831af62d8feb11ed3bc334b3cbe71ec889b59b7c1",
 }
 
 // WithAuthorityKinds extends every registered format through capability-grant-store

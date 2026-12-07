@@ -95,6 +95,10 @@ func finalizeAuthorityKindDelta(d map[string]any, native bool) (map[string]any, 
 		}
 	}
 
+	if kind == "" && !native {
+		// Legacy pre-kind rows (such as pre-revision-5 corpus fixtures) have no $.kind field.
+		return d, false, nil
+	}
 	if kind == "generic_grant" {
 		ensureCloned()
 		next["kind"] = "grant"
