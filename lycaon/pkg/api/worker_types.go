@@ -231,18 +231,23 @@ type PromoteOverlayInput struct {
 	UserTurn int `json:"-"`
 }
 
+type overlayChangedEntry struct {
+	Path    string
+	Kind    string
+	Deleted bool
+}
+
 // WorkerMergeResult is the promote_overlay / preview_overlay tool response.
 type WorkerMergeResult struct {
 	// OverlayPromotion is host-only transcript metadata.
 	OverlayPromotion *OverlayPromotion `json:"-"`
 	// Host-only projection inputs (never serialized on the Den API).
-	// ChangedEntries holds []workercompletion.ChangedEntry when populated by the host.
-	ChangedEntries any      `json:"-"`
-	SuggestedPaths []string `json:"-"`
-	FilterFolder   string   `json:"-"`
-	SpillHostDir   string   `json:"-"`
-	SpillID        string   `json:"-"`
-	SpillMaxBytes  int      `json:"-"`
+	ChangedEntries []overlayChangedEntry `json:"-"`
+	SuggestedPaths []string              `json:"-"`
+	FilterFolder   string                `json:"-"`
+	SpillHostDir   string                `json:"-"`
+	SpillID        string                `json:"-"`
+	SpillMaxBytes  int                   `json:"-"`
 	// JobID is host identity; the coordinator addresses the result by handle.
 	JobID        string                    `json:"-"`
 	ResultHandle string                    `json:"result_handle"`
@@ -271,6 +276,20 @@ type WorkerMergeResult struct {
 	Rebased []OverlayRebaseOutcome `json:"rebased,omitempty"`
 	// SourceEvidence describes current verification requirements.
 	SourceEvidence *WorkerSourceEvidence `json:"source_evidence,omitempty"`
+}
+
+// AddChangedEntry records host-only manifest entry metadata on r for bounded
+// model-facing summaries and .paths manifests without exposing an internal
+// type on the wire.
+func (r *WorkerMergeResult) AddChangedEntry(path, kind string, deleted bool) {
+	if r == nil {
+		return
+	}
+	r.ChangedEntries = append(r.ChangedEntries, overlayChangedEntry{
+		Path:    path,
+		Kind:    kind,
+		Deleted: deleted,
+	})
 }
 
 // OverlayRejectOutcome reports the result of explicitly rejecting an overlay,
