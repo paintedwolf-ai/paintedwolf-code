@@ -37,6 +37,7 @@ import (
 // immediately (approve or decline), applying the chosen option's authority
 // deltas into the test's grant stores just like production resolution.
 type recordingCheckpointMgr struct {
+	hitl.CheckpointManager
 	mu            sync.Mutex
 	requests      []hitl.CheckpointRequest
 	plans         []*hitl.ApprovalPlan
@@ -69,7 +70,7 @@ func (m *recordingCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.C
 	}, nil
 }
 
-func (m *recordingCheckpointMgr) WaitForDecision(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+func (m *recordingCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	idx := len(m.plans) - 1
@@ -193,7 +194,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 		cfg.Rules = append(cfg.Rules, rules...)
 		testutil.FailErr(t, "save rules", store.SaveGlobal(cfg))
 	}
-	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	profiles := append(fixtureToolProfiles(t), sandbox.ToolProfile{
 		ID: "ua06",
 		Tools: map[string]bool{
@@ -227,12 +228,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 	writeBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr,
 		Runtime:     writeRootRT,
-		Authority:   approvalGate,
-		Posture:     func(string) gate.Posture { return gate.PostureStrict },
-	}
-	readBroker := &session.ReadPathCheckpointBroker{
-		Checkpoints: mgr,
-		Runtime:     readPathRT,
+		ReadRuntime: readPathRT,
 		Authority:   approvalGate,
 		Posture:     func(string) gate.Posture { return gate.PostureStrict },
 	}
@@ -243,7 +239,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 		}
 		return writeRootRT.SessionWriteRoots(chat, "proj-ua06")
 	})
-	executor.Boundary.SetSessionReadOverlay(func(_ context.Context, sessID, parentID string) []string {
+	executor.Boundary.SetSessionReadPathOverlay(func(_ context.Context, sessID, parentID string) []string {
 		chat := sessID
 		if parentID != "" {
 			chat = parentID
@@ -272,15 +268,15 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 		}, nil
 	})
 	executor.Boundary.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, proposed string) (toolexecution.PathPreflightResult, error) {
-		res, err := readBroker.Authorize(ctx, command.SandboxReadPathAsk{
-			SessionID:       tc.Identity.SessionID,
-			ParentSessionID: tc.Identity.ParentSessionID,
-			ProjectID:       tc.Identity.ProjectID,
-			ToolCallID:      tc.Identity.ToolCallID,
-			ProjectDir:      tc.ActiveRootPath(),
-			ToolName:        tool,
-			Command:         fmt.Sprintf("%v", args["command"]),
-			ProposedPath:    proposed,
+		res, err := writeBroker.AuthorizeRead(ctx, command.SandboxReadPathAsk{
+			SessionID:        tc.Identity.SessionID,
+			ParentSessionID:  tc.Identity.ParentSessionID,
+			ProjectID:        tc.Identity.ProjectID,
+			ToolCallID:       tc.Identity.ToolCallID,
+			ProjectDir:       tc.ActiveRootPath(),
+			ToolName:         tool,
+			Command:          fmt.Sprintf("%v", args["command"]),
+			ProposedReadPath: proposed,
 		})
 		if err != nil {
 			return toolexecution.PathPreflightResult{}, err
