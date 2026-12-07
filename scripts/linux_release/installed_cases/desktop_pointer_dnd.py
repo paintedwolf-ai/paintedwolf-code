@@ -16,82 +16,6 @@ from .records import CaseFailed, CaseUnavailable, retain
 CAPABILITY = "input"
 CASE = "pointer-and-drag-drop"
 
-def _descendant_pids(root_pids: list[int], proc_root: Path = Path("/proc")) -> list[int]:
-    children: dict[int, list[int]] = {}
-    try:
-        entries = list(proc_root.iterdir())
-    except OSError:
-        entries = []
-    for entry in entries:
-        if not entry.name.isdigit():
-            continue
-        try:
-            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
-            rparen = stat.rfind(")")
-            if rparen < 0:
-                continue
-            fields = stat[rparen + 2 :].split()
-            if len(fields) < 2:
-                continue
-            children.setdefault(int(fields[1]), []).append(int(entry.name))
-        except (OSError, ValueError):
-            continue
-    ordered: list[int] = []
-    seen: set[int] = set()
-    queue = [pid for pid in root_pids if isinstance(pid, int) and pid > 0]
-    while queue:
-        pid = queue.pop(0)
-        if pid in seen:
-            continue
-        seen.add(pid)
-        ordered.append(pid)
-        for child in sorted(children.get(pid, ())):
-            if child not in seen:
-                queue.append(child)
-    return ordered
-
-
-def _find_x11_window_id(env: dict[str, str], xdotool_bin: str, pids: list[int]) -> str | None:
-    for pid in _descendant_pids(pids):
-        result = subprocess.run(
-            [xdotool_bin, "search", "--onlyvisible", "--pid", str(pid)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            timeout=5,
-            check=False,
-        )
-        if result.returncode == 0:
-            for line in result.stdout.decode("utf-8", errors="replace").splitlines():
-                wid = line.strip()
-                if wid:
-                    return wid
-    return None
-
-
-def _activate_window(env: dict[str, str], xdotool_bin: str, target_wid: str) -> None:
-    act = subprocess.run(
-        [xdotool_bin, "windowactivate", "--sync", target_wid],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env=env,
-        timeout=5,
-        check=False,
-    )
-    if act.returncode != 0:
-        subprocess.run(
-            [xdotool_bin, "windowfocus", "--sync", target_wid],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            env=env,
-            timeout=5,
-            check=False,
-        )
-
-
 def _pointer_click_and_type(
     x: int,
     y: int,
@@ -102,11 +26,11 @@ def _pointer_click_and_type(
     window_id: str | None = None,
     pids: list[int] | None = None,
 ) -> str | None:
-    target_wid = window_id
-    if not target_wid and pids:
-        target_wid = _find_x11_window_id(env, xdotool_bin, pids)
-    if target_wid:
-        _activate_window(env, xdotool_bin, target_wid)
+    target_wid, reason = DesktopUI._activate_x11_window_with_reason(env, xdotool_bin, window_id=window_id, pids=pids)
+    if not target_wid:
+        raise CaseUnavailable(reason or "owned-installed-window-not-active")
+    if not DesktopUI._x11_point_in_window(env, xdotool_bin, target_wid, x, y):
+        raise CaseUnavailable("composer-click-is-outside-owned-window")
     click_res = subprocess.run(
         [xdotool_bin, "mousemove", str(x), str(y), "sleep", "0.05", "click", "1"],
         stdin=subprocess.DEVNULL,
@@ -267,6 +191,11 @@ def execute_pointer_and_drag_drop(binding: dict, root: Path) -> dict:
 
             with project_session(app) as (project, session_observation), DesktopUI(app) as ui:
                 observations["project_session"] = session_observation
+                try:
+                    ui.click("Got it")
+                    observations["release_notice_acknowledged"] = True
+                except CaseUnavailable:
+                    observations["release_notice_acknowledged"] = False
                 identity, composer = _find_installed_composer(ui)
                 observations["composer"] = {
                     "pid": identity.get("pid"),
@@ -307,6 +236,8 @@ def execute_pointer_and_drag_drop(binding: dict, root: Path) -> dict:
                 observations["composer_text_length"] = len(observed_text)
                 observations["pointer_click_marker_observed"] = marker_observed
                 if not marker_observed:
+                    observations["composer_focused"] = composer.getState().contains(ui.api.STATE_FOCUSED)
+                    observations["active_window"] = ui._active_x11_window(env, xdotool_bin)
                     raise CaseFailed(
                         "installed app composer did not receive focus/input after X11 pointer click"
                     )
