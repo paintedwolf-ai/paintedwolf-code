@@ -505,20 +505,21 @@ describe("SessionTranscript tools and progress", () => {
     );
     flush(() => spanToggle?.click());
     await Promise.resolve();
-    const cardBefore = container.querySelector('[data-testid="action-card"]')?.textContent;
-    expect(cardBefore).toContain("Start worker");
-    expect(cardBefore).toContain("trend-researcher");
-    expect(cardBefore).toContain("Started");
+    const rowBefore = container.querySelector('[data-testid="action-card"] > button')?.textContent;
+    expect(rowBefore).toContain("Start worker");
+    expect(rowBefore).toContain("trend-researcher");
+    expect(rowBefore).toContain("Started");
     expect(container.querySelector(".den-worker-turns")).toBeNull();
 
-    setWorkers([
+    flush(() => setWorkers([
       {
         ...workers()[0]!,
         tool_loops_used: 4,
       },
-    ]);
+    ]));
     await Promise.resolve();
-    expect(container.querySelector('[data-testid="action-card"]')?.textContent).toBe(cardBefore);
+    expect(container.querySelector('[data-testid="action-card"] > button')?.textContent).toBe(rowBefore);
+    expect(container.querySelector('[data-testid="action-card"]')?.textContent).not.toContain("4 turns");
     expect(container.querySelector(".den-worker-turns")).toBeNull();
   });
 
