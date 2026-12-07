@@ -16,6 +16,6 @@ jobs:
       - uses: ./.github/actions/setup-verification
         with:
           runtime-engines: 'false'
-          ci-input-profile: go-admission
+          ci-input-profile: go-tests
       - name: Exercise wake selection and phase hooks
         run: ./task test:digest -- ./internal/coordinator/loopwake ./internal/app/workerruntime
