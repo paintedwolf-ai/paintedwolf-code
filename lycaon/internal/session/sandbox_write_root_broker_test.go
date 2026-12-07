@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -173,7 +174,7 @@ func TestWriteRootAuthorizeAsksForKeyMaterial(t *testing.T) {
 	if checkpoints.requested == nil {
 		t.Fatal("key material must mint a card, not fail silently")
 	}
-	if !got.Raised || !got.Authorized || got.ProposedWriteRoot != proposed {
+	if !got.Raised || !got.Authorized || got.ProposedWriteRoot != pathgrant.Canonical(proposed) {
 		t.Fatalf("approved key-material ask = %+v", got)
 	}
 }
@@ -534,18 +535,20 @@ func TestWriteRootBrokerReviewsAncestorOfControlPlane(t *testing.T) {
 	if refused, code := confine.GrantedWriteRootRefused(ancestor); refused {
 		t.Fatalf("the reviewed root was refused: %q", code)
 	}
+	// Under D4, an ancestor of the control plane is reviewed like any ordinary
+	// folder (floors stay enforced inside it), not treated as a "broad" special case.
 	runtime := approvalstate.NewSandboxPathGrantRuntime()
 	checkpoints := &cannedWriteRootCheckpoints{approve: false}
 	broker := &WriteRootCheckpointBroker{
 		Checkpoints: checkpoints, Runtime: runtime,
-		ApprovalsDisabled: func(string) bool { return true },
+		Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
 	result, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 		SessionID: "session", ProposedWriteRoot: ancestor, ToolName: "command",
 	})
 	testutil.FailErr(t, "review state ancestor", err)
 	if checkpoints.requested == nil || result.Authorized || !result.Raised || !result.Denied {
-		t.Fatalf("expected a declined review of the broad folder, got %+v", result)
+		t.Fatalf("expected a declined review of the ancestor folder, got %+v", result)
 	}
 	if roots := runtime.SessionWriteRoots("session"); len(roots) != 0 {
 		t.Fatalf("decline left session write roots %v", roots)
