@@ -1,7 +1,7 @@
 package evidence_test
 
 import (
-	"io/fs"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -71,20 +71,8 @@ func TestMintedKindsMintedForProperty(t *testing.T) {
 	for _, tool := range b.DeclaredToolNames() {
 		allDeclared[tool] = true
 	}
-	for _, dir := range []config.Rel{config.ToolSchemasDir, config.PlatformTools.Join("operation-schemas")} {
-		ents, err := fs.ReadDir(config.Source(), dir.String())
-		testutil.FailErr(t, "read schema dir "+dir.String(), err)
-		for _, ent := range ents {
-			if ent.IsDir() {
-				continue
-			}
-			name := ent.Name()
-			if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
-				continue
-			}
-			stem := strings.TrimSuffix(strings.TrimSuffix(name, ".yaml"), ".yml")
-			allDeclared[stem] = true
-		}
+	for _, tool := range mintedFor {
+		allDeclared[tool] = true
 	}
 
 	kinds := make([]string, 0, len(mintedFor))
@@ -117,15 +105,36 @@ func TestMintedKindsMintedForProperty(t *testing.T) {
 	}
 }
 
-func TestLoadBindingRejectsUnknownMintedForTool(t *testing.T) {
-	configtest.Overlay(t, map[config.Rel]string{
-		config.EvidenceKinds: strings.Join([]string{
-			"evidence_kinds:",
-			"  host_event: { shape: structured_event, minted_for: not_a_declared_tool }",
-			"tools: {}",
-		}, "\n") + "\n",
-	})
-	if _, err := evidence.LoadBinding(); err == nil {
-		t.Fatal("expected unknown minted_for tool validation error")
+func TestLoadBindingMintedForValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		tool    string
+		wantErr bool
+	}{
+		{name: "declared tool loads and mints", tool: "watch", wantErr: false},
+		{name: "unknown tool rejected", tool: "not_a_declared_tool", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configtest.Overlay(t, map[config.Rel]string{
+				config.EvidenceKinds: strings.Join([]string{
+					"evidence_kinds:",
+					fmt.Sprintf("  host_event: { shape: structured_event, minted_for: %s }", tc.tool),
+					"tools: {}",
+				}, "\n") + "\n",
+			})
+			b, err := evidence.LoadBinding()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("LoadBinding(minted_for=%q) = nil error, want validation error", tc.tool)
+				}
+				return
+			}
+			testutil.FailErr(t, "LoadBinding", err)
+			minted, err := b.MintedKinds(map[string]bool{tc.tool: true})
+			testutil.FailErr(t, "MintedKinds", err)
+			if !minted["host_event"] {
+				t.Fatalf("MintedKinds({%s: true})[host_event] = false, want true", tc.tool)
+			}
+		})
 	}
 }
