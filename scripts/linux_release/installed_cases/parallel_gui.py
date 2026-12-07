@@ -49,15 +49,16 @@ class AtspiSurface:
             seen += 1
             if node is None or seen > MAX_NODES:
                 return
+            # WebKitGTK leaves some wrapper nodes without SHOWING above showing content, so traversal never prunes.
             try:
-                if not node.getState().contains(self.ui.api.STATE_SHOWING):
-                    continue
+                showing = node.getState().contains(self.ui.api.STATE_SHOWING)
                 count = node.childCount
             except Exception as error:
                 if retry_inventory(self.ui.app, error):
                     continue
                 raise
-            yield node
+            if showing:
+                yield node
             pending.extend(node[index] for index in reversed(range(max(0, min(count, 1024)))))
 
     def _label(self, node, with_text: bool) -> str:

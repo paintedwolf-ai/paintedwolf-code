@@ -130,17 +130,19 @@ class AtspiSurfaceTests(unittest.TestCase):
         ui.windows.return_value = [({'pid': 1}, window)]
         return parallel_gui.AtspiSurface(ui)
 
-    def test_labels_use_names_and_scoped_labels_add_text_from_showing_nodes_only(self):
+    def test_labels_come_from_showing_nodes_even_under_a_hidden_wrapper(self):
         results = Node('Search results', children=[Node(text='file_23.py'), Node(text='module_17', showing=False)])
-        window = Node('Painted Wolf Code', children=[Node('Full scan finished'), results, Node(text='2,000 indexed')])
+        wrapper = Node(showing=False, children=[Node('Full scan finished'), results])
+        window = Node('Painted Wolf Code', children=[wrapper, Node(text='2,000 indexed')])
         surface = self.surface(window)
         self.assertEqual(surface.labels(), ['Painted Wolf Code', 'Full scan finished', 'Search results'])
         self.assertEqual(surface.labels_within('Search results'), ['file_23.py'])
         self.assertEqual(surface.labels_within('Project root details'), [])
-        self.assertEqual(surface.outline()[:3], [['panel', 'Painted Wolf Code', 'Painted Wolf Code', 'showing'],
+        self.assertEqual(surface.outline()[:4], [['panel', 'Painted Wolf Code', 'Painted Wolf Code', 'showing'],
+                                                 ['panel', '', '', 'hidden'],
                                                  ['panel', 'Full scan finished', 'Full scan finished', 'showing'],
                                                  ['panel', 'Search results', 'Search results', 'showing']])
-        self.assertEqual(surface.outline()[4], ['panel', '', 'module_17', 'hidden'])
+        self.assertEqual(surface.outline()[5], ['panel', '', 'module_17', 'hidden'])
 
     def test_search_fills_the_combo_box_or_falls_back_to_an_entry(self):
         window = Node('w')
