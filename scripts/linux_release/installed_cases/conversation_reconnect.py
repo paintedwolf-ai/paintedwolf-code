@@ -38,34 +38,47 @@ class ReconnectProvider(ProviderFixture):
             yield {'index': 0, 'delta': {}, 'finish_reason': 'stop'}
 
 
-def marker_in_frame(ui, window, marker, deadline):
+def marker_in_frame(ui, window, marker, deadline, seen):
     roles = {ui.api.ROLE_PARAGRAPH, getattr(ui.api, 'ROLE_STATIC', None), ui.api.ROLE_LABEL, ui.api.ROLE_TEXT}
     for node in ui.descendants(window, deadline):
-        if node.getRole() not in roles or not ui.visible(node):
+        role = node.getRole()
+        seen['visited'] += 1
+        if role not in roles:
             continue
-        if node.name == marker:
-            return True
-        try:
-            text = node.queryText()
-        except NotImplementedError:
+        value = node.name
+        if value != marker:
+            try:
+                text = node.queryText()
+            except NotImplementedError:
+                continue
+            length = text.characterCount
+            value = text.getText(0, length) if 0 < length <= 256 else ''
+        if not isinstance(value, str) or marker not in value:
             continue
-        if 0 < text.characterCount <= 256 and text.getText(0, text.characterCount) == marker:
-            return True
+        seen['containing'] += 1
+        if value == marker:
+            seen['exact'] += 1
+            state = node.getState()
+            if state.contains(ui.api.STATE_SHOWING) and not state.contains(ui.api.STATE_DEFUNCT):
+                return True
     return False
 
 
 def displayed_marker(ui, marker):
     deadline = time.monotonic() + 30
+    seen = {'visited': 0, 'containing': 0, 'exact': 0}
     while time.monotonic() < deadline:
         try:
             for _, window in ui.windows(deadline):
-                if marker_in_frame(ui, window, marker, deadline):
+                if marker_in_frame(ui, window, marker, deadline, seen):
                     return
         except Exception as error:
+            if isinstance(error, CaseUnavailable) and time.monotonic() >= deadline:
+                break
             if not retry_inventory(ui.app, error):
                 raise
         time.sleep(.1)
-    raise CaseUnavailable('the owned desktop did not display the exact live assistant marker')
+    raise CaseUnavailable(f'the owned desktop did not display the exact live assistant marker: {seen}')
 
 
 def current_project(ui, project):
