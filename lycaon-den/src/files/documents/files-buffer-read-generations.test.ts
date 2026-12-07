@@ -113,7 +113,9 @@ describe("worker document read generations", () => {
 
       // Older generation 1 resolves late with v1 bytes -> MUST be dropped.
       first.resolve(workerSource("v1-stale\n", "sha-1"));
-      await new Promise((r) => setTimeout(r, 15));
+      await first.promise;
+      await Promise.resolve();
+      await Promise.resolve();
 
       const finalBuf = projectFilesState("p1").byKey[key];
       expect(finalBuf).toBeDefined();
@@ -200,7 +202,9 @@ describe("worker document read generations", () => {
 
       // Stale event-driven refresh resolves late with v1 -> MUST be dropped.
       refreshDeferred.resolve(workerSource("v1-stale-refresh\n", "sha-1"));
-      await new Promise((r) => setTimeout(r, 15));
+      await refreshDeferred.promise;
+      await Promise.resolve();
+      await Promise.resolve();
 
       const finalBuf = projectFilesState("p1").byKey[key];
       expect(finalBuf).toBeDefined();
