@@ -370,7 +370,11 @@ func TestUA06CurlFixtureRaisesOneComposedCard(t *testing.T) {
 		t.Fatalf("handler out=%q ran=%v, want ok/true", out, handlerRan)
 	}
 	if got := h.mgr.cardCount(); got != 1 {
-		t.Fatalf("curl fixture raised %d cards, want 1", got)
+		var titles []string
+		for _, p := range h.mgr.plans {
+			titles = append(titles, fmt.Sprintf("%s(%s)", p.Subject.Title, p.Subject.Kind))
+		}
+		t.Fatalf("curl fixture raised %d cards %v, want 1", got, titles)
 	}
 	plan := h.mgr.plans[0]
 	if plan.Subject.Kind != hitl.ApprovalSubjectActionSet {
