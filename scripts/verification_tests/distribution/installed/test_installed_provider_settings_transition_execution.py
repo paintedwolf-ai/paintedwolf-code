@@ -86,7 +86,7 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
         row = node('dock row', 0, [settings])
         node('dock', 0, [node('fold', 0, [node('General'), providers]), row])
         ui.descendants = lambda root, deadline: [root, *(item for child in root.children for item in ui.descendants(child, deadline))]
-        ui.visible = lambda item: True
+        ui.visible = lambda item, **kwargs: True
         clicks = []
         screens = [({'Settings': settings, 'Close settings': node('Close settings')}, {}), ({'Add AI provider': add}, {})]
         with patch.object(adapter, '_visible_controls', side_effect=screens), \
@@ -95,12 +95,15 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
             nav = adapter.open_ai_providers_settings(ui)
         self.assertEqual(nav, ['AI providers'])
         self.assertEqual(clicks, [providers])
-        self.assertTrue(ui.app.observations['provider_route_states'][0]['section_in_fold'])
+        state = ui.app.observations['provider_route_states'][0]
+        self.assertTrue(state['section_in_fold'])
+        self.assertEqual([(level['level'], level['matches']) for level in state['section_search']], [(0, 0), (1, 1)])
+        self.assertEqual({row['name'] for row in state['section_search'][1]['labelled']}, {'General', 'AI providers', 'Settings'})
 
     def test_an_ambiguous_or_absent_fold_link_is_not_clicked(self):
         ui = object.__new__(adapter.DesktopUI)
         ui.api = SimpleNamespace(ROLE_PUSH_BUTTON=43)
-        ui.visible = lambda item: True
+        ui.visible = lambda item, **kwargs: True
         def node(name, children=()):
             item = MagicMock()
             item.name, item.children, item.parent = name, list(children), None
@@ -118,7 +121,10 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
         def stopped(root, deadline):
             raise adapter.CaseUnavailable('normal-native-control-observation-deadline')
         ui.descendants = stopped
-        self.assertIsNone(adapter._settings_section_control(ui, settings, 'AI providers', 0))
+        trace = []
+        self.assertIsNone(adapter._settings_section_control(ui, settings, 'AI providers', 0, trace))
+        self.assertEqual(trace, [{'level': 0, 'visited': 0, 'labelled': [],
+                                  'stopped': 'normal-native-control-observation-deadline'}])
 
 
 class ProviderEntryTests(unittest.TestCase):
