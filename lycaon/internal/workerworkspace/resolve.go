@@ -195,8 +195,9 @@ func (s *Service) resolveRestore(ctx context.Context, b *laneBinding) (*Resolved
 	if err != nil {
 		return nil, err
 	}
-	// Acquire a non-touching lease on the now-present tree so callers that want
-	// to inspect the restored tree hold a proper lease.
+	// Acquire a non-touching lease on the now-present tree so callers hold a
+	// proper lease, and verify the lease matches the incarnation produced by
+	// the restore flight (D10, D22).
 	lease, err := worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{Touch: false})
 	if err != nil {
 		return nil, mapBranchLeaseError(err)
@@ -205,15 +206,25 @@ func (s *Service) resolveRestore(ctx context.Context, b *laneBinding) (*Resolved
 		lease.Release()
 		return nil, err
 	}
+	inc := s.incarnations.TokenForLane(lease.Root, b.descriptor.LaneGeneration)
+	if inc != res.Incarnation {
+		lease.Release()
+		return nil, &Fault{
+			Kind:    FaultReplaced,
+			Message: "worker workspace was replaced during restore",
+		}
+	}
 	rootMap, err := workspace.BranchRootRefs(lease.Root)
 	if err != nil {
 		lease.Release()
 		return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace root layout unavailable", Cause: err}
 	}
+	res.Incarnation = inc
+	res.Descriptor.Incarnation = inc
 	return &Resolved{
 		Lease:          lease,
 		RootMap:        rootMap,
-		Incarnation:    res.Incarnation,
+		Incarnation:    inc,
 		Descriptor:     res.Descriptor,
 		BindingJobID:   b.descriptor.BindingJobID,
 		Restore:        &res,
@@ -223,49 +234,58 @@ func (s *Service) resolveRestore(ctx context.Context, b *laneBinding) (*Resolved
 }
 
 func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (RestoreResult, error) {
+	if err := ctx.Err(); err != nil {
+		return RestoreResult{}, err
+	}
 	key := b.descriptor.WorkspaceKey
 	s.restoreMu.Lock()
-	if flight, ok := s.restores[key]; ok {
-		s.restoreMu.Unlock()
-		select {
-		case <-flight.done:
-			return flight.result, flight.err
-		case <-ctx.Done():
-			return RestoreResult{}, ctx.Err()
-		}
+	flight, exists := s.restores[key]
+	if !exists {
+		flight = &restoreFlight{done: make(chan struct{})}
+		s.restores[key] = flight
+		// Run EnsureWorkerBranch detached from the initiating caller's
+		// cancellation so one caller canceling never aborts concurrent waiters.
+		flightCtx := context.WithoutCancel(ctx)
+		go func(f *restoreFlight, binding laneBinding) {
+			defer func() {
+				s.restoreMu.Lock()
+				delete(s.restores, key)
+				s.restoreMu.Unlock()
+				close(f.done)
+			}()
+			_, lease, report, err := s.branches.EnsureWorkerBranch(flightCtx, binding.descriptor.BindingJobID)
+			if err != nil {
+				f.err = mapBranchLeaseError(err)
+				return
+			}
+			root := lease.Root
+			inc := s.incarnations.TokenForLane(root, binding.descriptor.LaneGeneration)
+			lease.Release()
+
+			desc := binding.descriptor
+			desc.State = StateReady
+			desc.Incarnation = inc
+			f.result = RestoreResult{
+				Descriptor:       desc,
+				Restored:         report.Rebuilt,
+				Incarnation:      inc,
+				UnavailableFiles: append([]string(nil), report.Materialize.Unavailable...),
+				SubstitutedFiles: append([]string(nil), report.Materialize.Substituted...),
+				Materialize:      report.Materialize,
+			}
+		}(flight, *b)
 	}
-	flight := &restoreFlight{done: make(chan struct{})}
-	s.restores[key] = flight
 	s.restoreMu.Unlock()
-
-	defer func() {
-		s.restoreMu.Lock()
-		delete(s.restores, key)
-		s.restoreMu.Unlock()
-		close(flight.done)
-	}()
-
-	_, lease, report, err := s.branches.EnsureWorkerBranch(ctx, b.descriptor.BindingJobID)
-	if err != nil {
-		flight.err = mapBranchLeaseError(err)
-		return RestoreResult{}, flight.err
+	if exists && s.restoreJoinHook != nil {
+		s.restoreJoinHook()
 	}
-	root := lease.Root
-	lease.Release()
 
-	inc := s.incarnations.TokenForLane(root, b.descriptor.LaneGeneration)
-	desc := b.descriptor
-	desc.State = StateReady
-	desc.Incarnation = inc
-	flight.result = RestoreResult{
-		Descriptor:       desc,
-		Restored:         report.Rebuilt,
-		Incarnation:      inc,
-		UnavailableFiles: append([]string(nil), report.Materialize.Unavailable...),
-		SubstitutedFiles: append([]string(nil), report.Materialize.Substituted...),
-		Materialize:      report.Materialize,
+	select {
+	case <-flight.done:
+		return flight.result, flight.err
+	case <-ctx.Done():
+		return RestoreResult{}, ctx.Err()
 	}
-	return flight.result, nil
 }
 
 // ResolveForJob resolves a specific job's private working lane if it is a
