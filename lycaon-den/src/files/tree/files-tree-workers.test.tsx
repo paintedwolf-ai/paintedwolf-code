@@ -369,16 +369,19 @@ describe("FilesTree Workers section UI", () => {
       "permanent",
     );
 
-    // Non-ready states render compact visible copy with full D9 copy in data-tip.
-    const clearedMeta = screen.getByText("Cleared");
-    expect(clearedMeta.getAttribute("data-tip")).toBe("Cleared to save space");
+    // Non-button states render compact visible copy with full D9 copy in data-tip;
+    // action-button states (cleared, volume_unavailable) drop the redundant state word and keep full copy in aria-label + data-tip.
     const recoveringMeta = screen.getByText("Recovering");
     expect(recoveringMeta.getAttribute("data-tip")).toBe("Recovering workspace");
-    const unavailMeta = screen.getByText("Not connected");
-    expect(unavailMeta.getAttribute("data-tip")).toBe("Drive not connected");
+    expect(screen.queryByText("Cleared")).toBeNull();
+    expect(screen.queryByText("Not connected")).toBeNull();
+    const restoreBtn = screen.getByTestId("files-tree-workspace-restore");
+    expect(restoreBtn.getAttribute("data-tip")).toBe("Cleared to save space");
+    const retryBtn = screen.getByTestId("files-tree-workspace-retry");
+    expect(retryBtn.getAttribute("data-tip")).toBe("Drive not connected");
 
     // Clicking Restore calls the WW04 endpoint with chatId + workspaceKey.
-    fireEvent.click(screen.getByTestId("files-tree-workspace-restore"));
+    fireEvent.click(restoreBtn);
     await waitFor(() => expect(restoreSpy).toHaveBeenCalledWith("chat-1", "ws-cleared"));
   });
 
@@ -1020,7 +1023,11 @@ describe("FilesTree Workers section UI", () => {
       const wsButton = screen.getByTestId("files-tree-workspace-label");
       expect(document.activeElement).toBe(wsButton);
     });
-    expect(screen.getByText("Cleared").getAttribute("data-tip")).toBe("Cleared to save space");
+    expect(screen.getByTestId("files-tree-workspace-label").getAttribute("aria-label")).toBe(
+      "Cleared worker, Cleared to save space",
+    );
+    expect(screen.getByTestId("files-tree-workspace-restore").textContent).toBe("Restore");
+    expect(screen.queryByTestId("files-tree-workspace-state")).toBeNull();
     expect(fixture.client.applySourceViewIntent).not.toHaveBeenCalled();
     expect(restoreSpy).not.toHaveBeenCalled();
   });
@@ -1145,5 +1152,99 @@ describe("FilesTree Workers section UI", () => {
       expect(screen.queryByTestId("files-tree-workers-retry")).toBeNull();
       expect(screen.getByTestId("files-tree-workspace-label").textContent).toContain("Audit imports");
     });
+  });
+
+  it("at narrow width drops visible state words on cleared and volume-unavailable rows while keeping action buttons and full accessible names", async () => {
+    const clearedWs = workerDescriptor({
+      workspace_key: "ws-narrow-cleared",
+      binding_job_id: "job-narrow-cleared",
+      worker_name: "Migrate schema",
+      state: "cleared",
+    });
+    const volWs = workerDescriptor({
+      workspace_key: "ws-narrow-vol",
+      binding_job_id: "job-narrow-vol",
+      worker_name: "External drive",
+      state: "volume_unavailable",
+    });
+    const rows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      {
+        address: { workspace_key: "ws-narrow-cleared", root_id: "ws-narrow-cleared", path: "." },
+        name: "Migrate schema",
+        kind: "workspace",
+        depth: 0,
+        expanded: false,
+        workspace_key: "ws-narrow-cleared",
+        workspace_state: "cleared",
+      },
+      {
+        address: { workspace_key: "ws-narrow-vol", root_id: "ws-narrow-vol", path: "." },
+        name: "External drive",
+        kind: "workspace",
+        depth: 0,
+        expanded: false,
+        workspace_key: "ws-narrow-vol",
+        workspace_state: "volume_unavailable",
+      },
+    ];
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS,
+      rows,
+      sections: [
+        { kind: "project", start: 0 },
+        { kind: "workers", start: 1 },
+      ],
+      worker_workspaces: [clearedWs, volWs],
+    });
+
+    render(() => (
+      <div class="den-files-tree-scroll-frame" style={{ width: "168px" }}>
+        <div
+          class="den-files-tree-scroll"
+          style={{ width: "168px", height: "300px", overflow: "auto" }}
+          ref={(element) => {
+            Object.defineProperties(element, {
+              clientHeight: { configurable: true, value: 300 },
+              clientWidth: { configurable: true, value: 168 },
+              scrollHeight: { configurable: true, value: 300 },
+            });
+          }}
+        >
+          <FilesTree
+            projectId="p1"
+            workspaceId="w1"
+            roots={ROOTS}
+            client={fixture.client}
+            chatId="chat-1"
+            activeFile={null}
+            selectedEntry={null}
+            onSelectEntry={vi.fn()}
+            onOpenFile={vi.fn()}
+            createEntry={vi.fn(async () => "x")}
+          />
+        </div>
+        <div data-files-tree-sticky-host />
+      </div>
+    ));
+
+    await screen.findByTestId("files-tree-workers-section");
+
+    // Neither cleared nor volume-unavailable renders a visible state word beside its action button.
+    expect(screen.queryByTestId("files-tree-workspace-state")).toBeNull();
+
+    const restoreBtn = screen.getByTestId("files-tree-workspace-restore");
+    expect(restoreBtn.textContent).toBe("Restore");
+    expect(restoreBtn.getAttribute("data-tip")).toBe("Cleared to save space");
+
+    const retryBtn = screen.getByTestId("files-tree-workspace-retry");
+    expect(retryBtn.textContent).toBe("Try again");
+    expect(retryBtn.getAttribute("data-tip")).toBe("Drive not connected");
+
+    const labels = screen.getAllByTestId("files-tree-workspace-label");
+    const clearedLabel = labels.find((el) => el.dataset.workspaceKey === "ws-narrow-cleared");
+    const volLabel = labels.find((el) => el.dataset.workspaceKey === "ws-narrow-vol");
+    expect(clearedLabel?.getAttribute("aria-label")).toBe("Migrate schema, Cleared to save space");
+    expect(volLabel?.getAttribute("aria-label")).toBe("External drive, Drive not connected");
   });
 });

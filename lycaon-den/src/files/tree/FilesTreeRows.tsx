@@ -221,6 +221,8 @@ function WorkspaceEntryRow(props: {
   const substitutedCount = () => restore().report?.substitutedFiles.length ?? 0;
   const hasRestoreReport = () => unavailableCount() > 0 || substitutedCount() > 0;
   const readyIdle = () => !restore().restoring && !restore().error && state() === "ready";
+  const hasActionButton = () =>
+    !sticky() && ((state() === "cleared" && !restore().restoring) || state() === "volume_unavailable");
 
   return (
     <div
@@ -282,13 +284,18 @@ function WorkspaceEntryRow(props: {
           }
         }}
       >
-        <span class="den-files-tree__name--workspace" data-tip={label()}>{label()}</span>
+        <span
+          class="den-files-tree__name--workspace"
+          data-tip={hasActionButton() ? `${label()} · ${workerWorkspaceStateCopy(state())}` : label()}
+        >
+          {label()}
+        </span>
         <Show when={restore().restoring}>
           <span class="den-files-tree__worker-meta" data-testid="files-tree-workspace-restoring" data-tip="Restoring…">
             Restoring…
           </span>
         </Show>
-        <Show when={!restore().restoring && state() !== "ready" && !restore().error}>
+        <Show when={!restore().restoring && state() !== "ready" && !restore().error && !hasActionButton()}>
           <span
             class="den-files-tree__worker-meta"
             data-testid="files-tree-workspace-state"
@@ -374,6 +381,7 @@ function WorkspaceEntryRow(props: {
           class="den-files-tree__worker-action"
           tabindex={-1}
           data-testid="files-tree-workspace-restore"
+          data-tip={workerWorkspaceStateCopy(state())}
           onClick={(e) => {
             e.stopPropagation();
             void ctx.restoreWorkspace(wsKey());
@@ -388,6 +396,7 @@ function WorkspaceEntryRow(props: {
           class="den-files-tree__worker-action"
           tabindex={-1}
           data-testid="files-tree-workspace-retry"
+          data-tip={workerWorkspaceStateCopy(state())}
           onClick={(e) => {
             e.stopPropagation();
             void ctx.retryWorkspace(wsKey());
