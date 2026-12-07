@@ -3,15 +3,19 @@
 package exec
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/launchbroker"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestVerifyProtectedGitHelperFailClosed(t *testing.T) {
@@ -96,5 +100,27 @@ func TestSupervisorStartupReportsSupervisedPID(t *testing.T) {
 	}
 	if again := takeSupervisorPID(cmd); again != 0 {
 		t.Fatalf("second takeSupervisorPID = %d, want 0", again)
+	}
+}
+
+func TestUnrelayedAsyncPipelineReportsTheSupervisorPID(t *testing.T) {
+	var output bytes.Buffer
+	var notified []int
+	stages := []Stage{{Name: "sh", Args: []string{"-c", `printf '%s\n' "$PPID"`}}}
+	run, err := StartPipelineAsync(t.Context(), stages, ExecOpts{
+		Launch: HostLaunch("exec test"), Started: func(pid int) { notified = append(notified, pid) },
+	}, &output, nil)
+	testutil.FailErr(t, "start pipeline", err)
+	_, err = run.Wait()
+	testutil.FailErr(t, "wait for pipeline", err)
+	supervisorPID, err := strconv.Atoi(strings.TrimSpace(output.String()))
+	testutil.FailErr(t, "parse the stage's parent PID", err)
+	if supervisorPID <= 0 || run.PID() != supervisorPID || run.ServedPID() != supervisorPID || len(notified) == 0 {
+		t.Fatalf("stage parent PID %d, process PID %d, served PID %d, notifications %v", supervisorPID, run.PID(), run.ServedPID(), notified)
+	}
+	for _, pid := range notified {
+		if pid != supervisorPID {
+			t.Fatalf("start notified with PID %d, want %d", pid, supervisorPID)
+		}
 	}
 }
