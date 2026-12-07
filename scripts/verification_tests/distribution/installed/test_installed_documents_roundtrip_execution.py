@@ -173,14 +173,14 @@ class RoundtripTests(unittest.TestCase):
 
 
 class ExecuteTests(unittest.TestCase):
-    def execute(self, case, failing=(), capability='documents', binding=None, suite_passed=True):
+    def execute(self, case, failing=(), capability='documents', binding=None, suite_passed=True, visual_error=None):
         binding = {'artifact': {}} if binding is None else binding
 
         def diagnostics(selected, program, arguments, timeout):
             role = arguments[1]
             return {'stdout': role.encode(), 'stderr': b'', 'exit_code': int(role in failing), 'timed_out': False, 'output_limit': False}
         with patch.object(documents, 'require_owned_guest') as guest, \
-                patch.object(documents, 'visual_roundtrip', return_value=({'visual': 1}, {'pixels': b'p'})) as roundtrip, \
+                patch.object(documents, 'visual_roundtrip', return_value=({'visual': 1}, {'pixels': b'p'}), side_effect=visual_error) as roundtrip, \
                 patch.object(documents, 'qualify', return_value=({'passed': suite_passed}, {})), \
                 patch.object(documents, 'run', side_effect=diagnostics) as run, \
                 patch.object(documents, 'retain', side_effect=lambda *args: args):
@@ -210,6 +210,12 @@ class ExecuteTests(unittest.TestCase):
     def test_incomplete_document_suite_fails_the_case(self):
         result, _, _ = self.execute('ocr-and-documents', suite_passed=False)
         self.assertEqual(result[4], 'failed')
+
+    def test_visual_failure_keeps_diagnostics_and_independent_document_results(self):
+        result, _, _ = self.execute('ocr-and-documents', visual_error=ValueError('pixels unavailable'))
+        self.assertEqual(result[4], 'failed')
+        self.assertEqual(result[5]['native_visual']['error'], 'pixels unavailable')
+        self.assertTrue(result[5]['document_suite']['passed'])
 
     def test_a_failing_diagnostic_fails_the_case_without_the_round_trip(self):
         result, roundtrip, _ = self.execute('ocr-and-documents', failing=('document-core',))

@@ -22,11 +22,10 @@ def raster(path, text, size=28, angle=0, language='eng', dpi=150):
                              (size + 16) * len(lines) + 48), 255)
     draw = ImageDraw.Draw(canvas)
     for i, line in enumerate(lines):
-        draw.text((30, 15+i*(size+16)), line, font=font, fill=0)
+        draw.text((30, 15 + i * (size + 16)), line, font=font, fill=0)
     canvas = canvas.rotate(angle, expand=True)
-    canvas.save(path, dpi=(dpi,dpi))
+    canvas.save(path, dpi=(dpi, dpi))
     return canvas.size
-
 
 
 if __name__ == "__main__":

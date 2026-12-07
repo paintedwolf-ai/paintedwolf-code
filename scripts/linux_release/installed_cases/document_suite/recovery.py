@@ -25,7 +25,8 @@ def python_case(turn, provider, label, code, tag, *, marker=None, stop=None):
     facts, result = submit(turn, provider, "python", {"code": code})
     stopped = result.get("stop") or {}
     stop_code = stopped.get("code") if isinstance(stopped, dict) else None
-    success = (marker is not None and result.get("stdout", "").strip() == marker and
+    stdout = result.get("stdout")
+    success = (marker is not None and isinstance(stdout, str) and stdout.strip() == marker and
                result.get("exit_code") == 0 and result.get("clean_completion") is True and
                result.get("backend") == "native-aot" and result.get("engine_tag") == tag and
                facts["outcome"] == "completed")

@@ -40,7 +40,7 @@ def submit(turn, provider, name, arguments):
     row = matches[0]
     idle, status = _wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id, 40)
     try:
-        parsed = json.loads(row["content"])
+        parsed, _ = json.JSONDecoder().raw_decode(row["content"].lstrip())
     except ValueError:
         parsed = {}
     facts = {"call_id": row["tool_call_id"], "message_id": row["message_id"], "outcome": row["outcome"],

@@ -83,7 +83,8 @@ def read_image(turn, provider, path, size):
     valid = (facts["idle"] and facts["outcome"] == "completed" and result.get("format") == "png"
              and (result.get("width"), result.get("height")) == size and not result.get("screening_gap")
              and isinstance(text, str))
-    return dict(facts, passed=valid, text=text, width=result.get("width"), height=result.get("height"),
+    return dict(facts, passed=valid, text=text if isinstance(text, str) else "",
+                width=result.get("width"), height=result.get("height"),
                 screening_gap=result.get("screening_gap"))
 
 
