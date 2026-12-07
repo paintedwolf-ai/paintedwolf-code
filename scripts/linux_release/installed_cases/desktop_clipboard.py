@@ -416,26 +416,52 @@ def _composer_has_atspi_focus(ui: DesktopUI | None, composer) -> bool | None:
         ) from None
 
 
-def _refresh_composer_in_window(ui: DesktopUI, target_wid: str, timeout: float):
-    refreshed_identity, refreshed = _find_installed_composer(ui, timeout=timeout, allow_settings_nav=False)
-    refreshed_wid = refreshed_identity.get("window_id") if isinstance(refreshed_identity, dict) else None
-    target_wid_int = _normalize_x11_window_id(target_wid)
-    refreshed_wid_int = _normalize_x11_window_id(refreshed_wid) if refreshed_wid is not None else None
-    if refreshed_wid is not None and (target_wid_int is None or refreshed_wid_int != target_wid_int):
-        raise CaseFailed("refreshed installed app composer belongs to a different X11 window")
+def _refresh_composer_in_window(
+    ui: DesktopUI, env: dict[str, str], xdotool_bin: str, target_wid: str, timeout: float,
+    *, expected_identity: dict | None = None, pids: list[int] | None = None,
+):
+    owned_pids = set(_descendant_pids(pids)) if pids else None
+    target_int = _normalize_x11_window_id(target_wid)
+    _require_active_x11_window(
+        env, xdotool_bin, target_wid,
+        allowed_wids={target_int} if target_int is not None else None, owned_pids=owned_pids,
+    )
+    verified_nodes: set[int] = set()
+
+    def _matches_target(identity, node) -> bool:
+        if expected_identity is not None and (not isinstance(identity, dict) or identity != expected_identity):
+            return False
+        if expected_identity is None and owned_pids is not None and (
+            not isinstance(identity, dict) or identity.get("pid") not in owned_pids
+        ):
+            return False
+        try:
+            point = _composer_center(ui, node)
+        except CaseFailed:
+            return False
+        if point is None:
+            return False
+        try:
+            _verify_point_in_x11_window(env, xdotool_bin, target_wid, point)
+        except CaseUnavailable as err:
+            if str(err) == "installed-app-composer-geometry-outside-window":
+                return False
+            raise
+        verified_nodes.add(id(node))
+        return True
+
+    refreshed_identity, refreshed = _find_installed_composer(
+        ui, timeout=timeout, allow_settings_nav=False, candidate_filter=_matches_target
+    )
+    if id(refreshed) not in verified_nodes and not _matches_target(refreshed_identity, refreshed):
+        raise CaseUnavailable("installed-app-composer-window-unverified")
     return refreshed
 
 
 def _readback_pasted_via_app_copy(
-    composer,
-    env: dict[str, str],
-    xclip_bin: str,
-    xdotool_bin: str,
-    marker: str,
-    *,
-    ui: DesktopUI | None = None,
-    window_id: str | None = None,
-    pids: list[int] | None = None,
+    composer, env: dict[str, str], xclip_bin: str, xdotool_bin: str, marker: str,
+    *, ui: DesktopUI | None = None, window_id: str | None = None, pids: list[int] | None = None,
+    expected_identity: dict | None = None,
 ) -> tuple[str, bool]:
     # Replace X11 CLIPBOARD with a distinct sentinel first so marker can only
     # reappear in CLIPBOARD if the installed app itself holds marker in its composer.
@@ -461,7 +487,9 @@ def _readback_pasted_via_app_copy(
     if (stale_error is not None or (focused is not True and fresh_point is None)) and ui is not None:
         # WebKitGTK may replace/retire the AT-SPI accessible node during reactive re-render after paste.
         try:
-            refreshed = _refresh_composer_in_window(ui, target_wid, 2.0)
+            refreshed = _refresh_composer_in_window(
+                ui, env, xdotool_bin, target_wid, 2.0, expected_identity=expected_identity, pids=pids
+            )
         except CaseUnavailable:
             if stale_error is not None:
                 raise stale_error from None
@@ -632,7 +660,9 @@ def _is_composer_candidate_node(node, *, allow_settings_inputs: bool = False) ->
     return True
 
 
-def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0, *, allow_settings_nav: bool = True):
+def _find_installed_composer(
+    ui: DesktopUI, timeout: float = 20.0, *, allow_settings_nav: bool = True, candidate_filter=None,
+):
     deadline = time.monotonic() + timeout
     nav_roles = {
         int(getattr(ui.api, "ROLE_PUSH_BUTTON", 43)),
@@ -643,7 +673,7 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0, *, allow_sett
     last_clicked: tuple[str, float] | None = None
     while ui.app.process.poll() is None and time.monotonic() < deadline:
         now = time.monotonic()
-        scan_deadline = now + 5.0
+        scan_deadline = min(deadline, now + 5.0)
         try:
             candidates = []
             buttons: dict[str, object] = {}
@@ -665,7 +695,8 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 20.0, *, allow_sett
                         if any(marker in name for marker in _PREFERRED_COMPOSER_MARKERS):
                             return identity, node
                     elif _is_strict_conversation_composer(node):
-                        return identity, node
+                        if candidate_filter is None or candidate_filter(identity, node):
+                            return identity, node
                 if allow_settings_nav:
                     return candidates[0]
             nav_target = None
@@ -858,7 +889,9 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     if (read_error is not None or not observed_text) and not refreshed_once:
                         refreshed_once = True
                         try:
-                            composer = _refresh_composer_in_window(ui, target_wid, 1.5)
+                            composer = _refresh_composer_in_window(
+                                ui, env, xdotool_bin, target_wid, 1.5, expected_identity=identity, pids=candidate_pids
+                            )
                             observed_text = _read_atspi_text(composer)
                             if marker in observed_text:
                                 matched, observation_channel = True, "atspi_text"
@@ -870,14 +903,8 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
 
                 if not matched:
                     readback_text, readback_matched = _readback_pasted_via_app_copy(
-                        composer,
-                        env,
-                        xclip_bin,
-                        xdotool_bin,
-                        marker,
-                        ui=ui,
-                        window_id=target_wid,
-                        pids=candidate_pids,
+                        composer, env, xclip_bin, xdotool_bin, marker,
+                        ui=ui, window_id=target_wid, pids=candidate_pids, expected_identity=identity,
                     )
                     if readback_matched:
                         observed_text = readback_text
