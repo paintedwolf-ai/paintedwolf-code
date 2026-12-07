@@ -119,8 +119,7 @@ func TestLocalPortYAMLRefusesMissingPortAndPortZeroWithoutMutation(t *testing.T)
 	}{
 		{
 			name: "missing port without any_port",
-			yaml: `version: 2
-grants:
+			yaml: `grants:
   - id: bad_missing_port
     scope: device
     category: local_port
@@ -133,8 +132,7 @@ grants:
 		},
 		{
 			name: "port zero without any_port",
-			yaml: `version: 2
-grants:
+			yaml: `grants:
   - id: bad_zero_port
     scope: device
     category: local_port
@@ -148,8 +146,7 @@ grants:
 		},
 		{
 			name: "both any_port and specific port",
-			yaml: `version: 2
-grants:
+			yaml: `grants:
   - id: bad_both_port
     scope: device
     category: local_port
@@ -164,8 +161,7 @@ grants:
 		},
 		{
 			name: "missing direction",
-			yaml: `version: 2
-grants:
+			yaml: `grants:
   - id: bad_no_dir
     scope: device
     category: local_port
@@ -183,8 +179,12 @@ grants:
 			path := filepath.Join(t.TempDir(), "approvals.yaml")
 			orig := []byte(tc.yaml)
 			testutil.FailErr(t, "write invalid approvals.yaml", os.WriteFile(path, orig, 0o600))
-			if _, err := NewApprovalStoreAt(path); err == nil {
+			_, err := NewApprovalStoreAt(path)
+			if err == nil {
 				t.Fatalf("NewApprovalStoreAt unexpectedly accepted %s", tc.name)
+			}
+			if !strings.Contains(err.Error(), "local_port") {
+				t.Fatalf("refusal error %q did not cite local_port", err)
 			}
 			after, err := os.ReadFile(path)
 			testutil.FailErr(t, "read approvals.yaml after refusal", err)
@@ -196,8 +196,7 @@ grants:
 
 	// Valid explicit any_port: true and specific port: 8765 load cleanly.
 	validPath := filepath.Join(t.TempDir(), "approvals.yaml")
-	validYAML := []byte(`version: 2
-grants:
+	validYAML := []byte(`grants:
   - id: good_any_port
     scope: device
     category: local_port
