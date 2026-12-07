@@ -1,0 +1,142 @@
+"""Match installed GUI consent and command receipts to one seeded Git recipient."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+import time
+import uuid
+
+from .app import InstalledApp
+from .conversation_gui import _wait_session_idle
+from .desktop_ui import DesktopUI
+from .git_credential_fixture import CredentialRemote, saved_credential
+from .profile_observer import _database, invocations
+from .provider import ProviderFixture
+from .records import CaseFailed, CaseUnavailable
+from .ui_adapter import GuiToolTurn
+
+
+class CommandProvider(ProviderFixture):
+    def select(self, remote):
+        self.call_id = "qualification-" + uuid.uuid4().hex
+        self.calls = [{"name": "command", "arguments": {
+            "command": "git ls-remote " + remote.url + " refs/heads/main",
+            "capability_request": {"loopback_connect": {"ports": [remote.port]}},
+        }}]
+
+    def completion(self, request):
+        answer = super().completion(request)
+        for call in answer["choices"][0]["message"].get("tool_calls", []):
+            call["id"] = self.call_id
+        return answer
+
+
+def pending_review(turn, call_id):
+    # Read only the nonsecret fields needed for this immutable checkpoint.
+    with _database(turn.app) as connection:
+        found = connection.execute("""
+            SELECT id, json_extract(payload_json,'$.tool_call_id'),
+                json_extract(payload_json,'$.approval_plan.subject.kind'),
+                json_extract(payload_json,'$.approval_plan.presentation.location.destination'),
+                json_extract(payload_json,'$.approval_plan.presentation.location.secret_names'),
+                json_extract(args_json,'$.command'),
+                json_extract(args_json,'$.capability_request.loopback_connect.ports')
+            FROM checkpoints WHERE session_id=? AND status='pending' AND kind='tool_approval'
+            AND tool_name='command' LIMIT 2""", (turn.session_id,)).fetchall()
+    if not found:
+        return None
+    if len(found) != 1 or found[0][1] != call_id:
+        raise CaseFailed("pending checkpoint did not match the installed fixture operation")
+    return found[0]
+
+
+def choose_review(app, row, remote, command, decision):
+    checkpoint, _, kind, destination, names, recorded_command, ports = row
+    if kind == "loopback_connect":
+        if recorded_command != command or json.loads(ports or "null") != [remote.port]:
+            raise CaseFailed("loopback checkpoint did not match the exact command and port")
+        label = "Allow for this chat"
+    elif kind == "secret":
+        if decision not in ("allow", "decline") or destination != remote.origin or json.loads(names or "null") != ["Saved Git credential"]:
+            raise CaseFailed("credential checkpoint did not match the exact recipient and saved Git credential")
+        label = "Send for this chat" if decision == "allow" else "No"
+    else:
+        raise CaseFailed("unexpected approval subject in installed Git fixture")
+    with DesktopUI(app) as ui:
+        ui.click(label)
+    return {"id": checkpoint, "kind": kind, "action": label}
+
+
+def verify_result(row, ref, decision, counts):
+    try:
+        body = json.loads(row.get("content", ""))
+    except (TypeError, ValueError):
+        body = {}
+    if not isinstance(body, dict):
+        raise CaseFailed("installed Git tool result was malformed")
+    if decision == "decline":
+        codes = [*row["codes"], (body.get("refusal") or {}).get("code"), body.get("stop_code")]
+        if ("OUTBOUND_SECRET_DENIED" not in codes or type(body.get("status")) is not int or body["status"] == 0
+                or counts["challenges"] < 1 or counts["authorization_received"] != 0):
+            raise CaseFailed("Git decline lacked terminal refusal or released a credential")
+    else:
+        if (row["outcome"] != "completed" or body.get("status") != 0
+                or (ref + "\trefs/heads/main") not in str(body.get("stdout", "")).splitlines()):
+            raise CaseFailed("installed Git operation did not return the seeded ref")
+        if decision == "allow" and (counts["challenges"] < 1 or counts["authorized"] < 1
+                or counts["authorized"] != counts["authorization_received"]):
+            raise CaseFailed("controlled destination did not authenticate the reviewed credential")
+        if decision == "clean" and counts["authorization_received"] != 0:
+            raise CaseFailed("public follow-up received a credential")
+
+
+def operation(turn, provider, remote, decision, ref):
+    provider.select(remote)
+    command = provider.calls[0]["arguments"]["command"]
+    turn.submit()
+    reviews = {}
+    deadline = time.monotonic() + 100
+    while time.monotonic() < deadline:
+        results = [row for row in invocations(turn.app, turn.session_id, ["command"], include_result=True)
+                   if row["tool_call_id"] == provider.call_id]
+        if results:
+            break
+        pending = pending_review(turn, provider.call_id)
+        if pending and pending[0] not in reviews:
+            reviews[pending[0]] = choose_review(turn.app, pending, remote, command, decision)
+        time.sleep(0.15)
+    else:
+        raise CaseUnavailable("installed Git operation did not settle within its deadline")
+    kinds = [review["kind"] for review in reviews.values()]
+    expected = ["loopback_connect"] if decision == "clean" else ["loopback_connect", "secret"]
+    if len(results) != 1 or kinds != expected:
+        raise CaseFailed("installed Git operation lacks the required distinct consent decisions")
+    counts = remote.counts()
+    verify_result(results[0], ref, decision, counts)
+    settled, _ = _wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id, 30)
+    if not settled or turn.app.request("GET", "/health")["status"] != 200:
+        raise CaseFailed("installed session did not recover after its Git command")
+    return {"operation": decision, "tool_call_id": provider.call_id, "message_id": results[0]["message_id"],
+            "reviews": list(reviews.values()), "requests": counts, "ref": ref if decision != "decline" else None}
+
+
+def verify(binding, bare, ref):
+    if not isinstance(binding.get("launcher"), dict):
+        raise CaseUnavailable("installed Git credential witness needs a graphical launcher")
+    if any((Path.home() / name).exists() for name in (".git-credentials", ".netrc")):
+        raise CaseUnavailable("installed Git credential fixture requires a clean disposable user")
+    with tempfile.TemporaryDirectory(prefix="pw-credential-project-") as directory:
+        with CommandProvider.gui([{"name": "command", "arguments": {}}]) as provider, InstalledApp(binding) as app:
+            with GuiToolTurn(app, provider, Path(directory)) as turn:
+                receipts = []
+                for decision in ("decline", "clean", "allow"):
+                    with CredentialRemote(bare, protected=decision != "clean") as remote:
+                        if decision == "clean":
+                            receipts.append(operation(turn, provider, remote, decision, ref))
+                        else:
+                            with saved_credential(binding, remote):
+                                receipts.append(operation(turn, provider, remote, decision, ref))
+                if any((Path.home() / name).exists() for name in (".git-credentials", ".netrc")):
+                    raise CaseFailed("installed Git operation persisted a plaintext credential file")
+                return {"passed": True, "session_id": turn.session_id, "operations": receipts}
