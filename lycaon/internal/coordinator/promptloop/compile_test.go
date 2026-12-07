@@ -90,6 +90,18 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	if plan.Addressable("request_tools") {
 		t.Fatalf("activated MCP must not open tool requests on park: %v", plan.AddressableNames())
 	}
+
+	closed, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "workflow_compose"}, 1)
+	testutil.FailErr(t, "compile workflow compose plan", err)
+	closed = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), closed, "workflow_compose", api.CoordinatorRunContext{}, nil, active, tools.MCPToolPlan{}, false, sess)
+	if !closed.Immediate("mcp_github_create_pr") {
+		t.Fatalf("activated MCP must bypass workflow compose: %v", closed.ImmediateNames())
+	}
+	for _, name := range []string{"command_output", "command_stop"} {
+		if closed.Addressable(name) {
+			t.Fatalf("workflow compose without jobs admits %s: %v", name, closed.AddressableNames())
+		}
+	}
 }
 
 func TestCompiledRootlessSurfaceRejectsRuntimeOpenWorldTools(t *testing.T) {

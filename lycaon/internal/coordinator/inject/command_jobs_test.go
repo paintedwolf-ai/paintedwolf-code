@@ -151,6 +151,26 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	if strings.Contains(waitOnlyBlock, "command_output") || strings.Contains(waitOnlyBlock, "command_stop") || strings.Contains(waitOnlyBlock, "request_tools") || strings.Contains(waitOnlyBlock, "process_done") {
 		t.Fatalf("wait-only park ledger leaked unavailable controls:\n%s", waitOnlyBlock)
 	}
+
+	closedCoord, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "workflow_compose",
+		Plan:      plans["workflow_compose"],
+		Offered:   plans["workflow_compose"].ImmediateNames(),
+	})
+	testutil.FailErr(t, "workflow compose reader", err)
+	closedBlock := inject.RenderCommandJobsBlock(
+		context.Background(), renderer, closedCoord, workerDoneOnlyWait, "sess-inject-test", jobs, nil, now, "coordinator",
+	)
+	for _, name := range []string{"command_output", "command_stop", "request_tools", "process_done"} {
+		if strings.Contains(closedBlock, name) {
+			t.Fatalf("workflow compose ledger leaked unavailable %s:\n%s", name, closedBlock)
+		}
+	}
 }
 
 func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
