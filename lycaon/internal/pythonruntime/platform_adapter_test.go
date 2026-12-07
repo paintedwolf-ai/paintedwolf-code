@@ -503,6 +503,21 @@ func TestBuildIdentityPreservesPerPlatformEngineProvenance(t *testing.T) {
 			if _, err := VerifyEngineArtifactManifestFile(badPath, bound, boundArt); err == nil || !strings.Contains(err.Error(), "engine_tag mismatch") {
 				t.Fatalf("expected engine_tag mismatch for tampered staged manifest, got %v", err)
 			}
+
+			// Mismatched source_commit in staged artifact-manifest.json must also fail closed under bound build identity.
+			badCommitAM := am
+			badCommitAM.SourceCommit = strings.Repeat("f", 40)
+			badCommitRaw, err := json.Marshal(badCommitAM)
+			if err != nil {
+				t.Fatalf("marshal bad commit artifact manifest: %v", err)
+			}
+			badCommitPath := filepath.Join(dir, plat.goos+"-"+plat.goarch+"-bad-commit.json")
+			if err := os.WriteFile(badCommitPath, badCommitRaw, 0o644); err != nil {
+				t.Fatalf("write bad commit artifact manifest: %v", err)
+			}
+			if _, err := VerifyEngineArtifactManifestFile(badCommitPath, bound, boundArt); err == nil || !strings.Contains(err.Error(), "source_commit mismatch") {
+				t.Fatalf("expected source_commit mismatch for tampered staged manifest, got %v", err)
+			}
 		})
 	}
 }

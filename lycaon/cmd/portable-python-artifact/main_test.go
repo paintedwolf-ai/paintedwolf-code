@@ -216,24 +216,31 @@ portable_python_engine_selection:
 	testutil.FailErr(t, "mkdir engine dir", os.MkdirAll(engineDir, 0o755))
 	testutil.FailErr(t, "write stub lib", os.WriteFile(filepath.Join(engineDir, "libpw_cpython_wasi.so"), stubLib, 0o644))
 
-	writeAM := func(tag string) {
+	writeAM := func(tag, commit string) {
 		am := fmt.Sprintf(`{"schema_version":%q,"version":%q,"engine_tag":%q,"source_commit":%q,"goos":"linux","goarch":"amd64","platform":"linux-amd64","abi_version":%d,"abi_header_sha256":%q,"library_name":"libpw_cpython_wasi.so","library_sha256":%q,"library_bytes":%d,"cpython_wasm_sha256":%q,"metered_wasm_sha256":%q,"import_inventory_count":%d,"import_inventory_sha256":%q}`,
-			pythonruntime.EngineArtifactManifestSchemaVersion, m.Engine.Version, tag, linuxCommit, m.Engine.ABIVersion,
+			pythonruntime.EngineArtifactManifestSchemaVersion, m.Engine.Version, tag, commit, m.Engine.ABIVersion,
 			m.Engine.ABIHeaderSHA256, libHex, len(stubLib), m.Engine.CPythonWasmSHA256,
 			m.Engine.MeteredWasmSHA256, m.Engine.ImportInventoryCount, m.Engine.ImportInventorySHA256)
 		testutil.FailErr(t, "write artifact-manifest.json",
 			os.WriteFile(filepath.Join(engineDir, "artifact-manifest.json"), []byte(am), 0o644))
 	}
 
-	// Matching per-platform v0.6.0 engine_tag passes under stamped build identity.
-	writeAM("pw-cpython-wasi-engine-v0.6.0")
+	// Matching per-platform v0.6.0 engine_tag + source_commit passes under stamped build identity.
+	writeAM("pw-cpython-wasi-engine-v0.6.0", linuxCommit)
 	testutil.FailErr(t, "verify matching v0.6.0 staged engine with build identity",
 		run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", root, "-goos", "linux", "-goarch", "amd64", "-build-identity", encoded}))
 
 	// Mismatched v0.6.1 engine_tag in staged artifact-manifest.json fails closed pre-sign.
-	writeAM("pw-cpython-wasi-engine-v0.6.1")
+	writeAM("pw-cpython-wasi-engine-v0.6.1", linuxCommit)
 	err = run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", root, "-goos", "linux", "-goarch", "amd64", "-build-identity", encoded})
 	if err == nil || !strings.Contains(err.Error(), "engine_tag mismatch") {
 		t.Fatalf("expected engine_tag mismatch error, got %v", err)
+	}
+
+	// Mismatched source_commit in staged artifact-manifest.json also fails closed pre-sign.
+	writeAM("pw-cpython-wasi-engine-v0.6.0", baseCommit)
+	err = run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", root, "-goos", "linux", "-goarch", "amd64", "-build-identity", encoded})
+	if err == nil || !strings.Contains(err.Error(), "source_commit mismatch") {
+		t.Fatalf("expected source_commit mismatch error, got %v", err)
 	}
 }
