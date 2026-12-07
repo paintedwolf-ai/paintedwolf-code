@@ -110,3 +110,8 @@ type ApprovalGate interface {
 	// ForgetSession drops all remembered approvals for a chat session (on session close).
 	ForgetSession(chatSessionID string)
 }
+
+// PathGrantReader lists active path grants visible to a chat session and project.
+type PathGrantReader interface {
+	PathGrants(session, project string) []pathgrant.Path
+}
