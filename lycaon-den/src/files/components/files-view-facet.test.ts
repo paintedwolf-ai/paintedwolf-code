@@ -21,7 +21,7 @@ import {
   clearWorkerWorkspacesForTests,
   recordWorkerWorkspaces,
 } from "../source/worker-workspaces.ts";
-import { offerFilesViewFacet } from "./files-view-facet.ts";
+import { filesViewFacet, offerFilesViewFacet } from "./files-view-facet.ts";
 
 describe("offerFilesViewFacet", () => {
   afterEach(() => {
@@ -131,12 +131,18 @@ describe("offerFilesViewFacet", () => {
   });
 
   it("resolves preview incarnation from the workspace descriptor when the worker buffer omits it", () => {
-    const facet = filesViewFacet(
-      workerBuffer({ incarnation: undefined }),
-      false,
-      null,
-      { previewIncarnation: "inc-from-descriptor", selection: { start_line: 2, end_line: 3, cursor: false } },
-    );
+    const bufferKey = openFilesBuffer("p1", {
+      rootId: "r1",
+      rootLabel: "app",
+      path: "src/config.ts",
+      intent: "permanent",
+      workspaceKey: "ws-1",
+    });
+    const buf = projectFilesState("p1").byKey[bufferKey];
+    const facet = filesViewFacet(buf, false, null, {
+      previewIncarnation: "inc-from-descriptor",
+      selection: { start_line: 2, end_line: 3, cursor: false },
+    });
     expect(facet.preview).toEqual({
       workspace_key: "ws-1",
       incarnation: "inc-from-descriptor",
