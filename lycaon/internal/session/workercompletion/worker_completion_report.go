@@ -37,14 +37,14 @@ type WorkerCompletionReport struct {
 	FilesModified        []string                       `json:"files_modified,omitempty"`
 	FilesModifiedOmitted int                            `json:"files_modified_omitted,omitempty"`
 	ObjectivesMet        []string                       `json:"objectives_met,omitempty"`
-	RemainingRisk       []string                       `json:"remaining_risk,omitempty"`
-	SuggestedNextTask   string                         `json:"suggested_next_task,omitempty"`
-	Brief               string                         `json:"brief,omitempty"`
-	FindingDispositions []api.WorkerFindingDisposition `json:"finding_dispositions,omitempty"`
-	Findings            []WorkerFinding                `json:"findings,omitempty"`
-	CitedURLs           []string                       `json:"cited_urls,omitempty"`
-	CitedResults        []string                       `json:"cited_results,omitempty"`
-	EvidenceObligations []EvidenceObligation           `json:"evidence_obligations,omitempty"`
+	RemainingRisk        []string                       `json:"remaining_risk,omitempty"`
+	SuggestedNextTask    string                         `json:"suggested_next_task,omitempty"`
+	Brief                string                         `json:"brief,omitempty"`
+	FindingDispositions  []api.WorkerFindingDisposition `json:"finding_dispositions,omitempty"`
+	Findings             []WorkerFinding                `json:"findings,omitempty"`
+	CitedURLs            []string                       `json:"cited_urls,omitempty"`
+	CitedResults         []string                       `json:"cited_results,omitempty"`
+	EvidenceObligations  []EvidenceObligation           `json:"evidence_obligations,omitempty"`
 }
 
 const (

@@ -558,10 +558,10 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 		ForensicWorkers struct {
 			Notice string `json:"notice"`
 			Tasks  []struct {
-				ID                  string `json:"id"`
-				WorkerName          string `json:"worker_name"`
-				AgentType           string `json:"agent_type"`
-				Status              string `json:"status"`
+				ID                  string   `json:"id"`
+				WorkerName          string   `json:"worker_name"`
+				AgentType           string   `json:"agent_type"`
+				Status              string   `json:"status"`
 				Files               []string `json:"files"`
 				FilesOmitted        int      `json:"files_omitted"`
 				TouchedPaths        []string `json:"touched_paths"`
