@@ -20,6 +20,10 @@ components:
     NavigationStatus:
       type: string
       enum: [pending, resolved, ambiguous, missing, unavailable]
+    NavigationUnavailableReason:
+      type: string
+      enum: [workspace_cleared, workspace_gone, volume_unavailable]
+      description: Typed reason a worker-scoped navigation reference is unavailable (D17).
     NavigationTarget:
       x-go-generate: true
       type: object
@@ -43,6 +47,16 @@ components:
         worker_id:
           type: string
           format: uuid
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when this target belongs to a private worker working lane (D17).
+        incarnation:
+          type: string
+          description: Opaque incarnation token of the worker workspace at resolution time.
+        checkpoint_id:
+          type: string
+          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17).
         repo_id:
           type: string
           pattern: '^[a-zA-Z0-9_-]+$'
@@ -92,6 +106,8 @@ components:
           $ref: "#/components/schemas/NavigationEntryKind"
         status:
           $ref: "#/components/schemas/NavigationStatus"
+        unavailable_reason:
+          $ref: "#/components/schemas/NavigationUnavailableReason"
         explicit:
           type: boolean
           description: True only for an authored Markdown destination, rather than an inferred prose path.
@@ -110,6 +126,16 @@ components:
         worker_id:
           type: string
           format: uuid
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when this target belongs to a private worker working lane (D17).
+        incarnation:
+          type: string
+          description: Opaque incarnation token of the worker workspace at resolution time.
+        checkpoint_id:
+          type: string
+          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17).
         line:
           type: integer
         end_line:

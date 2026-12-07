@@ -390,3 +390,286 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 		t.Fatalf("lane switch did not advance incarnation: %q == %q", inc1, inc2)
 	}
 }
+
+type stubSessionReader struct {
+	get func(ctx context.Context, id string) (*wire.Session, error)
+}
+
+func (s stubSessionReader) Get(ctx context.Context, id string) (*wire.Session, error) {
+	return s.get(ctx, id)
+}
+
+type failingFamilyStore struct {
+	inner     workerworkspace.FamilyStore
+	failRoot  error
+	failTree  error
+	failJobs  error
+	failPrep  error
+}
+
+func (f failingFamilyStore) GetRootSessionID(ctx context.Context, id string) (string, error) {
+	if f.failRoot != nil {
+		return "", f.failRoot
+	}
+	return f.inner.GetRootSessionID(ctx, id)
+}
+
+func (f failingFamilyStore) ListSessionTreeIDs(ctx context.Context, rootSessionID string) ([]string, error) {
+	if f.failTree != nil {
+		return nil, f.failTree
+	}
+	return f.inner.ListSessionTreeIDs(ctx, rootSessionID)
+}
+
+func (f failingFamilyStore) ListWorkerJobIDsInSessionFamily(ctx context.Context, arg db.ListWorkerJobIDsInSessionFamilyParams) ([]string, error) {
+	if f.failJobs != nil {
+		return nil, f.failJobs
+	}
+	return f.inner.ListWorkerJobIDsInSessionFamily(ctx, arg)
+}
+
+func (f failingFamilyStore) GetLatestWorkerWorkspacePreparation(ctx context.Context, workerID string) (db.WorkerWorkspacePreparations, error) {
+	if f.failPrep != nil {
+		return db.WorkerWorkspacePreparations{}, f.failPrep
+	}
+	return f.inner.GetLatestWorkerWorkspacePreparation(ctx, workerID)
+}
+
+type countingQueue struct {
+	worker.WorkerQueue
+	listCalls atomic.Int64
+	getCalls  atomic.Int64
+}
+
+func (c *countingQueue) List(ctx context.Context, projectID string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
+	c.listCalls.Add(1)
+	return c.WorkerQueue.List(ctx, projectID, statuses...)
+}
+
+func (c *countingQueue) Get(id string) (*wire.WorkerTask, bool) {
+	c.getCalls.Add(1)
+	return c.WorkerQueue.Get(id)
+}
+
+func TestMembershipFailsClosedOnPerson(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	branch := workertest.NewBranch(t, database)
+	writeBranchMeta(t, branch, p, true)
+	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		Prompt: "a", Brief: "secret-brief", WorkerName: "secret-worker",
+		ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue", err)
+	workertest.BindBranch(t, database, jobID, branch)
+	key := workerworkspace.Key(p.ID, "", jobID)
+
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+	})
+
+	// 1. A second person gets no descriptors and FaultNotFound on Resolve.
+	otherPerson := people.Person{ID: "00000000-0000-4000-8000-0000000000b2"}
+	descs, err := svc.Descriptors(t.Context(), otherPerson, p.ID, sess.ID)
+	testutil.FailErr(t, "descriptors other person", err)
+	if len(descs) != 0 {
+		t.Fatalf("second person descriptors = %+v, want empty", descs)
+	}
+	_, err = svc.Resolve(t.Context(), otherPerson, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+	var fault *workerworkspace.Fault
+	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+		t.Fatalf("second person resolve = %v, want FaultNotFound", err)
+	}
+
+	// 2. Empty caller on an owned chat fails closed.
+	descs, err = svc.Descriptors(t.Context(), people.Person{}, p.ID, sess.ID)
+	testutil.FailErr(t, "descriptors empty caller", err)
+	if len(descs) != 0 {
+		t.Fatalf("empty caller descriptors = %+v, want empty", descs)
+	}
+	_, err = svc.Resolve(t.Context(), people.Person{}, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+		t.Fatalf("empty caller resolve = %v, want FaultNotFound", err)
+	}
+
+	// 3. A chat with no recorded owner fails closed for both real and empty callers.
+	unownedSessions := stubSessionReader{
+		get: func(ctx context.Context, id string) (*wire.Session, error) {
+			s, gErr := repos.Sessions.Get(ctx, id)
+			if gErr != nil || s == nil {
+				return s, gErr
+			}
+			cp := *s
+			cp.OwnerPersonID = ""
+			return &cp, nil
+		},
+	}
+	unownedSvc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: unownedSessions, Workers: q, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+	})
+	for _, caller := range []people.Person{{ID: sess.OwnerPersonID}, {}} {
+		descs, err = unownedSvc.Descriptors(t.Context(), caller, p.ID, sess.ID)
+		testutil.FailErr(t, "descriptors unowned", err)
+		if len(descs) != 0 {
+			t.Fatalf("unowned chat descriptors(%q) = %+v, want empty", caller.ID, descs)
+		}
+		_, err = unownedSvc.Resolve(t.Context(), caller, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+		if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+			t.Fatalf("unowned chat resolve(%q) = %v, want FaultNotFound", caller.ID, err)
+		}
+	}
+}
+
+func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	records := workerrecords.New(database)
+	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
+	wRec, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-store-err"}, workerrecords.WorkerSpec{
+		Name: "w1", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Brief: "store err test",
+	})
+	testutil.FailErr(t, "create worker record", err)
+
+	branch := workertest.NewBranch(t, database)
+	writeBranchMeta(t, branch, p, true)
+	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue", err)
+	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-store-err"}, wRec.WorkerID, workerrecords.RoundSpec{
+		JobID: jobID, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit round", err)
+	workertest.BindBranch(t, database, jobID, branch)
+	key := workerworkspace.Key(p.ID, wRec.WorkerID, jobID)
+	owner := people.Person{ID: sess.OwnerPersonID}
+	dbErr := errors.New("sqlite busy")
+	realStore := db.New(database)
+
+	assertUnavailable := func(t *testing.T, svc *workerworkspace.Service) {
+		t.Helper()
+		var fault *workerworkspace.Fault
+		if _, err := svc.Descriptors(t.Context(), owner, p.ID, sess.ID); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+			t.Fatalf("Descriptors err = %v, want FaultUnavailable", err)
+		}
+		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable {
+			t.Fatalf("Resolve err = %v, want FaultUnavailable", err)
+		}
+	}
+
+	t.Run("sessions.Get error returns FaultUnavailable", func(t *testing.T) {
+		svc := workerworkspace.New(workerworkspace.Dependencies{
+			Database:     database,
+			Sessions:     stubSessionReader{get: func(context.Context, string) (*wire.Session, error) { return nil, dbErr }},
+			Workers:      q,
+			Branches:     q.Branches,
+			Projects:     projects,
+			Incarnations: branchgen.New(),
+		})
+		assertUnavailable(t, svc)
+	})
+
+	t.Run("sessions.Get ErrSessionNotFound stays FaultNotFound", func(t *testing.T) {
+		svc := workerworkspace.New(workerworkspace.Dependencies{
+			Database:     database,
+			Sessions:     stubSessionReader{get: func(context.Context, string) (*wire.Session, error) { return nil, store.ErrSessionNotFound }},
+			Workers:      q,
+			Branches:     q.Branches,
+			Projects:     projects,
+			Incarnations: branchgen.New(),
+		})
+		var fault *workerworkspace.Fault
+		if _, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentLive); !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
+			t.Fatalf("Resolve missing session = %v, want FaultNotFound", err)
+		}
+	})
+
+	t.Run("ListSessionTreeIDs error returns FaultUnavailable", func(t *testing.T) {
+		svc := workerworkspace.New(workerworkspace.Dependencies{
+			FamilyStore:  failingFamilyStore{inner: realStore, failTree: dbErr},
+			Sessions:     repos.Sessions,
+			Workers:      q,
+			Branches:     q.Branches,
+			Projects:     projects,
+			Incarnations: branchgen.New(),
+		})
+		assertUnavailable(t, svc)
+	})
+
+	t.Run("ListWorkerJobIDsInSessionFamily error returns FaultUnavailable", func(t *testing.T) {
+		svc := workerworkspace.New(workerworkspace.Dependencies{
+			FamilyStore:  failingFamilyStore{inner: realStore, failJobs: dbErr},
+			Sessions:     repos.Sessions,
+			Workers:      q,
+			Branches:     q.Branches,
+			Projects:     projects,
+			Incarnations: branchgen.New(),
+		})
+		assertUnavailable(t, svc)
+	})
+
+	t.Run("GetLatestWorkerWorkspacePreparation error returns FaultUnavailable without fallback", func(t *testing.T) {
+		svc := workerworkspace.New(workerworkspace.Dependencies{
+			FamilyStore:  failingFamilyStore{inner: realStore, failPrep: dbErr},
+			Sessions:     repos.Sessions,
+			Workers:      q,
+			Branches:     q.Branches,
+			Projects:     projects,
+			Incarnations: branchgen.New(),
+		})
+		assertUnavailable(t, svc)
+	})
+}
+
+func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
+	database, repos, projects, q, p, primary, sess := newTestEnv(t)
+	otherSess, err := repos.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID)
+	testutil.FailErr(t, "create other session", err)
+
+	// 3 workers in the target family.
+	var targetJobID string
+	for i := range 3 {
+		branch := workertest.NewBranch(t, database)
+		writeBranchMeta(t, branch, p, true)
+		jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+			Prompt: "fam", Brief: "fam", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+		})
+		testutil.FailErr(t, "enqueue family job", err)
+		workertest.BindBranch(t, database, jobID, branch)
+		if i == 0 {
+			targetJobID = jobID
+		}
+	}
+
+	// 497 jobs in another chat of the same project (500 total project jobs).
+	for range 497 {
+		_, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+			Prompt: "other", Brief: "other", ProjectID: p.ID, ParentSessionID: otherSess.ID, WorkspacePath: primary,
+			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+		})
+		testutil.FailErr(t, "enqueue background project job", err)
+	}
+
+	cq := &countingQueue{WorkerQueue: q}
+	svc := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: cq, Branches: q.Branches, Projects: projects, Incarnations: branchgen.New(),
+	})
+	owner := people.Person{ID: sess.OwnerPersonID}
+	key := workerworkspace.Key(p.ID, "", targetJobID)
+
+	resolved, err := svc.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentLive)
+	testutil.FailErr(t, "resolve family worker", err)
+	resolved.Release()
+
+	if got := cq.listCalls.Load(); got != 0 {
+		t.Fatalf("project-wide workers.List called %d times, want 0", got)
+	}
+	if got := cq.getCalls.Load(); got != 3 {
+		t.Fatalf("workers.Get called %d times, want 3 (only family jobs)", got)
+	}
+	stats := svc.Stats()
+	if stats.FamilyLookups != 1 || stats.FamilyJobsRead != 3 {
+		t.Fatalf("V2 stats = %+v, want FamilyLookups=1 FamilyJobsRead=3", stats)
+	}
+}

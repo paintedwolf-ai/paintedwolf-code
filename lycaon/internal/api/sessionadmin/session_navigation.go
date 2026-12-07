@@ -4,15 +4,20 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
+	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,7 +42,15 @@ func (s *Navigation) HandleResolveMessageNavigation(w http.ResponseWriter, r *ht
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	result, err := s.Sessions.Runner.Transcript.ResolveNavigation(ctx, sessionID, req, s.ResolveNavigationWorkspace)
+	caller := requestscope.Caller(r)
+	result, err := s.Sessions.Runner.Transcript.ResolveNavigation(
+		ctx,
+		sessionID,
+		req,
+		func(ctx context.Context, p *project.Project, msg wire.Message, refs []wire.NavigationReference) []wire.NavigationReference {
+			return s.ResolveNavigationWorkspace(ctx, caller, sessionID, p, msg, refs)
+		},
+	)
 	switch {
 	case errors.Is(err, transcript.ErrNavigationCandidateInvalid):
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "candidate_index must select a stored ambiguous reference")
@@ -58,7 +71,14 @@ func (s *Navigation) HandleResolveMessageNavigation(w http.ResponseWriter, r *ht
 	httpio.WriteJSON(w, http.StatusOK, result)
 }
 
-func (s *Navigation) ResolveNavigationWorkspace(ctx context.Context, p *project.Project, msg wire.Message, refs []wire.NavigationReference) []wire.NavigationReference {
+func (s *Navigation) ResolveNavigationWorkspace(
+	ctx context.Context,
+	person people.Person,
+	sessionID string,
+	p *project.Project,
+	msg wire.Message,
+	refs []wire.NavigationReference,
+) []wire.NavigationReference {
 	out := append(make([]wire.NavigationReference, 0, len(refs)), refs...)
 	groups := map[string][]int{}
 	for i, ref := range refs {
@@ -66,7 +86,7 @@ func (s *Navigation) ResolveNavigationWorkspace(ctx context.Context, p *project.
 			continue
 		}
 		jobID := ref.WorkerID
-		if jobID == "" && ref.Status == wire.NavigationPending {
+		if jobID == "" && (ref.Status == wire.NavigationPending || ref.WorkspaceKey != "") {
 			jobID = msg.WorkerID
 		}
 		groups[jobID] = append(groups[jobID], i)
@@ -76,7 +96,7 @@ func (s *Navigation) ResolveNavigationWorkspace(ctx context.Context, p *project.
 		for _, position := range positions {
 			batch = append(batch, refs[position])
 		}
-		resolved := s.ResolveNavigationJob(ctx, p, jobID, batch)
+		resolved := s.ResolveNavigationJob(ctx, person, sessionID, p, jobID, batch)
 		for i, position := range positions {
 			out[position] = resolved[i]
 		}
@@ -84,56 +104,177 @@ func (s *Navigation) ResolveNavigationWorkspace(ctx context.Context, p *project.
 	return out
 }
 
-func (s *Navigation) ResolveNavigationJob(ctx context.Context, p *project.Project, jobID string, refs []wire.NavigationReference) []wire.NavigationReference {
+// ResolveNavigationJob resolves navigation references for jobID using live
+// intent (no rebuild, no retention touch) and session-family membership (D17).
+func (s *Navigation) ResolveNavigationJob(
+	ctx context.Context,
+	person people.Person,
+	sessionID string,
+	p *project.Project,
+	jobID string,
+	refs []wire.NavigationReference,
+) []wire.NavigationReference {
 	if jobID == "" {
 		return s.sourceWorkspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, refs)
 	}
-	unavailable := func() []wire.NavigationReference {
+	unavailable := func(workspaceKey string, reason wire.NavigationUnavailableReason) []wire.NavigationReference {
 		out := append(make([]wire.NavigationReference, 0, len(refs)), refs...)
 		for i := range out {
 			out[i].Status = wire.NavigationUnavailable
+			out[i].UnavailableReason = reason
 			out[i].Deleted = false
 			out[i].WorkerID = jobID
+			out[i].WorkspaceKey = workspaceKey
+			out[i].Incarnation = ""
+			out[i].CheckpointID = ""
 			out[i].Candidates = nil
 		}
 		return out
 	}
 	if s.Workers == nil {
-		return unavailable()
+		return unavailable("", "")
 	}
 	task, ok := s.Workers.Get(jobID)
 	if !ok || task == nil || task.ProjectID != p.ID {
-		return unavailable()
+		return unavailable("", "")
 	}
+	// Reviewer jobs resolve to their subject checkpoint, never to the project (D17).
+	if subjectID := strings.TrimSpace(task.ReviewOf); subjectID != "" {
+		return s.resolveReviewerNavigation(p, jobID, subjectID, refs, unavailable)
+	}
+	// Shared-scope workers resolve against the project trunk (D17).
 	if !task.EffectiveScope().IsWrite() {
 		out := s.sourceWorkspace.ResolveNavigationPaths(ctx, p, sourcebranch.Trunk, refs)
 		for i := range out {
 			out[i].WorkerID = ""
+			out[i].WorkspaceKey = ""
+			out[i].Incarnation = ""
+			out[i].UnavailableReason = ""
+			out[i].CheckpointID = ""
 			for j := range out[i].Candidates {
 				out[i].Candidates[j].WorkerID = ""
+				out[i].Candidates[j].WorkspaceKey = ""
+				out[i].Candidates[j].Incarnation = ""
+				out[i].Candidates[j].CheckpointID = ""
 			}
 		}
 		return out
 	}
-	_, lease, _, err := s.Branches.EnsureWorkerBranch(ctx, jobID)
-	if err != nil || lease == nil {
-		return unavailable()
+	if s.WorkerWorkspaces == nil {
+		return unavailable("", "")
 	}
-	defer lease.Release()
-	scoped, err := requestscope.SourceProjectInBranch(p, lease.Root)
+	resolved, _, err := s.WorkerWorkspaces.ResolveForJob(ctx, person, p.ID, sessionID, jobID)
 	if err != nil {
-		return unavailable()
+		var fault *workerworkspace.Fault
+		if errors.As(err, &fault) {
+			key := workerworkspace.Key(p.ID, task.WorkerRecordID, task.ID)
+			switch fault.Kind {
+			case workerworkspace.FaultCleared:
+				return unavailable(key, wire.NavigationUnavailableReasonWorkspaceCleared)
+			case workerworkspace.FaultGone:
+				return unavailable(key, wire.NavigationUnavailableReasonWorkspaceGone)
+			case workerworkspace.FaultVolumeUnavailable:
+				return unavailable(key, wire.NavigationUnavailableReasonVolumeUnavailable)
+			case workerworkspace.FaultNotFound:
+				return unavailable("", "")
+			}
+		}
+		return unavailable("", "")
 	}
-	branch, err := sourcebranch.ForWorker(jobID)
+	defer resolved.Release()
+
+	scoped, err := navigationProjectFromRootMap(p, resolved.RootMap)
 	if err != nil {
-		return unavailable()
+		return unavailable(resolved.Descriptor.WorkspaceKey, "")
+	}
+	branch, err := sourcebranch.ForWorker(resolved.BindingJobID)
+	if err != nil {
+		return unavailable(resolved.Descriptor.WorkspaceKey, "")
 	}
 	out := s.sourceWorkspace.ResolveNavigationPaths(ctx, scoped, branch, refs)
 	for i := range out {
 		out[i].WorkerID = jobID
+		out[i].WorkspaceKey = resolved.Descriptor.WorkspaceKey
+		out[i].Incarnation = resolved.Incarnation
+		out[i].UnavailableReason = ""
+		out[i].CheckpointID = ""
+		out[i].Deleted = false
 		for j := range out[i].Candidates {
 			out[i].Candidates[j].WorkerID = jobID
+			out[i].Candidates[j].WorkspaceKey = resolved.Descriptor.WorkspaceKey
+			out[i].Candidates[j].Incarnation = resolved.Incarnation
+			out[i].Candidates[j].CheckpointID = ""
 		}
 	}
 	return out
+}
+
+func (s *Navigation) resolveReviewerNavigation(
+	p *project.Project,
+	jobID, subjectID string,
+	refs []wire.NavigationReference,
+	unavailable func(workspaceKey string, reason wire.NavigationUnavailableReason) []wire.NavigationReference,
+) []wire.NavigationReference {
+	subject, ok := s.Workers.Get(subjectID)
+	if !ok || subject == nil || subject.ProjectID != p.ID {
+		return unavailable("", "")
+	}
+	_, cpID, hasCP := workspace.BranchCheckpoint(subject.WorkspaceRoot)
+	if !hasCP || strings.TrimSpace(cpID) == "" {
+		return unavailable("", "")
+	}
+	primaryRootID := ""
+	for _, r := range p.Roots {
+		if r.IsPrimary {
+			primaryRootID = r.ID
+			break
+		}
+	}
+	out := append(make([]wire.NavigationReference, 0, len(refs)), refs...)
+	for i := range out {
+		out[i].Status = wire.NavigationResolved
+		out[i].UnavailableReason = ""
+		out[i].Deleted = false
+		out[i].WorkerID = subject.ID
+		out[i].WorkspaceKey = ""
+		out[i].Incarnation = ""
+		out[i].CheckpointID = cpID
+		out[i].Candidates = nil
+		if out[i].RootID == "" {
+			out[i].RootID = primaryRootID
+		}
+		if out[i].EntryKind == "" {
+			out[i].EntryKind = wire.NavigationEntryKindFile
+		}
+	}
+	return out
+}
+
+func navigationProjectFromRootMap(p *project.Project, rootMap []projectroot.RootRef) (*project.Project, error) {
+	if p == nil || len(rootMap) == 0 {
+		return nil, errors.New("worker workspace has no roots")
+	}
+	attached := make(map[string]bool, len(p.Roots))
+	for _, r := range p.Roots {
+		attached[r.ID] = true
+	}
+	scoped := *p
+	scoped.Outside = project.Root{}
+	scoped.Roots = make([]project.Root, 0, len(rootMap))
+	for _, r := range rootMap {
+		if !attached[r.ID] {
+			continue
+		}
+		scoped.Roots = append(scoped.Roots, project.Root{
+			ID:        r.ID,
+			Path:      r.Path,
+			Label:     r.Label,
+			Variable:  r.Variable,
+			IsPrimary: r.IsPrimary,
+		})
+	}
+	if len(scoped.Roots) == 0 {
+		return nil, errors.New("worker workspace has no attached roots")
+	}
+	return &scoped, nil
 }

@@ -9,11 +9,13 @@ package workerworkspace
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/branchgen"
@@ -22,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -72,9 +75,25 @@ type SessionReader interface {
 	Get(ctx context.Context, id string) (*wire.Session, error)
 }
 
+// FamilyStore abstracts the session-family SQL queries used by Service.
+// When nil in Dependencies, Service wraps Dependencies.Database with db.New.
+type FamilyStore interface {
+	GetRootSessionID(ctx context.Context, id string) (string, error)
+	ListSessionTreeIDs(ctx context.Context, rootSessionID string) ([]string, error)
+	ListWorkerJobIDsInSessionFamily(ctx context.Context, arg db.ListWorkerJobIDsInSessionFamilyParams) ([]string, error)
+	GetLatestWorkerWorkspacePreparation(ctx context.Context, workerID string) (db.WorkerWorkspacePreparations, error)
+}
+
+// Stats records read-path work counters for V2 verification.
+type Stats struct {
+	FamilyLookups  int64
+	FamilyJobsRead int64
+}
+
 // Dependencies supplies the stores and services used by Service.
 type Dependencies struct {
 	Database     db.Handle
+	FamilyStore  FamilyStore
 	Sessions     SessionReader
 	Workers      worker.WorkerQueue
 	Branches     worker.WorkerBranches
@@ -84,12 +103,15 @@ type Dependencies struct {
 
 // Service lists and resolves worker workspaces for a session family.
 type Service struct {
-	queries      *db.Queries
+	queries      FamilyStore
 	sessions     SessionReader
 	workers      worker.WorkerQueue
 	branches     worker.WorkerBranches
 	projects     project.Registry
 	incarnations *branchgen.Registry
+
+	familyLookups  atomic.Int64
+	familyJobsRead atomic.Int64
 
 	restoreMu sync.Mutex
 	restores  map[string]*restoreFlight
@@ -113,8 +135,8 @@ type RestoreResult struct {
 
 // New constructs a worker workspace service.
 func New(deps Dependencies) *Service {
-	var q *db.Queries
-	if deps.Database != nil {
+	q := deps.FamilyStore
+	if q == nil && deps.Database != nil {
 		q = db.New(deps.Database)
 	}
 	inc := deps.Incarnations
@@ -129,6 +151,17 @@ func New(deps Dependencies) *Service {
 		projects:     deps.Projects,
 		incarnations: inc,
 		restores:     make(map[string]*restoreFlight),
+	}
+}
+
+// Stats returns cumulative family lookup and job-read counters (V2).
+func (s *Service) Stats() Stats {
+	if s == nil {
+		return Stats{}
+	}
+	return Stats{
+		FamilyLookups:  s.familyLookups.Load(),
+		FamilyJobsRead: s.familyJobsRead.Load(),
 	}
 }
 
@@ -152,13 +185,17 @@ type laneBinding struct {
 func (s *Service) Descriptors(ctx context.Context, person people.Person, projectID, sessionID string) ([]Descriptor, error) {
 	bindings, err := s.familyBindings(ctx, person, projectID, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
 	}
 	out := make([]Descriptor, 0, len(bindings))
 	for _, b := range bindings {
 		out = append(out, b.descriptor)
 	}
 	return out, nil
+}
+
+func isNotFoundErr(err error) bool {
+	return errors.Is(err, store.ErrSessionNotFound) || errors.Is(err, sql.ErrNoRows)
 }
 
 func (s *Service) familyBindings(ctx context.Context, person people.Person, projectID, sessionID string) ([]laneBinding, error) {
@@ -168,39 +205,78 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 		return nil, nil
 	}
 	sess, err := s.sessions.Get(ctx, sessionID)
-	if err != nil || sess == nil {
+	if err != nil {
+		if isNotFoundErr(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if sess == nil {
 		return nil, nil
 	}
 	if strings.TrimSpace(sess.ProjectID) != projectID {
 		return nil, nil
 	}
-	rootID := s.resolveRootSessionID(ctx, sess)
+	rootID, err := s.resolveRootSessionID(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
 	rootSess := sess
 	if rootID != sess.ID {
-		if rs, rErr := s.sessions.Get(ctx, rootID); rErr == nil && rs != nil {
-			rootSess = rs
+		rs, rErr := s.sessions.Get(ctx, rootID)
+		if rErr != nil {
+			if isNotFoundErr(rErr) {
+				return nil, nil
+			}
+			return nil, rErr
 		}
+		if rs == nil {
+			return nil, nil
+		}
+		rootSess = rs
 	}
 	if strings.TrimSpace(rootSess.ProjectID) != projectID {
 		return nil, nil
 	}
-	if person.ID != "" && rootSess.OwnerPersonID != "" && rootSess.OwnerPersonID != person.ID {
+	// Fail closed on person ownership, matching chat-scoped source routes.
+	ownerID := strings.TrimSpace(rootSess.OwnerPersonID)
+	callerID := strings.TrimSpace(person.ID)
+	if ownerID == "" || callerID == "" || ownerID != callerID {
 		return nil, nil
 	}
 
 	familyIDs := map[string]bool{rootID: true, sessionID: true}
+	var tasks []wire.WorkerTask
 	if s.queries != nil {
-		if ids, treeErr := s.queries.ListSessionTreeIDs(ctx, rootID); treeErr == nil {
-			for _, id := range ids {
-				familyIDs[id] = true
+		ids, treeErr := s.queries.ListSessionTreeIDs(ctx, rootID)
+		if treeErr != nil {
+			return nil, treeErr
+		}
+		for _, id := range ids {
+			familyIDs[id] = true
+		}
+		jobIDs, jobsErr := s.queries.ListWorkerJobIDsInSessionFamily(ctx, db.ListWorkerJobIDsInSessionFamilyParams{
+			RootSessionID: rootID,
+			ProjectID:     projectID,
+		})
+		if jobsErr != nil {
+			return nil, jobsErr
+		}
+		tasks = make([]wire.WorkerTask, 0, len(jobIDs))
+		for _, jobID := range jobIDs {
+			if task, ok := s.workers.Get(jobID); ok && task != nil {
+				tasks = append(tasks, *task)
 			}
 		}
+	} else {
+		listed, listErr := s.workers.List(ctx, projectID)
+		if listErr != nil {
+			return nil, listErr
+		}
+		tasks = listed
 	}
-
-	tasks, err := s.workers.List(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
+	s.familyLookups.Add(1)
+	s.familyJobsRead.Add(int64(len(tasks)))
 
 	type laneGroup struct {
 		groupKey       string
@@ -252,25 +328,35 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 	bindings := make([]laneBinding, 0, len(groupOrder))
 	for _, gk := range groupOrder {
 		g := groupsByKey[gk]
-		b := s.buildLaneBinding(ctx, projectID, g.workerRecordID, g.tasks, volumePresent)
+		b, bErr := s.buildLaneBinding(ctx, projectID, g.workerRecordID, g.tasks, volumePresent)
+		if bErr != nil {
+			return nil, bErr
+		}
 		bindings = append(bindings, b)
 	}
 	return bindings, nil
 }
 
-func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) string {
+func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) (string, error) {
 	if sess == nil {
-		return ""
+		return "", nil
 	}
 	if root := strings.TrimSpace(sess.RootSessionID); root != "" {
-		return root
+		return root, nil
 	}
 	if s.queries != nil {
-		if root, err := s.queries.GetRootSessionID(ctx, sess.ID); err == nil && strings.TrimSpace(root) != "" {
-			return strings.TrimSpace(root)
+		root, err := s.queries.GetRootSessionID(ctx, sess.ID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return sess.ID, nil
+			}
+			return "", err
+		}
+		if strings.TrimSpace(root) != "" {
+			return strings.TrimSpace(root), nil
 		}
 	}
-	return sess.ID
+	return sess.ID, nil
 }
 
 // isPrivateWorkingLane reports whether task belongs to a write-scoped private
@@ -293,7 +379,7 @@ func (s *Service) buildLaneBinding(
 	projectID, workerRecordID string,
 	tasks []wire.WorkerTask,
 	volumePresent func(branchRoot string) bool,
-) laneBinding {
+) (laneBinding, error) {
 	// Order tasks oldest to newest by round / CreatedAt / ID so tasks[len-1] is latest.
 	sort.Slice(tasks, func(i, j int) bool {
 		if tasks[i].Round != tasks[j].Round {
@@ -310,7 +396,12 @@ func (s *Service) buildLaneBinding(
 	var laneGen int64
 
 	if workerRecordID != "" && s.queries != nil {
-		if prep, err := s.queries.GetLatestWorkerWorkspacePreparation(ctx, workerRecordID); err == nil && strings.TrimSpace(prep.PreparationRef) != "" {
+		prep, err := s.queries.GetLatestWorkerWorkspacePreparation(ctx, workerRecordID)
+		if err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				return laneBinding{}, err
+			}
+		} else if strings.TrimSpace(prep.PreparationRef) != "" {
 			prepRoot := strings.TrimSpace(prep.PreparationRef)
 			branchRoot = prepRoot
 			laneGen = prep.BindingGeneration
@@ -347,7 +438,7 @@ func (s *Service) buildLaneBinding(
 		BranchRoot:     branchRoot,
 		LaneGeneration: laneGen,
 	}
-	return laneBinding{descriptor: desc, bindingTask: &taskCopy}
+	return laneBinding{descriptor: desc, bindingTask: &taskCopy}, nil
 }
 
 func (s *Service) classifyLaneState(
@@ -400,6 +491,3 @@ func (s *Service) descriptorRoots(ctx context.Context, task *wire.WorkerTask, br
 	}
 	return out
 }
-
-// Ensure no unused import errors.
-var _ = errors.Is

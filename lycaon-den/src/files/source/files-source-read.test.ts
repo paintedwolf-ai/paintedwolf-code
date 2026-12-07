@@ -156,10 +156,24 @@ describe("file acquisition", () => {
     expect(result.document).toBeUndefined();
     expect(getProjectSource).toHaveBeenCalledWith("p1", "wide.txt", { rootId: "r1", sessionId: "s1", includeDeleted: true });
   });
-  it("keeps worker files on the read-only source path", async () => {
+  it("keeps worker files on the read-only source path with workspace_key and includeDeleted false", async () => {
     const getProjectSource = vi.fn().mockResolvedValue(source());
-    (await openFileBufferSource(stubClient({ getProjectSource }), "p1", { ...buffer, jobId: "job1" })).reservation?.release();
+    (await openFileBufferSource(
+      stubClient({ getProjectSource }),
+      "p1",
+      { ...buffer, jobId: "job1", workspaceKey: "ws-key-1", incarnation: "inc-1" },
+      "s1",
+    )).reservation?.release();
     expect(getProjectSource).toHaveBeenCalledOnce();
+    expect(getProjectSource).toHaveBeenCalledWith("p1", "wide.txt", {
+      workspaceKey: "ws-key-1",
+      expectedIncarnation: "inc-1",
+      rootId: "r1",
+      fileId: undefined,
+      sessionId: "s1",
+      decodeAs: undefined,
+      includeDeleted: false,
+    });
   });
   it("retries unsupported bytes with the remembered explicit encoding", async () => {
     const fixture = new DocumentFixture("wide", { project_id: "p1", root_id: "r1", path: "wide.txt" });

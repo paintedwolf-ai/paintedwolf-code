@@ -307,6 +307,7 @@ func TestWorkerSourceD21ErrorRowsAndReadOnlyMutations(t *testing.T) {
 func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testing.T) {
 	srv, p, sess, primary, branchRoot, _, workspaceKey := setupWorkerSourceFixture(t)
 	rootID := p.Roots[0].ID
+	testutil.FailErr(t, "write trunk file", os.WriteFile(filepath.Join(primary, "app.go"), []byte("package trunk\n"), 0o644))
 	testutil.FailErr(t, "write worker file", os.WriteFile(filepath.Join(branchRoot, "app.go"), []byte("package worker\n"), 0o644))
 	testutil.FailErr(t, "write worker png", os.WriteFile(filepath.Join(branchRoot, "img.png"), tinyPNG, 0o644))
 
@@ -364,5 +365,27 @@ func TestMountedWorkerReadRecordsZeroObservationsAndZeroNegativeLookups(t *testi
 				t.Fatalf("human miss for %q polluted worker negative lookups: %+v", missingPath, ev)
 			}
 		}
+	}
+
+	// Positive control (H4): prove the tracker is wired and records observations
+	// and negative lookups when the agent itself reads through ReadEvidence.
+	if _, err := engine.ReadEvidence(t.Context(), layeredfs.QualifiedPath{RootID: rootID, Rel: "app.go"}); err != nil {
+		t.Fatalf("agent ReadEvidence(app.go) failed: %v", err)
+	}
+	if _, err := engine.ReadEvidence(t.Context(), layeredfs.QualifiedPath{RootID: rootID, Rel: "agent-missing.go"}); err == nil {
+		t.Fatal("agent ReadEvidence(agent-missing.go) unexpectedly succeeded")
+	}
+	if obs := len(tracker.Observations()); obs != 1 {
+		t.Fatalf("positive control: agent ReadEvidence observations = %d, want 1", obs)
+	}
+	negEvents := tracker.RecordWorkerMutation(layeredfs.QualifiedPath{RootID: rootID, Rel: "agent-missing.go"}, observation.TrunkWriteInPlace)
+	negCount := 0
+	for _, ev := range negEvents {
+		if ev.Kind == observation.InvalidateNegativeName {
+			negCount++
+		}
+	}
+	if negCount != 1 {
+		t.Fatalf("positive control: agent ReadEvidence negative lookup invalidations = %d, want 1 (events=%+v)", negCount, negEvents)
 	}
 }

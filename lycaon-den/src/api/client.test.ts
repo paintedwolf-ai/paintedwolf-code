@@ -84,15 +84,20 @@ describe("LycaonClient", () => {
 
     const client = createLycaonClient(connection);
     await client.getProjectSource("proj-uuid", "internal/cli/root.go", {
-      workerId: "job-uuid",
+      workspaceKey: "ws-uuid",
+      expectedIncarnation: "inc-1",
+      includeDeleted: true,
     });
 
     const url = String(at(fetchMock.mock.calls, 0)[0]);
     expect(url).toContain("path=internal%2Fcli%2Froot.go");
-    expect(url).toContain("worker_id=job-uuid");
+    expect(url).toContain("workspace_key=ws-uuid");
+    expect(url).toContain("expected_incarnation=inc-1");
+    expect(url).not.toContain("include_deleted");
+    expect(url).not.toContain("worker_id");
   });
 
-  it("omits worker_id on source reads outside a worker branch", async () => {
+  it("omits workspace_key on source reads outside a worker workspace", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
@@ -101,7 +106,9 @@ describe("LycaonClient", () => {
     const client = createLycaonClient(connection);
     await client.getProjectSource("proj-uuid", "src/a.ts");
 
-    expect(String(at(fetchMock.mock.calls, 0)[0])).not.toContain("worker_id");
+    const url = String(at(fetchMock.mock.calls, 0)[0]);
+    expect(url).not.toContain("workspace_key");
+    expect(url).not.toContain("worker_id");
   });
 
   it("sends only the file identity when reading an outside source", async () => {
@@ -111,7 +118,7 @@ describe("LycaonClient", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const client = createLycaonClient(connection);
-    const opts = { fileId: "file-uuid", rootId: "outside", workerId: "worker" };
+    const opts = { fileId: "file-uuid", rootId: "outside", workspaceKey: "ws-uuid", expectedIncarnation: "inc-1" };
     await client.getProjectSource("proj-uuid", "home/me/diagram.svg", opts);
     await client.getProjectSourceRaw("proj-uuid", "home/me/diagram.svg", opts);
     const queries = fetchMock.mock.calls.map(([url]) => new URL(String(url)).search);

@@ -106,7 +106,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Checkpoints: deps.Approvals.Checkpoints, EventPublisher: deps.Host.EventPublisher, Events: deps.Host.Events,
 		Invocations: deps.Core.Invocations, LLMService: deps.Providers.LLM, Preview: deps.Host.Preview,
 		ProgressStore: deps.Source.ProgressStore, Projects: deps.Core.Projects, ProjectRules: deps.Source.ProjectRules, Store: deps.Core.Store,
-		Sessions: deps.Core.Sessions, Workers: deps.Workflow.Workers, Workflows: deps.Workflow.Workflows, Settings: deps.Core.Settings,
+		Sessions: deps.Core.Sessions, Workers: deps.Workflow.Workers, WorkerWorkspaces: workerWorkspaces, Workflows: deps.Workflow.Workflows, Settings: deps.Core.Settings,
 		Sources: &s.Sources, SessionView: &s.Admin.SessionView, Git: &s.Admin.Git, Prompt: &s.Admin.Prompt,
 		PythonEvidence: deps.Core.PythonEvidence,
 		PythonReceipts: pythonevidence.NewSQLReceiptStore(deps.Core.Database),

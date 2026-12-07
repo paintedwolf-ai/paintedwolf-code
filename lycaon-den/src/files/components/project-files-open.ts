@@ -47,6 +47,8 @@ export function openSourceInFilesStage(args: {
     path: request.path,
     intent: request.intent,
     jobId,
+    workspaceKey: request.workspaceKey,
+    incarnation: request.expectedIncarnation,
     worktreeId: request.worktreeId,
     checkoutLabel,
     revealLine: request.line,

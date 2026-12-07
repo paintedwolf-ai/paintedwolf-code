@@ -235,6 +235,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/worker-workspaces/{workspace_key}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a retention-cleared worker workspace tree
+         * @description Explicit person action to materialize an evicted private worker working
+         *     lane back onto disk (D10). Concurrent calls for the same workspace share
+         *     a single rebuild. If the tree is already present, returns restored: false
+         *     with an unchanged incarnation.
+         */
+        post: operations["restoreWorkerWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/messages": {
         parameters: {
             query?: never;
@@ -12937,6 +12960,15 @@ export interface components {
             entry_kind: components["schemas"]["NavigationEntryKind"];
             /** Format: uuid */
             worker_id?: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace key when this target belongs to a private worker working lane (D17).
+             */
+            workspace_key?: string;
+            /** @description Opaque incarnation token of the worker workspace at resolution time. */
+            incarnation?: string;
+            /** @description Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17). */
+            checkpoint_id?: string;
             /** @description Verified repository identifier when the target belongs to an attached Git repository. */
             repo_id?: string;
             /**
@@ -12955,6 +12987,11 @@ export interface components {
         };
         /** @enum {string} */
         NavigationStatus: "pending" | "resolved" | "ambiguous" | "missing" | "unavailable";
+        /**
+         * @description Typed reason a worker-scoped navigation reference is unavailable (D17).
+         * @enum {string}
+         */
+        NavigationUnavailableReason: "workspace_cleared" | "workspace_gone" | "volume_unavailable";
         /** @description A producer destination and its bounded host resolution. Navigation never supplies citation grounding. */
         NavigationReference: {
             id: string;
@@ -12974,6 +13011,7 @@ export interface components {
             file_id?: string;
             entry_kind?: components["schemas"]["NavigationEntryKind"];
             status: components["schemas"]["NavigationStatus"];
+            unavailable_reason?: components["schemas"]["NavigationUnavailableReason"];
             /** @description True only for an authored Markdown destination, rather than an inferred prose path. */
             explicit: boolean;
             /** @description The current address is absent and has retained deletion history. Availability is rechecked when opening. */
@@ -12984,6 +13022,15 @@ export interface components {
             revision?: string;
             /** Format: uuid */
             worker_id?: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace key when this target belongs to a private worker working lane (D17).
+             */
+            workspace_key?: string;
+            /** @description Opaque incarnation token of the worker workspace at resolution time. */
+            incarnation?: string;
+            /** @description Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17). */
+            checkpoint_id?: string;
             line?: number;
             end_line?: number;
             candidates?: components["schemas"]["NavigationTarget"][];
@@ -13380,6 +13427,44 @@ export interface components {
         MessageNavigationResponse: {
             content_sha256: string;
             references: components["schemas"]["NavigationReference"][];
+        };
+        /**
+         * @description Lifecycle state of a session family's private worker working lane (D9).
+         * @enum {string}
+         */
+        WorkerWorkspaceState: "preparing" | "recovering" | "volume_unavailable" | "ready" | "cleared" | "gone";
+        WorkerWorkspaceRoot: {
+            /** Format: uuid */
+            captured_root_id: string;
+            label: string;
+            is_primary: boolean;
+        };
+        /** @description Summary of one private worker working lane in a session family (D8, D9). */
+        WorkerWorkspaceDescriptor: {
+            /** Format: uuid */
+            workspace_key: string;
+            /** Format: uuid */
+            worker_record_id?: string;
+            /** Format: uuid */
+            binding_job_id: string;
+            worker_name?: string;
+            agent_type?: string;
+            brief?: string;
+            state: components["schemas"]["WorkerWorkspaceState"];
+            incarnation?: string;
+            roots: components["schemas"]["WorkerWorkspaceRoot"][];
+        };
+        /** @description Outcome of an explicit person-initiated worker workspace restore (D10). */
+        RestoreWorkerWorkspaceResponse: {
+            descriptor: components["schemas"]["WorkerWorkspaceDescriptor"];
+            /** @description True when an evicted tree was rebuilt; false when the tree was already present. */
+            restored: boolean;
+            /** @description Current opaque incarnation token for the workspace. */
+            incarnation: string;
+            /** @description Opaque baseline paths with no stand-in on disk that could not be restored. */
+            unavailable_files: string[];
+            /** @description Opaque baseline paths where the project's current copy stood in. */
+            substituted_files: string[];
         };
         /** @description A positional window into one retained revision. offset and end_offset are rune coordinates; reading continues by requesting offset=end_offset. */
         ChatContentPage: {
@@ -20056,6 +20141,60 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreWorkerWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+                /** @description Worker workspace key (UUIDv5) of a private working lane in the session family. */
+                workspace_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Workspace restored or already present */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreWorkerWorkspaceResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Session or worker workspace not found in this session family */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace tree is gone and cannot be restored (worker_workspace_gone) */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace volume unavailable or transient acquisition failure */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -34190,6 +34329,7 @@ export type NavigationEntryKind = components["schemas"]["NavigationEntryKind"];
 export type NavigationTarget = components["schemas"]["NavigationTarget"];
 export type SourceContext = components["schemas"]["SourceContext"];
 export type NavigationStatus = components["schemas"]["NavigationStatus"];
+export type NavigationUnavailableReason = components["schemas"]["NavigationUnavailableReason"];
 export type NavigationReference = components["schemas"]["NavigationReference"];
 export type MessageVisibility = components["schemas"]["MessageVisibility"];
 export type PromptCacheTier = components["schemas"]["PromptCacheTier"];
@@ -34234,6 +34374,10 @@ export type ApprovalRepeat = components["schemas"]["ApprovalRepeat"];
 export type PreviewAttachment = components["schemas"]["PreviewAttachment"];
 export type ResolveMessageNavigationRequest = components["schemas"]["ResolveMessageNavigationRequest"];
 export type MessageNavigationResponse = components["schemas"]["MessageNavigationResponse"];
+export type WorkerWorkspaceState = components["schemas"]["WorkerWorkspaceState"];
+export type WorkerWorkspaceRoot = components["schemas"]["WorkerWorkspaceRoot"];
+export type WorkerWorkspaceDescriptor = components["schemas"]["WorkerWorkspaceDescriptor"];
+export type RestoreWorkerWorkspaceResponse = components["schemas"]["RestoreWorkerWorkspaceResponse"];
 export type ChatContentPage = components["schemas"]["ChatContentPage"];
 export type ChatContentMatch = components["schemas"]["ChatContentMatch"];
 export type ChatContentSearchPage = components["schemas"]["ChatContentSearchPage"];

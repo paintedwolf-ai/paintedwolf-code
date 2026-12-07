@@ -315,6 +315,7 @@ var (
 	operationRestoreProjectSourceCommitState    = generatedOperation{ID: "restoreProjectSourceCommitState", Method: "POST", Path: "/v1/projects/{id}/source/commits/{commit_sha}/restore", Params: []string{"id", "commit_sha"}, RecordsPersonAction: true}
 	operationRestoreProjectSourceVersion        = generatedOperation{ID: "restoreProjectSourceVersion", Method: "POST", Path: "/v1/projects/{id}/source/versions/{version_id}/restore", Params: []string{"id", "version_id"}, RecordsPersonAction: true}
 	operationRestoreRecoverySnapshot            = generatedOperation{ID: "restoreRecoverySnapshot", Method: "POST", Path: "/v1/backup/restore/recovery-snapshot", RecordsPersonAction: true}
+	operationRestoreWorkerWorkspace             = generatedOperation{ID: "restoreWorkerWorkspace", Method: "POST", Path: "/v1/sessions/{id}/worker-workspaces/{workspace_key}/restore", Params: []string{"id", "workspace_key"}, RecordsPersonAction: true}
 	operationResumeStandingWatch                = generatedOperation{ID: "resumeStandingWatch", Method: "POST", Path: "/v1/projects/{id}/watches/{watch_id}/resume", Params: []string{"id", "watch_id"}, RecordsPersonAction: true}
 	operationResumeWorkflowRun                  = generatedOperation{ID: "resumeWorkflowRun", Method: "POST", Path: "/v1/workflow-runs/{id}/resume", Params: []string{"id"}, RecordsPersonAction: true}
 	operationRetrySourceOperation               = generatedOperation{ID: "retrySourceOperation", Method: "POST", Path: "/v1/projects/{id}/source/operations/{operation_id}/retry", Params: []string{"id", "operation_id"}, RecordsPersonAction: true}
@@ -687,6 +688,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationRestoreProjectSourceCommitState,
 	operationRestoreProjectSourceVersion,
 	operationRestoreRecoverySnapshot,
+	operationRestoreWorkerWorkspace,
 	operationResumeStandingWatch,
 	operationResumeWorkflowRun,
 	operationRetrySourceOperation,

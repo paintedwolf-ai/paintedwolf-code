@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/session/chats"
@@ -107,7 +108,7 @@ func assertSessionRefusal(t *testing.T, rec *httptest.ResponseRecorder, want wir
 func TestUnavailableWorkerNavigationClearsStaleCandidatesWithoutMutatingInput(t *testing.T) {
 	refs := []wire.NavigationReference{{Status: wire.NavigationAmbiguous, Deleted: true, Candidates: []wire.NavigationTarget{{WorkerID: "old"}}}}
 	nav := &Navigation{}
-	out := nav.ResolveNavigationJob(t.Context(), &project.Project{ID: "project"}, "unavailable-worker", refs)
+	out := nav.ResolveNavigationJob(t.Context(), people.Person{}, "", &project.Project{ID: "project"}, "unavailable-worker", refs)
 	if len(out) != 1 || out[0].Status != wire.NavigationUnavailable || out[0].Deleted || out[0].WorkerID != "unavailable-worker" || out[0].Candidates != nil {
 		t.Fatalf("unavailable navigation=%+v", out)
 	}

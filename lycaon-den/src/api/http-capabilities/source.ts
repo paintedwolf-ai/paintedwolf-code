@@ -45,7 +45,8 @@ export interface SourceClient {
     path: string,
     opts?: {
       fileId?: string;
-      workerId?: string;
+      workspaceKey?: string;
+      expectedIncarnation?: string;
       rootId?: string;
       sessionId?: string;
       worktreeId?: string | readonly string[];
@@ -66,7 +67,8 @@ export interface SourceClient {
     opts: {
       fileId?: string;
       rootId?: string;
-      workerId?: string;
+      workspaceKey?: string;
+      expectedIncarnation?: string;
       sessionId?: string;
       worktreeId?: string | readonly string[];
       signal?: AbortSignal;
@@ -170,12 +172,13 @@ export function createSourceClient(j: JsonRequester, connection: BackendConnecti
         `/v1/projects/${projectId}/source${formatQuery({
           file_id: opts?.fileId,
           path: opts?.fileId ? undefined : path,
-          worker_id: opts?.fileId ? undefined : opts?.workerId,
+          workspace_key: opts?.fileId ? undefined : opts?.workspaceKey,
+          expected_incarnation: opts?.fileId || !opts?.workspaceKey ? undefined : opts?.expectedIncarnation,
           root_id: opts?.fileId ? undefined : opts?.rootId,
           session_id: opts?.sessionId,
           worktree_id: opts?.worktreeId,
           decode_as: opts?.decodeAs,
-          include_deleted: opts?.includeDeleted,
+          include_deleted: opts?.workspaceKey ? undefined : opts?.includeDeleted,
         })}`,
       ),
     getProjectSourceFormatSettings: (projectId, path, rootId, sessionId, worktreeId) =>
@@ -194,7 +197,8 @@ export function createSourceClient(j: JsonRequester, connection: BackendConnecti
           file_id: opts?.fileId,
           path: opts?.fileId ? undefined : path,
           root_id: opts?.fileId ? undefined : opts?.rootId,
-          worker_id: opts?.fileId ? undefined : opts?.workerId,
+          workspace_key: opts?.fileId ? undefined : opts?.workspaceKey,
+          expected_incarnation: opts?.fileId || !opts?.workspaceKey ? undefined : opts?.expectedIncarnation,
           session_id: opts?.sessionId,
           worktree_id: opts?.worktreeId,
         })}`,

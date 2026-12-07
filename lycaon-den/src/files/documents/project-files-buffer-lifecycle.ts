@@ -85,6 +85,8 @@ export function openFilesBuffer(
     path: string;
     intent: BufferOpenIntent;
     jobId?: string;
+    workspaceKey?: string;
+    incarnation?: string;
     revealLine?: number;
     revealColumn?: number;
     revealEndLine?: number;
@@ -140,6 +142,8 @@ export function openFilesBuffer(
     const existing = state.byKey[key];
     if (existing) {
       if (args.fileId && existing.fileId === args.fileId && existing.rootId === args.rootId) existing.rootLabel = args.rootLabel;
+      if (args.workspaceKey?.trim()) existing.workspaceKey = args.workspaceKey.trim();
+      if (args.incarnation?.trim()) existing.incarnation = args.incarnation.trim();
       if (args.revealLine != null) existing.revealLine = args.revealLine;
       if (args.revealColumn != null) existing.revealColumn = args.revealColumn;
       else if (args.revealLine != null) existing.revealColumn = null;
@@ -204,7 +208,10 @@ export function openFilesBuffer(
       ...(resolvedBranchId !== undefined ? { branchId: resolvedBranchId } : {}),
       ...(resolvedWorktreeId ? { worktreeId: resolvedWorktreeId } : {}),
       ...(args.checkoutLabel ? { checkoutLabel: args.checkoutLabel } : {}),
-      ...(jobId ? { jobId } : {}), loading: true, sourcePresent: false, loadError: null,
+      ...(jobId ? { jobId } : {}),
+      ...(args.workspaceKey?.trim() ? { workspaceKey: args.workspaceKey.trim() } : {}),
+      ...(args.incarnation?.trim() ? { incarnation: args.incarnation.trim() } : {}),
+      loading: true, sourcePresent: false, loadError: null,
       content: { state: "unloaded" }, payloadGeneration: nextBufferPayloadGeneration(),
       eol: defaultEol(), baseEol: defaultEol(), mixedEol: false, baseMixedEol: false,
       detectedIndent: undefined, indentOverride: undefined, editorConfig: undefined, formatSources: undefined,

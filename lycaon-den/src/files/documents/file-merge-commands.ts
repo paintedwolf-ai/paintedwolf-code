@@ -30,7 +30,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
       const reviewedRevision = editorReplica(buf.documentId)?.accepted.revision;
       if (reviewedRevision == null) throw new Error("The editor document is unavailable.");
       const res = await c.getProjectSource(projectId(), buf.path, {
-        workerId: buf.jobId,
+        ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, expectedIncarnation: buf.incarnation } : {}),
         rootId: buf.rootId || undefined,
         fileId: outsideFileId(projectId(), buf),
         sessionId: sourceSessionId(),
@@ -86,7 +86,7 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
     } catch (err: unknown) {
       if (isSourceWriteConflict(err)) {
         const res = await c.getProjectSource(projectId(), buf.path, {
-          workerId: buf.jobId,
+          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, expectedIncarnation: buf.incarnation } : {}),
           rootId: buf.rootId || undefined,
           fileId: outsideFileId(projectId(), buf),
           sessionId: sourceSessionId(),

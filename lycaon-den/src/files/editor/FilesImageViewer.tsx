@@ -113,13 +113,16 @@ export function FilesImageViewer(props: Props) {
     // A successful source refresh can replace bytes at the same path.
     void buf.editRevision;
     const projectId = props.projectId;
-    const fileId = outsideFileId(projectId, buf);
-    const worktreeId = buf.jobId || fileId
+    const isWorker = Boolean(buf.workspaceKey || buf.jobId);
+    const fileId = isWorker ? undefined : outsideFileId(projectId, buf);
+    const worktreeId = isWorker || fileId
       ? undefined
       : bufferCheckoutWorktreeId(projectId, buf) ?? activeProjectWorktreeIds(projectId);
     return {
       client: c, projectId, path: buf.path,
-      rootId: buf.rootId || undefined, fileId, worktreeId, jobId: buf.jobId, sessionId: props.sessionId,
+      rootId: buf.rootId || undefined, fileId, worktreeId,
+      workspaceKey: buf.workspaceKey, expectedIncarnation: buf.incarnation,
+      sessionId: props.sessionId,
     };
   });
   let loadedSource: ReturnType<typeof source> | undefined;
@@ -135,7 +138,7 @@ export function FilesImageViewer(props: Props) {
       rootId: request.rootId,
       ...(request.fileId ? { fileId: request.fileId } : {}),
       ...(request.worktreeId ? { worktreeId: request.worktreeId } : {}),
-      workerId: request.jobId,
+      ...(request.workspaceKey ? { workspaceKey: request.workspaceKey, expectedIncarnation: request.expectedIncarnation } : {}),
       sessionId: request.sessionId,
       signal: abort.signal,
     })

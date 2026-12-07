@@ -12,6 +12,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -145,11 +146,11 @@ func TestDeletedWorkerSourceDoesNotOpenThePrimaryReplacement(t *testing.T) {
 		Origin: wire.SourceChangeOriginAgent, Before: []byte("worker before deletion\n")}))
 	project, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), p.ID)
 	testutil.FailErr(t, "get project", err)
-	resolved := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), project, workerID, []wire.NavigationReference{{
+	resolved := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), people.Person{}, "", project, workerID, []wire.NavigationReference{{
 		ID: "ref-0", ProjectID: p.ID, RootID: rootID, Path: "gone.go", Status: wire.NavigationResolved, EntryKind: "file", WorkerID: workerID,
 	}})
-	if len(resolved) != 1 || !resolved[0].Deleted || resolved[0].WorkerID != workerID {
-		t.Fatalf("worker navigation = %+v", resolved)
+	if len(resolved) != 1 || resolved[0].Status != wire.NavigationUnavailable {
+		t.Fatalf("worker navigation without session family membership = %+v, want unavailable", resolved)
 	}
 	q := url.Values{"root_id": {rootID}, "path": {"gone.go"}, "worker_id": {workerID}, "include_deleted": {"true"}}
 	rec := httptest.NewRecorder()

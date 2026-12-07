@@ -5212,20 +5212,27 @@ type NavigationReference struct {
 	RootID    string `json:"root_id,omitempty"`
 	Path      string `json:"path"`
 	// Host-recorded logical identity for a file outside the project folders.
-	FileID    string              `json:"file_id,omitempty"`
-	EntryKind NavigationEntryKind `json:"entry_kind,omitempty"`
-	Status    NavigationStatus    `json:"status"`
+	FileID            string                      `json:"file_id,omitempty"`
+	EntryKind         NavigationEntryKind         `json:"entry_kind,omitempty"`
+	Status            NavigationStatus            `json:"status"`
+	UnavailableReason NavigationUnavailableReason `json:"unavailable_reason,omitempty"`
 	// True only for an authored Markdown destination, rather than an inferred prose path.
 	Explicit bool `json:"explicit"`
 	// The current address is absent and has retained deletion history. Availability is rechecked when opening.
-	Deleted    bool               `json:"deleted,omitempty"`
-	RepoID     string             `json:"repo_id,omitempty"`
-	WorktreeID string             `json:"worktree_id,omitempty"`
-	Revision   string             `json:"revision,omitempty"`
-	WorkerID   string             `json:"worker_id,omitempty"`
-	Line       int                `json:"line,omitempty"`
-	EndLine    int                `json:"end_line,omitempty"`
-	Candidates []NavigationTarget `json:"candidates,omitempty"`
+	Deleted    bool   `json:"deleted,omitempty"`
+	RepoID     string `json:"repo_id,omitempty"`
+	WorktreeID string `json:"worktree_id,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	WorkerID   string `json:"worker_id,omitempty"`
+	// Worker workspace key when this target belongs to a private worker working lane (D17).
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace at resolution time.
+	Incarnation string `json:"incarnation,omitempty"`
+	// Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17).
+	CheckpointID string             `json:"checkpoint_id,omitempty"`
+	Line         int                `json:"line,omitempty"`
+	EndLine      int                `json:"end_line,omitempty"`
+	Candidates   []NavigationTarget `json:"candidates,omitempty"`
 }
 
 // NavigationTarget
@@ -5237,6 +5244,12 @@ type NavigationTarget struct {
 	FileID    string              `json:"file_id,omitempty"`
 	EntryKind NavigationEntryKind `json:"entry_kind"`
 	WorkerID  string              `json:"worker_id,omitempty"`
+	// Worker workspace key when this target belongs to a private worker working lane (D17).
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace at resolution time.
+	Incarnation string `json:"incarnation,omitempty"`
+	// Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17).
+	CheckpointID string `json:"checkpoint_id,omitempty"`
 	// Verified repository identifier when the target belongs to an attached Git repository.
 	RepoID string `json:"repo_id,omitempty"`
 	// Verified registered checkout identifier when the target belongs to a Git checkout.
@@ -6458,6 +6471,19 @@ type ResolveWorkflowDecisionRequest struct {
 	Choices          []string                    `json:"choices,omitempty"`
 	Comment          string                      `json:"comment,omitempty"`
 	Secrets          []PromptSecretReferencePart `json:"secrets,omitempty"`
+}
+
+// RestoreWorkerWorkspaceResponse Outcome of an explicit person-initiated worker workspace restore (D10).
+type RestoreWorkerWorkspaceResponse struct {
+	Descriptor WorkerWorkspaceDescriptor `json:"descriptor"`
+	// True when an evicted tree was rebuilt; false when the tree was already present.
+	Restored bool `json:"restored"`
+	// Current opaque incarnation token for the workspace.
+	Incarnation string `json:"incarnation"`
+	// Opaque baseline paths with no stand-in on disk that could not be restored.
+	UnavailableFiles []string `json:"unavailable_files"`
+	// Opaque baseline paths where the project's current copy stood in.
+	SubstitutedFiles []string `json:"substituted_files"`
 }
 
 // RetainedComparisonSource
@@ -10519,6 +10545,26 @@ type WorkerSummaryMeta struct {
 	DecisionRequest *WorkerDecisionRequest `json:"decision_request,omitempty"`
 	// Structured worker completion block.
 	Envelope string `json:"envelope"`
+}
+
+// WorkerWorkspaceDescriptor Summary of one private worker working lane in a session family (D8, D9).
+type WorkerWorkspaceDescriptor struct {
+	WorkspaceKey   string                `json:"workspace_key"`
+	WorkerRecordID string                `json:"worker_record_id,omitempty"`
+	BindingJobID   string                `json:"binding_job_id"`
+	WorkerName     string                `json:"worker_name,omitempty"`
+	AgentType      string                `json:"agent_type,omitempty"`
+	Brief          string                `json:"brief,omitempty"`
+	State          WorkerWorkspaceState  `json:"state"`
+	Incarnation    string                `json:"incarnation,omitempty"`
+	Roots          []WorkerWorkspaceRoot `json:"roots"`
+}
+
+// WorkerWorkspaceRoot
+type WorkerWorkspaceRoot struct {
+	CapturedRootID string `json:"captured_root_id"`
+	Label          string `json:"label"`
+	IsPrimary      bool   `json:"is_primary"`
 }
 
 // WorkflowBoundaryMeta

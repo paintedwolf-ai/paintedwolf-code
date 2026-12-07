@@ -1,0 +1,74 @@
+components:
+  schemas:
+    WorkerWorkspaceState:
+      type: string
+      enum: [preparing, recovering, volume_unavailable, ready, cleared, gone]
+      description: Lifecycle state of a session family's private worker working lane (D9).
+    WorkerWorkspaceRoot:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [captured_root_id, label, is_primary]
+      properties:
+        captured_root_id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        is_primary:
+          type: boolean
+    WorkerWorkspaceDescriptor:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [workspace_key, binding_job_id, state, roots]
+      description: Summary of one private worker working lane in a session family (D8, D9).
+      properties:
+        workspace_key:
+          type: string
+          format: uuid
+        worker_record_id:
+          type: string
+          format: uuid
+        binding_job_id:
+          type: string
+          format: uuid
+        worker_name:
+          type: string
+        agent_type:
+          type: string
+        brief:
+          type: string
+        state:
+          $ref: '#/components/schemas/WorkerWorkspaceState'
+        incarnation:
+          type: string
+        roots:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkerWorkspaceRoot'
+    RestoreWorkerWorkspaceResponse:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [descriptor, restored, incarnation, unavailable_files, substituted_files]
+      description: Outcome of an explicit person-initiated worker workspace restore (D10).
+      properties:
+        descriptor:
+          $ref: '#/components/schemas/WorkerWorkspaceDescriptor'
+        restored:
+          type: boolean
+          description: True when an evicted tree was rebuilt; false when the tree was already present.
+        incarnation:
+          type: string
+          description: Current opaque incarnation token for the workspace.
+        unavailable_files:
+          type: array
+          items:
+            type: string
+          description: Opaque baseline paths with no stand-in on disk that could not be restored.
+        substituted_files:
+          type: array
+          items:
+            type: string
+          description: Opaque baseline paths where the project's current copy stood in.

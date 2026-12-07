@@ -674,6 +674,58 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         default:
           $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/worker-workspaces/{workspace_key}/restore:
+    post:
+      tags:
+        - sessions
+      operationId: restoreWorkerWorkspace
+      x-person-action: record
+      summary: Restore a retention-cleared worker workspace tree
+      description: |
+        Explicit person action to materialize an evicted private worker working
+        lane back onto disk (D10). Concurrent calls for the same workspace share
+        a single rebuild. If the tree is already present, returns restored: false
+        with an unchanged incarnation.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: workspace_key
+          in: path
+          required: true
+          description: Worker workspace key (UUIDv5) of a private working lane in the session family.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Workspace restored or already present
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestoreWorkerWorkspaceResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Session or worker workspace not found in this session family
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Worker workspace tree is gone and cannot be restored (worker_workspace_gone)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/sessions/{id}/messages:
     get:
       tags:
@@ -33898,6 +33950,16 @@ components:
         worker_id:
           type: string
           format: uuid
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when this target belongs to a private worker working lane (D17).
+        incarnation:
+          type: string
+          description: Opaque incarnation token of the worker workspace at resolution time.
+        checkpoint_id:
+          type: string
+          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17).
         repo_id:
           type: string
           pattern: ^[a-zA-Z0-9_-]+$
@@ -33937,6 +33999,13 @@ components:
         - ambiguous
         - missing
         - unavailable
+    NavigationUnavailableReason:
+      type: string
+      enum:
+        - workspace_cleared
+        - workspace_gone
+        - volume_unavailable
+      description: Typed reason a worker-scoped navigation reference is unavailable (D17).
     NavigationReference:
       x-go-generate: true
       type: object
@@ -33981,6 +34050,8 @@ components:
           $ref: '#/components/schemas/NavigationEntryKind'
         status:
           $ref: '#/components/schemas/NavigationStatus'
+        unavailable_reason:
+          $ref: '#/components/schemas/NavigationUnavailableReason'
         explicit:
           type: boolean
           description: True only for an authored Markdown destination, rather than an inferred prose path.
@@ -33999,6 +34070,16 @@ components:
         worker_id:
           type: string
           format: uuid
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when this target belongs to a private worker working lane (D17).
+        incarnation:
+          type: string
+          description: Opaque incarnation token of the worker workspace at resolution time.
+        checkpoint_id:
+          type: string
+          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17).
         line:
           type: integer
         end_line:
@@ -34934,6 +35015,96 @@ components:
           maxItems: 128
           items:
             $ref: '#/components/schemas/NavigationReference'
+    WorkerWorkspaceState:
+      type: string
+      enum:
+        - preparing
+        - recovering
+        - volume_unavailable
+        - ready
+        - cleared
+        - gone
+      description: Lifecycle state of a session family's private worker working lane (D9).
+    WorkerWorkspaceRoot:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - captured_root_id
+        - label
+        - is_primary
+      properties:
+        captured_root_id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        is_primary:
+          type: boolean
+    WorkerWorkspaceDescriptor:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - workspace_key
+        - binding_job_id
+        - state
+        - roots
+      description: Summary of one private worker working lane in a session family (D8, D9).
+      properties:
+        workspace_key:
+          type: string
+          format: uuid
+        worker_record_id:
+          type: string
+          format: uuid
+        binding_job_id:
+          type: string
+          format: uuid
+        worker_name:
+          type: string
+        agent_type:
+          type: string
+        brief:
+          type: string
+        state:
+          $ref: '#/components/schemas/WorkerWorkspaceState'
+        incarnation:
+          type: string
+        roots:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkerWorkspaceRoot'
+    RestoreWorkerWorkspaceResponse:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - descriptor
+        - restored
+        - incarnation
+        - unavailable_files
+        - substituted_files
+      description: Outcome of an explicit person-initiated worker workspace restore (D10).
+      properties:
+        descriptor:
+          $ref: '#/components/schemas/WorkerWorkspaceDescriptor'
+        restored:
+          type: boolean
+          description: True when an evicted tree was rebuilt; false when the tree was already present.
+        incarnation:
+          type: string
+          description: Current opaque incarnation token for the workspace.
+        unavailable_files:
+          type: array
+          items:
+            type: string
+          description: Opaque baseline paths with no stand-in on disk that could not be restored.
+        substituted_files:
+          type: array
+          items:
+            type: string
+          description: Opaque baseline paths where the project's current copy stood in.
     ChatContentPage:
       x-go-generate: true
       type: object

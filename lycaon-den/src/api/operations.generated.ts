@@ -718,6 +718,7 @@ export const API_OPERATIONS = {
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   restoreRecoverySnapshot: { method: "POST", path: "/v1/backup/restore/recovery-snapshot" },
+  restoreWorkerWorkspace: { method: "POST", path: "/v1/sessions/{id}/worker-workspaces/{workspace_key}/restore" },
   resumeStandingWatch: { method: "POST", path: "/v1/projects/{id}/watches/{watch_id}/resume" },
   resumeWorkflowRun: { method: "POST", path: "/v1/workflow-runs/{id}/resume" },
   retrySourceOperation: { method: "POST", path: "/v1/projects/{id}/source/operations/{operation_id}/retry" },
@@ -1170,6 +1171,7 @@ export type OperationPathParameters = {
   restoreProjectSourceCommitState: { id: string | number; commit_sha: string | number; };
   restoreProjectSourceVersion: { id: string | number; version_id: string | number; };
   restoreRecoverySnapshot: Record<string, never>;
+  restoreWorkerWorkspace: { id: string | number; workspace_key: string | number; };
   resumeStandingWatch: { id: string | number; watch_id: string | number; };
   resumeWorkflowRun: { id: string | number; };
   retrySourceOperation: { id: string | number; operation_id: string | number; };

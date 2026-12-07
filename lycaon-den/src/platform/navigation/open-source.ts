@@ -31,6 +31,10 @@ export type OpenSourceLocationArgs = {
   endLine?: number;
   /** Worker overlay containing the path. */
   jobId?: string;
+  /** Worker workspace key (D8) for private worker working lanes. */
+  workspaceKey?: string;
+  /** Expected incarnation token for the worker workspace. */
+  expectedIncarnation?: string;
   /** Verified repository containing the checkout. */
   repoId?: string;
   /** Verified registered checkout containing the path. */
@@ -53,6 +57,8 @@ export type OpenSourceRequest = {
   column?: number;
   endLine?: number;
   jobId?: string;
+  workspaceKey?: string;
+  expectedIncarnation?: string;
   repoId?: string;
   worktreeId?: string;
   selectCheckout?: boolean;
@@ -190,6 +196,8 @@ export function resolveSourceRequest(
       ...(args.column != null ? { column: args.column } : {}),
       ...(args.endLine != null ? { endLine: args.endLine } : {}),
       ...(args.jobId?.trim() ? { jobId: args.jobId.trim() } : {}),
+      ...(args.workspaceKey?.trim() ? { workspaceKey: args.workspaceKey.trim() } : {}),
+      ...(args.expectedIncarnation?.trim() ? { expectedIncarnation: args.expectedIncarnation.trim() } : {}),
       ...(args.repoId?.trim() ? { repoId: args.repoId.trim() } : {}),
       ...(args.worktreeId?.trim() ? { worktreeId: args.worktreeId.trim() } : {}),
       ...(args.selectCheckout ? { selectCheckout: true } : {}),
