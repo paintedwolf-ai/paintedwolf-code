@@ -16,6 +16,8 @@ from .ui_adapter import GuiToolTurn
 
 MARKER = 'Qualification attachment requested'
 WIDTH, HEIGHT = 480, 320
+# This small CSS viewport is below the browser's raster budget at its 2x scale cap.
+RASTER_SIZE = (2 * WIDTH, 2 * HEIGHT)
 PAGE = """<!doctype html><meta charset="utf-8">
 <title>Installed browser attachment fixture</title>
 <a id="download" download="qualification-attachment.txt" href="fixture.txt">Download fixture</a>
@@ -54,8 +56,9 @@ def observed_raster(provider, turn, timeout: float = 10) -> dict:
     while time.monotonic() < deadline:
         turn.app.require_running()
         for image in tuple(provider.images):
-            if len(image) >= 33 and image[12:16] == b'IHDR' and struct.unpack('!II', image[16:24]) == (WIDTH, HEIGHT):
-                return {'sha256': hashlib.sha256(image).hexdigest(), 'bytes': len(image)}
+            if len(image) >= 33 and image[12:16] == b'IHDR' and struct.unpack('!II', image[16:24]) == RASTER_SIZE:
+                return {'sha256': hashlib.sha256(image).hexdigest(), 'bytes': len(image),
+                        'width': RASTER_SIZE[0], 'height': RASTER_SIZE[1]}
         time.sleep(0.05)
     raise CaseFailed('installed browser capture did not deliver the expected PNG raster')
 
@@ -75,8 +78,12 @@ def capture_and_download(binding: dict) -> tuple[str, dict, dict]:
                 facts = {'interactive_window': interactive_window(app)}
                 with GuiToolTurn(app, provider, project, vision=True) as turn:
                     turn.submit()
-                    facts['capture'] = capture_result(turn.wait())
-                    facts['raster'] = observed_raster(provider, turn)
+                    try:
+                        facts['capture'] = capture_result(turn.wait())
+                        facts['raster'] = observed_raster(provider, turn)
+                    except CaseFailed as error:
+                        error.observations = {**facts, 'turn': turn.observations}
+                        raise
                     facts['turn'] = turn.observations
                 facts['app'] = app.observations
                 facts['reason'] = 'installed-browser-attachment-persistence-unverified'
