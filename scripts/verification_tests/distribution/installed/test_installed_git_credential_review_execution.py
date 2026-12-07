@@ -51,6 +51,32 @@ class CredentialReviewTests(unittest.TestCase):
                 with self.assertRaises(CaseFailed):
                     review.choose_review(None, row, remote, cmd, "decline")
 
+    def test_durable_command_witness_binds_only_settled_child_and_output(self):
+        from contextlib import nullcontext
+        import sqlite3
+        ref = "b" * 40
+        with sqlite3.connect(":memory:") as cn:
+            cn.executescript("""
+                CREATE TABLE invocation_receipts(id,session_id,tool_call_id,tool_name,failure_code);
+                CREATE TABLE invocation_programs(id,parent_receipt_id,state,status_code,stop_code,settled_at);
+                CREATE TABLE invocation_program_executions(program_id,stop_code,host_stop_code);
+                CREATE TABLE invocation_program_outputs(program_id,stream,preview);
+                INSERT INTO invocation_receipts VALUES("r","session","call_A","command","");
+                INSERT INTO invocation_programs VALUES("p","r","rejected",2,"","settled");
+                INSERT INTO invocation_program_executions VALUES("p","","OUTBOUND_SECRET_DENIED");
+            """)
+            cn.execute("INSERT INTO invocation_program_outputs VALUES('p','stdout',?)", (ref + "\trefs/heads/main\n",))
+            turn = SimpleNamespace(app=None, session_id="session")
+            with mock.patch.object(review, "_database", return_value=nullcontext(cn)):
+                self.assertEqual(review.program_receipt(turn, "call_A", ref), dict(
+                    state="rejected", status=2, stop_code="", failure_code="", child_denied=True, ref_in_stdout=True))
+                self.assertFalse(review.program_receipt(turn, "call_A", "wrong")["ref_in_stdout"])
+                with self.assertRaises(CaseFailed):
+                    review.program_receipt(turn, "call_unrelated", ref)
+                cn.execute("UPDATE invocation_programs SET settled_at=NULL")
+                with self.assertRaises(CaseFailed):
+                    review.program_receipt(turn, "call_A", ref)
+
     def test_failure_receipt_retains_only_typed_counts_and_known_diagnostics(self):
         result = {"message_id": "m", "outcome": "completed", "codes": [],
                   "content": json.dumps({"status": 1, "stderr": "permission denied; synthetic-private-value"})}
