@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from linux_release.installed_cases import desktop, desktop_a11y as a11y, desktop_ui as ui
+from linux_release.installed_cases import desktop_a11y_media as media
 from linux_release.installed_cases.records import CaseUnavailable
 
 API = SimpleNamespace(
@@ -760,16 +761,16 @@ class InstalledDesktopA11yTests(unittest.TestCase):
         self.assertGreater(a11y.count_changed_pixels(b"aaaa", b"aaab"), 0)
 
         # Portal ignores toggle -> failed (negative control).
-        stale_portal = iter(["(<<true>>,)", "(<<true>>,)"])
         def stale_run(argv, **_kwargs):
             if argv[0] == "gsettings" and argv[1] == "get":
                 return subprocess.CompletedProcess(argv, 0, "true\n", "")
             if argv[0] == "gsettings":
                 return subprocess.CompletedProcess(argv, 0, "", "")
-            return subprocess.CompletedProcess(argv, 0, next(stale_portal) + "\n", "")
+            return subprocess.CompletedProcess(argv, 0, "(<<true>>,)\n", "")
 
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
+             patch.object(media, "time", Mock(monotonic=Mock(side_effect=[0, 0, 6]))), \
              patch.object(a11y.subprocess, "run", side_effect=stale_run):
             result = a11y.execute(BINDING, "accessibility", "reduced-motion", Path(tmp))
             self.assertEqual(result["status"], "failed")
@@ -788,10 +789,16 @@ class InstalledDesktopA11yTests(unittest.TestCase):
                 raise KeyError("id")
             return dict(session)
 
+        animation = "true"
+
         def fake_run(argv, **_kwargs):
-            if argv[0] == "gsettings" and argv[1] == "get":
-                return subprocess.CompletedProcess(argv, 0, "true\n", "")
-            return subprocess.CompletedProcess(argv, 0, "(<<false>>,)\n", "")
+            nonlocal animation
+            if argv[0] == "gsettings":
+                if argv[1] == "get":
+                    return subprocess.CompletedProcess(argv, 0, animation + "\n", "")
+                animation = argv[-1]
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            return subprocess.CompletedProcess(argv, 0, f"(<<{animation}>>,)\n", "")
 
         # When graphical_session() returns a populated session, neither driver passes {} to session_environment.
         with tempfile.TemporaryDirectory() as tmp, \
