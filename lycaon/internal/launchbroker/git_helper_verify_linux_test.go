@@ -116,16 +116,19 @@ func TestVerifyGitHelperRoundTripAndFailClosed(t *testing.T) {
 	defer func() { _ = client.Close() }()
 	defer func() { _ = server.Close() }()
 
+	done := make(chan error, 1)
 	go func() {
 		payload := make([]byte, launchbroker.MaxRequest+1)
 		control := make([]byte, launchbroker.ControlSpace())
 		for _, want := range []bool{true, false} {
 			n, oobn, _, _, err := unix.Recvmsg(int(server.Fd()), payload, control, unix.MSG_CMSG_CLOEXEC)
 			if err != nil {
+				done <- err
 				return
 			}
 			_, fds, err := launchbroker.Decode(payload[:n], control[:oobn])
 			if err != nil {
+				done <- err
 				return
 			}
 			launchbroker.SendEvent(fds[0], launchbroker.Event{
@@ -135,6 +138,7 @@ func TestVerifyGitHelperRoundTripAndFailClosed(t *testing.T) {
 				_ = unix.Close(fd)
 			}
 		}
+		done <- nil
 	}()
 
 	if ok, err := launchbroker.VerifyGitHelper(client, q); err != nil || !ok {
@@ -142,6 +146,9 @@ func TestVerifyGitHelperRoundTripAndFailClosed(t *testing.T) {
 	}
 	if ok, err := launchbroker.VerifyGitHelper(client, q); err != nil || ok {
 		t.Fatalf("negative round trip must return false: ok=%v err=%v", ok, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("server receive: %v", err)
 	}
 
 	_ = server.Close()
