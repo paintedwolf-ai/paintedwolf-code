@@ -493,7 +493,25 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 				args["command"] = "uv pip install pytest==9.2.0"
 			} else {
 				prog := catalogPrograms[rng.Intn(len(catalogPrograms))]
-				args["command"] = fmt.Sprintf("%s iter-%d", prog.Command, iter)
+				inner := fmt.Sprintf("%s iter-%d", prog.Command, iter)
+				switch rng.Intn(8) {
+				case 0:
+					args["command"] = inner
+				case 1:
+					args["command"] = "echo ok | " + inner
+				case 2:
+					args["command"] = "true && " + inner
+				case 3:
+					args["command"] = "( " + inner + " )"
+				case 4:
+					args["command"] = fmt.Sprintf(`echo "$(%s)"`, inner)
+				case 5:
+					args["command"] = fmt.Sprintf("if true; then %s; fi", inner)
+				case 6:
+					args["command"] = fmt.Sprintf("for _ in 1; do %s; done", inner)
+				default:
+					args["command"] = fmt.Sprintf("f() { %s; }; f", inner)
+				}
 				loweredTool = prog.Tool
 				if loweredTool != "" && loweredTool != toolName {
 					policyIdentities = append(policyIdentities, loweredTool)
@@ -563,7 +581,22 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		h.readDenyPaths = readDenyPaths
 		h.mgr.chooseRung = chooseRung
 		handlerRan := false
+		var loweredArgs map[string]any
 		if loweredTool != "" && loweredTool != toolName {
+			cmdLine, _ := args["command"].(string)
+			res, resErr := commandprogram.ResolveNativeOperations(t.Context(), cmdLine)
+			if resErr != nil {
+				t.Fatalf("seed=%d iter=%d ResolveNativeOperations(%q): %v", seed, iter, cmdLine, resErr)
+			}
+			for _, op := range res.Operations {
+				if op.Tool == loweredTool {
+					loweredArgs = op.Args
+					break
+				}
+			}
+			if loweredArgs == nil {
+				t.Fatalf("seed=%d iter=%d ResolveNativeOperations(%q) missed lowered tool %q", seed, iter, cmdLine, loweredTool)
+			}
 			testutil.FailErr(t, "register "+loweredTool, h.registry.Register(loweredTool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 				return "lowered-ok", nil
 			}))
@@ -574,7 +607,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 				return "", fmt.Errorf("expected direct_ip authorized on handler")
 			}
 			if loweredTool != "" && loweredTool != toolName {
-				if _, loweredErr := h.executor.Invoke(ctx, loweredTool, map[string]any{"lowered": loweredTool}, tc); loweredErr != nil {
+				if _, loweredErr := h.executor.Invoke(ctx, loweredTool, loweredArgs, tc); loweredErr != nil {
 					return "", fmt.Errorf("lowered %s in-run invoke failed: %w", loweredTool, loweredErr)
 				}
 			}
@@ -698,6 +731,81 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			}
 			if got := hDeny.mgr.cardCount(); got != 0 {
 				t.Fatalf("seed=%d iter=%d denyIdentity=%s: outright policy deny raised %d cards before refusing, want 0", seed, iter, denyIdentity, got)
+			}
+		}
+	}
+
+	// 4. Pre-run == in-run policy parity across every cataloged native program
+	// and every policy verdict (allow, ask, deny), plus typed outcomes for
+	// dynamic command names and syntax errors.
+	if dynRes, dynErr := commandprogram.ResolveNativeOperations(t.Context(), "$dynamic_prog arg1"); dynErr != nil {
+		t.Fatalf("ResolveNativeOperations(dynamic) error: %v", dynErr)
+	} else if !dynRes.DynamicCommand {
+		t.Fatalf("ResolveNativeOperations(dynamic) DynamicCommand = false, want true")
+	}
+	if _, synErr := commandprogram.ResolveNativeOperations(t.Context(), "if then fi"); synErr == nil {
+		t.Fatalf("ResolveNativeOperations(invalid syntax) succeeded, want error")
+	}
+
+	seenTools := map[string]bool{}
+	for _, prog := range catalogPrograms {
+		if prog.Tool == "" || prog.Tool == "command" || seenTools[prog.Tool] {
+			continue
+		}
+		seenTools[prog.Tool] = true
+		cmdLine := fmt.Sprintf("%s parity-arg", prog.Command)
+		resolved, resErr := commandprogram.ResolveNativeOperations(t.Context(), cmdLine)
+		if resErr != nil {
+			t.Fatalf("ResolveNativeOperations(%q): %v", cmdLine, resErr)
+		}
+		var boundArgs map[string]any
+		for _, op := range resolved.Operations {
+			if op.Tool == prog.Tool {
+				boundArgs = op.Args
+				break
+			}
+		}
+		if boundArgs == nil {
+			t.Fatalf("ResolveNativeOperations(%q) did not resolve tool %q", cmdLine, prog.Tool)
+		}
+		for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAllow, settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
+			var parityRules []settings.ApprovalRule
+			if effect != settings.ApprovalEffectAllow {
+				parityRules = []settings.ApprovalRule{{
+					Category: settings.ApprovalCategoryTool,
+					Pattern:  prog.Tool,
+					Effect:   effect,
+				}}
+			}
+			hp := newUA06Harness(t, parityRules)
+			hp.mgr.chooseRung = hitl.ApprovalRungOnce
+			testutil.FailErr(t, "register "+prog.Tool, hp.registry.Register(prog.Tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				return "native-ok", nil
+			}))
+			handlerRan := false
+			testutil.FailErr(t, "register command", hp.registry.Register("command", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+				handlerRan = true
+				return hp.executor.Invoke(ctx, prog.Tool, boundArgs, tc)
+			}))
+			_, invokeErr := hp.executor.Invoke(t.Context(), "command", map[string]any{"command": cmdLine}, hp.toolContext("parity-"+prog.Tool+"-"+string(effect)))
+			cards := hp.mgr.cardCount()
+			switch effect {
+			case settings.ApprovalEffectAllow:
+				if invokeErr != nil || !handlerRan || cards != 0 {
+					t.Fatalf("parity %s allow: err=%v ran=%v cards=%d, want nil/true/0", prog.Tool, invokeErr, handlerRan, cards)
+				}
+			case settings.ApprovalEffectAsk:
+				wantCards := 1
+				if prog.Tool == "process_list" || prog.Tool == "process_signal" {
+					wantCards = 0
+				}
+				if invokeErr != nil || !handlerRan || cards != wantCards {
+					t.Fatalf("parity %s ask: err=%v ran=%v cards=%d, want nil/true/%d (0 in-run cards)", prog.Tool, invokeErr, handlerRan, cards, wantCards)
+				}
+			case settings.ApprovalEffectDeny:
+				if invokeErr == nil || handlerRan || cards != 0 {
+					t.Fatalf("parity %s deny: err=%v ran=%v cards=%d, want err/false/0", prog.Tool, invokeErr, handlerRan, cards)
+				}
 			}
 		}
 	}

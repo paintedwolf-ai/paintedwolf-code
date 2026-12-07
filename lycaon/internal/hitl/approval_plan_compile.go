@@ -73,7 +73,10 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 
 	title := text.title
 	stage := ApprovalStagePreSpawn
-	subject := genericApprovalSubject(displayAction, title)
+	subject, err := genericApprovalSubject(displayAction, title)
+	if err != nil {
+		return nil, err
+	}
 	primaryGate, cited, reasons := PresentDecision(req.Decision)
 	presentation := ApprovalPresentation{
 		FileChanges: fileChanges,
@@ -141,7 +144,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectHostExecution,
 			Title:   firstNonEmpty(title, HostExecutionTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectHostExecution), Label: firstNonEmpty(action.Presentation.Command, action.Invocation.Tool)}},
+			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectHostExecution), Label: action.Presentation.Command}},
 		}
 		presentation.Impact = HostExecutionWhat
 		presentation.IfWrong = HostExecutionIfWrong
@@ -150,7 +153,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectProcessControl,
 			Title:   firstNonEmpty(title, ProcessControlTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectProcessControl), Label: firstNonEmpty(action.Presentation.Command, action.Invocation.Tool)}},
+			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectProcessControl), Label: action.Presentation.Command}},
 		}
 		presentation.Impact = ProcessControlWhat
 		presentation.IfWrong = ProcessControlIfWrong
@@ -159,7 +162,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectCredentialStore,
 			Title:   firstNonEmpty(title, CredentialStoreTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectCredentialStore), Label: firstNonEmpty(action.Presentation.Command, action.Invocation.Tool)}},
+			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectCredentialStore), Label: action.Presentation.Command}},
 		}
 		presentation.Impact = CredentialStoreWhat
 		presentation.IfWrong = CredentialStoreIfWrong
@@ -421,15 +424,18 @@ func secretApprovalOptions(secret *SecretScreen, offers []ApprovalGrantOffer) []
 	return options
 }
 
-func genericApprovalSubject(action ProposedAction, title string) ApprovalSubject {
+func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubject, error) {
 	if action.Invocation.Tool == "network" {
-		if dest := networkApprovalDestinationLabel(action.Invocation.Args, title); dest != "" {
-			return ApprovalSubject{
-				Kind:    ApprovalSubjectAction,
-				Title:   firstNonEmpty(title, "Allow network: "+dest),
-				Targets: []ApprovalTarget{{Kind: "destination", Label: dest, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
-			}
+		host, _ := action.Invocation.Args["host"].(string)
+		host = strings.TrimSpace(host)
+		if host == "" {
+			return ApprovalSubject{}, fmt.Errorf("network approval plan requires destination host")
 		}
+		return ApprovalSubject{
+			Kind:    ApprovalSubjectAction,
+			Title:   firstNonEmpty(title, "Allow network: "+host),
+			Targets: []ApprovalTarget{{Kind: "destination", Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+		}, nil
 	}
 	label := strings.TrimSpace(action.Presentation.Command)
 	if label == "" {
@@ -445,19 +451,7 @@ func genericApprovalSubject(action ProposedAction, title string) ApprovalSubject
 	return ApprovalSubject{
 		Kind: ApprovalSubjectAction, Title: firstNonEmpty(title, "Approve "+action.Invocation.Tool),
 		Targets: []ApprovalTarget{{Kind: "action", Label: label, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
-	}
-}
-
-func networkApprovalDestinationLabel(args map[string]any, title string) string {
-	host, _ := args["host"].(string)
-	host = strings.TrimSpace(host)
-	if host != "" {
-		return host
-	}
-	if trimmed, ok := strings.CutPrefix(strings.TrimSpace(title), "Allow network:"); ok {
-		return strings.TrimSpace(trimmed)
-	}
-	return ""
+	}, nil
 }
 
 func socketApprovalSubject(title string, sockets []SocketCapabilityTarget) ApprovalSubject {
