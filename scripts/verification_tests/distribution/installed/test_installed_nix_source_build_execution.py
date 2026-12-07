@@ -2,6 +2,9 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
+import stat
+from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
@@ -98,3 +101,24 @@ class NativeNixSourceBuild(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(owner, "CONTRACT", Path(directory)/"missing"/"contract"):
             with self.assertRaises(CaseUnavailable):
                 owner.observation(binding)
+
+
+    def test_only_a_root_controlled_immutable_contract_is_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory).resolve() / "contract.json"
+            path.write_text('{"native":"owned"}')
+            real_lstat = Path.lstat
+            real_fstat = os.fstat
+            def owned_lstat(item):
+                if item == path.parent:
+                    return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+                return real_lstat(item)
+            def file_info(fd, *, write=False):
+                return SimpleNamespace(st_mode=stat.S_IFREG | (0o644 if write else 0o444), st_uid=0,
+                                       st_size=real_fstat(fd).st_size)
+            with patch.object(owner, "CONTRACT", path), patch.object(Path, "lstat", owned_lstat):
+                with patch.object(owner.os, "fstat", file_info), patch.object(owner, "binding_observation") as bind:
+                    owner.observation({"selected": True})
+                    bind.assert_called_once_with({"selected": True}, {"native":"owned"})
+                with patch.object(owner.os, "fstat", lambda fd: file_info(fd, write=True)), self.assertRaises(CaseFailed):
+                    owner.observation({})
