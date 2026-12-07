@@ -183,7 +183,7 @@ func (d ApprovalAuthorityDelta) validate() error {
 			return fmt.Errorf("generic grant has unrelated fields")
 		}
 		if p := d.Grant.Predicate.Path; p != nil {
-			if d.Grant.Predicate.Category != ApprovalGrantCategoryPath || strings.TrimSpace(p.Path) == "" || !filepath.IsAbs(p.Path) || !p.Access.Valid() {
+			if d.Grant.Predicate.Category != ApprovalGrantCategoryPath || strings.TrimSpace(p.Path) == "" || !p.Access.Valid() {
 				return fmt.Errorf("generic grant path predicate is invalid")
 			}
 		}
