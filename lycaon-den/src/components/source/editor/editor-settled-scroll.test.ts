@@ -321,7 +321,7 @@ describe("preserving the reader's place across a reflow", () => {
       const top = fake.scrollDOM.scrollTop;
       return { from: Math.floor(top / 20), to: Math.ceil((top + 600) / 20) };
     };
-    Object.defineProperty(view, "viewport", { get: drawn });
+    Object.defineProperty(view, "visibleRanges", { get: () => [drawn()] });
     Object.defineProperty(view, "documentTop", { get: () => -fake.scrollDOM.scrollTop });
     view.lineBlockAt = () => ({ from: 0, length: 100, top: 0, height: 100 * fake.layout.height });
     const coords = view.coordsAtPos as (pos: number) => { top: number };
