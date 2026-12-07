@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from .app import InstalledApp, session_environment
-from .desktop_ui import DesktopUI, interactive_window, owned_process, retry_inventory
+from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .process import run
 from .profile_observer import project_for_owned_root
 from .records import CaseFailed, CaseUnavailable, retain
@@ -405,10 +405,10 @@ def _list_flatpak_instances(flatpak_bin: str, app_id: str, env: dict[str, str]) 
             timeout=10,
             check=False,
         )
-    except subprocess.TimeoutExpired:
-        return []
+    except subprocess.TimeoutExpired as error:
+        raise CaseUnavailable("Flatpak instance inventory timed out") from error
     if res.returncode != 0:
-        return []
+        raise CaseUnavailable("Flatpak instance inventory unavailable")
     instances: list[dict] = []
     for raw_line in res.stdout.decode("utf-8", errors="replace").splitlines():
         line = raw_line.strip()
@@ -437,20 +437,6 @@ def _list_flatpak_instances(flatpak_bin: str, app_id: str, env: dict[str, str]) 
             "application": app_col,
         })
     return instances
-
-
-def _cmdline_contains_path(pids: list[int], expected_path: str) -> bool:
-    for pid in pids:
-        if pid <= 1:
-            continue
-        try:
-            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
-        except OSError:
-            continue
-        args = [chunk.decode("utf-8", errors="replace") for chunk in raw.split(b"\0") if chunk]
-        if any(expected_path in arg for arg in args):
-            return True
-    return False
 
 
 def _match_accessible_label(raw_name: str | None, expected: str) -> bool:
@@ -707,14 +693,12 @@ def _inspect_flatpak_editor_atspi(
     instance_pids: set[int],
     fixture_name: str,
     expected_marker: str,
-    display_name: str,
 ) -> dict:
-    """Inspect non-Painted-Wolf AT-SPI windows for the launched Flatpak editor's title and text."""
+    """Inspect the AT-SPI windows belonging to the selected Flatpak instance."""
     title_matched = False
     marker_matched = False
     observed_titles: list[str] = []
     matched_app_names: list[str] = []
-    display_lower = display_name.lower()
     with DesktopUI(app) as ui:
         desktop = ui.api.Registry.getDesktop(0)
         app_count = min(max(int(desktop.childCount), 0), 256)
@@ -726,15 +710,9 @@ def _inspect_flatpak_editor_atspi(
                 pid = int(application.get_process_id())
             except Exception:
                 pid = -1
-            if pid > 1 and owned_process(pid, app):
+            if pid <= 1 or pid not in instance_pids:
                 continue
             app_name = (getattr(application, "name", "") or "").strip()
-            pid_matches = pid in instance_pids
-            name_matches = bool(app_name) and (
-                display_lower in app_name.lower() or "texteditor" in app_name.lower() or "editor" in app_name.lower()
-            )
-            if not pid_matches and not name_matches:
-                continue
             if app_name and app_name not in matched_app_names:
                 matched_app_names.append(app_name)
             win_count = min(max(int(application.childCount), 0), 32)
@@ -844,7 +822,6 @@ def _exercise_installed_app_flatpak_editor_ui(
 
             deadline = time.monotonic() + timeout
             portal_content_verified = False
-            cmdline_matched = False
             matched_instance: dict | None = None
             atspi_receipt: dict = {
                 "title_matched": False,
@@ -884,38 +861,21 @@ def _exercise_installed_app_flatpak_editor_ui(
                         raise CaseFailed("UI-exported flatpak document content did not match fixture marker")
                     portal_content_verified = True
 
-                instances = _list_flatpak_instances(flatpak_bin, app_id, env)
-                if instances:
-                    new_instances = [
-                        row for row in instances if row["instance_id"] not in pre_instance_ids
-                    ]
-                    matched_instance = new_instances[0] if new_instances else instances[0]
-                    if new_instances and spawned_instance_id is None:
-                        spawned_instance_id = new_instances[0]["instance_id"]
-
-                if observed_exported_path is not None and matched_instance is not None:
-                    pids = [
-                        p
-                        for p in (matched_instance.get("pid", 0), matched_instance.get("child_pid", 0))
-                        if isinstance(p, int) and p > 1
-                    ]
-                    if _cmdline_contains_path(pids, str(observed_exported_path)):
-                        cmdline_matched = True
-                    try:
-                        atspi_receipt = _inspect_flatpak_editor_atspi(
-                            app,
-                            set(pids),
-                            fixture_name,
-                            ui_marker,
-                            display_name,
-                        )
-                    except CaseUnavailable:
-                        pass
-                    if portal_content_verified and (
-                        atspi_receipt["marker_matched"]
-                        or (atspi_receipt["title_matched"] and cmdline_matched)
-                    ):
-                        break
+                if portal_content_verified:
+                    for instance in _list_flatpak_instances(flatpak_bin, app_id, env):
+                        pids = {instance["pid"], instance["child_pid"]}
+                        try:
+                            result = _inspect_flatpak_editor_atspi(app, pids, fixture_name, ui_marker)
+                        except CaseUnavailable:
+                            continue
+                        if result["marker_matched"]:
+                            matched_instance = instance
+                            atspi_receipt = result
+                            if instance["instance_id"] not in pre_instance_ids:
+                                spawned_instance_id = instance["instance_id"]
+                            break
+                if matched_instance is not None:
+                    break
                 time.sleep(0.2)
 
             if observed_doc_id is None or not portal_content_verified:
@@ -924,18 +884,7 @@ def _exercise_installed_app_flatpak_editor_ui(
                 )
             if matched_instance is None:
                 raise CaseFailed(
-                    f"installed app Open in Flatpak editor did not launch confined instance for {app_id!r}"
-                )
-            if not (
-                atspi_receipt["marker_matched"]
-                or (atspi_receipt["title_matched"] and cmdline_matched)
-            ):
-                raise CaseFailed(
-                    "confined Flatpak editor did not observe the forwarded fixture file/content "
-                    f"(title_matched={atspi_receipt['title_matched']}, "
-                    f"marker_matched={atspi_receipt['marker_matched']}, "
-                    f"cmdline_matched={cmdline_matched}, "
-                    f"titles={atspi_receipt['observed_titles']!r})"
+                    f"no confined {app_id!r} editor displayed the unique forwarded file marker"
                 )
         finally:
             if spawned_instance_id is not None:
@@ -956,7 +905,6 @@ def _exercise_installed_app_flatpak_editor_ui(
         "exported_path": str(observed_exported_path),
         "portal_content_verified": portal_content_verified,
         "instance": matched_instance,
-        "cmdline_matched": cmdline_matched,
         "editor_atspi": atspi_receipt,
         "settings": settings_receipt,
         "open_action": open_receipt,
