@@ -415,14 +415,16 @@ func collectPreInvokeApprovals(
 
 			evalPolicy := func(evalTool string) error {
 				evalConfReq := prepConfReq
+				evalArgs := inspectArgs
 				if evalTool != tool {
 					evalConfReq.HostExecution = false
 					evalConfReq.ProcessControl = false
 					evalConfReq.CredentialStore = false
+					evalArgs = map[string]any{}
 				}
 				var capturedApproval *hitl.ApprovalResult
 				captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
-				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, inspectArgs, &prepTC, evalConfReq, prepBoundaryApproved)
+				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &prepTC, evalConfReq, prepBoundaryApproved)
 				review, cErr := collect(policyErr)
 				if cErr != nil {
 					return cErr
