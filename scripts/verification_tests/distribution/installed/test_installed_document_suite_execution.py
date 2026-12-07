@@ -1,5 +1,7 @@
 """Contracts for the document rehearsal's distinct OCR, GUI and format witnesses."""
 import json
+import runpy
+import sys
 from pathlib import Path
 import struct
 import tempfile
@@ -15,6 +17,19 @@ PROFILE = "eng+deu+fra+spa+rus+ara+chi_sim+jpn"
 
 
 class RasterTests(unittest.TestCase):
+    def test_fixture_generator_emits_the_checked_in_inventory(self):
+        pillow = MagicMock()
+        pillow.ImageFont.truetype.return_value.getlength.side_effect = lambda line: len(line) * 9
+        canvas = pillow.Image.new.return_value
+        destination = canvas.rotate.return_value
+        with patch.dict(sys.modules, {"PIL": pillow}):
+            runpy.run_path(str(raster.INPUTS / "generate.py"), run_name="__main__")
+        names = [call.args[0].name for call in destination.save.call_args_list]
+        self.assertEqual(set(names), {path.name for path in raster.INPUTS.glob("*.png")})
+        self.assertEqual(len(names), 19)
+        self.assertEqual([call.args[0] for call in canvas.rotate.call_args_list[:4]], [0, 90, 180, 270])
+        self.assertIn("NotoSansCJK", pillow.ImageFont.truetype.call_args_list[-1].args[0])
+
     def test_exact_model_set_and_host_scaling(self):
         self.assertEqual(raster.language_profile(f"verified (languages: {PROFILE}) at fixture".encode()), PROFILE)
         for diagnostic in (b"unavailable", b"(languages: eng+eng)", b"(languages: eng)"):
