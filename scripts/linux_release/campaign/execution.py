@@ -205,8 +205,8 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             cases = []
             for case_index, case in enumerate(row["cases"]):
                 try:
-                    if (row["capability"], case) != ("browser", "capture-and-download"):
-                        result = retain(binding, row["capability"], case, retained, "unverified", {"reason": "browser capture rehearsal scope"})
+                    if (row["capability"], case) != ("git", "lfs-and-signing"):
+                        result = retain(binding, row["capability"], case, retained, "unverified", {"reason": "git signing rehearsal scope"})
                         cases.append(result)
                         continue
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
