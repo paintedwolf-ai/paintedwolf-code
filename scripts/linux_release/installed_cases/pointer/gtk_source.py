@@ -5,9 +5,13 @@ import sys
 
 
 def serve(path: Path):
-    import gi
-    gi.require_version("Gtk", "3.0")
-    from gi.repository import Gdk, GLib, Gtk
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gdk, GLib, Gtk
+    except (ImportError, ValueError):
+        print(json.dumps({"event": "unavailable", "reason": "gtk3-typelib"}), flush=True)
+        return
 
     def report(**fields):
         print(json.dumps(fields), flush=True)
