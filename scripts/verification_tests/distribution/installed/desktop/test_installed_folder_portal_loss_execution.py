@@ -48,9 +48,9 @@ class PortalLossTests(unittest.TestCase):
     def test_error_notice_requires_current_visible_app_text(self):
         ui = MagicMock()
         window = object()
-        hidden = SimpleNamespace(name=unavailable._UNAVAILABLE + " hidden")
-        unrelated = SimpleNamespace(name="The folder is empty")
-        shown = SimpleNamespace(name=unavailable._UNAVAILABLE + " (service not found)")
+        hidden = SimpleNamespace(getRole=lambda: 1, name=unavailable._UNAVAILABLE + " hidden")
+        unrelated = SimpleNamespace(getRole=lambda: 1, name="The folder is empty")
+        shown = SimpleNamespace(getRole=lambda: 1, name=unavailable._UNAVAILABLE + " (service not found)")
         ui.windows.return_value = [(object(), window)]
         ui.descendants.return_value = [hidden, unrelated, shown]
         ui.visible.side_effect = lambda node: node is shown
