@@ -634,18 +634,18 @@ def _trigger_open_fixture_in_editor_via_ui(
         )
         # Focusing the file row exposes its own overflow control without opening the document.
         actions.append(_wait_and_activate(
-            ui, {push_role}, lambda name: name == f"More actions for {fixture_name}",
+            ui, {push_role, ui.api.ROLE_COMBO_BOX}, lambda name: name == f"More actions for {fixture_name}",
             timeout=10.0, description=f"More actions for {fixture_name}",
         ))
         actions.append(_wait_and_activate(
-            ui, {menu_item_role}, lambda name: _match_accessible_label(name, "Open in"),
+            ui, {menu_item_role}, lambda name: name == "Open in",
             timeout=10.0, description="Open in submenu",
         ))
 
         editor_item = _wait_and_activate(
             ui,
             {menu_item_role},
-            lambda name: _match_accessible_label(name, display_name),
+            lambda name: name == display_name,
             timeout=10.0,
             description=f"Open in editor item {display_name}",
         )
