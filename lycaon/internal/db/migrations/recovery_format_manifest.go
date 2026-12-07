@@ -30,7 +30,7 @@ func recoveryFormatSteps(current, target Baseline) map[Baseline]Step {
 	seal := formatSQL(recoveryFormatSQL, recoveryStorageWriteBytes)
 	milestone := []Part{
 		frozenRCProgressRows(), frozenRCWindowCoverage(), formatSQL(recoveryFormatAskLatchSQL, recoveryStorageWriteBytes),
-		Watches(), WorktreeInventory(), WorktreeChatUsage(), HomeStarts(), CommandCompletions(), CompletionCues(), ScratchNames(), CheckpointFamilyScopes(),
+		Watches(), WorktreeInventory(), WorktreeChatUsage(), HomeStarts(), CommandCompletions(), CompletionCues(), ScratchNames(),
 	}
 	return map[Baseline]Step{
 		current: composeStep(Step{
@@ -38,16 +38,16 @@ func recoveryFormatSteps(current, target Baseline) map[Baseline]Step {
 			From: current, To: target,
 		}, seal),
 		unsealed: composeStep(Step{
-			ID: "compose-and-seal-rc-recovery", Checksum: "8f87d9fc4d9cb495b31d44d49d7daa6c57a4ee484cd43f96ee3643ded1aee91c",
+			ID: "compose-and-seal-rc-recovery", Checksum: "96fef4e1b1cfe26f51686a29f6dc75903fa5d62c91f2ba4c151c15e24c2c410d",
 			From: unsealed, To: target,
 		}, append(milestone, seal)...),
 		sealed: composeStep(Step{
-			ID: "compose-sealed-rc-recovery", Checksum: "91aff7a79459bfa635616a8ad31584cba6a0d3127bf178cf28195f8c83714d31",
+			ID: "compose-sealed-rc-recovery", Checksum: "5335497c675f72dee0a83c8cf742a4d09832e0309fd3bd7b5a0f89b540e3afeb",
 			From: sealed, To: target,
 		}, milestone...),
 		priorMilestone: composeStep(Step{
-			ID: "seal-milestone-recovery", Checksum: "2b5b0acbb611ef3fa197938150fd312efc4c106fdf71e4f586090ed101c6d2ae",
+			ID: "seal-milestone-recovery", Checksum: "43eadb364fa9ce1d43c86d8f67c0636e79f2f931a7cd52bb04533622ac10f1d3",
 			From: priorMilestone, To: target,
-		}, ScratchNames(), CheckpointFamilyScopes(), seal),
+		}, ScratchNames(), seal),
 	}
 }
