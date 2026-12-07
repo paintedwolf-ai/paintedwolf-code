@@ -612,19 +612,21 @@ export class SourceViewSession<K extends Kind> {
 
   protected install(state: SourceView): ViewOf<K> {
     const checked = this.checkedState(state);
+    const finishedPreparation = this.value?.state === "preparing" && checked.state === "ready";
     this.summaryVersion++;
     this.value = checked;
     const pending = this.pendingComparisonEvent;
-    if (
-      pending &&
+    const satisfiedEvent = pending &&
       checked.kind === "comparison" &&
       checked.state === "ready" &&
       checked.id === pending.view_id &&
       checked.intent_revision === pending.intent_revision &&
-      checked.projection_revision === pending.projection_revision
-    ) {
+      checked.projection_revision === pending.projection_revision;
+    if (satisfiedEvent) {
       this.dirty = false;
       this.pendingComparisonEvent = undefined;
+    }
+    if (satisfiedEvent || (finishedPreparation && !this.dirty)) {
       clearTimeout(this.timer);
       this.timer = undefined;
     }

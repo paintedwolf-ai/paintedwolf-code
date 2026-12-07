@@ -686,7 +686,7 @@ it("ignores an echoed ready comparison event at the same revision without schedu
   }
 });
 
-it("clears dirty when an in-flight refresh installs the ready comparison announced during preparation", async () => {
+it.each(["before", "after"] as const)("retires the preparation timer when the ready event arrives %s the read installs", async order => {
   vi.useFakeTimers();
   const preparing: SourceComparisonView = {
     kind: "comparison",
@@ -731,8 +731,7 @@ it("clears dirty when an in-flight refresh installs the ready comparison announc
   const detach = session.attach();
   try {
     await vi.waitFor(() => expect(reads).toBe(1));
-    // SSE announces readiness while the initial GET is still in flight.
-    receiveSourceViewEvent({
+    const announceReady = () => receiveSourceViewEvent({
       view_id: "cmp-prep",
       kind: "comparison",
       intent_revision: "intent-1",
@@ -740,8 +739,10 @@ it("clears dirty when an in-flight refresh installs the ready comparison announc
       invalidated: false,
       terminal: true,
     });
+    if (order === "before") announceReady();
     releaseRead();
     await session.ready();
+    if (order === "after") announceReady();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(reads).toBe(1);
   } finally {
