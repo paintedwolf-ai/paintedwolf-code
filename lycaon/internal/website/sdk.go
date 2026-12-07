@@ -4,6 +4,7 @@
 package website
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -280,10 +281,14 @@ func MergeSDK(moduleRoot string, overlay *SDKOverlay) (*WebsiteSDK, error) {
 	return out, nil
 }
 
-// publicGateKit partitions the workflow vocabulary catalog: overlay-usable
+// publicGateKit partitions the workflow vocabulary catalog into overlay-usable
 // leaves and completion forms, split by whether they take an argument, and the
-// predicates project overlays may not use.
-func publicGateKit() (static, prefixes, bundledOnly []string) {
+// predicates the shipped workflows use that project overlays may not.
+func publicGateKit() (static, prefixes, bundledOnly []string, err error) {
+	shipped, err := shippedWorkflowLeaves()
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	for _, entry := range vocabulary.ExportCatalog() {
 		id := strings.TrimSuffix(entry.ID, "*")
 		switch {
@@ -291,17 +296,48 @@ func publicGateKit() (static, prefixes, bundledOnly []string) {
 			prefixes = append(prefixes, id)
 		case entry.Overlay:
 			static = append(static, id)
-		case entry.Kind == "predicate":
+		case entry.Kind == "predicate" && shipped[id]:
 			bundledOnly = append(bundledOnly, id)
 		}
 	}
-	return static, prefixes, bundledOnly
+	return static, prefixes, bundledOnly, nil
+}
+
+// shippedWorkflowLeaves collects the predicate leaves of the stock workflows,
+// parameterized leaves by their prefix.
+func shippedWorkflowLeaves() (map[string]bool, error) {
+	stock, err := extpacks.DiscoverStockContent()
+	if err != nil {
+		return nil, fmt.Errorf("discover stock packs: %w", err)
+	}
+	catalog := extpacks.Resolve(context.Background(), extpacks.ResolveInput{Packs: stock, Desired: extpacks.EmptyDesired()})
+	manifests, _, err := workflowdef.LoadManifestsFromCatalog(catalog)
+	if err != nil {
+		return nil, fmt.Errorf("load stock workflows: %w", err)
+	}
+	leaves := map[string]bool{}
+	for _, m := range manifests {
+		for _, phase := range m.PhaseDefs {
+			for _, field := range phase.PredicateFields() {
+				for _, leaf := range field.Leaves {
+					if prefix, arg, ok := strings.Cut(leaf, ":"); ok && arg != "" {
+						leaf = prefix + ":"
+					}
+					leaves[leaf] = true
+				}
+			}
+		}
+	}
+	return leaves, nil
 }
 
 // mergeGateKit attaches website prose to the gate kit while preserving its
 // static, parameterized, and bundled-only partitions.
 func mergeGateKit(overlay *SDKOverlay) (SDKGateKit, error) {
-	static, prefixes, bundledOnly := publicGateKit()
+	static, prefixes, bundledOnly, err := publicGateKit()
+	if err != nil {
+		return SDKGateKit{}, err
+	}
 	ids := append(append([]string(nil), static...), prefixes...)
 	if err := overlayDrift("data/sdk.overlay.yaml gates", ids, overlay.Gates, hasDescription); err != nil {
 		return SDKGateKit{}, err

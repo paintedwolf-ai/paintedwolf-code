@@ -41,7 +41,10 @@ func completeSDKOverlay(t *testing.T, moduleRoot string) *SDKOverlay {
 	for _, f := range workflowdef.ManifestFieldInventory() {
 		overlay.WorkflowManifest[f.Path] = SDKOverlayEntry{Description: "field " + f.Path}
 	}
-	static, prefixes, _ := publicGateKit()
+	static, prefixes, _, err := publicGateKit()
+	if err != nil {
+		t.Fatalf("gate kit: %v", err)
+	}
 	for _, id := range append(append([]string(nil), static...), prefixes...) {
 		overlay.Gates[id] = SDKOverlayEntry{Description: "gate " + id}
 	}
