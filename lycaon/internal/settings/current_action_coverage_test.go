@@ -5,13 +5,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestCurrentActionCoverageIsExactAndDirectional(t *testing.T) {
-	path := grantedpath.Normalize(t.TempDir() + "/approved.txt")
+	path := pathgrant.Canonical(t.TempDir() + "/approved.txt")
 	for _, tc := range []struct {
 		name    string
 		access  []hitl.GrantedPathDelta
@@ -37,7 +37,7 @@ func TestCurrentActionCoverageIsExactAndDirectional(t *testing.T) {
 
 func TestCurrentActionFileApprovalPreservesIndependentGates(t *testing.T) {
 	approvals := ladderGate(t)
-	path := grantedpath.Normalize(t.TempDir() + "/approved.txt")
+	path := pathgrant.Canonical(t.TempDir() + "/approved.txt")
 	for _, tc := range []struct {
 		name      string
 		tool      string
@@ -72,8 +72,8 @@ func TestCurrentActionFileApprovalPreservesIndependentGates(t *testing.T) {
 
 func TestCurrentActionFileApprovalSelectsUncoveredStagedWrite(t *testing.T) {
 	approvals := ladderGate(t)
-	read := grantedpath.Normalize(t.TempDir() + "/source.sed")
-	write := grantedpath.Normalize(t.TempDir() + "/output.txt")
+	read := pathgrant.Canonical(t.TempDir() + "/source.sed")
+	write := pathgrant.Canonical(t.TempDir() + "/output.txt")
 	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
 		Tool: "command", Files: []string{read, write},
 		NativePathTargets:  []hitl.NativePathTarget{{Path: read}, {Path: write, Write: true}},

@@ -374,6 +374,7 @@ func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 		if canonical := resolveGrantPath(grant.Predicate.Pattern, grant.ProjectDir); canonical != "" {
 			grant.Predicate.Pattern = canonical
 		}
+	default:
 	}
 	return grant
 }
