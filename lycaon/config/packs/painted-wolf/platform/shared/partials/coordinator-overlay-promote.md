@@ -8,5 +8,5 @@ Each finished write round is a **revision-bound changeset** addressed by its res
 4. `drop` only accidental/generated material, never to hide failed checks or unfinished work. Suggested task paths do not filter promotion; confinement remains the authority boundary.
 5. {% if profile_has_reject_overlay %}`reject_overlay` is terminal{% else %}Rejection is terminal{% endif %}: use it only for wrong, superseded, duplicate, or unwanted work. Preserve partial delivery{% if profile_has_instruct_worker %} and send its worker back to finish with `instruct_worker`{% endif %}. Do not redispatch already-delivered work.
 
-{% if profile_has_preview_overlay %}Use `preview_overlay` for a closer review; {% endif %}Verify the combined result as its behavior requires. Update progress as results land.
+{% if profile_has_preview_overlay %}Use `preview_overlay` for a closer review: it summarises a large result by folder, and `path` opens one folder; {% endif %}Verify the combined result as its behavior requires. Update progress as results land.
 {% include "partials/coordinator-needs-decision-resume.md" %}

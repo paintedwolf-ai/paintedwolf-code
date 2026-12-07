@@ -1,7 +1,9 @@
 description: >-
   Merge preview of a result handle — same plan as promote_overlay without landing.
-  Returns path_status and ready_resolutions; spill_path is
-  host-data-relative (promote-spills/<id>.json). Example: {"overlay_id":"<result handle>"}.
+  Returns a summary of what changed, the paths that are not clean, and proposed
+  resolutions that fit. `spill_path` holds the complete assessment and
+  `changed.paths_ref` lists every changed path, one per line; both are
+  host-data-relative. Example: {"overlay_id":"<result handle>"}.
 schema:
   type: object
   properties:
@@ -10,7 +12,7 @@ schema:
       description: The result handle from the worker's result notice or the roster.
     path:
       type: string
-      description: Optional — scope preview to one session-folder-relative conflict path (a filter over the overlay's changed paths, not an addressed path)
+      description: Optional — scope the preview to one session-folder-relative path or folder among the result's changed paths; a folder covers everything below it and is summarised by its next level (a filter, not an addressed path)
     detail:
       type: string
       enum: [hunks, full]

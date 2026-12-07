@@ -231,10 +231,23 @@ type PromoteOverlayInput struct {
 	UserTurn int `json:"-"`
 }
 
+// OverlayChangedEntry carries host-only manifest entry metadata captured before
+// branch teardown for bounded model-facing summaries and .paths manifests.
+type OverlayChangedEntry struct {
+	Path    string
+	Kind    string
+	Deleted bool
+}
+
 // WorkerMergeResult is the promote_overlay / preview_overlay tool response.
 type WorkerMergeResult struct {
 	// OverlayPromotion is host-only transcript metadata.
 	OverlayPromotion *OverlayPromotion `json:"-"`
+	// Host-only projection inputs (never serialized on the Den API).
+	ChangedEntries []OverlayChangedEntry `json:"-"`
+	SuggestedPaths []string              `json:"-"`
+	FilterFolder   string                `json:"-"`
+	SpillHostDir   string                `json:"-"`
 	// JobID is host identity; the coordinator addresses the result by handle.
 	JobID        string                    `json:"-"`
 	ResultHandle string                    `json:"result_handle"`

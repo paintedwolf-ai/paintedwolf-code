@@ -1524,6 +1524,8 @@ host_facts:
    type: string
  - name: paintedwolf.paths
    type: list<string>
+ - name: paintedwolf.paths_omitted
+   type: int
  - name: paintedwolf.pattern
    type: string
  - name: paintedwolf.patterns_list
