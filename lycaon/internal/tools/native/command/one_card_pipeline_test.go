@@ -35,6 +35,7 @@ import (
 )
 
 type pipelineCheckpointMgr struct {
+	hitl.CheckpointManager
 	mu          sync.Mutex
 	plans       []*hitl.ApprovalPlan
 	requests    []hitl.CheckpointRequest
@@ -61,7 +62,7 @@ func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.Ch
 	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusPending}, nil
 }
 
-func (m *pipelineCheckpointMgr) WaitForDecision(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	idx := len(m.plans) - 1
@@ -141,7 +142,7 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
-	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 
 	allowedTools := map[string]bool{
 		"command": true, "verify": true, "read": true, "write": true, "http_request": true,
@@ -155,7 +156,7 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 		af.Runtime.Registry,
 		"fixture",
 	)
-	exec.RegisterProgramEntry("command", nil)
+	exec.SetProgramEntry("command", nil)
 
 	directIPRT := approvalstate.NewDirectIPCapabilityRuntime()
 	writeRootRT := approvalstate.NewSandboxPathGrantRuntime()
@@ -172,15 +173,11 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 	exec.Capabilities.SetDirectIPCapabilityRuntime(directIPRT)
 	exec.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureStrict })
 
+	projectID := af.ToolContext("init").Identity.ProjectID
 	writeBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr,
 		Runtime:     writeRootRT,
-		Authority:   approvalGate,
-		Posture:     func(string) gate.Posture { return gate.PostureStrict },
-	}
-	readBroker := &session.ReadPathCheckpointBroker{
-		Checkpoints: mgr,
-		Runtime:     readPathRT,
+		ReadRuntime: readPathRT,
 		Authority:   approvalGate,
 		Posture:     func(string) gate.Posture { return gate.PostureStrict },
 	}
@@ -189,14 +186,14 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 		if parentID != "" {
 			chat = parentID
 		}
-		return writeRootRT.SessionWriteRoots(chat, af.ProjectID)
+		return writeRootRT.SessionWriteRoots(chat, projectID)
 	})
-	exec.Boundary.SetSessionReadOverlay(func(_ context.Context, sessID, parentID string) []string {
+	exec.Boundary.SetSessionReadPathOverlay(func(_ context.Context, sessID, parentID string) []string {
 		chat := sessID
 		if parentID != "" {
 			chat = parentID
 		}
-		return readPathRT.SessionWriteRoots(chat, af.ProjectID)
+		return readPathRT.SessionWriteRoots(chat, projectID)
 	})
 	exec.Boundary.SetWriteRootPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, proposed string) (toolexecution.PathPreflightResult, error) {
 		res, err := writeBroker.Authorize(ctx, command.SandboxWriteRootAsk{
@@ -215,15 +212,15 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 		return toolexecution.PathPreflightResult{Authorized: res.Authorized, DenialCause: res.DenialCause}, nil
 	})
 	exec.Boundary.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, proposed string) (toolexecution.PathPreflightResult, error) {
-		res, err := readBroker.Authorize(ctx, command.SandboxReadPathAsk{
-			SessionID:       tc.Identity.SessionID,
-			ParentSessionID: tc.Identity.ParentSessionID,
-			ProjectID:       tc.Identity.ProjectID,
-			ToolCallID:      tc.Identity.ToolCallID,
-			ProjectDir:      tc.ActiveRootPath(),
-			ToolName:        tool,
-			Command:         fmt.Sprintf("%v", args["command"]),
-			ProposedPath:    proposed,
+		res, err := writeBroker.AuthorizeRead(ctx, command.SandboxReadPathAsk{
+			SessionID:        tc.Identity.SessionID,
+			ParentSessionID:  tc.Identity.ParentSessionID,
+			ProjectID:        tc.Identity.ProjectID,
+			ToolCallID:       tc.Identity.ToolCallID,
+			ProjectDir:       tc.ActiveRootPath(),
+			ToolName:         tool,
+			Command:          fmt.Sprintf("%v", args["command"]),
+			ProposedReadPath: proposed,
 		})
 		if err != nil {
 			return toolexecution.PathPreflightResult{}, err
