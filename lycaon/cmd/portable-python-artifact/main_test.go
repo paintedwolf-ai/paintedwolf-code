@@ -7,8 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -149,4 +152,88 @@ func TestPortablePythonArtifactInstalledBundle(t *testing.T) {
 		run([]string{"-mode", "stage-bundle", "-image-source", image, "-cache-dir", engine, "-root", bundle}))
 	testutil.FailErr(t, "verify the staged Python bundle",
 		run([]string{"-mode", "verify-bundle", "-root", bundle}))
+	m, err := pythonruntime.LoadBundledEngineManifest()
+	testutil.FailErr(t, "load bundled manifest", err)
+	id, err := m.EncodedBuildIdentity(runtime.GOOS, runtime.GOARCH)
+	testutil.FailErr(t, "encode build identity", err)
+	testutil.FailErr(t, "verify staged bundle with stamped build identity",
+		run([]string{"-mode", "verify-bundle", "-root", bundle, "-build-identity", id}))
+}
+
+func TestVerifyModeWithBuildIdentityRejectsEngineTagMismatch(t *testing.T) {
+	baseManifest, err := pythonruntime.LoadBundledEngineManifest()
+	testutil.FailErr(t, "load bundled manifest", err)
+
+	stubLib := []byte("fake-elf-so-payload")
+	libHash := sha256.Sum256(stubLib)
+	libHex := hex.EncodeToString(libHash[:])
+	baseCommit := "6a55cbd00d0b5137e64046b1fe7b40093819f818"
+	linuxCommit := "9a3e544bc6ecd69bae8acebb0b42dbc8de774cc8"
+
+	syntheticYAML := fmt.Sprintf(`portable_python_engine:
+  version: %s
+  origin: downstream
+  upstream_version: %s
+  base_revision: %s
+  revision: %d
+  abi_version: %d
+  abi_header_sha256: %s
+  cpython_wasm_sha256: %s
+  metered_wasm_sha256: %s
+  import_inventory_count: %d
+  import_inventory_sha256: %s
+  license: PSF-2.0
+  artifacts:
+    - goos: linux
+      goarch: amd64
+      library_name: libpw_cpython_wasi.so
+      url: https://example.invalid/v0.6.0-linux-amd64.tar.gz
+      sha256: %s
+      bytes: %d
+      engine_tag: pw-cpython-wasi-engine-v0.6.0
+      source_commit: %s
+portable_python_engine_selection:
+  tag: pw-cpython-wasi-engine-v0.6.1
+  producer_commit: %s
+  descriptor_sha256: 4516787501d1044dbe6027b82a96b7a82acb1199cac59dbd49281ac156ab7b34
+`,
+		baseManifest.Engine.Version, baseManifest.Engine.UpstreamVersion, baseCommit, baseManifest.Engine.Revision,
+		baseManifest.Engine.ABIVersion, baseManifest.Engine.ABIHeaderSHA256, baseManifest.Engine.CPythonWasmSHA256,
+		baseManifest.Engine.MeteredWasmSHA256, baseManifest.Engine.ImportInventoryCount, baseManifest.Engine.ImportInventorySHA256,
+		libHex, len(stubLib), linuxCommit, baseCommit)
+
+	dir := t.TempDir()
+	manifestPath := filepath.Join(dir, "bundled-manifest.yaml")
+	testutil.FailErr(t, "write synthetic manifest", os.WriteFile(manifestPath, []byte(syntheticYAML), 0o644))
+
+	m, err := pythonruntime.LoadBundledEngineManifestFile(manifestPath)
+	testutil.FailErr(t, "load synthetic manifest", err)
+	encoded, err := m.EncodedBuildIdentity("linux", "amd64")
+	testutil.FailErr(t, "encode linux/amd64 build identity", err)
+
+	root := t.TempDir()
+	engineDir := pythonruntime.StagedEngineDir(root)
+	testutil.FailErr(t, "mkdir engine dir", os.MkdirAll(engineDir, 0o755))
+	testutil.FailErr(t, "write stub lib", os.WriteFile(filepath.Join(engineDir, "libpw_cpython_wasi.so"), stubLib, 0o644))
+
+	writeAM := func(tag string) {
+		am := fmt.Sprintf(`{"schema_version":%q,"version":%q,"engine_tag":%q,"source_commit":%q,"goos":"linux","goarch":"amd64","platform":"linux-amd64","abi_version":%d,"abi_header_sha256":%q,"library_name":"libpw_cpython_wasi.so","library_sha256":%q,"library_bytes":%d,"cpython_wasm_sha256":%q,"metered_wasm_sha256":%q,"import_inventory_count":%d,"import_inventory_sha256":%q}`,
+			pythonruntime.EngineArtifactManifestSchemaVersion, m.Engine.Version, tag, linuxCommit, m.Engine.ABIVersion,
+			m.Engine.ABIHeaderSHA256, libHex, len(stubLib), m.Engine.CPythonWasmSHA256,
+			m.Engine.MeteredWasmSHA256, m.Engine.ImportInventoryCount, m.Engine.ImportInventorySHA256)
+		testutil.FailErr(t, "write artifact-manifest.json",
+			os.WriteFile(filepath.Join(engineDir, "artifact-manifest.json"), []byte(am), 0o644))
+	}
+
+	// Matching per-platform v0.6.0 engine_tag passes under stamped build identity.
+	writeAM("pw-cpython-wasi-engine-v0.6.0")
+	testutil.FailErr(t, "verify matching v0.6.0 staged engine with build identity",
+		run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", root, "-goos", "linux", "-goarch", "amd64", "-build-identity", encoded}))
+
+	// Mismatched v0.6.1 engine_tag in staged artifact-manifest.json fails closed pre-sign.
+	writeAM("pw-cpython-wasi-engine-v0.6.1")
+	err = run([]string{"-mode", "verify", "-manifest", manifestPath, "-root", root, "-goos", "linux", "-goarch", "amd64", "-build-identity", encoded})
+	if err == nil || !strings.Contains(err.Error(), "engine_tag mismatch") {
+		t.Fatalf("expected engine_tag mismatch error, got %v", err)
+	}
 }
