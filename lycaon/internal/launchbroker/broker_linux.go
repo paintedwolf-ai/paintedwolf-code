@@ -38,6 +38,8 @@ const (
 	// KindInspectPeer asks the broker to attribute a loopback peer socket to
 	// one of the caller's lineage pipe handles in the initial user namespace.
 	KindInspectPeer = "inspect_peer"
+	// KindVerifyGitHelper requests executable and ancestry verification.
+	KindVerifyGitHelper = "verify_git_helper"
 	// MaxRequest bounds one request's JSON.
 	MaxRequest = 256 << 10
 	// RequiredFiles are the call channel and the three standard streams.
@@ -66,6 +68,21 @@ type PeerMatch struct {
 	Handle  uint64 `json:"handle,omitempty"`
 }
 
+// GitHelperQuery asks the broker to verify that PeerPID runs HelperPath and
+// descends from GitBinary under the served process (ServedPID, ServedStart).
+type GitHelperQuery struct {
+	PeerPID     int    `json:"peer_pid"`
+	ServedPID   int    `json:"served_pid"`
+	ServedStart int64  `json:"served_start"`
+	HelperPath  string `json:"helper_path"`
+	GitBinary   string `json:"git_binary"`
+}
+
+// GitHelperMatch reports the broker's fail-closed Git helper verification result.
+type GitHelperMatch struct {
+	Verified bool `json:"verified"`
+}
+
 // ControlSpace is the ancillary buffer a receiver needs for one request.
 func ControlSpace() int {
 	return unix.CmsgSpace((RequiredFiles+MaxExtraFiles)*4) + controlSlack
@@ -79,6 +96,7 @@ type Request struct {
 	Environment []string   `json:"environment,omitempty"`
 	Dir         string     `json:"dir,omitempty"`
 	PeerQuery   *PeerQuery `json:"peer_query,omitempty"`
+	GitHelperQuery *GitHelperQuery `json:"git_helper_query,omitempty"`
 	// Terminal makes the program a session leader whose controlling terminal
 	// is its standard input.
 	Terminal bool `json:"terminal,omitempty"`
@@ -100,6 +118,7 @@ type Event struct {
 	Signal  int        `json:"signal,omitempty"`
 	Error   string     `json:"error,omitempty"`
 	Peer    *PeerMatch `json:"peer,omitempty"`
+	GitHelper *GitHelperMatch `json:"git_helper,omitempty"`
 }
 
 // Validate checks a request's shape.
@@ -109,12 +128,20 @@ func (r Request) Validate() error {
 	}
 	switch r.Kind {
 	case KindStart:
-		if r.PeerQuery != nil {
+		if r.PeerQuery != nil || r.GitHelperQuery != nil {
 			return errors.New("start broker request cannot carry a peer query")
 		}
 		return r.validateStart()
 	case KindInspectPeer:
+		if r.GitHelperQuery != nil {
+			return errors.New("peer inspection broker request cannot carry a git helper query")
+		}
 		return r.validateInspectPeer()
+	case KindVerifyGitHelper:
+		if r.PeerQuery != nil {
+			return errors.New("git helper verification broker request cannot carry a peer query")
+		}
+		return r.validateVerifyGitHelper()
 	default:
 		return errors.New("unsupported broker request kind")
 	}
@@ -185,6 +212,25 @@ func (q PeerQuery) Endpoints() (netip.AddrPort, netip.AddrPort, error) {
 	return local, remote, nil
 }
 
+func (r Request) validateVerifyGitHelper() error {
+	if len(r.Argv) != 0 || len(r.Environment) != 0 || r.Dir != "" || r.Terminal || r.Detach || r.ExtraFiles != 0 || r.ExtraFileLayout != "" {
+		return errors.New("git helper verification broker request cannot carry launch fields")
+	}
+	if r.GitHelperQuery == nil {
+		return errors.New("git helper verification broker request missing query")
+	}
+	q := r.GitHelperQuery
+	if q.PeerPID <= 0 || q.ServedPID <= 0 || q.ServedStart <= 0 {
+		return errors.New("git helper verification requires positive peer and served process identity")
+	}
+	for _, p := range []string{q.HelperPath, q.GitBinary} {
+		if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.ContainsRune(p, 0) {
+			return errors.New("git helper verification paths must be absolute and clean")
+		}
+	}
+	return nil
+}
+
 // Decode reads one request and its descriptors from a received message. The
 // descriptors are close-on-exec and owned by the caller on success; every
 // one is closed on failure.
@@ -209,7 +255,7 @@ func Decode(payload, control []byte) (Request, []int, error) {
 		return fail(err)
 	}
 	wantFDs := RequiredFiles + request.ExtraFiles
-	if request.Kind == KindInspectPeer {
+	if request.Kind == KindInspectPeer || request.Kind == KindVerifyGitHelper {
 		wantFDs = 1
 	}
 	if len(fds) != wantFDs {
@@ -280,9 +326,6 @@ func Send(socket *os.File, request Request, stdin, stdout, stderr *os.File, extr
 // (local, remote) and a writable end of one of handles. Any transport, timeout,
 // or protocol error fails closed.
 func InspectPeer(socket *os.File, local, remote netip.AddrPort, handles []uint64) (PeerMatch, error) {
-	if socket == nil {
-		return PeerMatch{}, errors.New("broker socket is unavailable")
-	}
 	request := Request{
 		Version: Version,
 		Kind:    KindInspectPeer,
@@ -292,58 +335,80 @@ func InspectPeer(socket *os.File, local, remote netip.AddrPort, handles []uint64
 			Handles: handles,
 		},
 	}
-	if err := request.Validate(); err != nil {
+	event, err := peerQuery(socket, request)
+	if err != nil || event.Peer == nil {
 		return PeerMatch{}, err
+	}
+	return *event.Peer, nil
+}
+
+// VerifyGitHelper asks the broker to verify an identified helper's executable
+// and ancestry in the initial user namespace.
+func VerifyGitHelper(socket *os.File, query GitHelperQuery) (bool, error) {
+	event, err := peerQuery(socket, Request{
+		Version: Version,
+		Kind: KindVerifyGitHelper,
+		GitHelperQuery: &query,
+	})
+	if err != nil || event.GitHelper == nil {
+		return false, err
+	}
+	return event.GitHelper.Verified, nil
+}
+
+func peerQuery(socket *os.File, request Request) (Event, error) {
+	if socket == nil {
+		return Event{}, errors.New("broker socket is unavailable")
+	}
+	if err := request.Validate(); err != nil {
+		return Event{}, err
 	}
 	payload, err := json.Marshal(request)
 	if err != nil {
-		return PeerMatch{}, err
+		return Event{}, err
 	}
 	if len(payload) > MaxRequest {
-		return PeerMatch{}, errors.New("broker request exceeds its bound")
+		return Event{}, errors.New("broker request exceeds its bound")
 	}
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
-		return PeerMatch{}, err
+		return Event{}, err
 	}
 	if err := unix.SetNonblock(pair[0], true); err != nil {
 		_ = unix.Close(pair[0])
 		_ = unix.Close(pair[1])
-		return PeerMatch{}, err
+		return Event{}, err
 	}
 	channel := os.NewFile(uintptr(pair[0]), "broker-peer-query")
 	defer func() { _ = channel.Close() }()
 	if err := channel.SetReadDeadline(time.Now().Add(peerInspectTimeout)); err != nil {
 		_ = unix.Close(pair[1])
-		return PeerMatch{}, err
+		return Event{}, err
 	}
 	conn, err := socket.SyscallConn()
 	if err != nil {
 		_ = unix.Close(pair[1])
-		return PeerMatch{}, err
+		return Event{}, err
 	}
 	var sendErr error
 	if err := conn.Control(func(fd uintptr) {
 		sendErr = unix.Sendmsg(int(fd), payload, unix.UnixRights(pair[1]), nil, 0)
 	}); err != nil {
 		_ = unix.Close(pair[1])
-		return PeerMatch{}, err
+		return Event{}, err
 	}
 	_ = unix.Close(pair[1])
 	if sendErr != nil {
-		return PeerMatch{}, sendErr
+		return Event{}, sendErr
 	}
 	event, err := ReadEvent(channel)
 	if err != nil {
-		return PeerMatch{}, err
+		return Event{}, err
 	}
 	if event.Error != "" {
-		return PeerMatch{}, errors.New(event.Error)
+		return Event{}, errors.New(event.Error)
 	}
-	if event.Peer == nil {
-		return PeerMatch{}, nil
-	}
-	return *event.Peer, nil
+	return event, nil
 }
 
 // ReadEvent reads the next report from a call channel.
