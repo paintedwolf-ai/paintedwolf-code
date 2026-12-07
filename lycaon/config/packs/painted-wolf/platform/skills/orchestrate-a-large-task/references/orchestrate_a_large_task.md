@@ -1,8 +1,8 @@
 # Orchestrate a large task
 
-**Entry check:** use this procedure for work with several useful worker outcomes, concurrent or dependent. A single bounded assignment also fits when isolation, a worker capability, or extra context materially helps. Keep trivial work inline, and do it before dispatching: while workers run you read and direct, and edits wait for them or go to them.
+**Entry check:** use this for work with several concurrent or dependent worker outcomes, or one bounded assignment needing isolation, a worker capability, or extra context. Keep trivial work inline, and do it before dispatching: while workers run you read and direct, and edits wait for them or go to them.
 
-The dispatch steps below are coordinator-only: a worker applies the matching decomposition, dependency, and verification guidance within its own assignment and reports dispatch needs to the parent.
+Dispatch steps are coordinator-only: workers apply decomposition, dependency, and verification within their assignment and report dispatch needs to the parent.
 
 ## Workflow
 
