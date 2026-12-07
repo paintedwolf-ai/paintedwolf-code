@@ -1,15 +1,24 @@
 package toolhost
 
 import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
+
+func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.ToolReject {
+	return pythonTerminalRejectionForTurn(resp, tools.ToolContext{})
+}
 
 // The receipt is already finalized. Use the host's typed stop and settled facts
 // without interpreting the guest's output or exit status.
-func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.ToolReject {
+func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.ToolContext) *toolrejection.ToolReject {
 	stop := resp.Stop
 	data := map[string]any{
 		"tool": "python", "python_guest": true, "runtime_kind": string(resp.Backend), "execution_id": resp.ExecutionID,
@@ -57,7 +66,18 @@ func pythonTerminalRejection(resp *portablepython.ToolResponse) *toolrejection.T
 		}
 	}
 	data["prior_completed_effects"] = completedEffects
-	return &toolrejection.ToolReject{Code: string(stop.Code), Data: data}
+	code := string(stop.Code)
+	if stop.Code == pythonruntime.StopEffectNotAllowed &&
+		tc.ProfileID() == toolcontract.CoordinatorProfileID &&
+		surface.ExecutionModeFamily(tc.Turn.TurnSurfaceID) == surface.ExecutionModeFamilyOrchestrate {
+		code = "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
+		data["profile"] = tc.ProfileID()
+		data["turn_surface"] = strings.TrimSpace(tc.Turn.TurnSurfaceID)
+		data["workers_in_flight"] = tc.Turn.WorkersInFlight
+		data["results_pending"] = tc.Turn.ResultsPending
+		data["direct_work_returns"] = tc.Turn.DirectWorkReturns
+	}
+	return &toolrejection.ToolReject{Code: code, Data: data}
 }
 
 func stoppedPythonAdmission(resp *portablepython.ToolResponse) pythonadmission.AdmissionRecord {
