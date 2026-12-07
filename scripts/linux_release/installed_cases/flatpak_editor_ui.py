@@ -123,7 +123,7 @@ def _select_external_editor_via_ui(app: InstalledApp, display_name: str, *, time
         selected_label = _wait_and_activate(
             ui,
             option_roles,
-            lambda name: _match_accessible_label(name, display_name),
+            lambda name: name.lstrip("\u2713").strip() == display_name,
             timeout=timeout,
             description=f"External editor option {display_name}",
         )

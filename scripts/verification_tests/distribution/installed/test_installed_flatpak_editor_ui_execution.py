@@ -40,20 +40,24 @@ class FlatpakEditorAccessibilityTests(unittest.TestCase):
         ui.app = app
         ui.api = SimpleNamespace(ROLE_PUSH_BUTTON=1, ROLE_COMBO_BOX=2, ROLE_LIST_ITEM=3, ROLE_MENU_ITEM=4)
         ui.windows.return_value = [("owned", object())]
-        labels = [(1, "Settings"), (1, "Editor"), (2, "External editor"), (3, "GNOME Text Editor"),
+        labels = [(1, "Settings"), (1, "Editor"), (2, "External editor"), (3, "✓ VS Code"),
                   (1, "Close settings"), (1, "Files"), (1, "notes.txt"), (2, "More actions for notes.txt"),
-                  (4, "Open in new window"), (4, "Open in"), (4, "GNOME Text Editor")]
+                  (4, "Open in new window"), (4, "Open in"), (4, "VS Code")]
         nodes = [control(role, label) for role, label in labels]
-        ui.descendants.return_value = nodes
+        other_options = [control(3, "VS Code Insiders"), control(3, "VS Code — not detected")]
+        ui.descendants.return_value = [*other_options, *nodes]
         ui.visible.return_value = True
         with patch.object(editor, "DesktopUI") as desktop, patch.object(editor, "dismiss_first_run_gate", return_value=[]), \
                 patch.object(editor, "run", return_value={"exit_code": 0, "timed_out": False, "output_limit": False}), \
                 patch.object(editor, "project_for_owned_root", return_value={"project_id": "owned-project"}):
             desktop.return_value.__enter__.return_value = ui
-            selection = editor._select_external_editor_via_ui(app, "GNOME Text Editor")
-            opened = editor._trigger_open_fixture_in_editor_via_ui(app, Path("/fixture"), "notes.txt", "GNOME Text Editor")
-        self.assertIn("GNOME Text Editor", selection["actions"])
-        self.assertEqual(opened["actions"], ["Files", "notes.txt", "More actions for notes.txt", "Open in", "GNOME Text Editor"])
+            selection = editor._select_external_editor_via_ui(app, "VS Code")
+            opened = editor._trigger_open_fixture_in_editor_via_ui(app, Path("/fixture"), "notes.txt", "VS Code")
+        self.assertEqual(selection["selected_editor_label"], "✓ VS Code")
+        self.assertEqual(opened["actions"], ["Files", "notes.txt", "More actions for notes.txt", "Open in", "VS Code"])
+        for option in other_options:
+            option.queryAction.assert_not_called()
+        nodes[3].queryAction.return_value.doAction.assert_called_once_with(0)
         nodes[6].queryComponent.return_value.grabFocus.assert_called_once_with()
         nodes[6].queryAction.assert_not_called()
         nodes[8].queryAction.assert_not_called()

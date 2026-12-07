@@ -353,6 +353,7 @@ class FlatpakFileForwardingTests(unittest.TestCase):
         def fake_validate(raw_stdout, original, uid):
             return original, "doc77"
 
+        kill_editor = desktop_flatpak._kill_flatpak_instance
         with (
             mock.patch.object(desktop_flatpak, "_select_external_editor_via_ui", return_value={"selected_editor_label": "GNOME Text Editor", "actions": []}),
             mock.patch.object(desktop_flatpak, "_trigger_open_fixture_in_editor_via_ui", side_effect=fake_trigger),
@@ -383,11 +384,20 @@ class FlatpakFileForwardingTests(unittest.TestCase):
             receipt = desktop_flatpak._exercise_installed_app_flatpak_editor_ui(
                 _FakeApp(), "/usr/bin/flatpak", editor, {}, 1000, timeout=2.0
             )
+            captured_project.clear()
+            with (
+                mock.patch.object(desktop_flatpak, "_kill_flatpak_instance", wraps=kill_editor),
+                mock.patch.object(desktop_flatpak.subprocess, "run", side_effect=subprocess.TimeoutExpired("flatpak kill", 10)),
+                self.assertRaisesRegex(CaseFailed, "editor shutdown timed out"),
+            ):
+                desktop_flatpak._exercise_installed_app_flatpak_editor_ui(
+                    _FakeApp(), "/usr/bin/flatpak", editor, {}, 1000, timeout=2.0
+                )
         self.assertEqual(receipt["doc_id"], "doc77")
         self.assertTrue(receipt["portal_content_verified"])
         self.assertTrue(receipt["editor_atspi"]["marker_matched"])
         self.assertEqual(kill_calls, ["inst-99"])
-        self.assertEqual(unexport_calls, ["doc77"])
+        self.assertEqual(unexport_calls, ["doc77", "doc77"])
 
         # A concurrently launched editor without the fixture marker must remain running.
         captured_project.clear()

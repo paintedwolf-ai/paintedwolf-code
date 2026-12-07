@@ -62,15 +62,18 @@ def _validate_exported_path(raw_stdout: bytes, original: Path, uid: int) -> tupl
 
 
 def _unexport_portal_document(flatpak_bin: str, doc_id: str, env: dict[str, str]) -> int:
-    unexport_res = subprocess.run(
-        [flatpak_bin, "document-unexport", "--doc-id", doc_id],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env=env,
-        timeout=10,
-        check=False,
-    )
+    try:
+        unexport_res = subprocess.run(
+            [flatpak_bin, "document-unexport", "--doc-id", doc_id],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=10,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise CaseFailed(f"flatpak document-unexport timed out for doc_id={doc_id!r}") from error
     return unexport_res.returncode
 
 
@@ -226,15 +229,18 @@ def _list_flatpak_instances(flatpak_bin: str, app_id: str, env: dict[str, str]) 
 
 
 def _kill_flatpak_instance(flatpak_bin: str, instance_id: str, env: dict[str, str]) -> int:
-    res = subprocess.run(
-        [flatpak_bin, "kill", instance_id],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        env=env,
-        timeout=10,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            [flatpak_bin, "kill", instance_id],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=10,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise CaseFailed(f"flatpak editor shutdown timed out for instance={instance_id!r}") from error
     return res.returncode
 
 
@@ -353,10 +359,12 @@ def _exercise_installed_app_flatpak_editor_ui(
                     f"no confined {app_id!r} editor displayed the unique forwarded file marker"
                 )
         finally:
-            if spawned_instance_id is not None:
-                editor_kill_rc = _kill_flatpak_instance(flatpak_bin, spawned_instance_id, env)
-            if observed_doc_id is not None:
-                unexport_rc = _unexport_portal_document(flatpak_bin, observed_doc_id, env)
+            try:
+                if spawned_instance_id is not None:
+                    editor_kill_rc = _kill_flatpak_instance(flatpak_bin, spawned_instance_id, env)
+            finally:
+                if observed_doc_id is not None:
+                    unexport_rc = _unexport_portal_document(flatpak_bin, observed_doc_id, env)
 
     if observed_doc_id is not None and unexport_rc != 0:
         raise CaseFailed(
