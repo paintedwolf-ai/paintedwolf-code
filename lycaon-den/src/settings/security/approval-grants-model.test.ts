@@ -171,7 +171,7 @@ describe("filterApprovalGrants", () => {
 });
 
 describe("savedApprovalRowView", () => {
-  it("renders path rows with path and card wording (this file only / everything in)", () => {
+  it("renders path rows with path and card wording naming the file or folder", () => {
     const fileRow = savedApprovalRowView(
       grant({
         id: "p-file",
@@ -180,13 +180,13 @@ describe("savedApprovalRowView", () => {
         subject: {
           kind: "write_root_set",
           title: "/private/tmp/bookcheck.swift",
-          summary: "this file only",
+          summary: "bookcheck.swift only",
           targets: [{ kind: "path", label: "/private/tmp/bookcheck.swift", details: { path: "/private/tmp/bookcheck.swift", access: "write", tree: false } }],
         },
       }),
     );
     expect(fileRow.subject).toBe("/private/tmp/bookcheck.swift");
-    expect(fileRow.allows).toBe("Write · this file only");
+    expect(fileRow.allows).toBe("Write · bookcheck.swift only");
     expect(fileRow.scope).toBe("This chat");
 
     const treeRow = savedApprovalRowView(
@@ -197,13 +197,28 @@ describe("savedApprovalRowView", () => {
         subject: {
           kind: "read_path_set",
           title: "/private/tmp/ptest2",
-          summary: "everything in",
+          summary: "everything in ptest2/",
           targets: [{ kind: "path", label: "/private/tmp/ptest2", details: { path: "/private/tmp/ptest2", access: "read", tree: true } }],
         },
       }),
     );
     expect(treeRow.subject).toBe("/private/tmp/ptest2");
-    expect(treeRow.allows).toBe("Read · everything in · Every project");
+    expect(treeRow.allows).toBe("Read · everything in ptest2/ · Every project");
+
+    const rootRow = savedApprovalRowView(
+      grant({
+        id: "p-root",
+        scope: "chat",
+        category: "path",
+        subject: {
+          kind: "write_root_set",
+          title: "/",
+          summary: "everything in /",
+          targets: [{ kind: "path", label: "/", details: { path: "/", access: "write", tree: true } }],
+        },
+      }),
+    );
+    expect(rootRow.allows).toBe("Write · everything in /");
   });
 
   it("renders socket, secret, action_set, local_port, direct_ip, and host_resource uniformly", () => {

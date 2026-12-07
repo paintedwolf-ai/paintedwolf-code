@@ -52,14 +52,16 @@ func TestApprovalGrantsMapsBoundedLeasesAndUnavailableRoot(t *testing.T) {
 	if byID["grant-root"].Unavailable {
 		t.Fatalf("existing root marked unavailable: %+v", byID["grant-root"])
 	}
+	wantTreeSummary := "everything in " + filepath.Base(existing) + "/"
 	if byID["grant-root"].Subject.Kind != wire.ApprovalSubjectKindWriteRootSet ||
 		byID["grant-root"].Subject.Title != existing ||
-		byID["grant-root"].Subject.Summary != "everything in" {
-		t.Fatalf("unexpected tree path subject: %+v", byID["grant-root"].Subject)
+		byID["grant-root"].Subject.Summary != wantTreeSummary {
+		t.Fatalf("unexpected tree path subject: %+v (want summary %q)", byID["grant-root"].Subject, wantTreeSummary)
 	}
+	wantFileSummary := filepath.Base(existing) + " only"
 	if byID["grant-file"].Subject.Kind != wire.ApprovalSubjectKindReadPathSet ||
-		byID["grant-file"].Subject.Summary != "this file only" {
-		t.Fatalf("unexpected file path subject: %+v", byID["grant-file"].Subject)
+		byID["grant-file"].Subject.Summary != wantFileSummary {
+		t.Fatalf("unexpected file path subject: %+v (want summary %q)", byID["grant-file"].Subject, wantFileSummary)
 	}
 	if !byID["grant-missing"].Unavailable {
 		t.Fatalf("missing root should be unavailable: %+v", byID["grant-missing"])
@@ -113,5 +115,30 @@ func TestApprovalGrantsMapsStructuredSubjectsAndSocketUnavailable(t *testing.T) 
 	}
 	if sock.Subject.Kind != wire.ApprovalSubjectKindSocketSet || sock.Subject.Title != missingSock || sock.Subject.Targets[0].Details["approved_path"] != missingSock {
 		t.Fatalf("socket subject = %+v, want %s", sock.Subject, missingSock)
+	}
+}
+
+func TestApprovalGrantsRendersExecutionCapabilitySubjectsInPlainWords(t *testing.T) {
+	now := time.Now().UTC()
+	cases := []struct {
+		pattern   string
+		wantKind  wire.ApprovalSubjectKind
+		wantTitle string
+	}{
+		{"host_execution", wire.ApprovalSubjectKindHostExecution, hitl.HostExecutionTitle},
+		{"process_control", wire.ApprovalSubjectKindProcessControl, hitl.ProcessControlTitle},
+		{"credential_store", wire.ApprovalSubjectKindCredentialStore, hitl.CredentialStoreTitle},
+		{"process_list", wire.ApprovalSubjectKindAction, hitl.ProcessListTitle},
+		{"process_signal", wire.ApprovalSubjectKindActionSet, hitl.ProcessSignalTitle},
+	}
+	for _, tc := range cases {
+		rows := approvals.ApprovalGrants([]hitl.ApprovalGrant{{
+			ID: "grant-" + tc.pattern, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryExecutionCapability, Pattern: tc.pattern},
+			GrantedAt: now,
+		}})
+		if len(rows) != 1 || rows[0].Subject.Kind != tc.wantKind || rows[0].Subject.Title != tc.wantTitle {
+			t.Fatalf("%s: got %+v, want kind=%s title=%q", tc.pattern, rows, tc.wantKind, tc.wantTitle)
+		}
 	}
 }
