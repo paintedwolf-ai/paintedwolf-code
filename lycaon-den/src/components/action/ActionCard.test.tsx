@@ -1,3 +1,5 @@
+import { stubClient } from "../../test/client-fixture.ts";
+import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { activityFact } from "../../test/command-activity-fixtures.ts";
 import { createSignal, flush } from "solid-js";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
@@ -277,10 +279,14 @@ describe("ActionCard", () => {
     expect(recorded.container.querySelector('[data-testid="action-facts"]')?.textContent).toContain("5173");
   });
 
-  it("shows Stop for the running job in the command receipt and follows its settlement", () => {
-    const sessionId = "command-receipt-stop";
+  it.each(["activity", "record"])("stops only the live %s job in its owning session", async (source) => {
+    const sessionId = "command-stop-" + source;
+    const stopBackgroundProcess = vi.fn().mockResolvedValue(undefined);
+    setLycaonClientForTest(stubClient({ stopBackgroundProcess }));
     const fact = activityFact("launch", { job_handle: "owned-job", phase: "execute", state: "running" });
-    const command: ToolPartView = { ...part(), commandActivity: { fact, members: [fact], calls: [], receiptScopes: [] } };
+    const command: ToolPartView = source === "activity"
+      ? { ...part(), commandActivity: { fact, members: [fact], calls: [], receiptScopes: [] } }
+      : { ...part(), process: { handle: "owned-job", running: false } };
     const view = render(() => <ActionCard part={command} action={descriptor} layout="chat" sessionId={sessionId} />);
     open(view.container);
     const apply = (id: string, running: boolean) => flush(() => applyBackgroundProcessEvent({
@@ -290,6 +296,13 @@ describe("ActionCard", () => {
     expect(view.queryByTestId("background-process-stop")).toBeNull();
     apply("owned-job", true);
     expect(view.getByTestId("background-process-stop").textContent).toBe("Stop");
+    try {
+      fireEvent.click(view.getByTestId("background-process-stop"));
+      await waitFor(() => expect(stopBackgroundProcess).toHaveBeenCalledWith(sessionId, "owned-job"));
+      expect(stopBackgroundProcess).toHaveBeenCalledTimes(1);
+    } finally {
+      setLycaonClientForTest(null);
+    }
     apply("owned-job", false);
     expect(view.queryByTestId("background-process-stop")).toBeNull();
     expect(view.getByTestId("background-process-ended")).toBeTruthy();
