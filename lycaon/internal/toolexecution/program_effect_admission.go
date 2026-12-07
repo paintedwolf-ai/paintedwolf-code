@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -20,7 +21,15 @@ type ProgramSurface struct {
 	selection NativeOperationSelection
 	allowed   toolcontract.CommandEffects
 	profile   string
+	surfaceID string
 	table     *frozenProgramTable
+}
+
+func (s ProgramSurface) effectNotAllowedCode() string {
+	if s.profile == toolcontract.CoordinatorProfileID && surface.ExecutionModeFamily(s.surfaceID) == surface.ExecutionModeFamilyOrchestrate {
+		return "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
+	}
+	return "COMMAND_EFFECT_NOT_ALLOWED"
 }
 
 // Effects returns the command effects admitted on this program surface.
@@ -76,7 +85,7 @@ func (s ProgramSurface) ValidateOperation(bound toolcontract.BoundOperation) err
 		return s.boundEffectReject("COMMAND_OPERATION_NOT_ALLOWED", facts, invocation, bound)
 	}
 	if !s.allowed.Allows(bound.Effects()) {
-		return s.boundEffectReject("COMMAND_EFFECT_NOT_ALLOWED", facts, invocation, bound)
+		return s.boundEffectReject(s.effectNotAllowedCode(), facts, invocation, bound)
 	}
 	return nil
 }
@@ -121,7 +130,7 @@ func (e *Metadata) FreezeProgramSurface(ctx context.Context, filter platform.Too
 	table := &frozenProgramTable{build: func(ctx context.Context) (*toolreach.ProgramTable, error) {
 		return e.ProgramTable(ctx, filter)
 	}}
-	return ProgramSurface{selection: selection, allowed: allowed, profile: filter.ProfileID, table: table}, nil
+	return ProgramSurface{selection: selection, allowed: allowed, profile: filter.ProfileID, surfaceID: strings.TrimSpace(filter.SurfaceID), table: table}, nil
 }
 
 // ProgramReach freezes which native programs a profile and surface admit.
@@ -259,7 +268,7 @@ func (s ProgramSurface) ValidateBound(definition toolcontract.OperationDefinitio
 	if s.allowed.Allows(bound.Effects()) {
 		return nil
 	}
-	return s.boundEffectReject("COMMAND_EFFECT_NOT_ALLOWED", facts, invocation, bound)
+	return s.boundEffectReject(s.effectNotAllowedCode(), facts, invocation, bound)
 }
 
 func (s ProgramSurface) boundEffectReject(code string, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation, bound toolcontract.BoundOperation) *toolrejection.ToolReject {

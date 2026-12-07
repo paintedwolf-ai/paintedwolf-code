@@ -103,7 +103,7 @@ func orchestrateCommandWriteDenied(turn tools.InvocationTurn, path, profileID, t
 }
 
 func mapOrchestrateCommandEffectReject(tctx tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
-	if reject == nil || reject.Code != "COMMAND_EFFECT_NOT_ALLOWED" {
+	if reject == nil || (reject.Code != "COMMAND_EFFECT_NOT_ALLOWED" && reject.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
 		return nil
 	}
 	if !isOrchestrateCoordinatorTurn(tctx.ProfileID(), tctx.Turn.TurnSurfaceID) {
