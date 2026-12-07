@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { createSourceViewsClient as wireClient } from "../../api/source-views-client.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import type { SourceTreeView } from "../../api/types.ts";
+import type { SourceComparisonView, SourceTreeView } from "../../api/types.ts";
 import { endSourceViewsForChat, receiveSourceViewEvent, resyncSourceViews, SourceViewSession } from "./source-view-session.ts";
 import { heldLeaseExpiry } from "../../test/source-view-lease.ts";
 
@@ -604,4 +604,83 @@ it("keeps concurrent first pages when the host captures the presentation past th
     releaseSecond();
     expect(await next).toMatchObject({ projection_revision: "two", span: { start: 200 } });
   } finally { releaseSecond(); detach(); await session.close(); }
+});
+
+it("ignores an echoed ready comparison event at the same revision without scheduling a redundant read", async () => {
+  vi.useFakeTimers();
+  let current: SourceComparisonView = {
+    kind: "comparison",
+    id: "cmp-view",
+    intent_revision: "intent-1",
+    projection_revision: "proj-1",
+    state: "ready",
+    extent: { rows: 1, complete: true },
+    expires_at: LEASE_EXPIRY,
+    intent: { mode: "changes" },
+  };
+  let reads = 0;
+  const client = createSourceViewsClient(async <T>(_path: string, init?: RequestInit): Promise<T> => {
+    if (!init?.method) reads++;
+    return current as T;
+  });
+  const session = new SourceViewSession(
+    client,
+    "project",
+    {
+      kind: "comparison",
+      client_id: "window:main",
+      operation_id: "create-cmp",
+      source: { kind: "text", path: "a.ts", before: "a\n", after: "b\n" },
+      intent: { mode: "changes" },
+    },
+    frame => ({ rows: frame.rows.length, bytes: 256 }),
+  );
+  const detach = session.attach();
+  try {
+    await session.refresh();
+    const afterInitial = reads;
+    expect(afterInitial).toBe(1);
+
+    // Same-revision non-invalidating comparison event is already installed.
+    receiveSourceViewEvent({
+      view_id: "cmp-view",
+      kind: "comparison",
+      intent_revision: "intent-1",
+      projection_revision: "proj-1",
+      invalidated: false,
+      terminal: true,
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads).toBe(afterInitial);
+
+    // A newer projection revision still refreshes.
+    current = { ...current, projection_revision: "proj-2" };
+    receiveSourceViewEvent({
+      view_id: "cmp-view",
+      kind: "comparison",
+      intent_revision: "intent-1",
+      projection_revision: "proj-2",
+      invalidated: false,
+      terminal: true,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(reads).toBe(afterInitial + 1);
+    expect(session.state()?.projection_revision).toBe("proj-2");
+
+    // An explicit invalidation at the same revision still refreshes.
+    receiveSourceViewEvent({
+      view_id: "cmp-view",
+      kind: "comparison",
+      intent_revision: "intent-1",
+      projection_revision: "proj-2",
+      invalidated: true,
+      terminal: true,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(reads).toBe(afterInitial + 2);
+  } finally {
+    detach();
+    await session.close();
+    vi.useRealTimers();
+  }
 });
