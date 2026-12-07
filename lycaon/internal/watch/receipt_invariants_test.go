@@ -218,47 +218,7 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 					verifyLedgerWatchMatch(t, repos, sessID, waitHandle, report.Matches[0])
 
 				case watch.DestinationLease:
-					var wokeWinner awaitstore.Condition
-					wokeCalled := false
-					ws.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, winner awaitstore.Condition) {
-						wokeCalled = true
-						wokeWinner = winner
-					})
-					parkRes, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
-						Owner:     owner,
-						Handles:   []string{reg.Handle},
-						AllowPark: true,
-						ParkLease: awaitstore.Lease{
-							SessionID:     sessID,
-							RootSessionID: sessID,
-							ProjectID:     testdbseed.DefaultProjectID,
-							ToolCallID:    "wait-park-1",
-							Deadline:      clock.Now().Add(time.Minute),
-							Conditions:    []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{reg.Handle}}},
-						},
-					})
-					testutil.FailErr(t, "park lease", err)
-					if !parkRes.Parked {
-						t.Fatal("expected wait to park")
-					}
-					_, inserted, err := ws.RecordMatch(t.Context(), reg.WatchID, matchInput, nil)
-					testutil.FailErr(t, "record match settling lease", err)
-					if !inserted || !wokeCalled {
-						t.Fatalf("expected lease wake on match: inserted=%v woke=%v", inserted, wokeCalled)
-					}
-					handles := watch.WinnerMatchReceiptHandles(wokeWinner.Report)
-					if len(handles) != 1 {
-						t.Fatalf("expected 1 receipt handle in lease winner, got %v (report=%s)", handles, wokeWinner.Report)
-					}
-					wakeText := loopwake.WaitEndedText(wokeWinner)
-					if !strings.HasPrefix(wakeText, "["+handles[0]+"]\nWait ended: watch_match") {
-						t.Fatalf("parked wait wake text missing leading tag:\n%s", wakeText)
-					}
-					var report struct {
-						Matches []watch.RecordedMatch `json:"matches"`
-					}
-					testutil.FailErr(t, "unmarshal lease report", json.Unmarshal([]byte(wokeWinner.Report), &report))
-					verifyLedgerWatchMatch(t, repos, sessID, handles[0], report.Matches[0])
+					verifyParkedWatchReceipt(t, ws, repos, owner, reg, clock.Now().Add(time.Minute), matchInput)
 
 				case watch.DestinationAmbientWake:
 					verifyAmbientWakeReceipt(t, ws, repos, sessID, reg.WatchID, matchInput)
@@ -268,6 +228,51 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 			})
 		}
 	}
+}
+
+func verifyParkedWatchReceipt(t *testing.T, ws *watch.Store, repos *store.Repositories, owner watch.Owner, reg watch.RegisterReceipt, deadline time.Time, matchInput watch.MatchInput) {
+	t.Helper()
+	var wokeWinner awaitstore.Condition
+	wokeCalled := false
+	ws.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, winner awaitstore.Condition) {
+		wokeCalled = true
+		wokeWinner = winner
+	})
+	parkRes, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
+		Owner:     owner,
+		Handles:   []string{reg.Handle},
+		AllowPark: true,
+		ParkLease: awaitstore.Lease{
+			SessionID:     owner.SessionID,
+			RootSessionID: owner.SessionID,
+			ProjectID:     testdbseed.DefaultProjectID,
+			ToolCallID:    "wait-park-1",
+			Deadline:      deadline,
+			Conditions:    []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{reg.Handle}}},
+		},
+	})
+	testutil.FailErr(t, "park lease", err)
+	if !parkRes.Parked {
+		t.Fatal("expected wait to park")
+	}
+	_, inserted, err := ws.RecordMatch(t.Context(), reg.WatchID, matchInput, nil)
+	testutil.FailErr(t, "record match settling lease", err)
+	if !inserted || !wokeCalled {
+		t.Fatalf("expected lease wake on match: inserted=%v woke=%v", inserted, wokeCalled)
+	}
+	handles := watch.WinnerMatchReceiptHandles(wokeWinner.Report)
+	if len(handles) != 1 {
+		t.Fatalf("expected 1 receipt handle in lease winner, got %v (report=%s)", handles, wokeWinner.Report)
+	}
+	wakeText := loopwake.WaitEndedText(wokeWinner)
+	if !strings.HasPrefix(wakeText, "["+handles[0]+"]\nWait ended: watch_match") {
+		t.Fatalf("parked wait wake text missing leading tag:\n%s", wakeText)
+	}
+	var report struct {
+		Matches []watch.RecordedMatch `json:"matches"`
+	}
+	testutil.FailErr(t, "unmarshal lease report", json.Unmarshal([]byte(wokeWinner.Report), &report))
+	verifyLedgerWatchMatch(t, repos, owner.SessionID, handles[0], report.Matches[0])
 }
 
 func verifyAmbientWakeReceipt(t *testing.T, ws *watch.Store, repos *store.Repositories, sessID, watchID string, matchInput watch.MatchInput) {
