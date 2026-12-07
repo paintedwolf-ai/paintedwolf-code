@@ -10,7 +10,8 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
     def navigation(self, inventories, expanded):
         ui = object.__new__(adapter.DesktopUI)
         ui.app = SimpleNamespace(process=SimpleNamespace(poll=lambda:None), observations={})
-        ui.api = SimpleNamespace(STATE_EXPANDED=1, STATE_DEFUNCT=2, ROLE_DIALOG=16)
+        ui.api = SimpleNamespace(STATE_EXPANDED=1, STATE_DEFUNCT=2, ROLE_DIALOG=16, ROLE_PUSH_BUTTON=43)
+        ui.find = MagicMock(side_effect=adapter.CaseUnavailable('normal-native-control-is-missing-or-ambiguous'))
         clicks, nodes = [], {}
         for name in ('Settings', 'AI providers', 'Add AI provider'):
             node = MagicMock()
@@ -69,24 +70,18 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
                          [(False, False), (True, False), (False, True)])
 
 
-    def test_an_expanded_fold_link_is_found_beside_the_toggle_when_the_inventory_stops_early(self):
+    def test_an_expanded_fold_link_that_never_reports_showing_is_activated(self):
         ui = object.__new__(adapter.DesktopUI)
         ui.app = SimpleNamespace(process=SimpleNamespace(poll=lambda:None), observations={})
         ui.api = SimpleNamespace(STATE_EXPANDED=1, STATE_DEFUNCT=2, ROLE_DIALOG=16, ROLE_PUSH_BUTTON=43)
-        def node(name, role=43, children=(), expanded=False):
+        def node(name, expanded=False):
             item = MagicMock()
-            item.name, item.children, item.parent = name, list(children), None
-            item.getRole.return_value = role
+            item.name, item.parent = name, None
+            item.getRole.return_value = 43
             item.getState.return_value.contains.side_effect = lambda state: state == 1 and expanded
-            for child in item.children:
-                child.parent = item
             return item
-        providers, add = node('AI providers'), node('Add AI provider')
-        settings = node('Settings', expanded=True)
-        row = node('dock row', 0, [settings])
-        node('dock', 0, [node('fold', 0, [node('General'), providers]), row])
-        ui.descendants = lambda root, deadline: [root, *(item for child in root.children for item in ui.descendants(child, deadline))]
-        ui.visible = lambda item, **kwargs: True
+        settings, providers, add = node('Settings', expanded=True), node('AI providers'), node('Add AI provider')
+        ui.find = MagicMock(return_value=providers)
         clicks = []
         screens = [({'Settings': settings, 'Close settings': node('Close settings')}, {}), ({'Add AI provider': add}, {})]
         with patch.object(adapter, '_visible_controls', side_effect=screens), \
@@ -95,36 +90,13 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
             nav = adapter.open_ai_providers_settings(ui)
         self.assertEqual(nav, ['AI providers'])
         self.assertEqual(clicks, [providers])
-        state = ui.app.observations['provider_route_states'][0]
-        self.assertTrue(state['section_in_fold'])
-        self.assertEqual([(level['level'], level['matches']) for level in state['section_search']], [(0, 0), (1, 1)])
-        self.assertEqual({row['name'] for row in state['section_search'][1]['labelled']}, {'General', 'AI providers', 'Settings'})
+        ui.find.assert_called_once_with(43, 'AI providers', require_showing=False)
+        self.assertTrue(ui.app.observations['provider_route_states'][0]['section_in_fold'])
 
-    def test_an_ambiguous_or_absent_fold_link_is_not_clicked(self):
-        ui = object.__new__(adapter.DesktopUI)
-        ui.api = SimpleNamespace(ROLE_PUSH_BUTTON=43)
-        ui.visible = lambda item, **kwargs: True
-        def node(name, children=()):
-            item = MagicMock()
-            item.name, item.children, item.parent = name, list(children), None
-            item.getRole.return_value = 43
-            for child in item.children:
-                child.parent = item
-            return item
-        settings = node('Settings')
-        node('dock', [node('AI providers'), node('AI providers'), settings])
-        ui.descendants = lambda root, deadline: [root, *(item for child in root.children for item in ui.descendants(child, deadline))]
-        self.assertIsNone(adapter._settings_section_control(ui, settings, 'AI providers', 0))
-        lone = node('Settings')
-        node('dock', [lone])
-        self.assertIsNone(adapter._settings_section_control(ui, lone, 'AI providers', 0))
-        def stopped(root, deadline):
-            raise adapter.CaseUnavailable('normal-native-control-observation-deadline')
-        ui.descendants = stopped
-        trace = []
-        self.assertIsNone(adapter._settings_section_control(ui, settings, 'AI providers', 0, trace))
-        self.assertEqual(trace, [{'level': 0, 'visited': 0, 'labelled': [],
-                                  'stopped': 'normal-native-control-observation-deadline'}])
+    def test_an_unavailable_fold_link_is_not_clicked(self):
+        ui = SimpleNamespace(api=SimpleNamespace(ROLE_PUSH_BUTTON=43),
+                             find=MagicMock(side_effect=adapter.CaseUnavailable('normal-native-control-is-missing-or-ambiguous')))
+        self.assertIsNone(adapter._settings_section_control(ui, 'AI providers'))
 
 
 class ProviderEntryTests(unittest.TestCase):

@@ -173,49 +173,16 @@ def dismiss_first_run_gate(ui, timeout: float = 25.0) -> list[str]:
     return actions
 
 
-SETTINGS_FOLD_LABELS = frozenset({'General', 'AI providers', 'Approvals', 'Advanced', 'Layout', 'Settings'})
+def _settings_section_control(ui, label: str):
+    """Find a Settings section link in the expanded fold, whether or not it reports showing.
 
-
-def _settings_section_control(ui, settings, label: str, deadline: float, trace: list | None = None):
-    """Find a Settings section link inside the expanded fold next to the Settings toggle.
-
-    A whole-window inventory visits the open Settings stage first and can exhaust
-    its bound before reaching the sidebar fold, so search outward from the toggle.
-    Each level's fixed-label states go to ``trace``.
+    WebKitGTK mounts the fold's links hidden and never sets STATE_SHOWING on them
+    after the fold opens; they keep STATE_VISIBLE and accept their action.
     """
-    api = ui.api
-    flags = {name: getattr(api, 'STATE_' + name.upper(), None)
-             for name in ('showing', 'visible', 'sensitive', 'enabled', 'defunct')}
-    ancestor = settings.parent
-    for level in range(8):
-        if ancestor is None:
-            return None
-        matches, seen, visited = [], [], 0
-        try:
-            for node in ui.descendants(ancestor, deadline):
-                visited += 1
-                name = (node.name or '').strip()
-                if name not in SETTINGS_FOLD_LABELS:
-                    continue
-                role = node.getRole()
-                if len(seen) < 12:
-                    state = node.getState()
-                    seen.append({'name': name, 'role': int(role),
-                                 **{key: flag is not None and state.contains(flag) for key, flag in flags.items()}})
-                if role == api.ROLE_PUSH_BUTTON and name == label and ui.visible(node, require_showing=False):
-                    matches.append(node)
-        except CaseUnavailable as error:
-            if trace is not None:
-                trace.append({'level': level, 'visited': visited, 'labelled': seen, 'stopped': str(error)[:80]})
-            return None
-        if trace is not None and len(trace) < 8:
-            trace.append({'level': level, 'visited': visited, 'labelled': seen, 'matches': len(matches)})
-        if len(matches) == 1:
-            return matches[0]
-        if matches:
-            return None
-        ancestor = ancestor.parent
-    return None
+    try:
+        return ui.find(ui.api.ROLE_PUSH_BUTTON, label, require_showing=False)
+    except CaseUnavailable:
+        return None
 
 
 def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
@@ -270,10 +237,8 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
                     forward = ('AI providers', 'Add a provider', 'Settings')
                 if (facts['expanded'] and not facts['dialog_ancestor'] and 'AI providers' in forward
                         and 'AI providers' not in buttons):
-                    search = []
-                    section = _settings_section_control(ui, node, 'AI providers', min(deadline, time.monotonic() + 5.0), search)
+                    section = _settings_section_control(ui, 'AI providers')
                     facts['section_in_fold'] = section is not None
-                    facts['section_search'] = search
                     if section is not None:
                         buttons = {**buttons, 'AI providers': section}
                 if len(route)<10 and (not route or route[-1]!=facts):
