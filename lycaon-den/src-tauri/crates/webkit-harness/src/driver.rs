@@ -15,7 +15,7 @@ use objc2_app_kit::{
     NSWindow, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRetained, CGPoint};
-use objc2_core_graphics::{CGEvent, CGEventField, CGEventType, CGMouseButton, CGScrollEventUnit};
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventType, CGScrollEventUnit};
 use objc2_foundation::{
     NSData, NSDate, NSDefaultRunLoopMode, NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString,
     NSURL, NSURLRequest,
@@ -75,7 +75,9 @@ impl Driver {
             )
         };
         window.setContentView(Some(&web));
+        window.setAcceptsMouseMovedEvents(true);
         window.makeKeyAndOrderFront(None);
+        window.makeFirstResponder(Some(&web));
         app.activate();
 
         let reports = Rc::new(RefCell::new(Vec::new()));
@@ -283,6 +285,20 @@ impl Driver {
         expected
     }
 
+    /// Moves the pointer to `point` in window coordinates without pressing any button,
+    /// so WebKit updates `:hover` state before a subsequent click.
+    pub fn send_move(&self, point: NSPoint) {
+        const NS_EVENT_TYPE_MOUSE_MOVED: usize = 5;
+        let approach = NSPoint::new((point.x - 1.0).max(0.0), point.y);
+        for target in [approach, point] {
+            let event = self.mouse_event(NS_EVENT_TYPE_MOUSE_MOVED, target, 0, 0.0);
+            // SAFETY: WKWebView implements NSResponder -mouseMoved: on the main thread.
+            unsafe {
+                let _: () = msg_send![&*self.web, mouseMoved: &*event];
+            }
+        }
+    }
+
     /// Presses the left button at `point` in window coordinates through the
     /// application, where local monitors run, and holds it for `hold`.
     pub fn send_click(&self, point: NSPoint, hold: Duration) {
@@ -307,11 +323,62 @@ impl Driver {
     }
 
     fn send_button(&self, kind: CGEventType, point: NSPoint) {
-        let cg = CGEvent::new_mouse_event(None, kind, CGPoint::new(0.0, 0.0), CGMouseButton::Left)
-            .expect("mouse event");
-        CGEvent::set_integer_value_field(Some(&cg), CGEventField::MouseEventClickState, 1);
-        let event = self.aim(&cg, Some(&self.window), point);
+        const NS_EVENT_TYPE_LEFT_MOUSE_DOWN: usize = 1;
+        const NS_EVENT_TYPE_LEFT_MOUSE_UP: usize = 2;
+        const NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED: usize = 6;
+        let (ev_type, pressure) = match kind {
+            CGEventType::LeftMouseDown => (NS_EVENT_TYPE_LEFT_MOUSE_DOWN, 1.0f32),
+            CGEventType::LeftMouseDragged => (NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED, 1.0f32),
+            _ => (NS_EVENT_TYPE_LEFT_MOUSE_UP, 0.0f32),
+        };
+        let event = self.mouse_event(ev_type, point, 1, pressure);
         self.app.sendEvent(&event);
+        if !self.app.isActive() {
+            // In a non-foreground session NSApplication.sendEvent swallows clicks before WKWebView.
+            // SAFETY: WKWebView implements NSResponder mouse selectors on the main thread.
+            unsafe {
+                match kind {
+                    CGEventType::LeftMouseDown => {
+                        let _: () = msg_send![&*self.web, mouseDown: &*event];
+                    }
+                    CGEventType::LeftMouseDragged => {
+                        let _: () = msg_send![&*self.web, mouseDragged: &*event];
+                    }
+                    _ => {
+                        let _: () = msg_send![&*self.web, mouseUp: &*event];
+                    }
+                }
+            }
+        }
+    }
+
+    fn mouse_event(&self, ev_type: usize, location: NSPoint, click_count: isize, pressure: f32) -> Retained<NSEvent> {
+        let ev_cls = objc2::runtime::AnyClass::get(c"NSEvent").expect("NSEvent class");
+        let pi_cls = objc2::runtime::AnyClass::get(c"NSProcessInfo").expect("NSProcessInfo class");
+        // SAFETY: +[NSProcessInfo processInfo] and -systemUptime return monotonic seconds.
+        let timestamp: f64 = unsafe {
+            let info: *const AnyObject = msg_send![pi_cls, processInfo];
+            msg_send![info, systemUptime]
+        };
+        let win_num = self.window.windowNumber();
+        let nil_ctx: *const AnyObject = std::ptr::null();
+        // SAFETY: Arguments match AppKit's +[NSEvent mouseEventWithType:location:modifierFlags:
+        // timestamp:windowNumber:context:eventNumber:clickCount:pressure:].
+        let event: Option<Retained<NSEvent>> = unsafe {
+            msg_send![
+                ev_cls,
+                mouseEventWithType: ev_type,
+                location: location,
+                modifierFlags: 0usize,
+                timestamp: timestamp,
+                windowNumber: win_num,
+                context: nil_ctx,
+                eventNumber: 0isize,
+                clickCount: click_count,
+                pressure: pressure
+            ]
+        };
+        event.expect("mouse NSEvent")
     }
 
     /// A wheel event aimed at `target` in window coordinates. With `windowed`,

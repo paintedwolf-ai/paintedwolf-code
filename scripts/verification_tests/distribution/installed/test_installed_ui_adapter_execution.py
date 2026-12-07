@@ -210,12 +210,28 @@ class InstalledUiAdapterTests(unittest.TestCase):
                     patch.object(documents, 'VisualProvider', return_value=provider), \
                     patch.object(ui_adapter, 'GuiToolTurn', return_value=turn) as gui_turn_cls, \
                     patch.object(ui_adapter, 'approve_redacted_send_via_ui', return_value={'action': 'Send redacted', 'via': 'atspi_ui', 'status': 'approved'}) as approve_ui, \
-                    patch.object(documents, 'read_pixels', return_value=({'public_heading_read': True, 'fixture_canary_read': False}, {'stdout': b'', 'stderr': b''})):
+                    patch.object(documents, 'verify_positive_canary_control', return_value={
+                        'source_fixture_sha256': 'b' * 64,
+                        'rendered_png_sha256': 'a' * 64,
+                        'rendered_png_bytes': 123,
+                        'word_count': 4,
+                        'public_heading_read': True,
+                        'fixture_canary_read': True,
+                    }) as positive_control, \
+                    patch.object(documents, 'read_pixels', return_value=(
+                        {'public_heading_read': True, 'fixture_canary_read': False},
+                        {'stdout': b'', 'stderr': b''},
+                    )) as read_pixels_mock:
                 obs, _ = documents.visual_roundtrip({'install_root': '/opt/painted-wolf-code'}, secret=True)
         gui_turn_cls.assert_called_once()
         approve_ui.assert_called_once_with(app)
+        positive_control.assert_called_once()
+        self.assertEqual(positive_control.call_args.args[0], {'install_root': '/opt/painted-wolf-code'})
+        self.assertIn(documents.CANARY.encode(), positive_control.call_args.args[1])
+        read_pixels_mock.assert_called_once()
         self.assertEqual(obs['redacted_send']['via'], 'atspi_ui')
         self.assertEqual(obs['result']['via'], 'atspi_ui_adapter')
+        self.assertIs(obs['positive_control']['fixture_canary_read'], True)
 
     def test_open_ai_providers_settings_and_add_remove_provider_via_ui(self):
         # Already visible
@@ -324,6 +340,22 @@ class InstalledUiAdapterTests(unittest.TestCase):
         ui_chat.__enter__.return_value = ui_chat
         ui_chat.api.ROLE_ENTRY = 'entry'
         ui_chat.fill.side_effect = [CaseUnavailable('not Message'), None]
+        provider.gui_purpose = False
+        provider.supports_vision = False
+        provider.observations = [{'completed': False}]
+        provider.lock = None
+        poll_count = 0
+
+        def _invocations_step(*_args, **_kwargs):
+            nonlocal poll_count
+            poll_count += 1
+            if poll_count == 1:
+                return []
+            if poll_count == 2:
+                return [{'tool': 'view_image', 'outcome': 'completed'}]
+            provider.observations.append({'completed': True})
+            return [{'tool': 'view_image', 'outcome': 'completed'}]
+
         with patch.object(ui_adapter, 'add_litellm_provider_via_ui',
                           return_value=('Installed UI 1', {'provider_id': 'p1'}, ['Skip'])), \
                 patch.object(ui_adapter, 'select_discovered_model_via_ui',
@@ -332,12 +364,15 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(ui_adapter, 'project_for_owned_root', side_effect=[None, {'project_id': 'proj-1'}]), \
                 patch.object(ui_adapter, 'sessions_for_project', return_value=[{'id': 'sess-1'}]), \
                 patch.object(ui_adapter, 'DesktopUI', return_value=ui_chat), \
-                patch.object(ui_adapter, 'invocations', side_effect=[[], [{'tool': 'view_image', 'outcome': 'completed'}]]), \
+                patch.object(ui_adapter, 'invocations', side_effect=_invocations_step), \
                 patch.object(ui_adapter, 'remove_provider_via_ui', return_value=True) as rm_mock, \
                 patch.object(ui_adapter.time, 'sleep'):
             with ui_adapter.GuiToolTurn(app, provider, Path('/tmp/proj'), vision=True) as turn:
+                self.assertIs(provider.gui_purpose, True)
+                self.assertIs(provider.supports_vision, True)
                 turn.submit()
                 found = turn.wait()
+            self.assertEqual(poll_count, 3)
             self.assertEqual(found[0]['outcome'], 'completed')
             self.assertEqual(turn.observations['session_id'], 'sess-1')
             rm_mock.assert_called_once_with(app, 'Installed UI 1')
@@ -372,6 +407,45 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 91.0]):
             with self.assertRaises(CaseUnavailable):
                 turn_err.wait()
+
+        # Vision completion wait fails closed on missing/empty/prior/error observations,
+        # honors provider.lock, and non-vision turns clear supports_vision.
+        import threading
+        vision_provider = MagicMock()
+        vision_provider.calls = [{'name': 'view_image', 'arguments': {'path': 'fixture.svg'}}]
+        vision_provider.lock = threading.Lock()
+        vision_provider.observations = [{'completed': True}]  # prior-turn completion
+        vision_turn = ui_adapter.GuiToolTurn(app, vision_provider, Path('/tmp/proj'), vision=True)
+        vision_turn.session_id = 'sess-1'
+        vision_turn._record_provider_obs_start()
+        self.assertFalse(vision_turn._provider_completed())
+        vision_provider.observations.append({'completed': False})
+        self.assertFalse(vision_turn._provider_completed())
+        vision_provider.observations.append({'completed': 'error'})
+        self.assertFalse(vision_turn._provider_completed())
+        with patch.object(ui_adapter, 'invocations', return_value=[{'tool': 'view_image', 'outcome': 'completed'}]), \
+                patch.object(ui_adapter.time, 'monotonic', side_effect=[0.0, 1.0, 91.0]), \
+                patch.object(ui_adapter.time, 'sleep'):
+            with self.assertRaises(CaseUnavailable):
+                vision_turn.wait()
+        vision_provider.observations.append({'completed': True})
+        self.assertTrue(vision_turn._provider_completed())
+        vision_provider.observations = None
+        self.assertFalse(vision_turn._provider_completed())
+
+        non_vision_provider = MagicMock()
+        non_vision_provider.calls = [{'name': 'command', 'arguments': {}}]
+        non_vision_provider.supports_vision = True
+        with patch.object(ui_adapter, 'add_litellm_provider_via_ui', return_value=('L', {'provider_id': 'p1'}, [])), \
+                patch.object(ui_adapter, 'select_discovered_model_via_ui',
+                             return_value={'default_selection_observed': True, 'via': 'atspi_ui'}), \
+                patch.object(ui_adapter, 'run', return_value={'exit_code': 0, 'timed_out': False, 'output_limit': False}), \
+                patch.object(ui_adapter, 'project_for_owned_root', return_value={'project_id': 'proj-1'}), \
+                patch.object(ui_adapter, 'sessions_for_project', return_value=[{'id': 'sess-1'}]), \
+                patch.object(ui_adapter, 'remove_provider_via_ui', return_value=True):
+            with ui_adapter.GuiToolTurn(app, non_vision_provider, Path('/tmp/proj'), vision=False):
+                self.assertIs(non_vision_provider.gui_purpose, True)
+                self.assertIs(non_vision_provider.supports_vision, False)
 
     def test_profile_observer_accepts_sealed_generation_engine_image_and_refuses_tampered(self):
         import hashlib

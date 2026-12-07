@@ -30,6 +30,7 @@ type ToolDeps struct {
 	PromotePaths       func(sessionID string) []api.WorkerPromoteJobPathStatus
 	OverlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
 	ActiveReservations func(sessionID string) []api.BoardReservationEntry
+	ChangedSummary     ChangedSummaryLookup
 }
 
 // RegisterBoardTools registers pack_board and read_findings on the tool registry.
@@ -68,6 +69,9 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		if deps.ActiveReservations != nil {
 			packboard.EnrichSnapshotReservationsForSession(sessionID, snap, deps.ActiveReservations)
 		}
+		if deps.ChangedSummary != nil {
+			packboard.EnrichSnapshotChangedSummaries(snap, deps.ChangedSummary)
+		}
 		view := BuildBoardView(snap, sessionID, level, time.Now().UTC())
 		// Path rows stay on the board Den shows; reserved paths reach the
 		// coordinator in the board text.
@@ -95,7 +99,8 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 				view.OverlayMergePlan = plan
 			}
 		}
-		raw, err := json.Marshal(view)
+		toolView := buildBoardToolView(view, deps.ChangedSummary)
+		raw, err := json.Marshal(toolView)
 		if err != nil {
 			return "", err
 		}
