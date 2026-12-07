@@ -127,3 +127,37 @@ class RecoveryKeyFieldTests(unittest.TestCase):
         ui._fill_via_keyboard_fallback.return_value = None
         ui.save_fixture_key("API key")
         ui.click.assert_called_once_with("Save key")
+
+
+class RestoredDiscoveryTests(unittest.TestCase):
+    def invoke(self, *, pid=23, selection="provider", discovery=True, session="new", soft_delay=False):
+        from contextlib import nullcontext
+        app = SimpleNamespace(observations={"engine_identity":{"pid":24}})
+        provider = SimpleNamespace(lock=nullcontext(), discovery_observations=[{"model":fixture.MODEL, "fixture_credential_observed":True}])
+        first = {"engine_pid":pid, "provider_id":"provider", "provider_label":"Restored",
+                 "turn":{"session_id":"old","project_id":"old-project"}}
+        ui = MagicMock()
+        clock = [0,0,22] if soft_delay else [0,22]
+        def click(label):
+            self.assertEqual(label,"Refresh models")
+            if discovery:
+                provider.discovery_observations.append({"model":fixture.MODEL,"fixture_credential_observed":True})
+        ui.click.side_effect=click
+        with patch.object(fixture, "InstalledApp", return_value=nullcontext(app)), \
+                patch.object(fixture, "interactive_window", return_value={"visible":True}), \
+                patch.object(fixture, "default_model_policy", return_value={"provider_id":selection,"model":fixture.MODEL}), \
+                patch.object(fixture, "DesktopUI", return_value=nullcontext(ui)), patch.object(fixture, "open_definition"), \
+                patch.object(fixture, "credential_turn", return_value={"session_id":session,"project_id":"new-project"}), \
+                patch.object(fixture.time, "monotonic", side_effect=clock), patch.object(fixture.time, "sleep"):
+            progress = {}
+            result = fixture.restored_credential_turn({}, provider, first, progress)
+        self.assertTrue(progress["authenticated_post_restore_discovery"])
+        return result
+
+    def test_new_authenticated_discovery_and_distinct_turn(self):
+        self.assertTrue(self.invoke()["authenticated_discovery"])
+
+    def test_stale_discovery_wrong_selection_and_reused_turn_do_not_pass(self):
+        for kwargs in ({"pid":24}, {"selection":"other"}, {"session":"old"}, {"discovery":False,"soft_delay":True}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(CaseFailed):
+                self.invoke(**kwargs)
