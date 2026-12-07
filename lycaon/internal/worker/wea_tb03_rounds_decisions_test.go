@@ -693,7 +693,7 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 
 	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(f.db), f.queue)
 	// Already-answered decision was removed, so re-resolving it returns errDecisionMissing.
-	err = resolver.Resolve(t.Context(), savedDecision, api.Message{Role: api.MessageRoleUser, Content: "CBOR"})
+	err = resolver.Resolve(t.Context(), savedDecision, api.WorkerDecisionAnswerMeta{Chosen: "CBOR", ResolvedBy: api.WorkerDecisionResolverCoordinator})
 	if !errors.Is(err, errDecisionMissing) {
 		t.Fatalf("stale resolution err = %v, want errDecisionMissing", err)
 	}
@@ -703,13 +703,13 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	}, ""))
 	staleRec, _, err := f.decisions.Get(t.Context(), "tb03-w07-child")
 	testutil.FailErr(t, "get stale decision", err)
-	err = resolver.Resolve(t.Context(), staleRec, api.Message{Role: api.MessageRoleUser, Content: "CBOR"})
+	err = resolver.Resolve(t.Context(), staleRec, api.WorkerDecisionAnswerMeta{Chosen: "CBOR", ResolvedBy: api.WorkerDecisionResolverCoordinator})
 	var stateErr *DecisionStateError
 	if !errors.As(err, &stateErr) || stateErr.Status != "complete" {
 		t.Fatalf("terminal job stale resolution err = %v, want *DecisionStateError(complete)", err)
 	}
 	staleRec.Question = "Different question"
-	if err := resolver.Resolve(t.Context(), staleRec, api.Message{Role: api.MessageRoleUser, Content: "CBOR"}); !errors.Is(err, errDecisionChanged) {
+	if err := resolver.Resolve(t.Context(), staleRec, api.WorkerDecisionAnswerMeta{Chosen: "CBOR", ResolvedBy: api.WorkerDecisionResolverCoordinator}); !errors.Is(err, errDecisionChanged) {
 		t.Fatalf("changed question resolution err = %v, want errDecisionChanged", err)
 	}
 }

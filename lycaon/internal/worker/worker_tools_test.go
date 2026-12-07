@@ -448,7 +448,7 @@ func TestAnswerDecisionByWorkerName(t *testing.T) {
 	testutil.FailErr(t, "ask", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}, ""))
 	out, err := f.run(t, "answer_decision", "call-2", map[string]any{"worker": "surveyor", "answer": "UTF-8 without a byte-order mark"})
 	testutil.FailErr(t, "answer", err)
-	if !strings.Contains(out, `"worker":"surveyor"`) || len(resolver.appended) != 1 || !strings.Contains(resolver.appended[0].Content, "UTF-8 without a byte-order mark") {
+	if !strings.Contains(out, `"worker":"surveyor"`) || len(resolver.appended) != 1 || resolver.appended[0].Chosen != "UTF-8 without a byte-order mark" {
 		t.Fatalf("answer = %s, appended = %+v", out, resolver.appended)
 	}
 }
