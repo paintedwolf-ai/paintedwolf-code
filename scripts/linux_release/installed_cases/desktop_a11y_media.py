@@ -352,7 +352,7 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
         except CaseUnavailable:
             pass
 
-    steady_off = anim_off_diffs[1:-1] if len(anim_off_diffs) >= 3 else anim_off_diffs
+    steady_off = anim_off_diffs if region is not None or len(anim_off_diffs) < 3 else anim_off_diffs[1:-1]
     if any(d["changed_pixels"] > 0 for d in steady_off):
         failure = CaseFailed("installed-app-continued-animating-under-reduced-motion")
         failure.observations = {

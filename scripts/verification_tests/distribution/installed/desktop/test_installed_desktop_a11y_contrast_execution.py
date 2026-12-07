@@ -180,9 +180,9 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
     def test_contrast_negative_controls_fail_closed(self):
         hc_state = {"value": "false"}
         low_hc = {
-            "text_sample_count": 1, "measured_count": 1, "background_sources": ["atspi_bg_color"],
-            "min_contrast": 2.1, "median_contrast": 2.1, "max_contrast": 2.1,
-            "aa_pass_count": 0, "aa_fail_count": 1, "samples": [],
+            "text_sample_count": 3, "measured_count": 3, "background_sources": ["atspi_bg_color"],
+            "min_contrast": 3.6, "median_contrast": 7.0, "max_contrast": 12.0,
+            "aa_pass_count": 2, "aa_fail_count": 1, "samples": [],
         }
         ok_def = {
             "text_sample_count": 1, "measured_count": 1, "background_sources": ["atspi_bg_color"],
