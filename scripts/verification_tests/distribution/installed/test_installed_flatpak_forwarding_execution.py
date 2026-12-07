@@ -338,7 +338,6 @@ class FlatpakFileForwardingTests(unittest.TestCase):
             mock.patch.object(desktop_flatpak, "_list_portal_documents", side_effect=fake_list_docs),
             mock.patch.object(desktop_flatpak, "_list_flatpak_instances", side_effect=fake_list_instances),
             mock.patch.object(desktop_flatpak, "_validate_exported_path", side_effect=fake_validate),
-            mock.patch.object(desktop_flatpak, "_cmdline_contains_path", return_value=True),
             mock.patch.object(
                 desktop_flatpak,
                 "_inspect_flatpak_editor_atspi",
@@ -369,7 +368,7 @@ class FlatpakFileForwardingTests(unittest.TestCase):
         self.assertEqual(kill_calls, ["inst-99"])
         self.assertEqual(unexport_calls, ["doc77"])
 
-        # Negative control: editor launches but never displays marker or title -> CaseFailed AND cleanup still runs!
+        # A concurrently launched editor without the fixture marker must remain running.
         captured_project.clear()
         kill_calls.clear()
         unexport_calls.clear()
@@ -385,7 +384,6 @@ class FlatpakFileForwardingTests(unittest.TestCase):
             mock.patch.object(desktop_flatpak, "_list_portal_documents", side_effect=fake_list_docs),
             mock.patch.object(desktop_flatpak, "_list_flatpak_instances", side_effect=fake_list_instances),
             mock.patch.object(desktop_flatpak, "_validate_exported_path", side_effect=fake_validate),
-            mock.patch.object(desktop_flatpak, "_cmdline_contains_path", return_value=False),
             mock.patch.object(
                 desktop_flatpak,
                 "_inspect_flatpak_editor_atspi",
@@ -413,7 +411,7 @@ class FlatpakFileForwardingTests(unittest.TestCase):
                 desktop_flatpak._exercise_installed_app_flatpak_editor_ui(
                     _FakeApp(), "/usr/bin/flatpak", editor, {}, 1000, timeout=1.0
                 )
-        self.assertEqual(kill_calls, ["inst-99"])
+        self.assertEqual(kill_calls, [])
         self.assertEqual(unexport_calls, ["doc77"])
 
         # Negative control: document-unexport returns non-zero after UI open -> CaseFailed
@@ -424,7 +422,6 @@ class FlatpakFileForwardingTests(unittest.TestCase):
             mock.patch.object(desktop_flatpak, "_list_portal_documents", side_effect=fake_list_docs),
             mock.patch.object(desktop_flatpak, "_list_flatpak_instances", side_effect=fake_list_instances),
             mock.patch.object(desktop_flatpak, "_validate_exported_path", side_effect=fake_validate),
-            mock.patch.object(desktop_flatpak, "_cmdline_contains_path", return_value=True),
             mock.patch.object(
                 desktop_flatpak,
                 "_inspect_flatpak_editor_atspi",
