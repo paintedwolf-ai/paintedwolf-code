@@ -25,7 +25,7 @@ Releases target **macOS 14 (Sonoma) or later on Apple Silicon** and **Linux on x
 
 Painted Wolf Code ships as a desktop app. Releases are published on the [Releases](https://github.com/paintedwolf-ai/paintedwolf-code/releases) page.
 
-Linux packages (`.deb`, `.rpm` and pacman) are published with signed apt, dnf and pacman repositories at `downloads.paintedwolf.dev`; a package installed from a file receives updates through the package manager once its repository is configured. The app never installs anything itself. It reports a newer release from its channel, and says whether the configured package source offers that release, rather than printing an upgrade command. Supported distribution releases are listed in the [Linux capability contract](docs/den.md#linux-capability-contract).
+Linux packages (`.deb`, `.rpm` and pacman) are published with signed apt, dnf and pacman repositories at `downloads.paintedwolf.dev`; a package installed from a file receives updates through the package manager once its repository is configured. The app never installs anything itself. It reports a newer release from its channel, and says whether the configured package source offers that release, rather than printing an upgrade command. Supported distribution releases are listed in the [Linux support matrix](packaging/linux/support-matrix.json).
 
 The package installs the engine under `/opt/painted-wolf-code`, the `pw` and `pw-logs` commands in `/usr/bin`, and a desktop entry; it needs kernel 6.2+, glibc 2.39+, and WebKitGTK 4.1 (2.44+). See [Linux packages](docs/dev-tasks.md#linux-packages).
 

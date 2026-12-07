@@ -2,7 +2,7 @@
 
 Source navigation turns a typed project location into an in-app open, reveal, or configured external-editor action without losing root, worker, revision, or encoding context.
 
-**See also:** [Files stage](files-stage.md) · [Den](den.md) · [Grounding](grounding.md) · [Search](search.md) · [Context menus](den-context-menus.md) · [In-view find](den-in-view-find.md)
+**See also:** [Files stage](files-stage.md) · [Den](den.md) · [Grounding](grounding.md) · [Search](search.md) · [Context menus](den-context-menus.md) · [In-view find](den.md#in-view-find)
 
 **Machine truth:** [`open-source.ts`](../lycaon-den/src/platform/navigation/open-source.ts) (Den's `openSourceLocation` orchestration and client-side path resolution) · [`open_external.rs`](../lycaon-den/src-tauri/src/open_external.rs) (editor and browser spawn, jail, scheme allowlist) · [`detect_editors/catalog.rs`](../lycaon-den/src-tauri/src/detect_editors/catalog.rs) (the editor catalog) · `/v1/projects/{id}/source/**` and `/v1/projects/{id}/source/definition` in [`docs/openapi/paths/projects`](openapi/paths/projects) · [`internal/sourceloc`](../lycaon/internal/sourceloc), [`internal/sourceref`](../lycaon/internal/sourceref), [`internal/navigationref`](../lycaon/internal/navigationref)
 

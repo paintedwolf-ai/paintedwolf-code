@@ -2,7 +2,7 @@
 
 Search is one system with two depths: Crossbar for fast navigation and actions, and a full stage for investigation, filtering, export, and mutation preview.
 
-**See also:** [Grounding](grounding.md) · [Projects](projects.md) · [Den](den.md) · [Source navigation](source-navigation.md) · [In-view find](den-in-view-find.md) · [Keyboard shortcuts](keyboard-shortcuts.md)
+**See also:** [Grounding](grounding.md) · [Projects](projects.md) · [Den](den.md) · [Source navigation](source-navigation.md) · [In-view find](den.md#in-view-find) · [Keyboard shortcuts](keyboard-shortcuts.md)
 
 **Machine truth:** [`lycaon/internal/search`](../lycaon/internal/search) (issue codes in `router.go`, budgets in `code_budget.go`, replace states in `replace.go`) · [`lycaon/internal/symbolsearch/search.go`](../lycaon/internal/symbolsearch/search.go) and [`sourceapi/symbol_search.go`](../lycaon/internal/api/sourceapi/symbol_search.go) (the symbol leg) · [`lycaon/internal/contribution`](../lycaon/internal/contribution) · [`lycaon-den/src/search/`](../lycaon-den/src/search) · OpenAPI search paths and schemas
 
