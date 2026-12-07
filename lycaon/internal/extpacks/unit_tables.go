@@ -3,7 +3,6 @@ package extpacks
 import (
 	"crypto/sha256"
 	"fmt"
-	"runtime"
 	"sort"
 	"sync"
 	"weak"
@@ -19,28 +18,29 @@ type unitTables struct {
 
 type unitTablesKey [sha256.Size]byte
 
-var sharedUnitTables sync.Map // unitTablesKey -> weak.Pointer[unitTables]
+var (
+	unitTablesMu     sync.Mutex
+	sharedUnitTables = map[unitTablesKey]weak.Pointer[unitTables]{}
+)
 
 // internUnitTables returns the live table equal to units, or adopts this one.
 // Catalogs never mutate their unit maps after Resolve returns.
 func internUnitTables(units, loaded map[string]UnitEffective) *unitTables {
 	key := unitTablesDigest(units)
-	fresh := &unitTables{units: units, loaded: loaded}
-	for {
-		pointer := weak.Make(fresh)
-		current, loadedEntry := sharedUnitTables.LoadOrStore(key, pointer)
-		if !loadedEntry {
-			runtime.AddCleanup(fresh, func(k unitTablesKey) {
-				sharedUnitTables.CompareAndDelete(k, pointer)
-			}, key)
-			return fresh
+	unitTablesMu.Lock()
+	defer unitTablesMu.Unlock()
+	// Distinct live tables are few; collected ones are dropped as they are found.
+	for k, pointer := range sharedUnitTables {
+		if pointer.Value() == nil {
+			delete(sharedUnitTables, k)
 		}
-		existing := current.(weak.Pointer[unitTables])
-		if shared := existing.Value(); shared != nil {
-			return shared
-		}
-		sharedUnitTables.CompareAndDelete(key, existing)
 	}
+	if shared := sharedUnitTables[key].Value(); shared != nil {
+		return shared
+	}
+	fresh := &unitTables{units: units, loaded: loaded}
+	sharedUnitTables[key] = weak.Make(fresh)
+	return fresh
 }
 
 // unitTablesDigest covers every field of every unit; loaded is the subset of

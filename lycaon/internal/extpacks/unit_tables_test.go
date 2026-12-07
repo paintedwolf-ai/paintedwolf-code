@@ -2,7 +2,9 @@ package extpacks
 
 import (
 	"reflect"
+	"runtime"
 	"testing"
+	"weak"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -30,5 +32,30 @@ func TestProjectCatalogsShareEqualUnitTables(t *testing.T) {
 	}
 	if disabled.HasLoaded("workflows/plan") || !catalogs[0].HasLoaded("workflows/plan") {
 		t.Fatal("shared unit maps changed which units each catalog loads")
+	}
+}
+
+// A table no catalog holds is dropped, so the shared set stays bounded by
+// the catalogs alive.
+func TestCollectedUnitTablesAreDropped(t *testing.T) {
+	units := map[string]UnitEffective{"guidance/collected": {ID: "guidance/collected", Status: UnitStatusLoaded}}
+	key := unitTablesDigest(units)
+	collected := weak.Make(&unitTables{})
+	runtime.GC()
+	if collected.Value() != nil {
+		t.Fatal("fixture table survived collection")
+	}
+	unitTablesMu.Lock()
+	sharedUnitTables[key] = collected
+	sharedUnitTables[unitTablesKey{1}] = collected
+	unitTablesMu.Unlock()
+
+	adopted := internUnitTables(units, units)
+	unitTablesMu.Lock()
+	_, stale := sharedUnitTables[unitTablesKey{1}]
+	live := sharedUnitTables[key].Value()
+	unitTablesMu.Unlock()
+	if stale || live != adopted || reflect.ValueOf(adopted.units).Pointer() != reflect.ValueOf(units).Pointer() {
+		t.Fatalf("collected tables were not replaced (stale entry kept=%t, adopted live=%t)", stale, live == adopted)
 	}
 }
