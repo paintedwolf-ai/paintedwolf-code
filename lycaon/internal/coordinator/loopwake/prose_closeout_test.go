@@ -2,8 +2,10 @@ package loopwake_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -43,5 +45,55 @@ func TestHostWakeCommittedProseKeepsWorkflowObligations(t *testing.T) {
 	})
 	if actionable(t.Context(), loopwake.HostWakeActionableInput{SessionID: "selection"}) != "" {
 		t.Fatal("committed prose suppressed an outstanding workflow obligation")
+	}
+}
+
+func TestExplicitPhaseEntryPromptAfterCommittedAnswer(t *testing.T) {
+	active := api.WorkflowRun{ID: "run", CurrentPhase: "review", Revision: 8, Status: api.WorkflowRunStatusRunning}
+	entry := &anchor.PhaseEntryPrompt{RunID: active.ID, PhaseID: active.CurrentPhase, Revision: active.Revision}
+	for _, tc := range []struct {
+		name   string
+		change func(*api.WorkflowRun)
+		want   api.WakeReason
+	}{
+		{name: "current entry"},
+		{name: "superseded revision", change: func(run *api.WorkflowRun) { run.Revision++ }, want: api.WakeReasonNonActionable},
+		{name: "different phase", change: func(run *api.WorkflowRun) { run.CurrentPhase = "approve" }, want: api.WakeReasonNonActionable},
+		{name: "replacement run", change: func(run *api.WorkflowRun) { run.ID = "replacement" }, want: api.WakeReasonNonActionable},
+		{name: "paused", change: func(run *api.WorkflowRun) { run.Status = api.WorkflowRunStatusPaused }, want: api.WakeReasonNonActionable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := active
+			if tc.change != nil {
+				tc.change(&run)
+			}
+			deps := loopwake.HostWakeActionableDeps{
+				GetMessages: func(context.Context, string) ([]api.Message, error) {
+					return []api.Message{{Role: api.MessageRoleAssistant, Kind: api.MessageKindDraft, Visibility: api.MessageVisibilityTranscript, DraftStatus: api.DraftStatusCommitted}}, nil
+				},
+				ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) { return &run, nil },
+			}
+			in := loopwake.HostWakeActionableInput{SessionID: "session", Wake: anchor.PhaseAdvanced, Env: anchor.Envelope{PhaseEntryPrompt: entry}}
+			if got := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != tc.want {
+				t.Fatalf("reason %q, want %q", got, tc.want)
+			}
+		})
+	}
+	in := loopwake.HostWakeActionableInput{SessionID: "session", Wake: anchor.PhaseAdvanced, Env: anchor.Envelope{PhaseEntryPrompt: entry}}
+	deps := loopwake.HostWakeActionableDeps{}
+	if got := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonLookupFailed {
+		t.Fatalf("missing reader: %q", got)
+	}
+	deps.ActiveRun = func(context.Context, string) (*api.WorkflowRun, error) { return nil, errors.New("read failed") }
+	if got := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonLookupFailed {
+		t.Fatalf("failed read: %q", got)
+	}
+	deps.ActiveRun = func(context.Context, string) (*api.WorkflowRun, error) { return nil, nil }
+	if got := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonNonActionable {
+		t.Fatalf("missing active run: %q", got)
+	}
+	deps.HasRequest = func(context.Context, string, []api.Message) bool { return false }
+	if got := loopwake.BuildHostWakeActionable(deps)(t.Context(), in); got != api.WakeReasonNoRequest {
+		t.Fatalf("missing request: %q", got)
 	}
 }
