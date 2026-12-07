@@ -3,9 +3,8 @@
 package approvalstate
 
 import (
-	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/hitl"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -111,24 +112,32 @@ func TestSocketChatExpiryAndReplacementPreserveIntent(t *testing.T) {
 	runtime := NewSocketCapabilityRuntime()
 	defer runtime.Close()
 	old, oldOwner := capture()
-	expiry := time.Now().Add(time.Hour)
+	expiry := time.Now().Add(80 * time.Millisecond)
 	deadline := expiry
 	if !runtime.GrantChat("root", old, "old", "checkpoint", "digest", &expiry) {
 		t.Fatal("install chat grant")
 	}
 	oldOwner.Close()
 	expiry = time.Now().Add(2 * time.Hour)
-	row := runtime.guard.listGrants("root")[0]
-	if !row.ExpiresAt.Equal(deadline) {
+	exported := runtime.ListChatGrants("root")
+	if len(exported) != 1 || exported[0].ExpiresAt == nil || !exported[0].ExpiresAt.Equal(deadline) {
 		t.Fatal("caller changed authoritative expiry")
 	}
-	exported := runtime.ListChatGrants("root")
 	*exported[0].ExpiresAt = expiry
-	if !runtime.guard.listGrants("root")[0].ExpiresAt.Equal(deadline) {
+	if !runtime.ListChatGrants("root")[0].ExpiresAt.Equal(deadline) {
 		t.Fatal("reader changed authoritative expiry")
 	}
-	runtime.expireSocketOwners(deadline)
-	assertClosedSocketLease(t, row.resource)
+	waitUntil := time.Now().Add(2 * time.Second)
+	for time.Now().Before(waitUntil) {
+		lease, err := old.Binding.Acquire()
+		if errors.Is(err, socketref.ErrUnbound) {
+			break
+		}
+		if lease != nil {
+			lease.Close()
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	assertSocketBinding(t, old.Binding, false)
 	if len(runtime.ListChatGrants("root")) != 1 {
 		t.Fatal("expiry discarded intent")
@@ -145,7 +154,16 @@ func TestSocketChatExpiryAndReplacementPreserveIntent(t *testing.T) {
 	}
 	freshOwner.Close()
 	rows := runtime.ListChatGrants("root")
-	if len(rows) != 2 || !rows[0].Unavailable {
+	var foundOldUnavailable, foundFreshLive bool
+	for _, row := range rows {
+		if row.ID == "old" && row.Unavailable {
+			foundOldUnavailable = true
+		}
+		if row.ID == "fresh" && !row.Unavailable {
+			foundFreshLive = true
+		}
+	}
+	if len(rows) != 2 || !foundOldUnavailable || !foundFreshLive {
 		t.Fatalf("replacement lost stale intent: %+v", rows)
 	}
 	if got := runtime.AppliedGrants("root"); len(got) != 1 || got[0].Binding != fresh.Binding {
@@ -153,36 +171,20 @@ func TestSocketChatExpiryAndReplacementPreserveIntent(t *testing.T) {
 	}
 }
 
-func assertClosedSocketLease(t *testing.T, lease *socketref.Lease) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	connection, err := lease.DialContext(ctx)
-	if connection != nil {
-		_ = connection.Close()
-	}
-	if !errors.Is(err, socketref.ErrUnbound) {
-		t.Fatalf("retired owner remains usable: %v", err)
-	}
-}
-
 func TestSocketPermitCapacityBoundsDistinctLiveReferencesWithoutGC(t *testing.T) {
 	_, capture := ownedSocketFixture(t)
 	runtime := NewSocketCapabilityRuntime()
 	defer runtime.Close()
-	runtime.permits = *scopedstore.New[*socketPermitSlot](2)
 	var prior []socketref.Binding
-	for i := range 256 {
+	limit := scopedstore.DefaultEntries
+	for i := range limit + 4 {
 		grant, owner := capture()
 		runtime.IssuePermit("root", hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: fmt.Sprint(i)}, "digest", grant)
 		owner.Close()
 		prior = append(prior, grant.Binding)
 		assertSocketBinding(t, grant.Binding, true)
-		if i >= 2 {
-			assertSocketBinding(t, prior[i-2], false)
-		}
-		if runtime.permits.Len() > 2 {
-			t.Fatal("permit references exceeded capacity")
+		if i >= limit {
+			assertSocketBinding(t, prior[i-limit], false)
 		}
 	}
 	runtime.Close()

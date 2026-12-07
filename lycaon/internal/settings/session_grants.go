@@ -132,6 +132,13 @@ func (s *sessionGrants) liveLocked(sessionID string, set map[string]hitl.Approva
 	out := make([]hitl.ApprovalGrant, 0, len(set))
 	for id, grant := range set {
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
+			s.closeSocketLeasesLocked(id)
+			if len(grant.SocketTargets()) > 0 {
+				grant.Unavailable = true
+				set[id] = grant
+				out = append(out, copySecretGrant(grant))
+				continue
+			}
 			delete(set, id)
 			delete(s.byID, id)
 			continue

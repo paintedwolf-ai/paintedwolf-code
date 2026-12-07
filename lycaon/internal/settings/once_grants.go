@@ -408,6 +408,11 @@ func (s *sessionGrants) expireSocketLeases(now time.Time) {
 		grant, exists := set[id]
 		if !exists || (grant.ExpiresAt != nil && !grant.ExpiresAt.After(now)) {
 			s.closeSocketLeasesLocked(id)
+			if exists {
+				grant.Unavailable = true
+				set[id] = grant
+				s.bySession.Store(sessionID, set)
+			}
 		}
 	}
 	s.scheduleSocketExpiryLocked()

@@ -114,6 +114,7 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 				}
 			case hitl.ApprovalGrantCategoryHost:
 				hs := hitl.HostSubjectFromPattern("*.example.test")
+				grant.Witness = hitl.BoundaryWitness(hostAction.Execution.Contained)
 				grant.Predicate = hitl.ApprovalGrantPredicate{
 					Category: hitl.ApprovalGrantCategoryHost, Pattern: "*.example.test",
 					Host: &hs,
