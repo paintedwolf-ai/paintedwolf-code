@@ -501,7 +501,7 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 		ParentSessionID: "sess-forensic",
 		WorkerName:      "swift-builder",
 		AgentType:       "implementer",
-		Status:          api.WorkerStatusComplete,
+		Status:          api.WorkerStatusPending,
 		MergeStatus:     api.WorkerMergeStatusPending,
 		Prompt:          "Implement router updates",
 		Brief:           "Implement router updates",
