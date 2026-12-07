@@ -4,7 +4,24 @@ import { setTranscriptSpacingForTest as setSpacing } from "./transcript-spacing-
 import { apiConfig, apiSeedSessionTranscript, bootstrapChatSession, liveChatStage, modelIndependentWebE2e as test, settledChatSessionId, transcriptMessages } from "./helpers.ts";
 import { animationsFinished, scrollSettled } from "./fixtures/settle.ts";
 
+const layoutEvents = new WeakMap<Page, string[]>();
+test.beforeEach(async ({ page }) => {
+  const events: string[] = [];
+  layoutEvents.set(page, events);
+  page.on("console", (message) => {
+    const line = message.text();
+    if (!line.startsWith("[den:scroll]")) return;
+    if (events.length >= 1500) events.shift();
+    events.push(line);
+  });
+  await page.addInitScript(() => localStorage.setItem("den:scroll-debug", "2"));
+});
+
 test.afterEach(async ({ page }, info) => {
+  await info.attach("scroll-layout-events", {
+    body: (layoutEvents.get(page) ?? []).join("\n"),
+    contentType: "text/plain",
+  });
   if (info.status === info.expectedStatus) return;
   const samples = await page.evaluate(() => {
     const trace = window as unknown as { __geometryTrace?: () => unknown; __geometryDetails?: () => unknown };
