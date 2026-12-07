@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -466,9 +467,6 @@ func TestUA04_I2_NativeGateAndBoundaryVerdictAgreement(t *testing.T) {
 						gc.name, tgt.name, tgt.path, nativeWrite, boundaryWrite, nativeWriteErr)
 				}
 
-				if tgt.name == "aws_creds" {
-					continue
-				}
 				_, nativeReadErr := projectpaths.ResolveRead(context.Background(), nil, tctx, tgt.path)
 				nativeRead := nativeReadErr == nil
 				boundaryRead := readRules.Verdict(confine.AccessRead, tgt.path).Allowed
@@ -567,7 +565,8 @@ func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
 }
 
 // TestUA04_NoProcessGlobalGrantSource verifies that two sessions in one process
-// with different grants get different verdicts for the same target.
+// with different grants get different verdicts for the same target, and that a
+// grant made in a root chat reaches a worker two levels down via RootSessionID.
 func TestUA04_NoProcessGlobalGrantSource(t *testing.T) {
 	f := newUA04Fixture(t)
 	ruleGate := newTestRuleGate(t)
@@ -576,27 +575,72 @@ func TestUA04_NoProcessGlobalGrantSource(t *testing.T) {
 		Path: f.outsideFile, Access: pathgrant.AccessWrite, Tree: false,
 	})
 
-	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "default")
+	registry := tools.NewDefaultRegistry()
+	var received tools.ToolContext
+	const probeTool = "mcp_ua04_session_probe"
+	testutil.FailErr(t, "register probe tool", registry.RegisterDefinition(tools.Definition{
+		Contract: toolcontract.External("fixture"),
+		Meta:     tools.ToolMeta{Name: probeTool, Description: "Capture invocation context", ArgsSchema: map[string]any{"type": "object"}},
+		Handler: func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+			received = tc
+			return "ok", nil
+		},
+	}))
+	exec := toolexecution.NewExecutor(nil, registry, "default")
 	exec.Boundary.SetPathGrantsSource(ruleGate.PathGrants)
 
-	tctxAlpha, cAlpha := boundaryAndNativeContext(t, ruleGate, "chat-alpha", "proj-iso", f.projectDir)
-	tctxBeta, cBeta := boundaryAndNativeContext(t, ruleGate, "chat-beta", "proj-iso", f.projectDir)
+	invokeAndCheck := func(t *testing.T, id tools.InvocationIdentity, wantAllowed bool) {
+		t.Helper()
+		received = tools.ToolContext{}
+		tc := tools.ToolContext{
+			Identity: id,
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "proj", Path: f.projectDir, IsPrimary: true}},
+				ActiveRootID: "proj",
+			},
+		}
+		_, err := exec.Invoke(t.Context(), probeTool, map[string]any{}, tc)
+		testutil.FailErr(t, "exec.Invoke", err)
 
-	if !confine.BoundaryOf(cAlpha).Filesystem.Verdict(confine.AccessWrite, f.outsideFile).Allowed {
-		t.Fatal("chat-alpha boundary denied its own file write grant")
-	}
-	if _, err := projectpaths.ResolveWrite(context.Background(), nil, tctxAlpha, f.outsideFile); err != nil {
-		t.Fatalf("chat-alpha native gate denied its own file write grant: %v", err)
-	}
-	if confine.BoundaryOf(cAlpha).Filesystem.Verdict(confine.AccessWrite, f.siblingFile).Allowed {
-		t.Fatal("chat-alpha literal file grant widened to sibling in boundary")
+		req := hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(received, nil))
+		c, ok := confine.ConfinementFor(req, "ua04_session_iso")
+		if !ok || c == nil {
+			t.Skip("confinement unavailable on this platform")
+		}
+		boundaryAllowed := confine.BoundaryOf(c).Filesystem.Verdict(confine.AccessWrite, f.outsideFile).Allowed
+		_, nativeErr := projectpaths.ResolveWrite(context.Background(), nil, received, f.outsideFile)
+		nativeAllowed := nativeErr == nil
+		if boundaryAllowed != wantAllowed {
+			t.Fatalf("session=%s parent=%s root=%s: boundary allowed=%v, want %v",
+				id.SessionID, id.ParentSessionID, id.RootSessionID, boundaryAllowed, wantAllowed)
+		}
+		if nativeAllowed != wantAllowed {
+			t.Fatalf("session=%s parent=%s root=%s: native allowed=%v (err=%v), want %v",
+				id.SessionID, id.ParentSessionID, id.RootSessionID, nativeAllowed, nativeErr, wantAllowed)
+		}
+		if confine.BoundaryOf(c).Filesystem.Verdict(confine.AccessWrite, f.siblingFile).Allowed {
+			t.Fatalf("session=%s: literal file grant widened to sibling in boundary", id.SessionID)
+		}
 	}
 
-	if confine.BoundaryOf(cBeta).Filesystem.Verdict(confine.AccessWrite, f.outsideFile).Allowed {
-		t.Fatal("chat-beta boundary inherited chat-alpha's grant")
-	}
-	if _, err := projectpaths.ResolveWrite(context.Background(), nil, tctxBeta, f.outsideFile); err == nil {
-		t.Fatal("chat-beta native gate inherited chat-alpha's grant")
-	}
-	_ = exec
+	t.Run("granted_chat", func(t *testing.T) {
+		invokeAndCheck(t, tools.InvocationIdentity{
+			SessionID: "chat-alpha", ProjectID: "proj-iso",
+		}, true)
+	})
+
+	t.Run("ungranted_chat_in_same_process", func(t *testing.T) {
+		invokeAndCheck(t, tools.InvocationIdentity{
+			SessionID: "chat-beta", ProjectID: "proj-iso",
+		}, false)
+	})
+
+	t.Run("worker_two_levels_below_granted_chat", func(t *testing.T) {
+		invokeAndCheck(t, tools.InvocationIdentity{
+			SessionID:       "worker-lvl2",
+			ParentSessionID: "worker-lvl1",
+			RootSessionID:   "chat-alpha",
+			ProjectID:       "proj-iso",
+		}, true)
+	})
 }

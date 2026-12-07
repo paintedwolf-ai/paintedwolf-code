@@ -75,11 +75,7 @@ func lookupGrantedAccess(tctx tools.ToolContext, abs string, write bool) (Access
 		return Access{Path: pathgrant.Canonical(access.Path), Tree: access.Tree}, true
 	}
 	if tctx.Files.PathGrantsSource != nil {
-		rootSession := strings.TrimSpace(tctx.Identity.ParentSessionID)
-		if rootSession == "" {
-			rootSession = strings.TrimSpace(tctx.Identity.SessionID)
-		}
-		for _, grant := range tctx.Files.PathGrantsSource(rootSession, strings.TrimSpace(tctx.Identity.ProjectID)) {
+		for _, grant := range tctx.Files.PathGrantsSource(tctx.ChatSessionID(), strings.TrimSpace(tctx.Identity.ProjectID)) {
 			if !grantPermitsTarget(grant, abs, reqAccess, protectedTarget) {
 				continue
 			}

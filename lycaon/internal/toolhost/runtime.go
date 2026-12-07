@@ -159,6 +159,9 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 
 	runtime.Authority.approvalGate = approvalGate
 	runtime.Authority.approvals = cfg.Approvals
+	if runtime.Authority.gateHandle != nil {
+		executor.Boundary.SetPathGrantsSource(runtime.Authority.gateHandle.PathGrants)
+	}
 	executor.Network.SetEgressPostureSource(runtime.Authority.ApprovalPosture)
 	reg, err := approvals.LoadRegistryStock()
 	if err != nil {
