@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+from contextlib import nullcontext
+from io import BytesIO
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+from linux_release.installed_cases import (
+    desktop,
+    desktop_a11y as a11y,
+    desktop_a11y_contrast as contrast,
+    desktop_a11y_media as media,
+    provider,
+    ui_adapter,
+)
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
+
+BINDING = {
+    "source_commit": "0" * 40,
+    "artifact": {"id": "native-deb-amd64.deb", "architecture": "amd64", "installation": "deb"},
+    "install_root": "/opt/painted-wolf-code",
+}
+
+
+def _solid_png(rgb: tuple[int, int, int], size: tuple[int, int] = (40, 20)) -> bytes | None:
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    buf = BytesIO()
+    Image.new("RGB", size, rgb).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _fake_app(session: dict | None = None):
+    app = MagicMock()
+    app.observations = {"session": session or {"Type": "x11", "Display": ":0"}}
+    app.__enter__.return_value = app
+    app.__exit__.return_value = False
+    app.streams.return_value = {"stdout": b"", "stderr": b""}
+    return app
+
+
+def _read_execution(root: Path, case: str) -> dict:
+    return json.loads((root / "accessibility" / case / "execution.json").read_text())
+
+
+class InstalledDesktopA11yContrastTests(unittest.TestCase):
+    def test_color_parsing_and_wcag_contrast_math(self):
+        self.assertEqual(contrast.parse_rgb_color("255,255,255"), (255, 255, 255))
+        self.assertEqual(contrast.parse_rgb_color("65535, 32768, 0"), (255, 128, 0))
+        self.assertEqual(contrast.parse_rgb_color("rgb(16, 32, 48)"), (16, 32, 48))
+        self.assertEqual(contrast.parse_rgb_color("#102030"), (16, 32, 48))
+        self.assertIsNone(contrast.parse_rgb_color(""))
+        self.assertIsNone(contrast.parse_rgb_color("not-a-color"))
+        self.assertIsNone(contrast.parse_rgb_color("70000,0,0"))
+
+        self.assertAlmostEqual(contrast.wcag_contrast_ratio((255, 255, 255), (0, 0, 0)), 21.0, places=2)
+        self.assertAlmostEqual(contrast.wcag_contrast_ratio((120, 120, 120), (120, 120, 120)), 1.0, places=2)
+        self.assertTrue(contrast._is_large_text({"size": "18pt", "weight": "400"}))
+        self.assertTrue(contrast._is_large_text({"size": "14pt", "weight": "700"}))
+        self.assertTrue(contrast._is_large_text({"size": "14pt", "weight": "bold"}))
+        self.assertFalse(contrast._is_large_text({"size": "12pt", "weight": "400"}))
+        self.assertFalse(contrast._is_large_text({}))
+
+    def test_measure_surface_contrast_uses_paired_fg_and_actual_bg_and_refuses_fg_only(self):
+        samples_with_bg = {
+            "text_samples": [
+                {
+                    "text": "Painted Wolf Code",
+                    "extents": {"x": 2, "y": 2, "w": 30, "h": 14},
+                    "default_attributes": {"fg-color": "240,240,240", "bg-color": "16,16,16", "size": "12pt", "weight": "400"},
+                }
+            ]
+        }
+        png = _solid_png((20, 20, 20))
+        with patch.object(a11y, "_collect_surface_metrics", return_value=samples_with_bg):
+            measured = contrast.measure_surface_contrast(MagicMock(), {}, screenshot_bytes=png or b"")
+        self.assertEqual(measured["measured_count"], 1)
+        self.assertGreater(measured["median_contrast"], 12.0)
+        self.assertEqual(measured["aa_fail_count"], 0)
+        expected_src = "rendered_screenshot" if png else "atspi_bg_color"
+        self.assertEqual(measured["background_sources"], [expected_src])
+
+        # Negative control: foreground-only (no screenshot and no bg-color) MUST fail closed
+        fg_only = {
+            "text_samples": [
+                {
+                    "text": "Foreground only",
+                    "extents": {"x": 0, "y": 0, "w": 20, "h": 10},
+                    "default_attributes": {"fg-color": "240,240,240", "size": "12pt"},
+                }
+            ]
+        }
+        with patch.object(a11y, "_collect_surface_metrics", return_value=fg_only), \
+                patch.object(contrast, "_capture_single_frame", return_value=None):
+            with self.assertRaisesRegex(CaseUnavailable, "contrast-background-measurement-unavailable"):
+                contrast.measure_surface_contrast(MagicMock(), {})
+
+        # Negative control: no visible text nodes fails
+        with patch.object(a11y, "_collect_surface_metrics", return_value={"text_samples": []}):
+            with self.assertRaisesRegex(CaseFailed, "contrast-no-visible-text-nodes"):
+                contrast.measure_surface_contrast(MagicMock(), {})
+
+    def test_contrast_and_reduced_motion_passes_end_to_end_and_restores_settings(self):
+        hc_state = {"value": "false"}
+        anim_state = {"value": "true"}
+        set_calls: list[tuple[str, str, str]] = []
+
+        def fake_get(_session, schema, key):
+            return hc_state["value"] if key == "high-contrast" else anim_state["value"]
+
+        def fake_set(_session, schema, key, value, **_kw):
+            set_calls.append((schema, key, value))
+            if key == "high-contrast":
+                hc_state["value"] = value
+            else:
+                anim_state["value"] = value
+
+        def fake_portal(_session, _schema, key):
+            val = hc_state["value"] if key == "high-contrast" else anim_state["value"]
+            return f"(<{val}>,)"
+
+        default_m = {
+            "text_sample_count": 2, "measured_count": 2, "background_sources": ["rendered_screenshot"],
+            "min_contrast": 6.2, "median_contrast": 7.1, "max_contrast": 8.0,
+            "aa_pass_count": 2, "aa_fail_count": 0, "samples": [],
+        }
+        hc_m = {
+            "text_sample_count": 2, "measured_count": 2, "background_sources": ["rendered_screenshot"],
+            "min_contrast": 11.4, "median_contrast": 14.2, "max_contrast": 17.0,
+            "aa_pass_count": 2, "aa_fail_count": 0, "samples": [],
+        }
+        frame_calls = [
+            [{"identical_bytes": False, "changed_pixels": 420}, {"identical_bytes": False, "changed_pixels": 310}, {"identical_bytes": False, "changed_pixels": 290}],
+            [{"identical_bytes": False, "changed_pixels": 50}, {"identical_bytes": True, "changed_pixels": 0}, {"identical_bytes": True, "changed_pixels": 0}],
+        ]
+        binding_with_anim = {**BINDING, "reduced_motion_animator": lambda _app: nullcontext()}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(a11y, "require_owned_guest"), \
+                    patch.object(a11y, "graphical_session", return_value={"Type": "x11", "Display": ":0"}), \
+                    patch.object(a11y, "_gsettings_get", side_effect=fake_get), \
+                    patch.object(a11y, "_gsettings_set", side_effect=fake_set), \
+                    patch.object(a11y, "_portal_read", side_effect=fake_portal), \
+                    patch.object(a11y, "InstalledApp", side_effect=lambda _b: _fake_app()), \
+                    patch.object(a11y, "DesktopUI", return_value=nullcontext(MagicMock())), \
+                    patch.object(a11y, "interactive_window", return_value={"visible": True}), \
+                    patch.object(contrast, "measure_surface_contrast", side_effect=[default_m, hc_m]), \
+                    patch.object(a11y, "_capture_frame_diffs", side_effect=frame_calls):
+                res = desktop.execute(binding_with_anim, "accessibility", "contrast-and-reduced-motion", root)
+            self.assertEqual(res["status"], "passed")
+            obs = _read_execution(root, "contrast-and-reduced-motion")["observations"]
+            self.assertTrue(obs["sub_assertions"]["contrast_fg_bg_verified"])
+            self.assertTrue(obs["sub_assertions"]["reduced_motion_comparison_verified"])
+            self.assertEqual(obs["contrast"]["high_contrast"]["median_contrast"], 14.2)
+            self.assertEqual(obs["reduced_motion"]["interaction_source"], "binding_animator")
+            self.assertEqual(hc_state["value"], "false")
+            self.assertEqual(anim_state["value"], "true")
+
+    def test_contrast_negative_controls_fail_closed(self):
+        hc_state = {"value": "false"}
+        low_hc = {
+            "text_sample_count": 1, "measured_count": 1, "background_sources": ["atspi_bg_color"],
+            "min_contrast": 2.1, "median_contrast": 2.1, "max_contrast": 2.1,
+            "aa_pass_count": 0, "aa_fail_count": 1, "samples": [],
+        }
+        ok_def = {
+            "text_sample_count": 1, "measured_count": 1, "background_sources": ["atspi_bg_color"],
+            "min_contrast": 6.0, "median_contrast": 6.0, "max_contrast": 6.0,
+            "aa_pass_count": 1, "aa_fail_count": 0, "samples": [],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(a11y, "require_owned_guest"), \
+                    patch.object(a11y, "graphical_session", return_value={"Type": "x11"}), \
+                    patch.object(a11y, "_gsettings_get", return_value="false"), \
+                    patch.object(a11y, "_gsettings_set", side_effect=lambda _s, _sc, _k, v, **_kw: hc_state.update(value=v)), \
+                    patch.object(a11y, "_portal_read", side_effect=lambda _s, _sc, _k: f"(<{hc_state['value']}>,)"), \
+                    patch.object(a11y, "InstalledApp", side_effect=lambda _b: _fake_app()), \
+                    patch.object(a11y, "DesktopUI", return_value=nullcontext(MagicMock())), \
+                    patch.object(a11y, "interactive_window", return_value={"visible": True}), \
+                    patch.object(contrast, "measure_surface_contrast", side_effect=[ok_def, low_hc]):
+                res = a11y.execute(BINDING, "accessibility", "contrast-and-reduced-motion", root)
+            self.assertEqual(res["status"], "failed")
+            self.assertEqual(_read_execution(root, "contrast-and-reduced-motion")["observations"]["reason"], "high-contrast-wcag-threshold-not-met")
+
+        # Stale portal that ignores high-contrast toggle fails closed
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(a11y, "require_owned_guest"), \
+                    patch.object(a11y, "graphical_session", return_value={"Type": "x11"}), \
+                    patch.object(a11y, "_gsettings_get", return_value="false"), \
+                    patch.object(a11y, "_gsettings_set"), \
+                    patch.object(a11y, "_portal_read", return_value="(<false>,)"), \
+                    patch.object(a11y, "InstalledApp", side_effect=lambda _b: _fake_app()), \
+                    patch.object(a11y, "DesktopUI", return_value=nullcontext(MagicMock())), \
+                    patch.object(a11y, "interactive_window", return_value={"visible": True}), \
+                    patch.object(contrast, "measure_surface_contrast", return_value=ok_def):
+                res = a11y.execute(BINDING, "accessibility", "contrast-and-reduced-motion", root)
+            self.assertEqual(res["status"], "failed")
+            self.assertEqual(_read_execution(root, "contrast-and-reduced-motion")["observations"]["reason"], "portal-did-not-reflect-high-contrast-toggle")
+
+    def test_repeatable_turn_animator_submits_and_waits_cleanly(self):
+        fake_provider = MagicMock()
+        fake_provider.__enter__.return_value = fake_provider
+        fake_provider.__exit__.return_value = False
+        fake_turn = MagicMock()
+        fake_turn.__enter__.return_value = fake_turn
+        fake_turn.__exit__.return_value = False
+        with patch.object(provider.ProviderFixture, "gui", return_value=fake_provider) as gui_mock, \
+                patch.object(ui_adapter, "GuiToolTurn", return_value=fake_turn):
+            with contrast._repeatable_turn_animator(MagicMock()) as entered:
+                self.assertIs(entered, fake_turn)
+                fake_turn.submit.assert_called_once()
+        gui_mock.assert_called_once()
+        fake_turn.wait.assert_called_once_with(timeout=30.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
