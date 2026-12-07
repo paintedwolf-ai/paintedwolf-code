@@ -8,14 +8,16 @@ import {
   registerOpenSourceSink,
   resetOpenSourceForTests,
 } from "../../platform/navigation/open-source.ts";
-import {
-  registerAddToChatHandler,
-} from "../../chat/composer/add-to-chat.ts";
 import { WorkerTranscript } from "./WorkerTranscript.tsx";
 
 const copyMock = vi.fn().mockResolvedValue(true);
-vi.mock("../../platform/clipboard.ts", () => ({
+vi.mock("../../utils/clipboard.ts", () => ({
   copyTextToClipboard: (...args: unknown[]) => copyMock(...args),
+}));
+
+const addToChatSpy = vi.fn().mockResolvedValue({ status: "added" });
+vi.mock("../../chat/composer/add-to-chat.ts", () => ({
+  addToChat: (...args: unknown[]) => addToChatSpy(...args),
 }));
 
 describe("WorkerTranscript selected-round detail (WW01)", () => {
@@ -23,6 +25,7 @@ describe("WorkerTranscript selected-round detail (WW01)", () => {
     setLycaonClientForTest(null);
     resetOpenSourceForTests();
     copyMock.mockClear();
+    addToChatSpy.mockClear();
   });
 
   it("shows round 1 summary, grounding, Copy job ID, Open evidence, Add to chat, and promotion-gated Open merged file with parent transcript unloaded", async () => {
@@ -35,9 +38,6 @@ describe("WorkerTranscript selected-round detail (WW01)", () => {
     registerOpenSourceProjectLookup(() => ({
       roots: [{ id: "root-1", path: "/repo", is_primary: true }],
     }));
-
-    const addToChatSpy = vi.fn().mockResolvedValue({ status: "added" });
-    const unregisterAdd = registerAddToChatHandler(addToChatSpy);
 
     const historyResponse: WorkerHistoryResponse = {
       worker_id: "rec-1",
@@ -62,7 +62,7 @@ describe("WorkerTranscript selected-round detail (WW01)", () => {
             envelope: "Round 1 host-persisted summary.",
             grounding: {
               traced: true,
-              checks: [{ kind: "file", target: "src/config.ts", status: "verified" }],
+              checks: [{ kind: "citation", target: "src/config.ts", status: "passed" }],
             },
           },
           created_at: "2026-12-01T00:00:00Z",
@@ -109,66 +109,62 @@ describe("WorkerTranscript selected-round detail (WW01)", () => {
       created_at: "2026-12-01T00:02:00Z",
     };
 
-    try {
-      render(() => (
-        <WorkerTranscript
-          workerId={worker.id}
-          workers={[worker]}
-          appStore={appStore}
-          projectDir="/repo"
-          rootRefs={[{ id: "root-1", path: "/repo", is_primary: true }]}
-        />
-      ));
+    render(() => (
+      <WorkerTranscript
+        workerId={worker.id}
+        workers={[worker]}
+        appStore={appStore}
+        projectDir="/repo"
+        rootRefs={[{ id: "root-1", path: "/repo", is_primary: true }]}
+      />
+    ));
 
-      await waitFor(() => {
-        expect(screen.getByTestId("worker-selected-round-summary").textContent).toBe(
-          "Round 2 host-persisted summary.",
-        );
-      });
+    await waitFor(() => {
+      expect(screen.getByTestId("worker-selected-round-summary").textContent).toBe(
+        "Round 2 host-persisted summary.",
+      );
+    });
 
-      // Round 2 is not promoted, so Open merged file is absent while Add to chat is present.
-      expect(screen.queryByTestId("worker-changed-path-open-merged")).toBeNull();
-      expect(screen.getByTestId("worker-changed-path-add-to-chat")).toBeTruthy();
+    // Round 2 is not promoted, so Open merged file is absent while Add to chat is present.
+    expect(screen.queryByTestId("worker-changed-path-open-merged")).toBeNull();
+    expect(screen.getByTestId("worker-changed-path-add-to-chat")).toBeTruthy();
 
-      // Switch to Round 1: shows Round 1's summary, grounding, Copy job ID for job-r1, Add to chat, and Open merged file.
-      fireEvent.click(screen.getByTestId("worker-round-select-1"));
-      await waitFor(() => {
-        expect(screen.getByTestId("worker-selected-round-summary").textContent).toBe(
-          "Round 1 host-persisted summary.",
-        );
-      });
+    // Switch to Round 1: shows Round 1's summary, grounding, Copy job ID for job-r1, Add to chat, and Open merged file.
+    fireEvent.click(screen.getByTestId("worker-round-select-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("worker-selected-round-summary").textContent).toBe(
+        "Round 1 host-persisted summary.",
+      );
+    });
 
-      expect(screen.getByTestId("worker-evidence-section").getAttribute("data-evidence-outcome")).toBe("traced");
+    expect(screen.getByTestId("worker-evidence-section").getAttribute("data-evidence-outcome")).toBe("traced");
 
-      fireEvent.click(screen.getByTestId("worker-detail-copy-job-id"));
-      expect(copyMock).toHaveBeenCalledWith("job-r1");
+    fireEvent.click(screen.getByTestId("worker-detail-copy-job-id"));
+    expect(copyMock).toHaveBeenCalledWith("job-r1");
 
-      fireEvent.click(screen.getByTestId("worker-changed-path-add-to-chat"));
-      expect(addToChatSpy).toHaveBeenCalledWith(
+    fireEvent.click(screen.getByTestId("worker-changed-path-add-to-chat"));
+    expect(addToChatSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "path-file",
+        projectId: "proj-1",
+        rootId: "root-1",
+        path: "src/config.ts",
+        name: "config.ts",
+      }),
+      expect.anything(),
+    );
+
+    fireEvent.click(screen.getByTestId("worker-changed-path-open-merged"));
+    await waitFor(() => {
+      expect(openSink).toHaveBeenCalledWith(
         expect.objectContaining({
-          kind: "path-file",
           projectId: "proj-1",
           rootId: "root-1",
           path: "src/config.ts",
-          name: "config.ts",
         }),
-        expect.anything(),
       );
-
-      fireEvent.click(screen.getByTestId("worker-changed-path-open-merged"));
-      await waitFor(() => {
-        expect(openSink).toHaveBeenCalledWith(
-          expect.objectContaining({
-            projectId: "proj-1",
-            rootId: "root-1",
-            path: "src/config.ts",
-          }),
-        );
-      });
-      expect(openSink.mock.calls[0]?.[0]).not.toHaveProperty("jobId");
-    } finally {
-      unregisterAdd();
-    }
+    });
+    expect(openSink.mock.calls[0]?.[0]).not.toHaveProperty("jobId");
   });
 
   it("offers Open reviewed checkpoint for reviewer workers", async () => {

@@ -11,10 +11,11 @@ import {
   resolveProjectFile,
   type ResolveProjectRoot,
 } from "../../api/project-path.ts";
-import { addToChat, type ChatDestination } from "../../chat/composer/add-to-chat.ts";
+import { addToChat } from "../../chat/composer/add-to-chat.ts";
+import type { ChatDestination } from "../../chat/composer/shared-composer-document.ts";
 import { workerShowsAcceptedBranchEdits } from "../../chat/worker/worker-branch-model.ts";
 import { workerReviewedResultHandle } from "../../chat/worker/worker-evidence-model.ts";
-import { copyTextToClipboard } from "../../platform/clipboard.ts";
+import { copyTextToClipboard } from "../../utils/clipboard.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
 import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
 
