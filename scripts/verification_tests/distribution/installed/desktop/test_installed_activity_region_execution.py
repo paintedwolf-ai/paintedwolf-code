@@ -8,21 +8,18 @@ from linux_release.installed_cases.records import CaseUnavailable
 
 
 class InstalledActivityRegionTests(unittest.TestCase):
-    def test_owned_busy_status_uses_edge_of_visible_text(self):
+    def test_owned_busy_status_uses_leading_icon_slot(self):
         ui = MagicMock()
-        window, status, other, label = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        window, status, other = MagicMock(), MagicMock(), MagicMock()
         status.getRole.return_value = other.getRole.return_value = ui.api.ROLE_STATUS_BAR
         other.getState().contains.return_value = False
         status.getState().contains.return_value = True
         status.queryComponent().getExtents.return_value = SimpleNamespace(x=200, y=48, width=420, height=18)
-        status.queryText.side_effect = NotImplementedError
-        label.queryText.return_value.characterCount = 7
-        label.queryText.return_value.getText.return_value = "W"
-        label.queryText.return_value.getCharacterExtents.return_value = (222, 50, 8, 14)
+        status.getAttributes.return_value = ["tag:p"]
         ui.windows.return_value = [({"pid": 23}, window)]
-        ui.descendants.side_effect = lambda node, _: [other, status] if node is window else [status, label]
+        ui.descendants.side_effect = lambda node, _: [other, status] if node is window else []
         with patch.object(region, "DesktopUI", return_value=nullcontext(ui)):
-            self.assertEqual(region.spinner_bounds(object()), (200, 48, 222, 66))
+            self.assertEqual(region.spinner_bounds(object()), (200, 48, 218, 66))
             ui.windows.assert_called_once()
 
     def test_rejects_multiple_activity_regions(self):
@@ -30,8 +27,7 @@ class InstalledActivityRegionTests(unittest.TestCase):
         status = MagicMock()
         status.getRole.return_value = ui.api.ROLE_STATUS_BAR
         status.queryComponent().getExtents.return_value = SimpleNamespace(x=3, y=4, width=180, height=20)
-        status.queryText.return_value.getText.return_value = "T"
-        status.queryText.return_value.getCharacterExtents.return_value = (15, 4, 10, 19)
+        status.getAttributes.return_value = ["tag:p"]
         window = object()
         ui.windows.return_value = [({"pid": 23}, window)]
         ui.descendants.side_effect = lambda node, _: [status, status] if node is window else [status]
