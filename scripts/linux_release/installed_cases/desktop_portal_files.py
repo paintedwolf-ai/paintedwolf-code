@@ -308,12 +308,8 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
 
 
 def _verify_portal_loss_fail_closed(binding: dict) -> dict:
-    """Verify clicking Open a folder without org.freedesktop.portal.Desktop fails closed without SIGABRT.
-
-    Implemented as a separate hook so live sessions can run an isolated no-portal D-Bus
-    probe and unit tests can inject broken-app negative controls (crash / missing error toast).
-    """
-    raise CaseUnavailable("isolated-no-portal-dbus-fixture-not-configured-in-session")
+    from .portal.unavailable import open_folder_without_portal
+    return open_folder_without_portal(binding)
 
 
 def execute_small_screen_folder_picker(binding: dict, root: Path) -> dict:
