@@ -8,7 +8,12 @@ import {
 } from "../../chat/checkpoint/approval-test-fixtures.ts";
 import { ApprovalCard } from "./ApprovalCard.tsx";
 import { checkpoint } from "./approval-card-test-fixtures.ts";
-import { middleTruncate, pathPrimaryButtonLabel, pathScopeSummary } from "./path-access-model.ts";
+import {
+  middleTruncate,
+  pathPrimaryButtonLabel,
+  pathScopeSummary,
+  truncatePathStart,
+} from "./path-access-model.ts";
 
 afterEach(cleanup);
 
@@ -236,6 +241,12 @@ describe("PathAccessCard (UA05 / D19)", () => {
     expect(pathScopeSummary(readFile, 1)).toBe("reads anything in `/harness/pw-ua/`");
     expect(pathScopeSummary(writeFile, 0)).toBe("writes to `/harness/pw-ua/notes.txt` only");
     expect(pathScopeSummary(writeFile, 1)).toBe("writes anything in `/harness/pw-ua/`");
+
+    const deep40 = "/" + Array.from({ length: 40 }, (_, i) => `dir${String(i).padStart(2, "0")}`).join("/");
+    const truncated = truncatePathStart(deep40);
+    expect(truncated.startsWith("…/")).toBe(true);
+    expect(truncated.endsWith("/dir39")).toBe(true);
+    expect(pathScopeSummary({ path: deep40, access: "write", folder: false }, 0)).toContain("/dir39` only");
 
     expect(pathPrimaryButtonLabel([writeFile], [0], "Allow once", "once")).toBe(
       "Allow notes.txt once",

@@ -105,11 +105,7 @@ export function useToolApprovalChoices(props: ApprovalCardProps) {
   const faceMeta = createMemo(() => {
     const option = recommended();
     if (!option) return undefined;
-    const expiry =
-      pathSubjects().length > 0 && option.rung === "once"
-        ? "for this action only"
-        : option.expires_when;
-    return copy.faceMeta(optionMeta(option), expiry);
+    return copy.faceMeta(optionMeta(option), option.expires_when);
   });
   const selectOption = (id: string) => {
     const option = options().find((candidate) => candidate.id === id);
