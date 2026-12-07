@@ -1,0 +1,106 @@
+"""Observe and approve the fixed offline native Nix rehearsal's one-shot GUI action."""
+import json
+from pathlib import Path
+import re
+import shlex
+import sys
+import time
+
+from .approval import selection
+from .desktop_ui import DesktopUI
+from .nix_workflows import SCRIPT, SOCKET
+from .profile_observer import _database, identifier
+from .records import CaseUnavailable
+
+
+def fixed_nix_command(turn, arguments):
+    # Import the native inputs lazily because the caller also imports this adapter.
+    from .package_development import native_nix_client, native_source_target
+    if set(arguments) != {'command', 'capability_request'} or arguments['capability_request'] != {'host_execution': True}:
+        raise ValueError('offline Nix rehearsal requires its single host-execution request')
+    argv = shlex.split(arguments['command'])
+    script = turn.project / 'nix-workflow.py'
+    if (len(argv) != 8 or argv[:2] != [str(Path(sys.executable).resolve()), str(script)]
+            or script.resolve(strict=True) != script or script.read_text() != SCRIPT
+            or argv[3] != SOCKET or not re.fullmatch('[0-9a-f]{32}', argv[4])
+            or argv[5] not in ('daemon', 'develop') or arguments['command'] != shlex.join(argv)):
+        raise ValueError('Nix approval is outside the fixed offline rehearsal')
+    program = native_nix_client()
+    inputs = native_source_target(turn.app.binding, program) if argv[5] == 'develop' else ('', '')
+    if argv[2] != str(program) or tuple(argv[6:]) != inputs:
+        raise ValueError('Nix approval differs from the validated native inputs')
+
+
+def pending(turn, arguments):
+    with _database(turn.app) as db:
+        records = db.execute(
+            "SELECT id,session_id,kind,CASE WHEN length(CAST(payload_json AS BLOB))<=131072 "
+            "THEN payload_json END FROM checkpoints WHERE status='pending' LIMIT 2").fetchall()
+        if not records:
+            return None
+        if len(records) != 1 or records[0][1:3] != (turn.session_id, 'tool_approval'):
+            raise ValueError('expected one pending desktop checkpoint for the owned Nix session')
+        checkpoint, session, kind, raw = records[0]
+        payload = json.loads(raw)
+        call_id = payload['tool_call_id']
+        calls = db.execute(
+            "SELECT call.value FROM messages AS m, json_each(CASE WHEN length(CAST(m.tool_calls_json AS BLOB))"
+            "<=131072 THEN m.tool_calls_json END) AS call WHERE m.session_id=? AND m.role='assistant' "
+            "AND json_extract(call.value,'$.id')=? LIMIT 2", (session, call_id)).fetchall()
+        approval = {'tool_call_id': call_id, 'plan': payload['approval_plan'],
+                    'joined_count': payload.get('joined_count', 1),
+                    'joined_tool_call_ids': payload.get('joined_tool_call_ids')}
+        item = {'id': checkpoint, 'session_id': session, 'kind': kind, 'status': 'pending', 'tool_approval': approval}
+        _, option = selection(item, session, [json.loads(row[0]) for row in calls], arguments)
+        label = next(row['title'] for row in approval['plan']['options'] if row['id'] == option)
+        if not isinstance(label, str) or not label.strip() or len(label) > 128:
+            raise ValueError('offline Nix one-shot option has no bounded visible title')
+        return checkpoint, option, label
+
+
+def resolved(turn, checkpoint, option):
+    with _database(turn.app) as db:
+        row = db.execute(
+            "SELECT status,resolved_by,resolved_by_person_id,CASE WHEN length(CAST(result_json AS BLOB))"
+            "<=65536 THEN result_json END FROM checkpoints WHERE id=? AND session_id=? AND kind='tool_approval'",
+            (checkpoint, turn.session_id)).fetchone()
+    if row is None:
+        raise ValueError('owned Nix checkpoint vanished')
+    if row[0] == 'pending':
+        return False
+    if row[:2] != ('approved', 'human') or not row[2]:
+        raise ValueError('owned Nix checkpoint was not approved by a person')
+    identifier(row[2])
+    result = json.loads(row[3])
+    decision = result.get('tool', result)
+    if decision.get('Approved') is not True or decision.get('OptionID') != option or decision.get('GrantIDs'):
+        raise ValueError('Nix GUI decision differs from the one-shot option')
+    return True
+
+
+def approve_nix_host_once(turn, arguments):
+    fixed_nix_command(turn, arguments)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        candidate = pending(turn, arguments)
+        if candidate:
+            break
+        time.sleep(0.1)
+    else:
+        raise CaseUnavailable('the fixed offline Nix GUI turn has no pending checkpoint')
+    checkpoint, option, label = candidate
+    with DesktopUI(turn.app) as ui:
+        button = ui.find(ui.api.ROLE_PUSH_BUTTON, label)
+        if pending(turn, arguments) != candidate:
+            raise ValueError('offline Nix approval changed before its visible one-shot decision')
+        action = button.queryAction()
+        if action.nActions != 1 or action.doAction(0) is not True:
+            raise ValueError('offline Nix one-shot button refused its action')
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if resolved(turn, checkpoint, option):
+            receipt = {'checkpoint_id': checkpoint, 'option_id': option, 'status': 'approved', 'via': 'atspi_ui'}
+            turn.observations['host_execution_approval'] = receipt
+            return receipt
+        time.sleep(0.1)
+    raise CaseUnavailable('visible Nix one-shot decision did not resolve its checkpoint')
