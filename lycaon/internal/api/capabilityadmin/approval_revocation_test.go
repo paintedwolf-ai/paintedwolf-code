@@ -55,7 +55,7 @@ func wireHostEgressEnforcement(t *testing.T, gate hitl.ApprovalGate) {
 	})
 }
 
-func assertLocalPortEnforcement(t *testing.T, listenRT *approvalstate.SandboxPortGrantRuntime, chatID, projectDir string, wantPort int, wantAllowed bool) {
+func assertLocalPortEnforcement(t *testing.T, listenRT *approvalstate.SandboxPortGrantRuntime, chatID, projectDir string, wantPort uint16, wantAllowed bool) {
 	t.Helper()
 	ok, ports := listenRT.SessionPorts(chatID)
 	req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
