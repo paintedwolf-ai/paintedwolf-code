@@ -48,11 +48,17 @@ for (const scale of [1, 53 / 17]) {
         running: false, active_ms: 3000, work_ms: 3000, settled_at: "1970-01-01T00:00:03Z" };
       await route.fulfill({ response, json: data });
     });
+    const walkSummaryLoaded = page.waitForResponse(
+      (response) => response.url().includes("/source/walk-summary?") && response.ok(),
+      { timeout: 30_000 },
+    );
     await page.reload();
     await expectShellReady(page);
     await activateProject(page, project.id);
     await openSessionRow(page, session);
     const stage = liveChatStage(page);
+    await expect(stage.locator(`[data-msg-id="${next}"]`)).toBeVisible({ timeout: 30_000 });
+    await walkSummaryLoaded;
     const review = stage.getByTestId("turn-walk-card");
     await expect(review).toBeVisible();
     const reserve = await page.evaluate(async (value) => {
