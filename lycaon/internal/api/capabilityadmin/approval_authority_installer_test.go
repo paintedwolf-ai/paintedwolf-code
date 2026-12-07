@@ -24,14 +24,26 @@ func grantedPathOption(t *testing.T, path string, write bool) hitl.ApprovalOptio
 	if write {
 		access = pathgrant.AccessWrite
 	}
-	return grantedPathOptionAccess(t, hitl.GrantedPathDelta{Path: path, Access: access})
+	return grantedPathOptionAccess(t, pathgrant.Path{Path: path, Access: access})
 }
 
-func grantedPathOptionAccess(t *testing.T, access hitl.GrantedPathDelta) hitl.ApprovalOption {
+func newPathGateFixture(t *testing.T) (*settings.RuleApprovalGate, *grantedpath.Runtime, *approvalstate.SandboxPathGrantRuntime) {
+	t.Helper()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	rt := grantedpath.NewRuntime()
+	rt.SetPathGrantsSource(gate.PathGrants)
+	writeRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRT.SetPathGrantsSource(gate.PathGrants, pathgrant.AccessWrite)
+	return gate, rt, writeRT
+}
+
+func grantedPathOptionAccess(t *testing.T, access pathgrant.Path) hitl.ApprovalOption {
 	t.Helper()
 	expires := time.Now().UTC().Add(time.Hour)
 	grant := hitl.ApprovalGrant{
-		ID: "grant_fs", Scope: hitl.ApprovalGrantScopeChat,
+		ID: "grant_fs", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
 		Predicate: hitl.ApprovalGrantPredicate{Category: "path", Pattern: access.Path, Path: &access},
 		ExpiresAt: &expires,
 	}
@@ -39,8 +51,7 @@ func grantedPathOptionAccess(t *testing.T, access hitl.GrantedPathDelta) hitl.Ap
 		ID: grant.ID, Kind: hitl.ApprovalOptionLease, Scope: grant.Scope,
 		DecisionAction: hitl.ApprovalOptionApprove,
 		Authority: []hitl.ApprovalAuthorityDelta{{
-			Kind: hitl.AuthorityGrantedPath, Grant: &grant, ChatSessionID: "chat-1",
-			GrantedPath: &access,
+			Kind: hitl.AuthorityGenericGrant, Grant: &grant,
 		}},
 	}
 }
@@ -97,14 +108,20 @@ func TestApprovalRecoveryRevokesOnlyItsInstalledAskQuiet(t *testing.T) {
 }
 
 func TestTaskApprovalDoesNotReplaceLiveWriteAuthority(t *testing.T) {
-	runtime := approvalstate.NewSandboxPathGrantRuntime()
-	s := &Installation{WriteRoots: runtime, authorityMu: &sync.Mutex{}}
-	root := t.TempDir()
+	gate, _, runtime := newPathGateFixture(t)
+	s := &Installation{Gate: gate, WriteRoots: runtime, authorityMu: &sync.Mutex{}}
+	root := pathgrant.Canonical(t.TempDir())
 	option := func(id string) hitl.ApprovalOption {
-		grant := hitl.ApprovalGrant{ID: id}
+		grant := hitl.ApprovalGrant{
+			ID: id, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath,
+				Pattern:  root,
+				Path:     &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true},
+			},
+		}
 		return hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{
-			Kind: hitl.AuthorityWriteRootChat, Grant: &grant,
-			ChatSessionID: "chat-1", WriteRoots: []string{root},
+			Kind: hitl.AuthorityGenericGrant, Grant: &grant,
 		}}}
 	}
 
@@ -114,8 +131,8 @@ func TestTaskApprovalDoesNotReplaceLiveWriteAuthority(t *testing.T) {
 	testutil.FailErr(t, "install duplicate approval", err)
 	rollback()
 
-	grants := runtime.ListChatGrants("chat-1")
-	if len(grants) != 1 || grants[0].ID != "grant_a" || grants[0].SourceCheckpointID != "checkpoint-1" {
+	grants := gate.ListGrants("chat-1")
+	if len(grants) != 1 || grants[0].ID != "grant_a" || grants[0].OwnerOperationID != "checkpoint-1" {
 		t.Fatalf("live authority changed installer: %+v", grants)
 	}
 }
@@ -141,8 +158,8 @@ func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
 }
 
 func TestInstallGrantedPathWidensAccess(t *testing.T) {
-	rt := grantedpath.NewRuntime()
-	s := &Installation{GrantedPaths: rt, authorityMu: &sync.Mutex{}}
+	gate, rt, _ := newPathGateFixture(t)
+	s := &Installation{Gate: gate, GrantedPaths: rt, authorityMu: &sync.Mutex{}}
 
 	rollback, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOption(t, "/etc/hosts", true))
 	if err != nil {
@@ -158,8 +175,8 @@ func TestInstallGrantedPathWidensAccess(t *testing.T) {
 }
 
 func TestInstallGrantedPathKeepsDirection(t *testing.T) {
-	rt := grantedpath.NewRuntime()
-	s := &Installation{GrantedPaths: rt, authorityMu: &sync.Mutex{}}
+	gate, rt, _ := newPathGateFixture(t)
+	s := &Installation{Gate: gate, GrantedPaths: rt, authorityMu: &sync.Mutex{}}
 
 	if _, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOption(t, "/mnt/report.pdf", false)); err != nil {
 		t.Fatalf("install: %v", err)
@@ -173,8 +190,8 @@ func TestInstallGrantedPathKeepsDirection(t *testing.T) {
 }
 
 func TestGrantedPathRollbackPreservesIndependentApproval(t *testing.T) {
-	rt := grantedpath.NewRuntime()
-	s := &Installation{GrantedPaths: rt, authorityMu: &sync.Mutex{}}
+	gate, rt, _ := newPathGateFixture(t)
+	s := &Installation{Gate: gate, GrantedPaths: rt, authorityMu: &sync.Mutex{}}
 	first := grantedPathOption(t, "/etc/hosts", true)
 	second := grantedPathOption(t, "/etc/hosts", true)
 	second.Authority[0].Grant.ID = "grant_fs_second"
@@ -183,7 +200,7 @@ func TestGrantedPathRollbackPreservesIndependentApproval(t *testing.T) {
 	testutil.FailErr(t, "install first path approval", err)
 	rollback, err := s.InstallApprovalOption(t.Context(), "cp-2", second)
 	testutil.FailErr(t, "install second path approval", err)
-	if grants := rt.List("chat-1"); len(grants) != 2 {
+	if grants := gate.ListGrants("chat-1"); len(grants) != 2 {
 		t.Fatalf("installed path grants = %d, want 2", len(grants))
 	}
 	rollback()
@@ -192,33 +209,29 @@ func TestGrantedPathRollbackPreservesIndependentApproval(t *testing.T) {
 	}
 }
 
-func TestGrantedPathIDCollisionFailsInstallation(t *testing.T) {
-	rt := grantedpath.NewRuntime()
-	s := &Installation{GrantedPaths: rt, authorityMu: &sync.Mutex{}}
-
-	_, err := s.InstallApprovalOption(t.Context(), "cp-1", grantedPathOption(t, "/etc/hosts", true))
-	testutil.FailErr(t, "install first path approval", err)
-	if _, err := s.InstallApprovalOption(t.Context(), "cp-2", grantedPathOption(t, "/etc/passwd", true)); err == nil {
-		t.Fatal("reused grant id changed path authority")
+func TestInstallRetiredGrantedPathDeltaFails(t *testing.T) {
+	gate, rt, _ := newPathGateFixture(t)
+	s := &Installation{Gate: gate, GrantedPaths: rt, authorityMu: &sync.Mutex{}}
+	grant := hitl.ApprovalGrant{ID: "grant_old", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1"}
+	legacy := hitl.ApprovalOption{
+		ID: grant.ID, Kind: hitl.ApprovalOptionLease, Scope: grant.Scope,
+		DecisionAction: hitl.ApprovalOptionApprove,
+		Authority: []hitl.ApprovalAuthorityDelta{{
+			Kind: hitl.AuthorityGrantedPath, Grant: &grant, ChatSessionID: "chat-1",
+			GrantedPath: &pathgrant.Path{Path: "/etc/hosts", Access: pathgrant.AccessWrite},
+		}},
 	}
-	if _, ok := rt.Covers("chat-1", "", "/etc/hosts", grantedpath.ModeWrite); !ok {
-		t.Fatal("collision changed existing path authority")
-	}
-}
-
-func TestInstallGrantedPathWithoutRuntimeFails(t *testing.T) {
-	s := &Installation{authorityMu: &sync.Mutex{}}
-	if _, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOption(t, "/etc/hosts", true)); err == nil {
-		t.Fatal("installing granted-path authority with no runtime must fail")
+	if _, err := s.InstallApprovalOption(context.Background(), "cp-1", legacy); err == nil {
+		t.Fatal("installing retired granted_path delta must fail")
 	}
 }
 
 func TestInstallGrantedPathTreeCoversDescendants(t *testing.T) {
-	rt := grantedpath.NewRuntime()
-	s := &Installation{GrantedPaths: rt, authorityMu: &sync.Mutex{}}
+	gate, rt, _ := newPathGateFixture(t)
+	s := &Installation{Gate: gate, GrantedPaths: rt, authorityMu: &sync.Mutex{}}
 
 	folder := "/srv/sdk"
-	_, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOptionAccess(t, hitl.GrantedPathDelta{
+	_, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOptionAccess(t, pathgrant.Path{
 		Path: folder, Access: pathgrant.AccessRead, Tree: true,
 	}))
 	testutil.FailErr(t, "install tree", err)

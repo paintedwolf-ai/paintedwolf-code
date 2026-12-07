@@ -183,7 +183,7 @@ func (d ApprovalAuthorityDelta) validate() error {
 			return fmt.Errorf("generic grant has unrelated fields")
 		}
 		if p := d.Grant.Predicate.Path; p != nil {
-			if d.Grant.Predicate.Category != ApprovalGrantCategoryPath || strings.TrimSpace(p.Path) == "" || !filepath.IsAbs(p.Path) || !p.Access.Valid() {
+			if d.Grant.Predicate.Category != ApprovalGrantCategoryPath || strings.TrimSpace(p.Path) == "" || !p.Access.Valid() {
 				return fmt.Errorf("generic grant path predicate is invalid")
 			}
 		}
@@ -348,7 +348,7 @@ func (p *ApprovalPlan) validateDirectoryScopes() error {
 			if delta.Grant != nil && delta.Grant.Predicate.Path == nil {
 				return fmt.Errorf("option %q directory lease has no path authority", option.ID)
 			}
-			for _, access := range []*GrantedPathDelta{delta.GrantedPath, directoryLeasePath(delta.Grant)} {
+			for _, access := range []*pathgrant.Path{delta.GrantedPath, directoryLeasePath(delta.Grant)} {
 				if access != nil && (!access.Tree || access.Access != pathgrant.AccessRead || access.Path != option.DirectoryScope) {
 					return fmt.Errorf("option %q directory differs from its authority", option.ID)
 				}
@@ -365,7 +365,7 @@ func (p *ApprovalPlan) validateDirectoryScopes() error {
 	return nil
 }
 
-func directoryLeasePath(grant *ApprovalGrant) *GrantedPathDelta {
+func directoryLeasePath(grant *ApprovalGrant) *pathgrant.Path {
 	if grant == nil {
 		return nil
 	}

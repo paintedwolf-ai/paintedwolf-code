@@ -13,7 +13,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -63,7 +62,7 @@ func TestGlobFilesMatchConfinedLogicalPaths(t *testing.T) {
 			}
 		})
 	}
-	tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{
+	tc.Files.ApprovedFileAccess = []pathgrant.Path{
 		{Path: fspath.CanonicalPath(outside), Access: pathgrant.AccessRead},
 		{Path: fspath.CanonicalPath(filepath.Join(outside, "o.go")), Access: pathgrant.AccessRead},
 	}
