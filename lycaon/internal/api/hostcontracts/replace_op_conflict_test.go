@@ -41,17 +41,12 @@ func TestApplySearchReplacementBusyPathReturnsSourcePathBusyAndRecovers(t *testi
 		t.Fatalf("expected dirty draft before replace, got %+v", updatedDoc)
 	}
 
-	previewW := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, "/v1/search/replace/preview", wire.SearchReplacePreviewRequest{
+	preview := awaitSearchReplacementPreview(t, f, wire.SearchReplacePreviewRequest{
 		Query:           "alpha",
 		Replacement:     "beta",
 		OriginProjectID: f.Project.ID,
 		CaseSensitive:   true,
 	})
-	if previewW.Code != http.StatusOK {
-		t.Fatalf("preview status = %d body = %s", previewW.Code, previewW.Body.String())
-	}
-	var preview wire.SearchReplacePreviewResponse
-	testutil.FailErr(t, "decode preview", json.Unmarshal(previewW.Body.Bytes(), &preview))
 	if len(preview.Files) != 1 || preview.Files[0].Path != "content.txt" {
 		t.Fatalf("unexpected preview files: %+v", preview.Files)
 	}
@@ -130,4 +125,27 @@ func TestApplySearchReplacementBusyPathReturnsSourcePathBusyAndRecovers(t *testi
 	if string(gotAfter) != string(wantAfter) {
 		t.Fatalf("disk bytes after recovery = %q, want %q", gotAfter, wantAfter)
 	}
+}
+
+// The public preview route can report preparing while its content generation
+// catches up, even after the file inventory has settled.
+func awaitSearchReplacementPreview(t *testing.T, f contractfixture.SourceContentFixture, req wire.SearchReplacePreviewRequest) wire.SearchReplacePreviewResponse {
+	t.Helper()
+	var preview wire.SearchReplacePreviewResponse
+	testutil.WaitFor(t, "search replacement preview becomes ready", func() bool {
+		w := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, "/v1/search/replace/preview", req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("preview status = %d body = %s", w.Code, w.Body.String())
+		}
+		preview = wire.SearchReplacePreviewResponse{}
+		testutil.FailErr(t, "decode preview", json.Unmarshal(w.Body.Bytes(), &preview))
+		if preview.State == wire.SearchReplacePreviewPreparing {
+			return false
+		}
+		if preview.State != wire.SearchReplacePreviewReady {
+			t.Fatalf("preview did not become ready: %s", w.Body.String())
+		}
+		return true
+	})
+	return preview
 }

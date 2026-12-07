@@ -49,17 +49,12 @@ func TestReplaceApplyReopenPreservesDirtyDraftVersionAndRestore(t *testing.T) {
 	}
 
 	// 2. Preview and apply replacement across files via public HTTP routes.
-	previewW := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, "/v1/search/replace/preview", wire.SearchReplacePreviewRequest{
+	preview := awaitSearchReplacementPreview(t, f, wire.SearchReplacePreviewRequest{
 		Query:           "alpha",
 		Replacement:     "beta",
 		OriginProjectID: f.Project.ID,
 		CaseSensitive:   true,
 	})
-	if previewW.Code != http.StatusOK {
-		t.Fatalf("preview status = %d body = %s", previewW.Code, previewW.Body.String())
-	}
-	var preview wire.SearchReplacePreviewResponse
-	testutil.FailErr(t, "decode preview", json.Unmarshal(previewW.Body.Bytes(), &preview))
 	if len(preview.Files) != 1 {
 		t.Fatalf("preview files = %+v", preview.Files)
 	}
