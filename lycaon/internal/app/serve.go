@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -75,8 +76,9 @@ type ServeApp struct {
 	// recovery holds every registered startup recovery entry.
 	recovery *bootrecovery.Registry
 
-	projects clisocket.Projects
-	eventPub *events.Publisher
+	projects     clisocket.Projects
+	eventPub     *events.Publisher
+	approvalGate hitl.ApprovalGate
 }
 
 const (
