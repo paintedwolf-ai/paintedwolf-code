@@ -10,9 +10,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestApprovedWriteRootDirectoryCreatesBeforeInstallingGrant(t *testing.T) {
@@ -120,13 +124,20 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 		dirB := filepath.Join(dirA, "B")
 		fileF := filepath.Join(dirB, "f")
 
-		s := &Installation{WriteRoots: approvalstate.NewSandboxPathGrantRuntime(), authorityMu: &sync.Mutex{}}
+		g, _, writeRT := newPathGateFixture(t)
+		s := &Installation{Gate: g, WriteRoots: writeRT, authorityMu: &sync.Mutex{}}
 		delta := hitl.ApprovalAuthorityDelta{
-			Kind:          hitl.AuthorityWriteRootChat,
-			Grant:         &hitl.ApprovalGrant{ID: "grant-nested"},
-			ChatSessionID: "chat",
-			// Approved at rung above A (base).
-			WriteRoots: []string{base},
+			Kind: hitl.AuthorityGenericGrant,
+			Grant: &hitl.ApprovalGrant{
+				ID:            "grant-nested",
+				Scope:         hitl.ApprovalGrantScopeChat,
+				ChatSessionID: "chat",
+				Predicate: hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryPath,
+					Pattern:  base,
+					Path:     &pathgrant.Path{Path: base, Access: pathgrant.AccessWrite, Tree: true},
+				},
+			},
 			CreateDirectories: []hitl.ApprovedWriteRootCreation{
 				{Path: dirA, ParentIdentity: parentID},
 				{Path: dirB},
@@ -151,9 +162,13 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 		if info.Mode().Perm() != wantFileMode {
 			t.Fatalf("%s mode = %o, want %o (0666 less umask)", fileF, info.Mode().Perm(), wantFileMode)
 		}
+		if grants := g.ListGrants("chat"); len(grants) != 1 {
+			t.Fatalf("installed grants = %d, want 1", len(grants))
+		}
 
-		// Restart requires fresh review (simulated with a fresh runtime).
-		restarted := &Installation{WriteRoots: approvalstate.NewSandboxPathGrantRuntime(), authorityMu: &sync.Mutex{}}
+		// Restart requires fresh review (simulated with a fresh gate).
+		rg, _, rWrite := newPathGateFixture(t)
+		restarted := &Installation{Gate: rg, WriteRoots: rWrite, authorityMu: &sync.Mutex{}}
 		restoreCtx := hitl.WithRestoringChatGrant(t.Context())
 		if _, err := restarted.InstallApprovalOption(restoreCtx, "cp-restore", hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}); err == nil {
 			t.Fatal("restore unexpectedly succeeded without fresh review")
@@ -171,12 +186,20 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 		dirB := filepath.Join(dirA, "B")
 		fileF := filepath.Join(dirB, "f")
 
-		s := &Installation{WriteRoots: approvalstate.NewSandboxPathGrantRuntime(), authorityMu: &sync.Mutex{}}
+		g, _, writeRT := newPathGateFixture(t)
+		s := &Installation{Gate: g, WriteRoots: writeRT, authorityMu: &sync.Mutex{}}
 		delta := hitl.ApprovalAuthorityDelta{
-			Kind:          hitl.AuthorityWriteRootChat,
-			Grant:         &hitl.ApprovalGrant{ID: "grant-nested-2"},
-			ChatSessionID: "chat",
-			WriteRoots:    []string{dirA},
+			Kind: hitl.AuthorityGenericGrant,
+			Grant: &hitl.ApprovalGrant{
+				ID:            "grant-nested-2",
+				Scope:         hitl.ApprovalGrantScopeChat,
+				ChatSessionID: "chat",
+				Predicate: hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryPath,
+					Pattern:  dirA,
+					Path:     &pathgrant.Path{Path: dirA, Access: pathgrant.AccessWrite, Tree: true},
+				},
+			},
 			CreateDirectories: []hitl.ApprovedWriteRootCreation{
 				{Path: dirA, ParentIdentity: parentID},
 				{Path: dirB},
@@ -195,4 +218,88 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 			t.Fatalf("changed file contents = %q, want %q", string(raw), "written")
 		}
 	})
+}
+
+// TestNativePathOffersCreateNestedParentsAndFileAtRung0Rung1AndRoot exercises
+// the production GrantedPathOffers -> InstallApprovalOption route for writing
+// A/B/f with A missing at rung 0 (A/B/f), rung 1 (A/B), and "/".
+func TestNativePathOffersCreateNestedParentsAndFileAtRung0Rung1AndRoot(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+
+	// Measure process umask.
+	probe := filepath.Join(base, "umask-probe")
+	pf, err := os.OpenFile(probe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	testutil.FailErr(t, "create umask probe", err)
+	testutil.FailErr(t, "close umask probe", pf.Close())
+	probeInfo, err := os.Lstat(probe)
+	testutil.FailErr(t, "stat umask probe", err)
+	wantFileMode := probeInfo.Mode().Perm()
+	testutil.FailErr(t, "remove umask probe", os.Remove(probe))
+
+	for _, rungName := range []string{"rung0_file", "rung1_parent", "root_slash"} {
+		t.Run(rungName, func(t *testing.T) {
+			sub := filepath.Join(base, rungName)
+			testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o755))
+			dirA := filepath.Join(sub, "A")
+			dirB := filepath.Join(dirA, "B")
+			fileF := filepath.Join(dirB, "f")
+
+			action := hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{fileF}},
+				Scope:      hitl.ActionScope{SessionID: "chat", ProjectID: "proj", ProjectDir: t.TempDir()},
+			}
+			offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: fileF, Mode: gate.ModeWrite, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsWrite}, nil)
+			var wantPath string
+			switch rungName {
+			case "rung0_file":
+				wantPath = fileF
+			case "rung1_parent":
+				wantPath = dirB
+			case "root_slash":
+				wantPath = string(filepath.Separator)
+			}
+			var chosen *hitl.ApprovalGrantOffer
+			for i := range offers {
+				if offers[i].Rung == hitl.ApprovalRungChat && offers[i].Grant.Predicate.Path != nil && offers[i].Grant.Predicate.Path.Path == wantPath {
+					chosen = &offers[i]
+					break
+				}
+			}
+			if chosen == nil {
+				t.Fatalf("missing chat offer for rung %q (%q)", rungName, wantPath)
+			}
+
+			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+			testutil.FailErr(t, "approval store", err)
+			inst := &Installation{
+				Gate:        settings.NewRuleApprovalGate(store, settingstest.EmptySources()),
+				authorityMu: &sync.Mutex{},
+			}
+			undo, err := inst.InstallApprovalOption(t.Context(), "cp-"+rungName, hitl.GrantOption(*chosen))
+			testutil.FailErr(t, "install native offer", err)
+			if grants := inst.Gate.ListGrants("chat"); len(grants) != 1 {
+				t.Fatalf("installed grants = %d, want 1", len(grants))
+			}
+
+			for _, d := range []string{dirA, dirB} {
+				info, err := os.Lstat(d)
+				testutil.FailErr(t, "stat dir "+d, err)
+				if !info.IsDir() {
+					t.Fatalf("%s is not a directory", d)
+				}
+			}
+			info, err := os.Lstat(fileF)
+			testutil.FailErr(t, "stat file "+fileF, err)
+			if !info.Mode().IsRegular() || info.Size() != 0 || info.Mode().Perm() != wantFileMode {
+				t.Fatalf("%s: mode=%v size=%d, want empty regular file mode %o", fileF, info.Mode(), info.Size(), wantFileMode)
+			}
+
+			// Rollback removes all unchanged created entries.
+			undo()
+			if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
+				t.Fatalf("dir A still exists after rollback: %v", err)
+			}
+		})
+	}
 }

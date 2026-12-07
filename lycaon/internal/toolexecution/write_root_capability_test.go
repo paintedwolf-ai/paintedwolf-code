@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -82,7 +83,9 @@ func TestRedirectReviewRefreshesAnExistingNarrowGrant(t *testing.T) {
 		t.Fatal("redirect asked for a broader root")
 		return PathPreflightResult{}, nil
 	})
-	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", target, parent)
+	subject, err := pathgrant.OutputRedirectSubject(target)
+	testutil.FailErr(t, "redirect subject", err)
+	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", subject)
 	testutil.FailErr(t, "refresh grant", err)
 	if len(tc.Files.GrantedWriteRoots) != 1 || tc.Files.GrantedWriteRoots[0] != target {
 		t.Fatalf("refreshed grants = %v", tc.Files.GrantedWriteRoots)

@@ -11,6 +11,55 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 )
 
+func realizeApprovedCreations(
+	ctx context.Context,
+	entries []hitl.ApprovedWriteRootCreation,
+	roots []string,
+) (map[string]string, map[string]bool, func(), error) {
+	createdIDs := make(map[string]string, len(entries))
+	createdFiles := make(map[string]bool, len(entries))
+	var undos []func()
+	undoEntries := func() {
+		for i := len(undos) - 1; i >= 0; i-- {
+			undos[i]()
+		}
+	}
+	for _, entry := range entries {
+		if createdIDs[entry.Path] != "" || !creationCoveredByRoots(entry, roots) {
+			undoEntries()
+			return nil, nil, nil, fmt.Errorf("creation entry is not covered by approved write roots")
+		}
+		parentID := entry.ParentIdentity
+		if parentID == "" {
+			parentID = createdIDs[filepath.Dir(entry.Path)]
+		}
+		id, undo, err := realizeApprovedEntry(ctx, entry, parentID)
+		if err != nil {
+			undoEntries()
+			return nil, nil, nil, err
+		}
+		createdIDs[entry.Path] = id
+		if entry.File {
+			createdFiles[entry.Path] = true
+		}
+		if undo != nil {
+			undos = append(undos, undo)
+		}
+	}
+	return createdIDs, createdFiles, undoEntries, nil
+}
+
+func creationCoveredByRoots(entry hitl.ApprovedWriteRootCreation, roots []string) bool {
+	for _, root := range roots {
+		if confine.PathAtOrUnder(entry.Path, root) {
+			return true
+		}
+		if !entry.File && confine.PathAtOrUnder(root, entry.Path) {
+			return true
+		}
+	}
+	return false
+}
 func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreation, parentID string) (string, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return "", nil, err

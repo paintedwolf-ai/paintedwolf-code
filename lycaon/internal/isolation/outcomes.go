@@ -36,6 +36,7 @@ const (
 	PathDenialNonHumanRejected   PathDenialCause = "nonhuman_rejected"
 	PathDenialApprovalRule       PathDenialCause = "approval_rule"
 	PathDenialControlPlanePolicy PathDenialCause = "control_plane_policy"
+	PathDenialPathTooLong        PathDenialCause = "path_too_long"
 )
 
 // Agent isolation outcome codes.
@@ -58,6 +59,7 @@ const (
 	CodeLoopbackConnectDenied              = "SANDBOX_LOOPBACK_CONNECT_DENIED"
 	CodeLoopbackConnectRequestInvalid      = "SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID"
 	CodeReadPathDenied                     = "SANDBOX_READ_PATH_DENIED"
+	CodePathTooLong                        = "SANDBOX_PATH_TOO_LONG"
 	CodeSocketPathDenied                   = "SANDBOX_SOCKET_PATH_DENIED"
 	CodeSocketPermitRequired               = "SANDBOX_SOCKET_PERMIT_REQUIRED"
 	CodeSocketPathChanged                  = "SANDBOX_SOCKET_PATH_CHANGED"
@@ -107,6 +109,7 @@ var outcomes = [...]Outcome{
 	{CodeLoopbackConnectDenied, DispositionHumanDecision},
 	{CodeLoopbackConnectRequestInvalid, DispositionRetry},
 	{CodeReadPathDenied, DispositionHumanDecision},
+	{CodePathTooLong, DispositionRetry},
 	{CodeSocketPathDenied, DispositionHumanDecision},
 	{CodeSocketPathChanged, DispositionRetry},
 	{CodeSocketPermitRequired, DispositionRetry},

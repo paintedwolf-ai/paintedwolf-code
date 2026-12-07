@@ -28,10 +28,27 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	if b == nil || b.Checkpoints == nil || b.ReadRuntime == nil {
 		return out, nil
 	}
-	proposed := pathgrant.Canonical(in.ProposedReadPath)
-	if proposed == "" {
+	var pathSubject pathgrant.Subject
+	var subErr error
+	switch {
+	case in.Subject != nil:
+		pathSubject = *in.Subject
+	case in.AfterRefusal:
+		pathSubject, subErr = pathgrant.BoundaryRefusalSubject(in.ProposedReadPath, pathgrant.AccessRead, false)
+	default:
+		pathSubject, subErr = pathgrant.CapabilityRequestSubject(in.ProposedReadPath, pathgrant.AccessRead)
+	}
+	if pathgrant.IsPathTooLong(subErr) {
+		return command.SandboxReadPathResult{
+			Denied:           true,
+			DenialCause:      isolation.PathDenialPathTooLong,
+			ProposedReadPath: in.ProposedReadPath,
+		}, nil
+	}
+	if subErr != nil {
 		return out, nil
 	}
+	proposed := pathSubject.Path
 	if confine.ControlPlanePathDenied(proposed, false, in.SessionScratchRoot, in.SessionOutputRoot) {
 		if !in.AfterRefusal && in.ToolCallID != "" {
 			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessRead, in.ControlPlaneScope)
@@ -126,7 +143,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		}
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, proposed, decision)
+	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision)
 }
 
 func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPaths []string) bool {
@@ -175,16 +192,18 @@ func (b *WriteRootCheckpointBroker) SessionReadPathsForProject(ctx context.Conte
 func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 	ctx context.Context, review sandboxPathReview,
 	in command.SandboxReadPathAsk,
-	invokingSessionID, rootSessionID, projectDir, proposed string,
+	invokingSessionID, rootSessionID, projectDir string,
+	pathSubject pathgrant.Subject,
 	decision *gate.Decision,
 ) (command.SandboxReadPathResult, error) {
+	proposed := pathSubject.Path
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.ReadRuntime, Checkpoints: b.Checkpoints, Authz: b.Authz,
 		InvokingSessionID: invokingSessionID, Key: proposed, ToolCallID: in.ToolCallID,
 		ProjectID: in.ProjectID, Tool: "read_path",
 		AskFamily: authzledger.AskFamilyReadPath, CheckpointLabel: "read-path",
 		BuildCard: func() (sandboxAskCard, error) {
-			return b.buildReadPathCard(in, invokingSessionID, rootSessionID, projectDir, proposed, decision)
+			return b.buildReadPathCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision)
 		},
 	})
 	if err != nil || !resolved.Answered {
@@ -207,9 +226,11 @@ func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 
 func (b *WriteRootCheckpointBroker) buildReadPathCard(
 	in command.SandboxReadPathAsk,
-	invokingSessionID, rootSessionID, projectDir, proposed string,
+	invokingSessionID, rootSessionID, projectDir string,
+	pathSubject pathgrant.Subject,
 	decision *gate.Decision,
 ) (sandboxAskCard, error) {
+	proposed := pathSubject.Path
 	summary := sandboxAskCommandSummary(in.Command)
 	grantAction := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
@@ -228,18 +249,6 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 				Roots:     projectRoots(projectDir),
 			}),
 		},
-	}
-	inputKind := pathgrant.InputCapabilityRequest
-	if in.AfterRefusal {
-		inputKind = pathgrant.InputBoundaryRefusal
-	}
-	pathSubject, err := pathgrant.BuildSubject(pathgrant.SubjectRequest{
-		Kind:   inputKind,
-		Path:   in.ProposedReadPath,
-		Access: pathgrant.AccessRead,
-	})
-	if err != nil {
-		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
 	}
 	var band api.ConsequenceBand
 	var code api.ConsequenceCode

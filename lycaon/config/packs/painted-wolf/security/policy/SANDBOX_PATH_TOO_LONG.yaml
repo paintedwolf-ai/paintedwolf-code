@@ -1,0 +1,20 @@
+spec_version: "1.0"
+id: SANDBOX_PATH_TOO_LONG
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SANDBOX_PATH_TOO_LONG"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:sandbox_capability
+message: canonical path exceeds maximum grant length
+what: The canonical path exceeds the 1023-byte limit for filesystem access grants.
+cause: Filesystem boundary rules cannot express a canonical path longer than 1023 bytes.
+why: ''
+fix: Use a shorter path or work within a shallower directory.
+instead: ''
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command

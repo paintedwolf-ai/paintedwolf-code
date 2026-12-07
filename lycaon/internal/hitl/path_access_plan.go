@@ -619,7 +619,11 @@ func compilePathSubjects(action ProposedAction, req CheckpointRequest) []pathgra
 				break
 			}
 		}
-		if subj, err := pathgrant.FileToolSubject(raw, p.Access, p.Tree); err == nil {
+		tool := strings.TrimSpace(action.Invocation.Tool)
+		if p.Tree && tool == "" {
+			tool = "list_dir"
+		}
+		if subj, err := pathgrant.FileToolSubject(tool, raw, p.Access, nil); err == nil {
 			return []pathgrant.Subject{subj}
 		}
 	}
@@ -628,12 +632,11 @@ func compilePathSubjects(action ProposedAction, req CheckpointRequest) []pathgra
 		access = pathgrant.AccessWrite
 	}
 	tool := strings.TrimSpace(action.Invocation.Tool)
-	folder := tool == "mkdir" || tool == "list_dir"
 	if tool == "write" || tool == "edit" || tool == "mkdir" {
 		access = pathgrant.AccessWrite
 	}
 	for _, f := range action.Invocation.Files {
-		if subj, err := pathgrant.FileToolSubject(f, access, folder); err == nil {
+		if subj, err := pathgrant.FileToolSubject(tool, f, access, nil); err == nil {
 			return []pathgrant.Subject{subj}
 		}
 	}
