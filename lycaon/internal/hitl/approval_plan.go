@@ -180,10 +180,11 @@ type ApprovalSocketTarget struct {
 	ResolvedPath string            `json:"resolved_path"`
 }
 
-// ApprovedWriteRootCreation binds a new directory to its reviewed parent.
+// ApprovedWriteRootCreation binds a new directory or empty file to its reviewed parent.
 type ApprovedWriteRootCreation struct {
 	Path           string `json:"path"`
-	ParentIdentity string `json:"parent_identity"`
+	ParentIdentity string `json:"parent_identity,omitempty"`
+	File           bool   `json:"file,omitempty"`
 }
 
 // ApprovalControlPlaneAccess binds one-use access to its project and reviewed entry.

@@ -42,17 +42,18 @@ func TestApprovedFileOpensOnlyTheReviewedEntryAndDoesNotReplaceIt(t *testing.T) 
 	root := t.TempDir()
 	parent := approvedTestIdentity(t, root)
 	loc := Location{Root: root, Rel: "reviewed"}
-	if _, err := CreateApprovedFile(loc, ""); !errors.Is(err, ErrInvalidPath) {
+	if _, _, err := CreateApprovedFile(loc, "", 0o600); !errors.Is(err, ErrInvalidPath) {
 		t.Fatalf("create without parent review = %v, want invalid path", err)
 	}
-	entry, err := CreateApprovedFile(loc, parent)
+	entry, undo, err := CreateApprovedFile(loc, parent, 0o600)
 	testutil.FailErr(t, "create approved file", err)
 	path := filepath.Join(root, loc.Rel)
 	testutil.FailErr(t, "save file content", os.WriteFile(path, []byte("reviewed"), 0o600))
-	if _, err := CreateApprovedFile(loc, parent); !errors.Is(err, os.ErrExist) {
+	if _, _, err := CreateApprovedFile(loc, parent, 0o600); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("repeat create = %v, want existing file error", err)
 	}
-
+	// Undo must keep a file that was modified after creation.
+	undo()
 	file, err := OpenApprovedFileRead(loc, parent, entry)
 	testutil.FailErr(t, "open reviewed file", err)
 	raw, readErr := io.ReadAll(file)
@@ -68,6 +69,46 @@ func TestApprovedFileOpensOnlyTheReviewedEntryAndDoesNotReplaceIt(t *testing.T) 
 			_ = file.Close()
 		}
 		t.Fatalf("open with unrelated entry identity = %v, want changed predicate", err)
+	}
+}
+
+func TestApprovedFileModeFollowsUmaskAndUndoRemovesUnchanged(t *testing.T) {
+	root := t.TempDir()
+	parent := approvedTestIdentity(t, root)
+
+	// Measure the process umask by creating a probe file with 0666.
+	probe := filepath.Join(root, "umask-probe")
+	f, err := os.OpenFile(probe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	testutil.FailErr(t, "create umask probe", err)
+	testutil.FailErr(t, "close umask probe", f.Close())
+	probeInfo, err := os.Lstat(probe)
+	testutil.FailErr(t, "stat umask probe", err)
+	wantOrdinaryPerm := probeInfo.Mode().Perm()
+
+	ordLoc := Location{Root: root, Rel: "ordinary.txt"}
+	_, undoOrd, err := CreateApprovedFile(ordLoc, parent, 0o666)
+	testutil.FailErr(t, "create ordinary approved file", err)
+	ordInfo, err := os.Lstat(filepath.Join(root, ordLoc.Rel))
+	testutil.FailErr(t, "stat ordinary approved file", err)
+	if ordInfo.Mode().Perm() != wantOrdinaryPerm {
+		t.Fatalf("ordinary file mode = %o, want %o (0666 less umask)", ordInfo.Mode().Perm(), wantOrdinaryPerm)
+	}
+	undoOrd()
+	if _, err := os.Lstat(filepath.Join(root, ordLoc.Rel)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unchanged file still exists after undo: %v", err)
+	}
+
+	secLoc := Location{Root: root, Rel: "secret.key"}
+	_, undoSec, err := CreateApprovedFile(secLoc, parent, 0o600)
+	testutil.FailErr(t, "create secret approved file", err)
+	secInfo, err := os.Lstat(filepath.Join(root, secLoc.Rel))
+	testutil.FailErr(t, "stat secret approved file", err)
+	if secInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("secret file mode = %o, want 0600", secInfo.Mode().Perm())
+	}
+	undoSec()
+	if _, err := os.Lstat(filepath.Join(root, secLoc.Rel)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unchanged secret file still exists after undo: %v", err)
 	}
 }
 
