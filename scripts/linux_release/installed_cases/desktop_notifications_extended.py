@@ -27,6 +27,7 @@ import time
 from .app import InstalledApp
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .records import CaseFailed, CaseUnavailable, retain
+from .ui_adapter import dismiss_first_run_gate
 
 EXTENDED_NOTIFICATION_CASES = frozenset({
     ("notifications", "activation-token-and-chat"),
@@ -472,8 +473,13 @@ def _open_notifications_settings_and_trigger(app: InstalledApp, *, open_settings
     targets = {"Send test notification": "clicked_send_test"}
     if open_settings:
         targets.update({"Notifications": "opened_notifications_tab", "Settings": "opened_settings"})
-    deadline = time.monotonic() + 25
     with DesktopUI(app) as ui:
+        if open_settings:
+            onboarding = dismiss_first_run_gate(ui)
+            if onboarding:
+                steps["onboarding"] = onboarding
+        deadline = time.monotonic() + 25
+        visible_controls = set()
         roles = {ui.api.ROLE_PUSH_BUTTON, ui.api.ROLE_PAGE_TAB, ui.api.ROLE_TOGGLE_BUTTON}
         while app.process.poll() is None and time.monotonic() < deadline:
             controls = {}
@@ -481,8 +487,12 @@ def _open_notifications_settings_and_trigger(app: InstalledApp, *, open_settings
                 for _, window in ui.windows(deadline):
                     for node in ui.descendants(window, deadline):
                         label = node.name
-                        if label in targets and node.getRole() in roles and ui.visible(node):
-                            controls.setdefault(label, []).append(node)
+                        role = node.getRole()
+                        if role in roles and ui.visible(node):
+                            if label and len(visible_controls) < 64:
+                                visible_controls.add((int(role), label[:100]))
+                            if label in targets:
+                                controls.setdefault(label, []).append(node)
             except CaseUnavailable as error:
                 steps["inventory_error"] = str(error)
                 break
@@ -506,6 +516,8 @@ def _open_notifications_settings_and_trigger(app: InstalledApp, *, open_settings
                 if target == "Notifications":
                     targets.pop("Settings", None)
             time.sleep(0.1)
+        if not steps["clicked_send_test"]:
+            steps["observed_controls"] = sorted(visible_controls)
     return steps
 
 
