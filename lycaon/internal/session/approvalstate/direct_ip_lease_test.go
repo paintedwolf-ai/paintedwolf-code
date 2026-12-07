@@ -120,12 +120,13 @@ func TestDirectIPLeaseRevokeAndForget(t *testing.T) {
 
 func TestApprovedDirectIPLeasesOutliveStop(t *testing.T) {
 	rt := NewDirectIPCapabilityRuntime()
-	for i := range maxDirectIPRunGrants + 8 {
+	const leaseCount = 40
+	for i := range leaseCount {
 		lease := testLease("action-"+string(rune('a'+i%26))+string(rune('0'+i/26)), "req", "conf")
 		rt.GrantChat("root", lease, "grant_"+lease.ActionDigest, "cp", nil)
 	}
 	rt.ReleaseRun("root")
-	if got := len(rt.ListChatGrants("root")); got != maxDirectIPRunGrants+8 {
+	if got := len(rt.ListChatGrants("root")); got != leaseCount {
 		t.Fatalf("lease count after Stop = %d, want every approved lease", got)
 	}
 }

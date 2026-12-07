@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -214,6 +215,11 @@ func socketPaths(option hitl.ApprovalOption) []string {
 		for _, socket := range delta.Sockets {
 			paths = append(paths, socket.ApprovedPath, socket.ResolvedPath)
 		}
+		if delta.Grant != nil {
+			for _, socket := range delta.Grant.SocketTargets() {
+				paths = append(paths, socket.ApprovedPath, socket.ResolvedPath)
+			}
+		}
 	}
 	return paths
 }
@@ -226,7 +232,9 @@ func chatOptionID(t *testing.T, row *hitl.StoredCheckpoint) string {
 	testutil.FailErr(t, "decode display plan", json.Unmarshal(raw, &plan))
 	for _, option := range plan.Options {
 		for _, delta := range option.Authority {
-			if delta.Kind == hitl.AuthoritySocketChat && option.Rung == hitl.ApprovalRungChat {
+			if option.Rung == hitl.ApprovalRungChat &&
+				(delta.Kind == hitl.AuthoritySocketChat ||
+					(delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && delta.Grant.Predicate.Socket != nil)) {
 				return option.ID
 			}
 		}
@@ -325,7 +333,7 @@ func assertNativeSocketRoundTrip(t *testing.T, path string) {
 	replayed := &nativeInstallRecorder{}
 	replaying.manager.Authority.SetApprovalAuthorityInstaller(replayed)
 	testutil.FailErr(t, "replay chat grants", replaying.manager.Authority.RestoreChatGrants(ctx))
-	if len(replayed.installed) != 0 || len(replayed.unavailable) != 1 || replayed.unavailable[0].Delta.Kind != hitl.AuthoritySocketChat {
+	if len(replayed.installed) != 0 || len(replayed.unavailable) != 1 || replayed.unavailable[0].Delta.Kind != hitl.AuthorityGenericGrant {
 		t.Fatalf("replayed %d active grants and %d unavailable intents", len(replayed.installed), len(replayed.unavailable))
 	}
 	for _, installed := range socketPaths(hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{replayed.unavailable[0].Delta}}) {
@@ -467,8 +475,11 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 	socketRequest.ApprovalPlan = socketPlan
 	grant := hitl.ApprovalGrant{
 		ID: "grant_protected", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: sessionID, ProjectID: testdbseed.DefaultProjectID,
-		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: protected},
-		Title:     hitl.TitleAllowForThisChat, Coverage: "protected path", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different path is requested",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath, Pattern: protected,
+			Path: &pathgrant.Path{Path: protected, Access: pathgrant.AccessRead},
+		},
+		Title: hitl.TitleAllowForThisChat, Coverage: "protected path", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different path is requested",
 	}
 	widening := &gate.Decision{Primary: api.GateCapabilityWidening, Posture: gate.PostureBalanced, Cited: []gate.Fact{{Gate: api.GateCapabilityWidening, Key: "path", Value: "protected path", Source: "host"}}}
 	primary, cited, reasons := hitl.PresentDecision(widening)
@@ -478,7 +489,7 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 		[]hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
 			ID: grant.ID, Rung: hitl.ApprovalRungChat, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage,
 			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Grant: grant,
-			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityReadPathChat, Grant: &grant, ChatSessionID: sessionID, ReadPaths: []string{protected}}},
+			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &grant}},
 		})}, hitl.FaceContext{})
 	testutil.FailErr(t, "build native read review", err)
 	readRequest := socketRequest
@@ -503,6 +514,14 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 	for _, delta := range installer.installed[0].Authority {
 		for _, target := range delta.Sockets {
 			sockets = append(sockets, target.ApprovedPath, target.ResolvedPath)
+		}
+		if delta.Grant != nil {
+			for _, target := range delta.Grant.SocketTargets() {
+				sockets = append(sockets, target.ApprovedPath, target.ResolvedPath)
+			}
+			if delta.Grant.Predicate.Path != nil {
+				reads = append(reads, delta.Grant.Predicate.Path.Path)
+			}
 		}
 		reads = append(reads, delta.ReadPaths...)
 	}

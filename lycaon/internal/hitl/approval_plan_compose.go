@@ -197,7 +197,9 @@ func (p ApprovalPlan) OptionContinues(option ApprovalOption) bool {
 			}
 		case ApprovalSubjectSocketSet:
 			if delta.Kind == AuthoritySocketPermit || delta.Kind == AuthoritySocketChat ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Socket != nil && delta.Grant.Predicate.Socket.Valid()) {
+				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil &&
+					(delta.Grant.Scope == ApprovalGrantScopeOnce || delta.Grant.Scope == ApprovalGrantScopeChat) &&
+					delta.Grant.Predicate.Socket != nil && delta.Grant.Predicate.Socket.Valid()) {
 				return true
 			}
 		case ApprovalSubjectDirectIP:

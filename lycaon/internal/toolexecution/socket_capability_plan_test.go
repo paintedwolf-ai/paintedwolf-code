@@ -74,12 +74,14 @@ func TestSocketProjectDayPlanContinuesHeldSubject(t *testing.T) {
 	if !plan.OptionContinues(day) {
 		t.Fatalf("project-day option does not continue socket_set: %+v", day.Authority)
 	}
-	if len(day.Authority) < 2 || day.Authority[0].Kind != hitl.AuthoritySocketPermit {
-		t.Fatalf("project-day authority = %+v, want current-call permit then durable grant", day.Authority)
+	if len(day.Authority) < 2 || day.Authority[0].Kind != hitl.AuthorityGenericGrant ||
+		day.Authority[0].Grant == nil || day.Authority[0].Grant.Scope != hitl.ApprovalGrantScopeOnce ||
+		day.Authority[0].Grant.Predicate.Socket == nil {
+		t.Fatalf("project-day authority = %+v, want current-call once grant then durable grant", day.Authority)
 	}
 	sawGrant := false
 	for _, delta := range day.Authority {
-		if delta.Kind == hitl.AuthorityGenericGrant {
+		if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Scope != hitl.ApprovalGrantScopeOnce {
 			sawGrant = true
 		}
 	}
@@ -125,18 +127,18 @@ func TestCombinedDirectIPAuthorityMatchesPrimaryRung(t *testing.T) {
 	}
 
 	once := hitl.ApprovalOption{Kind: hitl.ApprovalOptionCurrentAction, Rung: hitl.ApprovalRungOnce}
-	assertDirectAuthorityKinds(t, combinedDirectIPAuthority(once, direct, tc), hitl.AuthorityDirectIPPermit)
+	assertDirectAuthorityScopes(t, combinedDirectIPAuthority(once, direct, tc), hitl.ApprovalGrantScopeOnce)
 
 	day := hitl.ApprovalOption{Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungDay, Group: ""}
 	dayDeltas := combinedDirectIPAuthority(day, direct, tc)
-	assertDirectAuthorityKinds(t, dayDeltas, hitl.AuthorityDirectIPChat, hitl.AuthorityDirectIPPermit)
+	assertDirectAuthorityScopes(t, dayDeltas, hitl.ApprovalGrantScopeChat, hitl.ApprovalGrantScopeOnce)
 	if dayDeltas[0].TTLSeconds != hitl.DayRungTTLSeconds {
 		t.Fatalf("day TTL = %d, want %d", dayDeltas[0].TTLSeconds, hitl.DayRungTTLSeconds)
 	}
 
 	task := hitl.ApprovalOption{Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungChat, Group: ""}
 	taskDeltas := combinedDirectIPAuthority(task, direct, tc)
-	assertDirectAuthorityKinds(t, taskDeltas, hitl.AuthorityDirectIPChat, hitl.AuthorityDirectIPPermit)
+	assertDirectAuthorityScopes(t, taskDeltas, hitl.ApprovalGrantScopeChat, hitl.ApprovalGrantScopeOnce)
 	if taskDeltas[0].TTLSeconds != 0 {
 		t.Fatalf("task TTL = %d, want 0", taskDeltas[0].TTLSeconds)
 	}
@@ -144,7 +146,20 @@ func TestCombinedDirectIPAuthorityMatchesPrimaryRung(t *testing.T) {
 	absorbed := hitl.ApprovalOption{
 		Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungDay, Group: hitl.GroupAlsoAllow,
 	}
-	assertDirectAuthorityKinds(t, combinedDirectIPAuthority(absorbed, direct, tc), hitl.AuthorityDirectIPPermit)
+	assertDirectAuthorityScopes(t, combinedDirectIPAuthority(absorbed, direct, tc), hitl.ApprovalGrantScopeOnce)
+}
+
+func assertDirectAuthorityScopes(t *testing.T, deltas []hitl.ApprovalAuthorityDelta, want ...hitl.ApprovalGrantScope) {
+	t.Helper()
+	if len(deltas) != len(want) {
+		t.Fatalf("authority len = %d, want %d: %+v", len(deltas), len(want), deltas)
+	}
+	for i, scope := range want {
+		if deltas[i].Kind != hitl.AuthorityGenericGrant || deltas[i].Grant == nil ||
+			deltas[i].Grant.Scope != scope || deltas[i].Grant.Predicate.DirectIP == nil {
+			t.Fatalf("authority[%d] = %+v, want generic_grant direct_ip scope %q", i, deltas[i], scope)
+		}
+	}
 }
 
 func TestAttachRealizationWriteRootsSkipsOnce(t *testing.T) {
@@ -162,10 +177,10 @@ func TestAttachRealizationWriteRootsSkipsOnce(t *testing.T) {
 	for _, option := range options {
 		hasWriteRoot := false
 		for _, delta := range option.Authority {
-			if delta.Kind == hitl.AuthorityWriteRootChat {
+			if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
 				hasWriteRoot = true
-				if len(delta.WriteRoots) != 1 || delta.WriteRoots[0] != "/Users/me/.docker/buildx" {
-					t.Fatalf("write roots = %v", delta.WriteRoots)
+				if delta.Grant.Predicate.Path.Path != "/Users/me/.docker/buildx" {
+					t.Fatalf("write root = %q", delta.Grant.Predicate.Path.Path)
 				}
 			}
 		}
