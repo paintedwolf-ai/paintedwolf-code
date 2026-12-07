@@ -232,16 +232,27 @@ func workerManifestEvidence(content string) (paths []string, findings []workerMa
 
 	var proof struct {
 		ChangedPaths []string `json:"changed_paths"`
+		Changed      *struct {
+			Sample []string `json:"sample"`
+		} `json:"changed"`
 	}
 	if json.Unmarshal([]byte(content), &proof) == nil {
 		for _, p := range proof.ChangedPaths {
 			addPath(p)
+		}
+		if proof.Changed != nil {
+			for _, p := range proof.Changed.Sample {
+				addPath(p)
+			}
 		}
 	}
 	if len(paths) == 0 {
 		var envelope struct {
 			Proof struct {
 				ChangedPaths []string `json:"changed_paths"`
+				Changed      *struct {
+					Sample []string `json:"sample"`
+				} `json:"changed"`
 			} `json:"proof"`
 			Report struct {
 				FilesModified []string `json:"files_modified"`
@@ -254,6 +265,11 @@ func workerManifestEvidence(content string) (paths []string, findings []workerMa
 		if json.Unmarshal([]byte(content), &envelope) == nil {
 			for _, p := range envelope.Proof.ChangedPaths {
 				addPath(p)
+			}
+			if envelope.Proof.Changed != nil {
+				for _, p := range envelope.Proof.Changed.Sample {
+					addPath(p)
+				}
 			}
 			for _, p := range envelope.Report.FilesModified {
 				addPath(p)
@@ -274,10 +290,18 @@ func appendWorkerProofJSON(
 	if proofJSON = strings.TrimSpace(proofJSON); proofJSON != "" {
 		var proof struct {
 			ChangedPaths []string `json:"changed_paths"`
+			Changed      *struct {
+				Sample []string `json:"sample"`
+			} `json:"changed"`
 		}
 		if json.Unmarshal([]byte(proofJSON), &proof) == nil {
 			for _, p := range proof.ChangedPaths {
 				addPath(p)
+			}
+			if proof.Changed != nil {
+				for _, p := range proof.Changed.Sample {
+					addPath(p)
+				}
 			}
 		}
 	}

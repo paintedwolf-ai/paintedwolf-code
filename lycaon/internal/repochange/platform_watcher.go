@@ -19,20 +19,25 @@ type platformWatcher interface {
 	ErrorChannel() <-chan error
 }
 
-// SettleStatus reports the outcome of a watcher barrier and quiet wait.
+// SettleStatus reports the outcome of a watcher barrier and debouncer delivery.
 type SettleStatus int
 
 const (
 	// SettleQuiet means every watched stream proved delivery up to "now" via
-	// a sentinel barrier and the debouncer reached quiet.
+	// a sentinel barrier and every debounced burst for the root has finished
+	// delivering to observers.
 	SettleQuiet SettleStatus = iota
-	// SettleUnproven means no sentinel barrier covers every stream for the root
-	// (e.g. a cross-volume root or secondary FSEvents stream). Authoritative
-	// callers must verify admitted content directly rather than trusting the
-	// watcher.
+	// SettleUnwatched means no watcher exists for the root, so no platform
+	// event can be in flight and none can be proven delivered; any locally
+	// notified bursts for the root were still expedited and delivered.
+	SettleUnwatched
+	// SettleUnproven means a watcher exists for the root, but no sentinel
+	// barrier covers every stream (e.g. a cross-volume root, secondary
+	// FSEvents stream, or faulted stream). Authoritative callers must verify
+	// admitted content directly; ordinary callers may fall back to WaitQuiet.
 	SettleUnproven
-	// SettleUnsettled means the barrier or quiet wait timed out or was canceled
-	// before settling; authoritative callers must fail closed.
+	// SettleUnsettled means the barrier or expedited delivery wait timed out
+	// or was canceled before settling; authoritative callers must fail closed.
 	SettleUnsettled
 )
 
