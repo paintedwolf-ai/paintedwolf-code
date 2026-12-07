@@ -416,15 +416,22 @@ func collectPreInvokeApprovals(
 			evalPolicy := func(evalTool string) error {
 				evalConfReq := prepConfReq
 				evalArgs := inspectArgs
+				evalTC := prepTC
 				if evalTool != tool {
 					evalConfReq.HostExecution = false
 					evalConfReq.ProcessControl = false
 					evalConfReq.CredentialStore = false
+					if evalConfReq.Egress == confine.EgressDirectIP {
+						evalConfReq.Egress = confine.EgressDeny
+					}
+					evalTC.Direct.DirectIPRequested = false
+					evalTC.Direct.DirectIPAuthorized = false
+					evalTC.Direct.DirectIPDeclared = nil
 					evalArgs = map[string]any{}
 				}
 				var capturedApproval *hitl.ApprovalResult
 				captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
-				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &prepTC, evalConfReq, prepBoundaryApproved)
+				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
 				review, cErr := collect(policyErr)
 				if cErr != nil {
 					return cErr
