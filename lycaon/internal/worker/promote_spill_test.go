@@ -233,10 +233,14 @@ func assertOverlayResultInvariants(t *testing.T, out api.WorkerMergeResult, proj
 		}
 	}
 
-	// I3: status_counts sum equals covered entries.
+	// I3: status_counts sum equals covered entries, and file_status_counts + dir_status_counts == status_counts per outcome.
 	sumCounts := 0
-	for _, c := range proj.StatusCounts {
+	for outcome, c := range proj.StatusCounts {
 		sumCounts += c
+		if got := proj.FileStatusCounts[outcome] + proj.DirStatusCounts[outcome]; got != c {
+			t.Fatalf("I3 violated for outcome %q: file_status_counts(%d)+dir_status_counts(%d)=%d != status_counts(%d)",
+				outcome, proj.FileStatusCounts[outcome], proj.DirStatusCounts[outcome], got, c)
+		}
 	}
 	if sumCounts != len(out.PathStatus) {
 		t.Fatalf("I3 violated: sum(status_counts)=%d want %d", sumCounts, len(out.PathStatus))
@@ -1154,5 +1158,53 @@ func TestNearlyFullPromotionReceiptSpillFailureStaysWithin16KiBAndFullSpillID(t 
 	nonce := strings.TrimSuffix(strings.TrimPrefix(projNormal.SpillPath, "promote-spills/fullid-"), ".json")
 	if len(nonce) != 32 {
 		t.Fatalf("expected 32-hex-char 128-bit collision-resistant spill nonce, got %q (len %d)", nonce, len(nonce))
+	}
+}
+
+func TestOverlayToolResultFileAndDirStatusCounts(t *testing.T) {
+	hostDir := t.TempDir()
+	out := api.WorkerMergeResult{
+		JobID:          "row6-counts",
+		ResultHandle:   "result-row6-counts",
+		Mode:           "merge",
+		Status:         api.WorkerMergeStatusMerged,
+		SpillHostDir:   hostDir,
+		SuggestedPaths: []string{"src/**"},
+	}
+	addEntry := func(p string, outcome api.WorkerPromotePathOutcome, kind string) {
+		out.Paths = append(out.Paths, p)
+		out.PathStatus = append(out.PathStatus, api.WorkerPromotePathStatus{Path: p, Status: outcome})
+		out.ChangedEntries = append(out.ChangedEntries, api.OverlayChangedEntry{Path: p, Kind: kind})
+		if outcome == api.WorkerPromotePathOutcomeApplied {
+			out.Applied = append(out.Applied, p)
+		}
+	}
+
+	// Row 6 shape: 8 applied files + 1 applied directory = 9 applied entries;
+	// 3,565 dropped files + 1,061 dropped directories = 4,626 dropped entries.
+	addEntry("src", api.WorkerPromotePathOutcomeApplied, "directory")
+	for i := 0; i < 8; i++ {
+		addEntry(fmt.Sprintf("src/file_%02d.go", i), api.WorkerPromotePathOutcomeApplied, "file")
+	}
+	for i := 0; i < 1061; i++ {
+		addEntry(fmt.Sprintf(".build/dir_%04d", i), api.WorkerPromotePathOutcome("dropped"), "directory")
+	}
+	for i := 0; i < 3565; i++ {
+		addEntry(fmt.Sprintf(".build/dir_%04d/obj_%04d.o", i%1061, i), api.WorkerPromotePathOutcome("dropped"), "file")
+	}
+
+	proj := mustProjectOverlay(t, out)
+	raw := assertOverlayResultInvariants(t, out, proj)
+	if len(raw) > worker.MaxOverlayResultBytes {
+		t.Fatalf("receipt len=%d > %d", len(raw), worker.MaxOverlayResultBytes)
+	}
+	if proj.StatusCounts[api.WorkerPromotePathOutcomeApplied] != 9 || proj.StatusCounts[api.WorkerPromotePathOutcome("dropped")] != 4626 {
+		t.Fatalf("status_counts=%v want applied=9 dropped=4626", proj.StatusCounts)
+	}
+	if proj.FileStatusCounts[api.WorkerPromotePathOutcomeApplied] != 8 || proj.FileStatusCounts[api.WorkerPromotePathOutcome("dropped")] != 3565 {
+		t.Fatalf("file_status_counts=%v want applied=8 dropped=3565", proj.FileStatusCounts)
+	}
+	if proj.DirStatusCounts[api.WorkerPromotePathOutcomeApplied] != 1 || proj.DirStatusCounts[api.WorkerPromotePathOutcome("dropped")] != 1061 {
+		t.Fatalf("dir_status_counts=%v want applied=1 dropped=1061", proj.DirStatusCounts)
 	}
 }
