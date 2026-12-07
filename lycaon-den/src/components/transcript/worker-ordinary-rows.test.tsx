@@ -34,9 +34,9 @@ function makeInstrumentedStore() {
 }
 
 describe("ordinary worker rows rendering", () => {
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
-    resetSessionTranscriptChatTest();
+    await resetSessionTranscriptChatTest();
   });
 
   it("renders worker rows with an empty roster and performs zero roster, board, checkpoint, or child-transcript reads", () => {
