@@ -1,6 +1,7 @@
 """Unit and negative-control tests for input/pointer-and-drag-drop installed driver."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import tempfile
@@ -54,7 +55,7 @@ class _FakeApp:
 
 
 class _FakeComposer:
-    def __init__(self, *, name: str = "Describe your idea", role: int = 10, width: int = 400, text_fn=None):
+    def __init__(self, *, name: str = "Message", role: int = 10, width: int = 400, text_fn=None):
         self.name = name
         self._role = role
         self._width = width
@@ -126,6 +127,7 @@ class PointerAndDragDropDriverTests(unittest.TestCase):
         composer_width: int = 400,
         xdotool_path: str | None = "/usr/bin/xdotool",
         drag_error: Exception | None = None,
+        drop_error: Exception | None = None,
     ) -> tuple[dict, dict]:
         app = app or _FakeApp()
         typed = {"text": ""}
@@ -146,6 +148,8 @@ class PointerAndDragDropDriverTests(unittest.TestCase):
             with (
                 mock.patch.object(dpd.shutil, "which", return_value=xdotool_path),
                 mock.patch.object(dpd, "InstalledApp", return_value=app),
+                mock.patch.object(dpd, "project_session", return_value=nullcontext((root, {"project_id": "local"}))),
+                mock.patch.object(dpd, "drop_project_file", side_effect=drop_error, return_value={"file": "marker.md"}),
                 mock.patch.object(dpd, "interactive_window", return_value={"window": "ok"}),
                 mock.patch.object(dpd, "session_environment", return_value={"DISPLAY": ":93"}),
                 mock.patch.object(dpd, "DesktopUI", side_effect=lambda a: _FakeDesktopUI(a, [composer])),
@@ -158,15 +162,17 @@ class PointerAndDragDropDriverTests(unittest.TestCase):
                 doc = json.loads((root / "input" / "pointer-and-drag-drop" / "execution.json").read_text())
                 return res, doc["observations"]
 
-    def test_pointer_subassertions_pass_with_honest_xdnd_unverified_overall(self):
+    def test_pointer_subassertions_require_external_drop(self):
         app = _FakeApp()
         res, obs = self._run_case(app=app)
-        self.assertEqual(res["status"], "unverified")
-        self.assertEqual(obs["reason"], "xdnd-external-drop-source-protocol-client-required")
+        self.assertEqual(res["status"], "passed")
         self.assertIs(obs["pointer_click_marker_observed"], True)
         self.assertEqual(obs["sub_assertions"]["pointer_click_focus_and_input"]["status"], "passed")
         self.assertEqual(obs["sub_assertions"]["pointer_drag_and_wheel_stability"]["status"], "passed")
-        self.assertEqual(obs["sub_assertions"]["external_xdnd_file_drop"]["status"], "unverified")
+        self.assertEqual(obs["sub_assertions"]["external_xdnd_file_drop"]["status"], "passed")
+        refused, failure = self._run_case(drop_error=CaseUnavailable("absent source"))
+        self.assertEqual(refused["status"], "unverified")
+        self.assertEqual(failure["reason"], "absent source")
         self.assertTrue(app.stopped)
 
     def test_broken_app_negative_controls_fail_closed(self):
