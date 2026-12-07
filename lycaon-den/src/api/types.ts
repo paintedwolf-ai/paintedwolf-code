@@ -9307,7 +9307,6 @@ export interface components {
             /** @description How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger. */
             evidence_record_count?: number;
             verification?: components["schemas"]["CitationVerification"];
-            inspection_basis?: components["schemas"]["SourceInspectionBasis"];
         };
         CitationGroundingCheck: {
             id: string;
@@ -12700,13 +12699,6 @@ export interface components {
             note?: string;
             /** @description True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false. */
             openable?: boolean;
-        };
-        /** @description Source observations delivered since this user request and earlier observations explicitly cited by this report. An empty basis records a sourced conversation with no new or reused source. Older reports may omit this field. */
-        SourceInspectionBasis: {
-            inspected?: components["schemas"]["CitationGroundingEvidenceRecord"][];
-            reused?: components["schemas"]["CitationGroundingEvidenceRecord"][];
-            /** @description Additional source locations beyond the retained sample. */
-            omitted?: number;
         };
         /** @description Host-accepted worker report retained with its successful submitting invocation. */
         WorkerReportAcceptance: {
@@ -34088,7 +34080,6 @@ export type WorkerEvidenceObligation = components["schemas"]["WorkerEvidenceObli
 export type WorkerCompletionReport = components["schemas"]["WorkerCompletionReport"];
 export type CitationGroundingCheckStatus = components["schemas"]["CitationGroundingCheckStatus"];
 export type CitationGroundingFinding = components["schemas"]["CitationGroundingFinding"];
-export type SourceInspectionBasis = components["schemas"]["SourceInspectionBasis"];
 export type WorkerReportAcceptance = components["schemas"]["WorkerReportAcceptance"];
 export type FileEditSource = components["schemas"]["FileEditSource"];
 export type FileEditReference = components["schemas"]["FileEditReference"];

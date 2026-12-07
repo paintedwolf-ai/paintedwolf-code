@@ -168,6 +168,6 @@ func (m *Service) midTurnEvidenceUnreadable(ctx context.Context, sessionID strin
 	if m.Verification == nil || m.Verification.Evidence == nil {
 		return false
 	}
-	_, _, err := guidance.MidTurnEvidence(ctx, m.Verification.Evidence, sessionID, history)
+	_, err := guidance.MidTurnEvidence(ctx, m.Verification.Evidence, sessionID, history)
 	return err != nil
 }

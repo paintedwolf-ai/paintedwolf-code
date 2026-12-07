@@ -269,6 +269,10 @@ func (investigateLedgerReader) WorkerLegs(context.Context, string, time.Time) ([
 	return nil, nil
 }
 
+func (investigateLedgerReader) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 // [OAR-COPY-1] Closeout retry combines the live retry header with frozen policy copy.
 func TestCloseoutGroundingKeepsFrozenCopy(t *testing.T) {
 	coordinatorRejectFmt(t)

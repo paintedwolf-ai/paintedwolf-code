@@ -2,6 +2,7 @@ package closeoutevidence
 
 import (
 	"context"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -20,15 +21,20 @@ type Workers interface {
 type Workflow interface {
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)
 }
+type WatchMatches interface {
+	CommittedWatchMatchHandles(ctx context.Context, sessionID string, since time.Time) ([]string, error)
+}
 type Service struct {
 	sessionStore  Sessions
 	evidenceStore Evidence
 	workers       Workers
 	workflows     Workflow
+	watchMatches  WatchMatches
 }
 
 func New(sessionStore Sessions, evidenceStore Evidence) *Service {
 	return &Service{sessionStore: sessionStore, evidenceStore: evidenceStore}
 }
-func (m *Service) SetWorkers(workers Workers)     { m.workers = workers }
-func (m *Service) SetWorkflow(workflows Workflow) { m.workflows = workflows }
+func (m *Service) SetWorkers(workers Workers)          { m.workers = workers }
+func (m *Service) SetWorkflow(workflows Workflow)      { m.workflows = workflows }
+func (m *Service) SetWatchMatches(watches WatchMatches) { m.watchMatches = watches }

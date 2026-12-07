@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,6 +22,7 @@ type EvidenceRepository interface {
 	LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error)
 	MarkProgramPublicationMaterialized(ctx context.Context, sessionID, programID string) error
 	MarkSecretExposureOnRead(ctx context.Context, sessionID, relPath string) error
+	MintWatchMatchReceiptTx(ctx context.Context, tx *sql.Tx, sessionID, projectID, delivered string) (string, error)
 	RecordContact(ctx context.Context, sessionID, host string, contact evidence.Contact) error
 	SeedSecretExposure(ctx context.Context, sessionID string) error
 	SeedUntrustedContent(ctx context.Context, sessionID string) error
