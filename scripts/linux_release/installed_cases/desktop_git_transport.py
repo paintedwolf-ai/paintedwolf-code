@@ -255,7 +255,7 @@ def _clone_http_loopback(
     return clone_res, ok
 
 
-def _verify_app_credential_cancel(binding: dict, git_bin: Path, bare: Path) -> dict:
+def _verify_app_credential_cancel(binding: dict, git_bin: Path, bare: Path, project: Path) -> dict:
     from .git_credential_review import verify
     if not isinstance(binding.get("launcher"), dict):
         raise CaseUnavailable("installed Git credential witness needs a graphical launcher")
@@ -263,7 +263,7 @@ def _verify_app_credential_cancel(binding: dict, git_bin: Path, bare: Path) -> d
     ref = result["stdout"].strip()
     if result["exit_code"] or result["timed_out"] or not re.fullmatch("[0-9a-f]{40}", ref):
         raise CaseFailed("unable to bind the installed Git fixture ref")
-    return verify(binding, bare, ref)
+    return verify(binding, bare, ref, project)
 
 
 def _expected_canary_from_bare(git_bin: Path, bare_repo: Path, env: dict[str, str]) -> str:
@@ -648,7 +648,7 @@ def _run_credential_cancel(binding: dict, git_bin: Path, install_root: Path, obs
         obs["sub_assertions"]["subsequent_operation_succeeded"] = "passed"
 
         try:
-            app_res = _verify_app_credential_cancel(binding, git_bin, bare)
+            app_res = _verify_app_credential_cancel(binding, git_bin, bare, followup_dest)
             obs["installed_app_credential_cancel"] = app_res
             if not app_res.get("passed"):
                 obs["sub_assertions"]["installed_app_credential_cancel"] = "failed"
