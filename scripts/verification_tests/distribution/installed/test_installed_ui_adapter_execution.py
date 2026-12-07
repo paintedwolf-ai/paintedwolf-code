@@ -671,6 +671,9 @@ class InstalledUiAdapterTests(unittest.TestCase):
             def click(self, name, **kwargs):
                 clicks.append((name, kwargs))
 
+            def find(self, role, names, **kwargs):
+                return SimpleNamespace(name=names[0])
+
             def fill(self, role, name, value, **kwargs):
                 fills.append((role, name, value, kwargs))
                 return None
