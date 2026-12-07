@@ -17,8 +17,9 @@ _RESULT = 'Installed notification chat completed.'
 _X11_TIMESTAMP = """import gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('GdkX11', '3.0')
-from gi.repository import GdkX11, Gtk
+from gi.repository import Gdk, GdkX11, Gtk
 window = Gtk.Window()
+window.add_events(Gdk.EventMask.PROPERTY_CHANGE_MASK)
 window.realize()
 print(GdkX11.x11_get_server_time(window.get_window()))
 window.destroy()
@@ -112,18 +113,22 @@ def notification_chat(app, bus, observations: dict):
                     if ui._active_x11_window(env, xdotool) == window:
                         raise CaseFailed('installed window returned to the foreground before notification activation')
                     observations['notify_event'] = notice
+                    observations['activation_timestamp_probe'] = 'started'
                     timestamp = subprocess.run(
                         ['/usr/bin/python3', '-c', _X11_TIMESTAMP], env=env, capture_output=True,
                         check=True, timeout=5, text=True,
                     ).stdout.strip()
                     if not timestamp.isdecimal() or not 0 < int(timestamp) <= 0xffffffff:
                         raise CaseUnavailable('X11 server did not provide an activation timestamp')
+                    observations['activation_timestamp_probe'] = 'observed'
                     bus.emit_activation_and_action(notice['id'], token=f'pw-qualification_TIME{timestamp}')
+                    observations['activation_signals_observed'] = True
                     _await_activated_chat(ui, env, xdotool, window, identity)
                     observations['activated_chat'] = {'session_id': turn.session_id, 'visible_fixture_reply': True}
                 if provider.errors:
                     raise CaseFailed('installed notification provider recorded a fixture error')
             except subprocess.SubprocessError as error:
+                observations['activation_transport_error'] = type(error).__name__
                 raise CaseUnavailable('could not observe the owned X11 notification activation') from error
             finally:
                 provider.release.set()
