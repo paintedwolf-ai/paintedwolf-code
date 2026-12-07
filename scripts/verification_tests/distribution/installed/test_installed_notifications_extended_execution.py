@@ -428,6 +428,49 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             accepted["observations"]["sub_assertions"]["installed_app_activation_and_chat_navigation"], "passed",
         )
 
+    def test_activation_uses_exact_notification_id_and_requires_focus_and_reply(self):
+        app, bus, ui, turn, provider = [mock.MagicMock() for _ in range(5)]
+        for resource in (ui, turn, provider):
+            resource.__enter__.return_value = resource
+        turn.session_id = 'owned-session'
+        provider.finished.wait.return_value = True
+        provider.errors = []
+        ui._x11_session_env.return_value = {'DISPLAY': ':7'}
+        ui._active_x11_window.return_value = 'other'
+        observations = {'initial': {'interactive_window': {'ui_identity': {'pid': 99}}}}
+        notice = {'id': 19}
+        with (
+            mock.patch.object(chat, 'DesktopUI', return_value=ui),
+            mock.patch.object(chat, 'GuiToolTurn', return_value=turn),
+            mock.patch.object(chat, '_HeldCompletion', return_value=provider),
+            mock.patch.object(chat.shutil, 'which', return_value='/usr/bin/xdotool'),
+            mock.patch.object(chat, '_background_owned_window', return_value='owned'),
+            mock.patch.object(chat, '_finished_notice', return_value=notice),
+            mock.patch.object(chat, '_await_activated_chat') as verify,
+            mock.patch.object(chat.time, 'sleep'),
+            mock.patch.object(chat.subprocess, 'run', return_value=SimpleNamespace(stdout='710\n')),
+        ):
+            chat.notification_chat(app, bus, observations)
+        ui.click.assert_called_once_with('New chat')
+        bus.emit_activation_and_action.assert_called_once_with(19, token='pw-qualification_TIME710')
+        verify.assert_called_once_with(ui, {'DISPLAY': ':7'}, '/usr/bin/xdotool', 'owned', {'pid': 99},
+                                       {'session_id': 'owned-session'})
+        self.assertEqual(observations['notify_event'], notice)
+        self.assertTrue(observations['activation_signals_observed'])
+
+    def test_activation_fails_if_window_is_active_but_original_reply_never_appears(self):
+        ui = mock.MagicMock()
+        ui._x11_window_is_owned_active.return_value = True
+        ui.windows.return_value = [(None, object())]
+        ui.descendants.return_value = []
+        observations = {}
+        with mock.patch.object(chat.time, 'monotonic', side_effect=[0, 1, 20]), \
+                mock.patch.object(chat.time, 'sleep'):
+            with self.assertRaisesRegex(CaseFailed, 'restore the completed chat'):
+                chat._await_activated_chat(ui, {}, 'xdotool', 'owned', {'pid': 99}, observations)
+        self.assertTrue(observations['owned_window_raised'])
+        self.assertFalse(observations['visible_fixture_reply'])
+
     def test_activation_reply_can_be_accessible_text_with_no_element_name(self):
         ui, node = mock.MagicMock(), mock.MagicMock()
         node.name = ''
