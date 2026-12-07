@@ -179,7 +179,7 @@ def measure_surface_contrast(
                 bg_source = "atspi_bg_color"
         if bg_rgb is None:
             continue
-        ratio = round(wcag_contrast_ratio(fg_rgb, bg_rgb), 2)
+        ratio = wcag_contrast_ratio(fg_rgb, bg_rgb)
         large = _is_large_text(attrs)
         required = 3.0 if large else 4.5
         sources.add(bg_source)

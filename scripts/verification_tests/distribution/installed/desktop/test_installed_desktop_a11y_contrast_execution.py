@@ -120,6 +120,20 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
             with self.assertRaisesRegex(CaseFailed, "contrast-no-visible-text-nodes"):
                 contrast.measure_surface_contrast(MagicMock(), {})
 
+    def test_contrast_thresholds_use_unrounded_ratios(self):
+        samples = {"text_samples": [
+            {"text": "Ordinary text", "default_attributes": {"fg-color": "7,7,7", "bg-color": "119,119,119", "size": "12pt"}},
+            {"text": "Large text", "default_attributes": {"fg-color": "0,0,0", "bg-color": "89,89,89", "size": "18pt"}},
+        ]}
+        with patch.object(a11y, "_collect_surface_metrics", return_value=samples):
+            measured = contrast.measure_surface_contrast(MagicMock(), {}, screenshot_bytes=b"")
+        self.assertEqual(measured["aa_fail_count"], 2)
+        for sample, cutoff in zip(measured["samples"], (4.5, 3.0), strict=True):
+            self.assertEqual(sample["wcag_aa_required"], cutoff)
+            self.assertEqual(round(sample["contrast_ratio"], 2), cutoff)
+            self.assertLess(sample["contrast_ratio"], cutoff)
+            self.assertFalse(sample["wcag_aa_pass"])
+
     def test_contrast_and_reduced_motion_passes_end_to_end_and_restores_settings(self):
         hc_state = {"value": "false"}
         anim_state = {"value": "true"}
