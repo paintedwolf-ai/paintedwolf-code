@@ -138,11 +138,25 @@ class InstalledL4bDriversTests(unittest.TestCase):
                 patch.object(security_vault, 'InstalledApp', return_value=app1), \
                 patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
             status, obs, _ = security_vault.service_and_password_onboarding({})
-        self.assertEqual(status, 'unverified')
+        self.assertEqual(status, 'passed')
+        self.assertEqual(obs['custody_contract'], 'identity_service')
+        self.assertFalse(obs['password_onboarding_supported'])
+        self.assertTrue(obs['unattended_startup'])
         self.assertEqual(obs['sub_assertions'], {
             'service_backed_custody_observed': True,
-            'password_fallback_onboarding_observed': False,
+            'unattended_service_startup_observed': True,
         })
+
+        # Negative control: unexpected legacy password onboarding prompt fails identity_service contract
+        app_with_pw = _fake_app(rev=4, pid=1003)
+        app_with_pw.observations['onboarding'] = {'mode': 'create'}
+        with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
+                patch.object(security_vault, 'SOCKET', fake_sock), \
+                patch.object(security_vault, 'InstalledApp', return_value=app_with_pw), \
+                patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
+            st_pw, obs_pw, _ = security_vault.service_and_password_onboarding({})
+        self.assertEqual(st_pw, 'failed')
+        self.assertFalse(obs_pw['unattended_startup'])
 
         # Negative control: missing vault socket fails cleanly without raising FileNotFoundError
         missing_sock = MagicMock()

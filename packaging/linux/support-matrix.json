@@ -270,7 +270,7 @@
     },
     {
       "id": "vault",
-      "outcome": "Credential onboarding, custody, password fallback and recovery",
+      "outcome": "Credential onboarding, identity-service custody, actionable outage preservation and recovery",
       "tier": "native-security",
       "issues": [
         448,
