@@ -239,6 +239,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Settings')
             self.assertEqual(ui.fill.call_args_list[0].args, (2, 'Contents of ' + path.name, workspace.EDITOR_TEXT))
             self.assertEqual(ui.fill.call_args_list[1].args, (2, 'Find', 'qualification needle'))
+            self.assertEqual(ui.fill.call_args_list[1].kwargs, {'prefer_keyboard': True})
             self.assertIn('applied-edit-review-interaction', result['remaining_requirements'])
             cli.assert_called_once_with({}, 'pw', ['open', str(path.parent)], timeout=30)
             self.assertEqual([call.args[0] for call in ui.click.call_args_list[:3]], ['Skip', 'Files', path.name])
