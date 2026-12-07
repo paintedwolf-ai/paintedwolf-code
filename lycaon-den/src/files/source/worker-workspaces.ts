@@ -185,8 +185,7 @@ export function restoreWorkerWorkspace(
     report: current?.report ?? null,
   });
   bump();
-  let promise: Promise<RestoreWorkerWorkspaceResponse> | undefined;
-  promise = (async () => {
+  const promise = (async () => {
     try {
       const response = await client.restoreWorkerWorkspace(sessionId, workspaceKey);
       if (response.descriptor) {
@@ -218,12 +217,12 @@ export function restoreWorkerWorkspace(
       });
       bump();
       throw error;
-    } finally {
-      if (state.inFlightRestore.get(workspaceKey) === promise) {
-        state.inFlightRestore.delete(workspaceKey);
-      }
     }
-  })();
+  })().finally(() => {
+    if (state.inFlightRestore.get(workspaceKey) === promise) {
+      state.inFlightRestore.delete(workspaceKey);
+    }
+  });
   state.inFlightRestore.set(workspaceKey, promise);
   return promise;
 }
