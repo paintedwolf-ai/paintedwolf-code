@@ -21,7 +21,7 @@ permissions:
 
 # Keep this nonpublishing replay separate from the scheduled nightly.
 concurrency:
-  group: r11-readiness-nightly-${{ inputs.suite }}
+  group: r11-plan-critique-combined-diagnostic
   cancel-in-progress: false
 
 jobs:
