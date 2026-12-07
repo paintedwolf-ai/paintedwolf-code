@@ -11,16 +11,11 @@ import (
 )
 
 func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
-
-	// Exceed InlineArgumentsBytes (4096) with a 5 KiB brief payload.
-	largeDetails := strings.Repeat("context line for worker brief\n", 200)
+	// Exceed InlineArgumentsBytes (4096) with a >5 KiB instruction payload.
+	largeInstructions := "Audit imports across all packages\n" + strings.Repeat("context line for worker instructions\n", 160)
 	args := map[string]any{
-		"name":       "auditor",
-		"agent_type": "implementer",
-		"brief": map[string]any{
-			"goal":      "Audit imports across all packages",
-			"done_when": []string{largeDetails},
-		},
+		"worker":       "auditor",
+		"instructions": largeInstructions,
 	}
 	assistantMsg := api.Message{
 		ID:     "asst-1",
@@ -28,7 +23,7 @@ func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
 		Origin: api.MessageOriginModel,
 		ToolCalls: []api.ToolCall{{
 			ID:   "call-1",
-			Name: "task",
+			Name: "instruct_worker",
 			Args: args,
 		}},
 	}
@@ -37,38 +32,37 @@ func TestWorkerActionSurvives5KiBBriefCompaction(t *testing.T) {
 		Role:   api.MessageRoleTool,
 		Origin: api.MessageOriginTool,
 		ToolResult: &api.ToolResult{
-			Tool:               "task",
+			Tool:               "instruct_worker",
 			ToolCallID:         "call-1",
 			AssistantMessageID: "asst-1",
 			ToolArgs:           args,
-			Content:            `{"job_id":"job-5k","status":"enqueued"}`,
+			Content:            `{"worker":"auditor","outcome":"started"}`,
 			Dispatch:           &api.WorkerDispatch{WorkerID: "job-5k", ChildSessionID: "child-5k", AgentType: "implementer"},
 		},
 	}
 
-	projected := TranscriptMessages([]api.Message{assistantMsg, toolMsg})
+	projected := TranscriptMessagesWithOrigins([]api.Message{assistantMsg, toolMsg}, nil)
 	call := projected[0].ToolCalls[0]
 	if call.ArgsRef == nil || len(call.Args) != 0 {
-		t.Fatalf("expected 5 KiB call args to compact: args=%+v ref=%+v", call.Args, call.ArgsRef)
+		t.Fatalf("expected >5 KiB call args to compact: args=%+v ref=%+v", call.Args, call.ArgsRef)
 	}
-	if call.Action == nil || call.Action.Label != "Start worker" || call.Action.RowTarget != "auditor" || call.Action.Ran.Text != "Audit imports across all packages" || call.Action.Ran.Noun != "brief" {
+	if call.Action == nil || call.Action.Label != "Instruct worker" || call.Action.RowTarget != "auditor" || call.Action.Ran.Text != strings.TrimSpace(largeInstructions) || call.Action.Ran.Noun != "message" {
 		t.Fatalf("call action lost target or ran across compaction: %+v", call.Action)
 	}
 
 	res := projected[1].ToolResult
 	if res.ToolArgsRef == nil || len(res.ToolArgs) != 0 {
-		t.Fatalf("expected 5 KiB result args to compact: args=%+v ref=%+v", res.ToolArgs, res.ToolArgsRef)
+		t.Fatalf("expected >5 KiB result args to compact: args=%+v ref=%+v", res.ToolArgs, res.ToolArgsRef)
 	}
-	if res.Action == nil || res.Action.Label != "Start worker" || res.Action.RowTarget != "auditor" || res.Action.Ran.Text != "Audit imports across all packages" || res.Action.Ran.Noun != "brief" {
+	if res.Action == nil || res.Action.Label != "Instruct worker" || res.Action.RowTarget != "auditor" || res.Action.Ran.Text != strings.TrimSpace(largeInstructions) || res.Action.Ran.Noun != "message" {
 		t.Fatalf("result action lost target or ran across compaction: %+v", res.Action)
 	}
-	if !reflect.DeepEqual(projected, TranscriptMessages(projected)) {
+	if !reflect.DeepEqual(projected, TranscriptMessagesWithOrigins(projected, nil)) {
 		t.Fatal("projection with compacted worker args is not idempotent")
 	}
 }
 
 func TestTranscriptMessagesPassesOwningCallOriginNotToolOrigin(t *testing.T) {
-
 	for _, tc := range []struct {
 		name       string
 		callOrigin api.MessageOrigin
@@ -76,7 +70,7 @@ func TestTranscriptMessagesPassesOwningCallOriginNotToolOrigin(t *testing.T) {
 		wantLabel  string
 		wantTarget string
 	}{
-		{"model call finished", api.MessageOriginModel, api.WorkerSummaryStatusComplete, "Start worker", "fixer"},
+		{"model call uses catalog label", api.MessageOriginModel, api.WorkerSummaryStatusComplete, "Start worker", "fixer"},
 		{"host pair finished", api.MessageOriginHost, api.WorkerSummaryStatusComplete, "Worker finished", "fixer"},
 		{"host pair held", api.MessageOriginHost, api.WorkerSummaryStatusHeld, "Worker paused", "fixer"},
 	} {
@@ -120,7 +114,7 @@ func TestTranscriptMessagesPassesOwningCallOriginNotToolOrigin(t *testing.T) {
 					Envelope:       env,
 				},
 			}
-			projected := TranscriptMessages([]api.Message{asst, tool})
+			projected := TranscriptMessagesWithOrigins([]api.Message{asst, tool}, nil)
 			action := projected[1].ToolResult.Action
 			if action == nil {
 				t.Fatal("expected action descriptor")

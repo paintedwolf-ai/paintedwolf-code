@@ -18,6 +18,8 @@ type ResultInput struct {
 	Marks         []api.RedactedSpan
 	WorkerSummary *api.WorkerSummaryMeta
 	CallOrigin    api.MessageOrigin
+	// Label overrides the presentation catalog label lookup when non-empty.
+	Label string
 }
 
 // Parts is what a tool family adds to the shared descriptor.
@@ -96,7 +98,10 @@ func ForCall(call api.ToolCall, argMarks ...api.RedactedSpan) *api.ActionDescrip
 func ForResult(in ResultInput) *api.ActionDescriptor {
 	result := in.Result
 	commandMarks := in.Marks
-	label := labelFor(result.Tool)
+	label := cmp.Or(in.Label, labelFor(result.Tool))
+	if label == "" && in.CallOrigin == api.MessageOriginHost && result.Tool == "task" {
+		label = "Worker finished"
+	}
 	if label == "" || (result.CommandProgram != nil && len(result.CommandProgram.Activities) > 0) {
 		return nil
 	}
