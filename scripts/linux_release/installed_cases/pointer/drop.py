@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import time
 import json
 from pathlib import Path
+import re
 import select
 import subprocess
 import tempfile
@@ -73,7 +74,10 @@ def drop_project_file(ui, project: Path, target, env, xdotool):
                 break
             row = row.parent
         relative = str(source.relative_to(project))
-        if row is None or row.getRole() != ui.api.ROLE_LIST_ITEM or relative not in (row.name or ""):
+        path_label = re.compile(r"(?<!\S)" + re.escape(relative) + r"(?!\S)")
+        if row is None or row.getRole() != ui.api.ROLE_LIST_ITEM or not any(
+            path_label.search(node.name or "") for node in ui.descendants(row) if ui.visible(node)
+        ):
             raise CaseFailed("installed composer did not render the dropped project-file attachment")
         ui.click(name)
         deadline = time.monotonic() + 5
