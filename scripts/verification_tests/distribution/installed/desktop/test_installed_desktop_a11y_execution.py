@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from linux_release.installed_cases import desktop, desktop_a11y as a11y, desktop_ui as ui
+from linux_release.installed_cases import desktop_a11y_media as media
 from linux_release.installed_cases.records import CaseUnavailable
 
 API = SimpleNamespace(
@@ -769,6 +770,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
+             patch.object(media, "time", Mock(monotonic=Mock(side_effect=[0, 0, 6]))), \
              patch.object(a11y.subprocess, "run", side_effect=stale_run):
             root = Path(tmp)
             result = a11y.execute(BINDING, "accessibility", "reduced-motion", root)
