@@ -155,3 +155,15 @@ func TestCollectInternalPerformanceRetainsPeakFDSampleAndKeepsBudgetAt128(t *tes
 		t.Fatalf("unexpected workload correlation: %+v", resources.PeakFDSample)
 	}
 }
+
+func TestPeakPhaseUsesDeepestContainingSpanAfterBothFinish(t *testing.T) {
+	var state runState
+	outer := state.trackPhase("query_scenarios")
+	inner := state.trackPhase("concurrent_bootstrap")
+	sample := time.Now()
+	inner()
+	outer()
+	if phase := state.phaseAt(sample); phase != "concurrent_bootstrap" {
+		t.Fatalf("peak workload phase = %q", phase)
+	}
+}

@@ -14,6 +14,7 @@ import (
 )
 
 func (s *runState) runWorkload(ctx context.Context) error {
+	defer s.trackPhase("workload")()
 	return s.exec().executeWorkload(ctx)
 }
 
@@ -132,6 +133,7 @@ func (s runExecutor) addEventMonitor(monitor *eventMonitor) (string, error) {
 }
 
 func (s runExecutor) restartAndVerify(ctx context.Context) error {
+	defer s.trackPhase("restart_and_verify")()
 	if err := s.stopSidecar(); err != nil {
 		return fmt.Errorf("stop before restart: %w", err)
 	}

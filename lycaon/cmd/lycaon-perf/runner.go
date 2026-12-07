@@ -81,11 +81,13 @@ func (s *runState) scenarios() runScenarioRunner {
 }
 
 func (s *runState) trackPhase(name string) func() {
-	start := time.Now().UTC()
+	s.phaseMu.Lock()
+	index := len(s.phases)
+	s.phases = append(s.phases, workloadPhaseSpan{phase: name, start: time.Now().UTC()})
+	s.phaseMu.Unlock()
 	return func() {
-		end := time.Now().UTC()
 		s.phaseMu.Lock()
-		s.phases = append(s.phases, workloadPhaseSpan{phase: name, start: start, end: end})
+		s.phases[index].end = time.Now().UTC()
 		s.phaseMu.Unlock()
 	}
 }
@@ -93,7 +95,7 @@ func (s *runState) trackPhase(name string) func() {
 func (s *runState) phaseAt(ts time.Time) string {
 	s.phaseMu.Lock()
 	defer s.phaseMu.Unlock()
-	// Check most specific (innermost / latest started) span containing ts.
+	// Spans are ordered by start, so a nested phase wins over its parent.
 	for i := len(s.phases) - 1; i >= 0; i-- {
 		span := s.phases[i]
 		if !ts.Before(span.start) && !ts.After(span.end) {
@@ -225,6 +227,7 @@ func installedConfigRoot() (string, error) {
 }
 
 func (s runExecutor) startSidecar(ctx context.Context) error {
+	defer s.trackPhase("startup")()
 	port, err := freePort(ctx)
 	if err != nil {
 		return err
@@ -299,6 +302,7 @@ func (s runExecutor) startSidecar(ctx context.Context) error {
 }
 
 func (s runExecutor) stopSidecar() (resultErr error) {
+	defer s.trackPhase("shutdown")()
 	if s.process == nil || s.process.Process == nil {
 		return nil
 	}
