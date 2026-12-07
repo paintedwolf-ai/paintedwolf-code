@@ -173,6 +173,11 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	if kick == "coordinator-closeout" && !surface.SurfaceDeliversReport(cr.state.TurnProfile.SurfaceID) {
 		return nil
 	}
+	// The worker-finished producer sets this fact from the next live turn.
+	// An anchor envelope's positive example cannot occur on every recipient.
+	if returns, _ := envBase["direct_work_returns"].(bool); returns && !cr.state.DirectWorkReturns {
+		return nil
+	}
 	if !kickOccurrenceProducible(kick, envBase, cr.auth.Reader, cr.auth.Offered) {
 		return nil
 	}
