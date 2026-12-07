@@ -450,6 +450,16 @@ func (l *promptContext) implementSessionState(ctx context.Context, sess *api.Ses
 	return l.Deps.ImplementSessionState(ctx, sess)
 }
 
+func (l *promptContext) orchestrateSessionState(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
+	if l == nil || sess == nil {
+		return surface.ImplementSessionState{}
+	}
+	if l.Deps.OrchestrateCounts != nil {
+		return l.Deps.OrchestrateCounts(ctx, sess)
+	}
+	return l.implementSessionState(ctx, sess)
+}
+
 func projectCoordinatorCommandProgress(meta tools.ToolMeta, plan toolsurface.Plan) tools.ToolMeta {
 	if !plan.Immediate(progress.AuthoringToolID) {
 		meta.ArgsSchema = toolschema.NarrowToolSchema(meta.Name, meta.ArgsSchema, toolschema.ProjectOptions{

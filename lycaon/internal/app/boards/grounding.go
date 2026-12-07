@@ -303,6 +303,9 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
 		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
 	})
+	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
+		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), workerstate.Delivered)
+	})
 
 	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
 		return fmt.Errorf("handoff tools: %w", err)

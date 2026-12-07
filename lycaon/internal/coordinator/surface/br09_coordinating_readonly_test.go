@@ -32,6 +32,61 @@ func TestBR09OverlayAdjudicationHelperAndLimits(t *testing.T) {
 	}
 }
 
+func TestBR09ResultsPendingMixedOverlap(t *testing.T) {
+	cases := []struct {
+		name  string
+		state surface.ImplementSessionState
+		want  int
+	}{
+		{
+			name:  "empty",
+			state: surface.ImplementSessionState{},
+			want:  0,
+		},
+		{
+			name: "same_write_job_in_both_sets_counts_once",
+			state: surface.ImplementSessionState{
+				PendingOverlayIDs: []string{"job-write-1"},
+				DeliveredJobIDs:   []string{"job-write-1"},
+				WorkersDelivered:  1,
+			},
+			want: 1,
+		},
+		{
+			name: "acknowledged_write_overlay_plus_different_delivered_read_worker_counts_two",
+			state: surface.ImplementSessionState{
+				PendingOverlayIDs: []string{"job-write-ack"},
+				DeliveredJobIDs:   []string{"job-read-unack"},
+				WorkersDelivered:  1,
+			},
+			want: 2,
+		},
+		{
+			name: "mixed_overlap_three_distinct_jobs",
+			state: surface.ImplementSessionState{
+				PendingOverlayIDs: []string{"job-a", "job-b"},
+				DeliveredJobIDs:   []string{"job-a", "job-c"},
+				WorkersDelivered:  2,
+			},
+			want: 3,
+		},
+		{
+			name: "legacy_delivered_count_without_ids",
+			state: surface.ImplementSessionState{
+				WorkersDelivered: 2,
+			},
+			want: 2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := surface.ResultsPending(tc.state); got != tc.want {
+				t.Fatalf("ResultsPending(%+v) = %d, want %d", tc.state, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestBR09RoutingAndReadOnlyCommandEffectsBesideWorkers(t *testing.T) {
 	table, err := surface.ShippedCoordinatorFlowTable()
 	testutil.FailErr(t, "ShippedCoordinatorFlowTable", err)
