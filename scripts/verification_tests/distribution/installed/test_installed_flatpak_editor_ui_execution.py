@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from linux_release.installed_cases import flatpak_editor_ui as editor
+from linux_release.installed_cases.flatpak import editor
 
 
 def control(role, label):

@@ -12,8 +12,8 @@ import time
 
 from .app import InstalledApp, session_environment
 from .desktop_ui import interactive_window
-from .flatpak_editor_catalog import _find_flatpak_editor_entries, _select_flatpak_editor
-from .flatpak_editor_ui import (
+from .flatpak.catalog import _find_flatpak_editor_entries, _select_flatpak_editor
+from .flatpak.editor import (
     _inspect_flatpak_editor_atspi, _select_external_editor_via_ui, _trigger_open_fixture_in_editor_via_ui,
 )
 from .records import CaseFailed, CaseUnavailable, retain
