@@ -202,7 +202,7 @@ _DCONF_DB_ERROR_MARKERS = (
     "failed to commit changes to dconf",
 )
 _DCONF_ERROR_PATH_PATTERN = re.compile(
-    r"""(?:open|create)\s+(?:file|directory)\s+["'](/[^"']+)["']""",
+    r"""(?:open|create)\s+(?:file|directory)\s+["'\u201c\u2018](/[^"'\u201c\u201d\u2018\u2019]+)["'\u201d\u2019]""",
     re.IGNORECASE,
 )
 
