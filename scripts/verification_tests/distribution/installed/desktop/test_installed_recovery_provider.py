@@ -35,18 +35,28 @@ class RecoveryProviderTests(unittest.TestCase):
         node.name = "same"
         node.getRole.return_value = 3
         ui.descendants.return_value = [node]
-        self.assertEqual(fixture.unique_control(ui, 3, lambda name: name == "same"), "same")
+        self.assertEqual(fixture.unique_control(ui, {3}, lambda name: name == "same", "test", 0), node)
         ui.descendants.return_value = [node,node]
         with self.assertRaises(CaseFailed):
-            fixture.unique_control(ui, 3, lambda name: name == "same")
+            fixture.unique_control(ui, {3}, lambda name: name == "same", "test", 0)
+
+    def test_late_and_missing_controls(self):
+        ui = MagicMock()
+        with patch.object(fixture.time, "monotonic", side_effect=[0,0,11]), patch.object(fixture.time, "sleep") as pause:
+            with self.assertRaisesRegex(CaseFailed, "found 0"):
+                fixture.unique_control(ui, {3}, lambda name: True, "fixture")
+        pause.assert_called_once()
 
     def test_existing_provider_is_given_a_key_before_the_authenticated_turn(self):
         ui = MagicMock()
         ui.__enter__.return_value = ui
-        def choose(adapter, role, matcher):
+        def choose(adapter, roles, matcher, description):
             for name in ("fixture 127.0.0.1 Needs API key","API key No key saved Paste your API key…"):
                 if matcher(name):
-                    return name
+                    node = MagicMock()
+                    node.name = name
+                    node.queryAction.return_value.doAction.return_value = True
+                    return node
             self.fail("expected a provider-specific control")
         app = SimpleNamespace(observations={"engine_identity":{"pid":23}})
         with patch.object(fixture, "DesktopUI", return_value=ui), patch.object(fixture, "dismiss_first_run_gate"), \
