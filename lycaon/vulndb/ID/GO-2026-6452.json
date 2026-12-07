@@ -12,6 +12,7 @@
        "File.AddPivotTable",
        "File.AddSlicer",
        "File.AddTable",
+       "File.AutoFitColWidth",
        "File.CalcCellValue",
        "File.DuplicateRow",
        "File.DuplicateRowTo",
@@ -50,7 +51,7 @@
        "introduced": "0"
       },
       {
-       "fixed": "2.11.0"
+       "fixed": "2.11.1-0.20260728235842-f98df08a8f6a"
       }
      ],
      "type": "SEMVER"
@@ -68,7 +69,7 @@
  },
  "details": "In github.com/xuri/excelize/v2, parsing a spreadsheet cell with a negative shared-string index causes a runtime panic. The shared-string lookup in xlsxC.getValueFrom checks only the upper bound of the parsed index against the shared-string slice length, causing negative indices (such as -1) to bypass validation and trigger an out-of-bounds slice access when reading cells via APIs such as GetCellValue or GetRows.",
  "id": "GO-2026-6452",
- "modified": "2026-09-24T20:07:49Z",
+ "modified": "2026-11-23T20:04:14Z",
  "published": "2026-09-16T18:00:43Z",
  "references": [
   {
@@ -78,6 +79,10 @@
   {
    "type": "FIX",
    "url": "https://github.com/qax-os/excelize/commit/93f0b3caed37f21ef5079e3259c6c21dcfe68453"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/qax-os/excelize/commit/f98df08a8f6aed8bc3b193115d1abb5b1ea2e433"
   },
   {
    "type": "FIX",

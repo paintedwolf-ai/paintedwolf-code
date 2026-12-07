@@ -6,11 +6,11 @@ import (
 	"fmt"
 )
 
-const watchMatchReceiptShape = "891c96c8f6860d843b2a9b84f46be1225a1e6b7ee42358e50732e4586ee2126e"
+const watchMatchReceiptShape = "1fd3e7d9a9bad325bee7eb89d6ae0bbc1045740c366484a377a5303ca12c67ba"
 
 var watchMatchReceiptStep = Step{
 	ID:       "watch-match-receipt",
-	From:     Baseline{Revision: 5, Shape: folderVariablesShape},
+	From:     Baseline{Revision: 5, Shape: sessionDeleteReclamationsShape},
 	To:       Baseline{Revision: 5, Shape: watchMatchReceiptShape},
 	Checksum: "da1d672783126598fff8e3075d7add3fd1fa7e63c400f41cb933b39ac614ca18",
 }
@@ -18,11 +18,11 @@ var watchMatchReceiptStep = Step{
 //go:embed watch_match_receipt.sql
 var watchMatchReceiptSQL []byte
 
-// WithWatchMatchReceipt extends every registered format through folder
-// variables to add the nullable receipt_handle column on watch_matches.
+// WithWatchMatchReceipt extends every registered format through session delete
+// reclamations to add the nullable receipt_handle column on watch_matches.
 func (r *Registry) WithWatchMatchReceipt(target Baseline) (*Registry, error) {
 	previous := watchMatchReceiptStep.From
-	sealed, err := r.WithFolderVariables(previous)
+	sealed, err := r.WithSessionDeleteReclamations(previous)
 	if err != nil {
 		return nil, err
 	}

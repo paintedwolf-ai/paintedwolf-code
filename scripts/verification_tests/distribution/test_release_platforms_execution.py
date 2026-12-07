@@ -136,14 +136,14 @@ class PublicPlatformTests(unittest.TestCase):
 
         def refusal(platform, cause, *, signed_version=VERSION, keys=binding):
             artifact = f"painted-wolf-code_v{VERSION}_{platform}.app.tar.gz"
-            (fragments / "fragment.json").write_text(json.dumps({
+            (fragments / "fragment-test.json").write_text(json.dumps({
                 "platform": platform, "signature": rehearsal_signature(signed_version, artifact),
                 "updater_artifact": artifact, "update_keys": keys}))
             result = self.run_script("release-assemble-updater-manifest.py", "--catalog", self.catalog,
                                      "--fragments", fragments, "--version", VERSION, "--notes", notes,
                                      "--pub-date", "2026-10-18T00:00:00Z", "--base-url", "https://downloads.paintedwolf.dev",
                                      "--output", output, success=False)
-            self.assertEqual(result.stderr, f"error: fragment.json {cause}\n")
+            self.assertEqual(result.stderr, f"error: fragment-test.json {cause}\n")
             self.assertFalse(output.exists())
 
         refusal("darwin-aarch64", f"signature is signed for version 1.0.0-rc.2, not {VERSION}", signed_version="1.0.0-rc.2")
@@ -160,7 +160,7 @@ class PublicPlatformTests(unittest.TestCase):
         binding = release_binding(load_registry(), VERSION)
         fragment = {"platform": "darwin-aarch64", "signature": rehearsal_signature(VERSION),
                     "updater_artifact": f"painted-wolf-code_v{VERSION}_darwin-aarch64.app.tar.gz", "update_keys": binding}
-        (fragments / "darwin.json").write_text(json.dumps(fragment))
+        (fragments / "fragment-darwin-aarch64.json").write_text(json.dumps(fragment))
         notes, output = self.work / "notes", self.work / "manifest.json"
         notes.write_text("A fixture release.")
         args = ["--catalog", self.catalog, "--fragments", fragments, "--version", VERSION, "--notes", notes,
@@ -172,8 +172,59 @@ class PublicPlatformTests(unittest.TestCase):
         manifest["platforms"]["linux-x86_64"] = manifest["platforms"]["darwin-aarch64"]
         output.write_text(json.dumps(manifest))
         self.run_script("release-validate-updater-manifest.sh", "--file", output, "--catalog", self.catalog, success=False)
-        (fragments / "linux.json").write_text(json.dumps({**fragment, "platform": "linux-x86_64"}))
+        (fragments / "fragment-linux-x86_64.json").write_text(json.dumps({**fragment, "platform": "linux-x86_64"}))
         self.run_script("release-assemble-updater-manifest.py", *args, success=False)
-        (fragments / "linux.json").unlink()
-        (fragments / "darwin.json").unlink()
+        (fragments / "fragment-linux-x86_64.json").unlink()
+        (fragments / "fragment-darwin-aarch64.json").unlink()
         self.run_script("release-assemble-updater-manifest.py", *args, success=False)
+
+    def test_assembler_handles_merged_platform_json_and_refuses_malformed_fragments(self):
+        fragments = self.work / "merged-release-artifacts"
+        fragments.mkdir()
+        binding = release_binding(load_registry(), VERSION)
+        valid_fragment = {
+            "platform": "darwin-aarch64",
+            "signature": rehearsal_signature(VERSION),
+            "updater_artifact": f"painted-wolf-code_v{VERSION}_darwin-aarch64.app.tar.gz",
+            "update_keys": binding,
+        }
+        (fragments / "fragment-darwin-aarch64.json").write_text(json.dumps(valid_fragment))
+        # Real merged platform-release-* directories include Linux candidate inventory and pacman candidate JSONs.
+        (fragments / "candidate-packages.json").write_text(json.dumps({
+            "schema_version": 1, "version": VERSION, "packages": []}))
+        (fragments / f"painted-wolf-code_v{VERSION}_linux-x86_64.pacman-candidate.json").write_text(
+            json.dumps({"schema_version": 1, "platform": "linux-x86_64"}))
+        (fragments / f"painted-wolf-code_v{VERSION}_linux-aarch64.pacman-candidate.json").write_text(
+            json.dumps({"schema_version": 1, "platform": "linux-aarch64"}))
+        notes, output = self.work / "notes", self.work / "manifest.json"
+        notes.write_text("Merged platform artifact release.")
+        args = ["--catalog", self.catalog, "--fragments", fragments, "--version", VERSION, "--notes", notes,
+                "--pub-date", "2026-10-18T00:00:00Z", "--base-url", "https://downloads.paintedwolf.dev", "--output", output]
+        self.run_script("release-assemble-updater-manifest.py", *args)
+        manifest = json.loads(output.read_text())
+        self.assertEqual(set(manifest["platforms"]), {"darwin-aarch64"})
+
+        # Malformed fragment-*.json files must still fail closed.
+        bad = fragments / "fragment-bad.json"
+        bad.write_text(json.dumps({"unexpected": True}))
+        result = self.run_script("release-assemble-updater-manifest.py", *args, success=False)
+        self.assertEqual(result.stderr, "error: fragment-bad.json has an unsupported fragment shape\n")
+
+        bad.write_text(json.dumps(["platform", "signature", "updater_artifact", "update_keys"]))
+        result = self.run_script("release-assemble-updater-manifest.py", *args, success=False)
+        self.assertEqual(result.stderr, "error: fragment-bad.json has an unsupported fragment shape\n")
+
+        bad.write_text(json.dumps(valid_fragment))
+        result = self.run_script("release-assemble-updater-manifest.py", *args, success=False)
+        self.assertEqual(result.stderr, "error: duplicate release fragment for darwin-aarch64\n")
+        bad.unlink()
+
+        link = fragments / "fragment-link.json"
+        link.symlink_to(fragments / "fragment-darwin-aarch64.json")
+        result = self.run_script("release-assemble-updater-manifest.py", *args, success=False)
+        self.assertEqual(result.stderr, "error: fragment-link.json must not be a symlink\n")
+        link.unlink()
+
+        (fragments / "fragment-darwin-aarch64.json").unlink()
+        result = self.run_script("release-assemble-updater-manifest.py", *args, success=False)
+        self.assertEqual(result.stderr, "error: missing release fragments: darwin-aarch64\n")

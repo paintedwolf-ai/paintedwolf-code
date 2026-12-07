@@ -124,7 +124,6 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 		audit.Outcome = MidTurnSilent
 		return audit
 	}
-	content = strings.TrimSpace(presentDraft(draft, resolved, true))
 	audit.Outcome, audit.Content, audit.ArtifactIDs = MidTurnPublish, content, draft.ArtifactIDs
 	if cited {
 		audit.Grounding = BuildCloseoutCitationGrounding(in.Roots, in.SurfaceID, CoordinatorCompletionReport{

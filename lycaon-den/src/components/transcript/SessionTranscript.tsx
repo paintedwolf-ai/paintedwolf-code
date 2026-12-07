@@ -679,6 +679,7 @@ export function SessionTranscript(props: Props) {
                                       branchJobId={props.branchJobId}
                                       projectDir={props.projectDir}
                                       exploreContext={exploreContext()}
+                                      revealSessionId={props.sessionId?.trim() || undefined}
                                       onExploreInSearch={props.onExploreInSearch}
                                       blueprint={props.blueprint}
                                       onBlueprintRevise={props.onBlueprintRevise}

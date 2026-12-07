@@ -8,6 +8,10 @@ import {
   settledChatSessionId,
   transcriptMessages,
 } from "./helpers.ts";
+import {
+  assertWheelObservationSettled,
+  observeWheelSettlement,
+} from "./fixtures/transcript-scroll-invariants.ts";
 
 
 const SCROLLER = ".den-chat-stream";
@@ -37,43 +41,15 @@ async function wheelTranscript(page: Page, deltaY: number) {
     const host = scroller(page);
     const box = await host.boundingBox();
     if (!box) throw new Error("chat scroller is missing");
-    const observation = await host.evaluateHandle((element) => {
-      let frame = 0;
-      let previous = "";
-      let stable = 0;
-      const cleanup = () => {
-        cancelAnimationFrame(frame);
-        element.removeEventListener("wheel", start, true);
-      };
-      let start = () => {};
-      const settled = new Promise<void>((resolve) => {
-        start = () => {
-          const sample = () => {
-            const rows = element.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]");
-            const first = rows.item(0);
-            const last = rows.item(rows.length - 1);
-            const signature = [element.scrollTop, element.scrollHeight,
-              first?.dataset.msgId, first?.getBoundingClientRect().top,
-              last?.dataset.msgId, last?.getBoundingClientRect().bottom].join(":");
-            stable = signature === previous ? stable + 1 : 0;
-            previous = signature;
-            if (stable >= 3) {
-              cleanup();
-              resolve();
-            } else {
-              frame = requestAnimationFrame(sample);
-            }
-          };
-          frame = requestAnimationFrame(sample);
-        };
-        element.addEventListener("wheel", start, { capture: true, once: true });
-      });
-      return { settled, cleanup };
-    });
+    const observation = await host.evaluateHandle(observeWheelSettlement);
     try {
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.wheel(0, deltaY);
-      await observation.evaluate(async (state) => state.settled);
+      const outcome = await observation.evaluate(async (state) => {
+        state.startFallback();
+        return state.settled;
+      });
+      assertWheelObservationSettled(deltaY, outcome);
     } finally {
       await observation.evaluate((state) => state.cleanup());
       await observation.dispose();
@@ -345,8 +321,16 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
 
   const spanRow = scroller(page).locator(`.transcript-viewport-row[data-msg-id="${leadKeyBefore}"]`);
   // Step inside viewport height so the top row enters view without a runway seek.
-  for (let step = 0; step < 40 && !(await spanRow.isVisible()); step++) {
+  // Bound by upward progress (not a small fixed step count) so browsers with shorter
+  // per-wheel-step movement (e.g. Linux WebKit) reach the row while real stalls still fail fast.
+  let stalledSteps = 0;
+  for (let step = 0; step < 160 && !(await spanRow.isVisible()); step++) {
+    const before = await scroller(page).evaluate((el) => el.scrollTop);
     await wheelTranscript(page, -400);
+    const after = await scroller(page).evaluate((el) => el.scrollTop);
+    if (after <= 0) break;
+    stalledSteps = after < before ? 0 : stalledSteps + 1;
+    if (stalledSteps >= 3) break;
   }
   await expect(spanRow).toBeVisible();
   await olderRequested;

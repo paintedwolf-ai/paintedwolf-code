@@ -11,6 +11,9 @@
      "events": [
       {
        "introduced": "0.3.0"
+      },
+      {
+       "fixed": "0.30.0"
       }
      ],
      "type": "SEMVER"
@@ -23,12 +26,12 @@
   "GHSA-6pcv-qqx4-mxm3"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2023-1961"
  },
  "details": "Minikube RCE via DNS Rebinding in k8s.io/minikube",
  "id": "GO-2023-1961",
- "modified": "2024-08-20T20:32:20Z",
+ "modified": "2026-11-24T15:56:00Z",
  "published": "2024-08-20T20:32:20Z",
  "references": [
   {
@@ -36,11 +39,11 @@
    "url": "https://github.com/advisories/GHSA-6pcv-qqx4-mxm3"
   },
   {
-   "type": "ADVISORY",
-   "url": "https://nvd.nist.gov/vuln/detail/CVE-2018-1002103"
+   "type": "FIX",
+   "url": "https://github.com/kubernetes/minikube/pull/3210"
   },
   {
-   "type": "WEB",
+   "type": "REPORT",
    "url": "https://github.com/kubernetes/minikube/issues/3208"
   }
  ],

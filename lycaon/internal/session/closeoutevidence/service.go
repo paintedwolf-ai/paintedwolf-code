@@ -35,6 +35,6 @@ type Service struct {
 func New(sessionStore Sessions, evidenceStore Evidence) *Service {
 	return &Service{sessionStore: sessionStore, evidenceStore: evidenceStore}
 }
-func (m *Service) SetWorkers(workers Workers)          { m.workers = workers }
-func (m *Service) SetWorkflow(workflows Workflow)      { m.workflows = workflows }
+func (m *Service) SetWorkers(workers Workers)           { m.workers = workers }
+func (m *Service) SetWorkflow(workflows Workflow)       { m.workflows = workflows }
 func (m *Service) SetWatchMatches(watches WatchMatches) { m.watchMatches = watches }

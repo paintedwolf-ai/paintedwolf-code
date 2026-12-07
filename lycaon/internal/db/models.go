@@ -1597,6 +1597,11 @@ type SecurityFullPasses struct {
 	StartedAt     string `json:"started_at"`
 }
 
+type SessionDeleteReclamations struct {
+	SessionID string `json:"session_id"`
+	ProjectID string `json:"project_id"`
+}
+
 type SessionEntries struct {
 	ID           string `json:"id"`
 	SessionID    string `json:"session_id"`

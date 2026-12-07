@@ -26,9 +26,9 @@
   "review_status": "UNREVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-5939"
  },
- "details": "Claircore: Unauthenticated attackers can submit manifests with URIs pointing to internal services or cloud metadata endpoints in github.com/quay/claircore",
+ "details": "(This report has been withdrawn with reason: \"CVE-2026-10517 has been rejected by its CNA\").",
  "id": "GO-2026-5939",
- "modified": "2026-07-17T19:42:05Z",
+ "modified": "2026-11-23T20:02:36Z",
  "published": "2026-07-17T19:42:05Z",
  "references": [
   {
@@ -49,5 +49,6 @@
   }
  ],
  "schema_version": "1.3.1",
- "summary": "Claircore: Unauthenticated attackers can submit manifests with URIs pointing to internal services or cloud metadata endpoints in github.com/quay/claircore"
+ "summary": "WITHDRAWN: Claircore: Unauthenticated attackers can submit manifests with URIs pointing to internal services or cloud metadata endpoints in github.com/quay/claircore",
+ "withdrawn": "2026-11-10T19:43:11Z"
 }

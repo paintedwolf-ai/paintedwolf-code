@@ -203,6 +203,9 @@ export function renderMarkdownHtml(
           ...SANITIZE_CONFIG,
           RETURN_DOM_FRAGMENT: true,
         });
+        if (!fragment) {
+          return "";
+        }
         // Code and wide tables scroll sideways inside prose instead of widening it.
         for (const pre of fragment.querySelectorAll("pre")) {
           wrapInScrollportFrame(pre as HTMLElement, { frameClass: "markdown-code-scroll", axis: "x", defer: true });

@@ -50,6 +50,7 @@ type Props = {
   client?: import("../../api/client.ts").LycaonClient | null;
   appStore?: AppStore | null;
   exploreContext?: CitationExploreContext;
+  revealSessionId?: string;
   onExploreInSearch?: (query: string) => void;
   onCopy?: (text: string) => void;
 };
@@ -168,6 +169,7 @@ export function AssistantChatTurn(props: Props) {
           projectId={props.projectId}
           rootRefs={props.rootRefs}
           exploreContext={props.exploreContext}
+          revealSessionId={props.revealSessionId}
           onExplore={props.onExploreInSearch}
           sessionId={props.sessionId}
           rowKey={rowKey()}

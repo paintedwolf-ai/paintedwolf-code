@@ -31,12 +31,77 @@ TOOLS = ('terminal_open', 'terminal_send', 'terminal_read', 'terminal_close')
 CALL_TOOLS = {'terminal-fixture-open': 'terminal_open', 'terminal-fixture-send': 'terminal_send',
               **{f'terminal-fixture-read-{index}': 'terminal_read' for index in range(3)},
               'terminal-fixture-close': 'terminal_close'}
+PHASE_ORDER = tuple(CALL_TOOLS)
+REQUIRED_PREV = {'terminal-fixture-open': None, 'terminal-fixture-send': 'terminal-fixture-open',
+                 'terminal-fixture-read-0': 'terminal-fixture-send',
+                 'terminal-fixture-read-1': 'terminal-fixture-read-0',
+                 'terminal-fixture-read-2': 'terminal-fixture-read-1',
+                 'terminal-fixture-close': 'terminal-fixture-read-0'}
+FIXED_PHASES = {'terminal_open': 'terminal-fixture-open', 'terminal_send': 'terminal-fixture-send',
+                'terminal_close': 'terminal-fixture-close'}
+
+
+def _extract_tool_json(raw: str) -> str:
+    text = raw.strip()
+    if text.startswith('{'):
+        return text
+    if text.startswith('Data from tool:'):
+        text = text.split('Data from tool:', 1)[1].lstrip()
+    if '\nData from host' in text:
+        text = text.split('\nData from host', 1)[0].strip()
+    if text.startswith('[terminal_session#'):
+        _, _, rest = text.partition('\n')
+        text = rest.strip()
+    return text
+
+
+def _reconcile_messages(messages: list[dict]) -> dict[str, str]:
+    last_user = max((i for i, row in enumerate(messages) if row['role'] == 'user'), default=-1)
+    emitted_to_phase: dict[str, str] = {}
+    emitted_phases: set[str] = set()
+    last_phase_index = -1
+    read_index = 0
+    results: dict[str, str] = {}
+    for row in messages[last_user + 1:]:
+        role = row['role']
+        if role == 'assistant':
+            for tc in row.get('tool_calls') or ():
+                tc_id = tc.get('id') if isinstance(tc, dict) else None
+                fn = tc.get('function') if isinstance(tc, dict) else None
+                fn_name = fn.get('name') if isinstance(fn, dict) else None
+                if not isinstance(tc_id, str) or not tc_id or not isinstance(fn_name, str):
+                    raise ValueError('terminal fixture received malformed assistant tool call')
+                if fn_name == 'terminal_read':
+                    phase_id = f'terminal-fixture-read-{read_index}'
+                    read_index += 1
+                else:
+                    phase_id = FIXED_PHASES.get(fn_name)
+                if (phase_id not in CALL_TOOLS
+                        or (tc_id.startswith('terminal-fixture-') and tc_id != phase_id)
+                        or tc_id in emitted_to_phase or phase_id in emitted_phases):
+                    raise ValueError('terminal fixture received foreign or duplicate assistant tool call')
+                phase_index = PHASE_ORDER.index(phase_id)
+                required = REQUIRED_PREV[phase_id]
+                if (phase_index <= last_phase_index
+                        or (required is not None and required not in emitted_phases)
+                        or len(emitted_phases) != len(results)):
+                    raise ValueError('terminal fixture received out-of-order assistant tool call')
+                emitted_to_phase[tc_id] = phase_id
+                emitted_phases.add(phase_id)
+                last_phase_index = phase_index
+        elif role == 'tool':
+            identifier = row.get('tool_call_id')
+            phase_id = emitted_to_phase.get(identifier) if isinstance(identifier, str) else None
+            if phase_id is None or phase_id in results:
+                raise ValueError('terminal fixture received foreign or duplicate tool results')
+            results[phase_id] = row.get('content')
+    return results
 
 
 def document(raw: str, identifier: str | None = None) -> dict:
     if not isinstance(raw, str) or len(raw.encode()) > 128 << 10:
         raise ValueError('terminal fixture omitted a bounded structured result')
-    value = json.loads(raw)
+    value = json.loads(_extract_tool_json(raw))
     if (not isinstance(value, dict) or not token(value.get('id')) or len(value['id']) > 128
             or identifier is not None and value['id'] != identifier
             or value.get('confined') is not True or value.get('host_execution', False) is not False):
@@ -99,15 +164,7 @@ class TerminalProvider(ProviderFixture):
         if (not isinstance(messages, list) or not messages or not isinstance(tools, list)
                 or any(not isinstance(row, dict) or not isinstance(row.get('role'), str) for row in messages)):
             raise ValueError('terminal fixture requires structured messages and tools')
-        last_user = max((i for i, row in enumerate(messages) if row['role'] == 'user'), default=-1)
-        results = {}
-        for row in messages[last_user + 1:]:
-            if row['role'] != 'tool':
-                continue
-            identifier = row.get('tool_call_id')
-            if not isinstance(identifier, str) or not identifier.startswith('terminal-fixture-') or identifier in results:
-                raise ValueError('terminal fixture received foreign or duplicate tool results')
-            results[identifier] = row.get('content')
+        results = _reconcile_messages(messages)
         step = self.step(results)
         if step is None:
             message, reason = {'role': 'assistant', 'content': 'Installed terminal fixture complete.'}, 'stop'

@@ -40,7 +40,7 @@ func (e agentEditPlanner) evictReadDocuments(ctx context.Context, keep, outsideP
  FROM editor_documents d JOIN editor_replica_heads h ON h.document_id=d.id
  JOIN project_roots r ON r.id=d.root_id
  WHERE (?='' OR (d.project_id=? AND r.kind='outside' AND NOT EXISTS (
-   SELECT 1 FROM source_chat_files c WHERE c.file_id=d.file_id
+   SELECT 1 FROM source_chat_files c JOIN sessions s ON s.id=c.session_id WHERE c.file_id=d.file_id
  )))
  AND d.dirty=0 AND d.diverged=0 AND d.held_agent_version_id=''
  AND NOT EXISTS (SELECT 1 FROM editor_document_changes c WHERE c.document_id=d.id)

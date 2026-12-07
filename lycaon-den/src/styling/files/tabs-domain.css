@@ -75,7 +75,8 @@
 
 .den-files-tabs-fade {
   position: absolute;
-  top: 0;
+  /* The drag band above the tabs has a different background. */
+  top: var(--den-files-tab-drag-band);
   bottom: 0;
   width: 28px;
   pointer-events: none;

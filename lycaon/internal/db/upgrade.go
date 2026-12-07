@@ -129,6 +129,10 @@ func upgradeExistingUsing(ctx context.Context, path string, hooks UpgradeHooks, 
 	if err := ResumeStoreUpgrade(path); err != nil {
 		return err
 	}
+	// Tighten before OpenReadOnly so no SQLite connection is live during fd-based checks.
+	if err := tightenStoreFileModes(path, true); err != nil {
+		return ClassifyStoreFailure(err)
+	}
 	if hooks.Progress != nil {
 		hooks.Progress(migrations.Inspecting)
 		defer func() {

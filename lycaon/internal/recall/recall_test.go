@@ -201,7 +201,7 @@ func TestDeletedSessionLeavesAReachableAnswer(t *testing.T) {
 
 	tx, err := f.db.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "BeginTx", err)
-	_, delErr := db.DeleteSessionTree(t.Context(), tx, workerSession)
+	_, _, delErr := db.DeleteSessionTreeOnly(t.Context(), tx, workerSession)
 	testutil.FailErr(t, "DeleteSessionTree", delErr)
 	testutil.FailErr(t, "Commit", tx.Commit())
 

@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   refreshPricing: vi.fn(() => Promise.resolve()),
   refreshWorkflowState: vi.fn(() => Promise.resolve()),
   refreshProgress: vi.fn(() => Promise.resolve()),
-  refreshCodeScanCache: vi.fn(() => Promise.resolve()),
+  progressOwed: vi.fn(() => false),
   settingsScheduler: { schedule: vi.fn(), cancel: vi.fn() },
   sessionSchedulers: {
     scheduleWorkers: vi.fn(),
@@ -57,11 +57,13 @@ vi.mock("../../settings/settings-invalidation.ts", () => ({
   createSettingsInvalidationScheduler: mocks.createSettingsInvalidationScheduler,
 }));
 vi.mock("../../chat/workflow/workflow-actions.ts", () => ({ refreshWorkflowState: mocks.refreshWorkflowState }));
-vi.mock("../../chat/progress/progress-actions.ts", () => ({ refreshProgress: mocks.refreshProgress }));
+vi.mock("../../chat/progress/progress-actions.ts", () => ({
+  refreshProgress: mocks.refreshProgress,
+  progressOwed: mocks.progressOwed,
+}));
 vi.mock("../../chat/session/session-invalidation.ts", () => ({
   createSessionInvalidationSchedulers: mocks.createSessionInvalidationSchedulers,
 }));
-vi.mock("../../chat/session/session-reconcile.ts", () => ({ refreshCodeScanCache: mocks.refreshCodeScanCache }));
 
 const client = stubClient();
 
@@ -118,6 +120,7 @@ function bound(appStore: AppStore, setup: Setup = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.progressOwed.mockReturnValue(false);
   mocks.createSettingsInvalidationScheduler.mockReturnValue(mocks.settingsScheduler);
   mocks.createSessionInvalidationSchedulers.mockReturnValue(mocks.sessionSchedulers);
 });
@@ -207,14 +210,13 @@ describe("connection invalidation", () => {
     const appStore = foregroundStore();
     const { invalidation } = bound(appStore, { client: null });
     invalidation.settingsEvent(appStore, { area: "approvals" } as Parameters<ConnectionInvalidation["settingsEvent"]>[1]);
-    invalidation.invalidate(appStore, ["providers", "workers", "scan"], foreground);
+    invalidation.invalidate(appStore, ["providers", "workers"], foreground);
 
     expect(mocks.settingsScheduler.schedule).not.toHaveBeenCalled();
     expect(mocks.invalidateApprovalGrantsCache).not.toHaveBeenCalled();
     expect(appStore.state.approvalsRevision).toBe(0);
     expect(mocks.refreshPreflight).not.toHaveBeenCalled();
     expect(mocks.sessionSchedulers.scheduleWorkers).not.toHaveBeenCalled();
-    expect(mocks.refreshCodeScanCache).not.toHaveBeenCalled();
   });
 
   it("refreshes provider settings, readiness, and model policy together", () => {
@@ -240,29 +242,28 @@ describe("connection invalidation", () => {
     const appStore = foregroundStore();
     const { invalidation } = bound(appStore);
 
-    invalidation.invalidate(appStore, ["workers", "workflows", "session", "board", "scan"], foreground);
+    invalidation.invalidate(appStore, ["workers", "workflows", "session", "board"], foreground);
 
     expect(mocks.sessionSchedulers.scheduleWorkers).toHaveBeenCalledWith("/tmp/p", "session-a");
     expectCall(mocks.refreshWorkflowState, appStore, client, "session-a", "/tmp/p", projects);
-    expectCall(mocks.refreshProgress, appStore, client, "session-a");
+    expect(mocks.refreshProgress).not.toHaveBeenCalled();
     expect(mocks.sessionSchedulers.scheduleBoard).toHaveBeenCalledWith("/tmp/p", "session-a", false);
-    expectCall(mocks.refreshCodeScanCache, appStore, client);
     expect(mocks.sessionSchedulers.scheduleCost).not.toHaveBeenCalled();
   });
 
-  it("contains failed workflow, progress, and scan refreshes", async () => {
+  it("retries owed progress on any routed event and contains failed refreshes", async () => {
     mocks.refreshWorkflowState.mockRejectedValueOnce(new Error("gone"));
     mocks.refreshProgress.mockRejectedValueOnce(new Error("gone"));
-    mocks.refreshCodeScanCache.mockRejectedValueOnce(new Error("gone"));
+    mocks.progressOwed.mockReturnValue(true);
     const appStore = foregroundStore();
     const { invalidation } = bound(appStore);
 
-    invalidation.invalidate(appStore, ["workflows", "session", "scan"], foreground);
+    invalidation.invalidate(appStore, ["workflows"], foreground);
     await Promise.resolve();
     await Promise.resolve();
 
     expect(mocks.refreshWorkflowState).toHaveBeenCalledTimes(1);
-    expect(mocks.refreshProgress).toHaveBeenCalledTimes(1);
+    expectCall(mocks.refreshProgress, appStore, client, "session-a");
   });
 
   it("refreshes session cost with the board only while cost tracking is enabled", async () => {
@@ -309,7 +310,7 @@ describe("connection invalidation", () => {
     const appStore = foregroundStore();
     const { invalidation } = bound(appStore);
 
-    invalidation.invalidate(appStore, ["providers", "workers", "workflows", "scan"], {
+    invalidation.invalidate(appStore, ["providers", "workers", "workflows"], {
       kind: "session",
       project_id: "proj-1",
       session_id: "session-b",
@@ -318,16 +319,14 @@ describe("connection invalidation", () => {
     expect(mocks.refreshPreflight).toHaveBeenCalledTimes(1);
     expect(mocks.sessionSchedulers.scheduleWorkers).not.toHaveBeenCalled();
     expect(mocks.refreshWorkflowState).not.toHaveBeenCalled();
-    expect(mocks.refreshCodeScanCache).not.toHaveBeenCalled();
   });
 
   it("skips workspace projections when no workspace is foreground", () => {
     const appStore = createAppStore();
     const { invalidation } = bound(appStore);
-    invalidation.invalidate(appStore, ["workers", "board", "scan"], { kind: "device" });
+    invalidation.invalidate(appStore, ["workers", "board"], { kind: "device" });
     expect(mocks.sessionSchedulers.scheduleWorkers).not.toHaveBeenCalled();
     expect(mocks.sessionSchedulers.scheduleBoard).not.toHaveBeenCalled();
-    expect(mocks.refreshCodeScanCache).not.toHaveBeenCalled();
   });
 
   it("hydrates every settings slice and tolerates a failed read", async () => {

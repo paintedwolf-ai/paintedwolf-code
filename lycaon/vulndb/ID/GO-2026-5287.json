@@ -70,6 +70,12 @@
        "introduced": "0"
       },
       {
+       "fixed": "3.6.18"
+      },
+      {
+       "introduced": "3.7.0"
+      },
+      {
        "fixed": "3.7.3"
       }
      ],
@@ -88,7 +94,7 @@
  },
  "details": "Traefik's HTTP/3 TLS configuration selection is vulnerable to a bypass when using wildcard or mixed-case hosts in the SNI.\n\nThe HTTP/3 (QUIC) path performed a direct, case-sensitive lookup on the SNI value to select the applicable TLS configuration. This lookup failed to match wildcard host patterns (e.g., \"*.example.com\") or case variants of configured hostnames. In these cases, Traefik would fall back to the default TLS configuration, which might not enforce mutual TLS (mTLS), allowing unauthenticated clients to access protected backends.",
  "id": "GO-2026-5287",
- "modified": "2026-08-11T20:19:48Z",
+ "modified": "2026-11-24T15:56:00Z",
  "published": "2026-08-11T20:19:48Z",
  "references": [
   {

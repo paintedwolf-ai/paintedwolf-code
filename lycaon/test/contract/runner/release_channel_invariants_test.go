@@ -74,7 +74,7 @@ func TestUpdaterManifestAssemblerRequiresPublicBuildsAndExcludesCandidatePlatfor
 	contractcheck.FailErr(t, "create fragments", os.Mkdir(fragments, 0o755))
 	writeSignedFragment := func(key, extension, signedVersion string) string {
 		t.Helper()
-		path := filepath.Join(fragments, key+".json")
+		path := filepath.Join(fragments, "fragment-"+key+".json")
 		value := map[string]any{
 			"update_keys":      testUpdateKeyBinding(t, root),
 			"platform":         key,
@@ -89,6 +89,14 @@ func TestUpdaterManifestAssemblerRequiresPublicBuildsAndExcludesCandidatePlatfor
 	writeFragment := func(key, extension string) string {
 		t.Helper()
 		return writeSignedFragment(key, extension, "1.0.0-rc.1")
+	}
+	// Merged platform-release-* directories also include non-fragment Linux inventory and pacman candidate JSON files.
+	for name, payload := range map[string]string{
+		"candidate-packages.json": `{"schema_version":1,"packages":[]}` + "\n",
+		"painted-wolf-code_v1.0.0-rc.1_linux-x86_64.pacman-candidate.json":  `{"schema_version":1,"platform":"linux-x86_64"}` + "\n",
+		"painted-wolf-code_v1.0.0-rc.1_linux-aarch64.pacman-candidate.json": `{"schema_version":1,"platform":"linux-aarch64"}` + "\n",
+	} {
+		contractcheck.FailErr(t, "write non-fragment metadata "+name, os.WriteFile(filepath.Join(fragments, name), []byte(payload), 0o644))
 	}
 	darwin := writeFragment("darwin-aarch64", "app.tar.gz")
 	output := filepath.Join(dir, "latest.json")
