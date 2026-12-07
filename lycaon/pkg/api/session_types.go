@@ -399,6 +399,24 @@ const (
 	WorkerWorkspaceStateGone              WorkerWorkspaceState = "gone"
 )
 
+// WorkerWorkspaceChangeKind classifies a changed file inside a worker workspace (D11).
+type WorkerWorkspaceChangeKind string
+
+const (
+	WorkerWorkspaceChangeKindAdded   WorkerWorkspaceChangeKind = "added"
+	WorkerWorkspaceChangeKindChanged WorkerWorkspaceChangeKind = "changed"
+	WorkerWorkspaceChangeKindRenamed WorkerWorkspaceChangeKind = "renamed"
+)
+
+// SourceTreeSectionKind identifies one of the three static Files tree sections (D7).
+type SourceTreeSectionKind string
+
+const (
+	SourceTreeSectionKindProject SourceTreeSectionKind = "project"
+	SourceTreeSectionKindOutside SourceTreeSectionKind = "outside"
+	SourceTreeSectionKindWorkers SourceTreeSectionKind = "workers"
+)
+
 // MessageOrigin identifies the producer of model-visible content.
 type MessageOrigin string
 

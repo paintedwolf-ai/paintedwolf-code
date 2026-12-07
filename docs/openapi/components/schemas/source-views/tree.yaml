@@ -8,6 +8,10 @@ components:
         - "root_id"
         - "path"
       properties:
+        workspace_key:
+          type: "string"
+          format: "uuid"
+          description: "Worker workspace key for addresses inside a private worker workspace. Omit for project and outside locations."
         root_id:
           type: "string"
           format: "uuid"
@@ -63,6 +67,9 @@ components:
           type: "string"
           format: "uuid"
           description: "Chat whose outside locations are shown. Omit for project folders only."
+        include_workers:
+          type: "boolean"
+          description: "Include the selected chat family's private worker workspaces in the tree."
     SourceTreeViewCreate:
       x-go-generate: true
       type: "object"
@@ -168,6 +175,14 @@ components:
             location id.
           items:
             $ref: "../project/source-outside.yaml#/components/schemas/SourceChatLocation"
+        worker_workspaces:
+          type: "array"
+          description: >
+            The view's chat family's visible private worker working lanes, in
+            tree order after outside locations. Populated when include_workers
+            is enabled on the tree intent.
+          items:
+            $ref: "../session/worker-workspaces.yaml#/components/schemas/WorkerWorkspaceDescriptor"
         loading_directories:
           type: "integer"
           minimum: 0
@@ -332,6 +347,7 @@ components:
           enum:
             - "file"
             - "directory"
+            - "workspace"
             - "loading"
             - "empty"
             - "error"
@@ -350,6 +366,30 @@ components:
         error:
           type: "string"
           maxLength: 4096
+        workspace_key:
+          type: "string"
+          format: "uuid"
+          description: "Worker workspace key for kind: workspace rows."
+        workspace_state:
+          $ref: "../session/worker-workspaces.yaml#/components/schemas/WorkerWorkspaceState"
+        incarnation:
+          type: "string"
+          description: "Current opaque incarnation token for a ready workspace row."
+        change_summary:
+          $ref: "../session/worker-workspaces.yaml#/components/schemas/WorkerWorkspaceChangeSummary"
+          x-go-pointer: true
+        changes_unavailable:
+          type: "boolean"
+          description: "True when structured change marks could not be computed for a disclosed workspace."
+        worker_change:
+          $ref: "../session/worker-workspaces.yaml#/components/schemas/WorkerWorkspaceChangeKind"
+        renamed_from:
+          type: "string"
+          maxLength: 65536
+          description: "Previous root-relative path when worker_change is renamed and known."
+        contains_changes:
+          type: "boolean"
+          description: "True on ancestor directories inside a worker workspace that contain changed files."
     SourceTreeAncestor:
       x-go-generate: true
       type: "object"
@@ -384,6 +424,27 @@ components:
           type: "string"
           pattern: "^[a-f0-9]{64}$"
           description: "Opaque fingerprint of the intent, root order, and preceding tree rows."
+    SourceTreeSectionKind:
+      type: "string"
+      enum:
+        - "project"
+        - "outside"
+        - "workers"
+    SourceTreeSection:
+      x-go-generate: true
+      type: "object"
+      additionalProperties: false
+      required:
+        - "kind"
+        - "start"
+      properties:
+        kind:
+          $ref: "#/components/schemas/SourceTreeSectionKind"
+        start:
+          type: "integer"
+          format: "int64"
+          minimum: 0
+          description: "Host row index where this section begins."
     SourceTreeFrame:
       x-go-generate: true
       type: "object"
@@ -393,6 +454,7 @@ components:
         - "view_id"
         - "intent_revision"
         - "projection_revision"
+        - "sections"
         - "extent"
         - "span"
         - "anchor"
@@ -413,12 +475,15 @@ components:
           type: "string"
           minLength: 1
           maxLength: 128
-        outside_start:
+        sections:
+          type: "array"
+          description: "Ordered section boundaries for this frame's revision, in host row coordinates."
+          items:
+            $ref: "#/components/schemas/SourceTreeSection"
+        unsearched_workspaces:
           type: "integer"
-          format: "int64"
           minimum: 0
-          x-go-pointer: true
-          description: "Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames."
+          description: "Count of collapsed worker workspaces whose contents were not searched by the active filter (D14)."
         extent:
           $ref: "views.yaml#/components/schemas/SourceViewExtent"
         span:

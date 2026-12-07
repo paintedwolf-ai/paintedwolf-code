@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcetree"
@@ -151,6 +152,9 @@ func (view *sourceViewRead) treeFrame(r *http.Request, query sourceFrameQuery) (
 	}
 	request := sourcetree.FrameRequest{Offset: query.offset, Limit: query.limit, Before: query.before, Retain: query.retain}
 	if anchor != nil {
+		if anchor.WorkspaceKey != "" && uuid.Validate(anchor.WorkspaceKey) != nil {
+			return nil, pagedview.ErrRange
+		}
 		address := treeAddress(*anchor)
 		request.Anchor = &address
 	}
@@ -169,7 +173,7 @@ func (view *sourceViewRead) treeFrame(r *http.Request, query sourceFrameQuery) (
 	out := &wire.SourceTreeFrame{Kind: "tree", ViewID: view.id, IntentRevision: view.intentRevision, ProjectionRevision: frame.Revision.Projection,
 		Target: frame.Target, Extent: wireViewExtent(frame.Extent), Span: wire.SourceViewSpan{Start: frame.Span.Start, End: frame.Span.End}, Anchor: wireTreeAddress(frame.Anchor),
 		Rows: make([]wire.SourceTreeRow, 0, len(frame.Rows)), Ancestors: make([]wire.SourceTreeAncestor, 0, len(frame.Ancestors)),
-		OutsideStart: frame.OutsideStart}
+		Sections: wireTreeSections(frame.Sections), UnsearchedWorkspaces: frame.UnsearchedWorkspaces}
 	if frame.Prefix != nil {
 		out.Prefix = &wire.SourceTreeFramePrefix{End: frame.Prefix.End, Fingerprint: frame.Prefix.Fingerprint}
 	}
@@ -180,8 +184,12 @@ func (view *sourceViewRead) treeFrame(r *http.Request, query sourceFrameQuery) (
 		out.Rows = append(out.Rows, wireTreeRow(row))
 	}
 	for _, ancestor := range frame.Ancestors {
+		kind := ancestor.Kind
+		if kind == "" {
+			kind = "directory"
+		}
 		out.Ancestors = append(out.Ancestors, wire.SourceTreeAncestor{Index: ancestor.Index, End: ancestor.End,
-			Row: wire.SourceTreeRow{Address: wireTreeAddress(ancestor.Address), Name: ancestor.Name, Kind: "directory", Depth: ancestor.Depth, Expanded: true, Deleted: ancestor.Deleted}})
+			Row: wire.SourceTreeRow{Address: wireTreeAddress(ancestor.Address), Name: ancestor.Name, Kind: kind, Depth: ancestor.Depth, Expanded: true, Deleted: ancestor.Deleted, WorkspaceKey: ancestor.Address.WorkspaceKey}})
 	}
 	if out.Anchor.RootID == "" && len(view.navigation.roots) > 0 {
 		out.Anchor = wire.SourceTreeAddress{RootID: view.navigation.roots[0].ID, Path: "."}
@@ -198,8 +206,31 @@ func (view *sourceViewRead) treeFrame(r *http.Request, query sourceFrameQuery) (
 }
 
 func wireTreeRow(row sourcetree.Row) wire.SourceTreeRow {
-	return wire.SourceTreeRow{Address: wireTreeAddress(row.Address), Name: row.Name, Kind: row.Kind, Depth: row.Depth,
-		Expanded: row.Expanded, Symlink: row.Symlink, Deleted: row.Deleted, Error: row.Error}
+	out := wire.SourceTreeRow{
+		Address:            wireTreeAddress(row.Address),
+		Name:               row.Name,
+		Kind:               row.Kind,
+		Depth:              row.Depth,
+		Expanded:           row.Expanded,
+		Symlink:            row.Symlink,
+		Deleted:            row.Deleted,
+		Error:              row.Error,
+		WorkspaceKey:       row.WorkspaceKey,
+		WorkspaceState:     wire.WorkerWorkspaceState(row.WorkspaceState),
+		Incarnation:        row.Incarnation,
+		ChangesUnavailable: row.ChangesUnavailable,
+		WorkerChange:       wire.WorkerWorkspaceChangeKind(row.WorkerChange),
+		RenamedFrom:        row.RenamedFrom,
+		ContainsChanges:    row.ContainsChanges,
+	}
+	if row.ChangeSummary != nil {
+		out.ChangeSummary = &wire.WorkerWorkspaceChangeSummary{
+			Changed:         row.ChangeSummary.Changed,
+			Deleted:         row.ChangeSummary.Deleted,
+			UnmappedChanges: row.ChangeSummary.UnmappedChanges,
+		}
+	}
+	return out
 }
 
 func (view *sourceViewRead) comparisonFrame(r *http.Request, query sourceFrameQuery) (*wire.SourceComparisonFrame, error) {

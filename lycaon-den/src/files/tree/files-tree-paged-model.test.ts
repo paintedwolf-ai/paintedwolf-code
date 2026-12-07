@@ -15,6 +15,7 @@ const row = (path: string, depth: number, kind: SourceTreeRow["kind"] = "directo
 });
 function frame(start: number, rows: SourceTreeRow[]): SourceTreeFrame {
   return { kind: "tree", view_id: "view", intent_revision: "intent", projection_revision: "revision",
+    sections: [{ kind: "project", start: 0 }],
     extent: { rows: 1_000_000, complete: true }, span: { start, end: start + rows.length }, anchor: rows[0]!.address,
     rows, ancestors: [{ index: 0, end: 1_000_000, row: row(".", 0) }, { index: 123, end: 900_000, row: row("src", 1) }] };
 }
@@ -87,7 +88,8 @@ it("heads the chat's locations with one section row at the host's outside start"
     address: { root_id: "location", path }, name: path === "." ? "notes" : path.split("/").at(-1)!, depth, kind, expanded: kind === "directory",
   });
   const rows = [row(".", 0), row("a.ts", 1, "file"), location(".", 0), location("b.txt", 1, "file")];
-  const outsideFrame: SourceTreeFrame = { ...frame(0, rows), extent: { rows: 4, complete: true }, ancestors: [], outside_start: 2 };
+  const outsideFrame: SourceTreeFrame = { ...frame(0, rows), extent: { rows: 4, complete: true }, ancestors: [],
+    sections: [{ kind: "project", start: 0 }, { kind: "outside", start: 2 }] };
   const model = buildPagedTreeModel([...roots, { id: "location", label: "notes" }], 4, [outsideFrame],
     [{ rootId: "root", dir: ".", naming: "file", createError: null }]);
   const kinds = Array.from({ length: model.length }, (_, index) => model.rowAt(index)?.kind);
@@ -99,7 +101,7 @@ it("heads the chat's locations with one section row at the host's outside start"
   expect(model.chainAt(4)).toEqual([]);
   expect(model.chainAt(6).map(item => item.displayIndex)).toEqual([5]);
 
-  const outsideOnly = buildPagedTreeModel([], 2, [{ ...frame(0, rows.slice(2)), outside_start: 0 }]);
+  const outsideOnly = buildPagedTreeModel([], 2, [{ ...frame(0, rows.slice(2)), sections: [{ kind: "outside", start: 0 }] }]);
   expect(outsideOnly.rowAt(0)?.kind).toBe("outside-section");
 
   const none = buildPagedTreeModel(roots, 2, [{ ...frame(0, rows.slice(0, 2)), extent: { rows: 2, complete: true }, ancestors: [] }]);

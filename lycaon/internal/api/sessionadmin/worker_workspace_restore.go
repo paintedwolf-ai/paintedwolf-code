@@ -104,6 +104,7 @@ func toWorkerWorkspaceDescriptorDTO(d workerworkspace.Descriptor) wire.WorkerWor
 			CapturedRootID: r.CapturedRootID,
 			Label:          r.Label,
 			IsPrimary:      r.IsPrimary,
+			DisplayPrefix:  r.DisplayPrefix,
 		})
 	}
 	return wire.WorkerWorkspaceDescriptor{

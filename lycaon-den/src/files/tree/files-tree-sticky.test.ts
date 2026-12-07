@@ -39,6 +39,7 @@ function frameForRows(rows: FixtureRow[]): SourceTreeFrame {
   });
   return {
     kind: "tree", view_id: "view", intent_revision: "intent", projection_revision: "projection",
+    sections: [{ kind: "project", start: 0 }],
     extent: { rows: source.length, complete: true }, span: { start: 0, end: source.length },
     rows: source, ancestors: [], anchor: { root_id: "r1", path: "." },
   };

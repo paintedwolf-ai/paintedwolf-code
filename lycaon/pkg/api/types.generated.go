@@ -8721,8 +8721,10 @@ type SourceTip struct {
 
 // SourceTreeAddress
 type SourceTreeAddress struct {
-	RootID string `json:"root_id"`
-	Path   string `json:"path"`
+	// Worker workspace key for addresses inside a private worker workspace. Omit for project and outside locations.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	RootID       string `json:"root_id"`
+	Path         string `json:"path"`
 }
 
 // SourceTreeAncestor
@@ -8758,10 +8760,12 @@ type SourceTreeFrame struct {
 	ViewID             string `json:"view_id"`
 	IntentRevision     string `json:"intent_revision"`
 	ProjectionRevision string `json:"projection_revision"`
-	// Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
-	OutsideStart *int64           `json:"outside_start,omitempty"`
-	Extent       SourceViewExtent `json:"extent"`
-	Span         SourceViewSpan   `json:"span"`
+	// Ordered section boundaries for this frame's revision, in host row coordinates.
+	Sections []SourceTreeSection `json:"sections"`
+	// Count of collapsed worker workspaces whose contents were not searched by the active filter (D14).
+	UnsearchedWorkspaces int              `json:"unsearched_workspaces,omitempty"`
+	Extent               SourceViewExtent `json:"extent"`
+	Span                 SourceViewSpan   `json:"span"`
 	// Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
 	Target *int64 `json:"target,omitempty"`
 	// Reusable prefix proof for this frame. May be absent for filtered or review projections.
@@ -8789,6 +8793,8 @@ type SourceTreeIntent struct {
 	Review      *SourceTreeReviewScope `json:"review,omitempty"`
 	// Chat whose outside locations are shown. Omit for project folders only.
 	ChatID string `json:"chat_id,omitempty"`
+	// Include the selected chat family's private worker workspaces in the tree.
+	IncludeWorkers bool `json:"include_workers,omitempty"`
 }
 
 // SourceTreeLocation
@@ -8832,6 +8838,19 @@ type SourceTreeRow struct {
 	Deleted  bool              `json:"deleted,omitempty"`
 	FileID   string            `json:"file_id,omitempty"`
 	Error    string            `json:"error,omitempty"`
+	// Worker workspace key for kind: workspace rows.
+	WorkspaceKey   string               `json:"workspace_key,omitempty"`
+	WorkspaceState WorkerWorkspaceState `json:"workspace_state,omitempty"`
+	// Current opaque incarnation token for a ready workspace row.
+	Incarnation   string                        `json:"incarnation,omitempty"`
+	ChangeSummary *WorkerWorkspaceChangeSummary `json:"change_summary,omitempty"`
+	// True when structured change marks could not be computed for a disclosed workspace.
+	ChangesUnavailable bool                      `json:"changes_unavailable,omitempty"`
+	WorkerChange       WorkerWorkspaceChangeKind `json:"worker_change,omitempty"`
+	// Previous root-relative path when worker_change is renamed and known.
+	RenamedFrom string `json:"renamed_from,omitempty"`
+	// True on ancestor directories inside a worker workspace that contain changed files.
+	ContainsChanges bool `json:"contains_changes,omitempty"`
 }
 
 // SourceTreeSearchMatch
@@ -8850,6 +8869,13 @@ type SourceTreeSearchPage struct {
 	NextCursor         string                  `json:"next_cursor"`
 	Complete           bool                    `json:"complete"`
 	Matches            []SourceTreeSearchMatch `json:"matches"`
+}
+
+// SourceTreeSection
+type SourceTreeSection struct {
+	Kind SourceTreeSectionKind `json:"kind"`
+	// Host row index where this section begins.
+	Start int64 `json:"start"`
 }
 
 // SourceTreeSelectChat
@@ -8882,6 +8908,8 @@ type SourceTreeView struct {
 	Roots              []ProjectRoot      `json:"roots"`
 	// The view's chat's visible locations outside the project, in tree order after the roots. Each is also a tree root whose id is the location id.
 	OutsideLocations []SourceChatLocation `json:"outside_locations"`
+	// The view's chat family's visible private worker working lanes, in tree order after outside locations. Populated when include_workers is enabled on the tree intent.
+	WorkerWorkspaces []WorkerWorkspaceDescriptor `json:"worker_workspaces,omitempty"`
 	// Directory reads still pending for this view.
 	LoadingDirectories int `json:"loading_directories"`
 }
@@ -10547,17 +10575,27 @@ type WorkerSummaryMeta struct {
 	Envelope string `json:"envelope"`
 }
 
+// WorkerWorkspaceChangeSummary Summary of changed and deleted files in a disclosed worker workspace (D11).
+type WorkerWorkspaceChangeSummary struct {
+	Changed int `json:"changed"`
+	Deleted int `json:"deleted"`
+	// Changed paths that could not be mapped to any captured root.
+	UnmappedChanges int `json:"unmapped_changes,omitempty"`
+}
+
 // WorkerWorkspaceDescriptor Summary of one private worker working lane in a session family (D8, D9).
 type WorkerWorkspaceDescriptor struct {
-	WorkspaceKey   string                `json:"workspace_key"`
-	WorkerRecordID string                `json:"worker_record_id,omitempty"`
-	BindingJobID   string                `json:"binding_job_id"`
-	WorkerName     string                `json:"worker_name,omitempty"`
-	AgentType      string                `json:"agent_type,omitempty"`
-	Brief          string                `json:"brief,omitempty"`
-	State          WorkerWorkspaceState  `json:"state"`
-	Incarnation    string                `json:"incarnation,omitempty"`
-	Roots          []WorkerWorkspaceRoot `json:"roots"`
+	WorkspaceKey       string                        `json:"workspace_key"`
+	WorkerRecordID     string                        `json:"worker_record_id,omitempty"`
+	BindingJobID       string                        `json:"binding_job_id"`
+	WorkerName         string                        `json:"worker_name,omitempty"`
+	AgentType          string                        `json:"agent_type,omitempty"`
+	Brief              string                        `json:"brief,omitempty"`
+	State              WorkerWorkspaceState          `json:"state"`
+	Incarnation        string                        `json:"incarnation,omitempty"`
+	Roots              []WorkerWorkspaceRoot         `json:"roots"`
+	ChangeSummary      *WorkerWorkspaceChangeSummary `json:"change_summary,omitempty"`
+	ChangesUnavailable bool                          `json:"changes_unavailable,omitempty"`
 }
 
 // WorkerWorkspaceRoot
@@ -10565,6 +10603,8 @@ type WorkerWorkspaceRoot struct {
 	CapturedRootID string `json:"captured_root_id"`
 	Label          string `json:"label"`
 	IsPrimary      bool   `json:"is_primary"`
+	// Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath (D15).
+	DisplayPrefix string `json:"display_prefix,omitempty"`
 }
 
 // WorkflowBoundaryMeta

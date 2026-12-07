@@ -61,7 +61,7 @@ func (p *Projection) directoryFingerprint(ctx context.Context, dir string) (page
 }
 
 func (p *Projection) disclosedChildrenFingerprint(ctx context.Context, dir string, index *pagedview.RangeIndex[sourcecatalog.TreeItem], rule Disclosure, body pagedview.Fingerprint) (pagedview.Fingerprint, error) {
-	for _, child := range p.Rules.Branches(Address{Root: p.Root, Path: dir}) {
+	for _, child := range p.Rules.Branches(p.addr(dir)) {
 		entry, err := p.Navigation.Entry(ctx, child)
 		if errors.Is(err, pagedview.ErrMissing) {
 			continue

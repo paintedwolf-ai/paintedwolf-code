@@ -35041,6 +35041,28 @@ components:
           type: string
         is_primary:
           type: boolean
+        display_prefix:
+          type: string
+          description: Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath (D15).
+    WorkerWorkspaceChangeSummary:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - changed
+        - deleted
+      description: Summary of changed and deleted files in a disclosed worker workspace (D11).
+      properties:
+        changed:
+          type: integer
+          minimum: 0
+        deleted:
+          type: integer
+          minimum: 0
+        unmapped_changes:
+          type: integer
+          minimum: 0
+          description: Changed paths that could not be mapped to any captured root.
     WorkerWorkspaceDescriptor:
       x-go-generate: true
       type: object
@@ -35075,6 +35097,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerWorkspaceRoot'
+        change_summary:
+          $ref: '#/components/schemas/WorkerWorkspaceChangeSummary'
+          x-go-pointer: true
+        changes_unavailable:
+          type: boolean
     RestoreWorkerWorkspaceResponse:
       x-go-generate: true
       type: object
@@ -45981,6 +46008,10 @@ components:
         - root_id
         - path
       properties:
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key for addresses inside a private worker workspace. Omit for project and outside locations.
         root_id:
           type: string
           format: uuid
@@ -46036,6 +46067,9 @@ components:
           type: string
           format: uuid
           description: Chat whose outside locations are shown. Omit for project folders only.
+        include_workers:
+          type: boolean
+          description: Include the selected chat family's private worker workspaces in the tree.
     SourceTreeViewCreate:
       x-go-generate: true
       type: object
@@ -46618,6 +46652,12 @@ components:
             The view's chat's visible locations outside the project, in tree order after the roots. Each is also a tree root whose id is the location id.
           items:
             $ref: '#/components/schemas/SourceChatLocation'
+        worker_workspaces:
+          type: array
+          description: |
+            The view's chat family's visible private worker working lanes, in tree order after outside locations. Populated when include_workers is enabled on the tree intent.
+          items:
+            $ref: '#/components/schemas/WorkerWorkspaceDescriptor'
         loading_directories:
           type: integer
           minimum: 0
@@ -47042,6 +47082,27 @@ components:
           minimum: -1
           maximum: 1
       description: Replaceable viewport demand in one immutable presentation. Visible rows precede symmetric nearby preparation; direction breaks ties. This resource is ephemeral and does not change disclosure intent or extent.
+    SourceTreeSectionKind:
+      type: string
+      enum:
+        - project
+        - outside
+        - workers
+    SourceTreeSection:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - start
+      properties:
+        kind:
+          $ref: '#/components/schemas/SourceTreeSectionKind'
+        start:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Host row index where this section begins.
     SourceViewSpan:
       x-go-generate: true
       type: object
@@ -47075,6 +47136,13 @@ components:
           type: string
           pattern: ^[a-f0-9]{64}$
           description: Opaque fingerprint of the intent, root order, and preceding tree rows.
+    WorkerWorkspaceChangeKind:
+      type: string
+      enum:
+        - added
+        - changed
+        - renamed
+      description: Structured change kind for a file in a worker workspace (D11).
     SourceTreeRow:
       x-go-generate: true
       type: object
@@ -47095,6 +47163,7 @@ components:
           enum:
             - file
             - directory
+            - workspace
             - loading
             - empty
             - error
@@ -47113,6 +47182,30 @@ components:
         error:
           type: string
           maxLength: 4096
+        workspace_key:
+          type: string
+          format: uuid
+          description: 'Worker workspace key for kind: workspace rows.'
+        workspace_state:
+          $ref: '#/components/schemas/WorkerWorkspaceState'
+        incarnation:
+          type: string
+          description: Current opaque incarnation token for a ready workspace row.
+        change_summary:
+          $ref: '#/components/schemas/WorkerWorkspaceChangeSummary'
+          x-go-pointer: true
+        changes_unavailable:
+          type: boolean
+          description: True when structured change marks could not be computed for a disclosed workspace.
+        worker_change:
+          $ref: '#/components/schemas/WorkerWorkspaceChangeKind'
+        renamed_from:
+          type: string
+          maxLength: 65536
+          description: Previous root-relative path when worker_change is renamed and known.
+        contains_changes:
+          type: boolean
+          description: True on ancestor directories inside a worker workspace that contain changed files.
     SourceTreeAncestor:
       x-go-generate: true
       type: object
@@ -47141,6 +47234,7 @@ components:
         - view_id
         - intent_revision
         - projection_revision
+        - sections
         - extent
         - span
         - anchor
@@ -47161,12 +47255,15 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-        outside_start:
+        sections:
+          type: array
+          description: Ordered section boundaries for this frame's revision, in host row coordinates.
+          items:
+            $ref: '#/components/schemas/SourceTreeSection'
+        unsearched_workspaces:
           type: integer
-          format: int64
           minimum: 0
-          x-go-pointer: true
-          description: Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
+          description: Count of collapsed worker workspaces whose contents were not searched by the active filter (D14).
         extent:
           $ref: '#/components/schemas/SourceViewExtent'
         span:

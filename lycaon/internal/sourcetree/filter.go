@@ -19,10 +19,12 @@ import (
 // Filtered is an immutable, disk-backed selection of an observed tree. It keeps
 // matching visible names and their ancestors without opening additional folders.
 type Filtered struct {
-	refs     atomic.Int64
-	rows     *sourcecatalog.ProjectionRows
-	revision pagedview.Revision
-	extent   pagedview.Extent
+	refs                 atomic.Int64
+	rows                 *sourcecatalog.ProjectionRows
+	revision             pagedview.Revision
+	extent               pagedview.Extent
+	sections             []Section
+	unsearchedWorkspaces int
 }
 
 type filterAncestor struct {
@@ -32,13 +34,17 @@ type filterAncestor struct {
 	ancillary *Row
 }
 type filterBuilder struct {
-	store         *sourcecatalog.ProjectionRows
-	query         string
-	next          int64
-	bufferedBytes int
-	stack         []filterAncestor
-	rows          []sourcecatalog.ProjectionRecord
-	ends          map[int64]int64
+	store                *sourcecatalog.ProjectionRows
+	query                string
+	next                 int64
+	bufferedBytes        int
+	stack                []filterAncestor
+	rows                 []sourcecatalog.ProjectionRecord
+	ends                 map[int64]int64
+	currentSection       SectionKind
+	sections             []Section
+	seenSections         map[SectionKind]bool
+	unsearchedWorkspaces int
 }
 
 func (v *View) Filter(ctx context.Context, query string) (*Filtered, error) {
@@ -63,16 +69,18 @@ func (v *View) Filter(ctx context.Context, query string) (*Filtered, error) {
 	}
 	selected := &Filtered{rows: store, revision: pagedview.Revision{Intent: basis.Intent, Projection: uuid.NewString()}, extent: pagedview.Extent{Complete: complete}}
 	selected.refs.Store(1)
-	builder := filterBuilder{store: store, query: query, ends: make(map[int64]int64)}
+	builder := filterBuilder{store: store, query: query, ends: make(map[int64]int64), seenSections: make(map[SectionKind]bool)}
 	if err := builder.build(ctx, presentation); err != nil {
 		selected.Close()
 		return nil, err
 	}
 	selected.extent.Rows = builder.next
+	selected.sections = builder.sections
+	selected.unsearchedWorkspaces = builder.unsearchedWorkspaces
 	return selected, nil
 }
 
-func filterAddress(address Address) string { return address.Root + "\x00" + address.Path }
+func filterAddress(address Address) string { return ruleKey(address) }
 func (builder *filterBuilder) append(ctx context.Context, row Row) (int64, error) {
 	body, err := json.Marshal(row)
 	if err != nil {
@@ -88,15 +96,34 @@ func (builder *filterBuilder) append(ctx context.Context, row Row) (int64, error
 	}
 	builder.bufferedBytes += len(body)
 	parent := ""
-	if row.Address.Path != "." {
+	if row.Kind == "workspace" {
+		parent = ""
+	} else if row.Address.WorkspaceKey != "" {
+		if row.Address.Path == "." {
+			parent = filterAddress(Address{WorkspaceKey: row.Address.WorkspaceKey, Root: row.Address.WorkspaceKey, Path: "."})
+		} else if len(builder.stack) > 0 && builder.stack[len(builder.stack)-1].emitted && builder.stack[len(builder.stack)-1].row.Address != row.Address {
+			parent = filterAddress(builder.stack[len(builder.stack)-1].row.Address)
+		} else {
+			dir := path.Dir(row.Address.Path)
+			if dir == "." {
+				parent = filterAddress(Address{WorkspaceKey: row.Address.WorkspaceKey, Root: row.Address.WorkspaceKey, Path: "."})
+			} else {
+				parent = filterAddress(Address{WorkspaceKey: row.Address.WorkspaceKey, Root: row.Address.Root, Path: dir})
+			}
+		}
+	} else if row.Address.Path != "." {
 		parent = filterAddress(Address{Root: row.Address.Root, Path: path.Dir(row.Address.Path)})
 	}
-	auxiliary := row.Kind != "directory" && row.Kind != "file"
+	auxiliary := row.Kind != "directory" && row.Kind != "file" && row.Kind != "workspace"
 	if auxiliary {
 		parent = filterAddress(row.Address)
 	}
 	rank := builder.next
-	builder.rows = append(builder.rows, sourcecatalog.ProjectionRecord{Rank: rank, Address: filterAddress(row.Address), Parent: parent, Directory: row.Kind == "directory", Ancillary: auxiliary, End: rank + 1, Body: body})
+	if builder.currentSection != "" && !builder.seenSections[builder.currentSection] {
+		builder.seenSections[builder.currentSection] = true
+		builder.sections = append(builder.sections, Section{Kind: builder.currentSection, Start: rank})
+	}
+	builder.rows = append(builder.rows, sourcecatalog.ProjectionRecord{Rank: rank, Address: filterAddress(row.Address), Parent: parent, Directory: row.Kind == "directory" || row.Kind == "workspace", Ancillary: auxiliary, End: rank + 1, Body: body})
 	builder.next++
 	if len(builder.rows) == pagedview.MaxRows {
 		err = builder.flush(ctx)
@@ -154,7 +181,7 @@ func (builder *filterBuilder) consume(ctx context.Context, row Row) error {
 	if err := builder.closeAncestors(ctx, row.Depth); err != nil {
 		return err
 	}
-	if row.Kind == "directory" {
+	if row.Kind == "directory" || row.Kind == "workspace" {
 		builder.stack = append(builder.stack, filterAncestor{row: row})
 		if strings.Contains(strings.ToLower(row.Name), builder.query) {
 			return builder.emitAncestors(ctx)
@@ -186,6 +213,11 @@ func (builder *filterBuilder) consume(ctx context.Context, row Row) error {
 // Frames release snapshots before writes; a changed intent discards the materialization.
 func (builder *filterBuilder) build(ctx context.Context, presentation *Presentation) error {
 	for rootIndex := range presentation.roots {
+		if presentation.roots[rootIndex].root.OnDemand {
+			builder.currentSection = SectionOutside
+		} else {
+			builder.currentSection = SectionProject
+		}
 		for offset := int64(0); ; {
 			rows, total, err := filterSourceFrame(ctx, presentation, rootIndex, offset)
 			if err != nil {
@@ -208,7 +240,45 @@ func (builder *filterBuilder) build(ctx context.Context, presentation *Presentat
 	if err := builder.closeAncestors(ctx, 0); err != nil {
 		return err
 	}
+	builder.currentSection = SectionWorkers
+	for workerIndex := range presentation.workers {
+		pw := &presentation.workers[workerIndex]
+		if !pw.expanded || !pw.mounted {
+			builder.unsearchedWorkspaces++
+		}
+		for offset := int64(0); ; {
+			rows, total, err := filterWorkerFrame(ctx, presentation, workerIndex, offset)
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				if err := builder.consume(ctx, row); err != nil {
+					return err
+				}
+			}
+			offset += int64(len(rows))
+			if offset >= total {
+				break
+			}
+			if len(rows) == 0 {
+				return pagedview.ErrRange
+			}
+		}
+	}
+	if err := builder.closeAncestors(ctx, 0); err != nil {
+		return err
+	}
 	return builder.flush(ctx)
+}
+func filterWorkerFrame(ctx context.Context, presentation *Presentation, workerIndex int, offset int64) ([]Row, int64, error) {
+	snapshot, err := presentation.snapshot(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer snapshot.Close()
+	w := &snapshot.workers[workerIndex]
+	rows, _, err := w.frameRows(ctx, offset, pagedview.MaxRows)
+	return rows, w.rows, err
 }
 func filterSourceFrame(ctx context.Context, presentation *Presentation, rootIndex int, offset int64) ([]Row, int64, error) {
 	snapshot, err := presentation.snapshot(ctx)
@@ -254,15 +324,26 @@ func (filter *Filtered) Locate(ctx context.Context, address Address) (Location, 
 		return Location{}, ErrAddress
 	}
 	for current := address.Path; ; current = path.Dir(current) {
-		row, err := filter.rows.Locate(ctx, filterAddress(Address{Root: address.Root, Path: current}))
+		candidate := Address{WorkspaceKey: address.WorkspaceKey, Root: address.Root, Path: current}
+		row, err := filter.rows.Locate(ctx, filterAddress(candidate))
 		if err == nil {
-			return Location{Address: Address{Root: address.Root, Path: current}, Index: row.Rank, Visible: current == address.Path}, nil
+			return Location{Address: candidate, Index: row.Rank, Visible: current == address.Path}, nil
 		}
 		if !errors.Is(err, pagedview.ErrMissing) {
 			return Location{}, err
 		}
 		if current == "." {
-			return Location{Address: Address{Root: address.Root, Path: "."}}, nil
+			if address.WorkspaceKey != "" && address.Root != address.WorkspaceKey {
+				wsAddr := Address{WorkspaceKey: address.WorkspaceKey, Root: address.WorkspaceKey, Path: "."}
+				wsRow, wsErr := filter.rows.Locate(ctx, filterAddress(wsAddr))
+				if wsErr == nil {
+					return Location{Address: wsAddr, Index: wsRow.Rank, Visible: false}, nil
+				}
+				if !errors.Is(wsErr, pagedview.ErrMissing) {
+					return Location{}, wsErr
+				}
+			}
+			return Location{Address: candidate}, nil
 		}
 	}
 }
@@ -293,7 +374,12 @@ func (filter *Filtered) Frame(ctx context.Context, request FrameRequest) (Frame,
 	if err != nil {
 		return Frame{}, err
 	}
-	frame := Frame{Frame: pagedview.Frame[Row, Address]{Revision: filter.revision, Extent: filter.extent, Span: pagedview.Span{Start: offset}, Rows: []Row{}}, Ancestors: []Ancestor{}}
+	frame := Frame{
+		Frame:                pagedview.Frame[Row, Address]{Revision: filter.revision, Extent: filter.extent, Span: pagedview.Span{Start: offset}, Rows: []Row{}},
+		Ancestors:            []Ancestor{},
+		Sections:             append([]Section(nil), filter.sections...),
+		UnsearchedWorkspaces: filter.unsearchedWorkspaces,
+	}
 	frame.ResolvedAnchor, frame.Target = resolved, targetIndex
 	for _, record := range records {
 		var row Row
@@ -323,7 +409,11 @@ func (filter *Filtered) ancestors(ctx context.Context, record sourcecatalog.Proj
 		if err := json.Unmarshal(row.Body, &value); err != nil {
 			return nil, err
 		}
-		all = append(all, Ancestor{Address: value.Address, Name: value.Name, Depth: value.Depth, Index: row.Rank, End: row.End})
+		kind := value.Kind
+		if kind == "" {
+			kind = "directory"
+		}
+		all = append(all, Ancestor{Address: value.Address, Name: value.Name, Kind: kind, Depth: value.Depth, Index: row.Rank, End: row.End})
 		parent = row.Parent
 	}
 	for left, right := 0, len(all)-1; left < right; left, right = left+1, right-1 {

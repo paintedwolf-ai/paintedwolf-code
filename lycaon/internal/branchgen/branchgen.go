@@ -24,6 +24,8 @@ type Registry struct {
 	nonce  string
 	mu     sync.RWMutex
 	byRoot map[string]uint64
+	nextID uint64
+	subs   map[uint64]func(branchRoot string)
 }
 
 // New creates an incarnation registry with a fresh random engine-start nonce.
@@ -35,6 +37,31 @@ func New() *Registry {
 	return &Registry{
 		nonce:  hex.EncodeToString(raw[:]),
 		byRoot: make(map[string]uint64),
+		subs:   make(map[uint64]func(branchRoot string)),
+	}
+}
+
+// Subscribe registers a callback invoked after any branch incarnation advances
+// (D22, D29). The returned function unregisters the callback.
+func (r *Registry) Subscribe(fn func(branchRoot string)) func() {
+	if r == nil || fn == nil {
+		return func() {}
+	}
+	r.mu.Lock()
+	if r.subs == nil {
+		r.subs = make(map[uint64]func(branchRoot string))
+	}
+	r.nextID++
+	id := r.nextID
+	r.subs[id] = fn
+	r.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			delete(r.subs, id)
+			r.mu.Unlock()
+		})
 	}
 }
 
@@ -70,8 +97,16 @@ func (r *Registry) Advance(branchRoot string) string {
 	r.mu.Lock()
 	gen := r.byRoot[key] + 1
 	r.byRoot[key] = gen
+	var listeners []func(string)
+	for _, fn := range r.subs {
+		listeners = append(listeners, fn)
+	}
 	r.mu.Unlock()
-	return r.formatToken(key, gen, 0)
+	token := r.formatToken(key, gen, 0)
+	for _, fn := range listeners {
+		fn(key)
+	}
+	return token
 }
 
 // Token returns the current opaque incarnation token for branchRoot.

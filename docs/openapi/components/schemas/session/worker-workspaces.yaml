@@ -4,6 +4,27 @@ components:
       type: string
       enum: [preparing, recovering, volume_unavailable, ready, cleared, gone]
       description: Lifecycle state of a session family's private worker working lane (D9).
+    WorkerWorkspaceChangeKind:
+      type: string
+      enum: [added, changed, renamed]
+      description: Structured change kind for a file in a worker workspace (D11).
+    WorkerWorkspaceChangeSummary:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [changed, deleted]
+      description: Summary of changed and deleted files in a disclosed worker workspace (D11).
+      properties:
+        changed:
+          type: integer
+          minimum: 0
+        deleted:
+          type: integer
+          minimum: 0
+        unmapped_changes:
+          type: integer
+          minimum: 0
+          description: Changed paths that could not be mapped to any captured root.
     WorkerWorkspaceRoot:
       x-go-generate: true
       type: object
@@ -17,6 +38,9 @@ components:
           type: string
         is_primary:
           type: boolean
+        display_prefix:
+          type: string
+          description: Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath (D15).
     WorkerWorkspaceDescriptor:
       x-go-generate: true
       type: object
@@ -47,6 +71,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerWorkspaceRoot'
+        change_summary:
+          $ref: '#/components/schemas/WorkerWorkspaceChangeSummary'
+          x-go-pointer: true
+        changes_unavailable:
+          type: boolean
     RestoreWorkerWorkspaceResponse:
       x-go-generate: true
       type: object

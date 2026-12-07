@@ -61,10 +61,14 @@ func (s *Views) createSourceView(w http.ResponseWriter, r *http.Request, p *proj
 	p = scoped.Project
 	scope := pagedview.Scope{Person: requestscope.Caller(r).ID, Project: p.ID}
 	var locations chatLocationProjection
+	var workers workerWorkspaceProjection
 	if request.Tree != nil {
 		locations, err = s.Trees.chatLocations(r.Context(), scope, p, request.Tree.Intent.ChatID)
 		if err == nil {
-			err = validateDisclosureRoots(p, locations.roots, request.Tree.Intent.Disclosures)
+			workers, err = s.Trees.chatWorkerWorkspaces(r.Context(), scope, request.Tree.Intent.ChatID, request.Tree.Intent.IncludeWorkers)
+		}
+		if err == nil {
+			err = validateDisclosureRoots(p, locations.roots, workers.tree, request.Tree.Intent.Disclosures)
 		}
 		if err != nil {
 			s.writeSourceViewError(w, r, err)
@@ -84,7 +88,7 @@ func (s *Views) createSourceView(w http.ResponseWriter, r *http.Request, p *proj
 	//nolint:contextcheck // Accepted views follow server shutdown and explicit release, not request cancellation.
 	view, release, created, err := s.sourceViewRegistry().create(r.Context(), key, canonical, generation, func() *sourceView {
 		if request.Tree != nil {
-			return s.Trees.newTreeView(scope, p, *request.Tree, locations)
+			return s.Trees.newTreeView(scope, p, *request.Tree, locations, workers)
 		}
 		return s.ComparisonViews.newComparisonView(scope, p, *request.Comparison)
 	})
@@ -173,6 +177,11 @@ func validateSourceViewCreate(p *project.Project, request wire.SourceViewCreate)
 			return pagedview.ErrBudget
 		}
 		for _, disclosure := range request.Tree.Intent.Disclosures {
+			if disclosure.Address.WorkspaceKey != "" {
+				if _, err := uuid.Parse(disclosure.Address.WorkspaceKey); err != nil {
+					return rejectedSourceIntent("A disclosure workspace_key must be a UUID.")
+				}
+			}
 			if _, err := uuid.Parse(disclosure.Address.RootID); err != nil {
 				return rejectedSourceIntent("A disclosure root_id must be a UUID.")
 			}
@@ -200,7 +209,7 @@ func validateSourceViewCreate(p *project.Project, request wire.SourceViewCreate)
 	return validateSourceComparisonIntent(request.Comparison.Intent)
 }
 
-func validateDisclosureRoots(p *project.Project, outside []sourcetree.Root, disclosures []wire.SourceTreeDisclosure) error {
+func validateDisclosureRoots(p *project.Project, outside []sourcetree.Root, workers []sourcetree.WorkerWorkspace, disclosures []wire.SourceTreeDisclosure) error {
 	roots := make(map[string]bool, len(p.Roots)+len(outside))
 	for _, root := range p.Roots {
 		roots[root.ID] = true
@@ -208,7 +217,25 @@ func validateDisclosureRoots(p *project.Project, outside []sourcetree.Root, disc
 	for _, root := range outside {
 		roots[root.ID] = true
 	}
+	workerRoots := make(map[string]map[string]bool, len(workers))
+	for _, ws := range workers {
+		allowed := map[string]bool{ws.WorkspaceKey: true}
+		for _, r := range ws.Roots {
+			allowed[r.CapturedRootID] = true
+		}
+		workerRoots[ws.WorkspaceKey] = allowed
+	}
 	for _, disclosure := range disclosures {
+		if disclosure.Address.WorkspaceKey != "" {
+			allowed, ok := workerRoots[disclosure.Address.WorkspaceKey]
+			if !ok || !allowed[disclosure.Address.RootID] {
+				return sourcetree.ErrUnknownRoot
+			}
+			if disclosure.Address.RootID == disclosure.Address.WorkspaceKey && disclosure.Address.Path != "." {
+				return sourcetree.ErrAddress
+			}
+			continue
+		}
 		if !roots[disclosure.Address.RootID] {
 			return sourcetree.ErrUnknownRoot
 		}

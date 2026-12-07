@@ -351,6 +351,7 @@ it("cancels an acquisition waiter without cancelling the shared acquisition", as
   const acquire = vi.fn(() => acquisition);
   const client = { ...base, createSourcePresentation: acquire, getSourceViewRows: vi.fn(async () => ({
     kind: "tree" as const, view_id: "view", intent_revision: "intent", projection_revision: "one",
+    sections: [{ kind: "project" as const, start: 0 }],
     extent: { rows: 1, complete: true }, span: { start: 0, end: 1 }, ancestors: [],
     anchor: { root_id: "root", path: "." }, rows: [],
   })) };

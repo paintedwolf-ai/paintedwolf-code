@@ -10,6 +10,10 @@ import (
 // in-process projections.
 type Notice struct {
 	FileWritesOnly bool
+	// WorkspaceKind distinguishes project vs worker source events (D29).
+	WorkspaceKind api.SourceWorkspaceKind
+	// WorkerIDs lists distinct worker job IDs carried by worker-kind changes.
+	WorkerIDs []string
 	// Changed names each changed root and path, and the source of a move.
 	Changed []Address
 }
@@ -20,9 +24,15 @@ type Address struct{ RootID, Path string }
 func changeNotice(event api.SourceChangesEvent) Notice {
 	writes := !event.Resync && !event.GitChanged && len(event.Changes) > 0
 	changed := make([]Address, 0, len(event.Changes))
+	var workerIDs []string
+	seenWorkers := make(map[string]bool)
 	for _, change := range event.Changes {
 		writes = writes && change.Op == api.SourceChangeOpWrite && change.IsDir != nil && !*change.IsDir
 		changed = append(changed, Address{RootID: change.RootID, Path: change.Path})
+		if change.WorkerID != "" && !seenWorkers[change.WorkerID] {
+			seenWorkers[change.WorkerID] = true
+			workerIDs = append(workerIDs, change.WorkerID)
+		}
 		if change.FromPath != "" {
 			root := change.FromRootID
 			if root == "" {
@@ -31,7 +41,12 @@ func changeNotice(event api.SourceChangesEvent) Notice {
 			changed = append(changed, Address{RootID: root, Path: change.FromPath})
 		}
 	}
-	return Notice{FileWritesOnly: writes, Changed: changed}
+	return Notice{
+		FileWritesOnly: writes,
+		WorkspaceKind:  event.WorkspaceKind,
+		WorkerIDs:      workerIDs,
+		Changed:        changed,
+	}
 }
 
 // Source observers receive a content-free signal only after a committed change.

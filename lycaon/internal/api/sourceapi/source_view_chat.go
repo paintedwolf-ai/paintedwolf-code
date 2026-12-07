@@ -14,7 +14,8 @@ func (view *sourceView) outsideLocations() []wire.SourceChatLocation {
 	return view.navigation.outside
 }
 
-// selectTreeChat replaces the appended roots under the current intent journal.
+// selectTreeChat replaces the appended outside roots and worker workspaces
+// under the current intent journal (D28).
 func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID string) (*sourcetree.Filtered, error) {
 	project, err := s.ProjectRegistry.Get(ctx, view.scope.Project)
 	if err != nil {
@@ -29,16 +30,33 @@ func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID str
 		return nil, err
 	}
 	view.mu.Lock()
+	includeWorkers := view.navigation.treeIntent.IncludeWorkers
+	view.mu.Unlock()
+	workers, err := s.chatWorkerWorkspaces(ctx, view.scope, chatID, includeWorkers)
+	if err != nil {
+		return nil, err
+	}
+	view.mu.Lock()
 	defer view.mu.Unlock()
-	if reflect.DeepEqual(view.navigation.outside, locations.details) {
+	outsideSame := reflect.DeepEqual(view.navigation.outside, locations.details)
+	workersSame := workerDescriptorsEqual(view.navigation.workers, workers.details)
+	if outsideSame && workersSame {
 		view.navigation.treeIntent.ChatID = chatID
 		return nil, nil
 	}
-	if _, err := view.navigation.tree.ReplaceOnDemandRoots(ctx, locations.roots); err != nil {
-		return nil, err
+	if !outsideSame {
+		if _, err := view.navigation.tree.ReplaceOnDemandRoots(ctx, locations.roots); err != nil {
+			return nil, err
+		}
+		view.navigation.outside = locations.details
+	}
+	if !workersSame {
+		if _, err := view.navigation.tree.ReplaceWorkerWorkspaces(ctx, workers.tree); err != nil {
+			return nil, err
+		}
+		view.navigation.workers = workers.details
 	}
 	view.navigation.treeIntent.ChatID = chatID
-	view.navigation.outside = locations.details
 	if view.navigation.treeIntent.Review != nil {
 		return view.changeTreeReview(view.navigation.treeIntent.Review), nil
 	}

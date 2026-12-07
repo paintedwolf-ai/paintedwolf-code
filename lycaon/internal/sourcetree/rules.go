@@ -8,7 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
-type Address struct{ Root, Path string }
+type Address struct {
+	WorkspaceKey string
+	Root, Path   string
+}
 type Disclosure struct {
 	Open, Recursive bool
 	Explicit        bool
@@ -20,7 +23,14 @@ type Rules struct {
 	roots map[string]sourcecatalog.Root
 }
 
-func ruleKey(address Address) string { return address.Root + "\x00" + address.Path }
+func addressRootPrefix(address Address) string {
+	if address.WorkspaceKey != "" {
+		return address.WorkspaceKey + "\x01" + address.Root + "\x00"
+	}
+	return address.Root + "\x00"
+}
+
+func ruleKey(address Address) string { return addressRootPrefix(address) + address.Path }
 
 func (r *Rules) Set(address Address, disclosure Disclosure) {
 	key := ruleKey(address)
@@ -30,7 +40,7 @@ func (r *Rules) Set(address Address, disclosure Disclosure) {
 		entry.recursive, entry.hasRecursive = previous.value.recursive, previous.value.hasRecursive
 	}
 	if disclosure.Recursive {
-		prefix := address.Root + "\x00"
+		prefix := addressRootPrefix(address)
 		lower, upper := prefix, prefix+"\xff"
 		if address.Path != "." {
 			lower = key + "/"
@@ -47,13 +57,44 @@ func (r *Rules) Set(address Address, disclosure Disclosure) {
 }
 
 func (r *Rules) At(address Address) Disclosure {
+	if address.WorkspaceKey != "" {
+		return r.atDefault(address, false)
+	}
 	return r.atDefault(address, address.Path == "." && !r.roots[address.Root].OnDemand)
 }
 
-// limitToRoots drops disclosure rules for roots leaving the view.
+// limitToRoots drops disclosure rules for project/outside roots leaving the view
+// while preserving worker workspace rules.
 func (r *Rules) limitToRoots(roots map[string]sourcecatalog.Root) {
 	var removed []string
 	visitRules(r.root, func(value ruleValue) {
+		if value.address.WorkspaceKey != "" {
+			return
+		}
+		root, exists := roots[value.address.Root]
+		if !exists || root.OnDemand && value.recursive && value.hasRecursive {
+			removed = append(removed, ruleKey(value.address))
+		}
+	})
+	for _, key := range removed {
+		left, rest := splitRules(r.root, key)
+		_, right := splitRules(rest, key+"\x00")
+		r.root = mergeRules(left, right)
+	}
+	r.roots = roots
+}
+
+// limitToRootsAndWorkspaces drops disclosure rules for roots and worker
+// workspaces leaving the view.
+func (r *Rules) limitToRootsAndWorkspaces(roots map[string]sourcecatalog.Root, workspaces map[string]WorkerWorkspace) {
+	var removed []string
+	visitRules(r.root, func(value ruleValue) {
+		if value.address.WorkspaceKey != "" {
+			if _, exists := workspaces[value.address.WorkspaceKey]; !exists || (value.recursive && value.hasRecursive) {
+				removed = append(removed, ruleKey(value.address))
+			}
+			return
+		}
 		root, exists := roots[value.address.Root]
 		if !exists || root.OnDemand && value.recursive && value.hasRecursive {
 			removed = append(removed, ruleKey(value.address))
@@ -70,7 +111,7 @@ func (r *Rules) atDefault(address Address, open bool) Disclosure {
 	exact := findRule(r.root, ruleKey(address))
 	result := Disclosure{Open: open}
 	for current := address.Path; ; current = path.Dir(current) {
-		node := findRule(r.root, ruleKey(Address{Root: address.Root, Path: current}))
+		node := findRule(r.root, ruleKey(Address{WorkspaceKey: address.WorkspaceKey, Root: address.Root, Path: current}))
 		if node != nil && node.value.hasRecursive {
 			result.Open = node.value.recursive
 			result.Recursive = node.value.recursive
@@ -93,7 +134,7 @@ func under(candidate, parent string) bool {
 
 // Branches seeks past each child subtree without visiting its descendants.
 func (r *Rules) Branches(address Address) []string {
-	prefix := address.Root + "\x00"
+	prefix := addressRootPrefix(address)
 	rel := ""
 	if address.Path != "." {
 		rel = address.Path + "/"

@@ -97,6 +97,8 @@ type sourceViewNavigation struct {
 	roots               []wire.ProjectRoot
 	// Chat locations follow the attached roots.
 	outside []wire.SourceChatLocation
+	// Worker workspaces follow outside locations when include_workers is true.
+	workers []wire.WorkerWorkspaceDescriptor
 }
 
 type sourceViewReviewing struct {

@@ -21,10 +21,10 @@ func viewProjectionRevision(intent, projection string) string {
 }
 
 func treeAddress(address wire.SourceTreeAddress) sourcetree.Address {
-	return sourcetree.Address{Root: address.RootID, Path: address.Path}
+	return sourcetree.Address{WorkspaceKey: address.WorkspaceKey, Root: address.RootID, Path: address.Path}
 }
 func wireTreeAddress(address sourcetree.Address) wire.SourceTreeAddress {
-	return wire.SourceTreeAddress{RootID: address.Root, Path: address.Path}
+	return wire.SourceTreeAddress{WorkspaceKey: address.WorkspaceKey, RootID: address.Root, Path: address.Path}
 }
 func wireViewExtent(extent pagedview.Extent) wire.SourceViewExtent {
 	return wire.SourceViewExtent{Rows: extent.Rows, Complete: extent.Complete}
@@ -104,10 +104,30 @@ func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, erro
 			intent.Disclosures = append(intent.Disclosures, disclosure)
 		}
 	}
+	var workerWorkspaces []wire.WorkerWorkspaceDescriptor
+	if intent.IncludeWorkers && len(view.navigation.workers) > 0 {
+		workerWorkspaces = make([]wire.WorkerWorkspaceDescriptor, 0, len(view.navigation.workers))
+		for _, ws := range view.navigation.workers {
+			if marks := view.navigation.tree.WorkerWorkspaceChangeMarks(ws.WorkspaceKey); marks != nil && marks.Ready {
+				if marks.Unavailable {
+					ws.ChangesUnavailable = true
+					ws.ChangeSummary = nil
+				} else {
+					ws.ChangesUnavailable = false
+					ws.ChangeSummary = &wire.WorkerWorkspaceChangeSummary{
+						Changed:         marks.Summary.Changed,
+						Deleted:         marks.Summary.Deleted,
+						UnmappedChanges: marks.Summary.UnmappedChanges,
+					}
+				}
+			}
+			workerWorkspaces = append(workerWorkspaces, ws)
+		}
+	}
 	return wire.SourceView{Tree: &wire.SourceTreeView{Kind: "tree", ID: view.id,
 		IntentRevision: intentRevision, ProjectionRevision: revision.Projection,
 		State: view.state, Extent: wireViewExtent(extent), ExpiresAt: view.expires, Failure: view.failure,
-		WorkspaceID: view.workspaceID, Intent: intent, Roots: view.navigation.roots, OutsideLocations: view.navigation.outsideLocations(), LoadingDirectories: view.navigation.tree.LoadingDirectories()}}, nil
+		WorkspaceID: view.workspaceID, Intent: intent, Roots: view.navigation.roots, OutsideLocations: view.navigation.outsideLocations(), WorkerWorkspaces: workerWorkspaces, LoadingDirectories: view.navigation.tree.LoadingDirectories()}}, nil
 }
 
 // sourceViewPublication identifies what a client can observe; renewing the lease is not a change.

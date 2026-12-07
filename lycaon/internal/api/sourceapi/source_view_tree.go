@@ -13,7 +13,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request wire.SourceTreeViewCreate, locations chatLocationProjection) *sourceView {
+func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request wire.SourceTreeViewCreate, locations chatLocationProjection, workers workerWorkspaceProjection) *sourceView {
 	ctx, cancel := context.WithCancel(s.background.Context())
 	view := &sourceView{scope: scope, clientID: request.ClientID, sessionID: request.SessionID, worktreeIDs: append([]string(nil), request.WorktreeIds...), workspaceID: p.WorkspaceID(),
 		ctx: ctx, cancel: cancel, state: "preparing", commands: pagedview.NewCommands[string](&s.sourceViews.receipts), expires: time.Now().Add(sourceViewLifetime), projectionRevision: uuid.NewString(), navigation: sourceViewNavigation{
@@ -30,9 +30,20 @@ func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request w
 		}
 	}
 	view.navigation.outside = locations.details
+	view.navigation.workers = workers.details
 	roots = append(roots, locations.roots...)
 	view.navigation.tree = sourcetree.New(ctx, scope, roots, sourcecatalog.Process(), func() { s.treeViewChanged(view) })
+	if request.Intent.IncludeWorkers && s.Views != nil && s.Views.Workspace != nil && s.Views.Workspace.WorkerWorkspaces != nil {
+		view.navigation.tree.SetWorkerWorkspaceResolver(&treeWorkerResolver{
+			service: s.Views.Workspace.WorkerWorkspaces,
+			view:    view,
+		})
+	}
+	if len(workers.tree) > 0 {
+		_, _ = view.navigation.tree.ReplaceWorkerWorkspaces(ctx, workers.tree)
+	}
 	s.watchTreeView(view, p)
+	s.watchTreeWorkers(view)
 	return view
 }
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 )
 
 type Frame struct {
@@ -17,9 +18,11 @@ type Frame struct {
 	ResolvedAnchor         Address
 	Target                 *int64
 	Prefix, RetainedPrefix *FramePrefix
-	// OutsideStart is the index of the first on-demand root's row, where
-	// locations outside the project begin; nil when the snapshot has none.
-	OutsideStart *int64
+	// Sections lists the ordered section boundaries for this frame's revision.
+	Sections []Section
+	// UnsearchedWorkspaces is the count of collapsed worker workspaces whose
+	// contents were not searched by an active filter (D14).
+	UnsearchedWorkspaces int
 }
 type FrameRequest struct {
 	Offset int64
@@ -40,6 +43,7 @@ type rootProjection struct {
 type snapshot struct {
 	revision      pagedview.Revision
 	roots         []rootProjection
+	workers       []workerWorkspaceProjection
 	complete      bool
 	releaseReview func()
 }
@@ -58,6 +62,32 @@ func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 	}
 
 	rootOrder := v.rootOrder
+	workerOrder := append([]WorkerWorkspace(nil), v.workerOrder...)
+	type workerSnapInput struct {
+		ws       WorkerWorkspace
+		expanded bool
+		mounted  bool
+		roots    []mountedWorkerRoot
+		marks    *workerworkspace.ChangeMarks
+	}
+	workerInputs := make([]workerSnapInput, 0, len(workerOrder))
+	for _, ws := range workerOrder {
+		ws.Label = normalizeWorkspaceLabel(ws)
+		wsOpen := rules.At(Address{WorkspaceKey: ws.WorkspaceKey, Root: ws.WorkspaceKey, Path: "."}).Open
+		in := workerSnapInput{ws: ws}
+		if ws.State == workerworkspace.StateReady && wsOpen {
+			if mount := v.workerMounts[ws.WorkspaceKey]; mount != nil {
+				in.expanded = true
+				in.mounted = true
+				in.roots = append([]mountedWorkerRoot(nil), mount.roots...)
+				in.marks = mount.marks
+				if mount.incarnation != "" {
+					in.ws.Incarnation = mount.incarnation
+				}
+			}
+		}
+		workerInputs = append(workerInputs, in)
+	}
 	v.mu.Unlock()
 	var identity strings.Builder
 	identity.WriteString(frame.revision.Intent)
@@ -145,6 +175,89 @@ func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 		positions[root.ID] = i
 	}
 	sort.Slice(frame.roots, func(i, j int) bool { return positions[frame.roots[i].root.ID] < positions[frame.roots[j].root.ID] })
+
+	for _, wi := range workerInputs {
+		wp := workerWorkspaceProjection{
+			workspace: wi.ws,
+			expanded:  wi.expanded,
+			mounted:   wi.mounted,
+			marks:     wi.marks,
+			rows:      1,
+		}
+		identity.WriteByte(0)
+		identity.WriteString("w:")
+		identity.WriteString(wi.ws.WorkspaceKey)
+		identity.WriteByte(':')
+		identity.WriteString(string(wi.ws.State))
+		identity.WriteByte(':')
+		identity.WriteString(wi.ws.Incarnation)
+		identity.WriteByte(':')
+		identity.WriteString(workerMarksRevision(wi.marks))
+
+		if wi.expanded && wi.mounted && len(wi.roots) > 0 {
+			singleRoot := len(wi.roots) == 1
+			sortedRoots := append([]mountedWorkerRoot(nil), wi.roots...)
+			sortMountedRoots(sortedRoots)
+			bySurrogate := make(map[string]workerRootProjection, len(sortedRoots))
+			for _, mr := range sortedRoots {
+				nav, err := v.openPreparedNavigationForWorker(ctx, mr.surrogate, wi.ws.WorkspaceKey, mr.captured.ID, singleRoot, &rules)
+				if err != nil {
+					frame.Close()
+					return nil, err
+				}
+				proj := Projection{
+					WorkspaceKey:    wi.ws.WorkspaceKey,
+					Root:            mr.captured.ID,
+					RootOpenDefault: singleRoot,
+					Navigation:      nav,
+					Rules:           &rules,
+					ChangeMarks:     wi.marks,
+				}
+				projRev, err := proj.revision(ctx)
+				if err != nil {
+					_ = nav.Close()
+					frame.Close()
+					return nil, err
+				}
+				count, err := proj.Count(ctx)
+				if err != nil {
+					_ = nav.Close()
+					frame.Close()
+					return nil, err
+				}
+				pending, err := proj.unresolved(ctx, ".")
+				if err != nil {
+					_ = nav.Close()
+					frame.Close()
+					return nil, err
+				}
+				frame.complete = frame.complete && pending == 0
+				identity.WriteByte(0)
+				identity.WriteString(mr.captured.ID)
+				identity.WriteByte(0)
+				identity.WriteString(projRev)
+				bySurrogate[mr.surrogate.ID] = workerRootProjection{
+					captured:   mr.captured,
+					surrogate:  mr.surrogate,
+					projection: proj,
+					rows:       count,
+				}
+			}
+			// Restore captured root display order.
+			for _, mr := range wi.roots {
+				rp := bySurrogate[mr.surrogate.ID]
+				wp.roots = append(wp.roots, rp)
+				if singleRoot {
+					// Single-root merges root "." into the workspace row.
+					wp.rows = rp.rows
+				} else {
+					wp.rows += rp.rows
+				}
+			}
+		}
+		frame.workers = append(frame.workers, wp)
+	}
+
 	digest := sha256.Sum256([]byte(identity.String()))
 	frame.revision.Projection = hex.EncodeToString(digest[:])
 
@@ -162,22 +275,46 @@ func (s *snapshot) Close() {
 			root.releaseReview()
 		}
 	}
-}
-func (s *snapshot) outsideStart() *int64 {
-	start := int64(0)
-	for _, root := range s.roots {
-		if root.root.OnDemand {
-			return &start
+	for _, w := range s.workers {
+		for _, rp := range w.roots {
+			if rp.projection.Navigation != nil {
+				_ = rp.projection.Navigation.Close()
+			}
 		}
-		start += root.rows
 	}
-	return nil
+}
+func (s *snapshot) sections() []Section {
+	sections := make([]Section, 0, 3)
+	var offset int64
+	hasProject := false
+	hasOutside := false
+	for _, root := range s.roots {
+		if !root.root.OnDemand {
+			if !hasProject && root.rows > 0 {
+				sections = append(sections, Section{Kind: SectionProject, Start: offset})
+				hasProject = true
+			}
+		} else {
+			if !hasOutside && root.rows > 0 {
+				sections = append(sections, Section{Kind: SectionOutside, Start: offset})
+				hasOutside = true
+			}
+		}
+		offset += root.rows
+	}
+	if len(s.workers) > 0 {
+		sections = append(sections, Section{Kind: SectionWorkers, Start: offset})
+	}
+	return sections
 }
 
 func (s *snapshot) total() int64 {
 	var total int64
 	for _, root := range s.roots {
 		total += root.rows
+	}
+	for _, w := range s.workers {
+		total += w.rows
 	}
 	return total
 }
@@ -186,6 +323,21 @@ func (s *snapshot) locate(ctx context.Context, address Address) (Location, error
 		return Location{}, ErrAddress
 	}
 	offset := int64(0)
+	if isWorkspaceAddress(address) {
+		for _, root := range s.roots {
+			offset += root.rows
+		}
+		for i := range s.workers {
+			w := &s.workers[i]
+			if w.workspace.WorkspaceKey == address.WorkspaceKey {
+				loc, err := w.locate(ctx, address)
+				loc.Index += offset
+				return loc, err
+			}
+			offset += w.rows
+		}
+		return Location{}, ErrUnknownRoot
+	}
 	for _, root := range s.roots {
 		if root.root.ID == address.Root {
 			location, err := root.projection.Locate(ctx, address.Path)
@@ -221,7 +373,7 @@ func (snapshot *snapshot) frame(ctx context.Context, request FrameRequest) (Fram
 	}
 	frame := Frame{Frame: pagedview.Frame[Row, Address]{Revision: snapshot.revision, Extent: pagedview.Extent{Rows: snapshot.total(), Complete: snapshot.complete}, Span: pagedview.Span{Start: offset}, Rows: []Row{}}}
 	frame.ResolvedAnchor, frame.Target = resolved, targetIndex
-	frame.OutsideStart = snapshot.outsideStart()
+	frame.Sections = snapshot.sections()
 	base := int64(0)
 	for _, root := range snapshot.roots {
 		if offset >= base+root.rows {
@@ -258,6 +410,33 @@ func (snapshot *snapshot) frame(ctx context.Context, request FrameRequest) (Fram
 			break
 		}
 		base += root.rows
+	}
+	if len(frame.Rows) < request.Limit {
+		for i := range snapshot.workers {
+			w := &snapshot.workers[i]
+			if offset >= base+w.rows {
+				base += w.rows
+				continue
+			}
+			start := max(0, offset-base)
+			rows, ancestors, err := w.frameRows(ctx, start, request.Limit-len(frame.Rows))
+			if err != nil {
+				return Frame{}, err
+			}
+			if len(rows) > 0 && len(frame.Rows) == 0 {
+				frame.Anchor = rows[0].Address
+				for j := range ancestors {
+					ancestors[j].Index += base
+					ancestors[j].End += base
+				}
+				frame.Ancestors = ancestors
+			}
+			frame.Rows = append(frame.Rows, rows...)
+			if len(frame.Rows) >= request.Limit {
+				break
+			}
+			base += w.rows
+		}
 	}
 	frame.Span.End = offset + int64(len(frame.Rows))
 	err = snapshot.retainFrame(ctx, &frame, request.Retain)

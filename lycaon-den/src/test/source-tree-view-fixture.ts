@@ -36,10 +36,16 @@ export function treeViewFixture(initial = [treeRow(".", "directory", true), tree
   type Generation = { state: SourceTreeView; revision: string; rows: SourceTreeRow[]; total: number; rowAt: (index: number) => SourceTreeRow; rank?: (path: string) => number };
   // Captured generations remain immutable.
   const retained = new Map<string, Generation>();
-  const outsideStart = (answering: { state: SourceTreeView; rows: SourceTreeRow[] }) => {
-    const ids = new Set(answering.state.outside_locations.map(location => location.id));
-    const index = ids.size ? answering.rows.findIndex(row => ids.has(row.address.root_id)) : -1;
-    return index < 0 ? {} : { outside_start: index };
+  const frameSections = (answering: { state: SourceTreeView; rows: SourceTreeRow[] }) => {
+    const sections: { kind: "project" | "outside" | "workers"; start: number }[] = [];
+    const outsideIds = new Set(answering.state.outside_locations.map(location => location.id));
+    const projectIndex = answering.rows.findIndex(row => !row.address.workspace_key && !outsideIds.has(row.address.root_id));
+    if (projectIndex >= 0) sections.push({ kind: "project", start: projectIndex });
+    const outsideIndex = outsideIds.size ? answering.rows.findIndex(row => !row.address.workspace_key && outsideIds.has(row.address.root_id)) : -1;
+    if (outsideIndex >= 0) sections.push({ kind: "outside", start: outsideIndex });
+    const workersIndex = answering.rows.findIndex(row => Boolean(row.address.workspace_key));
+    if (workersIndex >= 0) sections.push({ kind: "workers", start: workersIndex });
+    return { sections };
   };
   const state = (): SourceTreeView => ({ kind: "tree", id, workspace_id: workspace, roots: TREE_ROOTS, outside_locations: outside,
     intent_revision: `intent-${intentRevision}`, projection_revision: `projection-${revision}`,
@@ -111,7 +117,7 @@ export function treeViewFixture(initial = [treeRow(".", "directory", true), tree
         rows: Array.from({ length: end - start }, (_, i) => {
           const row = answering.rowAt(start + i); knownRows.set(row.address.path, start + i); return row;
         }), ancestors: start > 0 ? [{ index: 0, end: answering.total, row: answering.rowAt(0) }] : [],
-        ...outsideStart(answering) } as T;
+        ...frameSections(answering) } as T;
     }
     if (method === "POST" && url.pathname.endsWith("/apply")) {
       const request = body as SourceTreeViewUpdate;

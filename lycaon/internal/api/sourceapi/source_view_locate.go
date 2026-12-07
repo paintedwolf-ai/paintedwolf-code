@@ -3,6 +3,7 @@ package sourceapi
 import (
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcetree"
@@ -69,6 +70,9 @@ func (view *sourceViewRead) locateTree(r *http.Request, encoded string) (*wire.S
 		return nil, err
 	}
 	if anchor == nil {
+		return nil, pagedview.ErrRange
+	}
+	if anchor.WorkspaceKey != "" && uuid.Validate(anchor.WorkspaceKey) != nil {
 		return nil, pagedview.ErrRange
 	}
 	var location sourcetree.Location

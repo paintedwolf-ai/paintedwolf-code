@@ -82,6 +82,7 @@ export function sourceTreeClientFixture(client: () => LycaonClient, workspaceRea
       const start = target === undefined ? query.offset ?? 0 : Math.max(0, target - (query.context_before ?? 0));
       const end = Math.min(rows.length, start + (query.limit ?? 200));
       const frame: SourceTreeFrame = { kind: "tree", view_id: id, intent_revision: view.intent_revision, projection_revision: view.projection_revision,
+        sections: [{ kind: "project", start: 0 }],
         target, extent: view.extent, span: { start, end }, anchor: rows[start]?.address ?? { root_id: view.roots[0]?.id ?? "", path: "." }, rows: rows.slice(start, end), ancestors: [] };
       return frame;
     },

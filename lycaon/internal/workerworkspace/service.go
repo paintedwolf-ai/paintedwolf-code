@@ -51,6 +51,7 @@ type Root struct {
 	CapturedRootID string
 	Label          string
 	IsPrimary      bool
+	DisplayPrefix  string
 }
 
 // Descriptor summarizes one private working lane of a session family.
@@ -92,23 +93,25 @@ type Stats struct {
 
 // Dependencies supplies the stores and services used by Service.
 type Dependencies struct {
-	Database     db.Handle
-	FamilyStore  FamilyStore
-	Sessions     SessionReader
-	Workers      worker.WorkerQueue
-	Branches     worker.WorkerBranches
-	Projects     project.Registry
-	Incarnations *branchgen.Registry
+	Database       db.Handle
+	FamilyStore    FamilyStore
+	Sessions       SessionReader
+	Workers        worker.WorkerQueue
+	Branches       worker.WorkerBranches
+	Projects       project.Registry
+	Incarnations   *branchgen.Registry
+	ChangeProducer ChangeProducer
 }
 
 // Service lists and resolves worker workspaces for a session family.
 type Service struct {
-	queries      FamilyStore
-	sessions     SessionReader
-	workers      worker.WorkerQueue
-	branches     worker.WorkerBranches
-	projects     project.Registry
-	incarnations *branchgen.Registry
+	queries        FamilyStore
+	sessions       SessionReader
+	workers        worker.WorkerQueue
+	branches       worker.WorkerBranches
+	projects       project.Registry
+	incarnations   *branchgen.Registry
+	changeProducer ChangeProducer
 
 	familyLookups  atomic.Int64
 	familyJobsRead atomic.Int64
@@ -143,14 +146,19 @@ func New(deps Dependencies) *Service {
 	if inc == nil {
 		inc = branchgen.New()
 	}
+	producer := deps.ChangeProducer
+	if producer == nil {
+		producer = workspace.ComputeWorkerTreeChanges
+	}
 	return &Service{
-		queries:      q,
-		sessions:     deps.Sessions,
-		workers:      deps.Workers,
-		branches:     deps.Branches,
-		projects:     deps.Projects,
-		incarnations: inc,
-		restores:     make(map[string]*restoreFlight),
+		queries:        q,
+		sessions:       deps.Sessions,
+		workers:        deps.Workers,
+		branches:       deps.Branches,
+		projects:       deps.Projects,
+		incarnations:   inc,
+		changeProducer: producer,
+		restores:       make(map[string]*restoreFlight),
 	}
 }
 
@@ -481,13 +489,50 @@ func (s *Service) descriptorRoots(ctx context.Context, task *wire.WorkerTask, br
 	if len(refs) == 0 {
 		return nil
 	}
+	activeRootID := ""
+	for _, r := range refs {
+		if r.IsPrimary {
+			activeRootID = r.ID
+			break
+		}
+	}
+	if activeRootID == "" && len(refs) > 0 {
+		activeRootID = refs[0].ID
+	}
 	out := make([]Root, 0, len(refs))
 	for _, r := range refs {
+		prefix := ""
+		if r.ID != activeRootID && r.Label != "" {
+			prefix = "@" + r.Label + "/"
+		}
 		out = append(out, Root{
 			CapturedRootID: r.ID,
 			Label:          r.Label,
 			IsPrimary:      r.IsPrimary,
+			DisplayPrefix:  prefix,
 		})
 	}
 	return out
+}
+
+// SubscribeIncarnation subscribes to incarnation advances on the underlying
+// branchgen registry (D22, D29).
+func (s *Service) SubscribeIncarnation(fn func(branchRoot string)) func() {
+	if s == nil || s.incarnations == nil {
+		return func() {}
+	}
+	return s.incarnations.Subscribe(fn)
+}
+
+// ComputeChangeMarks computes structured divergence change marks for a leased
+// worker workspace without triggering any observation or negative lookup (D11).
+func (s *Service) ComputeChangeMarks(ctx context.Context, branchRoot string, roots []projectroot.RootRef) (*ChangeMarks, error) {
+	if s == nil || s.changeProducer == nil {
+		return UnavailableChangeMarks(), nil
+	}
+	set, err := s.changeProducer(ctx, branchRoot, roots)
+	if err != nil {
+		return UnavailableChangeMarks(), err
+	}
+	return BuildChangeMarks(set), nil
 }
