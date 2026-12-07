@@ -1,6 +1,7 @@
 """Select an installed editor and observe its delivered document through desktop accessibility."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import time
 
@@ -232,15 +233,37 @@ def _trigger_open_fixture_in_editor_via_ui(
     }
 
 
+def _instance_accessible_owner(pid: int, instance: dict, *, proc: Path = Path("/proc"),
+                               proxy: Path = Path("/usr/bin/xdg-dbus-proxy")) -> bool:
+    if pid <= 1:
+        return False
+    if pid in (instance["pid"], instance["child_pid"]):
+        return True
+    # AT-SPI sees the bus proxy on desktops where the editor uses Flatpak's filtered bus.
+    scope = f'app-flatpak-{instance["application"]}-{instance["pid"]}.scope'
+    observed = proc / str(pid)
+    launcher = proc / str(instance["pid"])
+    try:
+        if observed.stat().st_uid != os.getuid() or not (observed / "exe").samefile(proxy):
+            return False
+        groups = (launcher / "cgroup").read_text()
+        unified = [line[3:] for line in groups.splitlines() if line.startswith("0::/")]
+        return (len(unified) == 1 and Path(unified[0]).name == scope
+                and (observed / "cgroup").read_text() == groups)
+    except OSError:
+        return False
+
+
 def _inspect_flatpak_editor_atspi(
     app: InstalledApp,
-    instance_pids: set[int],
+    instance: dict,
     fixture_name: str,
     expected_marker: str,
 ) -> dict:
     """Inspect the AT-SPI windows belonging to the selected Flatpak instance."""
     title_matched = False
     marker_matched = False
+    marker_owner_pid = None
     observed_titles: list[str] = []
     matched_app_names: list[str] = []
     with DesktopUI(app) as ui:
@@ -254,7 +277,7 @@ def _inspect_flatpak_editor_atspi(
                 pid = int(application.get_process_id())
             except Exception:
                 pid = -1
-            if pid <= 1 or pid not in instance_pids:
+            if not _instance_accessible_owner(pid, instance):
                 continue
             app_name = (getattr(application, "name", "") or "").strip()
             if app_name and app_name not in matched_app_names:
@@ -283,6 +306,7 @@ def _inspect_flatpak_editor_atspi(
                             snippet = text_iface.getText(0, min(char_count, 8192))
                             if expected_marker in snippet:
                                 marker_matched = True
+                                marker_owner_pid = pid
                                 break
                     except Exception:
                         pass
@@ -298,6 +322,7 @@ def _inspect_flatpak_editor_atspi(
                 break
     return {
         "title_matched": title_matched,
+        "marker_owner_pid": marker_owner_pid,
         "marker_matched": marker_matched,
         "observed_titles": observed_titles[:10],
         "matched_app_names": matched_app_names[:10],
