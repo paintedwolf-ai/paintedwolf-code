@@ -67,6 +67,7 @@ type downloadEntry struct {
 // pageDownloads observes the attachments started by one page's frames.
 type pageDownloads struct {
 	dir     string
+	record  func(path string)
 	frame   proto.PageFrameID
 	mu      sync.Mutex
 	entries []*downloadEntry
@@ -75,8 +76,8 @@ type pageDownloads struct {
 	result  []DownloadRecord
 }
 
-func watchDownloads(page *rod.Page, dir string) *pageDownloads {
-	d := &pageDownloads{dir: dir, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
+func watchDownloads(page *rod.Page, dir string, record func(path string)) *pageDownloads {
+	d := &pageDownloads{dir: dir, record: record, frame: proto.PageFrameID(page.TargetID), changed: make(chan struct{}, 1)}
 	b := page.Browser().Context(page.GetContext())
 	wait := b.EachEvent(func(e *proto.BrowserDownloadWillBegin) {
 		d.begin(e)
@@ -176,7 +177,7 @@ wait:
 		if d.dir != "" {
 			staged := filepath.Join(d.dir, entry.guid)
 			if record.State == DownloadCompleted {
-				if err := publishDownload(d.dir, staged, &record); err != nil {
+				if err := publishDownload(d.dir, staged, d.record, &record); err != nil {
 					record.State = DownloadCanceled
 					record.Path = ""
 				}
@@ -190,7 +191,9 @@ wait:
 	return out
 }
 
-func publishDownload(dir, staged string, record *DownloadRecord) error {
+// publishDownload links the staged file to a free name in dir. recordPath, when set,
+// sees each candidate path before it is created so a rewind can remove the file.
+func publishDownload(dir, staged string, recordPath func(string), record *DownloadRecord) error {
 	name := safeDownloadName(record.SuggestedFilename)
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
@@ -200,6 +203,9 @@ func publishDownload(dir, staged string, record *DownloadRecord) error {
 			candidate = fmt.Sprintf("%s (%d)%s", stem, i, ext)
 		}
 		target := filepath.Join(dir, candidate)
+		if recordPath != nil {
+			recordPath(target)
+		}
 		// Link refuses an existing name, so a chosen folder's files are never replaced.
 		err := os.Link(staged, target)
 		if errors.Is(err, os.ErrExist) {

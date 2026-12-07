@@ -87,7 +87,7 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 		if err != nil {
 			return "", err
 		}
-		in.DownloadDir, err = resolveCaptureDownloadDir(ctx, tctx, in.DownloadDir)
+		downloadDir, err := resolveCaptureDownloadDir(ctx, tctx, in.DownloadDir)
 		if err != nil {
 			return "", err
 		}
@@ -113,20 +113,21 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 			height = in.Viewport.Height
 		}
 		req := browser.CaptureRequest{
-			URL:          in.URL,
-			ProjectDir:   in.ProjectDir,
-			Path:         in.Path,
-			Actions:      in.Actions,
-			Selector:     in.Selector,
-			Width:        width,
-			Height:       height,
-			Wait:         in.Wait,
-			Caption:      in.Caption,
-			Mode:         in.Capture,
-			Routes:       in.Routes,
-			CaptureScope: captureScope(tctx),
-			Loopback:     loopbackPolicy(tctx),
-			DownloadDir:  in.DownloadDir,
+			URL:            in.URL,
+			ProjectDir:     in.ProjectDir,
+			Path:           in.Path,
+			Actions:        in.Actions,
+			Selector:       in.Selector,
+			Width:          width,
+			Height:         height,
+			Wait:           in.Wait,
+			Caption:        in.Caption,
+			Mode:           in.Capture,
+			Routes:         in.Routes,
+			CaptureScope:   captureScope(tctx),
+			Loopback:       loopbackPolicy(tctx),
+			DownloadDir:    downloadDir.Abs,
+			RecordDownload: downloadRecorder(ctx, tctx, downloadDir),
 		}
 		if in.Record != nil {
 			req.Record = *in.Record

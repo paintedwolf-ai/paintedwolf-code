@@ -3,8 +3,11 @@ package browser
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
@@ -34,6 +37,15 @@ func entries(t *testing.T, dir string) []string {
 	return names
 }
 
+// optionalEntries lists dir, treating a missing folder as empty.
+func optionalEntries(t *testing.T, dir string) []string {
+	t.Helper()
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return entries(t, dir)
+}
+
 func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser capture")
@@ -47,22 +59,18 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		site, _ := downloadFixture(t)
 		home, err := os.UserHomeDir()
 		testutil.FailErr(t, "home", err)
-		stray := filepath.Join(home, "Downloads", "attachment.txt")
-		if _, err := os.Lstat(stray); err == nil {
-			t.Skipf("%s already exists", stray)
-		}
+		userDownloads := filepath.Join(home, "Downloads")
+		before := optionalEntries(t, userDownloads)
 		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{ProjectDir: site, Path: "index.html", Actions: click, Width: 400, Height: 300})
 		testutil.FailErr(t, "capture", err)
-		for _, d := range out.Downloads {
-			if d.State == DownloadCompleted || d.Path != "" {
-				t.Fatalf("download persisted without a destination: %+v", d)
-			}
+		if len(out.Downloads) != 1 || out.Downloads[0].State != DownloadDenied || out.Downloads[0].Path != "" {
+			t.Fatalf("downloads = %+v, want one denied attachment", out.Downloads)
 		}
 		if got := entries(t, site); len(got) != 2 {
 			t.Fatalf("site gained files: %v", got)
 		}
-		if _, err := os.Lstat(stray); err == nil {
-			t.Fatalf("download persisted at %s", stray)
+		if after := optionalEntries(t, userDownloads); !slices.Equal(before, after) {
+			t.Fatalf("%s changed from %v to %v", userDownloads, before, after)
 		}
 	})
 
@@ -71,7 +79,11 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		dest := t.TempDir()
 		existing := filepath.Join(dest, "attachment.txt")
 		testutil.FailErr(t, "seed existing", os.WriteFile(existing, []byte("keep"), 0o600))
-		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{ProjectDir: site, Path: "index.html", Actions: click, Width: 400, Height: 300, DownloadDir: dest})
+		var recorded []string
+		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{
+			ProjectDir: site, Path: "index.html", Actions: click, Width: 400, Height: 300,
+			DownloadDir: dest, RecordDownload: func(path string) { recorded = append(recorded, path) },
+		})
 		testutil.FailErr(t, "capture", err)
 		if len(out.Downloads) != 1 || out.Downloads[0].State != DownloadCompleted {
 			t.Fatalf("downloads = %+v", out.Downloads)
@@ -80,6 +92,9 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		sum := sha256.Sum256(payload)
 		if filepath.Dir(d.Path) != dest || d.Bytes != int64(len(payload)) || d.SHA256 != hex.EncodeToString(sum[:]) {
 			t.Fatalf("download record = %+v", d)
+		}
+		if len(recorded) == 0 || recorded[len(recorded)-1] != d.Path {
+			t.Fatalf("recorded = %v, want the saved path %s last", recorded, d.Path)
 		}
 		got, err := os.ReadFile(d.Path)
 		testutil.FailErr(t, "read download", err)

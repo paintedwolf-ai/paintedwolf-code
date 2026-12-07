@@ -40,6 +40,8 @@ type CaptureRequest struct {
 	Loopback     LoopbackPolicy
 	// DownloadDir is the user-chosen attachment destination; empty denies downloads.
 	DownloadDir string
+	// RecordDownload sees each saved attachment's path before the file appears there.
+	RecordDownload func(path string)
 }
 
 // CapturePreview binds a one-shot capture drive to the live preview stream.

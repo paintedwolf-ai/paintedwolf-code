@@ -2,10 +2,11 @@ package page
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -32,21 +33,31 @@ func resolveCaptureProjectDir(ctx context.Context, tctx tools.ToolContext, model
 
 // resolveCaptureDownloadDir admits only an existing folder the user lets this chat write:
 // an attached project folder or an approved write root. Empty keeps downloads denied.
-func resolveCaptureDownloadDir(ctx context.Context, tctx tools.ToolContext, modelPath string) (string, error) {
+func resolveCaptureDownloadDir(ctx context.Context, tctx tools.ToolContext, modelPath string) (projectpaths.Resolved, error) {
 	modelPath = strings.TrimSpace(modelPath)
 	if modelPath == "" {
-		return "", nil
+		return projectpaths.Resolved{}, nil
 	}
 	resolved, err := projectpaths.ResolveWrite(ctx, nil, tctx, modelPath)
 	if err != nil {
-		return "", &toolrejection.ToolReject{Code: "CAPTURE_DOWNLOAD_DIR_DENIED", Data: map[string]any{
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "CAPTURE_DOWNLOAD_DIR_DENIED", Data: map[string]any{
 			"reason": "not_writable", "path": modelPath,
 		}}
 	}
 	if info, statErr := os.Stat(resolved.Abs); statErr != nil || !info.IsDir() {
-		return "", &toolrejection.ToolReject{Code: "CAPTURE_DOWNLOAD_DIR_DENIED", Data: map[string]any{
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "CAPTURE_DOWNLOAD_DIR_DENIED", Data: map[string]any{
 			"reason": "not_a_directory", "path": modelPath,
 		}}
 	}
-	return resolved.Abs, nil
+	return resolved, nil
+}
+
+// downloadRecorder records each saved attachment as a turn mutation before it is created.
+func downloadRecorder(ctx context.Context, tctx tools.ToolContext, dir projectpaths.Resolved) func(string) {
+	if dir.Abs == "" {
+		return nil
+	}
+	return func(path string) {
+		projectpaths.RecordResolvedMutation(ctx, tctx, projectpaths.ChildResolved(tctx, dir, filepath.Base(path)))
+	}
 }

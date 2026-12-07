@@ -45,6 +45,8 @@ type OpenOpts struct {
 	Loopback     LoopbackPolicy
 	// DownloadDir is the user-chosen destination for attachments; empty denies downloads.
 	DownloadDir string
+	// RecordDownload sees each saved attachment's path before the file appears there.
+	RecordDownload func(path string)
 }
 
 // SnapshotOpts configures one settled screenshot of a held page.
@@ -108,7 +110,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		_ = proxy.Close()
 		return nil, err
 	}
-	downloads := watchDownloads(page, opts.DownloadDir)
+	downloads := watchDownloads(page, opts.DownloadDir, opts.RecordDownload)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
@@ -337,7 +339,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait,
 		Routes: req.Routes, CaptureScope: req.CaptureScope,
-		Loopback: req.Loopback, DownloadDir: req.DownloadDir,
+		Loopback: req.Loopback, DownloadDir: req.DownloadDir, RecordDownload: req.RecordDownload,
 	})
 	if err != nil {
 		return CaptureResult{}, err
