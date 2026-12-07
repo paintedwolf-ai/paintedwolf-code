@@ -16,9 +16,13 @@ vi.mock("../../utils/clipboard.ts", () => ({
 }));
 
 const addToChatSpy = vi.fn().mockResolvedValue({ status: "added" });
-vi.mock("../../chat/composer/add-to-chat.ts", () => ({
-  addToChat: (...args: unknown[]) => addToChatSpy(...args),
-}));
+vi.mock("../../chat/composer/add-to-chat.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../chat/composer/add-to-chat.ts")>();
+  return {
+    ...actual,
+    addToChat: (...args: unknown[]) => addToChatSpy(...args),
+  };
+});
 
 describe("WorkerTranscript selected-round detail (WW01)", () => {
   afterEach(() => {

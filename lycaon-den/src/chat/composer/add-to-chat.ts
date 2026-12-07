@@ -712,6 +712,30 @@ async function classifyDropItem(
   return classifyDroppedItem(item, projectId, roots, kind, platform);
 }
 
+export type ResolvedProjectAttachmentPath = {
+  rootId: string;
+  relativePath: string;
+  basename: string;
+};
+
+/** Resolve a raw path against attached project roots for Add-to-chat and merged-file actions. */
+export function resolveProjectAttachmentPath(
+  rawPath: string,
+  roots: readonly ResolveProjectRoot[],
+): ResolvedProjectAttachmentPath | undefined {
+  if (roots.length === 0) return undefined;
+  const resolved = resolveProjectFile({ roots }, rawPath);
+  if ("error" in resolved) return undefined;
+  const root = longestMatchingRoot(resolved.absolutePath, roots);
+  const rel = root ? relativeUnderRoot(resolved.absolutePath, root.path) : null;
+  if (!root || rel == null) return undefined;
+  return {
+    rootId: root.id,
+    relativePath: rel,
+    basename: basenameOfPath(rel === "." ? root.path : rel),
+  };
+}
+
 export function resetComposerAttachmentSinkForTests(): void {
   attachmentSink = null;
   setAttachFocusPulse(0);
