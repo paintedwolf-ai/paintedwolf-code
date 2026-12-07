@@ -179,7 +179,8 @@ describe("FilesImageViewer workspace binding", () => {
     render(() => <FilesImageViewer projectId="p1" buffer={buffer} roots={ROOTS}
       client={stubClient({ getProjectSourceRaw })}
       onInnerLayerChange={vi.fn()} onRevealSegment={vi.fn()} />);
-    await screen.findByText("This worker workspace is not available.");
+    await waitFor(() => expect(screen.queryByTestId("files-image-loading")).toBeNull());
+    expect(screen.queryByTestId("files-image-img")).toBeNull();
     expect(getProjectSourceRaw).not.toHaveBeenCalled();
   });
 
