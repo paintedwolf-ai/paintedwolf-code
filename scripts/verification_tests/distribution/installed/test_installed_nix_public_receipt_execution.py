@@ -1,5 +1,6 @@
 """Cross-check exact GUI tool identity against the independent receipt table."""
 from contextlib import nullcontext
+from pathlib import Path
 import sqlite3
 import unittest
 from unittest.mock import patch
@@ -50,7 +51,6 @@ class NixGuiReceiptTests(unittest.TestCase):
 
     def test_sealed_package_uses_two_public_projects_and_requires_native_and_receipt_evidence(self):
         from contextlib import ExitStack
-        from pathlib import Path
         from types import SimpleNamespace
         from unittest.mock import MagicMock
         from linux_release.installed_cases import package_development as native
