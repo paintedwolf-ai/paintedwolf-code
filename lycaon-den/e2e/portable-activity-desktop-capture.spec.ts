@@ -17,6 +17,7 @@ import {
   openSessionRow,
   settledChatSessionId,
   transcriptMessages,
+  waitForChatComposerReady,
 } from "./helpers.ts";
 
 modelIndependentWebE2e("portable activity desktop capture during execution, settlement, receipt view, and restart", async ({ page, request }, testInfo) => {
@@ -277,6 +278,7 @@ modelIndependentWebE2e("portable activity desktop capture during execution, sett
   await expectShellReady(page);
   await activateProject(page, project.id);
   await openSessionRow(page, session);
+  await waitForChatComposerReady(page);
   const groupAfter = liveChatStage(page).getByTestId("activity-span-card").first();
   await expect(groupAfter).toBeVisible();
   if ((await groupAfter.getAttribute("data-expanded")) !== "true") {
