@@ -160,6 +160,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 		},
 		BuildMessages:         m.Runtime.BuildCompletionMessages,
 		ImplementSessionState: m.WorkerState.ForSession,
+		OrchestrateCounts:     m.WorkerState.CountsForSession,
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
 			PrepareAgentPolicy:              m.PolicyIndex.PrepareBinding,
 			CoordinatorSurfaceActivityLabel: surface.LoadCoordinatorSurfaceActivityLabel,
