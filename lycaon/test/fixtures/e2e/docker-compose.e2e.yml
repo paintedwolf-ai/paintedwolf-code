@@ -153,6 +153,7 @@ services:
         source: ${LYCAON_E2E_GO_CACHE_DIR}/browser
         target: /browser-cache
     environment:
+      LYCAON_PPROF_ADDR: "127.0.0.1:26227"
       LYCAON_ADDR: ${LYCAON_E2E_LISTEN_HOST:-0.0.0.0}:${LYCAON_E2E_SIDECAR_LISTEN_PORT:-8787}
       LYCAON_BIND_ALL: "1"
       LYCAON_API_TOKEN: ${LYCAON_E2E_TOKEN}

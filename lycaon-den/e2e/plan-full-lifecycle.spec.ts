@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 import {
   PLAN_STUB_VALID_CONTENT,
@@ -191,6 +192,24 @@ webE2e.describe("plan full lifecycle", () => {
       });
       console.log("CRITIQUE_DIAGNOSTIC",JSON.stringify({status:state.status,phase:ctl.current_phase,hold:ctl.host_obligation_held,
         parent:state.parent_session_id,approvals:approvals.total,summary}));
+      const { apiUrl, token } = apiConfig();
+      const headers = { Authorization: `Bearer ${token}` };
+      const prof = await fetch("http://127.0.0.1:26227/debug/pprof/goroutine?debug=2", {headers});
+      const blocks = (await prof.text()).split("\n\n");
+      for (const block of blocks) {
+        const frames = block.split("\n").filter(line => line.startsWith("github.com/lycaon/lycaon/")).map(s => s.slice(0,s.lastIndexOf("(")));
+        if (frames.some(line => /\/coordinator\/|\/session\/prompt|\/llm\/manual|\/promptloop\/|\/session\/turnexecution\//.test(line))) {
+          console.log("CRITIQUE_STACK",frames.slice(0,18).join(" <- "));
+        }
+      }
+      const archive = await fetch(apiUrl + "/v1/diagnostics/export", { headers });
+      if (archive.ok) {
+        const output = execFileSync("python3", ["-c", `import sys,zipfile,json,io
+z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
+data=json.loads(z.read("action-outcomes.json")).get(sys.argv[1],{})
+print(json.dumps({"wakes":[{k:v.get(k) for k in ("anchor","state","reason","steps")} for v in data.get("wakes",[])[-12:]],"turns":[{k:v.get(k) for k in ("outcome","origin","cancellation_source")} for v in data.get("turns",[])[-10:]]}))`,sessionId],{input:Buffer.from(await archive.arrayBuffer()),encoding:"utf8"});
+        console.log("CRITIQUE_OUTCOMES", output);
+      }
       throw error;
     } finally {
       await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Harness reply." });
