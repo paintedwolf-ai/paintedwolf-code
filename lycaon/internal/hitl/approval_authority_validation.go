@@ -343,7 +343,7 @@ func (p *ApprovalPlan) validateDirectoryScopes() error {
 			if delta.Grant != nil && delta.Grant.Predicate.Path == nil {
 				return fmt.Errorf("option %q directory lease has no path authority", option.ID)
 			}
-			for _, access := range []*GrantedPathDelta{delta.GrantedPath, directoryLeasePath(delta.Grant)} {
+			for _, access := range []*pathgrant.Path{delta.GrantedPath, directoryLeasePath(delta.Grant)} {
 				if access != nil && (!access.Tree || access.Access != pathgrant.AccessRead || access.Path != option.DirectoryScope) {
 					return fmt.Errorf("option %q directory differs from its authority", option.ID)
 				}
@@ -360,7 +360,7 @@ func (p *ApprovalPlan) validateDirectoryScopes() error {
 	return nil
 }
 
-func directoryLeasePath(grant *ApprovalGrant) *GrantedPathDelta {
+func directoryLeasePath(grant *ApprovalGrant) *pathgrant.Path {
 	if grant == nil {
 		return nil
 	}

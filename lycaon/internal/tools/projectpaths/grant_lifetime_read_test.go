@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/grantedpath"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -35,29 +33,21 @@ func TestBoundReadRechecksReusableGrantWithoutRevokingCurrentAction(t *testing.T
 			target := filepath.Join(outside, "input")
 			const contents = "independently observed source bytes"
 			testutil.FailErr(t, "seed external source", os.WriteFile(target, []byte(contents), 0o600))
-			runtime := grantedpath.NewRuntime()
-			grant := grantedpath.Grant{ID: "grant_read", Path: target, Mode: grantedpath.ModeRead}
-			_, err = runtime.Grant("chat", grant)
-			testutil.FailErr(t, "install reusable authority", err)
+			granted := true
 			tc := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: "chat"},
 				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "root"},
 				Files: tools.InvocationFiles{
 					PathGrantsSource: func(session, _ string) []pathgrant.Path {
-						var out []pathgrant.Path
-						for _, g := range runtime.List(session) {
-							access := pathgrant.AccessRead
-							if g.Mode == grantedpath.ModeWrite {
-								access = pathgrant.AccessWrite
-							}
-							out = append(out, pathgrant.Path{Path: g.Path, Access: access, Tree: g.Tree})
+						if !granted || session != "chat" {
+							return nil
 						}
-						return out
+						return []pathgrant.Path{{Path: pathgrant.Canonical(target), Access: pathgrant.AccessRead, Tree: false}}
 					},
 				},
 			}
 			if currentAction {
-				tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: pathgrant.Canonical(target), Access: pathgrant.AccessRead}}
+				tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: pathgrant.Canonical(target), Access: pathgrant.AccessRead}}
 			}
 			paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, ".")
 			testutil.FailErr(t, "bind cwd", err)
@@ -78,9 +68,7 @@ func TestBoundReadRechecksReusableGrantWithoutRevokingCurrentAction(t *testing.T
 			if data != contents {
 				t.Fatalf("authorized bytes=%q", data)
 			}
-			if !runtime.RevokeByID(grant.ID) {
-				t.Fatal("fixture grant was not revoked")
-			}
+			granted = false
 			data, err = read()
 			if currentAction {
 				testutil.FailErr(t, "preserve exact current-action read", err)
@@ -96,8 +84,7 @@ func TestBoundReadRechecksReusableGrantWithoutRevokingCurrentAction(t *testing.T
 			} else if err == nil || data != "" {
 				t.Fatalf("revoked reusable authority read bytes: err=%v data=%q", err, data)
 			}
-			_, err = runtime.Grant("chat", grant)
-			testutil.FailErr(t, "restore reusable authority", err)
+			granted = true
 			data, err = read()
 			testutil.FailErr(t, "recover bound read after reapproval", err)
 			if data != contents {

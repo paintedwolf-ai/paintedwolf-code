@@ -10,8 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -31,6 +31,12 @@ type TranscriptReader interface {
 	ListDraftVersions(context.Context, string, string) ([]api.DraftVersion, error)
 }
 
+// ChatGrantStore persists and deletes chat-scoped grants installed outside checkpoints.
+type ChatGrantStore interface {
+	RecordChatGrant(ctx context.Context, checkpointID string, grant hitl.ApprovalGrant) error
+	ForgetChatGrant(ctx context.Context, id string) (bool, error)
+}
+
 type Deps struct {
 	DataDir        string
 	EventPublisher *events.Publisher
@@ -41,7 +47,8 @@ type Deps struct {
 	Sessions       *session.Host
 	VisualStore    visual.Store
 	Sources        *sourceapi.Handler
-	GrantedPaths   *grantedpath.Runtime
+	Gate           hitl.ApprovalGate
+	ChatGrants     ChatGrantStore
 	// Video decodes attached videos; nil refuses them.
 	Video promptattach.VideoDecoder
 }
@@ -110,7 +117,8 @@ type Submission struct {
 	References     *References
 	Sessions       *session.Host
 	SessionQueries requestscope.Sessions
-	GrantedPaths   *grantedpath.Runtime
+	Gate           hitl.ApprovalGate
+	ChatGrants     ChatGrantStore
 	Video          promptattach.VideoDecoder
 	VisualStore    visual.Store
 	responses      *httpio.Responder
@@ -135,7 +143,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) Ha
 	h.Execution = &Execution{EventPublisher: deps.EventPublisher, Sessions: deps.Sessions, SessionQueries: deps.Store.Sessions, TranscriptQueries: deps.Store.Transcript, background: background, responses: responses}
 	h.Queue = &Queue{Sessions: deps.Sessions, SessionQueries: deps.Store.Sessions, background: background, responses: responses}
 	h.References = &References{Caps: caps, Projects: deps.Projects, SessionQueries: deps.Store.Sessions, Database: deps.Store.DB(), VisualStore: deps.VisualStore, sourceEditor: deps.Sources.Editor}
-	h.Submission = &Submission{Caps: caps, EventPublisher: deps.EventPublisher, ManagedSecrets: deps.ManagedSecrets, Sessions: deps.Sessions, SessionQueries: deps.Store.Sessions, GrantedPaths: deps.GrantedPaths, Video: deps.Video, VisualStore: deps.VisualStore, responses: responses}
+	h.Submission = &Submission{Caps: caps, EventPublisher: deps.EventPublisher, ManagedSecrets: deps.ManagedSecrets, Sessions: deps.Sessions, SessionQueries: deps.Store.Sessions, Gate: deps.Gate, ChatGrants: deps.ChatGrants, Video: deps.Video, VisualStore: deps.VisualStore, responses: responses}
 	h.Attachments.Submission = h.Submission
 	h.Execution.Attachments = h.Attachments
 	h.Submission.Attachments = h.Attachments

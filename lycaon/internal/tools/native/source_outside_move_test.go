@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -43,7 +42,7 @@ func TestNativeMoveAndAttachKeepFileAndDocumentIdentity(t *testing.T) {
 		original.FileID, textfile.SHA256([]byte("original\n")), now, now, now)
 	testutil.FailErr(t, "seed dirty document", err)
 
-	tctx.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: fspath.CanonicalPath(moved), Access: pathgrant.AccessWrite}}
+	tctx.Files.ApprovedFileAccess = []pathgrant.Path{{Path: fspath.CanonicalPath(moved), Access: pathgrant.AccessWrite}}
 	tool := &MoveTool{Boundary: nativefixture.Boundary(t)}
 	move := func(from, to string) {
 		t.Helper()

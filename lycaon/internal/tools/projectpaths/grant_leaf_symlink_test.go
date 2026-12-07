@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -74,7 +73,7 @@ func TestOutsideGrantOpensItsObjectThroughALeafSymlink(t *testing.T) {
 			case "folder":
 				tc.Files.PathGrants = []pathgrant.Path{{Path: filepath.Dir(pathgrant.Canonical(target)), Access: pathgrant.AccessRead, Tree: true}}
 			case "current-action":
-				tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: pathgrant.Canonical(link), Access: pathgrant.AccessRead}}
+				tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: pathgrant.Canonical(link), Access: pathgrant.AccessRead}}
 			}
 			paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, ".")
 			testutil.FailErr(t, "bind cwd", err)

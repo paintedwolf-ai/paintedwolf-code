@@ -4,61 +4,11 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/hitl"
 )
-
-func (s *Installation) installWriteRootChat(ctx context.Context, checkpointID string, delta hitl.ApprovalAuthorityDelta) (func(), error) {
-	directoryIDs := make(map[string]string, len(delta.CreateDirectories))
-	var undos []func()
-	undoDirectories := func() {
-		for i := len(undos) - 1; i >= 0; i-- {
-			undos[i]()
-		}
-	}
-	for _, dir := range delta.CreateDirectories {
-		if directoryIDs[dir.Path] != "" || !slices.Contains(delta.WriteRoots, dir.Path) {
-			undoDirectories()
-			return nil, fmt.Errorf("directory is not an exact write-root target")
-		}
-		id, undo, err := realizeApprovedDirectory(ctx, dir)
-		if err != nil {
-			undoDirectories()
-			return nil, err
-		}
-		directoryIDs[dir.Path] = id
-		if undo != nil {
-			undos = append(undos, undo)
-		}
-	}
-	chat := delta.ChatSession()
-	revoke := func() { _, _ = s.WriteRoots.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID) }
-	created := false
-	for _, root := range delta.WriteRoots {
-		expiry := chatExpiry(delta.TTLSeconds)
-		id := directoryIDs[root]
-		if id == "" {
-			created = s.WriteRoots.GrantChat(chat, root, delta.Grant.ID, checkpointID, expiry) || created
-			continue
-		}
-		if !s.WriteRoots.GrantCreatedDirectory(chat, root, id, delta.Grant.ID, checkpointID, expiry) {
-			revoke()
-			undoDirectories()
-			return nil, fmt.Errorf("created directory changed before authority installation")
-		}
-		created = true
-	}
-	if !created {
-		return nil, nil
-	}
-	return func() {
-		revoke()
-		undoDirectories()
-	}, nil
-}
 
 func realizeApprovedDirectory(ctx context.Context, dir hitl.ApprovedWriteRootCreation) (string, func(), error) {
 	if err := ctx.Err(); err != nil {
