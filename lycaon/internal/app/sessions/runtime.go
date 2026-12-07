@@ -25,6 +25,7 @@ type Runtime struct {
 	PromptEngine     *prompts.FileTemplateEngine
 	Invocations      invocation.Recorder
 	Checkpoints      hitl.CheckpointManager
+	ApprovalGate     hitl.ApprovalGate
 	Decisions        sessiondecisions.Store
 	GateRepeat       *approvalstate.GateRepeatLedger
 	SandboxWriteRoot *approvalstate.SandboxPathGrantRuntime
