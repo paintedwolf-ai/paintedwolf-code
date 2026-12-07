@@ -162,7 +162,9 @@ func TestDeferredGatePathGrantsReachEnforcingRuntimes(t *testing.T) {
 
 			writeRoots := writeRootRT.SessionWriteRoots(sessionID, projectID)
 			readRoots := readPathRT.SessionWriteRoots(sessionID, projectID)
-			wantWriteRoot := tc.access == pathgrant.AccessWrite
+			// Under UA04, exact file write grants project as literal write files via
+			// PathGrants rather than widening SessionWriteRoots to a tree write root.
+			wantWriteRoot := tc.access == pathgrant.AccessWrite && tc.tree
 			wantReadRoot := tc.access == pathgrant.AccessRead
 
 			if got := slices.Contains(writeRoots, canonTarget); got != wantWriteRoot {
