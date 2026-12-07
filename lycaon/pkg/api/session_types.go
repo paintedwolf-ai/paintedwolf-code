@@ -378,7 +378,7 @@ const (
 	NavigationUnavailable NavigationStatus = "unavailable"
 )
 
-// NavigationUnavailableReason classifies why a worker-scoped navigation target is unavailable (D17).
+// NavigationUnavailableReason classifies why a worker-scoped navigation target is unavailable.
 type NavigationUnavailableReason string
 
 const (
@@ -387,7 +387,7 @@ const (
 	NavigationUnavailableReasonVolumeUnavailable NavigationUnavailableReason = "volume_unavailable"
 )
 
-// WorkerWorkspaceState classifies the lifecycle state of a private worker working lane (D9).
+// WorkerWorkspaceState classifies the lifecycle state of a worker's own copy of the project.
 type WorkerWorkspaceState string
 
 const (

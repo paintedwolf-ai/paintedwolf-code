@@ -166,14 +166,14 @@ type Filesystem struct {
 type Manager struct {
 	branchRoot string
 	// stateRoot holds the placement registry; branchRoot sits directly under it.
-	stateRoot  string
-	filesystem Filesystem
+	stateRoot    string
+	filesystem   Filesystem
 	selector     *adapter.Selector
 	recovery     *recovery.Coordinator
 	incarnations *branchgen.Registry
 	viewsMu      sync.Mutex
-	views      map[string]branchViewState
-	privateGit *privategit.Manager
+	views        map[string]branchViewState
+	privateGit   *privategit.Manager
 
 	layeredOnce sync.Once
 	services    *layeredServices

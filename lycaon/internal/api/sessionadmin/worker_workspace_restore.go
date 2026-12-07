@@ -15,7 +15,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// WorkerWorkspaces serves session-scoped worker workspace actions (D10).
+// WorkerWorkspaces serves session-scoped worker workspace actions.
 type WorkerWorkspaces struct {
 	SessionStore requestscope.Sessions
 	Workspaces   *workerworkspace.Service

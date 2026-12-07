@@ -1,8 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
-import { fileOpenTarget, resolveLegacyLiveCandidates } from "./file-open-target.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { registerOpenSourceProjectLookup, registerOpenSourceSink, resetOpenSourceForTests } from "../../platform/navigation/open-source.ts";
+import { fileOpenTarget, openVerifiedFileTarget, resolveLegacyLiveCandidates } from "./file-open-target.ts";
 const roots = [{ id: "main", path: "/repo" }, { id: "other", path: "/other" }];
 const file = { kind: "text" as const, rootId: "other", path: "src/a.ts", sourcePresent: true };
 describe("file destination targets", () => {
+  afterEach(() => {
+    resetOpenSourceForTests();
+  });
   it("uses the buffer's resolved root and preserves its line", () => {
     expect(fileOpenTarget(file, roots, 28)).toMatchObject({ absolutePath: "/other/src/a.ts", line: 28, unavailable: undefined });
   });
@@ -33,5 +37,29 @@ describe("file destination targets", () => {
       path: ".",
     });
     expect(withWorktree).toMatchObject({ status: "resolved", root_id: "main", repo_id: "repo-1", worktree_id: "wt-1", path: ".", entry_kind: "folder" });
+  });
+  it("forwards workspaceKey and expectedIncarnation when opening a live worker target", async () => {
+    const sink = vi.fn();
+    registerOpenSourceProjectLookup(() => ({ roots }));
+    registerOpenSourceSink(sink);
+    const result = await openVerifiedFileTarget({
+      kind: "live",
+      projectId: "p1",
+      rootId: "main",
+      path: "src/a.ts",
+      workerId: "job-1",
+      workspaceKey: "ws-key-1",
+      expectedIncarnation: "inc-1",
+      entryKind: "file",
+    });
+    expect(result).toEqual({ status: "opened-live", result: { status: "opened-in-app" } });
+    expect(sink).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: "p1",
+      rootId: "main",
+      path: "src/a.ts",
+      jobId: "job-1",
+      workspaceKey: "ws-key-1",
+      expectedIncarnation: "inc-1",
+    }));
   });
 });

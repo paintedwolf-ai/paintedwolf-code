@@ -3,7 +3,7 @@ components:
     WorkerWorkspaceState:
       type: string
       enum: [preparing, recovering, volume_unavailable, ready, cleared, gone]
-      description: Lifecycle state of a session family's private worker working lane (D9).
+      description: Lifecycle state of a worker's own copy of the project in a session family.
     WorkerWorkspaceRoot:
       x-go-generate: true
       type: object
@@ -22,7 +22,7 @@ components:
       type: object
       additionalProperties: false
       required: [workspace_key, binding_job_id, state, roots]
-      description: Summary of one private worker working lane in a session family (D8, D9).
+      description: Summary of one worker's own copy of the project in a session family.
       properties:
         workspace_key:
           type: string
@@ -52,7 +52,7 @@ components:
       type: object
       additionalProperties: false
       required: [descriptor, restored, incarnation, unavailable_files, substituted_files]
-      description: Outcome of an explicit person-initiated worker workspace restore (D10).
+      description: Outcome of an explicit person-initiated worker workspace restore.
       properties:
         descriptor:
           $ref: '#/components/schemas/WorkerWorkspaceDescriptor'

@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Worker workspace no longer available
+message: >-
+  This worker's workspace is no longer available and cannot be restored.
+suggested_action: Open the project file instead if the project still has the path.
+scenarios:
+  - id: default
+    vars: {}

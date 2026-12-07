@@ -31,7 +31,7 @@ export type OpenSourceLocationArgs = {
   endLine?: number;
   /** Worker overlay containing the path. */
   jobId?: string;
-  /** Worker workspace key (D8) for private worker working lanes. */
+  /** Worker workspace key for a worker's own copy of the project. */
   workspaceKey?: string;
   /** Expected incarnation token for the worker workspace. */
   expectedIncarnation?: string;

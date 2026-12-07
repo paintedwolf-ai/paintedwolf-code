@@ -246,10 +246,10 @@ export interface paths {
         put?: never;
         /**
          * Restore a retention-cleared worker workspace tree
-         * @description Explicit person action to materialize an evicted private worker working
-         *     lane back onto disk (D10). Concurrent calls for the same workspace share
-         *     a single rebuild. If the tree is already present, returns restored: false
-         *     with an unchanged incarnation.
+         * @description Explicit person action to materialize an evicted copy of a worker's
+         *     project workspace back onto disk. Concurrent calls for the same
+         *     workspace share a single rebuild. If the tree is already present,
+         *     returns restored: false with an unchanged incarnation.
          */
         post: operations["restoreWorkerWorkspace"];
         delete?: never;
@@ -12958,12 +12958,12 @@ export interface components {
             worker_id?: string;
             /**
              * Format: uuid
-             * @description Worker workspace key when this target belongs to a private worker working lane (D17).
+             * @description Worker workspace key when this target belongs to a worker's own copy of the project.
              */
             workspace_key?: string;
             /** @description Opaque incarnation token of the worker workspace at resolution time. */
             incarnation?: string;
-            /** @description Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17). */
+            /** @description Subject checkpoint identifier when a reviewer link resolves to a checkpoint. */
             checkpoint_id?: string;
             /** @description Verified repository identifier when the target belongs to an attached Git repository. */
             repo_id?: string;
@@ -12984,7 +12984,7 @@ export interface components {
         /** @enum {string} */
         NavigationStatus: "pending" | "resolved" | "ambiguous" | "missing" | "unavailable";
         /**
-         * @description Typed reason a worker-scoped navigation reference is unavailable (D17).
+         * @description Typed reason a worker-scoped navigation reference is unavailable.
          * @enum {string}
          */
         NavigationUnavailableReason: "workspace_cleared" | "workspace_gone" | "volume_unavailable";
@@ -13020,12 +13020,12 @@ export interface components {
             worker_id?: string;
             /**
              * Format: uuid
-             * @description Worker workspace key when this target belongs to a private worker working lane (D17).
+             * @description Worker workspace key when this target belongs to a worker's own copy of the project.
              */
             workspace_key?: string;
             /** @description Opaque incarnation token of the worker workspace at resolution time. */
             incarnation?: string;
-            /** @description Subject checkpoint identifier when a reviewer link resolves to a checkpoint (D17). */
+            /** @description Subject checkpoint identifier when a reviewer link resolves to a checkpoint. */
             checkpoint_id?: string;
             line?: number;
             end_line?: number;
@@ -13425,7 +13425,7 @@ export interface components {
             references: components["schemas"]["NavigationReference"][];
         };
         /**
-         * @description Lifecycle state of a session family's private worker working lane (D9).
+         * @description Lifecycle state of a worker's own copy of the project in a session family.
          * @enum {string}
          */
         WorkerWorkspaceState: "preparing" | "recovering" | "volume_unavailable" | "ready" | "cleared" | "gone";
@@ -13435,7 +13435,7 @@ export interface components {
             label: string;
             is_primary: boolean;
         };
-        /** @description Summary of one private worker working lane in a session family (D8, D9). */
+        /** @description Summary of one worker's own copy of the project in a session family. */
         WorkerWorkspaceDescriptor: {
             /** Format: uuid */
             workspace_key: string;
@@ -13450,7 +13450,7 @@ export interface components {
             incarnation?: string;
             roots: components["schemas"]["WorkerWorkspaceRoot"][];
         };
-        /** @description Outcome of an explicit person-initiated worker workspace restore (D10). */
+        /** @description Outcome of an explicit person-initiated worker workspace restore. */
         RestoreWorkerWorkspaceResponse: {
             descriptor: components["schemas"]["WorkerWorkspaceDescriptor"];
             /** @description True when an evicted tree was rebuilt; false when the tree was already present. */
@@ -14444,7 +14444,7 @@ export interface components {
             workspace_kind: components["schemas"]["SourceWorkspaceKind"];
             /**
              * Format: uuid
-             * @description Worker workspace key when this read was served from a private worker lane.
+             * @description Worker workspace key when this read was served from a worker's own copy of the project.
              */
             workspace_key?: string;
             /** @description Opaque incarnation token of the worker workspace at read time. */
@@ -14514,11 +14514,6 @@ export interface components {
              * @description Attached root the save lands on; omitted searches every root primary-first
              */
             root_id: string;
-            /**
-             * Format: uuid
-             * @description Worker workspace selector; always refused with 403 source_read_only.
-             */
-            workspace_key?: string;
             /** @description Full replacement UTF-8 editor text without a byte-order mark. Decoded text is bounded to 8 MiB to allow UTF-16 expansion; the encoded file, including its byte-order mark, must fit 4 MiB. The JSON envelope permits escaping of the full supported content. */
             content: string;
             /**
@@ -20146,7 +20141,7 @@ export interface operations {
             header?: never;
             path: {
                 id: components["parameters"]["SessionId"];
-                /** @description Worker workspace key (UUIDv5) of a private working lane in the session family. */
+                /** @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family. */
                 workspace_key: string;
             };
             cookie?: never;
@@ -20166,6 +20161,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Session or worker workspace not found in this session family */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace was replaced by a newer incarnation (worker_workspace_replaced) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -22853,7 +22857,7 @@ export interface operations {
                 /** @description Attached root to pin the read to; omitted searches every root primary-first */
                 root_id?: string;
                 /**
-                 * @description Worker workspace key (UUIDv5) of a private working lane in the
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the
                  *     request's session family. Strict resolution with no project fallback.
                  */
                 workspace_key?: string;
@@ -22966,6 +22970,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Worker workspace selector; always refused with 403 source_read_only. */
+                workspace_key?: string;
             };
             header?: never;
             path: {
@@ -24601,7 +24607,7 @@ export interface operations {
                 path?: string;
                 /** @description Attached root to pin the read to */
                 root_id?: string;
-                /** @description Worker workspace key (UUIDv5) of a private working lane in the session family */
+                /** @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family */
                 workspace_key?: string;
                 /** @description Expected opaque incarnation token for workspace_key */
                 expected_incarnation?: string;

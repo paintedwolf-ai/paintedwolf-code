@@ -31,10 +31,10 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// keyNamespace is the fixed UUIDv5 namespace for D8 worker workspace keys.
+// keyNamespace is the fixed UUIDv5 namespace for worker workspace keys.
 var keyNamespace = uuid.MustParse("4f8a2b1c-9e3d-4c7a-8b5f-1a6e9d2c7f3b")
 
-// State is the D9 lifecycle state of a private working lane.
+// State is the lifecycle state of a worker's own copy of the project.
 type State string
 
 const (
@@ -53,7 +53,7 @@ type Root struct {
 	IsPrimary      bool
 }
 
-// Descriptor summarizes one private working lane of a session family.
+// Descriptor summarizes one worker's own copy of the project in a session family.
 // Computing it uses database facts and volume stats only — no lease, scan,
 // watch, or materialization.
 type Descriptor struct {
@@ -198,7 +198,7 @@ func (s *Service) Stats() Stats {
 	}
 }
 
-// Key derives the stable D8 UUIDv5 key for a worker lane within a project.
+// Key derives the stable UUIDv5 key for a worker workspace within a project.
 func Key(projectID, workerRecordID, jobID string) string {
 	id := strings.TrimSpace(workerRecordID)
 	if id == "" {
@@ -212,7 +212,7 @@ type laneBinding struct {
 	bindingTask *wire.WorkerTask
 }
 
-// Descriptors returns the session family's private working lanes grouped by
+// Descriptors returns the session family's worker workspaces grouped by
 // worker record. It uses database facts and at most one volume stat per
 // distinct volume, taking no lease and performing no rebuild.
 func (s *Service) Descriptors(ctx context.Context, person people.Person, projectID, sessionID string) ([]Descriptor, error) {
@@ -393,7 +393,7 @@ func (s *Service) resolveRootSessionID(ctx context.Context, sess *wire.Session) 
 }
 
 // isPrivateWorkingLane reports whether task belongs to a write-scoped private
-// working lane. Reviewers and shared-scope jobs are excluded (D7).
+// working lane. Reviewers and shared-scope jobs are excluded.
 func isPrivateWorkingLane(task *wire.WorkerTask) bool {
 	if task == nil {
 		return false
