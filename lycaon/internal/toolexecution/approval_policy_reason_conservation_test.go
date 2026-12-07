@@ -107,6 +107,9 @@ func (m *recordingCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.C
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(m.requests) >= 20 {
+		return nil, fmt.Errorf("unexpected checkpoint approval loop (%d requests)", len(m.requests))
+	}
 	id := fmt.Sprintf("cp-%d", len(m.requests)+1)
 	m.requests = append(m.requests, req)
 	m.plans = append(m.plans, plan)
@@ -607,7 +610,9 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 				return "", fmt.Errorf("expected direct_ip authorized on handler")
 			}
 			if loweredTool != "" && loweredTool != toolName {
-				if _, loweredErr := h.executor.Invoke(ctx, loweredTool, loweredArgs, tc); loweredErr != nil {
+				childTC := tc
+				childTC.Execution = tools.InvocationExecution{}
+				if _, loweredErr := h.executor.Invoke(ctx, loweredTool, loweredArgs, childTC); loweredErr != nil {
 					return "", fmt.Errorf("lowered %s in-run invoke failed: %w", loweredTool, loweredErr)
 				}
 			}
