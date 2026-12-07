@@ -9,13 +9,15 @@ from linux_release.installed_cases import ui_adapter as adapter
 class ProviderSettingsTransitionTests(unittest.TestCase):
     def navigation(self, inventories, expanded):
         ui = object.__new__(adapter.DesktopUI)
-        ui.app = SimpleNamespace(process=SimpleNamespace(poll=lambda:None))
-        ui.api = SimpleNamespace(STATE_EXPANDED=1)
+        ui.app = SimpleNamespace(process=SimpleNamespace(poll=lambda:None), observations={})
+        ui.api = SimpleNamespace(STATE_EXPANDED=1, STATE_DEFUNCT=2, ROLE_DIALOG=16)
         clicks, nodes = [], {}
         for name in ('Settings', 'AI providers', 'Add AI provider'):
             node = MagicMock()
             node.name = name
-            node.getState.return_value.contains.return_value = expanded and name == 'Settings'
+            node.getState.return_value.contains.side_effect = lambda state, name=name: (
+                state == 1 and expanded and name == 'Settings')
+            node.parent = None
             nodes[name] = node
         screens = [({name:nodes[name] for name in batch}, {}) for batch in inventories]
         def click(node):
@@ -35,6 +37,36 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
         screens = [['Settings'], ['Settings'], ['Settings', 'AI providers'],
                    ['Settings', 'AI providers'], ['Settings'], ['Add AI provider']]
         self.assertEqual(self.navigation(screens, expanded=False), ['Settings', 'AI providers'])
+
+
+    def test_a_replaced_collapsed_settings_control_is_reopened(self):
+        ui = object.__new__(adapter.DesktopUI)
+        ui.app = SimpleNamespace(process=SimpleNamespace(poll=lambda:None), observations={})
+        ui.api = SimpleNamespace(STATE_EXPANDED=1, STATE_DEFUNCT=2, ROLE_DIALOG=16)
+        def node(name, *states):
+            item = MagicMock()
+            item.name, item.parent = name, None
+            item.getRole.return_value = 43
+            item.getState.return_value.contains.side_effect = lambda state: state in states
+            return item
+        first, replacement = node('Settings'), node('Settings')
+        providers, add = node('AI providers'), node('Add AI provider')
+        clicks = []
+        def click(item):
+            clicks.append(item)
+            if item is first:
+                first.getState.return_value.contains.side_effect = lambda state: state == 2
+            return True
+        screens = [({'Settings': first}, {}), ({'Settings': replacement}, {}),
+                   ({'Settings': replacement, 'AI providers': providers}, {}), ({'Add AI provider': add}, {})]
+        with patch.object(adapter, '_visible_controls', side_effect=screens), \
+                patch.object(adapter, '_activate_control', side_effect=click), patch.object(adapter.time, 'sleep'):
+            nav = adapter.open_ai_providers_settings(ui)
+        self.assertEqual(nav, ['Settings', 'Settings', 'AI providers'])
+        self.assertEqual(clicks, [first, replacement, providers])
+        route = ui.app.observations['provider_route_states']
+        self.assertEqual([(row['previous_defunct'], row['same_accessible']) for row in route],
+                         [(False, False), (True, False), (False, True)])
 
 
 class ProviderEntryTests(unittest.TestCase):

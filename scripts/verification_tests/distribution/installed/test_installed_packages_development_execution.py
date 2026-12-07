@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -626,11 +627,59 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
                             with self.assertRaisesRegex(CaseFailed, 'outside its expected confinement'):
                                 cancellation._probe(turn, MagicMock(), 'after', 'print("fixture")', 50)
 
+    def test_gui_stop_is_found_only_inside_the_opened_exact_command_card(self):
+        from types import SimpleNamespace
+        api = SimpleNamespace(ROLE_PUSH_BUTTON=43, STATE_EXPANDED=1)
+        command = '/usr/bin/python3 -I /w/development-stop.py primary'
+
+        class Node:
+            def __init__(self, name, children=()):
+                self.name, self.children, self.expanded, self.parent = name, list(children), False, None
+                for child in self.children:
+                    child.parent = self
+
+            def getRole(self):
+                return api.ROLE_PUSH_BUTTON
+
+            def getState(self):
+                return SimpleNamespace(contains=lambda state: state == api.STATE_EXPANDED and self.expanded)
+
+            def queryAction(self):
+                return SimpleNamespace(nActions=1, doAction=lambda index: setattr(self, 'expanded', True) or True)
+
+        other_stop, stop = Node('Stop'), Node('Stop')
+        card = Node('Start background job, ' + command + ' &')
+        Node('card body', [card, stop])
+        group = Node('Running programs, running, 1')
+        flat = [group, card, other_stop]
+        ui = SimpleNamespace(api=api, app=SimpleNamespace(observations={}), visible=lambda node: True,
+                             windows=lambda deadline: [(None, 'window')])
+
+        def descendants(root, deadline):
+            if root == 'window':
+                return list(flat) + ([stop] if card.expanded else [])
+            return [node for node in root.children if node is not stop or card.expanded]
+        ui.descendants = descendants
+        with patch.object(cancellation.time, 'sleep'):
+            self.assertIs(cancellation._action_card_stop(ui, command), stop)
+        self.assertTrue(card.expanded)
+        self.assertFalse(group.expanded)
+
+        card.name, card.expanded = 'Start background job, unrelated &', False
+        clock = itertools.count(0, 5)
+        with patch.object(cancellation.time, 'sleep'), \
+                patch.object(cancellation.time, 'monotonic', side_effect=lambda: next(clock)), \
+                self.assertRaisesRegex(CaseFailed, 'did not expose its public Stop action') as caught:
+            cancellation._action_card_stop(ui, command)
+        self.assertEqual(caught.exception.observations['cancellation_disclosures']['opened'], ['group'])
+        self.assertTrue(group.expanded)
+        self.assertFalse(card.expanded)
+
     def test_gui_cancellation_requires_the_exact_process_to_exit(self):
-        turn, ui = MagicMock(), MagicMock()
+        turn, ui, stop = MagicMock(), MagicMock(), MagicMock()
         ui.__enter__.return_value = ui
-        ui.find.return_value.queryAction.return_value.nActions = 1
-        ui.find.return_value.queryAction.return_value.doAction.return_value = True
+        stop.queryAction.return_value.nActions = 1
+        stop.queryAction.return_value.doAction.return_value = True
         members = [{'pid': 7}]
         for surviving in (False, True):
             with self.subTest(surviving=surviving), tempfile.TemporaryDirectory() as temporary:
@@ -638,6 +687,7 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
                 turn.workspace = workspace
                 with patch.object(cancellation, 'submit_command', return_value='receipt') as submit, \
                         patch.object(cancellation, 'DesktopUI', return_value=ui), \
+                        patch.object(cancellation, '_action_card_stop', return_value=stop) as find_stop, \
                         patch.object(cancellation, '_idle'), \
                         patch.object(cancellation, '_wait_for_json_witness', return_value={'namespace': 42}), \
                         patch.object(cancellation, 'capture', return_value=members), \
@@ -654,6 +704,7 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
                         self.assertTrue(result['process_reaped'])
                         self.assertTrue((workspace / 'qualification-release').exists())
                     cleanup.assert_called_once_with(members)
+                    self.assertEqual(find_stop.call_args.args[1] + ' &', submit.call_args.args[2]['command'])
                     self.assertEqual(set(submit.call_args.args[2]), {'command'})
                     self.assertTrue(submit.call_args.args[2]['command'].endswith(' primary &'))
 
