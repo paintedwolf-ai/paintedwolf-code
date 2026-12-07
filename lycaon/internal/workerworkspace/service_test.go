@@ -183,61 +183,163 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 
 func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	database, repos, projects, q, p, primary, sess := newTestEnv(t)
-	branch := workertest.NewBranch(t, database)
-	writeBranchMeta(t, branch, p, true)
+	testutil.FailErr(t, "write primary file", os.WriteFile(filepath.Join(primary, "a.go"), []byte("package primary\n"), 0o600))
+
+	reg := branchgen.New()
+	branchesDir := enginepaths.WorkerBranchesRootUnder(db.DataDir(database))
+	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
+	q.Branches.SetWorkerWorkspaceManager(mgr)
+	roots := []projectroot.RootRef{{ID: p.Roots[0].ID, Label: p.Roots[0].Label, Path: primary, IsPrimary: true}}
+
+	b, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf")
+	testutil.FailErr(t, "create branch", err)
+	testutil.FailErr(t, "write worker edit", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
+	handled, err := workspace.PublishBranchCheckpoint(t.Context(), b.Root)
+	testutil.FailErr(t, "publish checkpoint", err)
+	if !handled {
+		t.Fatal("expected PublishBranchCheckpoint to handle materialized branch")
+	}
+
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
+		ID: "job-sf", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary, WorkspaceRoot: b.Root,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue", err)
-	workertest.BindBranch(t, database, jobID, branch)
-
-	reg := branchgen.New()
-	counter := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
-	svc := workerworkspace.New(workerworkspace.Dependencies{
-		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter, Projects: projects, Incarnations: reg,
-	})
+	workertest.BindBranch(t, database, jobID, b.Root)
 	key := workerworkspace.Key(p.ID, "", jobID)
-	beforeTok := reg.Token(branch)
+	owner := people.Person{ID: sess.OwnerPersonID}
 
-	// Two concurrent Restores on a present tree share one EnsureWorkerBranch call and are a no-op.
-	var wg sync.WaitGroup
+	// 1. Concurrent Restores on an EVICTED, RECOVERABLE tree share one
+	// EnsureWorkerBranch call (synchronized via join hook, no sleeps),
+	// both return restored=true with the same incarnation differing from before eviction.
+	beforeEvictTok := reg.Token(b.Root)
+	testutil.FailErr(t, "evict before concurrent restore", mgr.EvictWorkerBranch(t.Context(), b.Root))
+
+	counter1 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	svc1 := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter1, Projects: projects, Incarnations: reg,
+	})
+	joined1 := make(chan struct{}, 1)
+	svc1.SetRestoreJoinHookForTest(func() { joined1 <- struct{}{} })
+
 	results := make([]*workerworkspace.Resolved, 2)
 	errs := make([]error, 2)
-	for i := range 2 {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			results[idx], errs[idx] = svc.Resolve(t.Context(), people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
-		}(i)
-	}
-	<-counter.entered
-	time.Sleep(25 * time.Millisecond)
-	close(counter.gate)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		results[0], errs[0] = svc1.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	}()
+	<-counter1.entered
+	go func() {
+		defer wg.Done()
+		results[1], errs[1] = svc1.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	}()
+	<-joined1
+	close(counter1.gate)
 	wg.Wait()
 
-	for i := range 2 {
-		testutil.FailErr(t, "restore", errs[i])
-		if results[i].Restore == nil || results[i].Restore.Restored {
-			t.Fatalf("present-tree restore[%d] = %+v, want restored=false", i, results[i].Restore)
-		}
-		if results[i].Incarnation != beforeTok {
-			t.Fatalf("no-op restore changed incarnation: got %q want %q", results[i].Incarnation, beforeTok)
-		}
-		results[i].Release()
-	}
-	if got := counter.calls.Load(); got != 1 {
+	if got := counter1.calls.Load(); got != 1 {
 		t.Fatalf("concurrent restores called EnsureWorkerBranch %d times, want 1", got)
 	}
-
-	// Cancellation during acquisition releases the lease (eviction succeeds afterward).
-	canceledCtx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if res, err := svc.Resolve(canceledCtx, people.Person{ID: sess.OwnerPersonID}, p.ID, sess.ID, key, "", workerworkspace.IntentLive); err == nil {
-		res.Release()
-		t.Fatal("expected canceled context error")
+	for i := range 2 {
+		testutil.FailErr(t, "concurrent restore", errs[i])
+		if results[i].Restore == nil || !results[i].Restore.Restored {
+			t.Fatalf("evicted-tree restore[%d] = %+v, want restored=true", i, results[i].Restore)
+		}
+		if results[i].Incarnation == "" || results[i].Incarnation == beforeEvictTok {
+			t.Fatalf("restore[%d] incarnation = %q, want distinct from pre-eviction %q", i, results[i].Incarnation, beforeEvictTok)
+		}
 	}
-	testutil.FailErr(t, "evict after canceled acquisition", workspace.EvictJobTree(t.Context(), branch))
+	if results[0].Incarnation != results[1].Incarnation {
+		t.Fatalf("concurrent restores returned different incarnations: %q vs %q", results[0].Incarnation, results[1].Incarnation)
+	}
+	tokAfterRestore := results[0].Incarnation
+	results[0].Release()
+	results[1].Release()
+
+	// 2. Restore on the now-present tree is a no-op with unchanged incarnation.
+	noop, err := svc1.Resolve(t.Context(), owner, p.ID, sess.ID, key, "", workerworkspace.IntentRestore)
+	testutil.FailErr(t, "no-op restore", err)
+	if noop.Restore == nil || noop.Restore.Restored || noop.Incarnation != tokAfterRestore {
+		t.Fatalf("present-tree restore = %+v, want restored=false inc=%q", noop.Restore, tokAfterRestore)
+	}
+	noop.Release()
+
+	// 3. Cancellation while EnsureWorkerBranch is actively blocked:
+	// the canceled caller returns context.Canceled, the concurrent waiter
+	// still succeeds, and no lease is left behind once the waiter releases.
+	bCancel, _, err := mgr.CreateWorkerBranch(t.Context(), roots, p.Roots[0].ID, "job-sf-cancel")
+	testutil.FailErr(t, "create cancel branch", err)
+	testutil.FailErr(t, "write cancel edit", os.WriteFile(filepath.Join(bCancel.Root, "a.go"), []byte("package cancel\n"), 0o600))
+	handled, err = workspace.PublishBranchCheckpoint(t.Context(), bCancel.Root)
+	testutil.FailErr(t, "publish cancel checkpoint", err)
+	if !handled {
+		t.Fatal("expected PublishBranchCheckpoint to handle cancel branch")
+	}
+	cancelJobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ID: "job-sf-cancel", Prompt: "c", Brief: "c", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary, WorkspaceRoot: bCancel.Root,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue cancel job", err)
+	workertest.BindBranch(t, database, cancelJobID, bCancel.Root)
+	cancelKey := workerworkspace.Key(p.ID, "", cancelJobID)
+	testutil.FailErr(t, "evict before cancel test", mgr.EvictWorkerBranch(t.Context(), bCancel.Root))
+
+	counter2 := &countingBranches{inner: q.Branches, gate: make(chan struct{}), entered: make(chan struct{})}
+	svc2 := workerworkspace.New(workerworkspace.Dependencies{
+		Database: database, Sessions: repos.Sessions, Workers: q, Branches: counter2, Projects: projects, Incarnations: reg,
+	})
+	joined2 := make(chan struct{}, 1)
+	svc2.SetRestoreJoinHookForTest(func() { joined2 <- struct{}{} })
+
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	defer cancel1()
+
+	caller1Done := make(chan error, 1)
+	go func() {
+		res, rErr := svc2.Resolve(ctx1, owner, p.ID, sess.ID, cancelKey, "", workerworkspace.IntentRestore)
+		if res != nil {
+			res.Release()
+		}
+		caller1Done <- rErr
+	}()
+	<-counter2.entered
+
+	type waiterOutcome struct {
+		res *workerworkspace.Resolved
+		err error
+	}
+	waiterDone := make(chan waiterOutcome, 1)
+	go func() {
+		res, rErr := svc2.Resolve(t.Context(), owner, p.ID, sess.ID, cancelKey, "", workerworkspace.IntentRestore)
+		waiterDone <- waiterOutcome{res: res, err: rErr}
+	}()
+	<-joined2
+
+	// Cancel caller 1 WHILE EnsureWorkerBranch is still blocked on counter2.gate.
+	cancel1()
+	err1 := <-caller1Done
+	if !errors.Is(err1, context.Canceled) {
+		t.Fatalf("canceled caller err = %v, want context.Canceled", err1)
+	}
+
+	// Open the gate; caller 2 must still succeed.
+	close(counter2.gate)
+	w := <-waiterDone
+	testutil.FailErr(t, "waiter after caller1 cancel", w.err)
+	if w.res == nil || w.res.Restore == nil || !w.res.Restore.Restored {
+		t.Fatalf("waiter restore = %+v, want restored=true", w.res)
+	}
+	w.res.Release()
+
+	if got := counter2.calls.Load(); got != 1 {
+		t.Fatalf("cancel+waiter restore called EnsureWorkerBranch %d times, want 1", got)
+	}
+	// Eviction succeeds immediately, proving zero leaked leases.
+	testutil.FailErr(t, "evict after waiter release", workspace.EvictJobTree(t.Context(), bCancel.Root))
 }
 
 func TestAllIncarnationCommitPoints(t *testing.T) {

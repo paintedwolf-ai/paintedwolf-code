@@ -29,8 +29,9 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
       await editorReplica(buf.documentId)?.synchronize();
       const reviewedRevision = editorReplica(buf.documentId)?.accepted.revision;
       if (reviewedRevision == null) throw new Error("The editor document is unavailable.");
+      if (buf.jobId && !buf.workspaceKey) throw new Error("This worker workspace is not available.");
       const res = await c.getProjectSource(projectId(), buf.path, {
-        ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, expectedIncarnation: buf.incarnation } : {}),
+        ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
         rootId: buf.rootId || undefined,
         fileId: outsideFileId(projectId(), buf),
         sessionId: sourceSessionId(),
@@ -85,8 +86,9 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
       dropFilesEditorHandlers(projectId(), key);
     } catch (err: unknown) {
       if (isSourceWriteConflict(err)) {
+        if (buf.jobId && !buf.workspaceKey) throw new Error("This worker workspace is not available.");
         const res = await c.getProjectSource(projectId(), buf.path, {
-          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, expectedIncarnation: buf.incarnation } : {}),
+          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
           rootId: buf.rootId || undefined,
           fileId: outsideFileId(projectId(), buf),
           sessionId: sourceSessionId(),

@@ -103,6 +103,7 @@ func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
 			want wire.ApiErrorCode
 		}{
 			{"not_found", &workerworkspace.Fault{Kind: workerworkspace.FaultNotFound}, wire.ApiErrorCodeWorkerWorkspaceNotFound},
+			{"replaced", &workerworkspace.Fault{Kind: workerworkspace.FaultReplaced}, wire.ApiErrorCodeWorkerWorkspaceReplaced},
 			{"gone", &workerworkspace.Fault{Kind: workerworkspace.FaultGone}, wire.ApiErrorCodeWorkerWorkspaceGone},
 			{"volume_unavailable", &workerworkspace.Fault{Kind: workerworkspace.FaultVolumeUnavailable}, wire.ApiErrorCodeWorkerWorkspaceVolumeUnavailable},
 			{"unavailable", &workerworkspace.Fault{Kind: workerworkspace.FaultUnavailable}, wire.ApiErrorCodeSourceUnavailable},

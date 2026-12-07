@@ -113,8 +113,9 @@ type Service struct {
 	familyLookups  atomic.Int64
 	familyJobsRead atomic.Int64
 
-	restoreMu sync.Mutex
-	restores  map[string]*restoreFlight
+	restoreMu       sync.Mutex
+	restores        map[string]*restoreFlight
+	restoreJoinHook func()
 }
 
 type restoreFlight struct {
