@@ -90,42 +90,6 @@ func lockWorkspaceMark(workspaceRoot string) func() {
 // applied manifest entries or inject partial-sync failures.
 var ApplyManifestEntryHookForTest atomic.Pointer[func(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry, apply func() error) error]
 
-// WorkspaceCheckpointMarkTestHooks exposes mark inspection and restart simulation
-// for cross-package tests without adding unreachable production function declarations.
-var WorkspaceCheckpointMarkTestHooks = struct {
-	AtCheckpoint    func(task *api.WorkerTask, checkpointID string) bool
-	SimulateRestart func()
-	MarkPath        func(task *api.WorkerTask) string
-}{
-	AtCheckpoint: func(task *api.WorkerTask, checkpointID string) bool {
-		if task == nil {
-			return false
-		}
-		workspaceRoot := strings.TrimSpace(task.WorkspaceRoot)
-		checkpointID = strings.TrimSpace(checkpointID)
-		storeDir := CheckpointStoreDirForTask(task)
-		if workspaceRoot == "" || checkpointID == "" || storeDir == "" {
-			return false
-		}
-		roots, _ := workspace.LoadBranchRoots(workspaceRoot)
-		unlock := lockWorkspaceMark(workspaceRoot)
-		defer unlock()
-		return workspaceAtCheckpointLocked(workspaceRoot, storeDir, checkpointID, len(roots) > 1)
-	},
-	SimulateRestart: func() {
-		workspaceMarkStateMu.Lock()
-		workspaceMarkProcID = rand.Text()
-		clear(workspaceActiveMarks)
-		workspaceMarkStateMu.Unlock()
-	},
-	MarkPath: func(task *api.WorkerTask) string {
-		if task == nil {
-			return ""
-		}
-		return workspaceCheckpointMarkPath(CheckpointStoreDirForTask(task), task.WorkspaceRoot)
-	},
-}
-
 func applyManifestEntry(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry) error {
 	if hookPtr := ApplyManifestEntryHookForTest.Load(); hookPtr != nil && *hookPtr != nil {
 		return (*hookPtr)(store, rootDir, entry, func() error {
