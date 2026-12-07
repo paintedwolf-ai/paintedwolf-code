@@ -56,6 +56,28 @@ def _capture_rows(results: list[dict]) -> list[dict]:
     return parsed
 
 
+def capture_summary(results: list[dict]) -> list[dict]:
+    """Bounded facts about each capture result, retained when the case refuses them."""
+    summary = []
+    for row in results:
+        if not isinstance(row, dict) or row.get('tool') != 'capture_page':
+            continue
+        content = row.get('content')
+        fact = {'tool_call_id': row.get('tool_call_id'), 'outcome': row.get('outcome'),
+                'content_bytes': len(content) if isinstance(content, str) else None}
+        try:
+            text = content.split('\n', 1)[1] if content.startswith('[page#') and '\n' in content else content
+            result = json.loads(text)
+            fact['keys'] = sorted(result)[:24] if isinstance(result, dict) else type(result).__name__
+            downloads = result.get('downloads') if isinstance(result, dict) else None
+            fact['downloads'] = [{k: d.get(k) for k in ('state', 'suggested_filename', 'bytes', 'sha256', 'path')}
+                                 for d in downloads[:4] if isinstance(d, dict)] if isinstance(downloads, list) else downloads
+        except (AttributeError, TypeError, ValueError) as error:
+            fact['parse_error'] = type(error).__name__
+        summary.append(fact)
+    return summary
+
+
 def capture_result(results: list[dict], destination: Path, digest: str, size: int) -> dict:
     """Split the two drives: one without a destination, one into the user-chosen folder."""
     denied, chosen = [], []
@@ -165,11 +187,15 @@ def capture_and_download(binding: dict) -> tuple[str, dict, dict]:
                          'payload': {'sha256': digest, 'bytes': size}}
                 with GuiToolTurn(app, provider, project, vision=True) as turn:
                     turn.submit()
+                    results = []
                     try:
-                        facts['capture'] = capture_result(turn.wait(), destination, digest, size)
+                        results = turn.wait()
+                        facts['capture'] = capture_result(results, destination, digest, size)
                         facts['raster'] = observed_raster(provider, turn)
                     except CaseFailed as error:
-                        error.observations = {**facts, 'turn': turn.observations}
+                        error.observations = {**facts, 'turn': turn.observations, 'failure': str(error)[:512],
+                                              'captures': capture_summary(results),
+                                              'destination_entries': sorted(p.name for p in destination.iterdir())[:16]}
                         raise
                     except (ValueError, TypeError, KeyError) as error:
                         error.observations = {**facts, 'turn': turn.observations,
