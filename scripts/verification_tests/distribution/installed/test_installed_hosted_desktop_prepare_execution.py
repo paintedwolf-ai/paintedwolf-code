@@ -12,7 +12,8 @@ from linux_release.hosted import desktop
 from linux_release.hosted.desktop import USER
 
 CONTROLLER = 'a' * 40
-SESSION = {'Desktop': 'GNOME', 'Name': 'gnome-xorg', 'Type': 'x11', 'Active': 'yes', 'User': '1001'}
+SESSION = {'Desktop': 'GNOME', 'Name': 'gnome-xorg', 'Type': 'x11', 'Active': 'yes', 'User': '1001',
+           'DesktopOwner': {'pid': 42}}
 
 
 class Node:
@@ -136,7 +137,8 @@ class Host:
                         patch.object(desktop, 'DESKTOP_PARENTS', (present, absent)),
                         patch.object(desktop, 'fresh', side_effect=lambda path, text, mode=0o644: self.fresh.append((str(path), text, mode))),
                         patch.object(desktop.os, 'chown'), patch.object(desktop.os, 'lchown'),
-                        patch.object(desktop.time, 'sleep'), patch.object(desktop.time, 'monotonic', side_effect=clock)]
+                        patch.object(desktop.time, 'sleep'), patch.object(desktop.time, 'monotonic', side_effect=clock),
+                        patch.object(desktop, 'configure_motion_fixture'), patch.object(desktop, 'verify_motion_shell')]
         self.mocks = [item.start() for item in self.patches]
         return self
 
@@ -152,10 +154,51 @@ class Host:
         return [arguments[0] for arguments, _, _ in self.calls]
 
 
+class MotionFixtureTests(unittest.TestCase):
+    def test_override_uses_the_owned_account_preferences_and_keeps_the_shell_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = root / 'home'
+            unit = root / desktop.GNOME_X11_UNIT.name
+            unit.write_text('[Service]\nExecStart=/usr/bin/gnome-shell\n')
+            account = SimpleNamespace(pw_uid=1001, pw_gid=1001)
+            dropin = home / '.config/systemd/user' / (unit.name + '.d') / '90-paintedwolf-motion-fixture.conf'
+            with patch.object(desktop, 'run') as run, patch.object(desktop.os, 'chown') as chown:
+                desktop.configure_motion_fixture(home, account, unit)
+                run.assert_called_once_with(['runuser', '-u', USER, '--', 'mkdir', '-p', str(dropin.parent)], timeout=10)
+                chown.assert_called_once_with(dropin, 1001, 1001)
+            self.assertEqual(dropin.read_text(), f'[Service]\nEnvironment="HOME={home}" "XDG_CONFIG_HOME={home / ".config"}"\n'
+                             'ExecStart=\nExecStart=/usr/bin/gnome-shell --force-animations\n')
+            unit.write_text('[Service]\nExecStart=/usr/bin/some-other-shell\n')
+            with self.assertRaisesRegex(ValueError, 'differs from the selected Ubuntu unit'):
+                desktop.configure_motion_fixture(home, account, unit)
+
+    def test_observed_shell_must_use_both_motion_flag_and_matching_preferences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = root / 'home'
+            owner = root / '42'
+            owner.mkdir()
+            command, environment = owner / 'cmdline', owner / 'environ'
+            command.write_bytes(b'/usr/bin/gnome-shell\0--force-animations\0')
+            matching = f'HOME={home}\0XDG_CONFIG_HOME={home / ".config"}\0'.encode()
+            environment.write_bytes(matching)
+            desktop.verify_motion_shell(home, 42, root)
+            environment.write_bytes(f'HOME={home}\0XDG_CONFIG_HOME=/home/runner/.config\0'.encode())
+            with self.assertRaisesRegex(ValueError, 'different user preference store'):
+                desktop.verify_motion_shell(home, 42, root)
+            environment.write_bytes(matching)
+            command.write_bytes(b'/usr/bin/gnome-shell\0')
+            with self.assertRaisesRegex(ValueError, 'did not load the motion fixture'):
+                desktop.verify_motion_shell(home, 42, root)
+
+
 class PrepareTests(unittest.TestCase):
     def test_the_disposable_account_desktop_session_and_record_come_from_the_selected_controller(self):
         with Host() as host:
             result = host.prepare()
+            host.mocks[-2].assert_called_once_with(host.home, host.account)
+            host.mocks[-1].assert_called_once_with(host.home, SESSION['DesktopOwner']['pid'])
             self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
             self.assertEqual(host.calls[1][0], ['apt-get', 'update'])
             self.assertEqual(host.calls[2][0][:4], ['apt-get', 'install', '-y', '--no-install-recommends'])
