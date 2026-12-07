@@ -284,20 +284,12 @@ func (q *Queries) ListChatGrants(ctx context.Context) ([]ListChatGrantsRow, erro
 }
 
 const listParentPendingCheckpoints = `-- name: ListParentPendingCheckpoints :many
-WITH RECURSIVE ancestors(id, parent_session_id) AS (
-    SELECT s.id, s.parent_session_id FROM sessions s WHERE s.id = ?1
-    UNION ALL
-    SELECT s.id, s.parent_session_id FROM sessions s JOIN ancestors a ON s.id = a.parent_session_id
-)
 SELECT c.id, c.session_id, c.project_dir, c.kind, c.status, c.type, c.title, c.description,
        c.tool_name, c.path, c.args_json, c.files_json, c.payload_json, c.result_json, c.created_at, c.resolved_at, c.resolved_by, c.resolved_by_person_id,
        c.project_id, c.authority_format
 FROM checkpoints c
 JOIN pending_checkpoint_scopes scope ON scope.checkpoint_id = c.id
-WHERE scope.session_id = COALESCE(
-    (SELECT id FROM ancestors WHERE parent_session_id IS NULL LIMIT 1),
-    ?1
-)
+WHERE scope.session_id = ?1
   AND (?2 IS NULL OR c.kind = ?2)
 ORDER BY c.created_at, c.id
 `
