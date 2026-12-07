@@ -172,14 +172,14 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                 headers = 'tree test'
                 if signed or unexpected_signature:
                     headers += '\ngpgsig -----BEGIN SSH SIGNATURE-----'
-                git = mock.Mock(side_effect=['original', f'?? gui-{name}.txt', 'created', word, headers, ''])
+                git = mock.Mock(side_effect=['original', 'signed.txt', 'created', word, headers, ''])
                 with tempfile.TemporaryDirectory() as directory:
-                    repo = Path(directory)
+                    fixture = Path(directory) / 'signed.txt'
                     if unexpected_signature:
                         with self.assertRaisesRegex(CaseFailed, 'without explicit consent'):
-                            desktop_git_lfs_signing._desktop_commit(ui, git, repo, signed=signed)
+                            desktop_git_lfs_signing._desktop_commit(ui, git, fixture, word, signed=signed)
                     else:
-                        evidence = desktop_git_lfs_signing._desktop_commit(ui, git, repo, signed=signed)
+                        evidence = desktop_git_lfs_signing._desktop_commit(ui, git, fixture, word, signed=signed)
                         self.assertEqual(evidence['signature_verified'], signed)
                         if signed:
                             git.assert_called_with('verify-commit', 'created')
@@ -214,7 +214,8 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                 unsigned = {'commit': 'unsigned-fixture'}
                 signed = {'commit': 'signed-fixture'}
 
-                def desktop_commit(_ui, _git, _repo, *, signed: bool):
+                def desktop_commit(_ui, _git, fixture, message, *, signed: bool):
+                    self.assertEqual(fixture.read_text(encoding='utf-8'), message + '\n')
                     self.assertIn(f'signingkey = {guest / "key"}', config.read_text(encoding='utf-8'))
                     self.assertEqual(config.stat().st_mode & 0o777, 0o600)
                     if signed and refused:

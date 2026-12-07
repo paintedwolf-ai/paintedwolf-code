@@ -154,13 +154,17 @@ def _git_panel_observation(ui) -> dict:
     return {'visible_controls': entries}
 
 
-def _desktop_commit(ui, git, repo: Path, *, signed: bool) -> dict:
+def _prepare_desktop_change(repo: Path, *, signed: bool) -> tuple[Path, str]:
+    message = f'Installed desktop {"signed" if signed else "unsigned"} qualification'
+    fixture = repo / 'signed.txt'
+    fixture.write_text(message + '\n', encoding='utf-8')
+    return fixture, message
+
+
+def _desktop_commit(ui, git, fixture: Path, message: str, *, signed: bool) -> dict:
     mode = 'signed' if signed else 'unsigned'
     previous = git('rev-parse', 'HEAD')
-    message = f'Installed desktop {mode} qualification'
-    fixture = repo / f'gui-{mode}.txt'
-    fixture.write_text(message + '\n', encoding='utf-8')
-    if f'?? {fixture.name}' not in git('status', '--porcelain=v1', '--untracked-files=all').splitlines():
+    if git('diff', '--name-only', '--', fixture.name) != fixture.name:
         raise CaseFailed('installed Git fixture did not have its expected working-tree change')
     git_chip = ui.find(ui.api.ROLE_PUSH_BUTTON, 'Git')
     if not git_chip.getState().contains(ui.api.STATE_EXPANDED):
@@ -226,6 +230,7 @@ def _installed_gui_signing(binding: dict, git_bin: Path, repo: Path, env: dict, 
             config.write(f'[gpg]\n\tformat = ssh\n[gpg "ssh"]\n\tprogram = {SSH_KEYGEN_BIN}\n'
                          f'\tallowedSignersFile = {allowed_signers}\n[user]\n\tsigningkey = {key_path}\n')
         git('config', '--local', 'commit.gpgsign', 'true')
+        fixture, message = _prepare_desktop_change(repo, signed=False)
         with InstalledApp(binding) as app:
             proof['native_window'] = interactive_window(app)
             with DesktopUI(app) as ui:
@@ -237,9 +242,12 @@ def _installed_gui_signing(binding: dict, git_bin: Path, repo: Path, env: dict, 
             if _poll_project_for_root(app, repo) is None:
                 raise CaseUnavailable('installed Git signing fixture project is unavailable')
             with DesktopUI(app) as ui:
-                proof['unsigned_default_under_local_config'] = _desktop_commit(ui, git, repo, signed=False)
-                ui.click('Git')
-                proof['explicit_signing'] = _desktop_commit(ui, git, repo, signed=True)
+                proof['unsigned_default_under_local_config'] = _desktop_commit(ui, git, fixture, message, signed=False)
+                git_chip = ui.find(ui.api.ROLE_PUSH_BUTTON, 'Git')
+                if git_chip.getState().contains(ui.api.STATE_EXPANDED):
+                    ui.click('Git')
+                fixture, message = _prepare_desktop_change(repo, signed=True)
+                proof['explicit_signing'] = _desktop_commit(ui, git, fixture, message, signed=True)
         if app.observations.get('capture_complete') is not True or app.observations.get('output_limit'):
             raise CaseFailed('installed Git signing proof failed to retain a clean desktop observation')
         return proof
