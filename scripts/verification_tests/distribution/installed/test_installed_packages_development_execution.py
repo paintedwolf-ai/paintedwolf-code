@@ -8,8 +8,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from scripts.linux_release.installed_cases import development_cancellation_gui as cancellation
 from scripts.linux_release.installed_cases import package_development, packages
 from scripts.linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
@@ -576,7 +577,47 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
                 )
             self.assertEqual(result["status"], "failed")
 
-    def test_private_api_unavailable_fails_closed_to_unverified_and_remote_builder_negative_control(self):
+    def test_gui_cancellation_runs_both_independent_probes_and_checks_health(self):
+        app = MagicMock()
+        app.request.return_value = {'status': 200}
+        observations = {}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch.object(cancellation, '_probe', side_effect=[{'phase': 'before'}, {'phase': 'after'}]) as probe, \
+                    patch.object(cancellation, '_cancel', return_value={'process_reaped': True}) as cancel:
+                cancellation.exercise(app, root, 'fixture', 101, observations)
+            self.assertEqual([row.args[1] for row in probe.call_args_list], [root / 'before', root / 'after'])
+            cancel.assert_called_once_with(app, root / 'stop')
+        self.assertTrue(observations['no_silent_escalation_before'])
+        self.assertTrue(observations['no_silent_escalation_after'])
+        self.assertTrue(observations['background_process']['process_reaped'])
+        self.assertEqual(observations['engine_health_after_cancel'], {'status': 200})
+
+    def test_gui_cancellation_refuses_to_credit_a_process_that_survives_stop(self):
+        turn, ui = MagicMock(), MagicMock()
+        turn.__enter__.return_value = turn
+        ui.__enter__.return_value = ui
+        turn.wait.return_value = [{'outcome': 'completed'}]
+        ui.find.return_value.queryAction.return_value.nActions = 1
+        ui.find.return_value.queryAction.return_value.doAction.return_value = True
+        members = [{'pid': 7}]
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            with patch.object(cancellation.ProviderFixture, 'gui', return_value=MagicMock()), \
+                    patch.object(cancellation, 'GuiToolTurn', return_value=turn), \
+                    patch.object(cancellation, 'DesktopUI', return_value=ui), \
+                    patch.object(cancellation, '_idle'), \
+                    patch.object(cancellation, '_wait_for_json_witness', return_value={'namespace': 42}), \
+                    patch.object(cancellation, 'capture', return_value=members), \
+                    patch.object(cancellation, 'state', return_value='S'), \
+                    patch.object(cancellation, '_wait_processes_gone', return_value=members), \
+                    patch.object(cancellation, 'cleanup') as cleanup:
+                with self.assertRaisesRegex(CaseFailed, 'left its exact background process running'):
+                    cancellation._cancel(MagicMock(), workspace)
+                cleanup.assert_called_once_with(members)
+                self.assertFalse((workspace / 'qualification-release').exists())
+
+    def test_unavailable_gui_stays_unverified_and_remote_builder_negative_control_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             pkg = root / "selected.deb"
@@ -594,7 +635,8 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
 
             with patch.object(package_development, "require_owned_guest"), \
                     patch.object(package_development, "_host_pid_namespace", return_value=424242), \
-                    patch.object(package_development, "InstalledApp", NoApiApp):
+                    patch.object(package_development, "InstalledApp", NoApiApp), \
+                    patch.object(cancellation, "exercise", side_effect=CaseUnavailable("missing Stop control")):
                 res_unv = packages.execute(
                     self._binding(pkg), "development", "cancellation-and-no-silent-escalation", root / "ev-unv",
                 )

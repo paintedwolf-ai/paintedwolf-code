@@ -269,62 +269,79 @@ def _exercise_cancellation_and_no_silent_escalation(binding: dict) -> tuple[str,
         cancel_script = project / "dev-cancel.py"
         cancel_script.write_text(CANCEL_PROBE_SCRIPT, encoding="utf-8")
 
-        with InstalledApp(binding) as app:
-            if app.observations.get("private_api_available") is False:
-                raise CaseUnavailable("installed-development-case-requires-private-api-or-atspi-turn-adapter")
+        app = InstalledApp(binding)
+        try:
+            with app:
+                if app.observations.get('private_api_available') is False:
+                    from .development_cancellation_gui import exercise
+                    exercise(app, project, CONFINEMENT_PROBE_SCRIPT, host_namespace, observations)
+                    passed = True
+                else:
+                    passed = _exercise_private_cancel(app, project, probe_script, cancel_script,
+                                                      host_namespace, observations)
+        except (CaseFailed, CaseUnavailable) as error:
+            error.observations = {**getattr(error, 'observations', {}), **observations}
+            raise
+        if app.observations.get('private_api_available') is False and (
+                app.observations.get('capture_complete') is not True or app.observations.get('output_limit')):
+            raise CaseFailed('installed development GUI capture did not finish cleanly')
+        observations['app'] = app.observations
+        return ('passed' if passed else 'failed'), observations, app.streams()
 
-            # Phase 1: Ordinary command must remain confined before cancellation (no silent host escalation).
-            probe_before, confined_before = _run_confinement_probe(app, project, probe_script, host_namespace)
-            observations["confinement_probe_before"] = probe_before
-            observations["no_silent_escalation_before"] = confined_before
 
-            # Phase 2: Background development command must cancel cleanly without writing post-sleep output.
-            started = project / "started.flag"
-            completed = project / "completed.flag"
-            cancel_args = {
-                "command": shlex.join([str(Path(sys.executable).resolve()), str(cancel_script),
-                                       str(started), str(completed)]),
-                "background": True,
-                "wait_ms": 1,
-            }
-            with ProviderFixture([{"name": "command", "arguments": cancel_args}]) as provider:
-                with ToolTurn(app, provider, project) as turn:
-                    turn.submit()
-                    process_id = handle(turn.wait(timeout=120))
-                    deadline = time.monotonic() + 30
-                    while not started.exists() and time.monotonic() < deadline:
-                        time.sleep(0.1)
-                    if not started.exists():
-                        raise CaseFailed("background development command did not start within deadline")
-                    stop = accepted(app, "POST", f"/v1/sessions/{turn.session_id}/background/{process_id}/stop", {}, {200})
-                    if stop.get("process_id") != process_id or stop.get("stop_requested") is not True:
-                        raise CaseFailed("cancellation did not target the exact background development process")
-                    deadline = time.monotonic() + 15
-                    final = mirror(app, turn.session_id, process_id)
-                    while final.get("running") is not False and time.monotonic() < deadline:
-                        time.sleep(0.1)
-                        final = mirror(app, turn.session_id, process_id)
-                    observations["background_process"] = final
-                    observations["incomplete_output_refused"] = not completed.exists()
+def _exercise_private_cancel(app, project, probe_script, cancel_script, host_namespace, observations) -> bool:
+    # Phase 1: Ordinary command must remain confined before cancellation (no silent host escalation).
+    probe_before, confined_before = _run_confinement_probe(app, project, probe_script, host_namespace)
+    observations["confinement_probe_before"] = probe_before
+    observations["no_silent_escalation_before"] = confined_before
 
-            # Phase 3: Post-cancellation follow-up command must still be confined (no silent escalation after cancel).
-            probe_after, confined_after = _run_confinement_probe(app, project, probe_script, host_namespace)
-            observations["confinement_probe_after"] = probe_after
-            observations["no_silent_escalation_after"] = confined_after
+    # Phase 2: Background development command must cancel cleanly without writing post-sleep output.
+    started = project / "started.flag"
+    completed = project / "completed.flag"
+    cancel_args = {
+        "command": shlex.join([str(Path(sys.executable).resolve()), str(cancel_script),
+                               str(started), str(completed)]),
+        "background": True,
+        "wait_ms": 1,
+    }
+    with ProviderFixture([{"name": "command", "arguments": cancel_args}]) as provider:
+        with ToolTurn(app, provider, project) as turn:
+            turn.submit()
+            process_id = handle(turn.wait(timeout=120))
+            deadline = time.monotonic() + 30
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            if not started.exists():
+                raise CaseFailed("background development command did not start within deadline")
+            stop = accepted(app, "POST", f"/v1/sessions/{turn.session_id}/background/{process_id}/stop", {}, {200})
+            if stop.get("process_id") != process_id or stop.get("stop_requested") is not True:
+                raise CaseFailed("cancellation did not target the exact background development process")
+            deadline = time.monotonic() + 15
+            final = mirror(app, turn.session_id, process_id)
+            while final.get("running") is not False and time.monotonic() < deadline:
+                time.sleep(0.1)
+                final = mirror(app, turn.session_id, process_id)
+            observations["background_process"] = final
+            observations["incomplete_output_refused"] = not completed.exists()
 
-            health = app.request("GET", "/health")
-            observations["engine_health_after_cancel"] = {"status": health["status"]}
-            observations["app"] = app.observations
-            passed = (
-                confined_before
-                and confined_after
-                and final.get("running") is False
-                and type(final.get("exit_code")) is int
-                and final["exit_code"] != 0
-                and observations["incomplete_output_refused"]
-                and health["status"] == 200
-            )
-            return ("passed" if passed else "failed"), observations, app.streams()
+    # Phase 3: Post-cancellation follow-up command must still be confined (no silent escalation after cancel).
+    probe_after, confined_after = _run_confinement_probe(app, project, probe_script, host_namespace)
+    observations["confinement_probe_after"] = probe_after
+    observations["no_silent_escalation_after"] = confined_after
+
+    health = app.request("GET", "/health")
+    observations["engine_health_after_cancel"] = {"status": health["status"]}
+    observations["app"] = app.observations
+    passed = (
+        confined_before
+        and confined_after
+        and final.get("running") is False
+        and type(final.get("exit_code")) is int
+        and final["exit_code"] != 0
+        and observations["incomplete_output_refused"]
+        and health["status"] == 200
+    )
+    return passed
 
 
 def execute(binding: dict, capability: str, case: str, evidence_root: Path) -> dict:
@@ -343,9 +360,9 @@ def execute(binding: dict, capability: str, case: str, evidence_root: Path) -> d
         else:
             status, observations, streams = _exercise_cancellation_and_no_silent_escalation(binding)
     except CaseUnavailable as error:
-        observations = {"installation": family, "reason": str(error)}
+        observations = {"installation": family, "reason": str(error), **getattr(error, "observations", {})}
         status = "unverified"
     except (CaseFailed, OSError, ValueError, KeyError) as error:
-        observations = {"installation": family, "error": str(error)}
+        observations = {"installation": family, "error": str(error), **getattr(error, "observations", {})}
         status = "failed"
     return retain(binding, capability, case, evidence_root, status, observations, streams)
