@@ -35,7 +35,7 @@ permissions:
 # Rehearsals are read-only on ephemeral hosted VMs; serialize per architecture so
 # amd64 and arm64 run concurrently and cannot displace scheduled maintenance jobs.
 concurrency:
-  group: linux-installed-window-and-editor-${{ inputs.architecture }}
+  group: linux-installed-folder-portal-loss-${{ inputs.architecture }}
   cancel-in-progress: false
 jobs:
   observe:
@@ -86,13 +86,6 @@ jobs:
             --source-repository "$GITHUB_WORKSPACE/application-source" --source-commit "$APPLICATION_COMMIT" \
             --source-tree "$APPLICATION_TREE" --architecture "$ARCHITECTURE" \
             --output "$RUNNER_TEMP/installed-candidate" "${arguments[@]}"
-      - name: Install the real Flatpak editor and document portal before desktop login
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y flatpak xdg-desktop-portal-gtk
-          sudo flatpak remote-add --system --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          sudo flatpak install --system --noninteractive -y flathub org.gnome.TextEditor//stable
-          flatpak info --system --show-commit org.gnome.TextEditor
       - name: Prepare the measured graphical account
         working-directory: controller
         run: |
