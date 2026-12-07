@@ -91,9 +91,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				}
 				rejection = &copy
 			}
-			if mapped := mapOrchestrateCommandEffectReject(run.tc, rejection); mapped != nil {
-				rejection = mapped
-			}
+			rejection = normalizeOrchestrateProgramReject(run.tc, rejection)
 			enrichProgramReject(rejection, evaluationRefusal.Command, span)
 			annotateOtherResolvingReferences(rejection, run.source, span, run.commands)
 			annotateLiveSecretVariables(ctx, rejection, run)
@@ -101,9 +99,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				writeLimitRefusal(stderr, run.tool, "", rejection)
 			}
 		} else if rejection = toolrejection.AsToolReject(evalErr); rejection != nil {
-			if mapped := mapOrchestrateCommandEffectReject(run.tc, rejection); mapped != nil {
-				rejection = mapped
-			}
+			rejection = normalizeOrchestrateProgramReject(run.tc, rejection)
 			enrichProgramReject(rejection, "", run.root.Span)
 		} else {
 			return nil, nil, evalErr
@@ -119,12 +115,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 		return refusal, delivery.Close, nil
 	}
 
-	reject := toolrejection.AsToolReject(rejection.cause)
-	cause := rejection.cause
-	if mapped := mapOrchestrateCommandEffectReject(run.tc, reject); mapped != nil {
-		reject = mapped
-		cause = mapped
-	}
+	reject, cause := normalizeOrchestrateProgramCause(run.tc, rejection.cause)
 	annotateAskModeReject(ctx, run, reject)
 	enrichProgramReject(reject, rejection.operation.Command(), rejection.operation.Invocation().Span)
 	annotateOtherResolvingReferences(reject, run.source, rejection.operation.Invocation().Span, run.commands)

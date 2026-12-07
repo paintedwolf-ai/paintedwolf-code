@@ -99,6 +99,15 @@ func investigateHardBlockActive(
 	history []api.Message,
 	state ImplementSessionState,
 ) bool {
+	return investigateHardBlockActiveWithOpts(runCtx, history, state, false)
+}
+
+func investigateHardBlockActiveWithOpts(
+	runCtx api.CoordinatorRunContext,
+	history []api.Message,
+	state ImplementSessionState,
+	ignoreWorkerFinished bool,
+) bool {
 	if runCtx.HasComposeDraft {
 		return true
 	}
@@ -124,7 +133,7 @@ func investigateHardBlockActive(
 	if batchPhaseBlocksInvestigateSurface(state.BatchPhase) {
 		return true
 	}
-	if WorkerTaskFinishedTurn(history) && workerTaskFinishedBlocksInvestigate(runCtx, history, state) {
+	if !ignoreWorkerFinished && WorkerTaskFinishedTurn(history) && workerTaskFinishedBlocksInvestigate(runCtx, history, state) {
 		return true
 	}
 	if HostLoopWakeTurn(history) && !idleLoopWakeAllowsInvestigate(history) {

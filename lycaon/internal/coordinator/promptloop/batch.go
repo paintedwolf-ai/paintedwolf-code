@@ -20,8 +20,38 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ExecuteBatchForContract executes one tool-call batch through the production
+// tool-batch pipeline for contract tests verifying live refusal emission.
+func (l *PromptLoop) ExecuteBatchForContract(
+	ctx context.Context,
+	sess *api.Session,
+	runCtx api.CoordinatorRunContext,
+	history []api.Message,
+	turnSurfaceID string,
+	plan toolsurface.Plan,
+	calls []api.ToolCall,
+) ([]api.Message, error) {
+	if l == nil || sess == nil {
+		return nil, fmt.Errorf("prompt loop and session required")
+	}
+	st := &promptLoopTurnState{
+		coordinatorFrame: inject.CoordinatorTurnFrame{RunContext: runCtx},
+		turnToolPlan:     plan,
+	}
+	baseTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: sess.AgentType},
+		Turn: tools.InvocationTurn{
+			TurnSurfaceID: turnSurfaceID,
+			TurnToolPlan:  plan,
+		},
+	}
+	out, err := l.Batch.executeToolCallsInTurn(ctx, sess, sess.ID, calls, baseTC, history, "", "", turnSurfaceID, st)
+	return out.history, err
+}
 
 // toolBatch runs one assistant message's tool calls: ordering, concurrency, holds, and settlement.
 
@@ -133,9 +163,6 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 		return tools.ToolContext{}, err
 	}
 	refreshed.Turn.TurnSurfaceID = base.Turn.TurnSurfaceID
-	refreshed.Turn.WorkersInFlight = base.Turn.WorkersInFlight
-	refreshed.Turn.ResultsPending = base.Turn.ResultsPending
-	refreshed.Turn.DirectWorkReturns = base.Turn.DirectWorkReturns
 	refreshed.Turn.UserIntentID = base.Turn.UserIntentID
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
@@ -153,6 +180,32 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.TurnWritePinRootID = base.Turn.TurnWritePinRootID
 	refreshed.Turn.TurnWritePinGlobs = append([]string(nil), base.Turn.TurnWritePinGlobs...)
 	return refreshed, nil
+}
+
+// refreshOrchestrateTurnState populates live worker/result counts and
+// direct_work_returns from the lightweight count lookup on orchestrate-family
+// surfaces so each call sees post-mutation delivery-time counts without
+// enumerating overlay paths.
+func (l *toolBatch) refreshOrchestrateTurnState(
+	ctx context.Context,
+	sess *api.Session,
+	runCtx api.CoordinatorRunContext,
+	history []api.Message,
+	tc *tools.ToolContext,
+) {
+	if l == nil || tc == nil || sess == nil {
+		return
+	}
+	if surface.ExecutionModeFamily(tc.Turn.TurnSurfaceID) != surface.ExecutionModeFamilyOrchestrate {
+		return
+	}
+	if l.Context == nil || (l.Context.Deps.OrchestrateCounts == nil && l.Context.Deps.ImplementSessionState == nil) {
+		return
+	}
+	implState := l.Context.orchestrateSessionState(ctx, sess)
+	tc.Turn.WorkersInFlight = implState.WorkersInFlight
+	tc.Turn.ResultsPending = surface.ResultsPending(implState)
+	tc.Turn.DirectWorkReturns = surface.DirectWorkReturns(surface.FlowTable{}, runCtx, history, implState, sess)
 }
 
 type toolBatchOutcome struct {
@@ -207,10 +260,6 @@ func (l *toolBatch) executeToolCallsInTurn(
 		frame = st.coordinatorFrame
 		machine = st.machine
 	}
-	implState := l.Context.implementSessionState(ctx, sess)
-	baseToolCtx.Turn.WorkersInFlight = implState.WorkersInFlight
-	baseToolCtx.Turn.ResultsPending = surface.ResultsPending(implState)
-	baseToolCtx.Turn.DirectWorkReturns = surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess)
 	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
 	if st != nil {
 		baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
@@ -260,6 +309,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 			if refreshErr != nil {
 				return result, refreshErr
 			}
+			l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, &tctx)
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, run[0], tctx, taskAllowlist, assistantMessageID, frame.RunContext, st != nil && st.proseFinish)
 			result.progress.observe(out.advanced, out.toolMsg.ToolResult)
 			if out.planItemCompleted {
@@ -300,6 +350,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		commit := newParallelBatchCommit(
 			result.history, run, &lastToolTS, result.turnTools, result.taskEnqueuedThisTurn, st, sess, sessionID,
 		)
+		l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, &baseToolCtx)
 		outcomes := l.runConcurrentToolBatch(ctx, sess, sessionID, userPrompt, result.history, run, baseToolCtx, taskAllowlist, assistantMessageID, frame.RunContext, machine, commit, st != nil && st.proseFinish)
 
 		for _, out := range outcomes {
@@ -401,6 +452,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 				outcomes[i] = toolCallOutcome{index: i, err: refreshErr}
 				return
 			}
+			l.refreshOrchestrateTurnState(ctx, sess, runCtx, history, &tctx)
 			tctx.Effects.Out = &tools.ToolInvocationOut{}
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, history, call, tctx, taskAllowlist, assistantMessageID, runCtx, proseTurn)
 			outcomes[i] = toolCallOutcome{

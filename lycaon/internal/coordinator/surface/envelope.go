@@ -71,6 +71,8 @@ type ImplementSessionState struct {
 	WorkersInFlight     int
 	// WorkersDelivered counts workers whose result awaits the coordinator.
 	WorkersDelivered int
+	// DeliveredJobIDs lists the result job IDs for delivered workers awaiting the coordinator.
+	DeliveredJobIDs []string
 	// BatchPhase and BatchSeq mirror the host batch state.
 	BatchPhase string
 	BatchSeq   int

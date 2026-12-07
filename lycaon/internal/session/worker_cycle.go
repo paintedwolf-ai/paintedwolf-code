@@ -131,6 +131,13 @@ func (m *Host) SetDeliveredWorkers(count workeroutcomes.DeliveredWorkers) {
 	}
 }
 
+// SetDeliveredWorkerIDs sets how surface selection lists delivered worker result job IDs.
+func (m *Host) SetDeliveredWorkerIDs(list workeroutcomes.DeliveredWorkerIDs) {
+	if m != nil && m.Workers.State != nil {
+		m.Workers.State.SetDeliveredWorkerIDs(list)
+	}
+}
+
 // SetWorkerRoster sets how a coordinator's request lists its workers.
 func (m *Host) SetWorkerRoster(roster assembly.WorkerRosterSource) {
 	if m == nil || m.Coordinator.Assembly == nil {

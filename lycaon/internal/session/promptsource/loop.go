@@ -108,6 +108,12 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				}
 				return m.State.ForSession(ctx, sess)
 			},
+			OrchestrateCounts: func(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
+				if m == nil || sess == nil {
+					return surface.ImplementSessionState{}
+				}
+				return m.State.CountsForSession(ctx, sess)
+			},
 			ActiveRun: func(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
 				if m == nil || m.ActiveRuns == nil {
 					return nil, nil
