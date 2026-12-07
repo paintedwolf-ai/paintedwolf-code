@@ -8,16 +8,24 @@ import (
 )
 
 // LocalPort is the canonical local-network port subject and grant predicate.
-// Port == 0 means any local port.
+// Exactly one of AnyPort (with Port == 0) or Port in 1..65535 (with !AnyPort)
+// must hold, along with at least one direction (Listen or Connect).
 type LocalPort struct {
-	Port    int  `json:"port" yaml:"port"`
+	Port    int  `json:"port,omitempty" yaml:"port,omitempty"`
+	AnyPort bool `json:"any_port,omitempty" yaml:"any_port,omitempty"`
 	Listen  bool `json:"listen,omitempty" yaml:"listen,omitempty"`
 	Connect bool `json:"connect,omitempty" yaml:"connect,omitempty"`
 }
 
-// Valid reports whether the port number is in range and at least one direction is set.
+// Valid reports whether the port selector is unambiguous and at least one direction is set.
 func (p LocalPort) Valid() bool {
-	return p.Port >= 0 && p.Port <= 65535 && (p.Listen || p.Connect)
+	if !p.Listen && !p.Connect {
+		return false
+	}
+	if p.AnyPort {
+		return p.Port == 0
+	}
+	return p.Port >= 1 && p.Port <= 65535
 }
 
 // Clone returns a heap copy of the pointer, or nil when p is nil.
@@ -46,7 +54,7 @@ func (p LocalPort) DirectionLabel() string {
 // Pattern is the canonical, searchable grant pattern for this port and directions.
 func (p LocalPort) Pattern() string {
 	portStr := "any"
-	if p.Port > 0 {
+	if !p.AnyPort {
 		portStr = strconv.Itoa(p.Port)
 	}
 	dirs := p.DirectionLabel()
@@ -59,7 +67,7 @@ func (p LocalPort) Pattern() string {
 // TargetLabel is the card target label naming the port and its directions once.
 func (p LocalPort) TargetLabel() string {
 	dirs := p.DirectionLabel()
-	if p.Port == 0 {
+	if p.AnyPort {
 		return "Any local port · " + dirs
 	}
 	return fmt.Sprintf("Port %d · %s", p.Port, dirs)
@@ -76,7 +84,7 @@ func (p LocalPort) Coverage() string {
 	case p.Connect:
 		verb = "connecting to"
 	}
-	if p.Port == 0 {
+	if p.AnyPort {
 		return verb + " any local port"
 	}
 	return fmt.Sprintf("%s local port %d", verb, p.Port)
@@ -84,22 +92,31 @@ func (p LocalPort) Coverage() string {
 
 // TargetDetails returns the structured wire details for one local_port approval target.
 func (p LocalPort) TargetDetails() map[string]any {
-	return map[string]any{
-		"port":    p.Port,
+	details := map[string]any{
 		"listen":  p.Listen,
 		"connect": p.Connect,
 	}
+	if p.AnyPort {
+		details["any_port"] = true
+	} else {
+		details["port"] = p.Port
+	}
+	return details
 }
 
 // LocalPortsFromDirections merges listen and connect port requests into a sorted,
 // deduplicated list where each port appears once with its requested directions.
 func LocalPortsFromDirections(listenRequested bool, listenPorts []uint16, connectRequested bool, connectPorts []uint16) []LocalPort {
 	byPort := map[int]*LocalPort{}
-	add := func(port int, listen, connect bool) {
-		entry := byPort[port]
+	add := func(port int, anyPort, listen, connect bool) {
+		key := port
+		if anyPort {
+			key = 0
+		}
+		entry := byPort[key]
 		if entry == nil {
-			entry = &LocalPort{Port: port}
-			byPort[port] = entry
+			entry = &LocalPort{Port: port, AnyPort: anyPort}
+			byPort[key] = entry
 		}
 		if listen {
 			entry.Listen = true
@@ -110,19 +127,19 @@ func LocalPortsFromDirections(listenRequested bool, listenPorts []uint16, connec
 	}
 	if listenRequested {
 		if len(listenPorts) == 0 {
-			add(0, true, false)
+			add(0, true, true, false)
 		} else {
 			for _, p := range listenPorts {
-				add(int(p), true, false)
+				add(int(p), false, true, false)
 			}
 		}
 	}
 	if connectRequested {
 		if len(connectPorts) == 0 {
-			add(0, false, true)
+			add(0, true, false, true)
 		} else {
 			for _, p := range connectPorts {
-				add(int(p), false, true)
+				add(int(p), false, false, true)
 			}
 		}
 	}
@@ -130,7 +147,12 @@ func LocalPortsFromDirections(listenRequested bool, listenPorts []uint16, connec
 	for _, entry := range byPort {
 		out = append(out, *entry)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AnyPort != out[j].AnyPort {
+			return out[i].AnyPort
+		}
+		return out[i].Port < out[j].Port
+	})
 	return out
 }
 

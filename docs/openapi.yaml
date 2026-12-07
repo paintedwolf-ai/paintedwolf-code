@@ -43434,15 +43434,16 @@ components:
     ApprovalGrantLocalPort:
       x-go-generate: true
       type: object
-      required:
-        - port
       additionalProperties: false
       properties:
         port:
           type: integer
-          minimum: 0
+          minimum: 1
           maximum: 65535
-          description: Local TCP/UDP port number; 0 means any local port.
+          description: Specific local TCP/UDP port number (1-65535); mutually exclusive with any_port.
+        any_port:
+          type: boolean
+          description: True when the grant permits any local port; mutually exclusive with a specific port.
         listen:
           type: boolean
           description: True when the grant permits binding/accepting on this port.

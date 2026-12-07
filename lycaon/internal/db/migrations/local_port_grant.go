@@ -91,6 +91,7 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 	type mergeKey struct {
 		chatSessionID string
 		checkpointID  string
+		anyPort       bool
 		port          int
 	}
 	type keptPortEntry struct {
@@ -117,7 +118,7 @@ FROM chat_grants ORDER BY chat_session_id ASC, checkpoint_id ASC, id ASC`)
 			}
 			return
 		}
-		mk := mergeKey{chatSessionID: r.chatSessionID, checkpointID: r.checkpointID, port: spec.Port}
+		mk := mergeKey{chatSessionID: r.chatSessionID, checkpointID: r.checkpointID, anyPort: spec.AnyPort, port: spec.Port}
 		if prev, exists := keptByPort[mk]; exists {
 			mergeLocalPortDeltaMaps(prev.deltaMap, dm)
 			prev.expiresAt = earlierNullExpiry(prev.expiresAt, r.expiresAt)

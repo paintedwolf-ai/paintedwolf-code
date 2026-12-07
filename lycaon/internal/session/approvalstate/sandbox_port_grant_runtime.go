@@ -141,8 +141,11 @@ func (r *SandboxPortGrantRuntime) SessionPortsForProject(rootSessionID, projectI
 		if direction == PortDirectionConnect && !lp.Connect {
 			continue
 		}
+		if !lp.Valid() {
+			continue
+		}
 		granted = true
-		if lp.Port == 0 {
+		if lp.AnyPort {
 			return true, nil
 		}
 		p := uint16(lp.Port)
