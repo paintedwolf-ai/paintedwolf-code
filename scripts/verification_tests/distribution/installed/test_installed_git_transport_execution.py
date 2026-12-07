@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 
 from linux_release.installed_cases import desktop, desktop_git_transport as gt
+from linux_release.installed_cases.git_credentials import review
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 BINDING = {
@@ -112,6 +113,30 @@ class GitTransportHelperTests(unittest.TestCase):
         with mock.patch.object(gt, "_find_sshd_binary", return_value=None):
             with self.assertRaises(CaseUnavailable):
                 gt._verify_ssh_transport(Path("/opt/git"), Path("/tmp/repo.git"), {})
+
+    def test_credential_cancel_binds_the_seeded_ref_before_opening_review(self):
+        binding = {**BINDING, "launcher": {}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git_bin, bare, project = root / "git", root / "repo.git", root / "project"
+            ref = "a" * 40
+            success = {"stdout": f"{ref}\n", "exit_code": 0, "timed_out": False}
+            with mock.patch.object(gt, "_run_sealed_git", return_value=success) as run_git, \
+                    mock.patch.object(review, "verify", return_value={"passed": True}) as verify:
+                self.assertEqual(gt._verify_app_credential_cancel(binding, git_bin, bare, project), {"passed": True})
+                run_git.assert_called_once_with(
+                    git_bin, ["rev-parse", "refs/heads/main"], gt._thin_git_env(bare.parent), cwd=bare,
+                )
+                verify.assert_called_once_with(binding, bare, ref, project)
+                verify.reset_mock()
+                for bad_result in (
+                    {"exit_code": 1}, {"timed_out": True}, {"stdout": f"{ref}\n{ref}\n"},
+                ):
+                    with self.subTest(bad_result=bad_result):
+                        run_git.return_value = {**success, **bad_result}
+                        with self.assertRaisesRegex(CaseFailed, "unable to bind the installed Git fixture ref"):
+                            gt._verify_app_credential_cancel(binding, git_bin, bare, project)
+                        verify.assert_not_called()
 
     def test_verify_https_and_ssh_transport_fixtures_pass_and_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
