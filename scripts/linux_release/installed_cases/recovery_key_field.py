@@ -8,19 +8,39 @@ class RecoveryKeyField(DesktopUI):
     def __init__(self, app, instance):
         super().__init__(app)
         self.instance = instance
+        self.selection = None
+
+    def contains(self, root, node):
+        for _ in range(32):
+            if node is None:
+                return False
+            if self._same_accessible(root, node):
+                return True
+            node = node.parent
+        return False
+
+    def matches(self, window, card, code, save):
+        return (self.contains(window, card) and self.contains(card, code) and self.contains(card, save)
+                and self.visible(save) and save.name == "Save key"
+                and code.queryText().getText(0, len(self.instance) + 1) == self.instance)
 
     def windows(self, deadline=None):
         for identity, window in super().windows(deadline):
+            if self.selection is not None:
+                owner, card, code, save = self.selection
+                if owner == identity and self.matches(window, card, code, save):
+                    yield identity, card
+                continue
             for card in self.descendants(window, deadline):
                 if card.getRole() != self.api.ROLE_ARTICLE:
                     continue
                 controls = list(self.descendants(card, deadline))
-                has_instance = any("tag:code" in node.getAttributes()
-                                   and node.queryText().getText(0, len(self.instance) + 1) == self.instance
-                                   for node in controls)
-                has_save = any(node.getRole() == self.api.ROLE_PUSH_BUTTON and node.name == "Save key"
-                               and self.visible(node) for node in controls)
-                if has_instance and has_save:
+                codes = [node for node in controls if "tag:code" in node.getAttributes()
+                         and node.queryText().getText(0, len(self.instance) + 1) == self.instance]
+                saves = [node for node in controls if node.getRole() == self.api.ROLE_PUSH_BUTTON
+                         and node.name == "Save key" and self.visible(node)]
+                if len(codes) == len(saves) == 1:
+                    self.selection = identity, card, codes[0], saves[0]
                     yield identity, card
 
     def save_fixture_key(self, field_name):
