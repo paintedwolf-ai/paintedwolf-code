@@ -73,6 +73,8 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 				if !hitl.IsPreparedApproval(err) {
 					return errs
 				}
+				tc.Files.ApprovedFileAccess = append(tc.Files.ApprovedFileAccess, result.FileAccess...)
+				tc.RecordCurrentActionReview(args, fullReq, fullAction, result)
 				continue
 			}
 			tc.Files.ApprovedFileAccess = append(tc.Files.ApprovedFileAccess, result.FileAccess...)

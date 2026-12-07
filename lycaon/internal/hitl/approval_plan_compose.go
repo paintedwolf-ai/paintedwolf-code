@@ -30,8 +30,12 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 	var pathSubjects []ApprovalPathSubject
 	for _, review := range reviews {
 		req := review.Request
+		callMatch := req.ToolCallID == expectedCallID
+		if expectedCallID == "" {
+			callMatch = req.ToolCallID == "" || (action.Invocation.ActionID != "" && req.ToolCallID == action.Invocation.ActionID)
+		}
 		if req.ApprovalPlan == nil || req.Decision == nil || req.ProposedAction == nil || req.ProjectID != action.Scope.ProjectID ||
-			req.SessionID != action.Scope.SessionID || req.ToolCallID != expectedCallID {
+			req.SessionID != action.Scope.SessionID || !callMatch {
 			return nil, nil, fmt.Errorf("capability review has incomplete or foreign contributions")
 		}
 		partActionID := req.ProposedAction.Invocation.ActionID
