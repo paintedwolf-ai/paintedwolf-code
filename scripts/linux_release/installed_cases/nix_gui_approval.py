@@ -79,7 +79,10 @@ def pending(turn, arguments):
         label = next(row['title'] for row in approval['plan']['options'] if row['id'] == option)
         if not isinstance(label, str) or not label.strip() or len(label) > 128:
             raise ValueError('offline Nix one-shot option has no bounded visible title')
-        return checkpoint, option, label
+        choices = approval['plan']['options']
+        if sum(row.get('title') == label for row in choices) != 1:
+            raise ValueError('offline Nix one-shot option title is ambiguous')
+        return checkpoint, option, label, approval['plan'].get('recommended_option_id') == option
 
 
 def resolved(turn, checkpoint, option):
@@ -111,9 +114,16 @@ def approve_nix_host_once(turn, arguments):
         time.sleep(0.1)
     else:
         raise CaseUnavailable('the fixed offline Nix GUI turn has no pending checkpoint')
-    checkpoint, option, label = candidate
+    checkpoint, option, label, primary = candidate
     with DesktopUI(turn.app) as ui:
-        button = ui.find(ui.api.ROLE_PUSH_BUTTON, label)
+        if primary:
+            button = ui.find(ui.api.ROLE_PUSH_BUTTON, label)
+        else:
+            menu = ui.find(ui.api.ROLE_COMBO_BOX, 'Other choices')
+            action = menu.queryAction()
+            if action.nActions != 1 or action.doAction(0) is not True:
+                raise ValueError('offline Nix additional choices menu refused to open')
+            button = ui.find(ui.api.ROLE_MENU_ITEM, label)
         if pending(turn, arguments) != candidate:
             raise ValueError('offline Nix approval changed before its visible one-shot decision')
         action = button.queryAction()

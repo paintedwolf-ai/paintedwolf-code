@@ -30,6 +30,7 @@ class NixGuiApprovalTests(unittest.TestCase):
         self.payload = copy.deepcopy(PLAN['tool_approval'])
         self.payload['approval_plan'] = self.payload.pop('plan')
         self.payload['approval_plan']['options'][0]['title'] = 'Allow once'
+        self.payload['approval_plan']['recommended_option_id'] = 'opaque_once'
         self.db.execute("INSERT INTO messages VALUES(?,'assistant',?)", (SESSION, json.dumps([CALL])))
         self.db.execute("INSERT INTO checkpoints VALUES(?,?,'tool_approval','pending',?,NULL,NULL,NULL)",
                         (CHECKPOINT, SESSION, json.dumps(self.payload)))
@@ -54,6 +55,31 @@ class NixGuiApprovalTests(unittest.TestCase):
         self.assertEqual(result['checkpoint_id'], CHECKPOINT)
         self.assertEqual(result['option_id'], 'opaque_once')
         self.assertEqual(result, self.turn.observations['host_execution_approval'])
+
+    def test_one_shot_alternative_uses_the_visible_menu_without_choosing_the_wider_primary(self):
+        self.payload['approval_plan']['recommended_option_id'] = 'chat'
+        self.payload['approval_plan']['options'].append({'id':'chat','title':'Allow for this chat','rung':'chat'})
+        self.db.execute('UPDATE checkpoints SET payload_json=?', (json.dumps(self.payload),))
+        ui = MagicMock()
+        menu, item = MagicMock(), MagicMock()
+        def find(role, label):
+            if role == ui.api.ROLE_COMBO_BOX and label == 'Other choices':
+                return menu
+            if role == ui.api.ROLE_MENU_ITEM and label == 'Allow once':
+                return item
+            self.fail('unexpected GUI control')
+        ui.find.side_effect = find
+        for action in (menu.queryAction.return_value, item.queryAction.return_value):
+            action.nActions = 1
+        menu.queryAction.return_value.doAction.return_value = True
+        def select(_):
+            self.finish()
+            return True
+        item.queryAction.return_value.doAction.side_effect = select
+        with patch.object(gui, 'fixed_nix_command'), patch.object(gui, 'DesktopUI', return_value=nullcontext(ui)):
+            self.assertEqual(gui.approve_nix_host_once(self.turn, ARGS)['option_id'], 'opaque_once')
+        menu.queryAction.return_value.doAction.assert_called_once_with(0)
+        item.queryAction.return_value.doAction.assert_called_once_with(0)
 
     def test_pending_rejects_other_session_ambiguous_call_and_changed_arguments(self):
         with self.assertRaisesRegex(ValueError, 'exact fixed command'):
