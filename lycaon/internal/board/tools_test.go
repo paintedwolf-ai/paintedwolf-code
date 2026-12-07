@@ -495,11 +495,13 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 	q := workertest.NewQueue(t, 10, testdbseed.DefaultProjectID)
 	task := api.WorkerTask{
 		ID:              "job-forensic-3574",
+		ProjectID:       testdbseed.DefaultProjectID,
 		ParentSessionID: "sess-forensic",
 		WorkerName:      "swift-builder",
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusComplete,
 		MergeStatus:     api.WorkerMergeStatusPending,
+		Prompt:          "Implement router updates",
 		Brief:           "Implement router updates",
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: append([]string{"Sources", "Tests", "Package.swift"}, rawPaths[:60]...)},
 		Files:           rawPaths[:60],
