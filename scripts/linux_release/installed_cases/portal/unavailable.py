@@ -40,6 +40,7 @@ def without_portal():
             [daemon, "--nofork", "--config-file=" + str(config)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
+        bridge = None
         try:
             deadline = time.monotonic() + 3
             while not socket.is_socket() and process.poll() is None and time.monotonic() < deadline:
@@ -55,14 +56,31 @@ def without_portal():
                 return reply.returncode == 0 and reply.stdout.strip() == "b false"
             if not absent():
                 raise CaseFailed("private-chooser-bus-has-unexpected-portal-owner")
+            bridge = subprocess.Popen(
+                ["/usr/bin/python3", str(Path(__file__).with_name("accessibility_bus.py")), address, atspi],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            deadline = time.monotonic() + 4
+            while bridge.poll() is None and time.monotonic() < deadline:
+                check = subprocess.run(
+                    [busctl, "--address=" + address, "call", "org.a11y.Bus", "/org/a11y/bus",
+                     "org.a11y.Bus", "GetAddress"], capture_output=True, text=True, timeout=3,
+                )
+                if check.returncode == 0 and check.stdout.strip() == 's "' + atspi + '"':
+                    break
+                time.sleep(.05)
+            else:
+                raise CaseUnavailable("private-chooser-accessibility-discovery-unavailable")
             yield address, atspi, absent
         finally:
-            process.terminate()
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            for owned in (bridge, process):
+                if owned is not None:
+                    owned.terminate()
+                    try:
+                        owned.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        owned.kill()
+                        owned.wait()
 
 
 def open_folder_without_portal(binding: dict) -> dict:
