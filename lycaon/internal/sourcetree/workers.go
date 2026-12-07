@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"path"
 	"slices"
 	"sort"
@@ -357,7 +356,7 @@ func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error
 			OnDemand: true,
 		}
 		unsubscribe := v.catalog.Directories.SubscribeNavigation(surrogate, v.wakeLive)
-		releaseHold, holdErr := v.catalog.Trees.HoldRoot(v.ctx, v.scope.Project, surrogate)
+		releaseHold, holdErr := v.catalog.Trees.HoldRoot(ctx, v.scope.Project, surrogate)
 		m.roots = append(m.roots, mountedWorkerRoot{
 			captured:  captured,
 			surrogate: surrogate,
@@ -383,7 +382,7 @@ func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error
 		}
 	}
 
-	m.coalescer = workerworkspace.NewChangeCoalescer(v.ctx, computeFn, func(marks *workerworkspace.ChangeMarks) {
+	m.coalescer = workerworkspace.NewChangeCoalescer(context.WithoutCancel(ctx), computeFn, func(marks *workerworkspace.ChangeMarks) {
 		v.mu.Lock()
 		if !v.closed && v.workerMounts[workspaceKey] == m {
 			m.marks = marks
@@ -682,13 +681,6 @@ func decorateWorkerRow(row *Row, marks *workerworkspace.ChangeMarks) {
 			row.ContainsChanges = true
 		}
 	}
-}
-
-func errIfNotReady(state workerworkspace.State) error {
-	if state != workerworkspace.StateReady {
-		return errors.New("worker workspace is not ready")
-	}
-	return nil
 }
 
 // isWorkspaceAddress reports whether address targets a worker workspace.

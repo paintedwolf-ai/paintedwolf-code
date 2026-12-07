@@ -140,7 +140,7 @@ func (s *Navigation) ResolveNavigationJob(
 	}
 	// Reviewer jobs resolve to their subject checkpoint, never to the project.
 	if subjectID := strings.TrimSpace(task.ReviewOf); subjectID != "" {
-		return s.resolveReviewerNavigation(p, jobID, subjectID, refs, unavailable)
+		return s.resolveReviewerNavigation(p, subjectID, refs, unavailable)
 	}
 	// Shared-scope workers resolve against the project trunk.
 	if !task.EffectiveScope().IsWrite() {
@@ -213,7 +213,7 @@ func (s *Navigation) ResolveNavigationJob(
 
 func (s *Navigation) resolveReviewerNavigation(
 	p *project.Project,
-	jobID, subjectID string,
+	subjectID string,
 	refs []wire.NavigationReference,
 	unavailable func(workspaceKey string, reason wire.NavigationUnavailableReason) []wire.NavigationReference,
 ) []wire.NavigationReference {
