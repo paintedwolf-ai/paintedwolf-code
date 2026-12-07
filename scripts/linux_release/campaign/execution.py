@@ -204,6 +204,11 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         for row_index, row in enumerate(rows):
             cases = []
             for case_index, case in enumerate(row["cases"]):
+                case_key = f"{row['capability']}/{case}"
+                if case_key not in {"accessibility/overflow-and-large-text"}:
+                    cases.append(retain(binding, row["capability"], case, retained, "unverified",
+                                        {"reason": "decision-207-scoped-a11y-verification-skipped"}))
+                    continue
                 try:
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
                               if variant_error else execute_case(binding, row["capability"], case, retained))
