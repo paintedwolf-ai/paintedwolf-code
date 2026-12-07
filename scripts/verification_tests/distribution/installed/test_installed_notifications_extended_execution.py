@@ -438,6 +438,59 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         self.assertEqual(accepted['status'], 'passed')
         self.assertEqual(accepted['observations']['sub_assertions']['installed_app_notification_delivery_and_replacement'], 'passed')
 
+    def test_delivery_holds_the_actual_turn_after_composer_submission(self):
+        events = []
+        ui, provider, turn, bus = (mock.MagicMock() for _ in range(4))
+        bus.events.return_value = []
+        provider.finished.wait.return_value = True
+        turn.submit.side_effect = lambda: events.append('send')
+        provider.release.set.side_effect = lambda: events.append('release')
+        ui._active_x11_window.return_value = 'other'
+        notice = {'id': 7}
+        with (
+            mock.patch.object(delivery, '_background_owned_window', return_value='owned'),
+            mock.patch.object(delivery.time, 'sleep', side_effect=lambda seconds: events.append(seconds)),
+            mock.patch.object(delivery, '_finished_notice', return_value=notice),
+        ):
+            self.assertEqual(delivery._background_turn(ui, {}, 'xdotool', {}, provider, turn, bus),
+                             ('owned', notice))
+        self.assertEqual(events[:3], ['send', 5, 'release'])
+        provider.finished.wait.assert_called_once_with(20)
+
+    def test_delivery_binds_two_withdrawals_to_the_owned_chat_window(self):
+        app, bus, ui, provider, turn = [mock.MagicMock() for _ in range(5)]
+        for resource in (ui, provider, turn):
+            resource.__enter__.return_value = resource
+        identity = {'pid': 91}
+        environment = {'DISPLAY': ':3'}
+        observations = {'initial': {'interactive_window': {'ui_identity': identity}}}
+        turn.session_id = 'owned-session'
+        ui._x11_session_env.return_value = environment
+        ui._descendant_pids.return_value = [91, 92]
+        ui._activate_x11_window.return_value = 'owned-window'
+        ui._x11_window_is_owned_active.return_value = True
+        provider.errors = []
+        bus.events.return_value = []
+        notifications = [dict(id=value) for value in (7, 9)]
+        with (
+            mock.patch.object(delivery.shutil, 'which', return_value='/usr/bin/xdotool'),
+            mock.patch.object(delivery, 'DesktopUI', return_value=ui),
+            mock.patch.object(delivery, 'GuiToolTurn', return_value=turn),
+            mock.patch.object(delivery, '_HeldCompletion', return_value=provider),
+            mock.patch.object(delivery, '_background_turn', side_effect=[
+                ('owned-window', notice) for notice in notifications
+            ]),
+            mock.patch.object(delivery, '_wait_withdrawal') as withdraw,
+        ):
+            delivery.notification_delivery(app, bus, observations)
+        self.assertEqual(observations['session_id'], 'owned-session')
+        self.assertEqual(observations['first_withdrawal'], 7)
+        self.assertEqual(observations['second_withdrawal'], 9)
+        self.assertEqual(withdraw.call_args_list, [mock.call(bus, 0, 7), mock.call(bus, 0, 9)])
+        self.assertEqual(ui._activate_x11_window.call_args_list, [
+            mock.call(environment, '/usr/bin/xdotool', window_id='owned-window', pids=[91, 92]),
+        ] * 2)
+
     def test_withdrawal_requires_the_exact_new_notification_id(self):
         initial = {'method': 'CloseNotification', 'id': 7}
         foreign = {'method': 'CloseNotification', 'id': 8}

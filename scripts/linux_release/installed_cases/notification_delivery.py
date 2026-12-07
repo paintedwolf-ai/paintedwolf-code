@@ -27,13 +27,14 @@ def _background_turn(ui, env: dict, xdotool: str, identity: dict, provider, turn
     provider.finished.clear()
     provider.release.clear()
     offset = len(bus.events())
-    started = time.monotonic()
     turn.submit()
     try:
         if not provider.finished.wait(20):
             raise CaseUnavailable('installed chat did not reach the held fixture completion')
         window = _background_owned_window(ui, env, xdotool, identity)
-        time.sleep(max(0, started + 5 - time.monotonic()))
+        # Composer readiness and first-run checks can delay Send. Hold a real
+        # in-flight turn beyond Den's four-second finished-notification floor.
+        time.sleep(5)
         released_at = time.monotonic()
         provider.release.set()
         receipt = _finished_notice(bus, offset, released_at)
