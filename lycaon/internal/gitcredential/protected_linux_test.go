@@ -31,6 +31,9 @@ func TestProtectedForwardingChecksIdentityBeforeReadingCredentials(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), self, "-test.run", "^TestProtectedForwardingChild$")
 			cmd.Env = append(os.Environ(), SocketEnv+"="+tc.socket)
+			if dir := os.Getenv("PW_GO_CHILD_COVERDIR"); dir != "" && testing.CoverMode() != "" {
+				cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
+			}
 			out, err := cmd.CombinedOutput()
 			if err != nil || strings.Contains(string(out), "handled protected request") != tc.wantRead {
 				t.Fatalf("protected forwarding = %v, %s", err, out)

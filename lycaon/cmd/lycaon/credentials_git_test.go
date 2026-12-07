@@ -9,6 +9,16 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func TestProtectedGitCredentialCLIRefusesMalformedInvocation(t *testing.T) {
+	t.Setenv(gitcredential.SocketEnv, "")
+	if got := runGitCredentialVault(nil); got != 1 {
+		t.Fatalf("missing operation exit code = %d, want 1", got)
+	}
+	if got := runGitCredentialVault([]string{"get"}); got != 1 {
+		t.Fatalf("missing service socket exit code = %d, want 1", got)
+	}
+}
+
 type memoryGitCredentials struct {
 	entries map[string]gitcredential.Credential
 }
