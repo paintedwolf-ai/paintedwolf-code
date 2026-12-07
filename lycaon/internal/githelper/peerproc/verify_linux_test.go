@@ -15,9 +15,16 @@ func TestVerifyPositiveAndNegativeControls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("processExecutable(self): %v", err)
 	}
+	executable, err := os.Executable()
+	if err != nil || !sameFile(selfExe, executable) {
+		t.Fatalf("processExecutable(self) = %q, want %q (%v)", selfExe, executable, err)
+	}
 	parent, err := parentProcess(self)
-	if err != nil {
-		t.Fatalf("parentProcess(self): %v", err)
+	if err != nil || parent != os.Getppid() {
+		t.Fatalf("parentProcess(self) = %d, want %d (%v)", parent, os.Getppid(), err)
+	}
+	if _, err := parentProcess(1 << 22); err == nil {
+		t.Fatal("absent process had a parent")
 	}
 	parentExe, err := processExecutable(parent)
 	if err != nil {
