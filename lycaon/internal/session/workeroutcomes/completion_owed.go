@@ -214,6 +214,11 @@ func dispositionFromTask(task *api.WorkerTask) string {
 		if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceRoot) != "" {
 			return "pending"
 		}
+	case api.WorkerMergeStatusApplying,
+		api.WorkerMergeStatusRebasing,
+		api.WorkerMergeStatusOrphaned,
+		api.WorkerMergeStatusAborted:
+		return "none"
 	}
 	return "none"
 }
