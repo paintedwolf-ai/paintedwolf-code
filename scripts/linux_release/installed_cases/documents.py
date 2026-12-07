@@ -284,7 +284,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         observations, streams = observe(binding)
         # This branch observes only the Python subset of the broader OCR/document case.
         status = 'unverified' if (
-            len(observations['cases']) == 14 and all(row['passed'] for row in observations['cases'])
+            len(observations['cases']) == 16 and all(row['passed'] for row in observations['cases'])
             and observations.get('final_health') == 200) else 'failed'
     else:
         raise ValueError('document case belongs to a different fixed probe owner')

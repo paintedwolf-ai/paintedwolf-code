@@ -67,7 +67,10 @@ observed = parser.value
     "markdown": """
 buf.write(("# " + token + "\\n").encode())
 buf.seek(0)
-observed = buf.readline().decode().strip().removeprefix("# ")
+from markdown_it import MarkdownIt
+tokens = MarkdownIt().parse(buf.read().decode())
+assert tokens[0].tag == "h1"
+observed = tokens[1].content
 """,
 }
 
@@ -86,19 +89,30 @@ def oversize_png():
             + chunk(b"IDAT", zlib.compress(bytes(514))) + chunk(b"IEND", b""))
 
 
+class SessionProvider(ProviderFixture):
+    call_id = ""
+
+    def completion(self, request):
+        response = super().completion(request)
+        emitted = response["choices"][0]["message"].get("tool_calls", [])
+        for row in emitted:
+            row["id"] = self.call_id
+        return response
+
+
 def call(code):
     return {"name": "python", "arguments": {"code": code}}
 
 
 def one_turn(turn, provider, label, code=None, marker=None, stop=None, visual=False):
     name = "view_image" if visual else "python"
-    seen = {r["message_id"] for r in invocations(turn.app, turn.session_id, [name])}
+    provider.call_id = "doc-" + uuid.uuid4().hex
     provider.calls = [{"name": name, "arguments": {"path": "wide.png"}}] if visual else [call(code)]
     turn.submit()
     deadline = time.monotonic() + 100
     while time.monotonic() < deadline:
         found = [r for r in invocations(turn.app, turn.session_id, [name], include_result=True)
-                 if r["message_id"] not in seen]
+                 if r["tool_call_id"] == provider.call_id]
         if found:
             break
         time.sleep(0.25)
@@ -132,7 +146,7 @@ def observe(binding):
     app = InstalledApp(binding)
     token = "Installed-" + uuid.uuid4().hex[:12]
     with tempfile.TemporaryDirectory(prefix="pw-document-project-") as directory:
-        with ProviderFixture.gui([call("print(1)")]) as provider:
+        with SessionProvider.gui([call("print(1)")]) as provider:
             try:
                 with app, GuiToolTurn(app, provider, Path(directory), vision=True) as turn:
                     observations["session_id"] = turn.session_id
@@ -157,6 +171,21 @@ def observe(binding):
                     marker = token + "-after-oversize"
                     observations["cases"].append(one_turn(turn, provider, "after-oversized-input",
                         document_script("pdf", marker), marker=marker))
+                    marker = token + "-saved"
+                    save = document_script("docx", marker) + """
+from pathlib import Path
+import os
+destination = Path(os.environ["scratch"]) / "installed-fixture.docx"
+destination.write_bytes(buf.getvalue())
+"""
+                    observations["cases"].append(one_turn(turn, provider, "save-document", save, marker=marker))
+                    reopen = """
+from pathlib import Path
+from docx import Document
+import os
+print(Document(str(Path(os.environ["scratch"]) / "installed-fixture.docx")).paragraphs[0].text)
+"""
+                    observations["cases"].append(one_turn(turn, provider, "reopen-document", reopen, marker=marker))
                     observations["final_health"] = app.request("GET", "/health")["status"]
             except (OSError, ValueError) as error:
                 observations["error"] = str(error)
