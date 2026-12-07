@@ -15,11 +15,11 @@ import shutil
 import subprocess
 import time
 
-from .app import InstalledApp, session_environment
-from .desktop_ui import interactive_window
-from .products import require_owned_guest
-from .records import CaseFailed, CaseUnavailable, retain
-from .x11.ownership import (
+from ..app import InstalledApp, session_environment
+from ..desktop_ui import interactive_window
+from ..products import require_owned_guest
+from ..records import CaseFailed, CaseUnavailable, retain
+from .ownership import (
     decode_stdout,
     descendant_pids,
     dismiss_gnome_shell_overview,

@@ -26,7 +26,7 @@ from .desktop_pointer_dnd import execute_pointer_and_drag_drop
 from .desktop_reflink_storage import execute_ext4_and_reflink_storage
 from .desktop_ime_dead_keys import IME_DEAD_KEY_CASES, execute_ime_dead_keys_case
 from .desktop_ui import interactive_window
-from .desktop_geometry_recovery import execute_geometry_recovery
+from .x11.geometry_recovery import execute_geometry_recovery
 from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
 from .records import CaseUnavailable, retain
 

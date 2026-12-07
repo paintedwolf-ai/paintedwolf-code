@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from linux_release.installed_cases import desktop, desktop_geometry_recovery as drv
+from linux_release.installed_cases import desktop
+from linux_release.installed_cases.x11 import geometry_recovery as drv
 
 BINDING = {
     "source_commit": "0" * 40,
