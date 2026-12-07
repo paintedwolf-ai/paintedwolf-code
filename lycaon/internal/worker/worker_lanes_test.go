@@ -104,10 +104,19 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	}
 }
 
+func setWorkerApplyManifestEntryHook(fn func(*checkpoint.Store, string, checkpoint.ManifestEntry, func() error) error) func() {
+	var ptr *func(*checkpoint.Store, string, checkpoint.ManifestEntry, func() error) error
+	if fn != nil {
+		ptr = &fn
+	}
+	prev := session.ApplyManifestEntryHookForTest.Swap(ptr)
+	return func() { session.ApplyManifestEntryHookForTest.Store(prev) }
+}
+
 func countWorkerSyncApplies(t *testing.T) *atomic.Int64 {
 	t.Helper()
 	var applied atomic.Int64
-	restore := session.SetApplyManifestEntryHookForTest(func(_ *checkpoint.Store, _ string, _ checkpoint.ManifestEntry, apply func() error) error {
+	restore := setWorkerApplyManifestEntryHook(func(_ *checkpoint.Store, _ string, _ checkpoint.ManifestEntry, apply func() error) error {
 		applied.Add(1)
 		return apply()
 	})
@@ -146,7 +155,7 @@ func TestI6PreviewAndPromoteApplyZeroManifestEntries(t *testing.T) {
 	if !hasCP || len(manifest.Entries) == 0 {
 		t.Fatalf("expected published checkpoint with entries, hasCP=%v entries=%d", hasCP, len(manifest.Entries))
 	}
-	if !session.WorkspaceAtCheckpoint(completed, manifest.CheckpointID) {
+	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(completed, manifest.CheckpointID) {
 		t.Fatal("completed worker workspace was not marked at its published checkpoint")
 	}
 
@@ -198,7 +207,7 @@ func TestI6ClearMarkForcesExactRebuildThenSkips(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(completed))
-	if session.WorkspaceAtCheckpoint(completed, manifest.CheckpointID) {
+	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(completed, manifest.CheckpointID) {
 		t.Fatal("mark remained set after ClearWorkspaceCheckpointMark")
 	}
 
@@ -277,7 +286,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	if !ok || cp1 == "" {
 		t.Fatal("round 1 did not publish a checkpoint")
 	}
-	if !session.WorkspaceAtCheckpoint(r1, cp1) {
+	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(r1, cp1) {
 		t.Fatal("round 1 completion did not mark workspace at cp1")
 	}
 
@@ -291,7 +300,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	if r2.WorkspaceRoot != r1.WorkspaceRoot {
 		t.Fatalf("round 2 moved lane: %s -> %s", r1.WorkspaceRoot, r2.WorkspaceRoot)
 	}
-	if session.WorkspaceAtCheckpoint(r2, cp1) {
+	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(r2, cp1) {
 		t.Fatal("ClaimWorkerBranch for round 2 failed to clear round 1's checkpoint mark")
 	}
 
@@ -305,7 +314,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	if !ok || cp2 == "" || cp2 == cp1 {
 		t.Fatalf("round 2 checkpoint = %q (cp1=%q, ok=%v)", cp2, cp1, ok)
 	}
-	if !session.WorkspaceAtCheckpoint(r2, cp2) {
+	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(r2, cp2) {
 		t.Fatal("round 2 completion did not mark workspace at cp2")
 	}
 
@@ -429,7 +438,7 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 						t.Fatalf("step %d assessment mismatch:\nfast:   %+v\nforced: %+v", step, sigFast, sigForced)
 					}
 				case 2: // simulate engine restart (directory survives or is removed)
-					session.SimulateEngineRestartForTest()
+					session.WorkspaceCheckpointMarkTestHooks.SimulateRestart()
 					if rng.IntN(2) == 0 {
 						testutil.FailErr(t, "remove ws", os.RemoveAll(active.WorkspaceRoot))
 					}
@@ -440,7 +449,7 @@ func TestI6PropertyPreviewAssessmentMatchesForcedFullSync(t *testing.T) {
 					testutil.FailErr(t, "clear mark", session.ClearWorkspaceCheckpointMark(active))
 					errInjected := errors.New("partial sync fault")
 					var calls atomic.Int64
-					restore := session.SetApplyManifestEntryHookForTest(func(_ *checkpoint.Store, _ string, _ checkpoint.ManifestEntry, apply func() error) error {
+					restore := setWorkerApplyManifestEntryHook(func(_ *checkpoint.Store, _ string, _ checkpoint.ManifestEntry, apply func() error) error {
 						if calls.Add(1) == 1 {
 							return apply()
 						}
@@ -477,11 +486,11 @@ func TestI6ClaimRefusesMutationOnNonENOENTInvalidationFailure(t *testing.T) {
 	if !hasCP {
 		t.Fatal("expected published checkpoint")
 	}
-	if !session.WorkspaceAtCheckpoint(completed, manifest.CheckpointID) {
+	if !session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(completed, manifest.CheckpointID) {
 		t.Fatal("expected completed workspace to be marked")
 	}
 
-	markPath := session.WorkspaceCheckpointMarkPathForTest(completed)
+	markPath := session.WorkspaceCheckpointMarkTestHooks.MarkPath(completed)
 	markDir := filepath.Dir(markPath)
 	testutil.FailErr(t, "chmod mark dir read-only", os.Chmod(markDir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(markDir, 0o700) })
@@ -489,7 +498,7 @@ func TestI6ClaimRefusesMutationOnNonENOENTInvalidationFailure(t *testing.T) {
 	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), completed.ID); !errors.Is(err, ErrWorkerBranchClaimFailed) {
 		t.Fatalf("ClaimWorkerBranch error = %v, want ErrWorkerBranchClaimFailed", err)
 	}
-	if session.WorkspaceAtCheckpoint(completed, manifest.CheckpointID) {
+	if session.WorkspaceCheckpointMarkTestHooks.AtCheckpoint(completed, manifest.CheckpointID) {
 		t.Fatal("old mark remained usable after ClaimWorkerBranch failed to remove mark file")
 	}
 
