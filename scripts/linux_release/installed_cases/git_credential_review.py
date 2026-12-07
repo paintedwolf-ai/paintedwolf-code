@@ -73,6 +73,27 @@ def choose_review(app, row, remote, command, decision):
     return {"id": checkpoint, "kind": kind, "action": label}
 
 
+def command_facts(row):
+    # Retain only typed status and recognized diagnostic kinds; never print raw
+    # tool text, custom helper output, request headers or a fixture password.
+    content = row.get("content", "")
+    facts = {"message_id": row.get("message_id"), "outcome": row.get("outcome"), "codes": row["codes"]}
+    try:
+        body, _ = json.JSONDecoder().raw_decode(content.lstrip())
+    except ValueError:
+        body = {}
+    if isinstance(body, dict):
+        for key in ("status", "exit_code"):
+            if type(body.get(key)) is int:
+                facts[key] = body[key]
+        facts["fields"] = sorted(set(body) & {"status", "stdout", "stderr", "refusal", "program", "stop", "state"})
+    facts["diagnostics"] = [code for code in (
+        "egress_unattributable", "terminal prompts disabled", "unable to connect", "permission denied",
+        "could not read Username", "command not found", "No such file or directory", "OUTBOUND_SECRET_DENIED",
+    ) if code.casefold() in content.casefold()]
+    return facts
+
+
 def verify_result(row, ref, decision, counts):
     try:
         body = json.loads(row.get("content", ""))
@@ -138,7 +159,11 @@ def operation(turn, provider, remote, decision, ref):
     kinds = [review["kind"] for review in reviews.values()]
     expected = ["loopback_connect"] if decision == "clean" else ["loopback_connect", "secret"]
     if len(results) != 1 or kinds != expected:
-        raise CaseFailed("installed Git operation lacks the required distinct consent decisions")
+        observed = {"operation": decision, "call_id": host_id, "decisions": kinds, "expected": expected,
+                    "result_count": len(results), "requests": remote.counts(),
+                    "result_facts": [command_facts(row) for row in results[:2]]}
+        raise CaseFailed("installed Git operation lacks the required distinct consent decisions: "
+                         + json.dumps(observed, sort_keys=True))
     with _database(turn.app) as connection:
         for checkpoint, review in reviews.items():
             actual = connection.execute("SELECT status,resolved_by FROM checkpoints WHERE id=? AND session_id=?",
