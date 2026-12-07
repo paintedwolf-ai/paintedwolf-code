@@ -61,6 +61,23 @@ class ProfileObserverTests(unittest.TestCase):
         self.assertEqual(self.writer.execute('PRAGMA journal_mode').fetchone(), ('wal',))
         self.app.require_engine.assert_called()
 
+    def test_fixture_call_ids_match_complete_arguments_in_calls_and_results(self):
+        self.writer.execute('ALTER TABLE messages ADD COLUMN tool_calls_json TEXT')
+        args = {'secret': 'SECRET ARG'}
+        calls = [
+            {'name': 'command', 'id': 'pending', 'args': args},
+            {'name': 'command', 'id': 'truncated', 'args': args, 'args_truncated': True},
+            {'name': 'command', 'id': 'different', 'args': {'extra': 1, **args}},
+            {'name': 'command', 'id': 'bad id', 'args': args},
+        ]
+        self.writer.execute('INSERT INTO messages(id,session_id,role,tool_calls_json) VALUES(?,?,?,?)',
+                            (MESSAGE + '1', SESSION, 'assistant', json.dumps(calls)))
+        self.writer.commit()
+        self.assertEqual(observer.fixture_call_ids(self.app, SESSION, 'command', args),
+                         {'pending', 'fixed-command-1'})
+        with self.assertRaisesRegex(ValueError, 'undeclared'):
+            observer.fixture_call_ids(self.app, SESSION, 'unknown', args)
+
     def test_read_connection_refuses_database_mutation(self):
         with observer._database(self.app) as connection:
             with self.assertRaises(sqlite3.OperationalError):

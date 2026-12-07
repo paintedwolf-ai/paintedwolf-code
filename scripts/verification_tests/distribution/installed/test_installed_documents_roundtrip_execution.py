@@ -39,6 +39,49 @@ def image(raw):
     return {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + base64.b64encode(raw).decode()}}
 
 
+class GdkDecoderTests(unittest.TestCase):
+    def loader(self, pixbuf):
+        loader = MagicMock()
+        loader.get_pixbuf.return_value = pixbuf
+        factory = MagicMock()
+        factory.PixbufLoader.new_with_type.return_value = loader
+        modules = {'gi': MagicMock(), 'gi.repository': SimpleNamespace(GdkPixbuf=factory)}
+        return patch.dict('sys.modules', modules), factory, loader
+
+    def test_gdk_converts_alpha_and_skips_row_padding(self):
+        for channels, pixels in [(3, [255, 0, 0, 99, 0, 0, 0, 99]),
+                                 (4, [255, 0, 0, 255, 99, 5, 8, 9, 0, 99])]:
+            with self.subTest(channels=channels):
+                image = MagicMock()
+                image.get_width.return_value, image.get_height.return_value = 1, 2
+                image.get_n_channels.return_value, image.get_rowstride.return_value = channels, channels + 1
+                image.get_pixels.return_value = bytes(pixels)
+                modules, factory, loader = self.loader(image)
+                with modules:
+                    output = documents._png_to_pgm(PNG)
+                self.assertEqual(output, b'P5\n1 2\n255\n' + bytes([76, 255 if channels == 4 else 0]))
+                factory.PixbufLoader.new_with_type.assert_called_once_with('png')
+                loader.write.assert_called_once_with(PNG)
+                loader.close.assert_called_once()
+
+    def test_svg_is_rendered_to_png_and_encoder_errors_fail_closed(self):
+        image = MagicMock()
+        modules, factory, loader = self.loader(image)
+        with modules:
+            image.save_to_bufferv.return_value = True, PNG
+            self.assertEqual(documents._svg_to_png(b'<svg/>'), PNG)
+            factory.PixbufLoader.new_with_type.assert_called_once_with('svg')
+            loader.write.assert_called_once_with(b'<svg/>')
+            image.save_to_bufferv.return_value = True, b'wrong format'
+            with self.assertRaisesRegex(ValueError, 'could not encode'):
+                documents._svg_to_png(b'<svg/>')
+            loader.get_pixbuf.return_value = None
+            with self.assertRaisesRegex(ValueError, 'could not decode'):
+                documents._svg_to_png(b'<svg/>')
+            with self.assertRaisesRegex(ValueError, 'could not decode'):
+                documents._png_to_pgm(PNG)
+
+
 class RedactTests(unittest.TestCase):
     def redact(self, responses, clock=None):
         turn = SimpleNamespace(app=object(), session_id=SESSION)
