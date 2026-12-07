@@ -158,3 +158,73 @@ func TestTerminalWorkerPublicationRetiresPinnedCloseoutBeforeWake(t *testing.T) 
 		}
 	}
 }
+
+// H5: when a stored assistant message already owns SourceToolCallID with no
+// tool row, Project must still land the completion envelope on that call.
+func TestProjectAppendsMissingToolRowForOwningAssistantCall(t *testing.T) {
+	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	assistantMsg := api.Message{
+		ID:     "assistant-orphan",
+		Role:   api.MessageRoleAssistant,
+		Origin: api.MessageOriginModel,
+		ToolCalls: []api.ToolCall{{
+			ID:   "call-orphan",
+			Name: "task",
+			Args: map[string]any{
+				"name":       "fixer",
+				"agent_type": "implementer",
+				"brief":      map[string]any{"goal": "Repair projection"},
+			},
+		}},
+	}
+	testutil.FailErr(t, "append assistant call without tool row", messages.Transcript.AppendMessages(t.Context(), parent.ID, assistantMsg))
+	queue := fakeTaskLookup{
+		"job-orphan": {
+			ID:               "job-orphan",
+			ChildSessionID:   "child-orphan",
+			AgentType:        "implementer",
+			Brief:            "Repair projection",
+			SourceToolCallID: "call-orphan",
+			WorkerName:       "fixer",
+		},
+	}
+	cards := NewCards(messages.Transcript, memoryTranscript{messages}, queue, nil)
+	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID:          "job-orphan",
+		ChildSessionID: "child-orphan",
+		AgentType:      "implementer",
+		State:          "complete",
+		Summary:        "Repaired the missing projection",
+	})
+	summary := &api.WorkerSummaryMeta{
+		WorkerID:       "job-orphan",
+		ChildSessionID: "child-orphan",
+		AgentType:      "implementer",
+		Status:         api.WorkerSummaryStatusComplete,
+		Envelope:       envelope,
+	}
+	testutil.FailErr(t, "project completion", cards.Project(t.Context(), parent.ID, "job-orphan", summary))
+	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read projected transcript", err)
+	if len(after) != 2 {
+		t.Fatalf("expected 2 messages (owning assistant + appended tool row), got %d: %+v", len(after), after)
+	}
+	if after[0].ID != assistantMsg.ID {
+		t.Fatalf("owning assistant changed: got %q want %q", after[0].ID, assistantMsg.ID)
+	}
+	toolMsg := after[1]
+	if toolMsg.Role != api.MessageRoleTool || toolMsg.ToolResult == nil {
+		t.Fatalf("appended message is not a tool result: %+v", toolMsg)
+	}
+	if toolMsg.ToolResult.ToolCallID != "call-orphan" || toolMsg.ToolResult.AssistantMessageID != assistantMsg.ID {
+		t.Fatalf("tool row not bound to owning call: call_id=%q assistant_id=%q", toolMsg.ToolResult.ToolCallID, toolMsg.ToolResult.AssistantMessageID)
+	}
+	if toolMsg.ToolResult.Tool != "task" || toolMsg.ToolResult.Dispatch == nil || toolMsg.ToolResult.Dispatch.WorkerID != "job-orphan" {
+		t.Fatalf("tool row dispatch mismatch: %+v", toolMsg.ToolResult)
+	}
+	if toolMsg.WorkerSummary == nil || toolMsg.Content != envelope || toolMsg.ToolResult.Content != envelope {
+		t.Fatalf("completion envelope not projected onto appended tool row: summary=%+v content=%q", toolMsg.WorkerSummary, toolMsg.Content)
+	}
+}
