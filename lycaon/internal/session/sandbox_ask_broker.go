@@ -84,7 +84,7 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 			return out, err
 		}
 		if final, ok := hitl.PreparedApprovalAnswer(ctx, &card.Action, card.Plan); ok {
-			if card.Plan.Subject.Kind == hitl.ApprovalSubjectReadPathSet || card.Plan.Subject.Kind == hitl.ApprovalSubjectWriteRootSet {
+			if card.Plan.Subject.Kind == hitl.ApprovalSubjectPathAccess {
 				return out, &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{"reason": "approval did not install authority"}}
 			}
 			return sandboxAskAnswer(final), nil

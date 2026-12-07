@@ -9,7 +9,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -39,6 +41,37 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	if err != nil {
 		return nil, err
 	}
+	if req.SecretScreen == nil && req.SocketCapability == nil && req.DirectIPCapability == nil &&
+		req.DeclaredEndpoints == nil && action.Execution.PackageExecution == nil &&
+		!action.Execution.Contained.HostExecution && !action.Execution.Contained.ProcessControl &&
+		!action.Execution.Contained.CredentialStore && gate.IsFilesystem(req.Decision.Primary) {
+		if subjects := compilePathSubjects(action, req); len(subjects) > 0 {
+			skipQuiet := map[string]struct{}{}
+			for _, key := range req.QuietSkipKeys {
+				if key = strings.TrimSpace(key); key != "" {
+					skipQuiet[key] = struct{}{}
+				}
+			}
+			quietOpts := QuietOptions(action, req.Decision, nil, func(key string) bool {
+				_, ok := skipQuiet[key]
+				return ok
+			})
+			return PathAccessPlan(
+				subjects,
+				action,
+				WithPathDecision(req.Decision),
+				WithPathPresentation(
+					firstNonEmpty(displayAction.Presentation.PresentationTool, displayAction.Invocation.Tool),
+					displayAction.Presentation.Command,
+					req.ConsequenceBand,
+					req.ConsequenceCode,
+					text.rules,
+				),
+				WithPathQuietOptions(quietOpts),
+			)
+		}
+	}
+
 	title := text.title
 	stage := ApprovalStagePreSpawn
 	subject := genericApprovalSubject(displayAction, title)

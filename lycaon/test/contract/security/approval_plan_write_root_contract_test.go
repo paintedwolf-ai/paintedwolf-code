@@ -163,7 +163,7 @@ func TestWriteRootBrokerRaisesBalancedCardOutsideRoots(t *testing.T) {
 	case result := <-resultCh:
 		t.Fatalf("outside-root write returned without a card: %+v", result)
 	}
-	if event.ToolApproval == nil || event.ToolApproval.Plan.Subject.Kind != api.ApprovalSubjectKind(hitl.ApprovalSubjectWriteRootSet) {
+	if event.ToolApproval == nil || event.ToolApproval.Plan.Subject.Kind != api.ApprovalSubjectKind(hitl.ApprovalSubjectPathAccess) {
 		t.Fatalf("outside-root write must raise a card: %+v", event.ToolApproval)
 	}
 	if event.ToolApproval.Plan.Subject.Targets[0].Label != blocked {
@@ -249,7 +249,7 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 		}
 		affirmative = append(affirmative, opt)
 	}
-	if plan.Subject.Kind != api.ApprovalSubjectKind(hitl.ApprovalSubjectWriteRootSet) || len(affirmative) != 1 {
+	if plan.Subject.Kind != api.ApprovalSubjectKind(hitl.ApprovalSubjectPathAccess) || len(affirmative) == 0 {
 		t.Fatalf("plan = %+v", plan)
 	}
 	if quiet != 0 {

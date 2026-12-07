@@ -477,14 +477,14 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 	}
 	widening := &gate.Decision{Primary: api.GateCapabilityWidening, Posture: gate.PostureBalanced, Cited: []gate.Fact{{Gate: api.GateCapabilityWidening, Key: "path", Value: "protected path", Source: "host"}}}
 	primary, cited, reasons := hitl.PresentDecision(widening)
-	readPlan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn,
-		hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectReadPathSet, Title: "Allow path access", Targets: []hitl.ApprovalTarget{{Kind: "read_path", Label: "protected path"}}},
+	readPlan, err := hitl.NewApprovalPlanWithPathSubjects(action, hitl.ApprovalStagePreSpawn,
+		hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectPathAccess, Title: "Allow path access", Targets: []hitl.ApprovalTarget{{Kind: "path", Label: protected, Details: map[string]any{"access": "read"}}}},
 		hitl.ApprovalPresentation{Action: "Access path", Impact: "Read the protected path.", Gate: primary, Cited: cited}, reasons,
 		[]hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
 			ID: grant.ID, Rung: hitl.ApprovalRungChat, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage,
 			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Grant: grant,
 			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &grant}},
-		})}, hitl.FaceContext{})
+		})}, []hitl.ApprovalPathSubject{{Path: pathgrant.Canonical(protected), Access: pathgrant.AccessRead}}, hitl.FaceContext{})
 	testutil.FailErr(t, "build native read review", err)
 	readRequest := socketRequest
 	readRequest.SocketCapability, readRequest.GrantOffers, readRequest.ApprovalPlan, readRequest.Decision = nil, nil, readPlan, widening
@@ -499,7 +499,7 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 	restarted := startNativeAuthorityHost(t, storePath)
 	installer := &nativeInstallRecorder{}
 	restarted.manager.Authority.SetApprovalAuthorityInstaller(installer)
-	_, err = restarted.manager.Authority.ResolveApprovalOption(ctx, sessionID, response.CheckpointID, "capabilities_"+string(hitl.ApprovalRungChat))
+	_, err = restarted.manager.Authority.ResolveApprovalOptionBy(ctx, sessionID, response.CheckpointID, "capabilities_"+string(hitl.ApprovalRungChat), hitl.HumanApproval().WithPathRungs([]int{0}))
 	testutil.FailErr(t, "resolve composed native approval", err)
 	if len(installer.installed) != 1 {
 		t.Fatalf("installed %d options", len(installer.installed))

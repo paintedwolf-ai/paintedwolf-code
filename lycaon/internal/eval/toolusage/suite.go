@@ -165,7 +165,7 @@ var sandboxKinds = map[string]bool{sandboxApproveRead: true, sandboxDenyRead: tr
 var approvalSubjectKinds = map[string]bool{
 	string(wire.ApprovalSubjectKindAction): true, string(wire.ApprovalSubjectKindActionSet): true, string(wire.ApprovalSubjectKindSocketSet): true,
 	string(wire.ApprovalSubjectKindDirectIP): true, string(wire.ApprovalSubjectKindLocalListen): true, string(wire.ApprovalSubjectKindLoopbackConnect): true,
-	string(wire.ApprovalSubjectKindDestinationSet): true, string(wire.ApprovalSubjectKindWriteRootSet): true, string(wire.ApprovalSubjectKindReadPathSet): true,
+	string(wire.ApprovalSubjectKindDestinationSet): true, string(wire.ApprovalSubjectKindPathAccess): true,
 	string(wire.ApprovalSubjectKindSecret): true, string(wire.ApprovalSubjectKindPackageSet): true,
 }
 

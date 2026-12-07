@@ -32,7 +32,7 @@ func TestDecisionCausingCommandWriteRoot(t *testing.T) {
 			Grant: &ApprovalGrant{ID: "g1"},
 		}},
 	}
-	plan, err := NewApprovalPlan(
+	plan, err := NewApprovalPlanWithPathSubjects(
 		ProposedAction{
 			Invocation: ActionInvocation{
 				Tool: "write_root",
@@ -41,31 +41,24 @@ func TestDecisionCausingCommandWriteRoot(t *testing.T) {
 		},
 		ApprovalStagePreSpawn,
 		ApprovalSubject{
-			Kind: ApprovalSubjectWriteRootSet, Title: "Allow write access",
-			Targets: []ApprovalTarget{{Kind: "write_root", Label: "/Users/me/go"}},
+			Kind: ApprovalSubjectPathAccess, Title: "Write outside the project",
+			Targets: []ApprovalTarget{{Kind: "path", Label: "/Users/me/go"}},
 		},
 		ApprovalPresentation{
-			Action: "Sandbox write access", Tool: "command", Command: "go mod tidy", Impact: "writes",
+			Action: "Write outside the project", Tool: "command", Command: "go mod tidy", Impact: "writes",
 			Gate:  api.GateOutsideRootsWrite,
 			Cited: []PresentedFact{{Gate: api.GateOutsideRootsWrite, Key: "file.path", Value: "/Users/me/go", Source: "boundary"}},
 		},
 		[]api.ApprovalGate{api.GateOutsideRootsWrite},
 		[]ApprovalOption{task},
+		[]ApprovalPathSubject{{Path: "/Users/me/go", Access: pathgrant.AccessWrite, Folder: true}},
 		FaceContext{})
 	testutil.FailErr(t, "create approval plan", err)
 	stored, err := storeApprovalPlan(plan)
 	testutil.FailErr(t, "store approval plan", err)
-	if _, exists := stored["directory_scopes"]; exists {
-		t.Fatal("historical plan acquired directory scope state")
-	}
-	for _, raw := range stored["options"].([]any) {
-		if _, exists := raw.(map[string]any)["directory_scope"]; exists {
-			t.Fatal("historical option acquired a directory scope")
-		}
-	}
 	retained, err := approvalPlanFromMap(stored)
-	testutil.FailErr(t, "read retained approval plan without directory scopes", err)
-	if retained.ID != plan.ID || len(retained.DirectoryScopes) != 0 {
+	testutil.FailErr(t, "read retained approval plan", err)
+	if retained.ID != plan.ID || len(retained.PathSubjects) != 1 {
 		t.Fatalf("retained identity or authority changed: %#v", retained)
 	}
 	retainedID, err := retained.canonicalID()

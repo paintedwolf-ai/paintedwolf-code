@@ -60,7 +60,14 @@ export const APPROVALS_COPY = {
      * when the verb is the meaning. */
     allow: "Allow",
     otherOptions: "Other choices",
-    directoryScope: "Directory scope",
+    pathAccess: {
+      allowLabel: "Allow",
+      wider: "Wider",
+      narrower: "Narrower",
+      requestedAs: "Requested as",
+      exactNote: "Key and credential files are granted one at a time.",
+      sharedGrantNote: "Commands and file tools share this grant. Asks again outside it.",
+    },
     apply: "Apply",
     /** Decline uses the full danger-button style. */
     no: "No",
@@ -142,8 +149,8 @@ export const APPROVALS_COPY = {
               ? "actions"
               : kind === "socket_set"
                 ? "local services"
-                : kind === "write_root_set"
-                  ? "write locations"
+                : kind === "path_access"
+                  ? "paths"
                   : kind === "package_set"
                     ? "packages"
                   : "items";

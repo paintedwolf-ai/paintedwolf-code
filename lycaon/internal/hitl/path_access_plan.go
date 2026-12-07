@@ -1,0 +1,650 @@
+package hitl
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// ErrPathRungsInvalid is returned when approval-time path_rungs do not match
+// the plan's path_subjects (missing/extra entry, out of range, or non-zero on
+// an exact subject).
+var ErrPathRungsInvalid = errors.New("path_rungs invalid for plan path_subjects")
+
+// ApprovalPathSubject is one canonical filesystem subject on a path_access plan.
+type ApprovalPathSubject struct {
+	Requested string           `json:"requested,omitempty"`
+	Path      string           `json:"path"`
+	Access    pathgrant.Access `json:"access"`
+	Folder    bool             `json:"folder,omitempty"`
+	Exact     bool             `json:"exact,omitempty"`
+	Create    []string         `json:"create,omitempty"`
+}
+
+// PathAccessPlanOption configures optional presentation and gate metadata on
+// PathAccessPlan without complicating the canonical two-argument signature.
+type PathAccessPlanOption func(*pathAccessPlanConfig)
+
+type pathAccessPlanConfig struct {
+	decision        *gate.Decision
+	reuseCeiling    gate.ReuseScope
+	hasReuseCeiling bool
+	tool            string
+	command         string
+	consequenceBand api.ConsequenceBand
+	consequenceCode api.ConsequenceCode
+	approvalRules   []ApprovalRuleMatch
+	creations       map[string][]ApprovedWriteRootCreation
+	quietOptions    []ApprovalOption
+}
+
+// WithPathDecision attaches the gate decision that raised the path_access card.
+func WithPathDecision(decision *gate.Decision) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.decision = decision
+		if decision != nil {
+			cfg.reuseCeiling = decision.Reuse().Scope
+			cfg.hasReuseCeiling = true
+		}
+	}
+}
+
+// WithPathReuseCeiling caps the durable durations selectable on the card.
+func WithPathReuseCeiling(ceiling gate.ReuseScope) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.reuseCeiling = ceiling
+		cfg.hasReuseCeiling = true
+	}
+}
+
+// WithPathPresentation attaches tool, command, consequence, and rule context.
+func WithPathPresentation(tool, command string, band api.ConsequenceBand, code api.ConsequenceCode, rules []ApprovalRuleMatch) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.tool = strings.TrimSpace(tool)
+		cfg.command = strings.TrimSpace(command)
+		cfg.consequenceBand = band
+		cfg.consequenceCode = code
+		cfg.approvalRules = append([]ApprovalRuleMatch(nil), rules...)
+	}
+}
+
+// WithPathCreations attaches reviewed parent-bound creation entries keyed by
+// subject canonical path.
+func WithPathCreations(subjectPath string, entries []ApprovedWriteRootCreation) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		if len(entries) == 0 {
+			return
+		}
+		if cfg.creations == nil {
+			cfg.creations = make(map[string][]ApprovedWriteRootCreation)
+		}
+		cfg.creations[subjectPath] = append([]ApprovedWriteRootCreation(nil), entries...)
+	}
+}
+
+// WithPathQuietOptions appends host-minted quiet options to the plan.
+func WithPathQuietOptions(options []ApprovalOption) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.quietOptions = append(cfg.quietOptions, options...)
+	}
+}
+
+// PathAccessPlan builds the single unified file access approval plan (D9).
+// It mints one option per duration (once, chat, day, project, device), each
+// bound to an authority template whose path is resolved from path_rungs at
+// approval time. Chat is recommended, at rung 0.
+func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ...PathAccessPlanOption) (*ApprovalPlan, error) {
+	if len(subjects) == 0 {
+		return nil, fmt.Errorf("path access plan requires at least one subject")
+	}
+	var cfg pathAccessPlanConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
+	wireSubjects := make([]ApprovalPathSubject, 0, len(subjects))
+	targets := make([]ApprovalTarget, 0, len(subjects))
+	for _, s := range subjects {
+		if !s.Access.Valid() {
+			return nil, fmt.Errorf("path subject %q has invalid access %q", s.Path, s.Access)
+		}
+		canon := pathgrant.Canonical(s.Path)
+		if canon == "" || canon != s.Path {
+			return nil, fmt.Errorf("path subject %q is not canonical", s.Path)
+		}
+		if len(canon) > pathgrant.MaxCanonicalPathBytes {
+			return nil, fmt.Errorf("path subject %q exceeds %d bytes", canon, pathgrant.MaxCanonicalPathBytes)
+		}
+		wireSubjects = append(wireSubjects, ApprovalPathSubject{
+			Requested: s.Requested,
+			Path:      s.Path,
+			Access:    s.Access,
+			Folder:    s.Folder,
+			Exact:     s.Exact,
+			Create:    append([]string(nil), s.Create...),
+		})
+		details := map[string]any{
+			"access": string(s.Access),
+			"folder": s.Folder,
+			"exact":  s.Exact,
+		}
+		if len(s.Create) > 0 {
+			details["create"] = append([]string(nil), s.Create...)
+		}
+		targets = append(targets, ApprovalTarget{
+			Kind:    "path",
+			Label:   s.Path,
+			Details: details,
+		})
+	}
+
+	title := pathAccessTitle(wireSubjects)
+	primaryGate, cited, reasons := pathAccessGateFacts(cfg.decision, wireSubjects)
+	tool := cfg.tool
+	if tool == "" {
+		tool = firstNonEmpty(action.Presentation.PresentationTool, action.Invocation.Tool)
+	}
+	command := cfg.command
+	if command == "" {
+		command = action.Presentation.Command
+	}
+
+	ceiling := gate.ScopeDevice
+	if cfg.hasReuseCeiling {
+		ceiling = cfg.reuseCeiling
+	}
+	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations)
+	options = append(options, cfg.quietOptions...)
+
+	subject := ApprovalSubject{
+		Kind:    ApprovalSubjectPathAccess,
+		Title:   title,
+		Targets: targets,
+	}
+	presentation := ApprovalPresentation{
+		Action:          title,
+		Tool:            tool,
+		Command:         command,
+		Impact:          pathAccessImpact(wireSubjects),
+		Who:             "this chat and its workers",
+		Lead:            leadFact(primaryGate, cited),
+		Gate:            primaryGate,
+		Cited:           cited,
+		ApprovalRules:   cfg.approvalRules,
+		ConsequenceBand: string(cfg.consequenceBand),
+		ConsequenceCode: string(cfg.consequenceCode),
+	}
+
+	return NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, wireSubjects, FaceContext{})
+}
+
+// NewApprovalPlanWithPathSubjects constructs a validated ApprovalPlan carrying
+// explicit canonical path_subjects.
+func NewApprovalPlanWithPathSubjects(
+	action ProposedAction,
+	stage ApprovalStage,
+	subject ApprovalSubject,
+	presentation ApprovalPresentation,
+	reasons []api.ApprovalGate,
+	options []ApprovalOption,
+	pathSubjects []ApprovalPathSubject,
+	face FaceContext,
+) (*ApprovalPlan, error) {
+	digest := GrantKey(action)
+	if digest == "" {
+		return nil, fmt.Errorf("approval action identity cannot be encoded")
+	}
+	sorted := sortApprovalOptions(attachQuietGrantAuthority(options))
+	compactReasons := compactGates(reasons)
+	faceID, err := computeRecommendedOptionID(subject.Kind, compactReasons, sorted, face)
+	if err != nil {
+		return nil, err
+	}
+	candidate := ApprovalPlan{
+		ActionDigest:        digest,
+		Stage:               stage,
+		Subject:             subject,
+		Presentation:        presentation,
+		Reasons:             compactReasons,
+		Options:             sorted,
+		PathSubjects:        cloneApprovalPathSubjects(pathSubjects),
+		RecommendedOptionID: faceID,
+	}
+	id, err := candidate.canonicalID()
+	if err != nil {
+		return nil, err
+	}
+	candidate.ID = id
+	return detachApprovalPlan(candidate, action.Invocation.NativeInputs)
+}
+
+func cloneApprovalPathSubjects(in []ApprovalPathSubject) []ApprovalPathSubject {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]ApprovalPathSubject, len(in))
+	for i, s := range in {
+		s.Create = append([]string(nil), s.Create...)
+		out[i] = s
+	}
+	return out
+}
+
+func pathAccessTitle(subjects []ApprovalPathSubject) string {
+	hasRead, hasWrite, hasExact := false, false, false
+	for _, s := range subjects {
+		if s.Access == pathgrant.AccessWrite {
+			hasWrite = true
+		} else {
+			hasRead = true
+		}
+		if s.Exact {
+			hasExact = true
+		}
+	}
+	switch {
+	case hasWrite && !hasRead && hasExact:
+		return "Write a key or credential file"
+	case hasWrite && !hasRead:
+		return "Write outside the project"
+	case hasRead && !hasWrite && hasExact:
+		return "Read a protected file"
+	case hasRead && !hasWrite:
+		return "Read outside the project"
+	default:
+		return "Access files outside the project"
+	}
+}
+
+func pathAccessImpact(subjects []ApprovalPathSubject) string {
+	hasWrite := false
+	for _, s := range subjects {
+		if s.Access == pathgrant.AccessWrite {
+			hasWrite = true
+			break
+		}
+	}
+	if hasWrite {
+		return "Allow file write access for the selected scope."
+	}
+	return "Allow file read access for the selected scope."
+}
+
+func pathAccessGateFacts(decision *gate.Decision, subjects []ApprovalPathSubject) (api.ApprovalGate, []PresentedFact, []api.ApprovalGate) {
+	if decision != nil {
+		primary, cited, reasons := PresentDecision(decision)
+		if gate.IsKnown(primary) && len(cited) > 0 && len(reasons) > 0 {
+			return primary, cited, reasons
+		}
+	}
+	primary := api.GateOutsideRootsRead
+	for _, s := range subjects {
+		if s.Exact {
+			primary = api.GateSensitiveLocation
+			break
+		}
+		if s.Access == pathgrant.AccessWrite {
+			primary = api.GateOutsideRootsWrite
+		}
+	}
+	cited := make([]PresentedFact, 0, len(subjects))
+	for _, s := range subjects {
+		cited = append(cited, PresentedFact{
+			Gate:   primary,
+			Key:    "file.path",
+			Value:  s.Path,
+			Source: "action",
+		})
+	}
+	return primary, cited, []api.ApprovalGate{primary}
+}
+
+func pathAccessDurationOptions(
+	subjects []ApprovalPathSubject,
+	action ProposedAction,
+	ceiling gate.ReuseScope,
+	creations map[string][]ApprovedWriteRootCreation,
+) []ApprovalOption {
+	type durationSpec struct {
+		id      string
+		rung    ApprovalOptionRung
+		scope   ApprovalGrantScope
+		ttl     time.Duration
+		title   string
+		expires string
+	}
+
+	dayScope := ApprovalGrantScopeChat
+	dayExpires := ExpiresIn1DayOrChatDeleted
+	if action.Scope.HasProjectIdentity() && reuseScopeAllows(ApprovalGrantScopeProject, ceiling) {
+		dayScope = ApprovalGrantScopeProject
+		dayExpires = ExpiresIn1DayOrRevoked
+	}
+
+	specs := []durationSpec{
+		{id: "path_access_day", rung: ApprovalRungDay, scope: dayScope, ttl: time.Duration(DayRungTTLSeconds) * time.Second, title: TitleAllowFor1Day, expires: dayExpires},
+		{id: "path_access_chat", rung: ApprovalRungChat, scope: ApprovalGrantScopeChat, ttl: 0, title: TitleAllowForThisChat, expires: ExpiresWhenChatDeleted},
+		{id: "path_access_project", rung: ApprovalRungProject, scope: ApprovalGrantScopeProject, ttl: ProjectLeaseDuration, title: TitleAllowForThisProject, expires: ExpiresIn7DaysOrRevoked},
+		{id: "path_access_device", rung: ApprovalRungDevice, scope: ApprovalGrantScopeDevice, ttl: DeviceLeaseDuration, title: TitleAllowOnThisDevice, expires: ExpiresIn30DaysOrRevoked},
+	}
+
+	once := ApprovalOption{
+		ID:             "path_access_once",
+		Kind:           ApprovalOptionCurrentAction,
+		Rung:           ApprovalRungOnce,
+		Title:          TitleAllowOnce,
+		Coverage:       CoverageOnlyExactAction,
+		ExpiresWhen:    ExpiresAfterThisAction,
+		ReaskWhen:      ReaskWhenNextAction,
+		DecisionAction: ApprovalOptionApprove,
+		Authority:      []ApprovalAuthorityDelta{{Kind: AuthorityCurrentAction}},
+	}
+	options := make([]ApprovalOption, 0, 1+len(specs))
+	options = append(options, once)
+
+	reaskWhen := pathAccessReaskWhen(subjects)
+	baseCoverage := pathAccessTemplateCoverage(subjects)
+	now := time.Now().UTC()
+
+	for _, spec := range specs {
+		note := ""
+		switch {
+		case spec.rung == ApprovalRungChat:
+			if ceiling == gate.ScopeNone {
+				note = NoteEndsWithChat
+			}
+		case spec.rung == ApprovalRungDay:
+			if ceiling == gate.ScopeNone {
+				note = NoteEndsWithChat
+			}
+		case !action.Scope.HasProjectIdentity():
+			note = NoteNoProjectOpen
+		case !reuseScopeAllows(spec.scope, ceiling):
+			note = NoteEndsWithChat
+		}
+
+		var expiresAt *time.Time
+		ttlSeconds := 0
+		if spec.ttl > 0 && spec.rung == ApprovalRungDay {
+			ttlSeconds = int(spec.ttl / time.Second)
+		} else if spec.ttl > 0 {
+			expires := now.Add(spec.ttl)
+			expiresAt = &expires
+		}
+
+		coverage := baseCoverage
+		if spec.rung == ApprovalRungDevice {
+			coverage = baseCoverage + DeviceCoverageSuffix
+		}
+
+		deltas := make([]ApprovalAuthorityDelta, 0, len(subjects))
+		for _, subj := range subjects {
+			predicatePath := pathgrant.Path{
+				Path:   subj.Path,
+				Access: subj.Access,
+				Tree:   subj.Folder,
+			}
+			grant := ApprovalGrant{
+				ID:            pathGrantID(action, predicatePath, spec.scope, spec.rung),
+				Scope:         spec.scope,
+				Predicate:     ApprovalGrantPredicate{Category: ApprovalGrantCategoryPath, Pattern: subj.Path, Path: &predicatePath},
+				ChatSessionID: action.Scope.ChatSession(),
+				ProjectID:     action.Scope.ProjectID,
+				ProjectDir:    action.Scope.ProjectDir,
+				Title:         spec.title,
+				Coverage:      pathCoverageFor(predicatePath),
+				GrantedAt:     now,
+				ExpiresAt:     expiresAt,
+				TTLSeconds:    ttlSeconds,
+				ExpiresWhen:   spec.expires,
+				ReaskWhen:     reaskWhen,
+				Source:        "checkpoint",
+			}
+			delta := ApprovalAuthorityDelta{
+				Kind:  AuthorityGenericGrant,
+				Grant: &grant,
+			}
+			if entries := creations[subj.Path]; len(entries) > 0 {
+				delta.CreateDirectories = append([]ApprovedWriteRootCreation(nil), entries...)
+			}
+			deltas = append(deltas, delta)
+		}
+
+		opt := ApprovalOption{
+			ID:             spec.id,
+			Kind:           ApprovalOptionLease,
+			Rung:           spec.rung,
+			Scope:          spec.scope,
+			Title:          spec.title,
+			Coverage:       coverage,
+			ExpiresWhen:    spec.expires,
+			ReaskWhen:      reaskWhen,
+			DecisionAction: ApprovalOptionApprove,
+			Authority:      deltas,
+		}
+		if note != "" {
+			opt.Disabled = true
+			opt.Note = note
+		}
+		options = append(options, opt)
+	}
+	return options
+}
+
+func reuseScopeAllows(scope ApprovalGrantScope, ceiling gate.ReuseScope) bool {
+	rank := func(s string) int {
+		switch s {
+		case string(gate.ScopeNone):
+			return 0
+		case string(ApprovalGrantScopeChat):
+			return 1
+		case string(ApprovalGrantScopeProject):
+			return 2
+		case string(ApprovalGrantScopeDevice):
+			return 3
+		default:
+			return 0
+		}
+	}
+	return rank(string(scope)) <= rank(string(ceiling))
+}
+
+func pathAccessReaskWhen(subjects []ApprovalPathSubject) string {
+	for _, s := range subjects {
+		if s.Folder {
+			return ReaskWhenOutsideFolder
+		}
+	}
+	return ReaskWhenDifferentPath
+}
+
+func pathAccessTemplateCoverage(subjects []ApprovalPathSubject) string {
+	parts := make([]string, 0, len(subjects))
+	for _, s := range subjects {
+		parts = append(parts, pathCoverageFor(pathgrant.Path{
+			Path:   s.Path,
+			Access: s.Access,
+			Tree:   s.Folder,
+		}))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func pathCoverageFor(p pathgrant.Path) string {
+	if p.Access == pathgrant.AccessWrite {
+		if p.Tree {
+			return "writes anywhere in `" + p.Path + "`"
+		}
+		return CoverageWritesTo(p.Path)
+	}
+	if p.Tree {
+		return CoverageReadsOfTree(p.Path)
+	}
+	return CoverageReadsOf(p.Path)
+}
+
+func pathGrantID(action ProposedAction, p pathgrant.Path, scope ApprovalGrantScope, rung ApprovalOptionRung) string {
+	shape := "exact"
+	if p.Tree {
+		shape = "tree"
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		string(scope), string(rung), ApprovalGrantCategoryPath, p.Path, string(p.Access), shape,
+		action.Scope.ChatSession(), action.Scope.ProjectID,
+	}, "\x00")))
+	return "grant_" + hex.EncodeToString(sum[:8])
+}
+
+// pathAncestors returns the rung chain for canonical path p:
+// index 0 is p, index 1 is parent(p), ..., last index is "/".
+func pathAncestors(canonical string) []string {
+	rungs := []string{canonical}
+	for cur := canonical; ; {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		rungs = append(rungs, parent)
+		cur = parent
+	}
+	return rungs
+}
+
+// materializePathRungs validates path_rungs against plan.PathSubjects (I9) and
+// materializes each path-grant template delta to the chosen ancestor rung.
+func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int) (ApprovalOption, error) {
+	if plan == nil || len(plan.PathSubjects) == 0 {
+		if len(rungs) != 0 {
+			return ApprovalOption{}, fmt.Errorf("%w: unexpected path_rungs for plan without path_subjects", ErrPathRungsInvalid)
+		}
+		return option, nil
+	}
+	if len(rungs) != len(plan.PathSubjects) {
+		return ApprovalOption{}, fmt.Errorf("%w: got %d entries, want %d", ErrPathRungsInvalid, len(rungs), len(plan.PathSubjects))
+	}
+
+	type resolvedRung struct {
+		subject ApprovalPathSubject
+		path    string
+		tree    bool
+	}
+	resolved := make([]resolvedRung, len(plan.PathSubjects))
+	for i, subj := range plan.PathSubjects {
+		rung := rungs[i]
+		ancestors := pathAncestors(subj.Path)
+		depth := len(ancestors) - 1
+		if rung < 0 || rung > depth {
+			return ApprovalOption{}, fmt.Errorf("%w: subject %d rung %d out of range [0, %d]", ErrPathRungsInvalid, i, rung, depth)
+		}
+		if subj.Exact && rung != 0 {
+			return ApprovalOption{}, fmt.Errorf("%w: subject %d is exact and requires rung 0, got %d", ErrPathRungsInvalid, i, rung)
+		}
+		resolved[i] = resolvedRung{
+			subject: subj,
+			path:    ancestors[rung],
+			tree:    rung > 0 || subj.Folder,
+		}
+	}
+
+	if option.Kind == ApprovalOptionCurrentAction {
+		return option, nil
+	}
+
+	out := option
+	out.Authority = make([]ApprovalAuthorityDelta, len(option.Authority))
+	subjIdx := 0
+	for i, delta := range option.Authority {
+		if delta.Kind != AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.Path == nil {
+			out.Authority[i] = delta
+			continue
+		}
+		if subjIdx >= len(resolved) {
+			return ApprovalOption{}, fmt.Errorf("%w: option %q has more path grant templates than subjects", ErrPathRungsInvalid, option.ID)
+		}
+		chosen := resolved[subjIdx]
+		subjIdx++
+
+		if delta.Grant.Predicate.Path.Access != chosen.subject.Access {
+			return ApprovalOption{}, fmt.Errorf("%w: option %q template access %q differs from subject %d access %q",
+				ErrPathRungsInvalid, option.ID, delta.Grant.Predicate.Path.Access, subjIdx-1, chosen.subject.Access)
+		}
+		for _, entry := range delta.CreateDirectories {
+			if !slices.Contains(chosen.subject.Create, entry.Path) || !confine.PathAtOrUnder(chosen.subject.Path, entry.Path) {
+				return ApprovalOption{}, fmt.Errorf("%w: creation entry %q is outside subject %d missing parents",
+					ErrPathRungsInvalid, entry.Path, subjIdx-1)
+			}
+		}
+
+		grantCopy := *delta.Grant
+		p := pathgrant.Path{
+			Path:   chosen.path,
+			Access: chosen.subject.Access,
+			Tree:   chosen.tree,
+		}
+		grantCopy.Predicate.Path = &p
+		grantCopy.Predicate.Pattern = chosen.path
+		grantCopy.Coverage = pathCoverageFor(p)
+		if option.Rung == ApprovalRungDevice {
+			grantCopy.Coverage += DeviceCoverageSuffix
+		}
+		actionScope := ProposedAction{Scope: ActionScope{
+			SessionID:     grantCopy.ChatSessionID,
+			RootSessionID: grantCopy.ChatSessionID,
+			ProjectID:     grantCopy.ProjectID,
+		}}
+		grantCopy.ID = pathGrantID(actionScope, p, grantCopy.Scope, option.Rung)
+		delta.Grant = &grantCopy
+		out.Authority[i] = delta
+	}
+	if option.Kind == ApprovalOptionLease && subjIdx != len(resolved) {
+		return ApprovalOption{}, fmt.Errorf("%w: option %q has %d path grant templates, want %d",
+			ErrPathRungsInvalid, option.ID, subjIdx, len(resolved))
+	}
+	return out, nil
+}
+
+func compilePathSubjects(action ProposedAction, req CheckpointRequest) []pathgrant.Subject {
+	for _, offer := range req.GrantOffers {
+		p := offer.Grant.Predicate.Path
+		if p == nil || strings.TrimSpace(p.Path) == "" {
+			continue
+		}
+		raw := p.Path
+		for _, f := range action.Invocation.Files {
+			if pathgrant.Canonical(f) == p.Path {
+				raw = f
+				break
+			}
+		}
+		if subj, err := pathgrant.FileToolSubject(raw, p.Access, p.Tree); err == nil {
+			return []pathgrant.Subject{subj}
+		}
+	}
+	access := pathgrant.AccessRead
+	if req.Decision != nil && req.Decision.Primary == api.GateOutsideRootsWrite {
+		access = pathgrant.AccessWrite
+	}
+	tool := strings.TrimSpace(action.Invocation.Tool)
+	folder := tool == "mkdir" || tool == "list_dir"
+	if tool == "write" || tool == "edit" || tool == "mkdir" {
+		access = pathgrant.AccessWrite
+	}
+	for _, f := range action.Invocation.Files {
+		if subj, err := pathgrant.FileToolSubject(f, access, folder); err == nil {
+			return []pathgrant.Subject{subj}
+		}
+	}
+	return nil
+}

@@ -9,8 +9,8 @@ import type {
 } from "../../api/types.ts";
 import { approvalArgsPreview, approvalCausingCommand } from "../../chat/checkpoint/approval-display.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
-import { DenSelect } from "../primitives/DenSelect.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
+import { PathAccessSubjects } from "./PathAccessSubjects.tsx";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
 import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { openChatDestination } from "../../chat/composer/chat-destination.ts";
@@ -127,7 +127,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     }
     if (loc.revealToolCallId) showInChat(loc.revealToolCallId);
   };
-  const { directoryScopes, directoryScope, setChosenDirectory, recommended, held, heldBlocked, heldReaders, recommendedDisabled, alternatives, grantMenuNote, pickSlot, faceMeta, selectOption } = useToolApprovalChoices(props);
+  const { pathSubjects, pathRungs, setPathRung, stepPathRungs, recommended, held, heldBlocked, heldReaders, recommendedDisabled, alternatives, grantMenuNote, optionMeta, primaryLabel, pickSlot, faceMeta, selectOption } = useToolApprovalChoices(props);
   const [nowMs, setNowMs] = createSignal(Date.now());
   createEffect(() => true, () => {
     const tick = setInterval(() => setNowMs(Date.now()), 30_000);
@@ -293,7 +293,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     return repeat;
   });
 
-  const onCardKeyDown = approvalKeyHandler({
+  const baseCardKeyDown = approvalKeyHandler({
     enabled: () =>
       !props.resolving && !collapse.minimized() && Boolean(recommended()),
     onPrimary: () => {
@@ -306,6 +306,23 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     },
     onSlot: pickSlot,
   });
+
+  const onCardKeyDown = (event: KeyboardEvent) => {
+    if (
+      !props.resolving &&
+      !collapse.minimized() &&
+      pathSubjects().length > 0 &&
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown")
+    ) {
+      event.preventDefault();
+      stepPathRungs(event.key === "ArrowUp" ? 1 : -1);
+      return;
+    }
+    baseCardKeyDown(event);
+  };
 
   return (
     <ShellCard
@@ -338,39 +355,38 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
       <div class="den-approval-card-body">
         <div data-zone="subject">
           <Show
-            when={
-              // Singleton sets still need previews.
-              displayedTargets().length > 1 || plan()?.subject.kind === "action_set" ||
-              plan()?.subject.kind === "package_set"
-            }
+            when={pathSubjects().length > 0}
             fallback={
-              <Show keyed when={displayedTargets()[0]}>
-                {(target) => (
-                  <SubjectBlock text={target.label} testid="approval-subject" />
-                )}
+              <Show
+                when={
+                  // Singleton sets still need previews.
+                  displayedTargets().length > 1 || plan()?.subject.kind === "action_set" ||
+                  plan()?.subject.kind === "package_set"
+                }
+                fallback={
+                  <Show keyed when={displayedTargets()[0]}>
+                    {(target) => (
+                      <SubjectBlock text={target.label} testid="approval-subject" />
+                    )}
+                  </Show>
+                }
+              >
+                <SubjectTargets
+                  title={plan()?.subject.title ?? ""}
+                  kind={plan()?.subject.kind}
+                  targets={displayedTargets()}
+                  preview={targetPreview}
+                  sharedFact={sharedPackageBoundary()}
+                />
               </Show>
             }
           >
-            <SubjectTargets
-              title={plan()?.subject.title ?? ""}
-              kind={plan()?.subject.kind}
-              targets={displayedTargets()}
-              preview={targetPreview}
-              sharedFact={sharedPackageBoundary()}
+            <PathAccessSubjects
+              subjects={pathSubjects()}
+              rungs={pathRungs()}
+              disabled={props.resolving}
+              onSelectRung={setPathRung}
             />
-          </Show>
-          <Show when={directoryScopes().length > 1}>
-            <div class="den-approval-directory-scope" onKeyDown={(event) => event.stopPropagation()}>
-              <span>{copy.directoryScope}</span>
-              <DenSelect
-                aria-label={copy.directoryScope}
-                data-testid="approval-directory-scope"
-                options={directoryScopes().map((path) => ({ value: path, label: path }))}
-                value={directoryScope()}
-                disabled={props.resolving}
-                onValueChange={setChosenDirectory}
-              />
-            </div>
           </Show>
           <Show when={location()} keyed>
             {(loc) => (
@@ -530,7 +546,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
               items={alternatives().map((option) => ({
                 id: option.id,
                 title: option.title,
-                meta: option.coverage,
+                meta: optionMeta(option),
                 group: option.group,
                 slot: approvalSlot(option),
                 disabled: option.disabled || heldBlocked(option),
@@ -545,7 +561,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
           ) : undefined
         }
         primary={{
-          label: recommended()?.title ?? copy.allow,
+          label: primaryLabel(),
           onPrimary: () => {
             const option = recommended();
             if (option && !option.disabled) selectOption(option.id);

@@ -76,7 +76,35 @@ components:
       enum: [pre_spawn, pre_dial, pre_send]
     ApprovalSubjectKind:
       type: string
-      enum: [action, action_set, socket_set, direct_ip, process_control, credential_store, host_execution, local_listen, loopback_connect, destination_set, write_root_set, read_path_set, secret, package_set]
+      enum: [action, action_set, socket_set, direct_ip, process_control, credential_store, host_execution, local_listen, loopback_connect, destination_set, path_access, secret, package_set]
+    ApprovalPathAccess:
+      type: string
+      enum: [read, write]
+    ApprovalPathSubject:
+      x-go-generate: true
+      type: object
+      required: [path, access]
+      additionalProperties: false
+      properties:
+        requested:
+          type: string
+          description: The agent's spelling when it differs from the canonical path.
+        path:
+          type: string
+          maxLength: 1023
+          description: Canonical requested path.
+        access:
+          $ref: checkpoint.yaml#/components/schemas/ApprovalPathAccess
+        folder:
+          type: boolean
+          description: True when the request names a folder; false or omitted for a file.
+        exact:
+          type: boolean
+          description: True for key material or credential store paths that cannot widen beyond rung 0.
+        create:
+          type: array
+          description: Missing canonical paths that approving creates, shallowest first.
+          items: {type: string}
     ApprovalOptionKind:
       type: string
       enum: [current_action, lease, redacted, quiet, tracked]
@@ -392,9 +420,6 @@ components:
           description: >-
             Optional ladder heading when a card carries a second subject
             (absorbed predicate or host resources). Absent means the primary ladder.
-        directory_scope:
-          type: string
-          description: Host-minted directory candidate covered by this option; absent for unscoped options.
         title: {type: string}
         coverage: {type: string}
         expires_when: {type: string}
@@ -418,10 +443,11 @@ components:
       required: [id, action_digest, stage, subject, presentation, reasons, options, recommended_option_id]
       additionalProperties: false
       properties:
-        directory_scopes:
+        path_subjects:
           type: array
-          description: Host-approved directory candidates, from the containing folder outward; the first is the default.
-          items: {type: string}
+          description: Canonical filesystem subjects for a path_access card; the approval selects one rung per subject.
+          items:
+            $ref: checkpoint.yaml#/components/schemas/ApprovalPathSubject
         id:
           type: string
           pattern: '^[A-Za-z0-9_.:-]+$'
@@ -619,6 +645,15 @@ components:
           description: >
             Selects one exact opaque option from tool_approval.plan; authority is
             installed atomically before resolution.
+        path_rungs:
+          type: array
+          description: >
+            Required when tool_approval.plan carries path_subjects: one integer per
+            subject naming how many folder levels above path to grant (0 for the
+            requested path itself, 1 for its parent folder, up to the filesystem root).
+          items:
+            type: integer
+            minimum: 0
         presence:
           x-go-pointer: true
           $ref: presence.yaml#/components/schemas/PresenceProof

@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -31,6 +30,7 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 		expectedCallID = action.Invocation.ActionID
 	}
 	plans := make([]*ApprovalPlan, 0, len(reviews))
+	var pathSubjects []ApprovalPathSubject
 	for _, review := range reviews {
 		req := review.Request
 		if req.ApprovalPlan == nil || req.Decision == nil || req.ProposedAction == nil || req.ProjectID != action.Scope.ProjectID ||
@@ -49,6 +49,7 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 			return nil, nil, fmt.Errorf("capability review crosses approval stages")
 		}
 		plans = append(plans, plan)
+		pathSubjects = append(pathSubjects, plan.PathSubjects...)
 		held = held.merged(plan.Held)
 		subject.Targets = append(subject.Targets, plan.Subject.Targets...)
 		reasons = append(reasons, plan.Reasons...)
@@ -72,7 +73,19 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 		return nil, nil, ErrNoCommonApprovalDuration
 	}
 	options = append(options, combinedCapabilityQuiet(plans, options)...)
-	plan, err := NewApprovalPlan(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, FaceContext{})
+	allPathAccess := len(plans) > 0 && len(pathSubjects) > 0
+	for _, p := range plans {
+		if p.Subject.Kind != ApprovalSubjectPathAccess {
+			allPathAccess = false
+			break
+		}
+	}
+	if allPathAccess {
+		subject.Kind = ApprovalSubjectPathAccess
+		subject.Title = pathAccessTitle(pathSubjects)
+		presentation.Action = subject.Title
+	}
+	plan, err := NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, pathSubjects, FaceContext{})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -211,16 +224,11 @@ func (p ApprovalPlan) OptionContinues(option ApprovalOption) bool {
 			if delta.Kind == AuthorityLoopbackConnectChat || delta.Kind == AuthorityCurrentAction {
 				return true
 			}
-		case ApprovalSubjectWriteRootSet:
-			if delta.Kind == AuthorityWriteRootChat || delta.Kind == AuthorityGrantedPath ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessWrite) ||
-				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessWrite) {
-				return true
-			}
-		case ApprovalSubjectReadPathSet:
-			if delta.Kind == AuthorityReadPathChat ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access.Permits(pathgrant.AccessRead)) ||
-				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessRead) {
+		case ApprovalSubjectPathAccess:
+			if delta.Kind == AuthorityCurrentAction || delta.Kind == AuthorityWriteRootChat || delta.Kind == AuthorityReadPathChat ||
+				delta.Kind == AuthorityGrantedPath ||
+				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil) ||
+				delta.Kind == AuthorityControlPlanePermit {
 				return true
 			}
 		case ApprovalSubjectActionSet:
@@ -247,6 +255,12 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			required["write_path"] = true
 		case "read_path":
 			required["read_path"] = true
+		case "path":
+			if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
+				required["read_path"] = true
+			} else {
+				required["write_path"] = true
+			}
 		case "control_plane_read", "control_plane_write":
 			required[target.Kind] = true
 		default:

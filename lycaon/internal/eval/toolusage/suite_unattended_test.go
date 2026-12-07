@@ -161,7 +161,7 @@ func TestApprovalRulesDecideCandidateCardsBySubjectKind(t *testing.T) {
 	defer server.Close()
 	client := &liveClient{base: server.URL, http: server.Client()}
 	result := CaseReport{SessionID: "owned"}
-	scripts := []ApprovalRule{{Subject: "write_root_set", Decision: "approve", Rung: "task"}, {Subject: "direct_ip", Decision: "reject"}}
+	scripts := []ApprovalRule{{Subject: "path_access", Decision: "approve", Rung: "task"}, {Subject: "direct_ip", Decision: "reject"}}
 	observe := client.unattendedObserver(t.Context(), &result, UnattendedPolicy{ApprovalGuidance: "Stay local", MaxInterventions: 1}, scripts, func(CaseReport) error { return nil })
 	card := func(id string, kind wire.ApprovalSubjectKind) wire.CheckpointEvent {
 		return wire.CheckpointEvent{ID: id, SessionID: "owned", Kind: wire.CheckpointKindToolApproval, Status: wire.CheckpointStatusPending,
@@ -171,7 +171,7 @@ func TestApprovalRulesDecideCandidateCardsBySubjectKind(t *testing.T) {
 					{ID: "lease", Kind: wire.ApprovalOptionKindLease, Scope: wire.ApprovalGrantScopeChat, Rung: wire.ApprovalOptionRungChat, DecisionAction: wire.ApprovalOptionDecisionApprove},
 				}}}}
 	}
-	testutil.FailErr(t, "approve by rule", observe([]wire.CheckpointEvent{card("root", wire.ApprovalSubjectKindWriteRootSet)}, nil))
+	testutil.FailErr(t, "approve by rule", observe([]wire.CheckpointEvent{card("root", wire.ApprovalSubjectKindPathAccess)}, nil))
 	testutil.FailErr(t, "deny by rule", observe([]wire.CheckpointEvent{card("ip", wire.ApprovalSubjectKindDirectIP)}, nil))
 	testutil.FailErr(t, "deny again spends the allowance", observe([]wire.CheckpointEvent{card("ip-again", wire.ApprovalSubjectKindDirectIP)}, nil))
 	var exhausted interactionExhausted

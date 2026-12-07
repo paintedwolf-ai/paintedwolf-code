@@ -18,18 +18,19 @@ func capabilityPathReview(t *testing.T, read bool) *PreparedApproval {
 
 func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRung) *PreparedApproval {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "state")
-	kind, target, subject := AuthorityWriteRootChat, "write_root", ApprovalSubjectWriteRootSet
-	category := ApprovalGrantCategoryPath
+	path := pathgrant.Canonical(filepath.Join(t.TempDir(), "state"))
+	access := pathgrant.AccessWrite
+	target := "write_root"
+	if read {
+		access = pathgrant.AccessRead
+		target = "read_path"
+	}
 	scope := ApprovalGrantScopeChat
 	title := TitleAllowForThisChat
 	expires := ExpiresWhenChatDeleted
 	if rung == ApprovalRungDay {
 		title = TitleAllowFor1Day
 		expires = ExpiresIn1DayOrChatDeleted
-	}
-	if read {
-		kind, target, subject, category = AuthorityReadPathChat, "read_path", ApprovalSubjectReadPathSet, ApprovalGrantCategoryPath
 	}
 	action := ProposedAction{
 		Invocation: ActionInvocation{
@@ -44,25 +45,28 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 	}
 	grant := ApprovalGrant{
 		ID: "grant_" + target, Scope: scope, ChatSessionID: "session", ProjectID: "project",
-		Predicate: ApprovalGrantPredicate{Category: category, Pattern: path},
-		Title:     title, Coverage: path, GrantedAt: time.Now().UTC(),
+		Predicate: ApprovalGrantPredicate{
+			Category: ApprovalGrantCategoryPath,
+			Pattern:  path,
+			Path:     &pathgrant.Path{Path: path, Access: access, Tree: false},
+		},
+		Title: title, Coverage: path, GrantedAt: time.Now().UTC(),
 		ExpiresWhen: expires, ReaskWhen: "a different path is requested",
 	}
-	delta := ApprovalAuthorityDelta{Kind: kind, Grant: &grant, ChatSessionID: "session"}
+	delta := ApprovalAuthorityDelta{Kind: AuthorityGenericGrant, Grant: &grant}
+	subject := ApprovalSubjectPathAccess
 	if read {
-		delta.ReadPaths = []string{path}
-	} else {
-		delta.WriteRoots = []string{path}
+		_ = subject
 	}
 	decision := &gate.Decision{Primary: api.GateCapabilityWidening, Posture: gate.PostureBalanced,
 		Cited: []gate.Fact{{Gate: api.GateCapabilityWidening, Key: "path", Value: path, Source: "host"}}}
 	primary, cited, reasons := PresentDecision(decision)
-	plan, err := NewApprovalPlan(action, ApprovalStagePreSpawn, ApprovalSubject{Kind: subject, Title: "Allow path access", Targets: []ApprovalTarget{{Kind: target, Label: path}}}, ApprovalPresentation{
+	plan, err := NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, ApprovalSubject{Kind: subject, Title: "Allow path access", Targets: []ApprovalTarget{{Kind: target, Label: path}}}, ApprovalPresentation{
 		Action: "Access path", Impact: path, Gate: primary, Cited: cited,
 	}, reasons, []ApprovalOption{GrantOption(ApprovalGrantOffer{
 		ID: grant.ID, Rung: rung, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage,
 		ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Grant: grant, Authority: []ApprovalAuthorityDelta{delta},
-	})}, FaceContext{})
+	})}, []ApprovalPathSubject{{Path: path, Access: access}}, FaceContext{})
 	testutil.FailErr(t, "build path review", err)
 	return &PreparedApproval{Request: CheckpointRequest{SessionID: "session", ToolCallID: "call", ProjectID: "project", ProposedAction: &action, ApprovalPlan: plan, Decision: decision}}
 }

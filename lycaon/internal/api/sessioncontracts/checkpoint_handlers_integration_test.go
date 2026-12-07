@@ -383,21 +383,21 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 		t.Fatalf("missing device write-root offer: %+v", offers)
 	}
 	primaryGate, cited, reasons := hitl.PresentDecision(writeDecision)
-	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
-		Kind: hitl.ApprovalSubjectWriteRootSet, Title: "Allow write access",
-		Targets: []hitl.ApprovalTarget{{Kind: "write_root", Label: proposed}},
+	plan, err := hitl.NewApprovalPlanWithPathSubjects(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
+		Kind: hitl.ApprovalSubjectPathAccess, Title: "Write outside the project",
+		Targets: []hitl.ApprovalTarget{{Kind: "path", Label: proposed}},
 	}, hitl.ApprovalPresentation{
-		Action: "Sandbox write access", Impact: "Allow writes under this root.",
+		Action: "Write outside the project", Impact: "Allow writes under this root.",
 		Gate: primaryGate, Cited: cited,
-	}, reasons, []hitl.ApprovalOption{hitl.GrantOption(selected)}, hitl.FaceContext{})
-	testutil.FailErr(t, "NewApprovalPlan", err)
+	}, reasons, []hitl.ApprovalOption{hitl.GrantOption(selected)}, []hitl.ApprovalPathSubject{{Path: pathgrant.Canonical(proposed), Access: pathgrant.AccessWrite, Folder: true}}, hitl.FaceContext{})
+	testutil.FailErr(t, "NewApprovalPlanWithPathSubjects", err)
 	dec, err := chkMgr.RequestCheckpoint(t.Context(), hitl.CheckpointRequest{
 		SessionID: sess.ID, Kind: wire.CheckpointKindToolApproval, Type: hitl.DecisionTypeApprove,
 		ToolCallID: "call-wr", ProposedAction: &action, ApprovalPlan: plan,
 	})
 	testutil.FailErr(t, "RequestCheckpoint", err)
 
-	body := `{"kind":"tool_approval","action":"approve","option_id":"` + selected.ID + `"}`
+	body := `{"kind":"tool_approval","action":"approve","option_id":"` + selected.ID + `","path_rungs":[0]}`
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sessions/"+sess.ID+"/checkpoints/"+dec.CheckpointID, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
 	req.Header.Set("Content-Type", "application/json")

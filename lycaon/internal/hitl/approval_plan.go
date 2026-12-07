@@ -37,8 +37,7 @@ const (
 	ApprovalSubjectLocalListen     ApprovalSubjectKind = "local_listen"
 	ApprovalSubjectLoopbackConnect ApprovalSubjectKind = "loopback_connect"
 	ApprovalSubjectDestinationSet  ApprovalSubjectKind = "destination_set"
-	ApprovalSubjectWriteRootSet    ApprovalSubjectKind = "write_root_set"
-	ApprovalSubjectReadPathSet     ApprovalSubjectKind = "read_path_set"
+	ApprovalSubjectPathAccess      ApprovalSubjectKind = "path_access"
 	ApprovalSubjectSecret          ApprovalSubjectKind = "secret"
 	ApprovalSubjectPackageSet      ApprovalSubjectKind = "package_set"
 )
@@ -47,7 +46,7 @@ const (
 var approvalSubjectKinds = []ApprovalSubjectKind{
 	ApprovalSubjectAction, ApprovalSubjectActionSet, ApprovalSubjectSocketSet, ApprovalSubjectDirectIP, ApprovalSubjectProcessControl, ApprovalSubjectCredentialStore, ApprovalSubjectHostExecution,
 	ApprovalSubjectLocalListen, ApprovalSubjectLoopbackConnect, ApprovalSubjectDestinationSet,
-	ApprovalSubjectWriteRootSet, ApprovalSubjectReadPathSet, ApprovalSubjectSecret,
+	ApprovalSubjectPathAccess, ApprovalSubjectSecret,
 	ApprovalSubjectPackageSet,
 }
 
@@ -249,9 +248,8 @@ type ApprovalOption struct {
 	Rung  ApprovalOptionRung `json:"rung"`
 	Scope ApprovalGrantScope `json:"scope,omitempty"`
 	// Group names a second ladder on a two-subject card. Empty is the primary.
-	Group          string `json:"group,omitempty"`
-	DirectoryScope string `json:"directory_scope,omitempty"`
-	Title          string `json:"title"`
+	Group       string `json:"group,omitempty"`
+	Title       string `json:"title"`
 	Coverage       string `json:"coverage"`
 	ExpiresWhen    string `json:"expires_when"`
 	ReaskWhen      string `json:"reask_when"`
@@ -275,10 +273,10 @@ type ApprovalPlan struct {
 	Stage               ApprovalStage        `json:"stage"`
 	Subject             ApprovalSubject      `json:"subject"`
 	Presentation        ApprovalPresentation `json:"presentation"`
-	Reasons             []api.ApprovalGate   `json:"reasons"`
-	Options             []ApprovalOption     `json:"options"`
-	DirectoryScopes     []string             `json:"directory_scopes,omitempty"`
-	RecommendedOptionID string               `json:"recommended_option_id"`
+	Reasons             []api.ApprovalGate    `json:"reasons"`
+	Options             []ApprovalOption      `json:"options"`
+	PathSubjects        []ApprovalPathSubject `json:"path_subjects,omitempty"`
+	RecommendedOptionID string                `json:"recommended_option_id"`
 	// Held names person-held values an approving option would send; while
 	// their chat is locked, each such answer needs the person's verified
 	// presence, which unlocks it.
@@ -307,7 +305,6 @@ func NewApprovalPlan(action ProposedAction, stage ApprovalStage, subject Approva
 		Presentation:        presentation,
 		Reasons:             compactReasons,
 		Options:             sorted,
-		DirectoryScopes:     approvalDirectoryScopes(options),
 		RecommendedOptionID: faceID,
 	}
 	id, err := candidate.canonicalID()
@@ -449,7 +446,7 @@ func GrantOption(offer ApprovalGrantOffer) ApprovalOption {
 	}
 	return ApprovalOption{
 		ID: offer.ID, Kind: ApprovalOptionLease, Rung: offer.Rung, Scope: offer.Scope,
-		Group: offer.Group, DirectoryScope: offer.DirectoryScope, Title: offer.Title, Coverage: offer.Coverage,
+		Group: offer.Group, Title: offer.Title, Coverage: offer.Coverage,
 		ExpiresWhen: offer.ExpiresWhen, ReaskWhen: offer.ReaskWhen,
 		DecisionAction: ApprovalOptionApprove,
 		Disabled:       offer.Disabled, Note: offer.Note,

@@ -191,9 +191,8 @@ type ApprovalGrantOffer struct {
 	ID             string             `json:"id"`
 	Rung           ApprovalOptionRung `json:"rung"`
 	Scope          ApprovalGrantScope `json:"scope"`
-	Group          string             `json:"group,omitempty"`
-	DirectoryScope string             `json:"directory_scope,omitempty"`
-	Title          string             `json:"title"`
+	Group       string             `json:"group,omitempty"`
+	Title       string             `json:"title"`
 	Coverage       string             `json:"coverage"`
 	ExpiresWhen    string             `json:"expires_when"`
 	ReaskWhen      string             `json:"reask_when"`
