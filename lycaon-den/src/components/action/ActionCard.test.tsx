@@ -281,7 +281,9 @@ describe("ActionCard", () => {
   it.each(["activity", "record"])("stops only the live %s job in its owning session", async (source) => {
     const sessionId = "command-stop-" + source;
     const stopBackgroundProcess = vi.fn().mockResolvedValue(undefined);
-    setLycaonClientForTest(stubClient({ stopBackgroundProcess }));
+    // The recorded card prepares its bounded output; keep it pending so only process events drive the control.
+    const getSessionBackgroundProcessOutput = vi.fn(() => new Promise<never>(() => {}));
+    setLycaonClientForTest(stubClient({ stopBackgroundProcess, getSessionBackgroundProcessOutput }));
     const fact = activityFact("launch", { job_handle: "owned-job", phase: "execute", state: "running" });
     const command: ToolPartView = source === "activity"
       ? { ...part(), commandActivity: { fact, members: [fact], calls: [], receiptScopes: [] } }
