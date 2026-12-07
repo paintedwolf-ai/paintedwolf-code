@@ -76,6 +76,7 @@ func TestCheckCoordinatingReadOnlyRender(t *testing.T) {
 	execReader := makeTestReaderWithEffects(t, "implement_overlay_promote", roAndExecEff)
 
 	t.Run("non-CRO state skips check", func(t *testing.T) {
+		t.Parallel()
 		got := checkCoordinatingReadOnlyRender("lbl", "use `edit` here", nonCROState, hoststate.TurnAuthority{Reader: roReader}, []string{"claim"})
 		if len(got) != 0 {
 			t.Fatalf("expected nil violations for non-CRO state, got %v", got)
@@ -83,6 +84,7 @@ func TestCheckCoordinatingReadOnlyRender(t *testing.T) {
 	})
 
 	t.Run("CRO clean render passes", func(t *testing.T) {
+		t.Parallel()
 		got := checkCoordinatingReadOnlyRender("lbl", "read files with `command` only", croState, hoststate.TurnAuthority{Reader: roReader}, nil)
 		if len(got) != 0 {
 			t.Fatalf("expected no violations for clean CRO render, got %v", got)
@@ -90,6 +92,7 @@ func TestCheckCoordinatingReadOnlyRender(t *testing.T) {
 	})
 
 	t.Run("CRO catches mutation mention and claim violations", func(t *testing.T) {
+		t.Parallel()
 		got := checkCoordinatingReadOnlyRender("lbl", "line1\nrun `edit` now", croState, hoststate.TurnAuthority{Reader: roReader}, []string{"claim-viol"})
 		if len(got) != 2 {
 			t.Fatalf("expected 2 violations, got %v", got)
@@ -100,6 +103,7 @@ func TestCheckCoordinatingReadOnlyRender(t *testing.T) {
 	})
 
 	t.Run("CRO catches reader effects mismatch and command_mutation", func(t *testing.T) {
+		t.Parallel()
 		got := checkCoordinatingReadOnlyRender("lbl", "clean text", croState, hoststate.TurnAuthority{Reader: mutReader}, nil)
 		joined := strings.Join(got, "\n")
 		if !strings.Contains(joined, "disagree with state CommandEffects") {
@@ -114,6 +118,7 @@ func TestCheckCoordinatingReadOnlyRender(t *testing.T) {
 	})
 
 	t.Run("CRO catches command_external_exec when excluded", func(t *testing.T) {
+		t.Parallel()
 		got := checkCoordinatingReadOnlyRender("lbl", "clean text", croState, hoststate.TurnAuthority{Reader: execReader}, nil)
 		joined := strings.Join(got, "\n")
 		if !strings.Contains(joined, "holds command_external_exec") {
