@@ -235,7 +235,7 @@ func ContainedFromConfinement(c *confine.Confinement, ok bool) Contained {
 		Egress:            ContainedEgressLabel(c.Network),
 		Roots:             append([]string(nil), c.Roots...),
 		WriteRoots:        writeRoots,
-		ReadRoots:         mergeContainedReadRoots(c.ReadRoots, c.GrantedReadRoots),
+		ReadRoots:         mergeContainedReadRoots(c.ReadRoots, c.GrantedPaths.ReadRoots),
 		SocketPathsDigest: confine.SocketPathsDigest(c.SocketGrants),
 		SocketCount:       len(c.SocketGrants),
 		DirectIP:          c.Network == confine.NetworkDirectIP,
