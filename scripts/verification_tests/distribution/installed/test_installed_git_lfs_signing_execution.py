@@ -162,7 +162,12 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                 ui, checkbox = mock.MagicMock(), mock.MagicMock()
                 git_chip = mock.MagicMock()
                 git_chip.getState.return_value.contains.return_value = False
-                ui.find.side_effect = [git_chip, checkbox, checkbox]
+                panel = mock.MagicMock()
+                ui.find.side_effect = [git_chip, panel]
+                ui.descendants.return_value = [checkbox]
+                ui.api.ROLE_CHECK_BOX = 7
+                checkbox.name = 'Sign commit'
+                checkbox.getRole.return_value = 7
                 ui._x11_session_env.return_value = None
                 checkbox.getState.return_value.contains.side_effect = [False, True]
                 checkbox.queryAction.return_value.nActions = 1
@@ -187,6 +192,20 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                         else:
                             checkbox.queryAction.assert_not_called()
                         self.assertEqual(ui.click.call_args_list, [mock.call('Git'), mock.call('Stage & commit')])
+
+    def test_git_region_requires_a_unique_visible_signing_checkbox(self):
+        ui = mock.MagicMock()
+        ui.api.ROLE_CHECK_BOX = 7
+        wanted = mock.MagicMock(name='sign control')
+        wanted.name = 'Sign commit'
+        wanted.getRole.return_value = 7
+        ui.descendants.return_value = [wanted, wanted]
+        with self.assertRaisesRegex(CaseUnavailable, 'one visible signing checkbox') as failure:
+            desktop_git_lfs_signing._find_signing_checkbox(ui, object())
+        self.assertEqual(failure.exception.observations['git_panel']['signing_checkbox_count'], 2)
+        ui.visible.return_value = False
+        with self.assertRaises(CaseUnavailable):
+            desktop_git_lfs_signing._find_signing_checkbox(ui, object())
 
     def test_desktop_signing_fixture_preserves_a_preexisting_global_config(self):
         with tempfile.TemporaryDirectory() as directory:

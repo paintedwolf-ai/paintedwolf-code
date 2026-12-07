@@ -139,19 +139,21 @@ def _require_ok(result: dict, label: str) -> str:
     return result["stdout"]
 
 
-def _git_panel_observation(ui) -> dict:
-    entries = []
-    try:
-        for _, window in ui.windows():
-            for node in ui.descendants(window):
-                name = node.name
-                if ui.visible(node) and isinstance(name, str) and 0 < len(name) <= 120:
-                    entries.append({'role': int(node.getRole()), 'name': name})
-                    if len(entries) == 36:
-                        return {'visible_controls': entries}
-    except (OSError, ValueError, TypeError, CaseUnavailable):
-        pass
-    return {'visible_controls': entries}
+def _find_signing_checkbox(ui, panel):
+    controls = []
+    matches = []
+    for node in ui.descendants(panel):
+        name, role = node.name, int(node.getRole())
+        visible = ui.visible(node)
+        if isinstance(name, str) and 0 < len(name) <= 120 and len(controls) < 36:
+            controls.append({'role': role, 'name': name, 'showing': visible})
+        if name == 'Sign commit' and role == ui.api.ROLE_CHECK_BOX and visible:
+            matches.append(node)
+    if len(matches) == 1:
+        return matches[0]
+    error = CaseUnavailable('installed Git region did not expose one visible signing checkbox')
+    error.observations = {'git_panel': {'controls': controls, 'signing_checkbox_count': len(matches)}}
+    raise error
 
 
 def _prepare_desktop_change(repo: Path, *, signed: bool) -> tuple[Path, str]:
@@ -169,22 +171,15 @@ def _desktop_commit(ui, git, fixture: Path, message: str, *, signed: bool) -> di
     git_chip = ui.find(ui.api.ROLE_PUSH_BUTTON, 'Git')
     if not git_chip.getState().contains(ui.api.STATE_EXPANDED):
         ui.click('Git')
-    try:
-        checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Sign commit')
-    except CaseUnavailable as error:
-        error.observations = {
-            **getattr(error, 'observations', {}),
-            'git_chip_expanded': bool(git_chip.getState().contains(ui.api.STATE_EXPANDED)),
-            'git_panel': _git_panel_observation(ui),
-        }
-        raise
+    panel = ui.find(ui.api.ROLE_LANDMARK, 'Git')
+    checkbox = _find_signing_checkbox(ui, panel)
     if checkbox.getState().contains(ui.api.STATE_CHECKED):
         raise CaseFailed('installed Git signing control did not default off')
     if signed:
         action = checkbox.queryAction()
         if action.nActions != 1 or action.doAction(0) is not True:
             raise CaseUnavailable('installed Git signing checkbox refused its action')
-        checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Sign commit')
+        checkbox = _find_signing_checkbox(ui, panel)
         if not checkbox.getState().contains(ui.api.STATE_CHECKED):
             raise CaseFailed('installed Git signing checkbox did not enter its checked state')
     ui.fill(ui.api.ROLE_ENTRY, 'Commit message…', message,
