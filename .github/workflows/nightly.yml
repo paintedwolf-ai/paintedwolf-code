@@ -21,7 +21,7 @@ permissions:
 
 # Keep this nonpublishing replay separate from the scheduled nightly.
 concurrency:
-  group: r11-transcript-nightly-diagnostic-${{ inputs.suite }}
+  group: r11-context-reorder-and-pretty-diagnostic-${{ inputs.suite }}
   cancel-in-progress: false
 
 jobs:
