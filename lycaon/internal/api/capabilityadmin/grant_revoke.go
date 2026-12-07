@@ -10,63 +10,58 @@ import (
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/people/personactions"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// revokeGrantByID removes every authority projection sharing the reviewed ID.
+// revokeGrantByID removes the grant from the gate's unified store and records
+// revocation audit rows for socket and direct-IP capabilities.
 func (s *Grants) revokeGrantByID(ctx context.Context, id string) (bool, error) {
+	var prior hitl.ApprovalGrant
+	var hadPrior bool
+	if store, ok := s.Gate.(hitl.CapabilityGrantStore); ok {
+		prior, hadPrior = store.FindGrantByID(id)
+	}
 	stored, err := s.Gate.RevokeGrant(id)
 	if err != nil {
 		return false, err
 	}
-	runtime := s.revokeRuntimeGrant(ctx, id)
-	return stored || runtime, nil
+	if stored && hadPrior {
+		s.recordCapabilityGrantRevoked(ctx, prior)
+	}
+	return stored, nil
 }
 
-func (s *Grants) revokeRuntimeGrant(ctx context.Context, id string) bool {
-	// Granted paths share one ID across runtime and lease projections.
-	revoked := s.GrantedPaths != nil && s.GrantedPaths.RevokeByID(id)
-	if s.Inventory.revokeDirectIPGrant(ctx, id) {
-		revoked = true
+func (s *Grants) recordCapabilityGrantRevoked(ctx context.Context, grant hitl.ApprovalGrant) {
+	if grant.Scope != hitl.ApprovalGrantScopeChat {
+		return
 	}
-	if s.ReadPaths != nil {
-		if _, ok := s.ReadPaths.RevokeByID(id); ok {
-			revoked = true
+	switch {
+	case grant.Predicate.DirectIP != nil:
+		if s.AuthzRecorder != nil {
+			_ = s.AuthzRecorder.AppendCapabilityRecord(ctx, authzledger.CapabilityRecord{
+				SessionID:            grant.ChatSessionID,
+				Action:               authzledger.ActionCapabilityRevoked,
+				Outcome:              authzledger.OutcomeAllowed,
+				ResolvedBy:           authzledger.ResolvedByHuman,
+				ResolverPersonID:     requestscope.ContextCaller(ctx).ID,
+				Tool:                 "settings",
+				AuthorizationSource:  authzledger.AuthorizationSourceHuman,
+				Direct:               true,
+				DeclaredDestinations: append([]string(nil), grant.Predicate.DirectIP.Lease.DeclaredDestinations...),
+			})
 		}
-	}
-	if s.WriteRoots != nil {
-		if _, _, ok := s.WriteRoots.FindByID(id); ok {
-			_, _ = s.WriteRoots.RevokeByID(id)
-			revoked = true
-		}
-	}
-	if s.Listen != nil {
-		if _, _, ok := s.Listen.FindByID(id); ok {
-			_, _ = s.Listen.RevokeByID(id)
-			revoked = true
-		}
-	}
-	if s.Loopback != nil {
-		if _, _, ok := s.Loopback.FindByID(id); ok {
-			_, _ = s.Loopback.RevokeByID(id)
-			revoked = true
-		}
-	}
-	if s.Sockets != nil {
-		if tg, root, ok := s.Sockets.FindByID(id); ok {
-			_, _ = s.Sockets.RevokeByID(id)
-			s.recordSocketRevoked(ctx, root, authzledger.CapabilitySocket{
-				ApprovedPath: tg.ApprovedPath,
-				ResolvedPath: tg.ResolvedPath,
+	case grant.Predicate.Socket != nil || grant.Predicate.Category == hitl.ApprovalGrantCategorySocketPath:
+		for _, t := range grant.SocketTargets() {
+			s.recordSocketRevoked(ctx, grant.ChatSessionID, authzledger.CapabilitySocket{
+				ApprovedPath: t.ApprovedPath,
+				ResolvedPath: t.ResolvedPath,
 				Scope:        "chat",
 			})
-			revoked = true
 		}
 	}
-
-	return revoked
 }
 
 // maxBulkRevokeIDs bounds one bulk revoke request; the panel never holds more

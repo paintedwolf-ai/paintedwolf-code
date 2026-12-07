@@ -191,12 +191,9 @@ func buildControlPlaneCard(
 		File: &gate.FileTarget{Path: binding.Path, Mode: mode, OutsideRoots: true, ProtectedSubject: true},
 	}, gate.PostureStrict)
 	option := hitl.CurrentActionOption()
-	option.Authority = []hitl.ApprovalAuthorityDelta{{
-		Kind:      hitl.AuthorityControlPlanePermit,
-		SessionID: in.identity.SessionID, ToolCallID: in.identity.ToolCallID, ExecutionID: in.identity.ExecutionID,
-		ActionDigest:       digest,
-		ControlPlaneAccess: &hitl.ApprovalControlPlaneAccess{ProjectID: in.identity.ProjectID, NativeRead: in.identity.NativeRead, Binding: binding},
-	}}
+	option.Authority = []hitl.ApprovalAuthorityDelta{
+		hitl.ControlPlaneOnceGrantDelta(in.identity, digest, binding),
+	}
 	subject := hitl.ApprovalSubject{Kind: kind, Title: title, Targets: []hitl.ApprovalTarget{{
 		Kind: "control_plane_" + string(binding.Access), Label: binding.Path, Details: map[string]any{
 			"subject": binding.Subject, "access": binding.Access, "create": binding.EntryIdentity == "",

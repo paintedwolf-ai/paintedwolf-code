@@ -345,10 +345,11 @@ func TestWriteRootPlanAtomicallyCreatesTaskAndDeviceAuthority(t *testing.T) {
 
 	approvals := settings.NewRuleApprovalGate(svc.Approvals, settingstest.EmptySources())
 	writeRootRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRootRT.SetPathGrantsSource(approvals.PathGrants, pathgrant.AccessWrite)
 	srv := api.NewServer(apitest.Dependencies(t, api.Dependencies{Core: api.CoreDependencies{
 		Store: store, Projects: reg, Sessions: session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil),
 		Settings: svc}, Host: api.HostDependencies{Events: hub}, Approvals: api.ApprovalsDependencies{Checkpoints: chkMgr, ApprovalGate: approvals,
-		Authority: capabilityadmin.Authority{WriteRoots: writeRootRT}}}), nil, api.TestAPIToken)
+		Authority: capabilityadmin.Authority{}}}), nil, api.TestAPIToken)
 
 	proposed := filepath.Join(tmp, "shared-cache")
 	testutil.FailErr(t, "create proposed write root", os.MkdirAll(proposed, 0o755))

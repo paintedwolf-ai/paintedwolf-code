@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
 // pathRunGrantCap bounds the unnamed path grants one chat derives while commands run.
@@ -19,12 +19,11 @@ type PathGrantsSource func(session, project string) []pathgrant.Path
 
 // SandboxPathGrantRuntime stores one independent read or write grant set.
 type SandboxPathGrantRuntime struct {
-	guard              sandboxAskGuard[PathChatGrant]
-	pathGrantsMu       sync.RWMutex
-	pathGrants         PathGrantsSource
-	pathAccess         pathgrant.Access
-	controlPlaneMu     sync.Mutex
-	controlPlaneAccess scopedstore.LRU[controlPlaneAccessSlot]
+	guard        sandboxAskGuard[PathChatGrant]
+	pathGrantsMu sync.RWMutex
+	pathGrants   PathGrantsSource
+	pathAccess   pathgrant.Access
+	grantStore   hitl.CapabilityGrantStore
 }
 
 // SetPathGrantsSource connects this runtime to the gate's unified path grant store.

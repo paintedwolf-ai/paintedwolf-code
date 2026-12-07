@@ -30,7 +30,11 @@ func (o ApprovalOption) validateKind() error {
 	reusable := false
 	for _, delta := range o.Authority {
 		switch delta.Kind {
-		case AuthorityGenericGrant, AuthoritySocketChat, AuthorityDirectIPChat, AuthorityWriteRootChat,
+		case AuthorityGenericGrant:
+			if delta.Grant == nil || delta.Grant.Scope != ApprovalGrantScopeOnce {
+				reusable = true
+			}
+		case AuthoritySocketChat, AuthorityDirectIPChat, AuthorityWriteRootChat,
 			AuthorityReadPathChat, AuthorityLocalListenChat, AuthorityLoopbackConnectChat, AuthorityGrantedPath,
 			AuthorityTrustDestination:
 			reusable = true
@@ -191,6 +195,40 @@ func (d ApprovalAuthorityDelta) validate() error {
 			if d.Grant.Predicate.Category != ApprovalGrantCategoryLocalPort || !lp.Valid() {
 				return fmt.Errorf("generic grant local_port predicate is invalid")
 			}
+		}
+		if sock := d.Grant.Predicate.Socket; sock != nil {
+			if (d.Grant.Predicate.Category != ApprovalGrantCategorySocketPath && d.Grant.Predicate.Category != ApprovalGrantCategorySocketCapability) || !sock.Valid() {
+				return fmt.Errorf("generic grant socket predicate is invalid")
+			}
+		}
+		if dip := d.Grant.Predicate.DirectIP; dip != nil {
+			if d.Grant.Predicate.Category != ApprovalGrantCategoryDirectIP || !dip.Valid() {
+				return fmt.Errorf("generic grant direct_ip predicate is invalid")
+			}
+		}
+		if cp := d.Grant.Predicate.ControlPlane; cp != nil {
+			if d.Grant.Predicate.Category != ApprovalGrantCategoryControlPlane || d.Grant.Scope != ApprovalGrantScopeOnce || !cp.Valid() {
+				return fmt.Errorf("generic grant control_plane predicate is invalid")
+			}
+			if cp.NativeRead && (cp.Binding.Access != confine.AccessRead || d.Grant.Permit == nil || d.Grant.Permit.Identity.ExecutionID == "") {
+				return fmt.Errorf("generic grant control_plane native read requires execution identity")
+			}
+		}
+		if h := d.Grant.Predicate.Host; h != nil {
+			if d.Grant.Predicate.Category != ApprovalGrantCategoryHost || !h.Valid() {
+				return fmt.Errorf("generic grant host predicate is invalid")
+			}
+		}
+		if d.Grant.Scope == ApprovalGrantScopeOnce {
+			if d.Grant.Permit == nil || !d.Grant.Permit.Valid() {
+				return fmt.Errorf("once grant requires a valid permit binding")
+			}
+			if d.Grant.Predicate.Category == ApprovalGrantCategoryDirectIP &&
+				(strings.TrimSpace(d.Grant.Permit.RequestDigest) == "" || strings.TrimSpace(d.Grant.Permit.ConfinementDigest) == "") {
+				return fmt.Errorf("direct-IP once grant requires request and confinement digests")
+			}
+		} else if d.Grant.Permit != nil {
+			return fmt.Errorf("permit binding is valid only on once grants")
 		}
 	case AuthoritySocketPermit, AuthoritySocketChat:
 		if strings.TrimSpace(d.ActionDigest) == "" || len(d.Sockets) == 0 {

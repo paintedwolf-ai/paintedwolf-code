@@ -26,74 +26,144 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+// TestRevokeApprovalRemovesEveryProjection verifies I8 for every capability kind:
+// one approval installs one grant, listed once, and revocation removes authority
+// at its enforcement point (path, local_port, socket, direct_ip, host).
 func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
-	for _, kind := range []hitl.AuthorityDeltaKind{
-		hitl.AuthorityGrantedPath, hitl.AuthorityReadPathChat, hitl.AuthorityWriteRootChat,
-		hitl.AuthorityLocalListenChat, hitl.AuthorityLoopbackConnectChat,
-		hitl.AuthoritySocketChat, hitl.AuthorityDirectIPChat,
+	for _, category := range []string{
+		hitl.ApprovalGrantCategoryPath,
+		hitl.ApprovalGrantCategoryLocalPort,
+		hitl.ApprovalGrantCategorySocketPath,
+		hitl.ApprovalGrantCategoryDirectIP,
+		hitl.ApprovalGrantCategoryHost,
 	} {
-		t.Run(string(kind), func(t *testing.T) {
+		t.Run(category, func(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create approval store", err)
 			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+			t.Cleanup(gate.Close)
 			handler := New(&httpio.Responder{}, withHost(t, Deps{
 				Settings: &settings.Service{Approvals: store}, Gate: gate,
-				Authority: Authority{
-					GrantedPaths: grantedpath.NewRuntime(),
-					ReadPaths:    approvalstate.NewSandboxPathGrantRuntime(),
-					WriteRoots:   approvalstate.NewSandboxPathGrantRuntime(),
-					Listen:       approvalstate.NewSandboxPortGrantRuntime(),
-					Loopback:     approvalstate.NewSandboxPortGrantRuntime(),
-					Sockets:      approvalstate.NewSocketCapabilityRuntime(),
-					DirectIP:     approvalstate.NewDirectIPCapabilityRuntime(),
-				},
 			}))
 			s := &handler
-			path := filepath.Join(t.TempDir(), "outside")
-			socket := confine.SocketGrant{ApprovedPath: path, ResolvedPath: path}
+
+			// Views over the ONE gate store.
+			grantedRT := grantedpath.NewRuntime()
+			grantedRT.SetPathGrantsSource(gate.PathGrants)
+			writeRT := approvalstate.NewSandboxPathGrantRuntime()
+			writeRT.SetPathGrantsSource(gate.PathGrants, pathgrant.AccessWrite)
+			listenRT := approvalstate.NewSandboxPortGrantRuntime()
+			listenRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionListen)
+			socketsRT := approvalstate.NewSocketCapabilityRuntime(gate)
+			directIPRT := approvalstate.NewDirectIPCapabilityRuntime(gate)
+
+			path := pathgrant.Canonical(filepath.Join(t.TempDir(), "outside"))
+			lease := hitl.DirectIPLease{
+				ActionDigest: "action", RequestDigest: "request", ConfinementDigest: "confinement",
+				ChatConfinementDigest: "roots:direct",
+			}
+			hostAction := hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{Tool: "network", Args: map[string]any{"host": "api.example.test"}},
+				Scope:      hitl.ActionScope{SessionID: "chat-a", RootSessionID: "chat-a"},
+			}
+
+			var socket confine.SocketGrant
 			var owner *socketref.Lease
-			if kind == hitl.AuthoritySocketChat {
+			grant := hitl.ApprovalGrant{
+				ID: "grant_shared", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-a",
+			}
+			switch category {
+			case hitl.ApprovalGrantCategoryPath:
+				grant.Predicate = hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryPath, Pattern: path,
+					Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessWrite, Tree: true},
+				}
+			case hitl.ApprovalGrantCategoryLocalPort:
+				grant.Predicate = hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "19001 (listen)",
+					LocalPort: &hitl.LocalPort{Port: 19001, Listen: true},
+				}
+			case hitl.ApprovalGrantCategorySocketPath:
 				root, err := os.MkdirTemp("/tmp", "rv-") //nolint:usetesting // Kernel Unix socket addresses are bounded.
 				testutil.FailErr(t, "revocation socket directory", err)
 				t.Cleanup(func() { _ = os.RemoveAll(root) })
 				t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(root, "state"))
-				path = filepath.Join(root, "service")
-				listener, err := net.Listen("unix", path)
+				sockPath := filepath.Join(root, "service")
+				listener, err := net.Listen("unix", sockPath)
 				testutil.FailErr(t, "revocation listener", err)
 				t.Cleanup(func() { _ = listener.Close() })
-				socket, err = confine.ResolveSocketRequest(path)
+				socket, err = confine.ResolveSocketRequest(sockPath)
 				testutil.FailErr(t, "revocation socket target", err)
-				owner, err = socketref.Capture(path)
+				owner, err = socketref.Capture(sockPath)
 				testutil.FailErr(t, "revocation reference", err)
 				t.Cleanup(owner.Close)
 				socket.Binding = owner.Binding()
+				grant.ApprovedPath = socket.ApprovedPath
+				grant.ResolvedPath = socket.ResolvedPath
+				grant.Binding = socket.Binding
+				grant.Predicate = hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategorySocketPath, Pattern: socket.ApprovedPath,
+					Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{
+						ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding,
+					}}},
+				}
+			case hitl.ApprovalGrantCategoryDirectIP:
+				grant.Predicate = hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: lease.ChatConfinementDigest,
+					DirectIP: &hitl.DirectIPSubject{Lease: lease},
+				}
+			case hitl.ApprovalGrantCategoryHost:
+				hs := hitl.HostSubjectFromPattern("*.example.test")
+				grant.Predicate = hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryHost, Pattern: "*.example.test",
+					Host: &hs,
+				}
 			}
-			grant := hitl.ApprovalGrant{
-				ID: "grant_shared", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-a",
-				Predicate: hitl.ApprovalGrantPredicate{Category: "path", Pattern: path},
-			}
-			delta := hitl.ApprovalAuthorityDelta{
-				Kind: kind, Grant: &grant, ChatSessionID: "chat-a",
-				GrantedPath: &hitl.GrantedPathDelta{Path: path, Access: pathgrant.AccessWrite},
-				ReadPaths:   []string{path}, WriteRoots: []string{path},
-				ListenPorts: []uint16{19001}, ConnectPorts: []uint16{19002},
-				Sockets:       []hitl.ApprovalSocketTarget{{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding}},
-				DirectIPLease: &hitl.DirectIPLease{ActionDigest: "action", RequestDigest: "request", ConfinementDigest: "confinement"},
-			}
+
 			option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
-				{Kind: hitl.AuthorityGenericGrant, Grant: &grant}, delta,
+				{Kind: hitl.AuthorityGenericGrant, Grant: &grant},
 			}}
 			_, err = s.Installation.InstallApprovalOption(t.Context(), "checkpoint-a", option)
-			testutil.FailErr(t, "install all projections", err)
+			testutil.FailErr(t, "install grant", err)
 			if owner != nil {
 				owner.Close()
 			}
-			if approvalRuntimeCount(s) != 1 {
-				t.Fatal("missing runtime authority before revoke")
+
+			// Listed exactly once in Saved approvals.
+			listed := s.Inventory.approvalGrants("chat-a")
+			if len(listed) != 1 || listed[0].ID != "grant_shared" {
+				t.Fatalf("listed grants before revoke = %+v, want 1 grant_shared", listed)
 			}
-			if len(gate.ListGrants("chat-a")) != 1 {
-				t.Fatal("missing lease projection before revoke")
+
+			// Enforcement point sees authority before revoke.
+			switch category {
+			case hitl.ApprovalGrantCategoryPath:
+				if _, ok := grantedRT.Covers("chat-a", "", path, grantedpath.ModeWrite); !ok {
+					t.Fatal("path enforcement missing before revoke")
+				}
+				if len(writeRT.SessionWriteRoots("chat-a")) != 1 {
+					t.Fatal("write root view missing before revoke")
+				}
+			case hitl.ApprovalGrantCategoryLocalPort:
+				ok, ports := listenRT.SessionPorts("chat-a")
+				if !ok || len(ports) != 1 || ports[0] != 19001 {
+					t.Fatalf("port enforcement = (%v, %v), want (true, [19001])", ok, ports)
+				}
+			case hitl.ApprovalGrantCategorySocketPath:
+				if len(socketsRT.AppliedGrants("chat-a")) != 1 {
+					t.Fatal("socket enforcement missing before revoke")
+				}
+			case hitl.ApprovalGrantCategoryDirectIP:
+				if !directIPRT.LeaseCovers("chat-a", lease) {
+					t.Fatal("direct-IP enforcement missing before revoke")
+				}
+			case hitl.ApprovalGrantCategoryHost:
+				if !gate.GrantCovers(hostAction) {
+					t.Fatal("host egress enforcement missing before revoke")
+				}
 			}
+
+			// Revoke via HTTP handler.
 			req := httptest.NewRequest(http.MethodPost, "/v1/approval-grants/revoke", strings.NewReader(`{"ids":["grant_shared"]}`))
 			req.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()
@@ -103,19 +173,41 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 			if response.Code != http.StatusOK || len(result.Results) != 1 || !result.Results[0].Revoked {
 				t.Fatalf("revoke status %d: %s", response.Code, response.Body.String())
 			}
-			if len(gate.ListGrants("chat-a")) != 0 {
-				t.Fatal("one revocation left the lease active")
+
+			// Listed zero times after revoke, and enforcement point refuses.
+			if len(s.Inventory.approvalGrants("chat-a")) != 0 {
+				t.Fatal("one revocation left the grant listed")
 			}
-			if approvalRuntimeCount(s) != 0 {
-				t.Fatal("one revocation left runtime authority active")
-			}
-			if owner != nil {
+			switch category {
+			case hitl.ApprovalGrantCategoryPath:
+				if _, ok := grantedRT.Covers("chat-a", "", path, grantedpath.ModeWrite); ok {
+					t.Fatal("path enforcement active after revoke")
+				}
+				if len(writeRT.SessionWriteRoots("chat-a")) != 0 {
+					t.Fatal("write root view active after revoke")
+				}
+			case hitl.ApprovalGrantCategoryLocalPort:
+				if ok, _ := listenRT.SessionPorts("chat-a"); ok {
+					t.Fatal("port enforcement active after revoke")
+				}
+			case hitl.ApprovalGrantCategorySocketPath:
+				if len(socketsRT.AppliedGrants("chat-a")) != 0 {
+					t.Fatal("socket enforcement active after revoke")
+				}
 				borrowed, err := socket.Binding.Acquire()
 				if !errors.Is(err, socketref.ErrUnbound) {
 					if borrowed != nil {
 						borrowed.Close()
 					}
 					t.Fatalf("revocation retained socket object: %v", err)
+				}
+			case hitl.ApprovalGrantCategoryDirectIP:
+				if directIPRT.LeaseCovers("chat-a", lease) {
+					t.Fatal("direct-IP enforcement active after revoke")
+				}
+			case hitl.ApprovalGrantCategoryHost:
+				if gate.GrantCovers(hostAction) {
+					t.Fatal("host egress enforcement active after revoke")
 				}
 			}
 		})
@@ -164,11 +256,4 @@ func withHost(t *testing.T, deps Deps) Deps {
 	deps.Checkpoints, deps.Projects, deps.Store = fill.Checkpoints, fill.Projects, fill.Store
 	deps.ApprovalDecisions, deps.Gate, deps.Settings = fill.ApprovalDecisions, fill.ApprovalGate, fill.Settings
 	return deps
-}
-
-func approvalRuntimeCount(s *Handler) int {
-	return len(s.Installation.GrantedPaths.List("chat-a")) + len(s.Installation.ReadPaths.ListChatGrants("chat-a")) +
-		len(s.Installation.WriteRoots.ListChatGrants("chat-a")) + len(s.Installation.Listen.ListChatGrants("chat-a")) +
-		len(s.Installation.Loopback.ListChatGrants("chat-a")) + len(s.Installation.Sockets.ListChatGrants("chat-a")) +
-		len(s.Installation.DirectIP.ListChatGrants("chat-a"))
 }

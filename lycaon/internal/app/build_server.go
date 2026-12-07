@@ -89,9 +89,7 @@ func (b *serveBuilder) wireServer() error {
 		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities, SecretSpans: b.security.Spans,
 		Checkpoints: b.sessions.Checkpoints, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
 		Authority: capabilityadmin.Authority{
-			DirectIP: b.security.DirectIP, GrantedPaths: b.sessions.GrantedPath, Listen: b.sessions.SandboxListen,
-			Loopback: b.sessions.SandboxLoopback, ReadPaths: b.sessions.SandboxReadPath, WriteRoots: b.sessions.SandboxWriteRoot,
-			Sockets: b.security.Sockets, ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
+			ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
 		}}, Scans: api.ScansDependencies{
 		ScanCoordinator: b.scanning.Coordinator, ScannerRegistry: b.scanning.Registry, ScanCadence: b.scanning.Cadence,
 		GateRepeatLedger: b.sessions.GateRepeat, PublishDetections: b.security.Detections.Publish}, Workflow: api.WorkflowDependencies{Branches: b.workerRuntime.Queue.Branches,

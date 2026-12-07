@@ -17,6 +17,7 @@ import (
 type ApprovalGrantScope string
 
 const (
+	ApprovalGrantScopeOnce    ApprovalGrantScope = "once"
 	ApprovalGrantScopeChat    ApprovalGrantScope = "chat"
 	ApprovalGrantScopeProject ApprovalGrantScope = "project"
 	ApprovalGrantScopeDevice  ApprovalGrantScope = "device"
@@ -24,10 +25,14 @@ const (
 
 // ApprovalGrantPredicate is a host-derived reuse predicate.
 type ApprovalGrantPredicate struct {
-	Category  string          `json:"category"`
-	Pattern   string          `json:"pattern"`
-	Path      *pathgrant.Path `json:"path,omitempty,omitzero" yaml:"path,omitempty"`
-	LocalPort *LocalPort      `json:"local_port,omitempty,omitzero" yaml:"local_port,omitempty"`
+	Category     string                      `json:"category"`
+	Pattern      string                      `json:"pattern"`
+	Path         *pathgrant.Path             `json:"path,omitempty,omitzero" yaml:"path,omitempty"`
+	LocalPort    *LocalPort                  `json:"local_port,omitempty,omitzero" yaml:"local_port,omitempty"`
+	Socket       *SocketSubject              `json:"socket,omitempty,omitzero" yaml:"socket,omitempty"`
+	DirectIP     *DirectIPSubject            `json:"direct_ip,omitempty,omitzero" yaml:"direct_ip,omitempty"`
+	ControlPlane *ApprovalControlPlaneAccess `json:"control_plane,omitempty,omitzero" yaml:"-"`
+	Host         *HostSubject                `json:"host,omitempty,omitzero" yaml:"host,omitempty"`
 }
 
 // ApprovalGrantCategoryPath covers filesystem path access grants.
@@ -69,6 +74,9 @@ const ApprovalGrantCategoryEgressCommand = "egress_command"
 
 // ApprovalGrantCategoryLocalPort covers local-network port grants (listen and/or connect).
 const ApprovalGrantCategoryLocalPort = "local_port"
+
+// ApprovalGrantCategoryControlPlane covers one-use control-plane access permits.
+const ApprovalGrantCategoryControlPlane = "control_plane"
 
 // ApprovalGrantWitness is the attached jail a grant was offered under.
 type ApprovalGrantWitness struct {
@@ -119,6 +127,25 @@ type ApprovalGrant struct {
 	OwnerOperationID string `json:"-"`
 	// DirectoryIdentity binds a created-directory chat grant to its realized inode.
 	DirectoryIdentity string `json:"-" yaml:"-"`
+	// Permit binds a scope=once grant to one exact invocation and its digests.
+	Permit *PermitBinding `json:"permit,omitempty,omitzero" yaml:"-"`
+}
+
+// SocketTargets returns the grant's socket targets from Predicate.Socket or legacy top-level fields.
+func (g ApprovalGrant) SocketTargets() []ApprovalSocketTarget {
+	if g.Predicate.Socket != nil && len(g.Predicate.Socket.Targets) > 0 {
+		out := make([]ApprovalSocketTarget, len(g.Predicate.Socket.Targets))
+		copy(out, g.Predicate.Socket.Targets)
+		return out
+	}
+	if strings.TrimSpace(g.ApprovedPath) != "" && strings.TrimSpace(g.ResolvedPath) != "" {
+		return []ApprovalSocketTarget{{
+			ApprovedPath: strings.TrimSpace(g.ApprovedPath),
+			ResolvedPath: strings.TrimSpace(g.ResolvedPath),
+			Binding:      g.Binding,
+		}}
+	}
+	return nil
 }
 
 // Granted reports whether the grant names the person or policy that approved it.
@@ -129,9 +156,9 @@ func (g ApprovalGrant) Granted() bool {
 // DayRungTTLSeconds is the one-day rung lifetime.
 const DayRungTTLSeconds = 24 * 60 * 60
 
-// TimeBounded includes chat lifetime and explicit expiry, independently of scope.
+// TimeBounded includes once, chat lifetime, and explicit expiry, independently of scope.
 func (g ApprovalGrant) TimeBounded() bool {
-	return g.Scope == ApprovalGrantScopeChat || g.TTLSeconds > 0
+	return g.Scope == ApprovalGrantScopeOnce || g.Scope == ApprovalGrantScopeChat || g.TTLSeconds > 0
 }
 
 // ValidateDurableIdentity requires project_id on a project-scoped grant.
@@ -139,6 +166,13 @@ func (g ApprovalGrant) ValidateDurableIdentity() error {
 	if g.Predicate.Category == ApprovalGrantCategorySocketPath {
 		if err := g.Binding.ValidateShape(); err != nil {
 			return err
+		}
+		if g.Predicate.Socket != nil {
+			for _, target := range g.Predicate.Socket.Targets {
+				if err := target.Binding.ValidateShape(); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if err := ValidateElevatedEffects(g.ElevatedEffects); err != nil {

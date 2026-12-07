@@ -100,9 +100,9 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	testutil.FailErr(t, "restart approval store", err)
 	defer approvals.Close()
 	gate := settings.NewRuleApprovalGate(approvals, settingstest.EmptySources())
-	runtime := approvalstate.NewSocketCapabilityRuntime()
+	runtime := approvalstate.NewSocketCapabilityRuntime(gate)
 	defer runtime.Close()
-	installer := &Installation{Gate: gate, Sockets: runtime, authorityMu: &sync.Mutex{}}
+	installer := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	restarted.Authority.SetApprovalAuthorityInstaller(installer)
 	freshGrant, freshOwner := capture()
 	defer freshOwner.Close()

@@ -89,6 +89,11 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
 		readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
 	}
+	grantStore, _ := deps.Execution.Host.Authority.ApprovalGate().(hitl.CapabilityGrantStore)
+	if grantStore != nil {
+		writeRootRT.SetGrantStore(grantStore)
+		readPathRT.SetGrantStore(grantStore)
+	}
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	r.SandboxListen = listenRT
 	r.Manager.SetSandboxListenRuntime(listenRT)
@@ -165,7 +170,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	deps.Execution.Host.Authority.SetLocalNetworkGate(localNetBroker)
 	toolApprovalRT := wireAskSpamGuards(r, deps.Execution.Host.Authority)
 	if deps.SettingsService != nil {
-		if err := deps.Security.BuildExceptional(ctx, deps.Execution.Host.Executor.Capabilities, deps.SettingsService.Approvals, deps.Execution.Host.Authority.ApprovalsDisabled, r.Manager.Resources, deps.Security.Authority.Recorder, r.Manager.Chats.Protection.SetDirectIPReconstructHook); err != nil {
+		if err := deps.Security.BuildExceptional(ctx, deps.Execution.Host.Executor.Capabilities, deps.SettingsService.Approvals, grantStore, deps.Execution.Host.Authority.ApprovalsDisabled, r.Manager.Resources, deps.Security.Authority.Recorder, r.Manager.Chats.Protection.SetDirectIPReconstructHook); err != nil {
 			return err
 		}
 		sockets := deps.Security.Sockets

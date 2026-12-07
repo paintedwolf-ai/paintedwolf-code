@@ -143,9 +143,16 @@ func (s *SQLStore) eachChatGrant(ctx context.Context, state toolcontract.ReviewS
 				}
 			}
 			if grant.Delta.Grant != nil {
-				if grant.Delta.Grant.Predicate.Category == ApprovalGrantCategorySocketPath {
+				if grant.Delta.Grant.Predicate.Category == ApprovalGrantCategorySocketPath || grant.Delta.Grant.Predicate.Socket != nil {
 					if err := grant.Delta.Grant.Binding.ValidateShape(); err != nil {
 						return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
+					}
+					if grant.Delta.Grant.Predicate.Socket != nil {
+						for _, target := range grant.Delta.Grant.Predicate.Socket.Targets {
+							if err := target.Binding.ValidateShape(); err != nil {
+								return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
+							}
+						}
 					}
 				}
 				if err := ValidateElevatedEffects(grant.Delta.Grant.ElevatedEffects); err != nil {
@@ -237,11 +244,17 @@ func (m *ApprovalAuthority) restoreChatGrant(ctx context.Context, grant ChatGran
 		option.Authority = append(option.Authority, rebased)
 	}
 	for _, delta := range option.Authority {
-		if delta.Kind != AuthoritySocketChat {
+		var targets []ApprovalSocketTarget
+		switch {
+		case delta.Kind == AuthoritySocketChat:
+			targets = delta.Sockets
+		case delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Socket != nil:
+			targets = delta.Grant.Predicate.Socket.Targets
+		default:
 			continue
 		}
 		unavailable := socketref.Platform().Command == socketref.NoRealization && socketref.Platform().Native == socketref.NoRealization
-		for _, target := range delta.Sockets {
+		for _, target := range targets {
 			if confine.RevalidateSocketGrant(confine.SocketGrant{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding}) != nil {
 				unavailable = true
 			}

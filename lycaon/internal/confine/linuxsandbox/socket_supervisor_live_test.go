@@ -180,15 +180,15 @@ func approveSupervisorSocket(t *testing.T, ctx context.Context, workspace, path 
 	t.Cleanup(func() {
 		testutil.FailErr(t, "stop supervisor checkpoints", checkpoints.StopExpiryTimers(context.Background()))
 	})
-	runtime := approvalstate.NewSocketCapabilityRuntime()
-	t.Cleanup(runtime.Close)
 	store, err := settings.NewApprovalStoreAt(filepath.Join(filepath.Dir(path), "approvals.yaml"))
 	testutil.FailErr(t, "supervisor approval store", err)
 	t.Cleanup(store.Close)
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	runtime := approvalstate.NewSocketCapabilityRuntime(approvalGate)
+	t.Cleanup(runtime.Close)
 	deps := apitestdeps.Deps{Database: database, Checkpoints: checkpoints, ApprovalGate: approvalGate, Settings: &settings.Service{Approvals: store}}
 	apitestdeps.Fill(t, &deps)
-	handler := capabilityadmin.New(&httpio.Responder{}, capabilityadmin.Deps{Checkpoints: checkpoints, Gate: approvalGate, Settings: deps.Settings, Store: deps.Store, Projects: deps.Projects, Authority: capabilityadmin.Authority{ApprovalDecisions: deps.ApprovalDecisions, Sockets: runtime}})
+	handler := capabilityadmin.New(&httpio.Responder{}, capabilityadmin.Deps{Checkpoints: checkpoints, Gate: approvalGate, Settings: deps.Settings, Store: deps.Store, Projects: deps.Projects, Authority: capabilityadmin.Authority{ApprovalDecisions: deps.ApprovalDecisions}})
 	checkpoints.Authority.SetApprovalAuthorityInstaller(handler.Installation)
 	grant, err := confine.ResolveSocketRequest(path)
 	testutil.FailErr(t, "resolve approval target", err)
