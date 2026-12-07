@@ -189,5 +189,7 @@ describe("watch coverage notification via workspace resync", () => {
     expect(css).toContain("text-overflow: ellipsis");
     expect(editorTsx).toContain("den-files-editor__status-detail--actionable");
     expect(editorTsx).toContain('data-testid="files-editor-status-note"');
+    expect(editorTsx).toContain("data-tip={!props.updatedNote && !props.definitionNotice ? (props.observationNotice ?? undefined) : undefined}");
+    expect(editorTsx).not.toContain("title={!props.updatedNote");
   });
 });
