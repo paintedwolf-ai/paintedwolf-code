@@ -1,4 +1,3 @@
-import { stubClient } from "../../test/client-fixture.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { activityFact } from "../../test/command-activity-fixtures.ts";
 import { createSignal, flush } from "solid-js";
