@@ -14566,11 +14566,6 @@ export interface components {
              * @description Attached root the save lands on; omitted searches every root primary-first
              */
             root_id: string;
-            /**
-             * Format: uuid
-             * @description Worker workspace selector; always refused with 403 source_read_only.
-             */
-            workspace_key?: string;
             /** @description Full replacement UTF-8 editor text without a byte-order mark. Decoded text is bounded to 8 MiB to allow UTF-16 expansion; the encoded file, including its byte-order mark, must fit 4 MiB. The JSON envelope permits escaping of the full supported content. */
             content: string;
             /**
@@ -23071,6 +23066,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Worker workspace selector; always refused with 403 source_read_only. */
+                workspace_key?: string;
             };
             header?: never;
             path: {

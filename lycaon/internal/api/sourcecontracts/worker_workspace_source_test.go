@@ -232,8 +232,11 @@ func TestWorkerSourceD21ErrorRowsAndReadOnlyMutations(t *testing.T) {
 			path   string
 			body   any
 		}{
-			{"PUT /source", http.MethodPut, "/v1/projects/" + p.ID + "/source", wire.PutProjectSourceRequest{
-				OperationID: opID, Path: "a.txt", RootID: rootID, WorkspaceKey: workspaceKey, Content: "x", Encoding: wire.SourceEncodingUTF8, BaseSHA256: "abc",
+			{"PUT /source query", http.MethodPut, "/v1/projects/" + p.ID + "/source?workspace_key=" + workspaceKey, wire.PutProjectSourceRequest{
+				OperationID: opID, Path: "a.txt", RootID: rootID, Content: "x", Encoding: wire.SourceEncodingUTF8, BaseSHA256: "abc",
+			}},
+			{"PUT /source body", http.MethodPut, "/v1/projects/" + p.ID + "/source", map[string]any{
+				"operation_id": opID, "path": "a.txt", "root_id": rootID, "workspace_key": workspaceKey, "content": "x", "encoding": wire.SourceEncodingUTF8, "base_sha256": "abc",
 			}},
 			{"POST /source create", http.MethodPost, "/v1/projects/" + p.ID + "/source", wire.CreateProjectSourceEntryRequest{
 				OperationID: opID, Path: "new.txt", Kind: "file", RootID: rootID, WorkspaceKey: workspaceKey,

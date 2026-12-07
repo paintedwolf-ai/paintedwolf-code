@@ -246,6 +246,13 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - name: workspace_key
+        in: query
+        required: false
+        description: Worker workspace selector; always refused with 403 source_read_only.
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:

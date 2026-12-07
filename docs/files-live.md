@@ -100,6 +100,8 @@ Durable file operations (`/source/operations`) report themselves on a separate `
 
 The batch is delivered at project scope and carries `workspace_kind` (`project` or `worker`) plus the physical `workspace_id`. Workspace kind selects the projection class; workspace id selects the exact tree or buffer. A `session_id` or `worker_id` on an individual change attributes its producer and never determines its location, so a worker overlay cannot invalidate an identically named path in the project tree. Delivery is at-least-once and batches coalesce, so Den treats the event as invalidation, not as document state or a count of writes.
 
+For the **Workers** section in Files (`SourceViewFrame.sections`), disclosed private working lanes refresh their listing and structured divergence marks only on typed triggers—disclosure, worker-kind `source_changed` events for that binding, round completion, and incarnation change—never by polling. Switching chats replaces the worker namespace whenever the selected chat family's worker descriptors (`workspace_key`, `incarnation`, `state`) differ, even if outside locations are unchanged. Human Files browsing, reads, navigation resolution, and view reports lease existing branches with `touch: false` so inspecting a worker's files never renews retention or triggers materialization; only explicit **Restore**, checkpoint/evidence/history actions, and promotion may rebuild a branch.
+
 ```mermaid
 flowchart TD
     write["Foreign write<br/>(agent tool, other editor)"] --> host["Host converges to latest<br/>observable state"]

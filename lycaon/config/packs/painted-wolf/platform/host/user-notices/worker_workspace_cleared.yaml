@@ -1,0 +1,13 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - restorable
+title: Worker workspace cleared
+message: >-
+  This worker's workspace was cleared to save space. Restore it to browse or
+  read its files again.
+suggested_action: Restore the worker workspace from Files or the worker link.
+scenarios:
+  - id: default
+    vars: {}

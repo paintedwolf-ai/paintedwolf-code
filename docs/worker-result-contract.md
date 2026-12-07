@@ -12,7 +12,7 @@ The contract separates three layers:
 |---|---|---|
 | Worker report | worker, validated and bounded by host | findings, summary, requested decision, claimed outcome |
 | Host proof | execution, workspace, and evidence records | actual changed paths, receipts, revisions, artifacts, merge state |
-| Parent projection | parent session | one repairable task card that the coordinator and Den consume |
+| Parent projection | parent session | one repairable round-starting tool result row that the coordinator and Den consume |
 
 The worker may explain its work. It may not certify facts the host can observe directly.
 
@@ -34,7 +34,7 @@ flowchart LR
     W --> F[Worker delivers or pauses]
     F --> V[Host validates report and proof]
     V -->|delivered| T[Commit immutable result handle]
-    T --> P[Project parent worker card and notice]
+    T --> P[Project parent round result row]
     V -->|asking| H[Hold round with decision request]
     P --> S[Promote, reject, shelve, review, or instruct next round]
 ```
@@ -43,13 +43,13 @@ Worker identity (parent session, worker name, child session, and agent role) is 
 
 ## Parent projection, briefings, and dispositions
 
-Each worker has one card in Den's parent projection, folding rounds, collaboration messages, blocking questions, and dispositions chronologically while keeping each round's `task` or `instruct_worker` row linked to the immutable result handle it produced. The card displays the worker's latest result summary, while briefings are keyed by `result_id` (`worker_result` briefing target) so each delivered round keeps its own briefing and earlier results remain reachable from worker history.
+Each coordinator worker tool call (`task`, `instruct_worker`, `worker_cancel`, `answer_decision`, `shelve_overlay`, `wait`, `worker_history`, and historical `delegate_dispatch`) appears in Den's parent transcript as an ordinary Activities entry at its call position, using host-stated action descriptors without binding to the live roster. Only round-starting rows (`task`, `delegate_dispatch`, and `instruct_worker` calls that started a round) update in place when the host rewrites the tool message with `worker_summary` and the completion envelope; briefings remain keyed by `result_id` (`worker_result` briefing target) so each delivered round keeps its own briefing. The Workers tab (`GET /v1/workers?scope=family`) and worker detail (`rounds` list) present each worker's full chronological rounds, evidence, changed paths, dispositions, and blocking checkpoints.
 
 For write results, the host tracks disposition (`open`, `landed`, `rejected`, or `shelved`) alongside accounting. Promoting a result marks it `landed` and schedules workspace refresh before the worker's next round; `reject_overlay` marks it `rejected` and resets the workspace to current source; `shelve_overlay` marks it `shelved` with a recorded reason, accounting for the result without landing or discarding the branch until a later round starts.
 
 `request_decision` is not a terminal result. It holds the active round in `asking`, records the attempt as suspended, and delivers a repairable parent checkpoint. Answering with `answer_decision` by worker name resumes the same round; only round settlement (`complete_leg`, failure, or cancellation) mints a terminal result handle.
 
-A dispatch rejected before enqueue may remain verbose-only because no worker ran. Once a job is admitted, its outcome is normal transcript history even when it fails, is canceled, or needs a decision.
+A dispatch rejected before enqueue stays visible in normal chat as its refusal row, and is not listed as a worker in the Workers tab because no worker job ran. Once a job is admitted, its outcome is normal transcript history even when it fails, is canceled, or needs a decision.
 
 ## Cancellation and retry
 
@@ -193,14 +193,14 @@ The worker result proves that a particular job ran and produced a particular hos
 
 ## Parent wake and presentation
 
-After the parent-card projection is patched, a separate outcome event wakes the coordinator. The wake is a scheduling signal; the committed worker result, or the held decision checkpoint, is the execution record.
+After the round-starting tool message is patched with `worker_summary` and the completion envelope, a separate outcome event wakes the coordinator. The wake is a scheduling signal; the committed worker result, or the held decision checkpoint, is the execution record.
 
-Den derives its worker card state from backend worker state and result dispositions (`lycaon-den/src/chat/worker/`), presenting one card per worker with chronological rounds, messages, and blocking questions alongside result disposition badges (`open`, `landed`, `rejected`, `shelved`) without client-side heuristics. A `complete_leg` acknowledgement remains a generic tool row inside the child; the parent card shows the latest host-built summary and links earlier round results through worker history.
+In Den, coordinator worker tool calls render as ordinary Activities rows from host action descriptors (`lycaon/internal/actioncard/workers.go`), while the Workers tab (`lycaon-den/src/chat/worker/`) lists the whole session family from host records (`scope=family`) and worker detail selects rounds explicitly from the host's `rounds` list with result dispositions (`open`, `landed`, `rejected`, `shelved`), evidence, and changed paths without scanning resident chat messages. A `complete_leg` acknowledgement remains a generic tool row inside the child.
 
 ## Invariants
 
 - Worker execution stays in an isolated child session and workspace across rounds.
-- Each settled round commits an immutable result handle; Den renders one card per worker with per-result briefings and dispositions.
+- Each settled round commits an immutable result handle; round-starting Activities rows reflect the host-rewritten outcome while Workers detail owns per-round summaries, briefings, and dispositions.
 - The worker supplies explanation; the host supplies observable proof.
 - Changed paths derive from the overlay, never the worker report.
 - Verification receipts bind to the current source revision and digest.

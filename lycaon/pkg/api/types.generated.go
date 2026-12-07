@@ -6239,8 +6239,6 @@ type PutProjectSourceRequest struct {
 	Path string `json:"path"`
 	// Attached root the save lands on; omitted searches every root primary-first
 	RootID string `json:"root_id"`
-	// Worker workspace selector; always refused with 403 source_read_only.
-	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Full replacement UTF-8 editor text without a byte-order mark. Decoded text is bounded to 8 MiB to allow UTF-16 expansion; the encoded file, including its byte-order mark, must fit 4 MiB. The JSON envelope permits escaping of the full supported content.
 	Content string `json:"content"`
 	// Exact encoding from the matching read. The host restores UTF-8 and

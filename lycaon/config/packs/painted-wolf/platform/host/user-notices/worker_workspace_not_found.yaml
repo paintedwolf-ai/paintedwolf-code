@@ -1,0 +1,10 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Worker workspace not found
+message: >-
+  Painted Wolf Code could not find that worker workspace in the current chat
+  family.
+suggested_action: Refresh Files or open the worker from the Workers tab.
+scenarios:
+  - id: default
+    vars: {}

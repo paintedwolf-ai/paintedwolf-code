@@ -270,7 +270,7 @@ plus the notice presentation fields the host renders from its catalog (`title`, 
 
 Retries are operation-specific. A client never blindly replays a state-changing request whose idempotency contract it does not hold.
 
-The host does not query after commit to decide whether a command succeeded: a command response comes from its writer transaction. A delayed transcript, search row, worker card, or SSE delivery is reported and repaired as projection degradation; it is never surfaced as “the worker failed” when the worker result already committed.
+The host does not query after commit to decide whether a command succeeded: a command response comes from its writer transaction. A delayed transcript, search row, worker round projection, or SSE delivery is reported and repaired as projection degradation; it is never surfaced as “the worker failed” when the worker result already committed.
 
 ---
 

@@ -308,7 +308,7 @@ On reconnect, durable content loads first and current operation state reattaches
 |---|---|
 | item order | `ord` plus structural sub-order |
 | workflow span | persisted run id |
-| worker card | task/result identity and job id |
+| worker action row | call provenance (`call_origin`), tool arguments, and host `worker_summary` |
 | plan/checkpoint/draft | message kind and typed status |
 | row visibility | visibility enum and user verbose setting; independently visible typed action child |
 | liveness | runtime status for that row |
