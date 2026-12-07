@@ -17,12 +17,13 @@ fn persist(window: &gtk::ApplicationWindow, last: &Cell<Option<WindowGeometry>>)
         return;
     };
     let state = native.state();
-    let (x, y) = window.position();
+    // The replacement window is placed by its outer frame, including any CSD shadow.
+    let frame = native.frame_extents();
     // GTK's logical size excludes the transparent client-side resize border.
     let (width, height) = window.size();
     let bounds = WindowGeometry {
-        x: x.into(),
-        y: y.into(),
+        x: frame.x().into(),
+        y: frame.y().into(),
         width: width.into(),
         height: height.into(),
     };
