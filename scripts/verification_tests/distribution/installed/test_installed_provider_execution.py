@@ -76,6 +76,21 @@ class InstalledProviderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixture.completion(self.request())
 
+    def test_http_rejection_retains_only_bounded_safe_reasons(self):
+        with ProviderFixture([{'name': 'command', 'arguments': {}}]) as fixture:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            requests = [
+                json.dumps(dict(self.request(), model='private foreign model')).encode(),
+                b'private malformed JSON',
+            ]
+            for payload in requests:
+                request = urllib.request.Request(fixture.base_url + '/chat/completions',
+                    data=payload, headers={'Content-Type': 'application/json'})
+                with self.assertRaises(urllib.error.HTTPError) as refused:
+                    opener.open(request, timeout=5)
+                self.assertEqual(refused.exception.code, 400)
+            self.assertEqual(fixture.errors, ['fixture received a foreign model request', 'JSONDecodeError'])
+
     def test_gui_discovery_uses_existing_typed_litellm_model_info_protocol_only(self):
         with ProviderFixture([{'name': 'command', 'arguments': {}}]) as fixture:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
