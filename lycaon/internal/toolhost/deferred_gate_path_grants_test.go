@@ -150,7 +150,7 @@ func TestDeferredGatePathGrantsReachEnforcingRuntimes(t *testing.T) {
 				grant.ChatSessionID = sessionID
 			} else {
 				grant.ProjectID = projectID
-				grant.ApprovedBy = "user"
+				grant.GrantedByPersonID = "person-1"
 			}
 
 			created, err := gateHandle.ApplyGrant(grant)
