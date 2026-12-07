@@ -19,6 +19,7 @@ import time
 
 from .app import InstalledApp
 from .conversation_reconnect import ReconnectProvider, reconnect_during_turn
+from .stream_diagnostics import desktop_performance_capture
 from .desktop_ui import interactive_window
 from .profile_observer import invocations, project_for_owned_root, sessions_for_project
 from .provider import ProviderFixture
@@ -96,8 +97,8 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
         other_project = root / ('other-' + root.name)
         project_dir.mkdir()
         other_project.mkdir()
-        app1 = InstalledApp(binding, performance_capture=root / "session-stream-performance.jsonl")
-        with ReconnectProvider() as provider:
+        app1 = InstalledApp(binding)
+        with desktop_performance_capture(binding), ReconnectProvider() as provider:
             try:
                 with app1:
                     w1 = interactive_window(app1)
