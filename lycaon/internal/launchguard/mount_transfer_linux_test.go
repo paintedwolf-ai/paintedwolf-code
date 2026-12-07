@@ -247,8 +247,7 @@ func TestReceiveInitialMountLeasesPrunesAMissingDestinationAndRefusesOtherErrors
 	}
 	pair2, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	testutil.FailErr(t, "create writer error socketpair", err)
-	socket2 := os.NewFile(uintptr(pair2[0]), "mount-source-stage-2")
-	defer func() { _ = socket2.Close(); _ = unix.Close(pair2[1]) }()
+	defer func() { _ = unix.Close(pair2[0]); _ = unix.Close(pair2[1]) }()
 	go func() {
 		_ = sendMountTransfer(pair2[0], mountTransfer{kind: mountTransferAdd, sequence: 1, id: 1, path: badPath}, fd)
 	}()
