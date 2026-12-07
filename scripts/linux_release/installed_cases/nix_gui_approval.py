@@ -76,13 +76,18 @@ def pending(turn, arguments):
                 'held_release': plan.get('held_release') is not None,
             }
             raise ValueError(f'{error}; offline Nix observation {json.dumps(facts, sort_keys=True)}') from error
-        label = next(row['title'] for row in approval['plan']['options'] if row['id'] == option)
+        choice = next(row for row in approval['plan']['options'] if row['id'] == option)
+        label = choice['title']
         if not isinstance(label, str) or not label.strip() or len(label) > 128:
             raise ValueError('offline Nix one-shot option has no bounded visible title')
         choices = approval['plan']['options']
         if sum(row.get('title') == label for row in choices) != 1:
             raise ValueError('offline Nix one-shot option title is ambiguous')
-        return checkpoint, option, label, approval['plan'].get('recommended_option_id') == option
+        primary = approval['plan'].get('recommended_option_id') == option
+        # GrantMenu includes the keyboard slot in an ungrouped once option's accessible name.
+        if not primary and not choice.get('group', '').strip():
+            label = f'1: {label}'
+        return checkpoint, option, label, primary
 
 
 def resolved(turn, checkpoint, option):
