@@ -15,4 +15,5 @@ func commandSupervisor(*exec.Cmd) bool       { return false }
 func signalSupervisor(int, int64, bool) bool { return false }
 
 func supervisorStartupError(*exec.Cmd) error { return nil }
+func peekSupervisorPID(*exec.Cmd) int        { return 0 }
 func takeSupervisorPID(*exec.Cmd) int        { return 0 }
