@@ -47,13 +47,17 @@ func TestFilterPromptHistoryDropsAllTranscriptChrome(t *testing.T) {
 	}
 }
 
-// Chrome classification reads only a row's kind: attaching any payload object
-// to a row of any kind leaves its chrome and prompt-history class unchanged.
-func TestTranscriptChromeDependsOnlyOnKind(t *testing.T) {
+// A row enters prompt history exactly when its kind's declared model_history
+// says so, whatever payload objects it carries.
+func TestPromptHistoryFollowsDeclaredKind(t *testing.T) {
 	messageType := reflect.TypeFor[Message]()
 	for _, kind := range append(AllMessageKindValues(), "") {
+		want := !kind.ExcludedFromModelHistory()
 		for _, role := range []MessageRole{MessageRoleUser, MessageRoleAssistant, MessageRoleSystem} {
 			bare := Message{ID: "row", Role: role, Kind: kind, Content: "text"}
+			if IsPromptHistoryMessage(bare) != want {
+				t.Fatalf("%s row of kind %q in prompt history = %t, declared %t", role, kind, !want, want)
+			}
 			for i := range messageType.NumField() {
 				field := messageType.Field(i)
 				if field.Type.Kind() != reflect.Pointer || field.Type.Elem().Kind() != reflect.Struct {
@@ -61,9 +65,8 @@ func TestTranscriptChromeDependsOnlyOnKind(t *testing.T) {
 				}
 				withPayload := bare
 				reflect.ValueOf(&withPayload).Elem().Field(i).Set(reflect.New(field.Type.Elem()))
-				if IsTranscriptChromeMessage(withPayload) != IsTranscriptChromeMessage(bare) ||
-					IsPromptHistoryMessage(withPayload) != IsPromptHistoryMessage(bare) {
-					t.Fatalf("%s row of kind %q changed class with %s attached", role, kind, field.Name)
+				if IsPromptHistoryMessage(withPayload) != want {
+					t.Fatalf("%s row of kind %q with %s in prompt history = %t, declared %t", role, kind, field.Name, !want, want)
 				}
 			}
 		}
@@ -78,7 +81,7 @@ func TestRehydrateTranscriptProjectionFields(t *testing.T) {
 	}
 	lossy := Message{ID: "warm", Role: MessageRoleSystem, Content: canonical.Content}
 	got := RehydrateTranscriptProjectionFields(lossy, canonical)
-	if !IsIndexWarmingMessage(got) || !IsTranscriptChromeMessage(got) {
+	if got.Kind != MessageKindIndexWarming || !IsTranscriptChromeMessage(got) {
 		t.Fatalf("restored = %+v want index_warming chrome", got)
 	}
 	if IsPromptHistoryMessage(got) {

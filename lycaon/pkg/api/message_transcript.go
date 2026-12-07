@@ -87,25 +87,18 @@ func LastUserIntentMessage(history []Message) (Message, bool) {
 	return Message{}, false
 }
 
-// IsTranscriptChromeMessage reports UI transcript rows that do not enter
-// model-facing history. A row's kind decides; payload objects describe a row
-// and never classify it.
+// IsTranscriptChromeMessage reports rows whose kind declares model_history
+// excluded in docs/openapi/vocab/MessageKind.yaml. A row's kind decides; payload
+// objects describe a row and never classify it.
 func IsTranscriptChromeMessage(msg Message) bool {
-	return IsWorkflowBoundaryMessage(msg) ||
-		IsProgressCompleteMessage(msg) ||
-		IsProgressUpdateMessage(msg) ||
-		IsWorkflowFeedbackMessage(msg) ||
-		IsWorkflowExplainMessage(msg) ||
-		IsIndexWarmingMessage(msg) ||
-		IsBlueprintMessage(msg)
+	return msg.Kind.ExcludedFromModelHistory()
 }
 
 // IsRetractedAttemptMessage reports an assistant attempt retracted before becoming
-// canonical, including withdrawn proposals, superseded reports, and rejected coordinator attempts.
+// canonical: a withdrawn proposal or a rejected coordinator attempt.
 func IsRetractedAttemptMessage(msg Message) bool {
 	return msg.DraftStatus == DraftStatusWithdrawn ||
-		msg.DraftStatus == DraftStatusRejected ||
-		msg.Kind == MessageKindSuperseded
+		msg.DraftStatus == DraftStatusRejected
 }
 
 // IsPromptHistoryMessage reports whether a stored row belongs in LLM completion history.
@@ -113,11 +106,6 @@ func IsRetractedAttemptMessage(msg Message) bool {
 // attempts do not.
 func IsPromptHistoryMessage(msg Message) bool {
 	return !IsTranscriptChromeMessage(msg) && !IsRetractedAttemptMessage(msg)
-}
-
-// IsIndexWarmingMessage identifies transcript-only index warming.
-func IsIndexWarmingMessage(msg Message) bool {
-	return msg.Kind == MessageKindIndexWarming
 }
 
 // SpanScrollAnchor returns the message id history should scroll to for a workflow span start.
