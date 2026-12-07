@@ -16,7 +16,7 @@ export type WorkersTabBadge = {
  * board states `working` and `asking` only. Held/paused jobs, waiting jobs, and
  * completed jobs with open overlays never count as running.
  */
-export function runningWorkerCount(
+function runningWorkerCount(
   workers: readonly WorkerTask[],
   board?: BoardView,
 ): number {
