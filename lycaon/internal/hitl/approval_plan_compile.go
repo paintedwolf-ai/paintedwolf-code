@@ -319,11 +319,6 @@ func directIPApprovalOptions(req CheckpointRequest) ([]ApprovalOption, error) {
 	var lease *DirectIPLease
 	for _, offer := range req.GrantOffers {
 		for _, authority := range offer.Authority {
-			if authority.DirectIPLease != nil && authority.DirectIPLease.Complete() {
-				cp := *authority.DirectIPLease
-				lease = &cp
-				break
-			}
 			if authority.Grant != nil && authority.Grant.Predicate.DirectIP != nil && authority.Grant.Predicate.DirectIP.Lease.Complete() {
 				cp := authority.Grant.Predicate.DirectIP.Lease
 				lease = &cp
