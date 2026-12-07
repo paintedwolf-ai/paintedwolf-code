@@ -517,6 +517,10 @@ class InstalledPerformanceTests(unittest.TestCase):
                 patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
                 patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked), \
                 patch.object(performance, 'tree_resources', side_effect=fake_tree_resources), \
+                patch.object(performance, 'thread_wakeups', return_value=0), \
+                patch.object(performance, 'tree_wakeups', return_value=0), \
+                patch.object(performance, 'idle_limits', return_value={'engine_cpu_percent': 2.0, 'engine_wakeups_per_second': 250}), \
+                patch.object(performance, '_mixed_soak', return_value={'samples': [], 'turns': 1}), \
                 patch.object(performance.time, 'sleep', return_value=None):
             obs, _streams = performance.resource_samples({
                 'artifact': {'architecture': 'amd64'},

@@ -502,56 +502,156 @@ def workflow_samples(binding: dict) -> tuple[dict, dict]:
                                        'parallel-index-search-scan', 'qualified-macos-reference']}, app.streams()
 
 
-def resource_samples(binding: dict) -> tuple[dict, dict]:
-    app = InstalledApp(binding)
-    samples = []
-    gpu_probe = None
-    try:
-        with app:
-            identity = app.observations['engine_identity']
-            root_pid = (app.observations.get('launch_identity') or {}).get('pid', identity['pid'])
-            gpu_probe = probe_gpu_and_session(root_pid, require_hardware_gpu=_require_hardware_gpu(binding),
-                                             app_session=app.observations['session'])
-            for index in range(31):
-                samples.append(tree_resources(root_pid, identity))
-                if index < 30:
-                    time.sleep(1)
-    except CaseFailed as error:
-        app.stop()
-        error.streams = app.streams()
-        raise
-    finally:
-        app.stop()
-    if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
-        raise ValueError('performance resource probe lost its bounded process capture')
-    if any(after[key] < before[key] for before, after in zip(samples, samples[1:])
+IDLE_SAMPLES = 31
+SOAK_SECONDS = 600
+SOAK_COMMANDS = ('printf installed-performance-soak', 'ls -la', 'grep -rc fixture .', 'wc -c fixture.txt')
+SOAK_CHURN_FILES = 64
+
+
+def idle_limits() -> dict:
+    """Declared idle ceilings for the installed engine (Decision 090: absolute budgets first)."""
+    idle = json.loads(BUDGET_PATH.read_text()).get('idle', {})
+    selected = {name: idle.get(name) for name in ('engine_cpu_percent', 'engine_wakeups_per_second')}
+    if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in selected.values()):
+        raise ValueError('declared idle budget is missing or invalid')
+    return selected
+
+
+def thread_wakeups(pid: int) -> int:
+    """Sum voluntary and involuntary context switches over every thread of one process."""
+    total = 0
+    for status in Path(f'/proc/{pid}/task').glob('*/status'):
+        try:
+            text = status.read_text()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            key, separator, value = line.partition(':')
+            if separator and key in {'voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches'} and value.strip().isdecimal():
+                total += int(value.strip())
+    return total
+
+
+def tree_wakeups(root_pid: int, engine_pid: int) -> int:
+    pids = _descendant_pids(root_pid)
+    if engine_pid not in pids:
+        pids.append(engine_pid)
+    return sum(thread_wakeups(pid) for pid in pids)
+
+
+def _idle_window(root_pid: int, identity: dict) -> dict:
+    """One identity-bound idle window: RSS/CPU rows plus thread-summed wakeups at both ends."""
+    rows = []
+    wakeups = [(thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid']))]
+    for index in range(IDLE_SAMPLES):
+        rows.append(tree_resources(root_pid, identity))
+        if index < IDLE_SAMPLES - 1:
+            time.sleep(1)
+    wakeups.append((thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid'])))
+    if any(after[key] < before[key] for before, after in zip(rows, rows[1:])
            for key in ('at_monotonic', 'cpu_ticks', 'context_switches')):
         raise ValueError('engine resource counter regressed within its captured lifetime')
-    peak = max(row['rss_bytes'] for row in samples)
-    growth = statistics.median(row['rss_bytes'] for row in samples[-10:]) - statistics.median(row['rss_bytes'] for row in samples[:10])
-    tree_peak = max(row['desktop_tree_rss_bytes'] for row in samples)
+    elapsed = rows[-1]['at_monotonic'] - rows[0]['at_monotonic']
+    if elapsed <= 0:
+        raise ValueError('performance resource sample interval is empty')
+    ticks = os.sysconf('SC_CLK_TCK')
+    return {'samples': rows, 'elapsed_seconds': elapsed,
+            'engine_cpu_percent': 100 * (rows[-1]['cpu_ticks'] - rows[0]['cpu_ticks']) / ticks / elapsed,
+            'desktop_tree_cpu_percent': 100 * (rows[-1]['desktop_tree_cpu_ticks'] - rows[0]['desktop_tree_cpu_ticks']) / ticks / elapsed
+            if 'desktop_tree_cpu_ticks' in rows[0] else None,
+            'engine_wakeups_per_second': max(0, wakeups[1][0] - wakeups[0][0]) / elapsed,
+            'desktop_tree_wakeups_per_second': max(0, wakeups[1][1] - wakeups[0][1]) / elapsed,
+            'main_thread_context_switches_per_second': (rows[-1]['context_switches'] - rows[0]['context_switches']) / elapsed}
+
+
+def _mixed_soak(app, root_pid: int, identity: dict, project: Path) -> dict:
+    """Run deterministic tool turns with project file churn for SOAK_SECONDS, sampling between turns."""
+    rows, settle_ms, witnesses = [tree_resources(root_pid, identity)], [], []
+    started = time.monotonic()
+    index = 0
+    while time.monotonic() - started < SOAK_SECONDS:
+        turn_project = project / f'soak-{index}'
+        turn_project.mkdir()
+        (turn_project / 'fixture.txt').write_text('Installed performance soak fixture.\n')
+        for churn in range(SOAK_CHURN_FILES):
+            (turn_project / f'churn-{churn}.txt').write_text(f'fixture {index} {churn}\n' * 32)
+        command = SOAK_COMMANDS[index % len(SOAK_COMMANDS)]
+        with ProviderFixture([{'name': 'command', 'arguments': {'command': command}}]) as provider:
+            with ToolTurn(app, provider, turn_project) as turn:
+                turn_started = time.monotonic()
+                turn.submit()
+                results = turn.wait(timeout=60)
+                wait_settled(app, turn.session_id)
+                settle_ms.append((time.monotonic() - turn_started) * 1000)
+                if not successful_invocation(results):
+                    raise ValueError('performance soak command did not actually complete')
+                witnesses.append({'index': index, 'command': command, 'session': turn.session_id})
+        for churn in range(0, SOAK_CHURN_FILES, 2):
+            (turn_project / f'churn-{churn}.txt').unlink()
+        rows.append(tree_resources(root_pid, identity))
+        index += 1
+    if index == 0:
+        raise ValueError('performance soak completed no turns')
+    return {'samples': rows, 'turns': index, 'elapsed_seconds': time.monotonic() - started,
+            'workload': 'deterministic-local-provider-commands-with-project-file-churn',
+            'measurements_ms': {'prompt.settle': distribution(settle_ms)}, 'samples_ms': settle_ms,
+            'witnesses': witnesses[:8] + witnesses[-8:] if len(witnesses) > 16 else witnesses}
+
+
+def resource_samples(binding: dict) -> tuple[dict, dict]:
+    app = InstalledApp(binding)
+    gpu_probe = None
+    with tempfile.TemporaryDirectory(prefix='paintedwolf-installed-soak-') as directory:
+        try:
+            with app:
+                identity = app.observations['engine_identity']
+                root_pid = (app.observations.get('launch_identity') or {}).get('pid', identity['pid'])
+                gpu_probe = probe_gpu_and_session(root_pid, require_hardware_gpu=_require_hardware_gpu(binding),
+                                                 app_session=app.observations['session'])
+                idle = _idle_window(root_pid, identity)
+                soak = _mixed_soak(app, root_pid, identity, Path(directory))
+                recovery = _idle_window(root_pid, identity)
+        except CaseFailed as error:
+            app.stop()
+            error.streams = app.streams()
+            raise
+        finally:
+            app.stop()
+    if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
+        raise ValueError('performance resource probe lost its bounded process capture')
+    samples = idle['samples']
+    every = samples + soak['samples'] + recovery['samples']
+    peak = max(row['rss_bytes'] for row in every)
+    idle_growth = statistics.median(row['rss_bytes'] for row in samples[-10:]) - statistics.median(row['rss_bytes'] for row in samples[:10])
+    sustained_growth = (statistics.median(row['rss_bytes'] for row in recovery['samples'][-10:])
+                        - statistics.median(row['rss_bytes'] for row in samples[:10]))
+    tree_peak = max(row['desktop_tree_rss_bytes'] for row in every)
     tree_growth = (
-        statistics.median(row['desktop_tree_rss_bytes'] for row in samples[-10:])
+        statistics.median(row['desktop_tree_rss_bytes'] for row in recovery['samples'][-10:])
         - statistics.median(row['desktop_tree_rss_bytes'] for row in samples[:10])
     )
     absolute = limits()
+    ceilings = idle_limits()
     failures = [{'metric': key, 'measured': value, 'absolute_limit': absolute[key]}
-                for key, value in [('peak_rss_bytes', peak), ('rss_growth_bytes', max(0, growth))]
+                for key, value in [('peak_rss_bytes', peak), ('rss_growth_bytes', max(0, idle_growth, sustained_growth))]
                 if value > absolute[key]]
-    elapsed = samples[-1]['at_monotonic'] - samples[0]['at_monotonic']
-    if elapsed <= 0:
-        raise ValueError('performance resource sample interval is empty')
-    remaining_reqs = ['sustained-mixed-load-soak', 'wakeups', 'declared-idle-CPU-budget', 'qualified-macos-reference']
+    for phase, window in (('idle', idle), ('recovery', recovery)):
+        failures.extend({'metric': f'{phase}.{key}', 'measured': window[key], 'absolute_limit': ceilings[key]}
+                        for key in ('engine_cpu_percent', 'engine_wakeups_per_second') if window[key] > ceilings[key])
+    remaining_reqs = []
     if isinstance(gpu_probe, dict) and gpu_probe.get('hardware_gpu_required') and gpu_probe.get('app_hardware_gpu_usage') != 'observed':
         remaining_reqs.append('app-hardware-gpu-usage-unverified')
     return {'samples': samples, 'scope': 'captured-installed-engine', 'desktop_tree_scope': 'captured-installed-desktop-tree',
-            'peak_rss_bytes': peak,
-            'rss_growth_bytes': growth, 'desktop_tree_peak_rss_bytes': tree_peak,
-            'desktop_tree_rss_growth_bytes': tree_growth, 'elapsed_seconds': elapsed, 'failures': failures,
-            'gpu_probe': gpu_probe,
-            'idle_cpu_percent': 100 * (samples[-1]['cpu_ticks'] - samples[0]['cpu_ticks']) / os.sysconf('SC_CLK_TCK') / elapsed,
-            'main_thread_context_switches_per_second': (samples[-1]['context_switches'] - samples[0]['context_switches']) / elapsed,
-            'absolute_limits': absolute, 'remaining_requirements': remaining_reqs}, app.streams()
+            'peak_rss_bytes': peak, 'rss_growth_bytes': idle_growth, 'sustained_rss_growth_bytes': sustained_growth,
+            'desktop_tree_peak_rss_bytes': tree_peak, 'desktop_tree_rss_growth_bytes': tree_growth,
+            'elapsed_seconds': idle['elapsed_seconds'], 'failures': failures, 'gpu_probe': gpu_probe,
+            'idle_cpu_percent': idle['engine_cpu_percent'],
+            'main_thread_context_switches_per_second': idle['main_thread_context_switches_per_second'],
+            'idle': {key: value for key, value in idle.items() if key != 'samples'},
+            'soak': soak, 'recovery': recovery,
+            'absolute_limits': absolute, 'idle_limits': ceilings,
+            'reference_comparison': 'recorded in release evidence; Linux absolute budgets judge this case (Decision 090)',
+            'remaining_requirements': remaining_reqs}, app.streams()
 
 
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:

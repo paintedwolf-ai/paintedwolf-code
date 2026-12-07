@@ -14,5 +14,9 @@
     "peak_db_writer_in_use": 1,
     "perf_records_dropped": 0,
     "http_failures": 0
+  },
+  "idle": {
+    "engine_cpu_percent": 2.0,
+    "engine_wakeups_per_second": 250
   }
 }
