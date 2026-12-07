@@ -571,10 +571,10 @@ func buildNonCleanReadyCandidates(resolutions []api.WorkerReadyResolution) []api
 }
 
 func effectiveChangedEntries(out api.WorkerMergeResult, statuses []api.WorkerPromotePathStatus) []workercompletion.ChangedEntry {
-	if raw, ok := out.ChangedEntries.([]workercompletion.ChangedEntry); ok && len(raw) > 0 {
-		entries := make([]workercompletion.ChangedEntry, 0, len(raw))
-		for _, e := range raw {
-			kind := e.Kind
+	if len(out.ChangedEntries) > 0 {
+		entries := make([]workercompletion.ChangedEntry, 0, len(out.ChangedEntries))
+		for _, e := range out.ChangedEntries {
+			kind := workercompletion.ChangedEntryKind(e.Kind)
 			if kind == "" {
 				kind = workercompletion.ChangedEntryKindFile
 			}
@@ -756,9 +756,9 @@ func BoundRejectPathList(paths []string) (sample []string, omitted int) {
 	return sample, omitted
 }
 
-func overlayChangedEntriesFromCompletion(entries []workercompletion.ChangedEntry, covered []string) []workercompletion.ChangedEntry {
-	if len(entries) == 0 {
-		return nil
+func attachOverlayChangedEntries(out *api.WorkerMergeResult, entries []workercompletion.ChangedEntry, covered []string) {
+	if out == nil || len(entries) == 0 {
+		return
 	}
 	var coveredSet map[string]struct{}
 	if len(covered) > 0 {
@@ -767,16 +767,14 @@ func overlayChangedEntriesFromCompletion(entries []workercompletion.ChangedEntry
 			coveredSet[p] = struct{}{}
 		}
 	}
-	out := make([]workercompletion.ChangedEntry, 0, len(entries))
 	for _, e := range entries {
 		if coveredSet != nil {
 			if _, ok := coveredSet[e.Path]; !ok {
 				continue
 			}
 		}
-		out = append(out, e)
+		out.AddChangedEntry(e.Path, string(e.Kind), e.Deleted)
 	}
-	return out
 }
 
 func taskSuggestedPaths(task *api.WorkerTask) []string {
