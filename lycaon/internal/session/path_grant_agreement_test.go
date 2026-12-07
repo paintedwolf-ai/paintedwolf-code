@@ -1,4 +1,4 @@
-package session_test
+package session
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -21,29 +21,19 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-type unusedCheckpoints struct {
-	t *testing.T
+type rejectingAgreementCheckpoints struct {
+	unusedWriteRootCheckpoints
 }
 
-func (u unusedCheckpoints) RequestCheckpoint(context.Context, hitl.CreateCheckpointRequest) (*hitl.CheckpointResponse, error) {
-	u.t.Helper()
+func (rejectingAgreementCheckpoints) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}, nil
-}
-
-func (u unusedCheckpoints) WaitForCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
-	u.t.Helper()
-	return &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}, nil
-}
-
-func (u unusedCheckpoints) GetCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
-	u.t.Helper()
-	return nil, nil
 }
 
 // TestCrossGatePathAgreement verifies that settings lease, write-root runtime
 // broker, native grantedpath + projectpaths gate, and confine boundary give the
 // same verdict for the same grant and target — including the four probe rows
-// from evidence §3 that previously disagreed.
+// from evidence §3 that previously disagreed, plus a pre-UA03 non-canonical
+// stored grant.
 func TestCrossGatePathAgreement(t *testing.T) {
 	base := t.TempDir()
 	realBase := pathgrant.Canonical(base)
@@ -141,8 +131,9 @@ func TestCrossGatePathAgreement(t *testing.T) {
 			)
 
 			// 1. Settings lease gate (write_root for tree grants, exact path for file grants).
-			store := settingstest.NewApprovalStore(t)
-			gate := settings.NewRuleApprovalGate(store)
+			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+			testutil.FailErr(t, "NewApprovalStoreAt", err)
+			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			now := time.Now().UTC()
 
 			var settingsVerdict bool
@@ -200,7 +191,7 @@ func TestCrossGatePathAgreement(t *testing.T) {
 
 			// 2. Native gate (grantedpath.Runtime + projectpaths.ResolveWrite).
 			gpRT := grantedpath.NewRuntime()
-			_, err := gpRT.Grant(sessionID, grantedpath.Grant{
+			_, err = gpRT.Grant(sessionID, grantedpath.Grant{
 				ID:   "g-native",
 				Path: tc.grantPath,
 				Mode: grantedpath.ModeWrite,
@@ -223,10 +214,13 @@ func TestCrossGatePathAgreement(t *testing.T) {
 			defer release()
 
 			tctx := tools.ToolContext{
-				Identity: tools.ToolIdentity{SessionID: sessionID, ProjectID: projectID},
-				Source:   tools.ToolSource{ProjectDir: projectDir},
+				Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: projectID},
+				Source: tools.InvocationSource{
+					Roots:        []projectroot.RootRef{{ID: "root", Path: projectDir, IsPrimary: true}},
+					ActiveRootID: "root",
+				},
 			}
-			_, ppErr := projectpaths.ResolveWrite(tctx, tc.target)
+			_, ppErr := projectpaths.ResolveWrite(t.Context(), nil, tctx, tc.target)
 			nativeGateVerdict := ppErr == nil
 
 			// 3. Confine boundary matcher.
@@ -244,8 +238,8 @@ func TestCrossGatePathAgreement(t *testing.T) {
 			if tc.tree {
 				wrRT := approvalstate.NewSandboxPathGrantRuntime()
 				wrRT.GrantSessionWriteRoot(sessionID, tc.grantPath)
-				broker := &session.WriteRootCheckpointBroker{
-					Checkpoints: unusedCheckpoints{t: t},
+				broker := &WriteRootCheckpointBroker{
+					Checkpoints: rejectingAgreementCheckpoints{},
 					Runtime:     wrRT,
 				}
 				res, err := broker.Authorize(context.Background(), command.SandboxWriteRootAsk{
@@ -268,8 +262,9 @@ func TestCrossGatePathAgreement(t *testing.T) {
 	// Pre-UA03 stored grant compatibility: a durable grant already persisted in
 	// non-canonical alias spelling must still cover canonical targets.
 	t.Run("pre-UA03 non-canonical stored durable grant still matches", func(t *testing.T) {
-		store := settingstest.NewApprovalStore(t)
-		_, err := store.UpsertGlobalGrant(settings.ApprovalGrant{
+		store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+		testutil.FailErr(t, "NewApprovalStoreAt", err)
+		_, err = store.UpsertGlobalGrant(settings.ApprovalGrant{
 			ID:        "legacy-wr",
 			Scope:     hitl.ApprovalGrantScopeDevice,
 			Category:  settings.ApprovalCategoryWriteRoot,
@@ -278,7 +273,7 @@ func TestCrossGatePathAgreement(t *testing.T) {
 		})
 		testutil.FailErr(t, "UpsertGlobalGrant legacy write_root", err)
 
-		gate := settings.NewRuleApprovalGate(store)
+		gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 		if !gate.GrantCovers(hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				Tool: "write_root",
