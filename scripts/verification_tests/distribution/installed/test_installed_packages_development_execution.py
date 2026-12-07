@@ -587,7 +587,7 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             with patch.object(cancellation, 'interactive_window', return_value={'visible': True}), \
-                    patch.object(cancellation, '_CommandFixture', return_value=provider), \
+                    patch.object(cancellation, 'PlannedCommandFixture', return_value=provider), \
                     patch.object(cancellation, 'GuiToolTurn', return_value=turn) as establish, \
                     patch.object(cancellation, '_probe', side_effect=[{'phase': 'before'}, {'phase': 'after'}]) as probe, \
                     patch.object(cancellation, '_cancel', return_value={'process_reaped': True}) as cancel:
@@ -600,16 +600,6 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
         self.assertTrue(observations['background_process']['process_reaped'])
         self.assertEqual(observations['engine_health_after_cancel'], {'status': 200})
 
-    def test_gui_command_waits_for_a_new_receipt_in_the_original_chat(self):
-        turn, provider = MagicMock(), MagicMock()
-        first = {'message_id': 'first', 'outcome': 'completed'}
-        second = {'message_id': 'second', 'outcome': 'completed'}
-        with patch.object(cancellation, 'invocations', side_effect=[[first], [first], [first, second]]), \
-                patch.object(cancellation.time, 'sleep'):
-            self.assertEqual(cancellation._submit_command(turn, provider, {'command': 'fixture'}), 'second')
-        turn.submit.assert_called_once()
-        provider.select.assert_called_once_with({'command': 'fixture'})
-
     def test_gui_cancellation_refuses_to_credit_a_process_that_survives_stop(self):
         turn, ui = MagicMock(), MagicMock()
         ui.__enter__.return_value = ui
@@ -619,7 +609,7 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
             turn.workspace = workspace
-            with patch.object(cancellation, '_submit_command', return_value='receipt'), \
+            with patch.object(cancellation, 'submit_command', return_value='receipt'), \
                     patch.object(cancellation, 'DesktopUI', return_value=ui), \
                     patch.object(cancellation, '_idle'), \
                     patch.object(cancellation, '_wait_for_json_witness', return_value={'namespace': 42}), \

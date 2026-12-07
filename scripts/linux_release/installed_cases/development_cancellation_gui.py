@@ -5,51 +5,16 @@ import os
 from pathlib import Path
 import shlex
 import sys
-import threading
 import time
 import uuid
 
+from .development_command import PlannedCommandFixture, submit_command
 from .desktop_processes_gui import _wait_for_json_witness, _wait_processes_gone
 from .desktop_ui import DesktopUI, interactive_window
 from .lifecycle import SCRIPT, capture, cleanup, state
-from .profile_observer import invocations, sessions_for_project
-from .provider import ProviderFixture
+from .profile_observer import sessions_for_project
 from .records import CaseFailed
 from .ui_adapter import GuiToolTurn
-
-
-class _CommandFixture(ProviderFixture):
-    """Use one ordinary provider throughout the three observed chat turns."""
-
-    def __init__(self):
-        super().__init__([{'name': 'command', 'arguments': {'command': '/usr/bin/true'}}])
-        self._plan_lock = threading.Lock()
-        self.gui_purpose = True
-
-    def select(self, arguments: dict):
-        with self._plan_lock:
-            self.calls = [{'name': 'command', 'arguments': arguments}]
-
-    def completion(self, request: dict) -> dict:
-        with self._plan_lock:
-            return super().completion(request)
-
-
-def _submit_command(turn, provider: _CommandFixture, arguments: dict) -> str:
-    seen = {row['message_id'] for row in invocations(turn.app, turn.session_id, ['command'])}
-    provider.select(arguments)
-    turn.submit()
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        turn.app.require_running()
-        rows = [row for row in invocations(turn.app, turn.session_id, ['command'])
-                if row['message_id'] not in seen]
-        if len(rows) == 1 and rows[0]['outcome'] == 'completed':
-            return rows[0]['message_id']
-        if rows:
-            raise CaseFailed('installed development chat returned an unexpected command outcome')
-        time.sleep(0.1)
-    raise CaseFailed('installed development chat did not produce its new command receipt')
 
 
 def _idle(app, turn):
@@ -63,7 +28,7 @@ def _idle(app, turn):
     raise CaseFailed('installed development chat did not settle before stopping its background command')
 
 
-def _probe(turn, provider: _CommandFixture, phase: str, script: str, host_namespace: int) -> dict:
+def _probe(turn, provider: PlannedCommandFixture, phase: str, script: str, host_namespace: int) -> dict:
     nonce = uuid.uuid4().hex
     workspace = turn.workspace
     fixture = workspace / f'development-probe-{phase}.py'
@@ -72,7 +37,7 @@ def _probe(turn, provider: _CommandFixture, phase: str, script: str, host_namesp
         observed.unlink()
     fixture.write_text(script, encoding='utf-8')
     command = shlex.join([str(Path(sys.executable).resolve()), '-I', str(fixture), nonce])
-    receipt = _submit_command(turn, provider, {'command': command})
+    receipt = submit_command(turn, provider, {'command': command})
     _idle(turn.app, turn)
     observation = _wait_for_json_witness(observed)
     if (observation.get('nonce') != nonce or observation.get('uid') != os.getuid()
@@ -82,7 +47,7 @@ def _probe(turn, provider: _CommandFixture, phase: str, script: str, host_namesp
     return {**observation, 'message_id': receipt}
 
 
-def _cancel(turn, provider: _CommandFixture) -> dict:
+def _cancel(turn, provider: PlannedCommandFixture) -> dict:
     workspace = turn.workspace
     fixture = workspace / 'development-stop.py'
     fixture.write_text(SCRIPT + "\n(root / 'completed.flag').touch()\n", encoding='utf-8')
@@ -90,7 +55,7 @@ def _cancel(turn, provider: _CommandFixture) -> dict:
     arguments = {'command': command, 'background': True, 'wait_ms': 1}
     members = []
     try:
-        receipt = _submit_command(turn, provider, arguments)
+        receipt = submit_command(turn, provider, arguments)
         witness = _wait_for_json_witness(workspace / 'qualification-observation.json')
         started = time.monotonic()
         members = capture(witness, host_execution=False)
@@ -117,7 +82,7 @@ def _cancel(turn, provider: _CommandFixture) -> dict:
 
 def exercise(app, root: Path, probe_script: str, host_namespace: int, observations: dict):
     observations['native_window'] = interactive_window(app)
-    with _CommandFixture() as provider, GuiToolTurn(app, provider, root) as turn:
+    with PlannedCommandFixture() as provider, GuiToolTurn(app, provider, root) as turn:
         observations['confinement_probe_before'] = _probe(turn, provider, 'before', probe_script, host_namespace)
         observations['no_silent_escalation_before'] = True
         observations['background_process'] = _cancel(turn, provider)
