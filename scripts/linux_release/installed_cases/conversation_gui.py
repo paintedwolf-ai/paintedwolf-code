@@ -20,7 +20,7 @@ import time
 from .app import InstalledApp
 from .conversation_reconnect import ReconnectProvider, reconnect_during_turn
 from .desktop_ui import interactive_window
-from .profile_observer import project_for_owned_root, sessions_for_project
+from .profile_observer import invocations, project_for_owned_root, sessions_for_project
 from .provider import ProviderFixture
 from .ui_adapter import GuiToolTurn
 
@@ -114,7 +114,9 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
             finally:
                 app1.stop()
 
-        turn_ok = bool(results) and all(row.get('outcome') == 'completed' for row in results) and settled_idle
+        turn_ok = (len(results) == 1 and results[0].get('tool') == 'command'
+                   and results[0].get('outcome') == 'completed' and bool(results[0].get('message_id'))
+                   and bool(results[0].get('tool_call_id')) and settled_idle)
 
         app2 = InstalledApp(binding)
         try:
@@ -130,6 +132,8 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
                     else []
                 )
                 session_retained = any(row.get('id') == session_id for row in restored_sessions)
+                transcript_retained = (session_retained and turn_ok
+                                       and invocations(app2, session_id, ['command']) == results)
                 streams2 = app2.streams()
         finally:
             app2.stop()
@@ -149,6 +153,7 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
         'pre_restart_session_id': session_id,
         'process_restarted': process_restarted,
         'pre_restart_session_retained': session_retained,
+        'same_command_result_after_restart': transcript_retained,
         'live_stream_reconnect': reconnect,
         'sub_assertions': {
             'pre_restart_gui_turn_observed': turn_ok,
@@ -157,7 +162,8 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
         },
     }
     streams = {**{'first-' + k: v for k, v in streams1.items()}, **{'second-' + k: v for k, v in streams2.items()}}
-    if not (process_restarted and turn_ok and session_retained):
+    if not (process_restarted and turn_ok and transcript_retained
+            and reconnect.get('displayed_new_delta_before_completion') is True):
         observations['reason'] = 'protected-gui-restart-continuity-failed'
         return 'failed', observations, streams
     return 'passed', observations, streams

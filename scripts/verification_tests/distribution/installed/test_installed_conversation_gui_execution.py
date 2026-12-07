@@ -25,7 +25,7 @@ def _fake_turn(outcome='completed', project_id='proj-1', session_id='sess-1'):
     turn.__enter__.return_value = turn
     turn.session_id = session_id
     turn.observations = {'via': 'atspi_ui_adapter', 'project_id': project_id, 'session_id': session_id}
-    turn.wait.return_value = [{'tool': 'command', 'outcome': outcome}]
+    turn.wait.return_value = [{'tool': 'command', 'outcome': outcome, 'message_id': 'm1', 'tool_call_id': 'c1'}]
     return turn
 
 
@@ -99,6 +99,7 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(conversation_gui, 'reconnect_during_turn', return_value={'displayed_new_delta_before_completion': True}), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
+                patch.object(conversation_gui, 'invocations', return_value=_fake_turn().wait.return_value), \
                 patch.object(conversation_gui, 'project_for_owned_root', return_value={'project_id': 'proj-1', 'root_id': 'root-1'}), \
                 patch.object(conversation_gui, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'idle'}]), \
                 patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
@@ -118,6 +119,7 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(conversation_gui, 'reconnect_during_turn', return_value={'displayed_new_delta_before_completion': True}), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
+                patch.object(conversation_gui, 'invocations', return_value=_fake_turn().wait.return_value), \
                 patch.object(conversation_gui, 'project_for_owned_root', return_value={'project_id': 'proj-1', 'root_id': 'root-1'}), \
                 patch.object(conversation_gui, 'sessions_for_project', side_effect=[
                     [{'id': 'sess-1', 'status': 'idle'}],
