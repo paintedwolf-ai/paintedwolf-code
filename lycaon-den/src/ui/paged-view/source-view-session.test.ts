@@ -637,7 +637,8 @@ it("ignores an echoed ready comparison event at the same revision without schedu
   );
   const detach = session.attach();
   try {
-    await session.refresh();
+    await session.ready();
+    await vi.advanceTimersByTimeAsync(0);
     const afterInitial = reads;
     expect(afterInitial).toBe(1);
 
