@@ -17,6 +17,22 @@ type CatalogNativeProgram struct {
 	Tool    string
 }
 
+// ResolvedNativeOperation is one cataloged native operation resolved from a
+// command plan using the same parser, ResolveCommand lookup, and CatalogBinder
+// that ProgramDispatcher uses at run time.
+type ResolvedNativeOperation struct {
+	Tool    string
+	Command string
+	Args    map[string]any
+	Argv    []string
+}
+
+// NativeResolutionResult is the typed outcome of preflight command resolution.
+type NativeResolutionResult struct {
+	Operations     []ResolvedNativeOperation
+	DynamicCommand bool
+}
+
 type catalogFormIndex struct {
 	byForm map[string]string
 	list   []CatalogNativeProgram
@@ -56,146 +72,113 @@ func CatalogNativePrograms() ([]CatalogNativeProgram, error) {
 	return slices.Clone(idx.list), nil
 }
 
-// NativeToolIdentities resolves a command line using the same parser and
-// ResolveCommand lookup that ProgramDispatcher uses, returning the distinct
-// native tool identities the program will run as in encounter order.
-func NativeToolIdentities(ctx context.Context, commandLine string) []string {
+// ResolveNativeOperations resolves every cataloged native operation in
+// commandLine using the same AST traversal, ResolveCommand lookup, and
+// CatalogBinder argument binding that ProgramDispatcher uses at run time.
+// Any catalog, memory-limit, parse, or snapshot error is returned rather than
+// silently dropped. Dynamic command names that cannot be statically resolved
+// are reported via NativeResolutionResult.DynamicCommand.
+func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeResolutionResult, error) {
 	commandLine = strings.TrimSpace(commandLine)
 	if commandLine == "" {
-		return nil
+		return NativeResolutionResult{}, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	idx, err := catalogFormTools()
-	if err != nil || len(idx.byForm) == 0 {
-		return nil
+	if err != nil {
+		return NativeResolutionResult{}, err
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	if err != nil {
-		return nil
+		return NativeResolutionResult{}, err
 	}
 	memory, err := toolcontract.NewProgramMemory(limits)
 	if err != nil {
-		return nil
+		return NativeResolutionResult{}, err
 	}
 	parsed, err := commandsurface.ParseAdmitted(ctx, memory, []byte(commandLine), commandsurface.ParseOptions{SourceName: "preflight"})
-	if err != nil || parsed == nil {
-		return nil
+	if err != nil {
+		return NativeResolutionResult{}, err
 	}
 	defer func() { _ = parsed.Close() }()
 	snapshot, err := parsed.SnapshotWithMemory(ctx, memory)
-	if err != nil || snapshot == nil {
-		return nil
+	if err != nil {
+		return NativeResolutionResult{}, err
 	}
 	defer func() { _ = snapshot.Close() }()
-	var out []string
-	seen := map[string]bool{}
-	walkStatements(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand) {
-		fields := staticCommandFields(cmd.Words)
+
+	var out NativeResolutionResult
+	binder := CatalogBinder{}
+	commandsurface.WalkSimpleCommands(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand) {
+		if len(cmd.Words) == 0 {
+			return
+		}
+		fields, dynamicHead, dynamicArg := staticCommandFields(cmd.Words)
+		if dynamicHead {
+			out.DynamicCommand = true
+			return
+		}
 		if len(fields) == 0 {
 			return
 		}
-		spec, ok, err := ResolveCommand(fields)
-		if err != nil || !ok || spec.Name == "" || spec.Name == "external" {
+		spec, ok, resolveErr := ResolveCommand(fields)
+		if resolveErr != nil || !ok || spec.Name == "" || spec.Name == "external" {
 			return
 		}
 		tool := idx.byForm[spec.Name]
-		if tool == "" || seen[tool] {
+		if tool == "" {
 			return
 		}
-		seen[tool] = true
-		out = append(out, tool)
+		if dynamicArg {
+			out.DynamicCommand = true
+		}
+		var args map[string]any
+		if bound, bindErr := binder.Bind(spec, fields); bindErr == nil {
+			args = bound.Review(tool).Arguments()
+		} else {
+			args = map[string]any{
+				"command":  spec.Name,
+				"operands": fieldsOperands(fields),
+			}
+		}
+		out.Operations = append(out.Operations, ResolvedNativeOperation{
+			Tool:    tool,
+			Command: spec.Name,
+			Args:    args,
+			Argv:    fields.Values(),
+		})
 	})
+	return out, nil
+}
+
+func fieldsOperands(fields Fields) []any {
+	if len(fields) <= 1 {
+		return nil
+	}
+	out := make([]any, 0, len(fields)-1)
+	for _, f := range fields[1:] {
+		out = append(out, f.Value)
+	}
 	return out
 }
 
-func walkStatements(stmts []commandsurface.Statement, visit func(commandsurface.SimpleCommand)) {
-	for _, stmt := range stmts {
-		walkCommandNode(stmt.Command, visit)
-	}
-}
-
-func walkCommandNode(node commandsurface.CommandNode, visit func(commandsurface.SimpleCommand)) {
-	switch n := node.(type) {
-	case commandsurface.SimpleCommand:
-		visit(n)
-	case commandsurface.BinaryCommand:
-		walkCommandNode(n.Left.Command, visit)
-		walkCommandNode(n.Right.Command, visit)
-	case commandsurface.StatementGroup:
-		walkStatements(n.Statements, visit)
-	case commandsurface.Conditional:
-		walkStatements(n.Condition, visit)
-		walkStatements(n.Then, visit)
-		if n.Else != nil {
-			walkCommandNode(*n.Else, visit)
-		}
-	case commandsurface.WhileLoop:
-		walkStatements(n.Condition, visit)
-		walkStatements(n.Body, visit)
-	case commandsurface.CaseStatement:
-		for _, item := range n.Items {
-			walkStatements(item.Body, visit)
-		}
-	case commandsurface.ForLoop:
-		walkStatements(n.Body, visit)
-	case commandsurface.FunctionDeclaration:
-		walkCommandNode(n.Body.Command, visit)
-	case commandsurface.TrapCommand:
-		walkStatements(n.Statements, visit)
-	case commandsurface.TimedCommand:
-		walkStatements(n.Pipeline, visit)
-	}
-}
-
-func staticCommandFields(words []commandsurface.DeferredWord) Fields {
+func staticCommandFields(words []commandsurface.DeferredWord) (fields Fields, dynamicHead bool, dynamicArg bool) {
 	if len(words) == 0 {
-		return nil
+		return nil, false, false
 	}
 	out := make(Fields, 0, len(words))
-	for _, w := range words {
-		text, ok := staticWordText(w)
+	for i, w := range words {
+		text, ok := commandsurface.StaticWordText(w)
 		if !ok {
-			if len(out) == 0 {
-				return nil
+			if i == 0 {
+				return nil, true, false
 			}
-			break
+			dynamicArg = true
+			continue
 		}
 		out = append(out, Field{Value: text})
 	}
-	return out
-}
-
-func staticWordText(word commandsurface.DeferredWord) (string, bool) {
-	if len(word.Parts) == 0 {
-		return "", false
-	}
-	var b strings.Builder
-	for _, part := range word.Parts {
-		if !appendStaticWordNode(&b, part) {
-			return "", false
-		}
-	}
-	return b.String(), true
-}
-
-func appendStaticWordNode(b *strings.Builder, node commandsurface.WordNode) bool {
-	switch n := node.(type) {
-	case commandsurface.LiteralPart:
-		b.WriteString(n.Value)
-		return true
-	case commandsurface.SingleQuotedPart:
-		b.WriteString(n.Value)
-		return true
-	case commandsurface.DoubleQuotedPart:
-		for _, inner := range n.Parts {
-			if !appendStaticWordNode(b, inner) {
-				return false
-			}
-		}
-		return true
-	default:
-		return false
-	}
+	return out, false, dynamicArg
 }

@@ -384,16 +384,24 @@ func collectPreInvokeApprovals(
 	out.reviews = append(out.reviews, egressReviews...)
 	out.pendingEgress = append(out.pendingEgress, pendingEgress...)
 
-	// 7. Tool policy preflight: evaluate lowered native tool identities
-	// resolved from the command plan (so any deny refuses outright with zero
-	// cards and any ask joins the one composed card), and evaluate the called
-	// tool itself whenever at least one pre-run gate already needs approval.
+	// 7. Tool policy preflight: resolve every native operation from the command
+	// plan using the same traversal, ResolveCommand lookup, and CatalogBinder
+	// argument binding that ProgramDispatcher uses, so any deny refuses outright
+	// with zero cards and any ask joins the one composed card with exact parity
+	// to the in-run check.
 	if includeToolPolicy {
-		var loweredTools []string
+		var resolvedOps []commandprogram.ResolvedNativeOperation
 		if tool == "command" {
-			loweredTools = commandprogram.NativeToolIdentities(ctx, commandsurface.PrimaryCommandLine(inspectArgs, nil))
+			res, resolveErr := commandprogram.ResolveNativeOperations(ctx, commandsurface.PrimaryCommandLine(inspectArgs, nil))
+			if resolveErr != nil {
+				return out, resolveErr
+			}
+			resolvedOps = res.Operations
 		}
-		if len(out.reviews) > 0 || len(loweredTools) > 0 {
+		if len(out.reviews) > 0 || len(resolvedOps) > 0 {
+			if directPrepared {
+				prepTC.Direct.DirectIPAuthorized = true
+			}
 			prepConfReq := e.Boundary.actionConfineRequest(prepCtx, prepTC)
 			prepTC.Files.GrantedWriteRoots = append([]string(nil), prepConfReq.GrantedWriteRoots...)
 			if sockets != nil && sockets.ReviewedApproval != nil {
@@ -413,19 +421,17 @@ func collectPreInvokeApprovals(
 				prepTC.HasExecutionApproval() ||
 				executionPrepared
 
-			evalPolicy := func(evalTool string) error {
-				evalConfReq := prepConfReq
-				evalArgs := inspectArgs
+			evalPolicy := func(evalTool string, evalArgs map[string]any, lowered bool) error {
 				evalTC := prepTC
-				if evalTool != tool {
-					evalConfReq.HostExecution = false
-					evalConfReq.ProcessControl = false
-					evalConfReq.CredentialStore = false
-					if directPrepared {
-						evalTC.Direct.DirectIPAuthorized = true
+				if lowered {
+					if def, ok := e.definitionFor(evalTool); ok {
+						evalTC.Invocation.Contract = def.Contract
+					} else if contract, ok := toolcontract.Lookup(evalTool); ok {
+						evalTC.Invocation.Contract = contract
 					}
-					evalArgs = map[string]any{}
+					evalTC.Execution = tools.ExecutionContext{}
 				}
+				evalConfReq := e.Boundary.actionConfineRequest(prepCtx, evalTC)
 				var capturedApproval *hitl.ApprovalResult
 				captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
 				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
@@ -443,17 +449,25 @@ func collectPreInvokeApprovals(
 				return nil
 			}
 
-			for _, lowered := range loweredTools {
-				if lowered == "" || lowered == tool {
+			evaluatedLowered := map[string]bool{}
+			for _, op := range resolvedOps {
+				if op.Tool == "" || op.Tool == tool {
 					continue
 				}
-				if err := evalPolicy(lowered); err != nil {
+				// Evaluate each distinct (tool, argv) operation once; if multiple
+				// occurrences share the same tool identity, evaluate each so
+				// argument-specific deny or ask rules cannot be missed.
+				opKey := op.Tool + "\x00" + strings.Join(op.Argv, "\x00")
+				if evaluatedLowered[opKey] {
+					continue
+				}
+				evaluatedLowered[opKey] = true
+				if err := evalPolicy(op.Tool, op.Args, true); err != nil {
 					return out, err
 				}
 			}
-			_, isProgramEntry := e.programEntries[tool]
-			if len(out.reviews) > 0 && !isProgramEntry {
-				if err := evalPolicy(tool); err != nil {
+			if len(out.reviews) > 0 {
+				if err := evalPolicy(tool, inspectArgs, false); err != nil {
 					return out, err
 				}
 			}
