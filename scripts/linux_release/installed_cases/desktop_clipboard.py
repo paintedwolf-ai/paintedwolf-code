@@ -12,6 +12,7 @@ import time
 from .app import InstalledApp, session_environment
 from .desktop_clipboard_image import verify_image_clipboard_paste
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .process import run
 from .records import CaseFailed, CaseUnavailable, retain
 from .x11 import ownership as _x11_ownership
 
@@ -735,9 +736,25 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 raise CaseFailed(f"installed app engine /health returned {health['status']}")
 
             env = _clipboard_env(app)
-            with DesktopUI(app) as ui:
+            with tempfile.TemporaryDirectory(prefix="pw-clipboard-project-") as project_dir, DesktopUI(app) as ui:
                 observations["onboarding_dismissed"] = _dismiss_onboarding_if_present(ui)
-                identity, composer = _find_installed_composer(ui, allow_settings_nav=False)
+                try:
+                    identity, composer = _find_installed_composer(
+                        ui, timeout=4.0, allow_settings_nav=False
+                    )
+                except CaseUnavailable as first_err:
+                    if str(first_err) != "installed-app-composer-control-not-found":
+                        raise
+                    opened = run(binding, "pw", ["open", project_dir], timeout=30)
+                    observations["project_open"] = {
+                        k: v for k, v in opened.items() if k not in {"stdout", "stderr"}
+                    }
+                    if opened["exit_code"] or opened["timed_out"] or opened["output_limit"]:
+                        raise CaseUnavailable("installed-cli-project-open-failed") from None
+                    _invoke_named_control(ui, ("Create project",), timeout=2.0)
+                    identity, composer = _find_installed_composer(
+                        ui, timeout=20.0, allow_settings_nav=False
+                    )
                 observations["composer"] = {
                     "pid": identity.get("pid"),
                     "role": int(composer.getRole()),
