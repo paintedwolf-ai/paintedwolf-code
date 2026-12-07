@@ -356,7 +356,7 @@ func TestPathGrantRecordMigrationDeduplicatesRewritesNativeBodyAndEnforcesCheck(
 	oldDigestSum := sha256.Sum256([]byte(nativeBody))
 	oldDigest := hex.EncodeToString(oldDigestSum[:])
 
-	// Seed chat_grants with duplicate write_root_chat + generic_grant for cp-dup, plus read_path_chat, granted_path, and remaining kinds.
+	// Seed the legacy grant kinds and a duplicate write grant for cp-dup.
 	seeds := []struct {
 		id, cp, delta, format, digest, body string
 	}{
