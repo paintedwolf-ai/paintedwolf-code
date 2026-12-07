@@ -107,3 +107,43 @@ it("heads the chat's locations with one section row at the host's outside start"
   const none = buildPagedTreeModel(roots, 2, [{ ...frame(0, rows.slice(0, 2)), extent: { rows: 2, complete: true }, ancestors: [] }]);
   expect(Array.from({ length: none.length }, (_, index) => none.rowAt(index)?.kind)).not.toContain("outside-section");
 });
+
+it("handles section coordinates for 0, 1, and 2 extra sections", () => {
+  const location = (path: string, depth: number, kind: SourceTreeRow["kind"] = "directory"): SourceTreeRow => ({
+    address: { root_id: "location", path }, name: path === "." ? "notes" : path.split("/").at(-1)!, depth, kind, expanded: kind === "directory",
+  });
+  const workerRow: SourceTreeRow = {
+    address: { workspace_key: "ws-1", root_id: "ws-1", path: "." },
+    name: "alpha", depth: 0, kind: "workspace", expanded: false, workspace_key: "ws-1", workspace_state: "ready",
+  };
+  const projectRows = [row(".", 0), row("a.ts", 1, "file")];
+  const outsideRows = [location(".", 0), location("b.txt", 1, "file")];
+
+  // 0 extra sections: project only
+  const zeroExtra = buildPagedTreeModel(roots, 2, [{
+    ...frame(0, projectRows), extent: { rows: 2, complete: true }, ancestors: [],
+    sections: [{ kind: "project", start: 0 }],
+  }]);
+  expect(zeroExtra.length).toBe(2);
+  expect(zeroExtra.displayIndex(1)).toBe(1);
+
+  // 1 extra section (workers only): no outside heading inserted
+  const workersOnly = buildPagedTreeModel(roots, 3, [{
+    ...frame(0, [...projectRows, workerRow]), extent: { rows: 3, complete: true }, ancestors: [],
+    sections: [{ kind: "project", start: 0 }, { kind: "workers", start: 2 }],
+  }]);
+  expect(workersOnly.length).toBe(3);
+  expect(Array.from({ length: workersOnly.length }, (_, i) => workersOnly.rowAt(i)?.kind)).not.toContain("outside-section");
+
+  // 2 extra sections (project + outside + workers): outside heading at start=2, display indices shift by 2
+  const twoExtra = buildPagedTreeModel([...roots, { id: "location", label: "notes" }], 5, [{
+    ...frame(0, [...projectRows, ...outsideRows, workerRow]), extent: { rows: 5, complete: true }, ancestors: [],
+    sections: [{ kind: "project", start: 0 }, { kind: "outside", start: 2 }, { kind: "workers", start: 4 }],
+  }]);
+  expect(twoExtra.length).toBe(7);
+  expect(twoExtra.rowAt(2)?.kind).toBe("section-gap");
+  expect(twoExtra.rowAt(3)?.kind).toBe("outside-section");
+  expect(twoExtra.indexOfEntry("location", ".")).toBe(4);
+  expect(twoExtra.displayIndex(4)).toBe(6);
+  expect(twoExtra.sourceIndex(6)).toBe(4);
+});

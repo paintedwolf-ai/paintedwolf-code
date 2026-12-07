@@ -173,7 +173,7 @@ func (view *sourceViewRead) treeFrame(r *http.Request, query sourceFrameQuery) (
 	out := &wire.SourceTreeFrame{Kind: "tree", ViewID: view.id, IntentRevision: view.intentRevision, ProjectionRevision: frame.Revision.Projection,
 		Target: frame.Target, Extent: wireViewExtent(frame.Extent), Span: wire.SourceViewSpan{Start: frame.Span.Start, End: frame.Span.End}, Anchor: wireTreeAddress(frame.Anchor),
 		Rows: make([]wire.SourceTreeRow, 0, len(frame.Rows)), Ancestors: make([]wire.SourceTreeAncestor, 0, len(frame.Ancestors)),
-		Sections: wireTreeSections(frame.Sections), UnsearchedWorkspaces: frame.UnsearchedWorkspaces}
+		Sections: wireTreeSections(frame.Sections), UnsearchedWorkspaces: frame.UnsearchedWorkspaces, WorkersUnavailable: view.navigation.workersUnavailable}
 	if frame.Prefix != nil {
 		out.Prefix = &wire.SourceTreeFramePrefix{End: frame.Prefix.End, Fingerprint: frame.Prefix.Fingerprint}
 	}
