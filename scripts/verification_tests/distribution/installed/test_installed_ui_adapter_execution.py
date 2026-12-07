@@ -487,6 +487,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
 
     def test_provider_form_failure_retains_only_fixed_route_controls(self):
         ui = Mock(spec=ui_adapter.DesktopUI)
+        ui.app = SimpleNamespace(observations={})
         missing = CaseUnavailable('normal-native-control-observation-deadline')
         missing.observations = {'desktop_control': {'inventory_complete': False}}
         ui.click.side_effect = missing
@@ -497,7 +498,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
             ui_adapter._open_provider_form(ui)
         self.assertEqual(caught.exception.observations['desktop_control'], {
             'inventory_complete': False, 'onboarding_actions': ['Skip'],
-            'settings_navigation': ['Settings'], 'visible_route_controls': ['Files'],
+            'settings_navigation': ['Settings'], 'visible_route_controls': ['Files'], 'route_states': [],
         })
 
     def test_single_pass_desktop_ui_onboarding_and_settings_navigation(self):
@@ -515,15 +516,19 @@ class InstalledUiAdapterTests(unittest.TestCase):
             def __init__(self, role, name, on_click=None):
                 self._role = role
                 self.name = name
+                self.parent = None
                 self._on_click = on_click or (lambda: None)
 
             def getRole(self):
                 return self._role
 
+            def getState(self):
+                return SimpleNamespace(contains=lambda state: False)
+
             def queryAction(self):
                 return FakeAction(self._on_click)
 
-        api = SimpleNamespace(ROLE_PUSH_BUTTON=43, ROLE_RADIO_BUTTON=44)
+        api = SimpleNamespace(ROLE_PUSH_BUTTON=43, ROLE_RADIO_BUTTON=44, ROLE_DIALOG=16, STATE_DEFUNCT=2)
 
         def make_ui(screen_fn):
             ui = object.__new__(ui_adapter.DesktopUI)
