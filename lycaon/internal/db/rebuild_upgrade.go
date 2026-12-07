@@ -134,10 +134,11 @@ const (
 	// store connections so transient locks (e.g. during post-upgrade restart) do
 	// not immediately fail WAL checkpoint or journal sealing with SQLITE_BUSY.
 	rebuildMaintenanceDSNQuery = "_pragma=busy_timeout(10000)&_pragma=synchronous(full)"
-	sealBusyTimeout            = 10 * time.Second
 	sealBusyInitialDelay       = 10 * time.Millisecond
 	sealBusyMaxDelay           = 100 * time.Millisecond
 )
+
+var sealBusyTimeout = 10 * time.Second
 
 func isSQLiteBusy(err error) bool {
 	var se *sqlite.Error

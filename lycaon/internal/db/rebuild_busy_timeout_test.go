@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -163,4 +164,89 @@ func TestSealRebuiltStoreHonorsContextCancelWhileBusy(t *testing.T) {
 		t.Fatalf("sealRebuiltStore under cancelled context = %v, want context.DeadlineExceeded", err)
 	}
 	testutil.FailErr(t, "release transient reader", <-done)
+}
+
+func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t *testing.T) {
+	previousTimeout := sealBusyTimeout
+	sealBusyTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { sealBusyTimeout = previousTimeout })
+
+	source := seedDirtyWALLegacyStore(t)
+	ready, done := holdTransientReadLock(t, source, 450*time.Millisecond)
+	<-ready
+
+	// Persistent contention past sealBusyTimeout must fail cleanly with SQLITE_BUSY
+	// without damaging the original store or leaving rebuild journal/work artifacts.
+	store, err := OpenWithOptions(
+		t.Context(),
+		source,
+		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
+		StoreOptions{FastTestSync: true},
+	)
+	if store != nil {
+		_ = store.Close()
+		t.Fatal("OpenWithOptions succeeded despite persistent reader lock past sealBusyTimeout")
+	}
+	if !isSQLiteBusy(err) {
+		t.Fatalf("OpenWithOptions under persistent contention = %v, want SQLITE_BUSY", err)
+	}
+	if errors.Is(err, ErrStoreIncompatible) {
+		t.Fatalf("persistent SQLITE_BUSY misclassified as store incompatibility: %v", err)
+	}
+	testutil.FailErr(t, "release persistent reader", <-done)
+
+	if _, statErr := os.Stat(rebuildMarker(source)); !os.IsNotExist(statErr) {
+		t.Fatalf("timed-out rebuild left journal marker: %v", statErr)
+	}
+	workDirs, globErr := filepath.Glob(filepath.Join(filepath.Dir(source), StoreUpgradeDirectoryPrefix+"*"))
+	testutil.FailErr(t, "check leftover rebuild work dirs", globErr)
+	if len(workDirs) != 0 {
+		t.Fatalf("timed-out rebuild left work directories: %v", workDirs)
+	}
+
+	// Verify integrity and intact original data before retrying upgrade.
+	reader, err := OpenReadOnly(t.Context(), source)
+	testutil.FailErr(t, "reopen original store read-only after timeout", err)
+	var integrity string
+	testutil.FailErr(t, "integrity_check original store", reader.QueryRowContext(t.Context(), `PRAGMA integrity_check`).Scan(&integrity))
+	if integrity != "ok" {
+		_ = reader.Close()
+		t.Fatalf("original store integrity_check = %q, want ok", integrity)
+	}
+	var rev int
+	testutil.FailErr(t, "read original user_version", reader.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&rev))
+	if rev != 4 {
+		_ = reader.Close()
+		t.Fatalf("original store user_version = %d, want 4", rev)
+	}
+	var probe string
+	testutil.FailErr(t, "read original WAL probe row", reader.QueryRowContext(t.Context(), `SELECT value FROM store_meta WHERE key = 'd244_wal_probe'`).Scan(&probe))
+	if probe != "1" {
+		_ = reader.Close()
+		t.Fatalf("original store WAL probe = %q, want 1", probe)
+	}
+	testutil.FailErr(t, "close original read-only handle", reader.Close())
+
+	// Once contention clears, the original store must upgrade cleanly with data intact.
+	recovered, err := OpenWithOptions(
+		t.Context(),
+		source,
+		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
+		StoreOptions{FastTestSync: true},
+	)
+	testutil.FailErr(t, "recover and upgrade original store after lock clears", err)
+	defer func() { _ = recovered.Close() }()
+
+	testutil.FailErr(t, "integrity_check upgraded store", recovered.QueryRowContext(t.Context(), `PRAGMA integrity_check`).Scan(&integrity))
+	if integrity != "ok" {
+		t.Fatalf("upgraded store integrity_check = %q, want ok", integrity)
+	}
+	testutil.FailErr(t, "read upgraded user_version", recovered.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&rev))
+	if rev != SchemaVersion {
+		t.Fatalf("upgraded schema version = %d, want %d", rev, SchemaVersion)
+	}
+	testutil.FailErr(t, "read preserved WAL probe row", recovered.QueryRowContext(t.Context(), `SELECT value FROM store_meta WHERE key = 'd244_wal_probe'`).Scan(&probe))
+	if probe != "1" {
+		t.Fatalf("upgraded store WAL probe = %q, want 1", probe)
+	}
 }
