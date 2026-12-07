@@ -204,16 +204,27 @@ class InstalledUiAdapterTests(unittest.TestCase):
         turn = MagicMock()
         turn.__enter__.return_value = turn
         turn.wait.return_value = [{'tool': 'view_image', 'outcome': 'completed'}]
+        original = b"original raster bytes"
+
+        def read_fixture_pixels(_, raw):
+            self.assertIn(raw, [original, provider.images[0]])
+            return ({"public_heading_read": True, "fixture_canary_read": raw == original,
+                     "image_sha256": hashlib.sha256(raw).hexdigest(), "image_bytes": len(raw),
+                     "words": [{"text": "public"}]}, {"stdout": b"", "stderr": b""})
+
         with tempfile.TemporaryDirectory() as tmp:
             turn.workspace = Path(tmp)
             with patch.object(documents, 'InstalledApp', return_value=app), \
                     patch.object(documents, 'VisualProvider', return_value=provider), \
                     patch.object(ui_adapter, 'GuiToolTurn', return_value=turn) as gui_turn_cls, \
                     patch.object(ui_adapter, 'approve_redacted_send_via_ui', return_value={'action': 'Send redacted', 'via': 'atspi_ui', 'status': 'approved'}) as approve_ui, \
-                    patch.object(documents, 'read_pixels', return_value=({'public_heading_read': True, 'fixture_canary_read': False}, {'stdout': b'', 'stderr': b''})):
+                    patch.object(documents, '_svg_to_png', return_value=original), \
+                    patch.object(documents, 'read_pixels', side_effect=read_fixture_pixels):
                 obs, _ = documents.visual_roundtrip({'install_root': '/opt/painted-wolf-code'}, secret=True)
         gui_turn_cls.assert_called_once()
         approve_ui.assert_called_once_with(app)
+        self.assertTrue(obs['positive_control']['fixture_canary_read'])
+        self.assertFalse(obs['pixels']['fixture_canary_read'])
         self.assertEqual(obs['redacted_send']['via'], 'atspi_ui')
         self.assertEqual(obs['result']['via'], 'atspi_ui_adapter')
 
