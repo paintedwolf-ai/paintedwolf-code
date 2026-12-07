@@ -90,6 +90,9 @@ def _fill_first(
         fill_kwargs['allow_keyboard_fallback'] = True
     if prefer_keyboard:
         fill_kwargs['prefer_keyboard'] = True
+    if len(labels) > 1 and isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
+        selected = ui.find(ui.api.ROLE_ENTRY, labels, require_showing=require_showing, dialog_name=dialog_name)
+        labels = (selected.name,)
     for name in labels:
         try:
             if fill_kwargs:

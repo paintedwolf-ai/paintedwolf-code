@@ -35,3 +35,39 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
         screens = [['Settings'], ['Settings'], ['Settings', 'AI providers'],
                    ['Settings', 'AI providers'], ['Settings'], ['Add AI provider']]
         self.assertEqual(self.navigation(screens, expanded=False), ['Settings', 'AI providers'])
+
+
+class ProviderEntryTests(unittest.TestCase):
+    def test_exact_aliases_share_one_owned_dialog_lookup(self):
+        ui = object.__new__(adapter.DesktopUI)
+        ui.api = SimpleNamespace(ROLE_ENTRY=79)
+        labels = ('Name (optional)', 'Name (optional) e.g. GPU box, Work account')
+        ui.find = MagicMock(return_value=SimpleNamespace(name=labels[1]))
+        ui.fill = MagicMock()
+        result = adapter._fill_first(ui, labels, 'Fixture', require_showing=False,
+                                     dialog_name='Add an AI provider', prefer_keyboard=True)
+        self.assertEqual(result,labels[1])
+        ui.find.assert_called_once_with(79,labels,require_showing=False,dialog_name='Add an AI provider')
+        ui.fill.assert_called_once_with(79,labels[1],'Fixture',require_showing=False,
+                                        dialog_name='Add an AI provider',prefer_keyboard=True)
+
+    def test_only_an_observed_empty_entry_avoids_selection_and_backspace(self):
+        from linux_release.installed_cases import desktop_ui
+        ui = object.__new__(desktop_ui.DesktopUI)
+        ui.app = SimpleNamespace(process=SimpleNamespace(pid=123))
+        ui.api = SimpleNamespace(STATE_FOCUSED=6, ROLE_ENTRY=79)
+        ui._x11_session_env = lambda: {'DISPLAY':':1'}
+        ui._activate_x11_window_with_reason = MagicMock(return_value=('27',None))
+        ui._x11_window_is_owned_active = MagicMock(return_value=True)
+        ui._wait_for_entry_focus = MagicMock(return_value=True)
+        ui._entry_has_focus = MagicMock(return_value=True)
+        node = MagicMock()
+        with patch.object(desktop_ui.shutil,'which',return_value='xdotool'), \
+                patch.object(desktop_ui.subprocess,'run',return_value=SimpleNamespace(returncode=0)) as run:
+            for length, expected in ((0,['type']),(2,['key','key','type']),(None,['key','key','type'])):
+                node.queryText.return_value.characterCount = length
+                run.reset_mock()
+                result = ui._fill_via_keyboard_fallback(node,'Fixture',role=79,name='Name',
+                    identity={'pid':123},require_showing=True,dialog_name='Add an AI provider')
+                self.assertIsNone(result)
+                self.assertEqual([call.args[0][1] for call in run.call_args_list],expected)
