@@ -26,7 +26,7 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	return offers
 }
 
-func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, access hitl.GrantedPathDelta) []hitl.ApprovalGrantOffer {
+func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, access pathgrant.Path) []hitl.ApprovalGrantOffer {
 	ceiling := decision.Reuse().Scope
 	if ceiling == gate.ScopeNone || strings.TrimSpace(target.Path) == "" {
 		return nil
@@ -132,7 +132,7 @@ func grantedPathOffersForAccess(action hitl.ProposedAction, target gate.FileTarg
 	return offers
 }
 
-func grantedPathAccess(target gate.FileTarget, locations *sensitivepath.Catalog) hitl.GrantedPathDelta {
+func grantedPathAccess(target gate.FileTarget, locations *sensitivepath.Catalog) pathgrant.Path {
 	abs := pathgrant.Canonical(target.Path)
 	if abs == "" {
 		abs = filepath.Clean(strings.TrimSpace(target.Path))
@@ -141,7 +141,7 @@ func grantedPathAccess(target gate.FileTarget, locations *sensitivepath.Catalog)
 	if target.Mode == gate.ModeWrite {
 		accessMode = pathgrant.AccessWrite
 	}
-	exact := hitl.GrantedPathDelta{Path: abs, Access: accessMode}
+	exact := pathgrant.Path{Path: abs, Access: accessMode}
 	if accessMode == pathgrant.AccessWrite || target.ProtectedSubject || target.Sensitive {
 		return exact
 	}
@@ -170,7 +170,7 @@ func grantedPathAccess(target gate.FileTarget, locations *sensitivepath.Catalog)
 			return exact
 		}
 	}
-	return hitl.GrantedPathDelta{Path: folder, Access: pathgrant.AccessRead, Tree: true}
+	return pathgrant.Path{Path: folder, Access: pathgrant.AccessRead, Tree: true}
 }
 
 // probeTargetFolder stats the canonical spelling of a declared target. The
@@ -182,7 +182,7 @@ func probeTargetFolder(path string) (folder string, exists, isDir bool) {
 	return folder, err == nil, err == nil && info.IsDir()
 }
 
-func grantedPathCoverage(access hitl.GrantedPathDelta) string {
+func grantedPathCoverage(access pathgrant.Path) string {
 	if access.Access == pathgrant.AccessWrite {
 		return hitl.CoverageWritesTo(access.Path)
 	}
@@ -193,7 +193,7 @@ func grantedPathCoverage(access hitl.GrantedPathDelta) string {
 }
 
 func grantedPathGrantID(
-	action hitl.ProposedAction, access hitl.GrantedPathDelta,
+	action hitl.ProposedAction, access pathgrant.Path,
 	scope hitl.ApprovalGrantScope, rung hitl.ApprovalOptionRung,
 ) string {
 	mode := "read"
@@ -212,9 +212,9 @@ func grantedPathGrantID(
 }
 
 // grantedPathCandidates orders canonical read scopes from the target folder outward.
-func grantedPathCandidates(target gate.FileTarget, locations *sensitivepath.Catalog) []hitl.GrantedPathDelta {
+func grantedPathCandidates(target gate.FileTarget, locations *sensitivepath.Catalog) []pathgrant.Path {
 	access := grantedPathAccess(target, locations)
-	out := []hitl.GrantedPathDelta{access}
+	out := []pathgrant.Path{access}
 	if !access.Tree {
 		return out
 	}
@@ -232,7 +232,7 @@ func grantedPathCandidates(target gate.FileTarget, locations *sensitivepath.Cata
 		if _, exists, isDir := probeTargetFolder(dir); !exists || !isDir {
 			continue
 		}
-		out = append(out, hitl.GrantedPathDelta{Path: dir, Access: pathgrant.AccessRead, Tree: true})
+		out = append(out, pathgrant.Path{Path: dir, Access: pathgrant.AccessRead, Tree: true})
 		if filepath.Dir(dir) == dir {
 			break
 		}

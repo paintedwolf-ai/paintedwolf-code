@@ -1,15 +1,12 @@
-// Package grantedpath holds approved filesystem access outside project roots.
+// Package grantedpath reads approved filesystem access outside project roots
+// from the unified path grant store.
 package grantedpath
 
 import (
-	"fmt"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
 // Mode is the direction a grant permits.
@@ -47,39 +44,17 @@ type Grant struct {
 	ExpiresAt *time.Time
 }
 
-func (g Grant) covers(canonicalAbs string, mode Mode, now time.Time) bool {
-	if g.ExpiresAt != nil && !g.ExpiresAt.After(now) {
-		return false
-	}
-	return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: g.Path, Access: g.Mode.access(), Tree: g.Tree}, canonicalAbs, mode.access())
-}
-
-// DurableSource returns durable grants for one project.
-type DurableSource func(projectID string) []Grant
-
 // PathGrantsSource returns active path grants for a chat session and project.
 type PathGrantsSource func(session, project string) []pathgrant.Path
 
-// Runtime combines session-tree and durable grants.
+// Runtime reads session and durable path grants from the gate's unified store.
 type Runtime struct {
 	mu         sync.RWMutex
-	byRoot     scopedstore.Map[map[string]Grant]
-	durable    DurableSource
 	pathGrants PathGrantsSource
 }
 
 // NewRuntime constructs an empty runtime.
 func NewRuntime() *Runtime { return &Runtime{} }
-
-// SetDurableSource installs the saved-approvals lookup.
-func (r *Runtime) SetDurableSource(fn DurableSource) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.durable = fn
-}
 
 // SetPathGrantsSource connects this runtime to the gate's unified path grant store.
 func (r *Runtime) SetPathGrantsSource(fn PathGrantsSource) {
@@ -91,158 +66,30 @@ func (r *Runtime) SetPathGrantsSource(fn PathGrantsSource) {
 	r.pathGrants = fn
 }
 
-// Grant installs filesystem access.
-func (r *Runtime) Grant(rootSession string, g Grant) (bool, error) {
-	rootSession = strings.TrimSpace(rootSession)
-	g.ID = strings.TrimSpace(g.ID)
-	g.Path = Normalize(g.Path)
-	g.SourceCheckpointID = strings.TrimSpace(g.SourceCheckpointID)
-	if r == nil || rootSession == "" || g.ID == "" || g.Path == "" || !filepath.IsAbs(g.Path) {
-		return false, fmt.Errorf("granted path authority is incomplete")
-	}
-	if g.Mode != ModeRead && g.Mode != ModeWrite {
-		return false, fmt.Errorf("granted path authority has invalid mode %q", g.Mode)
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	now := time.Now()
-	for existingRoot, grants := range r.byRoot.Snapshot() {
-		previous, exists := grants[g.ID]
-		if !exists {
-			continue
-		}
-		if existingRoot != rootSession || previous.Path != g.Path || previous.Mode != g.Mode || previous.Tree != g.Tree {
-			return false, fmt.Errorf("granted path authority id is already installed for another path")
-		}
-		if previous.ExpiresAt == nil || previous.ExpiresAt.After(now) {
-			return false, nil
-		}
-	}
-	set, ok := r.byRoot.Load(rootSession)
-	if !ok || set == nil {
-		set = map[string]Grant{}
-	}
-	set[g.ID] = g
-	r.byRoot.Store(rootSession, set)
-	return true, nil
-}
-
-// RevokeInstalledBy drops a grant only when its installing checkpoint still identifies it.
-func (r *Runtime) RevokeInstalledBy(rootSession, id, checkpointID string) bool {
-	if r == nil || strings.TrimSpace(checkpointID) == "" {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	set, ok := r.byRoot.Load(rootSession)
-	if !ok {
-		return false
-	}
-	grant, present := set[id]
-	if !present || grant.SourceCheckpointID != strings.TrimSpace(checkpointID) {
-		return false
-	}
-	delete(set, id)
-	r.byRoot.Store(rootSession, set)
-	return true
-}
-
-// RevokeByID drops a grant from every session tree.
-func (r *Runtime) RevokeByID(id string) bool {
-	if r == nil || strings.TrimSpace(id) == "" {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	revoked := false
-	for rootSession, set := range r.byRoot.Snapshot() {
-		if _, present := set[id]; !present {
-			continue
-		}
-		delete(set, id)
-		r.byRoot.Store(rootSession, set)
-		revoked = true
-	}
-	return revoked
-}
-
 // Covers reports live authority for a path and mode.
 func (r *Runtime) Covers(rootSession, projectID, abs string, mode Mode) (Grant, bool) {
 	if r == nil {
 		return Grant{}, false
 	}
-	clean := Normalize(abs)
+	clean := pathgrant.Canonical(abs)
 	if clean == "" {
 		return Grant{}, false
 	}
 	r.mu.RLock()
-	set, _ := r.byRoot.Load(rootSession)
-	durable := r.durable
 	pathGrants := r.pathGrants
-	now := time.Now()
-	for _, g := range set {
-		if g.covers(clean, mode, now) {
-			r.mu.RUnlock()
-			return g, true
-		}
-	}
 	r.mu.RUnlock()
-	if pathGrants != nil {
-		want := mode.access()
-		for _, p := range pathGrants(rootSession, projectID) {
-			if pathgrant.CoversCanonicalTarget(p, clean, want) {
-				grantMode := ModeRead
-				if p.Access == pathgrant.AccessWrite {
-					grantMode = ModeWrite
-				}
-				return Grant{Path: pathgrant.Canonical(p.Path), Mode: grantMode, Tree: p.Tree}, true
-			}
-		}
+	if pathGrants == nil {
+		return Grant{}, false
 	}
-	if durable != nil {
-		for _, g := range durable(projectID) {
-			g.Path = Normalize(g.Path)
-			if g.covers(clean, mode, now) {
-				return g, true
+	want := mode.access()
+	for _, p := range pathGrants(rootSession, projectID) {
+		if pathgrant.CoversCanonicalTarget(p, clean, want) {
+			grantMode := ModeRead
+			if p.Access == pathgrant.AccessWrite {
+				grantMode = ModeWrite
 			}
+			return Grant{Path: pathgrant.Canonical(p.Path), Mode: grantMode, Tree: p.Tree}, true
 		}
 	}
 	return Grant{}, false
-}
-
-// List returns the live grants for a session tree, for Saved approvals.
-func (r *Runtime) List(rootSession string) []Grant {
-	if r == nil {
-		return nil
-	}
-	r.mu.RLock()
-	set, ok := r.byRoot.Load(rootSession)
-	if !ok {
-		r.mu.RUnlock()
-		return nil
-	}
-	now := time.Now()
-	out := make([]Grant, 0, len(set))
-	for _, g := range set {
-		if g.ExpiresAt == nil || g.ExpiresAt.After(now) {
-			out = append(out, g)
-		}
-	}
-	r.mu.RUnlock()
-	return out
-}
-
-// Forget drops every grant for a session tree, on session close.
-func (r *Runtime) Forget(rootSession string) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.byRoot.Delete(rootSession)
-}
-
-// Normalize resolves path aliases through the deepest existing ancestor.
-func Normalize(path string) string {
-	return pathgrant.Canonical(path)
 }

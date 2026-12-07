@@ -95,16 +95,6 @@ func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta)
 				_, _ = c.authority.ApplyGrant(grant)
 			}
 		}
-	case hitl.AuthorityWriteRootChat:
-		for _, path := range delta.WriteRoots {
-			c.write.GrantSessionWriteRoot(delta.ChatSession(), path)
-		}
-	case hitl.AuthorityReadPathChat:
-		if !c.omitRead {
-			for _, path := range delta.ReadPaths {
-				c.read.GrantSessionWriteRoot(delta.ChatSession(), path)
-			}
-		}
 	case hitl.AuthoritySocketChat:
 		for _, socket := range delta.Sockets {
 			c.sockets.GrantChat(delta.ChatSession(), confine.SocketGrant{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding}, delta.Grant.ID, "cp-1", delta.ActionDigest, nil)
@@ -281,7 +271,7 @@ func TestInvocationCapabilityRejectionNeverExecutesOrInstalls(t *testing.T) {
 	if err == nil || f.invocations != 0 || len(f.checkpoints.requests) != 1 {
 		t.Fatalf("denied review: err=%v executions=%d reviews=%d", err, f.invocations, len(f.checkpoints.requests))
 	}
-	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID)) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID)) != 0 || len(f.checkpoints.sockets.AppliedGrants(f.context.Identity.SessionID)) != 0 {
+	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 || len(f.checkpoints.sockets.AppliedGrants(f.context.Identity.SessionID)) != 0 {
 		t.Fatal("denied review installed authority")
 	}
 }
@@ -321,7 +311,7 @@ func TestInvocationCapabilityInvalidSocketDoesNotPromptForPaths(t *testing.T) {
 	if err == nil || f.invocations != 0 || len(f.checkpoints.requests) != 0 {
 		t.Fatalf("invalid socket: err=%v executions=%d reviews=%d", err, f.invocations, len(f.checkpoints.requests))
 	}
-	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID)) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID)) != 0 {
+	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 {
 		t.Fatal("failed preparation installed path grants")
 	}
 }
@@ -479,10 +469,10 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	if len(f.checkpoints.requests) != 1 {
 		t.Fatalf("overlapping observations created %d reviews for one call", len(f.checkpoints.requests))
 	}
-	if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+	if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID, ""); len(roots) != 0 {
 		t.Fatalf("pending approval installed write roots: %v", roots)
 	}
-	if paths := f.checkpoints.read.SessionWriteRoots(in.SessionID); len(paths) != 0 {
+	if paths := f.checkpoints.read.SessionWriteRoots(in.SessionID, ""); len(paths) != 0 {
 		t.Fatalf("pending approval installed read paths: %v", paths)
 	}
 }
@@ -550,7 +540,7 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 			if _, err := os.Lstat(target); !os.IsNotExist(err) {
 				t.Fatalf("pending approval created the directory: %v", err)
 			}
-			if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+			if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID, ""); len(roots) != 0 {
 				t.Fatalf("pending approval installed write roots: %v", roots)
 			}
 		})

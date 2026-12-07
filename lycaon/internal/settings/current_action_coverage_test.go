@@ -1,30 +1,37 @@
 package settings
 
 import (
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestCurrentActionCoverageIsExactAndDirectional(t *testing.T) {
-	path := grantedpath.Normalize(t.TempDir() + "/approved.txt")
+	dir := pathgrant.Canonical(t.TempDir())
+	path := filepath.Join(dir, "Approved.txt")
+	caseVariant := filepath.Join(dir, strings.ToLower("Approved.txt"))
+	folds := confine.FoldsCase(dir)
 	for _, tc := range []struct {
 		name    string
-		access  []hitl.GrantedPathDelta
+		access  []pathgrant.Path
 		target  gate.FileTarget
 		covered bool
 	}{
-		{"read", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessRead}}, gate.FileTarget{Path: path, Mode: gate.ModeRead}, true},
-		{"write", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, true},
-		{"write covers read", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path, Mode: gate.ModeRead}, true},
-		{"read refuses write", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessRead}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
-		{"different path", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path + ".other", Mode: gate.ModeWrite}, false},
-		{"no tree authority", []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessWrite, Tree: true}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
+		{"read", []pathgrant.Path{{Path: path, Access: pathgrant.AccessRead}}, gate.FileTarget{Path: path, Mode: gate.ModeRead}, true},
+		{"write", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, true},
+		{"write covers read", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path, Mode: gate.ModeRead}, true},
+		{"case variant write", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: caseVariant, Mode: gate.ModeWrite}, folds},
+		{"case variant write covers read", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: caseVariant, Mode: gate.ModeRead}, folds},
+		{"read refuses write", []pathgrant.Path{{Path: path, Access: pathgrant.AccessRead}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
+		{"different path", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite}}, gate.FileTarget{Path: path + ".other", Mode: gate.ModeWrite}, false},
+		{"no tree authority", []pathgrant.Path{{Path: path, Access: pathgrant.AccessWrite, Tree: true}}, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
 		{"absent", nil, gate.FileTarget{Path: path, Mode: gate.ModeWrite}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -38,7 +45,7 @@ func TestCurrentActionCoverageIsExactAndDirectional(t *testing.T) {
 
 func TestCurrentActionFileApprovalPreservesIndependentGates(t *testing.T) {
 	approvals := ladderGate(t)
-	path := grantedpath.Normalize(t.TempDir() + "/approved.txt")
+	path := pathgrant.Canonical(t.TempDir() + "/approved.txt")
 	for _, tc := range []struct {
 		name      string
 		tool      string
@@ -56,7 +63,7 @@ func TestCurrentActionFileApprovalPreservesIndependentGates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			action := hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{Tool: tc.tool, Files: []string{path},
-					ApprovedFileAccess: []hitl.GrantedPathDelta{{Path: path, Access: pathgrant.AccessRead}}},
+					ApprovedFileAccess: []pathgrant.Path{{Path: path, Access: pathgrant.AccessRead}}},
 				Execution: hitl.ActionExecution{Contained: tc.contained},
 			}
 			facts, _, _ := approvals.factsForAction(action, ApprovalConfig{}, tc.layers)
@@ -73,12 +80,12 @@ func TestCurrentActionFileApprovalPreservesIndependentGates(t *testing.T) {
 
 func TestCurrentActionFileApprovalSelectsUncoveredStagedWrite(t *testing.T) {
 	approvals := ladderGate(t)
-	read := grantedpath.Normalize(t.TempDir() + "/source.sed")
-	write := grantedpath.Normalize(t.TempDir() + "/output.txt")
+	read := pathgrant.Canonical(t.TempDir() + "/source.sed")
+	write := pathgrant.Canonical(t.TempDir() + "/output.txt")
 	action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
 		Tool: "command", Files: []string{read, write},
 		NativePathTargets:  []hitl.NativePathTarget{{Path: read}, {Path: write, Write: true}},
-		ApprovedFileAccess: []hitl.GrantedPathDelta{{Path: read, Access: pathgrant.AccessRead}},
+		ApprovedFileAccess: []pathgrant.Path{{Path: read, Access: pathgrant.AccessRead}},
 	}}
 	facts, _, _ := approvals.factsForAction(action, ApprovalConfig{}, ApprovalRuleLayers{})
 	if facts.FileLeased || facts.File == nil || facts.File.Path != write || facts.File.Mode != gate.ModeWrite {

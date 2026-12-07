@@ -4,13 +4,12 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
-func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) []hitl.GrantedPathDelta {
-	var access []hitl.GrantedPathDelta
+func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) []pathgrant.Path {
+	var access []pathgrant.Path
 	for _, target := range g.declaredFileTargets(action) {
 		// Relative escapes remain invalid tool arguments, not grant subjects.
 		if !target.OutsideRoots || !filepath.IsAbs(target.Path) {
@@ -20,8 +19,8 @@ func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) [
 		if target.Mode == gate.ModeWrite {
 			mode = pathgrant.AccessWrite
 		}
-		access = append(access, hitl.GrantedPathDelta{
-			Path: grantedpath.Normalize(target.Path), Access: mode,
+		access = append(access, pathgrant.Path{
+			Path: pathgrant.Canonical(target.Path), Access: mode,
 		})
 	}
 	return access
@@ -30,13 +29,23 @@ func (g *RuleApprovalGate) currentActionFileAccess(action hitl.ProposedAction) [
 // Current-action authority covers the same exact directional subject during
 // prepared effect review, without becoming a reusable grant or covering other gates.
 func currentActionCoversTarget(action hitl.ProposedAction, target *gate.FileTarget) bool {
-	path := grantedpath.Normalize(target.Path)
+	canonicalTarget := pathgrant.Canonical(target.Path)
+	if canonicalTarget == "" {
+		return false
+	}
 	want := pathgrant.AccessRead
 	if target.Mode == gate.ModeWrite {
 		want = pathgrant.AccessWrite
 	}
 	for _, access := range action.Invocation.ApprovedFileAccess {
-		if access.Path == path && (!access.Tree) && access.Access.Permits(want) {
+		if access.Tree {
+			continue
+		}
+		if pathgrant.CoversCanonicalTarget(pathgrant.Path{
+			Path:   access.Path,
+			Access: access.Access,
+			Tree:   false,
+		}, canonicalTarget, want) {
 			return true
 		}
 	}
