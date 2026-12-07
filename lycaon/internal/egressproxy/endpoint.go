@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -23,6 +24,11 @@ const (
 // AllTransports returns every broker transport egressproxy admits.
 func AllTransports() []Transport {
 	return []Transport{TransportHTTPConnect, TransportHTTPRequest, TransportSocksTCP}
+}
+
+// Valid reports whether t is a transport admitted by AllTransports.
+func (t Transport) Valid() bool {
+	return slices.Contains(AllTransports(), t)
 }
 
 // Opaque reports whether this transport hands the broker an unreadable byte
@@ -54,6 +60,9 @@ type Endpoint struct {
 // ParseHTTPEndpoint parses host or host:port for an HTTP front door.
 // Port defaults to 443 for http_connect and 80 for http_request when absent.
 func ParseHTTPEndpoint(hostport string, transport Transport) (Endpoint, error) {
+	if !transport.Valid() {
+		return Endpoint{}, fmt.Errorf("invalid transport %q", transport)
+	}
 	hostport = strings.TrimSpace(hostport)
 	if hostport == "" {
 		return Endpoint{}, fmt.Errorf("empty host")
@@ -72,6 +81,9 @@ func ParseHTTPEndpoint(hostport string, transport Transport) (Endpoint, error) {
 
 // ParseSocksEndpoint builds an endpoint from a SOCKS CONNECT destination.
 func ParseSocksEndpoint(atyp byte, addr []byte, port uint16) (Endpoint, error) {
+	if !TransportSocksTCP.Valid() {
+		return Endpoint{}, fmt.Errorf("invalid transport %q", TransportSocksTCP)
+	}
 	if port == 0 {
 		return Endpoint{}, fmt.Errorf("zero port")
 	}
@@ -88,6 +100,9 @@ func ParseSocksEndpoint(atyp byte, addr []byte, port uint16) (Endpoint, error) {
 
 // ParseTCPEndpoint normalizes a host and non-zero port for an opaque TCP stream.
 func ParseTCPEndpoint(host string, port uint16) (Endpoint, error) {
+	if !TransportSocksTCP.Valid() {
+		return Endpoint{}, fmt.Errorf("invalid transport %q", TransportSocksTCP)
+	}
 	if port == 0 {
 		return Endpoint{}, fmt.Errorf("zero port")
 	}
