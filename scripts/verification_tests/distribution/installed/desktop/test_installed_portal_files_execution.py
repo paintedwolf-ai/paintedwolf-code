@@ -198,9 +198,10 @@ class PortalFileDriverTests(unittest.TestCase):
         gdbus_rc: int = 0,
     ) -> dict:
         app = app or _FakeApp()
-        mon_state = {"log": "", "dismiss_calls": 0}
+        mon_state = {"log": "", "open_calls": 0, "dismiss_calls": 0}
 
         def on_open(n: int):
+            mon_state["open_calls"] = n
             if n == 1 and emit_open_call:
                 mon_state["log"] += open_log_override if open_log_override is not None else _OPEN_FILE_LOG_ONE
             elif n >= 2 and emit_second_open_call:
@@ -210,9 +211,9 @@ class PortalFileDriverTests(unittest.TestCase):
             mon_state["dismiss_calls"] += 1
             if not dismiss_succeeds:
                 return False
-            if mon_state["dismiss_calls"] == 1 and emit_cancel_response:
+            if mon_state["open_calls"] <= 1 and emit_cancel_response:
                 mon_state["log"] += _CANCEL_SIGNAL_LOG
-            elif mon_state["dismiss_calls"] >= 2 and emit_second_cancel_response:
+            elif mon_state["open_calls"] >= 2 and emit_second_cancel_response:
                 mon_state["log"] += _CANCEL_SIGNAL_LOG
             return True
 
@@ -601,3 +602,37 @@ class PortalFileDriverTests(unittest.TestCase):
             with self.assertRaises(CaseFailed) as ctx:
                 desktop_portal_files._click_open_folder(_BrokenUI())
             self.assertEqual(ctx.exception.observations, {"visible_push_buttons": ["Settings"]})
+
+    def test_dismiss_portal_and_wait_for_cancel_retries_until_dialog_maps(self):
+        attempts = {"count": 0}
+        clock = {"t": 0.0}
+
+        class _DelayedMonitor:
+            def snapshot(self) -> str:
+                if attempts["count"] >= 3:
+                    return (
+                        "signal sender=:1.42 -> dest=(null destination) "
+                        "path=/org/freedesktop/portal/desktop/request/1_1/t1; "
+                        "interface=org.freedesktop.portal.Request; member=Response\n"
+                        "   uint32 1\n"
+                    )
+                return ""
+
+        def fake_dismiss(_env):
+            attempts["count"] += 1
+            return True
+
+        def fake_sleep(dt):
+            clock["t"] += dt
+
+        with (
+            mock.patch.object(desktop_portal_files, "_dismiss_portal_dialog", side_effect=fake_dismiss),
+            mock.patch.object(desktop_portal_files.time, "monotonic", side_effect=lambda: clock["t"]),
+            mock.patch.object(desktop_portal_files.time, "sleep", side_effect=fake_sleep),
+        ):
+            dismissed, count = desktop_portal_files._dismiss_portal_and_wait_for_cancel(
+                _DelayedMonitor(), {"DISPLAY": ":99"}, 1, timeout=5.0
+            )
+        self.assertTrue(dismissed)
+        self.assertEqual(count, 1)
+        self.assertEqual(attempts["count"], 3)

@@ -286,6 +286,25 @@ def _dismiss_portal_dialog(env: dict[str, str]) -> bool:
     return False
 
 
+def _dismiss_portal_and_wait_for_cancel(
+    monitor: _DbusPortalMonitor,
+    env: dict[str, str],
+    expected_count: int,
+    *,
+    timeout: float = 6.0,
+) -> tuple[bool, int]:
+    """Retry portal dismissal until org.freedesktop.portal.Request.Response uint32 1 arrives."""
+    dismissed_any = False
+    deadline = time.monotonic() + timeout
+    while True:
+        if _dismiss_portal_dialog(env):
+            dismissed_any = True
+        time.sleep(0.25)
+        count = _count_portal_cancel_responses(monitor.snapshot())
+        if count >= expected_count or time.monotonic() >= deadline:
+            return dismissed_any, count
+
+
 def _verify_app_alive_and_focused(app: InstalledApp) -> dict:
     if app.process.poll() is not None:
         raise CaseFailed(f"installed app exited unexpectedly (rc={app.process.returncode})")
@@ -422,11 +441,10 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
                 if len(calls_1) < 1:
                     raise CaseFailed("first 'Open a folder\u2026' click emitted no portal OpenFile call")
 
-                if not _dismiss_portal_dialog(env):
-                    raise CaseFailed("failed to dismiss first xdg-desktop-portal dialog")
-                time.sleep(0.5)
-                cancel_count_1 = _count_portal_cancel_responses(monitor.snapshot())
+                dismissed_1, cancel_count_1 = _dismiss_portal_and_wait_for_cancel(monitor, env, 1)
                 observations["cancel_response_observed"] = cancel_count_1 >= 1
+                if not dismissed_1 and cancel_count_1 < 1:
+                    raise CaseFailed("failed to dismiss first xdg-desktop-portal dialog")
                 if cancel_count_1 < 1:
                     raise CaseFailed("portal cancel did not emit org.freedesktop.portal.Request.Response uint32 1")
                 observations["after_first_cancel"] = _verify_app_alive_and_focused(app)
@@ -444,11 +462,10 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
                 if len(calls_2) < 2:
                     raise CaseFailed("reopening 'Open a folder\u2026' after cancel did not emit a second portal OpenFile call")
 
-                if not _dismiss_portal_dialog(env):
-                    raise CaseFailed("failed to dismiss second xdg-desktop-portal dialog")
-                time.sleep(0.5)
-                cancel_count_2 = _count_portal_cancel_responses(monitor.snapshot())
+                dismissed_2, cancel_count_2 = _dismiss_portal_and_wait_for_cancel(monitor, env, 2)
                 observations["second_cancel_response_observed"] = cancel_count_2 >= 2
+                if not dismissed_2 and cancel_count_2 < 2:
+                    raise CaseFailed("failed to dismiss second xdg-desktop-portal dialog")
                 if cancel_count_2 < 2:
                     raise CaseFailed("second portal cancel did not emit org.freedesktop.portal.Request.Response uint32 1")
                 observations["after_second_cancel"] = _verify_app_alive_and_focused(app)
