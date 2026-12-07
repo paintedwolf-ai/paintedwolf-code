@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -11,6 +12,24 @@ from .desktop_ui import DesktopUI
 from .records import CaseFailed, CaseUnavailable
 
 _DECORATION_NAMES = frozenset({"Close", "Close window", "Minimize", "Maximize", "Restore"})
+
+
+def wait_for_portal_boolean(session: dict, namespace: str, key: str, expected: bool, reason: str) -> str:
+    from . import desktop_a11y as a11y
+
+    literal = "true" if expected else "false"
+    forms = {f"(<{literal}>,)", f"(<<{literal}>>,)"}
+    deadline = time.monotonic() + 5
+    while True:
+        observed = a11y._portal_read(session, namespace, key)
+        if observed.strip() in forms:
+            return observed
+        if time.monotonic() >= deadline:
+            error = CaseFailed(reason)
+            error.observations = {"setting": key, "expected": expected, "portal_read": observed,
+                                  "gsettings_read": a11y._gsettings_get(session, namespace, key)}
+            raise error
+        time.sleep(0.1)
 
 
 def _collect_focusable_controls(ui: DesktopUI, *, limit: int = 8) -> list[tuple[str, str, object]]:
@@ -174,6 +193,15 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
     return observations, app.streams()
 
 
+_GDK_SCREENSHOT_SCRIPT = (
+    "import gi, sys; gi.require_version('Gdk', '3.0'); from gi.repository import Gdk; "
+    "Gdk.init([]); w = Gdk.get_default_root_window(); "
+    "assert w is not None, 'no default root window'; "
+    "pb = Gdk.pixbuf_get_from_window(w, 0, 0, w.get_width(), w.get_height()); "
+    "assert pb is not None, 'pixbuf capture failed'; pb.savev(sys.argv[1], 'png', [], [])"
+)
+
+
 def _screenshot_command(session: dict, output_path: Path) -> list[str] | None:
     """Select an available display screenshot tool matching the active session."""
     if session.get("WAYLAND_DISPLAY") and shutil.which("grim"):
@@ -182,6 +210,11 @@ def _screenshot_command(session: dict, output_path: Path) -> list[str] | None:
         return ["import", "-window", "root", str(output_path)]
     if shutil.which("scrot"):
         return ["scrot", "-o", str(output_path)]
+    if shutil.which("gnome-screenshot"):
+        return ["gnome-screenshot", "-f", str(output_path)]
+    if session.get("DISPLAY") or session.get("Display") or session.get("Type") == "x11":
+        py = "/usr/bin/python3" if Path("/usr/bin/python3").is_file() else sys.executable
+        return [py, "-c", _GDK_SCREENSHOT_SCRIPT, str(output_path)]
     return None
 
 
@@ -249,17 +282,15 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
 
     try:
         set_animations("true")
-        portal_default = a11y._portal_read(session, "org.gnome.desktop.interface", "enable-animations")
+        portal_default = wait_for_portal_boolean(
+            session, "org.gnome.desktop.interface", "enable-animations", True,
+            "portal-did-not-reflect-default-motion-toggle",
+        )
         set_animations("false")
-        portal_reduced = a11y._portal_read(session, "org.gnome.desktop.interface", "enable-animations")
-        if "false" not in portal_reduced.lower():
-            failure = CaseFailed("portal-did-not-reflect-reduced-motion-toggle")
-            failure.observations = {
-                "portal_default": portal_default,
-                "portal_reduced_motion": portal_reduced,
-                **({"dconf_env_recoveries": recoveries} if recoveries else {}),
-            }
-            raise failure
+        portal_reduced = wait_for_portal_boolean(
+            session, "org.gnome.desktop.interface", "enable-animations", False,
+            "portal-did-not-reflect-reduced-motion-toggle",
+        )
 
         # Require an active repeatable animated-surface hook AND screenshot tool;
         # portal toggle + static launch alone must NEVER claim passed.

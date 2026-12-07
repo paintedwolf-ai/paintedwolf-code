@@ -20,6 +20,7 @@ CASES = (
     "overflow-and-large-text",
     "orca-navigation",
     "reduced-motion",
+    "contrast-and-reduced-motion",
 )
 
 REQUIRED_TEXT_ATTRS = frozenset({"family-name", "size", "fg-color", "weight"})
@@ -202,7 +203,7 @@ _DCONF_DB_ERROR_MARKERS = (
     "failed to commit changes to dconf",
 )
 _DCONF_ERROR_PATH_PATTERN = re.compile(
-    r"""(?:open|create)\s+(?:file|directory)\s+["'](/[^"']+)["']""",
+    r"""(?:open|create)\s+(?:file|directory)\s+["'\u201c\u2018](/[^"'\u201c\u201d\u2018\u2019]+)["'\u201d\u2019]""",
     re.IGNORECASE,
 )
 
@@ -234,13 +235,21 @@ def _stale_dconf_activation_path(text: str | None, home: Path) -> str | None:
     return reported_raw
 
 
+_PORTAL_SERVICES = (
+    "xdg-desktop-portal-gnome.service",
+    "xdg-desktop-portal-gtk.service",
+    "xdg-desktop-portal.service",
+)
+
+
 def _ensure_dconf_session_environment(
     session: dict,
     *,
     binding: dict | None = None,
     restart_service: bool = False,
+    restart_portal: bool = False,
 ) -> dict:
-    """Propagate the disposable rehearsal account's HOME/XDG_CONFIG_HOME to D-Bus/systemd and optionally restart dconf-service."""
+    """Propagate disposable rehearsal HOME/XDG_CONFIG_HOME to D-Bus/systemd and restart services."""
     uid, home = _require_disposable_rehearsal_session(session, binding)
     xdg_config = home / ".config"
     try:
@@ -278,6 +287,13 @@ def _ensure_dconf_session_environment(
             if pkill is not None:
                 res = _run_session_command(session, [pkill, "-u", str(uid), "-x", "dconf-service"])
                 actions["pkill_dconf_rc"] = res.returncode
+
+    if restart_portal and systemctl is not None:
+        portal_rcs: dict[str, int] = {}
+        for unit in _PORTAL_SERVICES:
+            res = _run_session_command(session, [systemctl, "--user", "restart", unit])
+            portal_rcs[unit] = res.returncode
+        actions["portal_restart_rcs"] = portal_rcs
     return actions
 
 
@@ -517,6 +533,26 @@ def _set_and_verify_text_scale(
             if recovery:
                 probe["dconf_env_recovery"] = recovery
         probe["dconf_fallback"] = dconf_res
+    if (
+        probe.get("gsettings_matched")
+        and probe.get("portal_available")
+        and not probe.get("portal_matched")
+        and binding is not None
+    ):
+        portal_actions = _ensure_dconf_session_environment(
+            session,
+            binding=binding,
+            restart_service=True,
+            restart_portal=True,
+        )
+        prior_dconf = probe.get("dconf_fallback")
+        probe = _wait_for_text_scale_propagation(session, expected, timeout=min(_SCALE_PROPAGATION_TIMEOUT_S, 3.0))
+        probe["gsettings_set_stderr"] = gsettings_stderr
+        if recovery:
+            probe["dconf_env_recovery"] = recovery
+        if prior_dconf is not None:
+            probe["dconf_fallback"] = prior_dconf
+        probe["portal_env_recovery"] = {**portal_actions, "recovered": _scale_probe_matched(probe)}
     return probe
 
 
@@ -730,6 +766,12 @@ def _run_overflow_and_large_text(binding: dict) -> tuple[dict, dict[str, bytes]]
     return observations, streams
 
 
+from .desktop_a11y_contrast import (
+    _run_contrast_and_reduced_motion,
+    measure_surface_contrast,
+    parse_rgb_color,
+    wcag_contrast_ratio,
+)
 from .desktop_a11y_media import (
     _capture_frame_diffs,
     _collect_focusable_controls,
@@ -745,6 +787,7 @@ _HANDLERS = {
     "overflow-and-large-text": _run_overflow_and_large_text,
     "orca-navigation": _run_orca_navigation,
     "reduced-motion": _run_reduced_motion,
+    "contrast-and-reduced-motion": _run_contrast_and_reduced_motion,
 }
 
 
