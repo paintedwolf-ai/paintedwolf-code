@@ -215,10 +215,15 @@ func TestBR09PromptDumpsAndRenderMatrix(t *testing.T) {
 			for _, inFlight := range []int{0, 1, 3} {
 				for _, pending := range []int{0, 1} {
 					for _, dwr := range []bool{true, false} {
+						nextSteps := ""
+						if canTask {
+							nextSteps = "If this belongs to a running worker's job, send it with `instruct_worker`. If it is separate work, dispatch it with `task`."
+						}
 						block, err := fmtReject.Format("COORDINATOR_ORCHESTRATE_WRITE_DENIED", map[string]any{
 							"tool":                r.tool,
 							"turn_surface":        r.surf,
 							"can_task":            canTask,
+							"next_steps":          nextSteps,
 							"workers_in_flight":   inFlight,
 							"results_pending":     pending,
 							"direct_work_returns": dwr,

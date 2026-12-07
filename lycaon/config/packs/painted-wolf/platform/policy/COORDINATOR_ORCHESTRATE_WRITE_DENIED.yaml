@@ -3,7 +3,7 @@ id: COORDINATOR_ORCHESTRATE_WRITE_DENIED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.can_task, paintedwolf.rejection_code, paintedwolf.turn_surface, paintedwolf.workers_in_flight, paintedwolf.results_pending, paintedwolf.direct_work_returns]
+requires_facts: [paintedwolf.can_task, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.turn_surface, paintedwolf.workers_in_flight, paintedwolf.results_pending, paintedwolf.direct_work_returns]
 when: paintedwolf.rejection_code == "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
 effect: block
 x-paintedwolf-audience:
@@ -14,7 +14,7 @@ message: Coordinator attempted a product source write on an orchestrate surface
 what: 'This did not run. While workers hold the changes, this session reads and directs.'
 cause: '{{ paintedwolf.workers_in_flight }} worker(s) running, {{ paintedwolf.results_pending }} result(s) not yet landed, rejected or shelved.'
 why: '{% if paintedwolf.direct_work_returns %}Two writers on the same work produce conflicts neither can see. You work directly again when no worker is running and no result is waiting.{% else %}Two writers on the same work produce conflicts neither can see. In this session workers make the changes.{% endif %}'
-fix: '{% if paintedwolf.can_task %}If this belongs to a running worker''s job, send it with `instruct_worker`. If it is separate work, dispatch it with `task`.{% if paintedwolf.direct_work_returns %} If it can wait, finish reviewing and landing results, then do it yourself.{% endif %}{% else %}Use the current schemas and workflow phase to find the authorized next step, or report that this surface cannot perform the edit.{% endif %}'
+fix: '{% if paintedwolf.next_steps %}{{ paintedwolf.next_steps }}{% if paintedwolf.direct_work_returns %} If it can wait, finish reviewing and landing results, then do it yourself.{% endif %}{% else %}Use the current schemas and workflow phase to find the authorized next step, or report that this surface cannot perform the edit.{% endif %}'
 instead: Keep directing.
 x-paintedwolf-scenarios:
   - id: default
