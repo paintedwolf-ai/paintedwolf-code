@@ -350,6 +350,7 @@ describe("reading position", () => {
     c2.rowsChanged();
     expect(atTargetCommit).not.toHaveBeenCalled();
     expect(atTarget.stream.scrollTop).toBe(400);
+  });
 
   it("defers viewport snapshot persistence during disclosure motion and coalesces to one write after settle", () => {
     vi.useFakeTimers();

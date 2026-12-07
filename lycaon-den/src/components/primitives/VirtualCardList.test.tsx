@@ -211,6 +211,7 @@ describe("bounded card lists", () => {
     flush();
 
     expect(viewport.querySelector('[data-virtual-key="row-3"]')?.textContent).toBe("v2-3");
+  });
 
   it("remeasures an ancestor-scrolling list when a disclosure inside a sibling ActivityGroupCard toggles", async () => {
     const groupItem: ActivityGroupItem = {
