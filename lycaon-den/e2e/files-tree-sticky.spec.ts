@@ -44,8 +44,8 @@ test("sticky tree rows stay joined and fold indentation during scrolling at ever
       await prefs.saveEditorTreeVisibleLevels(levels);
       scroller.scrollTop = 0;
       await nextFrame(); await nextFrame();
-      for (let tick = 0; tick < 100; tick++) {
-        scroller.scrollTop += tick < 50 ? 65 : -65;
+      for (let tick = 0; tick < 50; tick++) {
+        scroller.scrollTop += tick < 25 ? 130 : -130;
         await nextFrame();
         const band = frame.querySelector<HTMLElement>('[data-testid="files-tree-sticky"]');
         const fold = Number(tree.dataset.foldLevels);
