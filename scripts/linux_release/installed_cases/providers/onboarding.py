@@ -2,14 +2,14 @@
 from pathlib import Path
 import tempfile
 
-from .app import InstalledApp
-from .conversation_gui import _wait_session_idle
-from .desktop_ui import interactive_window
-from .profile_observer import default_model_policy, sessions_for_project
-from .provider import MODEL
-from .records import CaseFailed
-from .ui_adapter import (GuiToolTurn, add_litellm_provider_via_ui, remove_provider_via_ui,
-                         select_discovered_model_via_ui)
+from ..app import InstalledApp
+from ..conversation_gui import _wait_session_idle
+from ..desktop_ui import interactive_window
+from ..profile_observer import default_model_policy, sessions_for_project
+from ..provider import MODEL
+from ..records import CaseFailed
+from ..ui_adapter import (GuiToolTurn, add_litellm_provider_via_ui, remove_provider_via_ui,
+                          select_discovered_model_via_ui)
 
 
 def credential_turn(app, provider, provider_id):

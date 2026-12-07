@@ -15,7 +15,7 @@ from .conversation_gui import (
 )
 from .desktop_ui import DesktopUI, interactive_window
 from .provider import ProviderFixture
-from .provider_onboarding import first_credential_turn, reconnect_credential_turn
+from .providers.onboarding import first_credential_turn, reconnect_credential_turn
 from .records import CaseUnavailable, retain
 from .ui_adapter import add_keyless_provider_via_ui, remove_provider_via_ui
 from .workflow import accepted

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from linux_release.installed_cases import provider_onboarding as driver
+from linux_release.installed_cases.providers import onboarding as driver
 
 
 class InstalledProviderOnboardingTests(unittest.TestCase):
