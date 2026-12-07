@@ -163,7 +163,7 @@ describe("transcript-items", () => {
     const items = createTranscriptDisplayProjector()(messages, undefined)[0]!;
     const kinds = items.map((item) => item.kind);
     const blueprintPathx = kinds.indexOf("progress_update");
-    const firstTaskIdx = kinds.indexOf("worker_group");
+    const firstTaskIdx = kinds.indexOf("activity_group");
     expect(blueprintPathx).toBeGreaterThanOrEqual(0);
     expect(firstTaskIdx).toBeGreaterThanOrEqual(0);
     expect(blueprintPathx).toBeGreaterThan(firstTaskIdx);

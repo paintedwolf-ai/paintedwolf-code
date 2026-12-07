@@ -74,7 +74,6 @@ describe("transcript row content revision", () => {
           { kind: "index_warming", key: "iw", meta: { status: "ready" } as never },
         ],
       },
-      { kind: "worker_group", key: "wg", parts: [part("w1")] },
       {
         kind: "file_edit",
         key: "fe",

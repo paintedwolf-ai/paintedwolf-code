@@ -5,7 +5,7 @@ export default [
     message: "A reactive call can return null on the next read. Snapshot it once, or use the keyed Show callback.",
     files: ["src/**/*.{ts,tsx}"],
     syntax: ["TSNonNullExpression[expression.type='CallExpression']"],
-    seed: { file: "src/components/TaskCard.tsx", code: `declare const task: () => { id: string } | undefined; export const id = () => task()!.id;` },
+    seed: { file: "src/components/tool/ToolPartCard.tsx", code: `declare const task: () => { id: string } | undefined; export const id = () => task()!.id;` },
   },
   {
     name: "reactive-calls-are-not-cast-to-a-variant",
@@ -13,7 +13,7 @@ export default [
     files: ["src/**/*.{ts,tsx}"],
     syntax: ["TSAsExpression[expression.type='CallExpression'][typeAnnotation.typeName.name='Extract']"],
     seed: {
-      file: "src/components/TaskCard.tsx",
+      file: "src/components/tool/ToolPartCard.tsx",
       code: `type Item = { kind: "a" } | { kind: "b" }; declare const item: () => Item; export const a = () => item() as Extract<Item, { kind: "a" }>;`,
     },
   },

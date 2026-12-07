@@ -53,7 +53,7 @@ describe("task-result-model", () => {
     expect(taskJobIdFromToolMessage(result)).toBeUndefined();
     expect(taskJobIdFromPart({
       id: "tc1", toolCallId: "tc1", assistantMessageId: "a1", messageId: "m1",
-      tool: "task", kind: "task", status: "completed",
+      tool: "task", kind: "generic", status: "completed",
       output: '<task job_id="content-only" state="complete"/>', error: null,
     })).toBeUndefined();
   });

@@ -170,7 +170,7 @@ describe("StageTabRail", () => {
         created_at: "2026-01-01T00:00:00Z",
       },
     ]);
-    const workerCard = document.querySelector('[data-testid="task-card"]') ?? screen.queryByText("builder");
+    const workerCard = screen.queryByText("builder");
     if (workerCard) fireEvent.click(workerCard);
     const cancelBtn = Array.from(document.querySelectorAll("button")).find((b) => /cancel|stop/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
     if (cancelBtn) fireEvent.click(cancelBtn);

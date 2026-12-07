@@ -42,7 +42,6 @@ const (
 	KindRead    Kind = "read"
 	KindWrite   Kind = "write"
 	KindCommand Kind = "command"
-	KindTask    Kind = "task"
 	KindSkill   Kind = "skill"
 )
 
@@ -51,7 +50,6 @@ var validKind = map[Kind]bool{
 	KindRead:    true,
 	KindWrite:   true,
 	KindCommand: true,
-	KindTask:    true,
 	KindSkill:   true,
 }
 
@@ -146,7 +144,7 @@ type ActivityPresentation struct {
 
 // Entry is one tool's transcript presentation metadata.
 type Entry struct {
-	// Label is the action card's verb-first name; worker cards keep their own.
+	// Label is the action card's verb-first name.
 	Label         string               `yaml:"label"`
 	Kind          Kind                 `yaml:"kind"`
 	TitleKeys     []string             `yaml:"title_keys"`
@@ -226,20 +224,8 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 		if !validKind[kind] {
 			problems = append(problems, fmt.Sprintf("tool %q: unknown kind %q", name, kind))
 		}
-		if kind == KindTask && len(entry.TitleKeys) > 0 {
-			problems = append(problems, fmt.Sprintf(
-				"tool %q: kind task routes through TaskCard, so title_keys is dead data — remove it", name))
-		}
-		// Task visibility follows its settled result.
-		if kind == KindTask && vis == VisibilityLongRunning {
-			problems = append(problems, fmt.Sprintf(
-				"tool %q: kind task settles on ui_visibility, so it cannot be long_running — a refused dispatch would render and then vanish",
-				name))
-		}
 		switch {
-		case kind == KindTask && entry.Label != "":
-			problems = append(problems, fmt.Sprintf("tool %q: kind task keeps its worker card, so label is dead data — remove it", name))
-		case kind != KindTask && strings.TrimSpace(entry.Label) == "":
+		case strings.TrimSpace(entry.Label) == "":
 			problems = append(problems, fmt.Sprintf("tool %q: label is required", name))
 		case entry.Label != strings.TrimSpace(entry.Label):
 			problems = append(problems, fmt.Sprintf("tool %q: label %q has surrounding whitespace", name, entry.Label))

@@ -8986,7 +8986,7 @@ export interface components {
              * @description result: how the action ended.
              * @enum {string}
              */
-            outcome?: "passed" | "failed" | "refused" | "interrupted" | "completed" | "created" | "updated" | "deleted" | "moved" | "copied" | "committed" | "merged" | "checked_out" | "answered" | "approved" | "declined" | "pass" | "fail" | "captured" | "loaded" | "canceled";
+            outcome?: "passed" | "failed" | "refused" | "interrupted" | "completed" | "created" | "updated" | "deleted" | "moved" | "copied" | "committed" | "merged" | "checked_out" | "answered" | "approved" | "declined" | "pass" | "fail" | "captured" | "loaded" | "cancellation_requested" | "canceled";
             /** @description result: process exit status. */
             exit_code?: number;
             /** @description result: HTTP response status. */
@@ -9058,7 +9058,7 @@ export interface components {
             egress?: "proxy_only" | "direct" | "local_only";
             /** @description worker: the worker's role. */
             role?: string;
-            /** @description worker: the worker's state. process: the process state. */
+            /** @description worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
             state?: string;
             /**
              * Format: int64

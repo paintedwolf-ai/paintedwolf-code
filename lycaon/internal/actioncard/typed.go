@@ -48,6 +48,9 @@ func statusFacts(result api.ToolResult, facts []api.ActionFact) []api.ActionFact
 	if process, ok := factOf(facts, api.ActionFactProcess); ok && process.State == "running" && status != statusError {
 		return nil
 	}
+	if worker, ok := factOf(facts, api.ActionFactWorker); ok && worker.State != "" && status != statusError {
+		return nil
+	}
 	var out []api.ActionFact
 	switch status {
 	case statusError:

@@ -102,26 +102,6 @@ describe("domain layout CSS contracts", () => {
     });
   });
 
-  describe("task card running status", () => {
-    const toolDomain = readText("tool-domain.css");
-    const taskCard = readText("components/TaskCard.tsx");
-
-    it("paints the live running dot with accent in tool-domain.css", () => {
-      expect(extractCssRuleBlock(toolDomain, ".den-task-card-status--live::before")).toMatch(
-        /background:\s*var\(--den-accent-signal\)/,
-      );
-      expect(extractCssRuleBlock(toolDomain, ".den-task-card-status--running")).toMatch(
-        /color:\s*var\(--den-accent-text\)/,
-      );
-    });
-
-    it("TaskCard applies dynamic status hooks backed by tool-domain.css", () => {
-      expect(taskCard).toMatch(/den-task-card-status--\$\{/);
-      expect(toolDomain).toMatch(/\.den-task-card-status--running/);
-      expect(toolDomain).toMatch(/\.den-task-card-status--done/);
-    });
-  });
-
   describe("worker transcript section status", () => {
     const workerDomain = readText("worker-domain.css");
     const section = readText("components/worker/WorkerTranscriptSection.tsx");

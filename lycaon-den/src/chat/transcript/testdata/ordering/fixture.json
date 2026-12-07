@@ -1,7 +1,7 @@
 {
   "session_id": "sess-ord-fixture",
   "workflow_run_id": "run-1",
-  "note": "Golden fixture for the transcript ordering invariant. Messages carry `ord` (immutable creation ordinal); the canonical_order is the one rendered sequence an ord sort must produce under any SSE-arrival permutation. Covers every TranscriptItem kind + row-child overlays (grounding, inline checkpoint). Non-items: internal/compacted (visibility-filtered). worker_summary patches into the canonical worker card so it is a backing row, not a separate rendered item. Transcript-visible workflow_boundary rows are ord-ordered timeline markers.",
+  "note": "Golden fixture for the transcript ordering invariant. Messages carry `ord` (immutable creation ordinal); the canonical_order is the one rendered sequence an ord sort must produce under any SSE-arrival permutation. Covers every TranscriptItem kind + row-child overlays (grounding, inline checkpoint). Non-items: internal/compacted (visibility-filtered). worker_summary updates the round-starting tool row in place so it is a backing row, not a separate rendered item. Transcript-visible workflow_boundary rows are ord-ordered timeline markers.",
   "messages": [
     {
       "id": "m1",

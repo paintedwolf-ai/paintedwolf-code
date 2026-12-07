@@ -3,7 +3,6 @@ import type { Message, WorkerSummaryStatus } from "../../../api/types.ts";
 import { allWorkerSummaryStatuses } from "../../../api/enum-registries.ts";
 import { type TranscriptItem } from "./transcript-item-model.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
-import { taskCardStatus } from "../../task/task-card-model.ts";
 
 /** Each persisted worker status renders on one task row. */
 
@@ -61,11 +60,9 @@ function taskCards(items: readonly TranscriptItem[]): ToolItem[] {
   return items.flatMap((item) =>
     item.kind === "tool" && item.part.tool === "task"
       ? [item]
-      : item.kind === "worker_group"
-        ? item.parts.map((part) => ({ kind: "tool" as const, key: part.id, part }))
-      : item.kind === "activity_span"
+      : item.kind === "activity_span" || item.kind === "activity_group"
       ? item.entries.flatMap((entry) =>
-          entry.kind === "tool"
+          entry.kind === "tool" && entry.part.tool === "task"
             ? [{ kind: "tool" as const, key: entry.part.id, part: entry.part }]
             : [],
         )
@@ -78,25 +75,25 @@ function render(messages: Message[]): TranscriptItem[] {
 }
 
 describe("worker canonical row invariant", () => {
-  it("renders exactly one card per WorkerSummaryStatus", () => {
+  it("renders exactly one row per WorkerSummaryStatus", () => {
     for (const status of allWorkerSummaryStatuses()) {
       const cards = taskCards(render(taskJobMessages(status)));
       expect(cards, `status=${status}`).toHaveLength(1);
     }
   });
 
-  it("needs_decision is a status on the one canonical card, never a second card", () => {
+  it("needs_decision is a status on the one canonical row, never a second row", () => {
     const messages = taskJobMessages("needs_decision");
     const items = render(messages);
     expect(taskCards(items)).toHaveLength(1);
-    expect(taskCardStatus(taskCards(items)[0]!.part)).toBe("needs_decision");
+    expect(taskCards(items)[0]!.part.workerSummary?.status).toBe("needs_decision");
   });
 
-  it("a terminal-canceled row still renders one card — it does not disappear", () => {
+  it("a terminal-canceled row still renders one row — it does not disappear", () => {
     const messages = taskJobMessages("canceled");
     const items = render(messages);
     const cards = taskCards(items);
     expect(cards).toHaveLength(1);
-    expect(taskCardStatus(cards[0]!.part)).toBe("canceled");
+    expect(cards[0]!.part.workerSummary?.status).toBe("canceled");
   });
 });

@@ -119,7 +119,7 @@ func renderTS(cfg Config) []byte {
 	}
 	b.WriteString("};\n\n")
 
-	b.WriteString("/** Action card name each tool declares; worker tools keep their own card. */\n")
+	b.WriteString("/** Action card name each tool declares. */\n")
 	b.WriteString("export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {\n")
 	actionLabels := cfg.Labels()
 	for _, name := range sortedKeys(actionLabels) {
@@ -151,10 +151,6 @@ func renderTS(cfg Config) []byte {
 
 	b.WriteString("/** Tools visible throughout execution. */\n")
 	writeStringArray(&b, "LONG_RUNNING_COORDINATOR_TOOLS", cfg.ToolsWithVisibility(VisibilityLongRunning))
-	b.WriteString("\n")
-
-	b.WriteString("/** Worker-dispatch tools. */\n")
-	writeStringArray(&b, "TASK_DISPATCH_TOOLS", cfg.ToolsWithKind(KindTask))
 	b.WriteString("\n")
 
 	writeActivityPresentation(&b, cfg)
@@ -297,10 +293,6 @@ func renderGo(cfg Config) []byte {
 	b.WriteString("}\nvar fallbackTitleKeys = []string{")
 	for _, key := range cfg.FallbackTitleKeys {
 		fmt.Fprintf(&b, "%q,", key)
-	}
-	b.WriteString("}\nvar taskTools = map[string]bool{\n")
-	for _, name := range cfg.ToolsWithKind(KindTask) {
-		fmt.Fprintf(&b, "%q: true,\n", name)
 	}
 	b.WriteString("}\n")
 	formatted, err := format.Source(b.Bytes())

@@ -67,8 +67,6 @@ function rowFacts(item: TranscriptItem): string {
       ].join("\u0002");
     case "activity_span":
       return `${item.label}\u0002${item.entries.map(entryFacts).join("\u0002")}`;
-    case "worker_group":
-      return item.parts.map(toolPartFacts).join("\u0002");
     case "file_edit":
     case "worker_file_edit":
       return [

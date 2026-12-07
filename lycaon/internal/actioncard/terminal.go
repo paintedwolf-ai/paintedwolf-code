@@ -18,7 +18,8 @@ var terminalStep = map[string]string{
 
 // terminalResult describes one call of a terminal session. Calls on one
 // terminal share a fold key, and Den shows the session as one card.
-func terminalResult(result api.ToolResult) Parts {
+func terminalResult(in ResultInput) Parts {
+	result := in.Result
 	parts := Parts{Noun: "command", FoldKey: terminalFoldKey(result)}
 	if command, ok := result.ToolArgs["command"].(string); ok && strings.TrimSpace(command) != "" {
 		parts.Ran = command

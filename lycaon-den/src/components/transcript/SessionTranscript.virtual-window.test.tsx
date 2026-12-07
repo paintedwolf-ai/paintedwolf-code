@@ -951,8 +951,7 @@ describe("SessionTranscript virtual window", () => {
       ).toBe(true);
       await Promise.resolve();
 
-      expect(view.container.querySelector('[data-testid="worker-group-card"].den-enter-fade')).toBeTruthy();
-      expect(view.container.querySelector('[data-testid="task-card"].den-enter-fade')).toBeTruthy();
+      expect(view.container.querySelector('[data-testid="activity-group-card"].den-enter-fade')).toBeTruthy();
     } finally {
       view.unmount();
       clearTranscriptEntryMemory(sid);

@@ -1,10 +1,8 @@
 import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 import { Match, Show, Switch, createMemo } from "solid-js";
-import type { Message, WorkerTask } from "../../api/types.ts";
+import type { Message } from "../../api/types.ts";
 import { type DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
 import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
-import { type OpenWorkerOptions } from "../../chat/worker/workers-model.ts";
-import type { WorkerTranscriptCache } from "../../chat/worker/worker-transcript.ts";
 import { CheckpointDecisionChicklet } from "../checkpoint/CheckpointDecisionChicklet.tsx";
 import { WorkflowFeedbackCard } from "../workflow/WorkflowFeedbackCard.tsx";
 import { WorkflowExplainChicklet } from "../workflow/WorkflowExplainChicklet.tsx";
@@ -23,7 +21,6 @@ import {
   WorkerTranscriptMessageRow,
   ActivityToolEntry,
   ActivitySpanRow,
-  WorkerGroupRow,
   FileEditFolds,
 } from "./WorkerTranscriptRows.tsx";
 
@@ -49,12 +46,6 @@ function toolItem(
   item: DisplayTranscriptItem,
 ): Extract<DisplayTranscriptItem, { kind: "tool" }> | null {
   return item.kind === "tool" ? item : null;
-}
-
-function workerGroupItem(
-  item: DisplayTranscriptItem,
-): Extract<DisplayTranscriptItem, { kind: "worker_group" }> | null {
-  return item.kind === "worker_group" ? item : null;
 }
 
 function workerFileEditItem(
@@ -155,15 +146,11 @@ function turnTailItem(
 
 export function TranscriptItemRow(props: {
   item: () => DisplayTranscriptItem;
-  taskMatches: () => ReadonlyMap<string, WorkerTask>;
-  workers: WorkerTask[];
   messages: Message[];
   /** A row reads its own host message by id; the table is rebuilt once per update. */
   messageById: () => ReadonlyMap<string, Message>;
   /** Opening user message per terminal assistant row, resolved once per update. */
   reviewTurns: () => ReadonlyMap<string, string>;
-  workerTranscripts?: WorkerTranscriptCache;
-  onOpenWorker?: (workerId: string, opts?: OpenWorkerOptions) => void;
   layout: TranscriptLayout;
   visibleTurnActive: boolean;
   sessionId?: string | null;
@@ -320,12 +307,8 @@ export function TranscriptItemRow(props: {
           const card = () => (
             <ActivityToolEntry
               part={tool().part}
-              matchedWorker={props.taskMatches().get(tool().part.id)}
-              sessionWorkers={props.workers}
               appStore={props.checkpointAppStore}
               messages={props.messages}
-              workerTranscripts={props.workerTranscripts}
-              onOpenWorker={props.onOpenWorker}
               layout={props.layout}
               sessionId={props.sessionId}
               projectId={props.projectId}
@@ -340,34 +323,12 @@ export function TranscriptItemRow(props: {
           ) : card();
         }}
       </Match>
-      <Match when={workerGroupItem(item())}>
-        {(group) => (
-          <WorkerGroupRow
-            item={group()}
-            taskMatches={props.taskMatches()}
-            sessionWorkers={props.workers}
-            appStore={props.checkpointAppStore}
-            messages={props.messages}
-            workerTranscripts={props.workerTranscripts}
-            onOpenWorker={props.onOpenWorker}
-            layout={props.layout}
-            sessionId={props.sessionId}
-            projectId={props.projectId}
-            rootRefs={props.rootRefs}
-            client={props.checkpointClient}
-          />
-        )}
-      </Match>
       <Match when={layout() === "chat" ? activityGroupItem(item()) : null}>
         {(group) => (
           <ActivityGroupCard
             item={group()}
-            taskMatches={props.taskMatches()}
-            sessionWorkers={props.workers}
             appStore={props.checkpointAppStore}
             messages={props.messages}
-            workerTranscripts={props.workerTranscripts}
-            onOpenWorker={props.onOpenWorker}
             sessionId={props.sessionId}
             projectId={props.projectId}
             rootRefs={props.rootRefs}
@@ -380,12 +341,8 @@ export function TranscriptItemRow(props: {
         {(span) => (
           <ActivitySpanRow
             item={span()}
-            taskMatches={props.taskMatches()}
-            sessionWorkers={props.workers}
             appStore={props.checkpointAppStore}
             messages={props.messages}
-            workerTranscripts={props.workerTranscripts}
-            onOpenWorker={props.onOpenWorker}
             layout={props.layout}
             sessionId={props.sessionId}
             projectId={props.projectId}

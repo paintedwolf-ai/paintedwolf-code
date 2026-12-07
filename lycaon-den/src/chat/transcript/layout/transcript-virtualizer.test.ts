@@ -55,8 +55,6 @@ function item(
         label: key,
         entries: [],
       };
-    case "worker_group":
-      return { kind, key, parts: [] };
     case "worker_file_edit":
       return {
         kind,
@@ -114,7 +112,6 @@ describe("transcriptRowEstimatedHeight", () => {
   it("seeds per-kind estimate priors", () => {
     expect(transcriptRowEstimatedHeight({ kind: "worker_file_edit" })).toBe(120);
     expect(transcriptRowEstimatedHeight({ kind: "activity_span" })).toBe(64);
-    expect(transcriptRowEstimatedHeight({ kind: "worker_group" })).toBe(136);
     expect(transcriptRowEstimatedHeight({ kind: "tool" })).toBe(72);
     expect(transcriptRowEstimatedHeight({ kind: "assistant" })).toBe(72);
     expect(transcriptRowEstimatedHeight({ kind: "user" })).toBe(72);

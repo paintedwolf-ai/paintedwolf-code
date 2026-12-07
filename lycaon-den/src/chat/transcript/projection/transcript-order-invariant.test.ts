@@ -39,9 +39,6 @@ function placedRows(
         entry.kind === "tool" ? { ...entry, key: entry.part.id } : entry,
       );
     }
-    if (item.kind === "worker_group") {
-      return item.parts.map((part) => ({ kind: "tool", key: part.id, part }));
-    }
     switch (item.kind) {
       case "file_edit":
       case "pending_user":

@@ -47,7 +47,6 @@ import {
   visualPresentEntryKey,
 } from "../../chat/visual/visual-artifact-canonical.ts";
 import type { WorkerTranscriptCache } from "../../chat/worker/worker-transcript.ts";
-import { taskWorkerMatchesForTranscript } from "../../chat/worker/workers-model.ts";
 import type { ChatSpanBlock } from "../../chat/workflow/workflow-spans.ts";
 import { messageTimesPref } from "../../settings/chat/chat-prefs.ts";
 import { verboseModePref } from "../../settings/system/debug-prefs.ts";
@@ -281,15 +280,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
 
   const rowInsetPx = (key: string) => rowInsetsByItemKey().get(key) ?? 0;
 
-  const taskMatches = createMemo(
-    () => {
-      const sid = options.sessionId()?.trim();
-      if (!sid) return new Map<string, WorkerTask>();
-      return taskWorkerMatchesForTranscript(items(), options.workers(), sid);
-    },
-    { equals: sameMapEntries },
-  );
-
   const exploreContext = createMemo(
     (): CitationExploreContext => ({
       ...options.exploreContext(),
@@ -444,7 +434,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
     tailSeam,
     rowInsetsByItemKey,
     rowInsetPx,
-    taskMatches,
     exploreContext,
     rowHeightScope,
     artifactPlacements,

@@ -334,7 +334,9 @@ describe("transcript-items", () => {
 
     const orderedMessages = messages.map((message, index) => ({ ...message, ord: index + 1 }));
     const display = finalizeTranscriptItems(messagesToTranscriptItems(orderedMessages), { messages: orderedMessages });
-    const taskIdx = display.findIndex((i) => i.kind === "worker_group");
+    const taskIdx = display.findIndex(
+      (i) => i.kind === "activity_group" && i.entries.some((e) => e.kind === "tool" && e.part.tool === "task"),
+    );
     const followUpIdx = display.findIndex(
       (i) => i.kind === "user" && i.text === "what happened next?",
     );
@@ -439,7 +441,7 @@ describe("transcript-items", () => {
           assistantMessageId: "assistant-message",
           messageId: "tr1",
           tool: "task",
-          kind: "task" as const,
+          kind: "generic" as const,
           status: "completed" as const,
           args: {
             agent_type: "implementer",
@@ -482,11 +484,12 @@ describe("transcript-items", () => {
       },
     ];
     const items = createTranscriptDisplayProjector()(messages, [prebuilt])[0]!;
-    const task = items.find((item) => item.kind === "worker_group");
-    expect(task?.kind).toBe("worker_group");
-    if (task?.kind !== "worker_group") return;
-    expect(task.parts).toHaveLength(1);
-    expect(taskJobIdFromPart(task.parts[0]!)).toBe("job-cv");
-    expect(task.parts[0]!.output).toBe(envelope);
+    const group = items.find((item) => item.kind === "activity_group");
+    expect(group?.kind).toBe("activity_group");
+    if (group?.kind !== "activity_group") return;
+    const toolEntries = group.entries.filter((e) => e.kind === "tool");
+    expect(toolEntries).toHaveLength(1);
+    expect(taskJobIdFromPart(toolEntries[0]!.part)).toBe("job-cv");
+    expect(toolEntries[0]!.part.output).toBe(envelope);
   });
 });

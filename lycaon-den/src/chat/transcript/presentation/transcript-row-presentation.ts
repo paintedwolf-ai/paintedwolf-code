@@ -43,11 +43,6 @@ export function transcriptRowPresentation(
     case "tool":
       keys = toolPresentationKeys(isOpen, item.part.id);
       break;
-    case "worker_group":
-      for (const part of item.parts) {
-        keys.push(...toolPresentationKeys(isOpen, part.id));
-      }
-      break;
     case "activity_group": {
       if (item.approvals.length === 1) {
         const cpKey = transcriptDisclosureKey.checkpoint(item.approvals[0]!.key);
@@ -215,12 +210,6 @@ export function transcriptRowPresentationEstimate(
     if (estimate <= 0) return undefined;
     return presentation === TRANSCRIPT_ROW_COLLAPSED_PRESENTATION ? estimate
       : estimate + item.folds.length * 38 + (item.folds.some(fold => isOpen(transcriptDisclosureKey.diffFile(fold.key))) ? 360 : 0);
-  }
-  if (item.kind === "worker_group") {
-    const openChildren = item.parts.filter((part) =>
-      isOpen(transcriptDisclosureKey.tool(part.id)),
-    ).length;
-    return 30 + item.parts.length * 53 + openChildren * 360;
   }
   if (presentation === TRANSCRIPT_ROW_COLLAPSED_PRESENTATION) return undefined;
   return 420;

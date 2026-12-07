@@ -2,15 +2,13 @@ import { sessionActivityFor } from "../../../chat/session/session-activity.ts";
 import { For, Match, Switch, createEffect, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ResolveProjectRoot } from "../../../api/project-path.ts";
-import type { Message, WorkerTask } from "../../../api/types.ts";
+import type { Message } from "../../../api/types.ts";
 import { useTranscriptViewport } from "../../../chat/stream/transcript-viewport.tsx";
 import { TRANSCRIPT_DISCLOSURE_LAYOUT_EVENT } from "../../../chat/transcript/presentation/transcript-disclosure.tsx";
 import { transcriptDisclosureKey } from "../../../chat/transcript/presentation/transcript-disclosure-key.ts";
 import { activitySpanEnterFadeKey, useTranscriptEntry } from "../../../chat/transcript/presentation/transcript-entry.ts";
 import { revealChicklet } from "../../../chat/transcript/presentation/transcript-reveal.ts";
 import type { ActivityGroupItem, ActivityGroupSection } from "../../../chat/transcript/projection/transcript-item-model.ts";
-import type { WorkerTranscriptCache } from "../../../chat/worker/worker-transcript.ts";
-import type { OpenWorkerOptions } from "../../../chat/worker/workers-model.ts";
 import { observeSharedContentBox } from "../../../layout/shared-resize-observer.ts";
 import { useNoticesOptional } from "../../../notices/notice-reporter.tsx";
 import { scrollportMotionForViewport } from "../../../platform/scrolling/scrollport-motion.ts";
@@ -22,12 +20,8 @@ import { ActivityGroupApprovals } from "./ActivityGroupApprovals.tsx";
 
 type Props = {
   item: ActivityGroupItem;
-  taskMatches: ReadonlyMap<string, WorkerTask>;
-  sessionWorkers: WorkerTask[];
   appStore?: AppStore;
   messages: Message[];
-  workerTranscripts?: WorkerTranscriptCache;
-  onOpenWorker?: (workerId: string, opts?: OpenWorkerOptions) => void;
   sessionId?: string | null;
   projectId?: string;
   rootRefs?: readonly ResolveProjectRoot[];
@@ -164,12 +158,8 @@ export function ActivityGroupCard(props: Props) {
                   renderToolEntry={(part) => (
                     <ActivityToolEntry
                       part={part()}
-                      matchedWorker={props.taskMatches.get(part().id)}
-                      sessionWorkers={props.sessionWorkers}
                       appStore={props.appStore}
                       messages={props.messages}
-                      workerTranscripts={props.workerTranscripts}
-                      onOpenWorker={props.onOpenWorker}
                       layout="chat"
                       sessionId={props.sessionId}
                       projectId={props.projectId}

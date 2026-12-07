@@ -5,13 +5,7 @@ import type {
 } from "../../api/types.ts";
 import type { Message } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import type { ToolPartView } from "../tool/tool-part-model.ts";
-import {
-  taskJobIdFromPart,
-  taskJobIdFromToolMessage,
-} from "../task/task-result-model.ts";
-import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
-import { isTaskToolName } from "../tool/tool-part-model.ts";
+import { taskJobIdFromToolMessage } from "../task/task-result-model.ts";
 import { workerOverlayOpen } from "./worker-branch-model.ts";
 import {
   collapseWorkersByIdentity,
@@ -455,12 +449,9 @@ function forEachStructuredToolResult(
   }
 }
 
-function dispatchWorkerNameFromArgs(args?: Record<string, unknown>): string {
-  if (!args) return "";
-  if (typeof args.name === "string" && args.name.trim()) {
-    return args.name.trim();
-  }
-  return "";
+function isWorkerDispatchTool(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  return lower === "task" || lower === "delegate_dispatch";
 }
 
 /** Parent transcript call that enqueued this worker. */
@@ -476,7 +467,7 @@ export function taskDispatchCallForWorker(
   let matched: WorkerTaskDispatchCall | null = null;
   let fallback: WorkerTaskDispatchCall | null = null;
   forEachStructuredToolResult(messages, ({ call, result }) => {
-    if (!call.name?.trim() || !isTaskToolName(call.name)) return;
+    if (!call.name?.trim() || !isWorkerDispatchTool(call.name)) return;
     const jobId = taskJobIdFromToolMessage(result);
     if (jobId === id) {
       matched = { tool: call.name, args: call.args ?? {} };
@@ -484,7 +475,7 @@ export function taskDispatchCallForWorker(
     }
     if (!fallback) {
       const dispatchChild = result.tool_result?.dispatch?.child_session_id?.trim();
-      const callName = dispatchWorkerNameFromArgs(call.args);
+      const callName = typeof call.args?.name === "string" ? call.args.name.trim() : "";
       if (
         (childId && dispatchChild === childId) ||
         (workerName && callName === workerName)
@@ -560,7 +551,7 @@ export function workerEventFromTaskToolMessage(
   const call = taskDispatchCallForWorker(messages, jobId);
   const brief = dispatchBriefFromArgs(call?.args);
   const agentFromArgs = dispatchAgentTypeFromArgs(call?.args);
-  const nameFromArgs = dispatchWorkerNameFromArgs(call?.args);
+  const nameFromArgs = typeof call?.args?.name === "string" ? call.args.name.trim() : "";
   const summary = toolMessage.worker_summary;
   return {
     worker_id: jobId,
@@ -653,94 +644,6 @@ export function syncWorkerFromTaskToolMessage(
     failure: existing.failure,
     error: existing.error,
   });
-}
-
-export type MatchWorkerForTaskOptions = {
-  sessionId?: string;
-  /** Job ids already bound to an earlier task card in the transcript. */
-  excludeIds?: ReadonlySet<string>;
-};
-
-export function matchWorkerForTask(
-  part: ToolPartView,
-  workers: readonly WorkerTask[],
-  options?: MatchWorkerForTaskOptions,
-): WorkerTask | undefined {
-  let pool: readonly WorkerTask[] = workers;
-  const sessionId = options?.sessionId?.trim();
-  if (sessionId) {
-    pool = workersForSession(pool, sessionId);
-  }
-  if (pool.length === 0) return undefined;
-
-  const exclude = options?.excludeIds ?? new Set<string>();
-  const available = pool.filter((w) => !exclude.has(w.id));
-
-  const jobId = taskJobIdFromPart(part);
-  if (jobId) {
-    const byJob = available.find((w) => w.id === jobId);
-    if (byJob) return byJob;
-  }
-  const recordId = part.workerSummary?.worker_record_id?.trim();
-  if (recordId) {
-    const byRecord = available.find(
-      (w) => w.worker_record_id?.trim() === recordId,
-    );
-    if (byRecord) return byRecord;
-  }
-  const childSessionId = part.childSessionId?.trim();
-  if (childSessionId) {
-    const byChild = available.find(
-      (w) => w.child_session_id?.trim() === childSessionId,
-    );
-    if (byChild) return byChild;
-  }
-  const workerName =
-    part.workerSummary?.worker_name?.trim() ||
-    dispatchWorkerNameFromArgs(part.args);
-  if (workerName) {
-    const byName = available.find(
-      (w) => w.worker_name?.trim() === workerName,
-    );
-    if (byName) return byName;
-  }
-
-  return undefined;
-}
-
-/** Bind task tool cards to distinct workers (newest-first when job_id is absent). */
-export function taskWorkerMatchesForTranscript(
-  items: readonly TranscriptItem[],
-  workers: readonly WorkerTask[],
-  sessionId: string,
-): ReadonlyMap<string, WorkerTask> {
-	const matches = new Map<string, WorkerTask>();
-	const assigned = new Set<string>();
-	for (const item of items) {
-		const rows =
-			item.kind === "tool"
-				? [{ key: item.key, part: item.part }]
-				: item.kind === "worker_group"
-					? item.parts.map((part) => ({ key: part.id, part }))
-				: item.kind === "activity_span" || item.kind === "activity_group"
-					? item.entries.flatMap((entry) =>
-							entry.kind === "tool"
-								? [{ key: entry.part.id, part: entry.part }]
-								: [],
-						)
-					: [];
-		for (const { key, part } of rows) {
-			if (!isTaskToolName(part.tool)) continue;
-			const worker = matchWorkerForTask(part, workers, {
-				sessionId,
-				excludeIds: assigned,
-			});
-			if (!worker) continue;
-			matches.set(key, worker);
-			assigned.add(worker.id);
-		}
-	}
-  return matches;
 }
 
 export function canCancelWorker(worker: WorkerTask): boolean {

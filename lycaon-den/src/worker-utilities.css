@@ -415,11 +415,6 @@ margin-left: 8px;
   border: 1px solid var(--den-user-prompt-border);
 }
 
-.den-worker-part--tool-card .den-task-card {
-  width: 100%;
-  max-width: 100%;
-}
-
 .den-worker-part--tool-card
   .den-tool-part:not([data-expanded="true"]):not([data-accordion-row]) {
   align-self: flex-start;

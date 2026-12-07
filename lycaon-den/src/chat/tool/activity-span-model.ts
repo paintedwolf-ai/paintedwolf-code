@@ -1,10 +1,7 @@
 import { toolDrawsWhileRunning } from "./tool-transcript-visibility.ts";
 import { partHasFileEdits } from "../file-edit/file-edit-model.ts";
 import { collectSegmentFolds } from "../file-edit/file-edit-fold.ts";
-import {
-  isLoopbackTarget,
-  isTaskToolName,
-} from "./tool-part-model.ts";
+import { isLoopbackTarget } from "./tool-part-model.ts";
 import { ACTIVITY_ROLE_TIERS, TOOL_ACTIVITY_PRESENTATION } from "./tool-presentation.generated.ts";
 import type { ToolActivityRole } from "./tool-presentation.generated.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
@@ -19,7 +16,6 @@ const UNKNOWN_TOOL_WEIGHT = 1;
 const WORKER_CONSECUTIVE_SCOPE = "worker:consecutive";
 
 type ActivitySpanItem = Extract<DisplayTranscriptItem, { kind: "activity_span" }>;
-type WorkerGroupItem = Extract<DisplayTranscriptItem, { kind: "worker_group" }>;
 
 export type ActivityCandidate = {
   entry: ActivitySpanEntry;
@@ -249,19 +245,6 @@ export function runHasWork(run: readonly ActivityCandidate[]): boolean {
   return run.some((candidate) => candidate.entry.kind !== "turn_load");
 }
 
-export function emitWorkerRun(
-  run: readonly Extract<RawTranscriptItem, { kind: "tool" }>[],
-): WorkerGroupItem[] {
-  if (run.length === 0) return [];
-  const first = run[0]!;
-  const group: WorkerGroupItem = {
-    kind: "worker_group",
-    key: first.key,
-    parts: run.map((item) => item.part),
-  };
-  return [group];
-}
-
 /**
  * A write may join the run above its diff card only if its row first appears already
  * settled. A row drawn while running started below the card and stays there.
@@ -288,7 +271,6 @@ export function projectActivitySpans(
   let run: ActivityCandidate[] = [];
   /** Calls in this run that anchor a segment's diff cards, with their result rows. */
   let runAnchors: { partId: string; messageId: string }[] = [];
-  let workerRun: Extract<RawTranscriptItem, { kind: "tool" }>[] = [];
 
   const emitAnchoredFolds = () => {
     const anchor = runAnchors[0];
@@ -316,18 +298,7 @@ export function projectActivitySpans(
     runAnchors = [];
   };
 
-  const flushWorkerRun = () => {
-    out.push(...emitWorkerRun(workerRun));
-    workerRun = [];
-  };
-
   for (const item of items) {
-    if (item.kind === "tool" && isTaskToolName(item.part.tool)) {
-      flushRun();
-      workerRun.push(item);
-      continue;
-    }
-    flushWorkerRun();
     if (item.kind !== "tool" && item.kind !== "index_warming" && item.kind !== "turn_load") {
       flushRun();
       // Flush pending folds before the next user segment.
@@ -360,6 +331,5 @@ export function projectActivitySpans(
     }
   }
   flushRun();
-  flushWorkerRun();
   return out;
 }
