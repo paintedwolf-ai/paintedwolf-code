@@ -40,36 +40,36 @@ class ReconnectProvider(ProviderFixture):
             yield {'index': 0, 'delta': {}, 'finish_reason': 'stop'}
 
 
-def canceled_streams(path, opened_after, switching_at, counts=None):
+def closed_streams(path, session_id, opened_after, switching_at, counts=None):
     if counts is None:
         counts = {}
     counts.clear()
-    counts.update(capture=path.is_file(), http=0, session_streams=0, canceled=0, before=0, after=0)
+    counts.update(capture=path.is_file(), session_streams=0, successful=0, before=0, after=0)
     if not path.is_file():
         return []
     if path.stat().st_size > 16 << 20:
-        raise CaseUnavailable('installed performance capture exceeded the observation bound')
+        raise CaseUnavailable('installed HTTP diagnostic capture exceeded the observation bound')
     results = []
     with path.open('rb') as capture:
         for line in capture:
             if not line.endswith(b'\n'):
                 break
-            record = json.loads(line)
-            dims = record.get('dimensions', {})
-            if record.get('kind') != 'operation' or record.get('operation') != 'http.request':
+            if b'/stream"' not in line:
                 continue
-            counts['http'] += 1
-            if dims.get('method') != 'GET' or dims.get('route') != '/v1/sessions/{id}/stream':
+            record = json.loads(line)
+            if record.get('method') != 'GET' or record.get('path') != f'/v1/sessions/{session_id}/stream':
                 continue
             counts['session_streams'] += 1
-            if record.get('outcome') != 'canceled' or dims.get('status') != '200':
+            if record.get('status') != 200 or record.get('stream') is not True:
                 continue
-            counts['canceled'] += 1
-            duration = record.get('duration_us')
-            if type(duration) is not int or duration <= 0:
+            counts['successful'] += 1
+            if not record.get('started_at') or not record.get('ts'):
                 continue
-            finished = datetime.fromisoformat(record['time'].replace('Z', '+00:00')).timestamp()
-            started = finished - duration / 1_000_000
+            started = datetime.fromisoformat(record['started_at'].replace('Z', '+00:00')).timestamp()
+            finished = datetime.fromisoformat(record['ts'].replace('Z', '+00:00')).timestamp()
+            duration = round((finished - started) * 1_000_000)
+            if duration <= 0:
+                continue
             counts['before'] += int(started < opened_after or finished < switching_at)
             counts['after'] += int(started > switching_at)
             if opened_after <= started <= switching_at <= finished:
@@ -77,11 +77,11 @@ def canceled_streams(path, opened_after, switching_at, counts=None):
     return results
 
 
-def wait_canceled_stream(path, opened_after, switching_at):
+def wait_closed_stream(path, session_id, opened_after, switching_at):
     deadline = time.monotonic() + 15
     counts = {}
     while time.monotonic() < deadline:
-        spans = canceled_streams(path, opened_after, switching_at, counts)
+        spans = closed_streams(path, session_id, opened_after, switching_at, counts)
         if len(spans) == 1:
             return spans[0]
         if len(spans) > 1:
@@ -109,7 +109,7 @@ def current_project(ui, project):
 
 def reconnect_during_turn(turn, provider, other_project: Path, submitted_at):
     project_id, session_id = turn.observations['project_id'], turn.session_id
-    route_capture = Path.home() / '.config/paintedwolf/debug/latest/performance.jsonl'
+    route_capture = Path.home() / '.config/paintedwolf/debug/latest/http-requests.jsonl'
     stage = 'first streamed model response'
     try:
         if not provider.first_flushed.wait(30):
@@ -127,7 +127,7 @@ def reconnect_during_turn(turn, provider, other_project: Path, submitted_at):
                 if other.observations['project_id'] == project_id:
                     raise CaseFailed('the native project switch kept the original project')
                 current_project(ui, other_project)
-                spans.append(wait_canceled_stream(route_capture, opened_after, switching_at))
+                spans.append(wait_closed_stream(route_capture, session_id, opened_after, switching_at))
                 opened_after = time.time()
                 turn.open_project()
                 if (turn.observations['project_id'], turn.session_id) != (project_id, session_id):
