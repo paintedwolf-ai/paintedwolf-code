@@ -18,10 +18,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }, info) => {
-  await info.attach("scroll-layout-events", {
-    body: (layoutEvents.get(page) ?? []).join("\n"),
-    contentType: "text/plain",
-  });
+  const log = info.outputPath("scroll-layout-events.txt");
+  writeFileSync(log, (layoutEvents.get(page) ?? []).join("\n"));
+  await info.attach("scroll-layout-events", { path: log, contentType: "text/plain" });
   if (info.status === info.expectedStatus) return;
   const samples = await page.evaluate(() => {
     const trace = window as unknown as { __geometryTrace?: () => unknown; __geometryDetails?: () => unknown };
