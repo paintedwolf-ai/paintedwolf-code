@@ -83,7 +83,7 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
             pkg = root / "selected.deb"
             pkg.write_bytes(b"package")
             with patch.object(package_development, "require_owned_guest"), \
-                    patch.object(package_development, "load_nix_fixture", side_effect=FileNotFoundError("no fixture")):
+                    patch.object(package_development, "nix_remote_scenario", side_effect=FileNotFoundError("no fixture")):
                 result = packages.execute(
                     self._binding(pkg), "development", "remote-builder-authority", root / "evidence",
                 )
