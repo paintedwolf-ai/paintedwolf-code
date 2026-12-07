@@ -154,7 +154,7 @@ func renderAndCheckCoordinatorStandingPrompt(
 	if msg := checkDirectWorkReturnsInput(st.DirectWorkReturns, label, vars); msg != "" {
 		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, msg)
 	}
-	checkClaimsCached(cache, rKey, auth.Digest, func(v string) { sum.Violations = append(sum.Violations, v) }, func() []string {
+	checkClaimsCached(cache, rKey, coordinatingROAuthKey(auth.Digest, st.CoordinatingReadOnly()), func(v string) { sum.Violations = append(sum.Violations, v) }, func() []string {
 		viols := checkClaimsOnce(s, label, promptText, auth, st.SessionMode, st.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 		if roViols := checkCoordinatingReadOnlyRender(label, promptText, st, auth, viols); len(roViols) > 0 {
 			sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, roViols...)
@@ -382,7 +382,8 @@ func renderAndCheckToolProcedures(
 		return nil
 	}
 	label := fmt.Sprintf("tool-procedures (%s)", idLabel)
-	checkClaimsCached(cache, rKey, auth.Digest, func(v string) { sum.Violations = append(sum.Violations, v) }, func() []string {
+	authKey := coordinatingROAuthKey(auth.Digest, coordState != nil && coordState.CoordinatingReadOnly())
+	checkClaimsCached(cache, rKey, authKey, func(v string) { sum.Violations = append(sum.Violations, v) }, func() []string {
 		viols := checkClaimsOnce(s, label, procText, auth, mode, posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 		if coordState != nil {
 			if roViols := checkCoordinatingReadOnlyRender(label, procText, *coordState, auth, viols); len(roViols) > 0 {

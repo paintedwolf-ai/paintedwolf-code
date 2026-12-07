@@ -222,7 +222,8 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 	if err != nil {
 		return err
 	}
-	checkClaimsCached(k.cache, rKey, cr.auth.Digest+"|"+string(subj.Kind), k.report, func() []string {
+	authKey := coordinatingROAuthKey(cr.auth.Digest+"|"+string(subj.Kind), cr.state.CoordinatingReadOnly())
+	checkClaimsCached(k.cache, rKey, authKey, k.report, func() []string {
 		target := cr.auth
 		target.Reader = reader
 		if subj.Kind == toolvocabtest.SubjectKindSessionNextTurn {
