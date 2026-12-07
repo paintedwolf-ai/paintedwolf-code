@@ -13,6 +13,7 @@ class ProcessTests(unittest.TestCase):
         installation.app = Path("/test/Product.app")
         installation.config = Path("/test/config")
         installation.executable = installation.app / "Contents/MacOS/Product"
+        installation.engine_paths = {10: str(installation.app / "Contents/MacOS/pw")}
         installation.last_observation = {"state": "not_observed"}
         return installation
 

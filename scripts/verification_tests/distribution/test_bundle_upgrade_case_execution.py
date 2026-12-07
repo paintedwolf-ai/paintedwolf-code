@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import release_upgrade.case as driver
+from release_upgrade import semantics
 from verification_tests.distribution.test_bundle_upgrade_prepare_execution import manifest
 
 
@@ -65,7 +66,8 @@ class CaseTests(unittest.TestCase):
                 (records / "transaction.json").write_text(json.dumps(transaction))
         installation.launch.side_effect = launch
         installation.healthy.side_effect = lambda version: {"health": {"version": version, "status": "ok",
-            "schema_version": 6 if fault == "schema" and version == "1.1.0" else 5}, "port": 1234}
+            "schema_version": 6 if fault == "schema" and version == "1.1.0" else 5}, "port": 1234,
+            "engine_executable": str(app / "Contents/MacOS/pw")}
         def run(arguments, stdout=None, **_):
             if arguments[1:2] == ["--apply-update"]:
                 self.assertEqual(arguments[0], str(executable))
@@ -78,6 +80,8 @@ class CaseTests(unittest.TestCase):
             if phase == failing_phase:
                 raise subprocess.CalledProcessError(1, arguments)
         with patch.object(driver, "materialize", side_effect=lambda *_: config.mkdir()), \
+             patch.object(driver.subprocess, "Popen"), \
+             patch.object(semantics, "owned_endpoint", return_value="http://127.0.0.1:1234"), \
              patch.object(driver.subprocess, "run", side_effect=run), \
              patch.object(driver, "Installation", return_value=installation):
             if helper_status != 1:
@@ -178,20 +182,22 @@ class CaseTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "write failed"):
                 driver.finish_case(installation, Path("config"), Path("records"), Path("evidence"), None)
 
-    def test_semantics_verification_syncs_the_desktop_engine_token(self):
+    def test_semantics_gives_only_its_own_reader_a_new_ephemeral_credential(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            config, fixture, evidence = root / "config", root / "fixture", root / "evidence"
-            for path in (config, fixture, evidence):
-                path.mkdir()
-            outputs = [unittest.mock.Mock(stdout="/Applications/Painted Wolf Code.app/Contents/MacOS/pw serve LYCAON_ADDR=127.0.0.1:0 LYCAON_API_TOKEN=desktop-bearer-token\n"),
-                       unittest.mock.Mock()]
-            with patch.object(driver.subprocess, "run", side_effect=outputs) as calls:
-                driver.verify_semantics(config, fixture, {"engine_pid": 42, "port": 1234}, evidence, "prior")
-            self.assertEqual((config / "api.token").read_text(), "desktop-bearer-token")
-            self.assertEqual((config / "api.token").stat().st_mode & 0o777, 0o600)
-            self.assertEqual(calls.call_count, 2)
-
+            observed = {"engine_executable": "/owned/pw", "health": {"version": "1.1.0", "schema_version": 5}}
+            child = Mock(pid=111)
+            child.poll.return_value = None
+            with patch.object(semantics.subprocess, "Popen", return_value=child) as launch, \
+                 patch.object(semantics, "owned_endpoint", return_value="http://127.0.0.1:4444"), \
+                 patch.object(semantics.subprocess, "run") as verify:
+                driver.verify_semantics(root, root, observed, root, "activated")
+            self.assertEqual(launch.call_args.args[0], ["/owned/pw", "serve", "--db", str(root / "store.db")])
+            self.assertEqual(verify.call_args.kwargs['input'].decode(), launch.call_args.kwargs['env']['LYCAON_API_TOKEN'])
+            self.assertIn("--token-stdin", verify.call_args.args[0])
+            self.assertFalse((root / "api.token").exists())
+            child.terminate.assert_called_once()
+            child.wait.assert_called_once_with(timeout=15)
 
 
 class PriorAppSemanticsTests(unittest.TestCase):
