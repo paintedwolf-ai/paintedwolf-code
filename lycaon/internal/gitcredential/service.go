@@ -137,7 +137,7 @@ func (s *Service) handle(conn *net.UnixConn) error {
 	if err != nil {
 		return err
 	}
-	var input io.Reader = io.MultiReader(bytes.NewReader(first), conn)
+	input := io.MultiReader(bytes.NewReader(first), conn)
 	if string(first) == protectedHello {
 		// Confirm identity before the installed helper disables dumps. The
 		// acknowledgment carries no request data or stored credentials.
