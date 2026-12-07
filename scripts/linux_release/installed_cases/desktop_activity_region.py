@@ -53,7 +53,10 @@ def crop_frame(data, bounds):
         if not (0 <= x < right <= image.width and 0 <= y < bottom <= image.height):
             raise CaseUnavailable("installed-activity-spinner-outside-frame")
         result = BytesIO()
-        image.crop(bounds).convert("RGB").save(result, format="PNG")
+        icon = image.crop(bounds).convert("RGB")
+        if all(low == high for low, high in icon.getextrema()):
+            raise CaseUnavailable("installed-activity-indicator-is-blank")
+        icon.save(result, format="PNG")
         return result.getvalue()
 
 
