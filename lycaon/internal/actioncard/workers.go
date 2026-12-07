@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	maxWorkerPreviewLines     = 4
-	maxWorkerPreviewLineRunes = 240
+	maxPreviewLines         = 4
+	maxPreviewLineGraphemes = 240
+	maxPreviewLineBytes     = maxPreviewLineGraphemes * 4
 )
 
 func init() {
@@ -248,25 +249,17 @@ func workerSummaryPreview(ws *api.WorkerSummaryMeta) *api.ActionPreview {
 	if len(nonEmpty) == 0 {
 		return nil
 	}
-	shownCount := min(len(nonEmpty), maxWorkerPreviewLines)
+	shownCount := min(len(nonEmpty), maxPreviewLines)
 	lines := make([]api.ActionPreviewLine, shownCount)
 	for i := range shownCount {
-		lines[i] = api.ActionPreviewLine{Text: boundPreviewLine(nonEmpty[i], maxWorkerPreviewLineRunes)}
+		lines[i] = api.ActionPreviewLine{Text: boundGraphemes(nonEmpty[i], maxPreviewLineGraphemes, maxPreviewLineBytes)}
 	}
 	preview := &api.ActionPreview{
 		Kind:  "output",
 		Lines: lines,
 	}
-	if len(nonEmpty) > maxWorkerPreviewLines {
-		preview.LinesOmitted = len(nonEmpty) - maxWorkerPreviewLines
+	if len(nonEmpty) > maxPreviewLines {
+		preview.LinesOmitted = len(nonEmpty) - maxPreviewLines
 	}
 	return preview
-}
-
-func boundPreviewLine(text string, limit int) string {
-	runes := []rune(text)
-	if len(runes) <= limit {
-		return text
-	}
-	return string(runes[:limit-1]) + "…"
 }

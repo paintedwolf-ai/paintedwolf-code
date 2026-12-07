@@ -81,7 +81,7 @@ func TestEnsureWorkerCardProjectionMintsEnqueuePair(t *testing.T) {
 	}
 }
 
-func TestEnsureWorkerCardProjectionSkipsExistingToolCall(t *testing.T) {
+func TestEnsureWorkerCardProjectionAppendsMissingToolRowForOwningCall(t *testing.T) {
 	ctx := context.Background()
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
@@ -108,8 +108,14 @@ func TestEnsureWorkerCardProjectionSkipsExistingToolCall(t *testing.T) {
 	}
 	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "GetMessages", err)
-	if len(msgs) != 1 {
-		t.Fatalf("msgs = %d want the existing assistant call only", len(msgs))
+	if len(msgs) != 2 {
+		t.Fatalf("msgs = %d want owning assistant call plus appended tool row", len(msgs))
+	}
+	if msgs[0].ID != "a1" || msgs[1].Role != api.MessageRoleTool || msgs[1].ToolResult == nil {
+		t.Fatalf("unexpected messages: %+v", msgs)
+	}
+	if msgs[1].ToolResult.AssistantMessageID != "a1" || msgs[1].ToolResult.ToolCallID != "tc-delegate" || msgs[1].ToolResult.Tool != "delegate_dispatch" {
+		t.Fatalf("appended tool row not bound to owning call: %+v", msgs[1].ToolResult)
 	}
 }
 
@@ -132,17 +138,11 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 	}); err != nil {
 		testutil.FailErr(t, "AppendMessages assistant", err)
 	}
-	if err := mgr.Workers.Cards.Ensure(ctx, parent.ID, workerresults.WorkerDispatchRowInput{
-		JobID:      jobID,
-		AgentType:  "path-explorer",
-		ToolCallID: "tc-delegate",
-	}); err != nil {
-		testutil.FailErr(t, "EnsureWorkerCardProjection", err)
-	}
 	enqueueJSON := `{"delegation_id":"dep-1","leg_id":"leg-1","worker_id":"` + jobID + `","status":"enqueued"}`
 	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{}, nil)
 	guidance.ApplyTaskDispatchMetadata("delegate_dispatch", tr, &api.WorkerDispatch{WorkerID: jobID, DelegationID: "dep-1", LegID: "leg-1"})
 	tr.ToolCallID = "tc-delegate"
+	tr.AssistantMessageID = "a1"
 	if err := store.Transcript.AppendMessages(ctx, parent.ID, api.Message{
 		ID:         "t1",
 		Role:       api.MessageRoleTool,
@@ -151,6 +151,13 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 		ToolResult: tr,
 	}); err != nil {
 		testutil.FailErr(t, "AppendMessages tool", err)
+	}
+	if err := mgr.Workers.Cards.Ensure(ctx, parent.ID, workerresults.WorkerDispatchRowInput{
+		JobID:      jobID,
+		AgentType:  "path-explorer",
+		ToolCallID: "tc-delegate",
+	}); err != nil {
+		testutil.FailErr(t, "EnsureWorkerCardProjection", err)
 	}
 	if err := mgr.Workers.Cards.Project(ctx, parent.ID, jobID,
 		workerSummaryFixture(jobID, "child-1", "path-explorer", api.WorkerSummaryStatusComplete)); err != nil {

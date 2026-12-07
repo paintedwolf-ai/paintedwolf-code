@@ -180,7 +180,10 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 		if err := visual.WriteRefsTx(ctx, qtx, visual.MessageRefs(projectID, id, *msg)); err != nil {
 			return err
 		}
-		observerMessage := observedRowWithOrigin(ctx, qtx, id, *msg, batchOrigins)
+		observerMessage, err := observedRowWithOrigin(ctx, qtx, id, *msg, batchOrigins)
+		if err != nil {
+			return err
+		}
 		if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicMessage, events.PublishKey{Project: projectID, Session: id}, api.MessageEvent{
 			SessionID: id, Op: api.MessageChangeAppend, Seq: observerMessage.Seq, Message: observerMessage,
 		}); err != nil {
@@ -313,7 +316,10 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}); err != nil {
 		return api.Message{}, err
 	}
-	observerMessage := observedRowWithOrigin(ctx, qtx, sessionID, msg, nil)
+	observerMessage, err := observedRowWithOrigin(ctx, qtx, sessionID, msg, nil)
+	if err != nil {
+		return api.Message{}, err
+	}
 	if rescreen {
 		// Preserve append/patch delivery order for clients still catching up.
 		// Keep the sequence of each pending event and replace its rendered row.
@@ -348,7 +354,7 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 // observedRowWithOrigin is the row as observers read it back: the transcript
 // projection of what was stored, carrying the owning assistant call's origin
 // so an event and a read of the same row agree.
-func observedRowWithOrigin(ctx context.Context, qtx *db.Queries, sessionID string, msg api.Message, batchOrigins map[string]api.MessageOrigin) api.Message {
+func observedRowWithOrigin(ctx context.Context, qtx *db.Queries, sessionID string, msg api.Message, batchOrigins map[string]api.MessageOrigin) (api.Message, error) {
 	msg.Visibility = api.MessageVisibility(messageVisibilityColumn(msg.Visibility))
 	var callOrigin api.MessageOrigin
 	if msg.ToolResult != nil {
@@ -356,11 +362,15 @@ func observedRowWithOrigin(ctx context.Context, qtx *db.Queries, sessionID strin
 			if origin := batchOrigins[assistantID]; origin != "" {
 				callOrigin = origin
 			} else if qtx != nil {
-				if raw, err := qtx.GetMessageOrigin(ctx, db.GetMessageOriginParams{SessionID: sessionID, ID: assistantID}); err == nil {
+				raw, err := qtx.GetMessageOrigin(ctx, db.GetMessageOriginParams{SessionID: sessionID, ID: assistantID})
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return api.Message{}, err
+				}
+				if err == nil {
 					callOrigin = api.MessageOrigin(strings.TrimSpace(raw))
 				}
 			}
 		}
 	}
-	return messageview.TranscriptMessageWithCallOrigin(msg, callOrigin)
+	return messageview.TranscriptMessageWithCallOrigin(msg, callOrigin), nil
 }
