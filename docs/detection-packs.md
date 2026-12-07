@@ -71,7 +71,7 @@ Severity decides when a match may escalate (`detectionpack.Escalates`): Light ad
 
 Effect tags decide whether a match is gate-shaped at all; level only says how loud the card is. A rule with no effect tag is treated as external and unrecoverable, so an unreviewed pack fails toward asking. An external effect reaches only when the action can dial: inside an egress-denied boundary a match is intent, not effect, and does not ask. See `authorityMisuse` in [`internal/gate/evaluate.go`](../lycaon/internal/gate/evaluate.go).
 
-Advanced Off disables approval cards, detection asks included; host denies still apply ([Authorization](authorization.md#what-advanced-off-turns-off)).
+With approvals off (**Settings → Advanced → Approvals**), no approval card appears, detection asks included; host denies still apply ([Authorization](authorization.md#approvals-off)).
 
 ## Scope and composition
 
