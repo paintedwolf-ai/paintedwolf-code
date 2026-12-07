@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"fmt"
+	"io/fs"
 	"sort"
 	"strings"
 	"sync"
@@ -42,6 +43,7 @@ type evidenceKindEntry struct {
 	Survey         bool   `yaml:"survey"`
 	Mutation       bool   `yaml:"mutation"`
 	TranscriptDiet string `yaml:"transcript_diet,omitempty"`
+	MintedFor      string `yaml:"minted_for,omitempty"`
 }
 
 type producesEvidenceEntry struct {
@@ -68,6 +70,7 @@ type Binding struct {
 	mu            sync.RWMutex
 	kindShapes    map[string]string
 	kindDiets     map[string]TranscriptDiet
+	kindMintedFor map[string]string
 	toolKinds     map[string]string
 	toolVariants  map[string][]evidenceVariantEntry
 	surveyKinds   map[string]struct{}
@@ -102,6 +105,7 @@ func LoadBinding() (*Binding, error) {
 	b := &Binding{
 		kindShapes:    make(map[string]string, len(raw.EvidenceKinds)),
 		kindDiets:     make(map[string]TranscriptDiet, len(raw.EvidenceKinds)),
+		kindMintedFor: make(map[string]string),
 		toolKinds:     make(map[string]string),
 		toolVariants:  make(map[string][]evidenceVariantEntry),
 		surveyKinds:   make(map[string]struct{}),
@@ -114,6 +118,9 @@ func LoadBinding() (*Binding, error) {
 			return nil, fmt.Errorf("evidence_kinds.%q: %w", kind, err)
 		}
 		b.kindDiets[kind] = diet
+		if mintedFor := normalizeToolName(entry.MintedFor); mintedFor != "" {
+			b.kindMintedFor[kind] = mintedFor
+		}
 		if entry.Survey {
 			b.surveyKinds[kind] = struct{}{}
 		}
@@ -141,6 +148,7 @@ func validateBinding(raw *evidenceKindsFile) error {
 		return fmt.Errorf("evidence_kinds must not be empty")
 	}
 	reg := DefaultShapeRegistry()
+	var schemaTools map[string]struct{}
 	for kind, entry := range raw.EvidenceKinds {
 		shape := strings.TrimSpace(entry.Shape)
 		if shape == "" {
@@ -151,6 +159,14 @@ func validateBinding(raw *evidenceKindsFile) error {
 		}
 		if _, err := parseTranscriptDiet(entry.TranscriptDiet); err != nil {
 			return fmt.Errorf("evidence_kinds.%q: %w", kind, err)
+		}
+		if mintedFor := normalizeToolName(entry.MintedFor); mintedFor != "" {
+			if schemaTools == nil {
+				schemaTools = declaredSchemaTools()
+			}
+			if _, ok := schemaTools[mintedFor]; !ok {
+				return fmt.Errorf("evidence_kinds.%q: unknown minted_for tool %q", kind, mintedFor)
+			}
 		}
 	}
 	for tool, entry := range raw.Tools {
@@ -439,6 +455,46 @@ func (b *Binding) KindShapeMap() map[string]string {
 	out := make(map[string]string, len(b.kindShapes))
 	for kind, shape := range b.kindShapes {
 		out[kind] = shape
+	}
+	return out
+}
+
+// KindMintedForMap returns a copy of kind → tool for host-minted kinds that
+// declare minted_for in the evidence catalog.
+func (b *Binding) KindMintedForMap() map[string]string {
+	if b == nil {
+		return nil
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	out := make(map[string]string, len(b.kindMintedFor))
+	for kind, tool := range b.kindMintedFor {
+		out[kind] = tool
+	}
+	return out
+}
+
+func declaredSchemaTools() map[string]struct{} {
+	out := map[string]struct{}{}
+	fsys := config.Source()
+	for _, dir := range []config.Rel{config.ToolSchemasDir, config.PlatformTools.Join("operation-schemas")} {
+		ents, err := fs.ReadDir(fsys, dir.String())
+		if err != nil {
+			continue
+		}
+		for _, ent := range ents {
+			if ent.IsDir() {
+				continue
+			}
+			name := ent.Name()
+			if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
+				continue
+			}
+			stem := normalizeToolName(strings.TrimSuffix(strings.TrimSuffix(name, ".yaml"), ".yml"))
+			if stem != "" {
+				out[stem] = struct{}{}
+			}
+		}
 	}
 	return out
 }

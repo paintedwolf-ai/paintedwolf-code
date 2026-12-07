@@ -76,8 +76,10 @@ func (b *Binding) MintedKinds(reachable map[string]bool) (map[string]bool, error
 			out[SourceDeliveryKind] = true
 		}
 	}
-	if _, ok := out[KindWatchMatch]; ok && reachable["watch"] {
-		out[KindWatchMatch] = true
+	for kind, tool := range b.KindMintedForMap() {
+		if reachable[tool] {
+			out[kind] = true
+		}
 	}
 	return out, nil
 }
