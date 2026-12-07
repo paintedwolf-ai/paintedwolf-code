@@ -10,10 +10,10 @@ import uuid
 
 from .development_command import PlannedCommandFixture, submit_command
 from .desktop_processes_gui import _wait_for_json_witness, _wait_processes_gone
-from .desktop_ui import DesktopUI, interactive_window
+from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .lifecycle import SCRIPT, capture, cleanup, state
 from .profile_observer import sessions_for_project
-from .records import CaseFailed
+from .records import CaseFailed, CaseUnavailable
 from .ui_adapter import GuiToolTurn
 
 
@@ -52,37 +52,43 @@ def _action_card_stop(ui, command):
     opened = set()
     facts = []
     while time.monotonic() < deadline:
-        rows = []
-        for _, window in ui.windows(deadline):
-            for node in ui.descendants(window, deadline):
-                if node.getRole() != ui.api.ROLE_PUSH_BUTTON:
-                    continue
-                name = node.name or ''
-                parts = name.split(', ')
-                group = parts[:2] == ['Running programs', 'running']
-                target = command in parts or command + ' &' in parts
-                if (group or target or name == 'Stop') and ui.visible(node):
-                    rows.append((node, group, target, name == 'Stop'))
-                if len(facts) < 24 and (name.startswith('Running programs') or 'development-stop.py' in name):
-                    fact = {'group': parts[0] == 'Running programs', 'running': 'running' in parts,
-                            'target': target, 'fixture': 'development-stop.py' in name,
-                            'parts_count': len(parts), 'showing': ui.visible(node)}
-                    if fact not in facts:
-                        facts.append(fact)
-        cards = [n for n, _, target, _ in rows if target]
-        groups = [n for n, group, _, _ in rows if group]
-        if len(cards) == 1 and cards[0].getState().contains(ui.api.STATE_EXPANDED):
-            matching = [n for n in ui.descendants(cards[0].parent, deadline)
-                        if n.getRole() == ui.api.ROLE_PUSH_BUTTON and n.name == 'Stop' and ui.visible(n)]
-            if len(matching) == 1:
-                return matching[0]
-        key, candidates = ('card', cards) if cards else ('group', groups)
-        if len(candidates) == 1 and key not in opened:
-            candidate = candidates[0]
-            if not candidate.getState().contains(ui.api.STATE_EXPANDED):
-                action = candidate.queryAction()
-                if action.nActions == 1 and action.doAction(0) is True:
-                    opened.add(key)
+        try:
+            rows = []
+            for _, window in ui.windows(deadline):
+                for node in ui.descendants(window, deadline):
+                    if node.getRole() != ui.api.ROLE_PUSH_BUTTON:
+                        continue
+                    name = node.name or ''
+                    parts = name.split(', ')
+                    group = parts[:2] == ['Running programs', 'running']
+                    target = command in parts or command + ' &' in parts
+                    if (group or target or name == 'Stop') and ui.visible(node):
+                        rows.append((node, group, target, name == 'Stop'))
+                    if len(facts) < 24 and (name.startswith('Running programs') or 'development-stop.py' in name):
+                        fact = {'group': parts[0] == 'Running programs', 'running': 'running' in parts,
+                                'target': target, 'fixture': 'development-stop.py' in name,
+                                'parts_count': len(parts), 'showing': ui.visible(node)}
+                        if fact not in facts:
+                            facts.append(fact)
+            cards = [n for n, _, target, _ in rows if target]
+            groups = [n for n, group, _, _ in rows if group]
+            if len(cards) == 1 and cards[0].getState().contains(ui.api.STATE_EXPANDED):
+                matching = [n for n in ui.descendants(cards[0].parent, deadline)
+                            if n.getRole() == ui.api.ROLE_PUSH_BUTTON and n.name == 'Stop' and ui.visible(n)]
+                if len(matching) == 1:
+                    return matching[0]
+            key, candidates = ('card', cards) if cards else ('group', groups)
+            if len(candidates) == 1 and key not in opened:
+                candidate = candidates[0]
+                if not candidate.getState().contains(ui.api.STATE_EXPANDED):
+                    action = candidate.queryAction()
+                    if action.nActions == 1 and action.doAction(0) is True:
+                        opened.add(key)
+        except CaseUnavailable:
+            break
+        except Exception as error:
+            if not retry_inventory(ui.app, error):
+                raise
         time.sleep(0.1)
     error = CaseFailed('owned running command did not expose its public Stop action')
     error.observations = {'cancellation_disclosures': {'opened': sorted(opened), 'facts': facts}}
