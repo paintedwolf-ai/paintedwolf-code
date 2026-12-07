@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -173,7 +174,7 @@ func TestWriteRootAuthorizeAsksForKeyMaterial(t *testing.T) {
 	if checkpoints.requested == nil {
 		t.Fatal("key material must mint a card, not fail silently")
 	}
-	if !got.Raised || !got.Authorized || got.ProposedWriteRoot != proposed {
+	if !got.Raised || !got.Authorized || got.ProposedWriteRoot != pathgrant.Canonical(proposed) {
 		t.Fatalf("approved key-material ask = %+v", got)
 	}
 }
@@ -301,7 +302,7 @@ func TestReadPathAuthorizeAsksForKeyMaterial(t *testing.T) {
 	if checkpoints.requested == nil {
 		t.Fatal("a key-material read must mint a card")
 	}
-	if !got.Raised || !got.Authorized || got.ProposedReadPath != proposed {
+	if !got.Raised || !got.Authorized || got.ProposedReadPath != pathgrant.Canonical(proposed) {
 		t.Fatalf("approved key-material read = %+v", got)
 	}
 }
@@ -440,8 +441,9 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 					t.Fatalf("read decision=%+v card=%+v", got, checkpoints.requested)
 				}
 				option := checkpoints.requested.ApprovalPlan.Options[0]
+				canonPath := pathgrant.Canonical(path)
 				if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityReadPathChat ||
-					!slices.Equal(option.Authority[0].ReadPaths, []string{path}) {
+					!slices.Equal(option.Authority[0].ReadPaths, []string{canonPath}) {
 					t.Fatalf("read approval authority=%+v", option.Authority)
 				}
 				if approved {
@@ -450,7 +452,7 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 					broker.ReadRuntime.GrantChat(delta.ChatSession(), delta.ReadPaths[0], delta.Grant.ID, "cp-1", nil)
 				}
 				paths := broker.SessionReadPaths(t.Context(), "sess", "")
-				if approved && !slices.Equal(paths, []string{path}) || !approved && len(paths) != 0 {
+				if approved && !slices.Equal(paths, []string{canonPath}) || !approved && len(paths) != 0 {
 					t.Fatalf("read grants=%v approved=%v", paths, approved)
 				}
 				if approved {
