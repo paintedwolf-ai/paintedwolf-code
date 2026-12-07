@@ -31,7 +31,7 @@ class AnalysisSetupTests(unittest.TestCase):
             (root / "scripts/workflow_lint/__init__.py").write_text("")
             (root / "scripts/workflow_lint/__main__.py").write_text(
                 'import os,sys\nwith open(os.environ["CALLS"], "a") as calls: calls.write("workflow " + " ".join(sys.argv[1:]) + "\\n")\n')
-            for name in ("analysis_tools", "coverage_changes"):
+            for name in ("analysis_tools", "coverage_changes", "ci_policy/runner_tests"):
                 (root / f"scripts/{name}.py").write_text(
                     'import os, sys\n'
                     'from pathlib import Path\n'
@@ -39,13 +39,14 @@ class AnalysisSetupTests(unittest.TestCase):
                     '    calls.write(Path(sys.argv[0]).stem + " " + " ".join(sys.argv[1:]) + "\\n")\n')
             calls = root / "calls"
             environment = {**os.environ, "PATH": str(root / "tools") + os.pathsep + os.environ["PATH"], "CALLS": str(calls)}
-            analysis = ["go mod download", "go mod download", "workflow --provision"]
+            common = ["go mod download", "go mod download", "workflow --provision"]
+            analysis = [*common, "runner_tests --provision"]
             sqlc = "analysis_tools ensure sqlc"
             cargo = [f"cargo fetch --locked --manifest-path {root / 'lycaon' / 'internal' / crate / 'native/Cargo.toml'}"
                      for crate in ("documentcore", "decide")]
-            verification = [*analysis, sqlc, "coverage_changes python --provision", *cargo]
+            verification = [*common, sqlc, "coverage_changes python --provision", *cargo]
             cases = [([], 0, verification), (["verification"], 0, verification),
-                     (["go-tests"], 0, [*analysis, sqlc, *cargo]), (["analysis"], 0, analysis),
+                     (["go-tests"], 0, [*common, sqlc, *cargo]), (["analysis"], 0, analysis),
                      (["unknown"], 2, []), (["analysis", "extra"], 2, [])]
             for args, code, expected in cases:
                 with self.subTest(args=args):

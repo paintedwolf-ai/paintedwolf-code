@@ -1,4 +1,4 @@
-"""Run verification unittest discovery with its pinned YAML dependency, or every declared script suite."""
+"""Run verification unittest discovery with its pinned dependencies, or every declared script suite."""
 
 from pathlib import Path
 import sys
@@ -27,8 +27,12 @@ def main(argv=None):
         if failed:
             raise SystemExit(f"Script suites failed: {', '.join(failed)}")
         return
+    requirements = SCRIPTS.parent / coverage_policy.python_suites()["test:runner"]["requirements"]
+    if args == ["--provision"]:
+        python_tools.provision(requirements)
+        return
     try:
-        packages = python_tools.prepared(SCRIPTS / "workflow_lint" / "requirements.txt")
+        packages = python_tools.prepared(requirements)
     except ValueError as error:
         raise SystemExit(f"{error}; run ./task setup-dev -- --ci-inputs analysis") from error
     sys.path[:0] = [str(packages), str(SCRIPTS.parent), str(SCRIPTS)]
