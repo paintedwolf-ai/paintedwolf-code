@@ -229,7 +229,11 @@ class DesktopUI:
             if action.nActions != 1 or action.doAction(0) is not True:
                 raise ValueError('normal native button refused its action')
         except Exception:
-            raise CaseUnavailable('normal-native-button-action-unavailable') from None
+            error = CaseUnavailable('normal-native-button-action-unavailable')
+            error.observations = {'desktop_control': {'role': int(self.api.ROLE_PUSH_BUTTON), 'name': name}}
+            if dialog_name is not None:
+                error.observations['desktop_control']['dialog_name'] = dialog_name
+            raise error from None
 
     @staticmethod
     def _same_accessible(left, right) -> bool:
