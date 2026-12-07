@@ -138,6 +138,90 @@ func swapDBASCIIAlphaCase(s string) string {
 	return b.String()
 }
 
+type legacyDeltaSpec struct {
+	name       string
+	grantWrite bool
+	grantTree  bool
+	buildJSON  func(id, s string) string
+}
+
+func legacyDeltaSpecs() []legacyDeltaSpec {
+	return []legacyDeltaSpec{
+		{
+			name:       "write_root_chat",
+			grantWrite: true,
+			grantTree:  true,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"write_root_chat","chat_session_id":"chat-1","write_roots":[%q],"grant":{"id":%q,"scope":"chat","predicate":{"category":"write_root","pattern":%q}}}`, s, id, s)
+			},
+		},
+		{
+			name:       "read_path_chat",
+			grantWrite: false,
+			grantTree:  false,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":%q,"scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, s, id, s)
+			},
+		},
+		{
+			name:       "granted_path_read_exact",
+			grantWrite: false,
+			grantTree:  false,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":false,"tree":false},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
+			},
+		},
+		{
+			name:       "granted_path_read_tree",
+			grantWrite: false,
+			grantTree:  true,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":false,"tree":true},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
+			},
+		},
+		{
+			name:       "granted_path_write_exact",
+			grantWrite: true,
+			grantTree:  false,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":true,"tree":false},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
+			},
+		},
+		{
+			name:       "granted_path_write_tree",
+			grantWrite: true,
+			grantTree:  true,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":true,"tree":true},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
+			},
+		},
+		{
+			name:       "generic_grant_legacy_write_root",
+			grantWrite: true,
+			grantTree:  true,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":%q,"scope":"chat","chat_session_id":"chat-1","predicate":{"category":"write_root","pattern":%q}}}`, id, s)
+			},
+		},
+		{
+			name:       "generic_grant_legacy_read_path",
+			grantWrite: false,
+			grantTree:  false,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":%q,"scope":"chat","chat_session_id":"chat-1","predicate":{"category":"read_path","pattern":%q}}}`, id, s)
+			},
+		},
+		{
+			name:       "generic_grant_legacy_granted_path_write_tree",
+			grantWrite: true,
+			grantTree:  true,
+			buildJSON: func(id, s string) string {
+				return fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":%q,"scope":"chat","chat_session_id":"chat-1","predicate":{"category":"path","pattern":%q},"granted_path":{"path":%q,"write":true,"tree":true}}}`, id, s, s)
+			},
+		},
+	}
+}
+
 // TestI7DBRowRewritePreservesExactCoverage checks invariant I7 for chat_grants row rewrites:
 // over generated old DB records (every legacy kind and category, and spellings with
 // canonical, alias, trailing slash, .., ~, and case variant on case-folding volumes)
@@ -217,87 +301,7 @@ func TestI7DBRowRewritePreservesExactCoverage(t *testing.T) {
 	}
 	accesses := []pathgrant.Access{pathgrant.AccessRead, pathgrant.AccessWrite}
 
-	type deltaSpec struct {
-		name       string
-		grantWrite bool
-		grantTree  bool
-		buildJSON  func(id, s string) string
-	}
-
-	specs := []deltaSpec{
-		{
-			name:       "write_root_chat",
-			grantWrite: true,
-			grantTree:  true,
-			buildJSON: func(id, s string) string {
-				return fmt.Sprintf(`{"kind":"write_root_chat","chat_session_id":"chat-1","write_roots":[%q],"grant":{"id":%q,"scope":"chat","predicate":{"category":"write_root","pattern":%q}}}`, s, id, s)
-			},
-		},
-		{
-			name:       "read_path_chat",
-			grantWrite: false,
-			grantTree:  false,
-			buildJSON: func(id, s string) string {
-				return fmt.Sprintf(`{"kind":"read_path_chat","chat_session_id":"chat-1","read_paths":[%q],"grant":{"id":%q,"scope":"chat","predicate":{"category":"read_path","pattern":%q}}}`, s, id, s)
-			},
-		},
-		{
-			name:       "granted_path_read_exact",
-			grantWrite: false,
-			grantTree:  false,
-			buildJSON: func(id, s string) string {
-				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":false,"tree":false},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
-			},
-		},
-		{
-			name:       "granted_path_read_tree",
-			grantWrite: false,
-			grantTree:  true,
-			buildJSON: func(id, s string) string {
-				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":false,"tree":true},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
-			},
-		},
-		{
-			name:       "granted_path_write_exact",
-			grantWrite: true,
-			grantTree:  false,
-			buildJSON: func(id, s string) string {
-				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":true,"tree":false},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
-			},
-		},
-		{
-			name:       "granted_path_write_tree",
-			grantWrite: true,
-			grantTree:  true,
-			buildJSON: func(id, s string) string {
-				return fmt.Sprintf(`{"kind":"granted_path","chat_session_id":"chat-1","granted_path":{"path":%q,"write":true,"tree":true},"grant":{"id":%q,"scope":"chat","predicate":{"category":"path","pattern":%q}}}`, s, id, s)
-			},
-		},
-		{
-			name:       "generic_grant_legacy_write_root",
-			grantWrite: true,
-			grantTree:  true,
-			buildJSON: func(id, s string) string {
-				return fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":%q,"scope":"chat","chat_session_id":"chat-1","predicate":{"category":"write_root","pattern":%q}}}`, id, s)
-			},
-		},
-		{
-			name:       "generic_grant_legacy_read_path",
-			grantWrite: false,
-			grantTree:  false,
-			buildJSON: func(id, s string) string {
-				return fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":%q,"scope":"chat","chat_session_id":"chat-1","predicate":{"category":"read_path","pattern":%q}}}`, id, s)
-			},
-		},
-		{
-			name:       "generic_grant_legacy_granted_path_write_tree",
-			grantWrite: true,
-			grantTree:  true,
-			buildJSON: func(id, s string) string {
-				return fmt.Sprintf(`{"kind":"generic_grant","grant":{"id":%q,"scope":"chat","chat_session_id":"chat-1","predicate":{"category":"path","pattern":%q},"granted_path":{"path":%q,"write":true,"tree":true}}}`, id, s, s)
-			},
-		},
-	}
+	specs := legacyDeltaSpecs()
 
 	grantAnchors := []string{realDir, realFile}
 	for si, spec := range specs {

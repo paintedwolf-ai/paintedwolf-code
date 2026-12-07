@@ -675,7 +675,7 @@ func writeNativeValueNode(b *strings.Builder, v any) error {
 			b.WriteString(`["bool",false]`)
 		}
 	case string:
-		writeNativeString(b, val)
+		return writeNativeString(b, val)
 	case json.Number:
 		raw, err := json.Marshal(string(val))
 		if err != nil {
@@ -719,7 +719,9 @@ func writeNativeValueNode(b *strings.Builder, v any) error {
 				b.WriteByte(',')
 			}
 			b.WriteByte('[')
-			writeNativeString(b, k)
+			if err := writeNativeString(b, k); err != nil {
+				return err
+			}
 			b.WriteByte(',')
 			if err := writeNativeValueNode(b, val[k]); err != nil {
 				return err
@@ -733,17 +735,21 @@ func writeNativeValueNode(b *strings.Builder, v any) error {
 	return nil
 }
 
-func writeNativeString(b *strings.Builder, s string) {
+func writeNativeString(b *strings.Builder, s string) error {
 	if utf8.ValidString(s) {
-		raw, _ := json.Marshal(s)
+		raw, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
 		b.WriteString(`["utf8",`)
 		b.Write(raw)
 		b.WriteByte(']')
-		return
+		return nil
 	}
 	b.WriteString(`["bytes_base64","`)
 	b.WriteString(base64.StdEncoding.EncodeToString([]byte(s)))
 	b.WriteString(`"]`)
+	return nil
 }
 
 func cloneAnyMap(m map[string]any) map[string]any {

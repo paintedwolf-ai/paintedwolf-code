@@ -96,105 +96,15 @@ func swapASCIIAlphaCase(s string) string {
 	return b.String()
 }
 
-// TestI7YAMLRewritePreservesExactCoverage checks invariant I7 for approvals.yaml:
-// over generated old records (every old category and shape, and spellings with
-// canonical, symlink alias, trailing slash, .., ~, and case variant on
-// case-folding volumes) and inside/outside/beside/missing targets for read and
-// write, the rewritten path grant covers (target, access) iff the independent
-// legacy oracle does.
-func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
-	fakeHome := t.TempDir()
-	t.Setenv("HOME", fakeHome)
+type legacyYAMLGrantSpec struct {
+	name        string
+	grantWrite  bool
+	grantTree   bool
+	yamlSnippet func(spelling string) string
+}
 
-	realDir := filepath.Join(fakeHome, "RealDir")
-	childDir := filepath.Join(realDir, "Sub")
-	besideDir := filepath.Join(fakeHome, "RealDir-Beside")
-	outsideDir := filepath.Join(fakeHome, "Outside")
-	dotdotPivot := filepath.Join(fakeHome, "Pivot")
-	for _, d := range []string{childDir, besideDir, outsideDir, dotdotPivot} {
-		testutil.FailErr(t, "mkdir "+d, os.MkdirAll(d, 0o755))
-	}
-	aliasDir := filepath.Join(fakeHome, "AliasDir")
-	testutil.FailErr(t, "symlink alias", os.Symlink(realDir, aliasDir))
-
-	realFile := filepath.Join(realDir, "File.txt")
-	childFile := filepath.Join(childDir, "Deep.txt")
-	besideFile := filepath.Join(besideDir, "File.txt")
-	outsideFile := filepath.Join(outsideDir, "Other.txt")
-	for _, f := range []string{realFile, childFile, besideFile, outsideFile} {
-		testutil.FailErr(t, "write file", os.WriteFile(f, []byte("x"), 0o600))
-	}
-
-	foldsCase := confine.FoldsCase(realDir)
-
-	type spellingCase struct {
-		label string
-		raw   string
-	}
-	genSpellings := func(p string) []spellingCase {
-		isDir := false
-		if info, err := os.Stat(p); err == nil && info.IsDir() {
-			isDir = true
-		}
-		relHome, err := filepath.Rel(fakeHome, p)
-		testutil.FailErr(t, "rel home", err)
-		out := []spellingCase{
-			{label: "canonical", raw: p},
-			{label: "dotdot", raw: filepath.Join(dotdotPivot, "..", relHome)},
-			{label: "tilde", raw: "~/" + filepath.ToSlash(relHome)},
-		}
-		if isDir {
-			out = append(out, spellingCase{label: "trailing_slash", raw: p + string(filepath.Separator)})
-		}
-		if relReal := strings.TrimPrefix(p, realDir); relReal != p {
-			alias := aliasDir + relReal
-			out = append(out, spellingCase{label: "alias", raw: alias})
-			if isDir {
-				out = append(out, spellingCase{label: "alias_trailing_slash", raw: alias + string(filepath.Separator)})
-			}
-		}
-		if foldsCase {
-			dir, base := filepath.Split(p)
-			out = append(out, spellingCase{label: "case_variant", raw: filepath.Join(dir, swapASCIIAlphaCase(base))})
-		}
-		return out
-	}
-
-	targets := []string{
-		realDir,
-		aliasDir,
-		realFile,
-		filepath.Join(aliasDir, "File.txt"),
-		childDir,
-		childFile,
-		filepath.Join(aliasDir, "Sub", "Deep.txt"),
-		filepath.Join(realDir, "MissingChild.txt"),
-		filepath.Join(aliasDir, "MissingSub", "Leaf.txt"),
-		besideDir,
-		besideFile,
-		outsideDir,
-		outsideFile,
-		filepath.Join(outsideDir, "Missing.txt"),
-	}
-	if foldsCase {
-		targets = append(targets,
-			filepath.Join(fakeHome, "realdir", "file.txt"),
-			filepath.Join(fakeHome, "REALDIR", "SUB", "DEEP.TXT"),
-		)
-	}
-	accesses := []pathgrant.Access{pathgrant.AccessRead, pathgrant.AccessWrite}
-
-	type oldSpec struct {
-		name        string
-		grantWrite  bool
-		grantTree   bool
-		yamlSnippet func(spelling string) string
-	}
-
-	expires := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
-	owner := testutil.HostOwner().ID
-
-	specs := []oldSpec{
+func legacyYAMLGrantSpecs(expires, owner string) []legacyYAMLGrantSpec {
+	return []legacyYAMLGrantSpec{
 		{
 			name:       "write_root",
 			grantWrite: true,
@@ -314,6 +224,98 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
 			},
 		},
 	}
+}
+
+// TestI7YAMLRewritePreservesExactCoverage checks invariant I7 for approvals.yaml:
+// over generated old records (every old category and shape, and spellings with
+// canonical, symlink alias, trailing slash, .., ~, and case variant on
+// case-folding volumes) and inside/outside/beside/missing targets for read and
+// write, the rewritten path grant covers (target, access) iff the independent
+// legacy oracle does.
+func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+
+	realDir := filepath.Join(fakeHome, "RealDir")
+	childDir := filepath.Join(realDir, "Sub")
+	besideDir := filepath.Join(fakeHome, "RealDir-Beside")
+	outsideDir := filepath.Join(fakeHome, "Outside")
+	dotdotPivot := filepath.Join(fakeHome, "Pivot")
+	for _, d := range []string{childDir, besideDir, outsideDir, dotdotPivot} {
+		testutil.FailErr(t, "mkdir "+d, os.MkdirAll(d, 0o755))
+	}
+	aliasDir := filepath.Join(fakeHome, "AliasDir")
+	testutil.FailErr(t, "symlink alias", os.Symlink(realDir, aliasDir))
+
+	realFile := filepath.Join(realDir, "File.txt")
+	childFile := filepath.Join(childDir, "Deep.txt")
+	besideFile := filepath.Join(besideDir, "File.txt")
+	outsideFile := filepath.Join(outsideDir, "Other.txt")
+	for _, f := range []string{realFile, childFile, besideFile, outsideFile} {
+		testutil.FailErr(t, "write file", os.WriteFile(f, []byte("x"), 0o600))
+	}
+
+	foldsCase := confine.FoldsCase(realDir)
+
+	type spellingCase struct {
+		label string
+		raw   string
+	}
+	genSpellings := func(p string) []spellingCase {
+		isDir := false
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			isDir = true
+		}
+		relHome, err := filepath.Rel(fakeHome, p)
+		testutil.FailErr(t, "rel home", err)
+		out := []spellingCase{
+			{label: "canonical", raw: p},
+			{label: "dotdot", raw: filepath.Join(dotdotPivot, "..", relHome)},
+			{label: "tilde", raw: "~/" + filepath.ToSlash(relHome)},
+		}
+		if isDir {
+			out = append(out, spellingCase{label: "trailing_slash", raw: p + string(filepath.Separator)})
+		}
+		if relReal := strings.TrimPrefix(p, realDir); relReal != p {
+			alias := aliasDir + relReal
+			out = append(out, spellingCase{label: "alias", raw: alias})
+			if isDir {
+				out = append(out, spellingCase{label: "alias_trailing_slash", raw: alias + string(filepath.Separator)})
+			}
+		}
+		if foldsCase {
+			dir, base := filepath.Split(p)
+			out = append(out, spellingCase{label: "case_variant", raw: filepath.Join(dir, swapASCIIAlphaCase(base))})
+		}
+		return out
+	}
+
+	targets := []string{
+		realDir,
+		aliasDir,
+		realFile,
+		filepath.Join(aliasDir, "File.txt"),
+		childDir,
+		childFile,
+		filepath.Join(aliasDir, "Sub", "Deep.txt"),
+		filepath.Join(realDir, "MissingChild.txt"),
+		filepath.Join(aliasDir, "MissingSub", "Leaf.txt"),
+		besideDir,
+		besideFile,
+		outsideDir,
+		outsideFile,
+		filepath.Join(outsideDir, "Missing.txt"),
+	}
+	if foldsCase {
+		targets = append(targets,
+			filepath.Join(fakeHome, "realdir", "file.txt"),
+			filepath.Join(fakeHome, "REALDIR", "SUB", "DEEP.TXT"),
+		)
+	}
+	accesses := []pathgrant.Access{pathgrant.AccessRead, pathgrant.AccessWrite}
+
+	expires := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
+	specs := legacyYAMLGrantSpecs(expires, testutil.HostOwner().ID)
 
 	grantAnchors := []string{realDir, realFile}
 	for _, spec := range specs {
@@ -348,23 +350,8 @@ func TestI7YAMLRewritePreservesExactCoverage(t *testing.T) {
 	}
 }
 
-// TestV103RC1ApprovalsYAMLFixtureRoundTrip verifies D11: a v1.0.3-rc1 approvals.yaml
-// fixture loads, saves in the new shape on PutGlobal, and loads again to the same grants;
-// an unknown category is refused with the file byte-identical afterwards.
-func TestV103RC1ApprovalsYAMLFixtureRoundTrip(t *testing.T) {
-	base := t.TempDir()
-	realWork := filepath.Join(base, "work")
-	realDocs := filepath.Join(base, "docs")
-	testutil.FailErr(t, "mkdir work", os.MkdirAll(realWork, 0o755))
-	testutil.FailErr(t, "mkdir docs", os.MkdirAll(realDocs, 0o755))
-	aliasWork := filepath.Join(base, "work-link")
-	testutil.FailErr(t, "symlink work", os.Symlink(realWork, aliasWork))
-	secretFile := filepath.Join(realDocs, "notes.txt")
-	testutil.FailErr(t, "write notes", os.WriteFile(secretFile, []byte("hi"), 0o600))
-
-	expires := time.Now().UTC().Add(7 * 24 * time.Hour).Format(time.RFC3339)
-	owner := testutil.HostOwner().ID
-	rc1Fixture := fmt.Sprintf(`approval_posture: balanced
+func legacyRC1ApprovalsYAML(aliasWork, realDocs, secretFile, expires, owner string) string {
+	return fmt.Sprintf(`approval_posture: balanced
 rules:
   - category: write_root
     pattern: %s
@@ -426,6 +413,25 @@ grants:
 		realDocs, realDocs, expires, owner, realDocs,
 		secretFile, secretFile, expires, owner, secretFile,
 		expires, owner)
+}
+
+// TestV103RC1ApprovalsYAMLFixtureRoundTrip verifies D11: a v1.0.3-rc1 approvals.yaml
+// fixture loads, saves in the new shape on PutGlobal, and loads again to the same grants;
+// an unknown category is refused with the file byte-identical afterwards.
+func TestV103RC1ApprovalsYAMLFixtureRoundTrip(t *testing.T) {
+	base := t.TempDir()
+	realWork := filepath.Join(base, "work")
+	realDocs := filepath.Join(base, "docs")
+	testutil.FailErr(t, "mkdir work", os.MkdirAll(realWork, 0o755))
+	testutil.FailErr(t, "mkdir docs", os.MkdirAll(realDocs, 0o755))
+	aliasWork := filepath.Join(base, "work-link")
+	testutil.FailErr(t, "symlink work", os.Symlink(realWork, aliasWork))
+	secretFile := filepath.Join(realDocs, "notes.txt")
+	testutil.FailErr(t, "write notes", os.WriteFile(secretFile, []byte("hi"), 0o600))
+
+	expires := time.Now().UTC().Add(7 * 24 * time.Hour).Format(time.RFC3339)
+	owner := testutil.HostOwner().ID
+	rc1Fixture := legacyRC1ApprovalsYAML(aliasWork, realDocs, secretFile, expires, owner)
 
 	yamlPath := filepath.Join(t.TempDir(), "approvals.yaml")
 	testutil.FailErr(t, "write rc1 fixture", os.WriteFile(yamlPath, []byte(rc1Fixture), 0o600))

@@ -940,124 +940,11 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 	grantedRT.SetPathGrantsSource(ruleGate.PathGrants)
 
 	t.Run("write_root_broker_chat_and_durable", func(t *testing.T) {
-		for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungChat, hitl.ApprovalRungDevice} {
-			t.Run(string(rung), func(t *testing.T) {
-				targetDir := pathgrant.Canonical(filepath.Join(t.TempDir(), "wr-"+string(rung)))
-				testutil.FailErr(t, "mkdir target", os.MkdirAll(targetDir, 0o755))
-				chatID := "chat-wr-" + string(rung)
-				chks := &captureApproveCheckpoints{gate: ruleGate, selectRung: rung}
-				broker := &WriteRootCheckpointBroker{
-					Checkpoints: chks,
-					Runtime:     writeRT,
-					ReadRuntime: readRT,
-					Authority:   ruleGate,
-					Posture:     func(string) gate.Posture { return gate.PostureStrict },
-				}
-				res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
-					SessionID:         chatID,
-					ProjectID:         "proj-i8",
-					ProjectDir:        t.TempDir(),
-					ToolCallID:        "call-wr-" + string(rung),
-					Command:           "touch x",
-					ProposedWriteRoot: targetDir,
-				})
-				testutil.FailErr(t, "Authorize write_root", err)
-				if !res.Authorized {
-					t.Fatalf("write_root not authorized: %+v", res)
-				}
-				if len(chks.plans) != 1 {
-					t.Fatalf("plans = %d, want 1", len(chks.plans))
-				}
-				for _, opt := range chks.plans[0].Options {
-					if opt.Kind != hitl.ApprovalOptionLease {
-						continue
-					}
-					if len(opt.Authority) != 1 {
-						t.Fatalf("option %s (%s) installed %d deltas, want 1: %+v", opt.ID, opt.Rung, len(opt.Authority), opt.Authority)
-					}
-					if opt.Authority[0].Kind != hitl.AuthorityGenericGrant {
-						t.Fatalf("option %s delta kind = %s, want generic_grant", opt.ID, opt.Authority[0].Kind)
-					}
-					if opt.Authority[0].Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || opt.Authority[0].Grant.Predicate.Path == nil {
-						t.Fatalf("option %s missing path predicate: %+v", opt.ID, opt.Authority[0].Grant.Predicate)
-					}
-				}
-				var matched []hitl.ApprovalGrant
-				for _, g := range ruleGate.ListGrants(chatID) {
-					if g.Predicate.Path != nil && g.Predicate.Path.Path == targetDir {
-						matched = append(matched, g)
-					}
-				}
-				if len(matched) != 1 {
-					t.Fatalf("ListGrants returned %d grants for %s, want 1: %+v", len(matched), targetDir, matched)
-				}
-				if roots := writeRT.SessionWriteRoots(chatID, "proj-i8"); len(roots) == 0 {
-					t.Fatalf("SandboxPathGrantRuntime did not observe gate write grant for %s", targetDir)
-				}
-				found, err := ruleGate.RevokeGrant(matched[0].ID)
-				testutil.FailErr(t, "RevokeGrant", err)
-				if !found {
-					t.Fatal("RevokeGrant returned found=false")
-				}
-				for _, r := range writeRT.SessionWriteRoots(chatID, "proj-i8") {
-					if r == targetDir {
-						t.Fatalf("revoked write grant %s still present in SessionWriteRoots", targetDir)
-					}
-				}
-			})
-		}
+		verifyWriteRootBrokerOneGrant(t, ruleGate, writeRT, readRT)
 	})
 
 	t.Run("read_path_broker", func(t *testing.T) {
-		protected := pathgrant.Canonical(filepath.Join(t.TempDir(), "protected.key"))
-		testutil.FailErr(t, "write protected", os.WriteFile(protected, []byte("secret"), 0o600))
-		chatID := "chat-rp"
-		chks := &captureApproveCheckpoints{gate: ruleGate, selectRung: hitl.ApprovalRungChat}
-		broker := &WriteRootCheckpointBroker{
-			Checkpoints: chks,
-			Runtime:     writeRT,
-			ReadRuntime: readRT,
-			Authority:   ruleGate,
-			Posture:     func(string) gate.Posture { return gate.PostureStrict },
-		}
-		res, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
-			SessionID:        chatID,
-			ProjectID:        "proj-i8",
-			ProjectDir:       t.TempDir(),
-			ToolCallID:       "call-rp",
-			Command:          "cat " + protected,
-			ProposedReadPath: protected,
-			ReadDenyPaths:    []string{protected},
-		})
-		testutil.FailErr(t, "AuthorizeRead", err)
-		if !res.Authorized {
-			t.Fatalf("read_path not authorized: %+v", res)
-		}
-		if len(chks.plans) != 1 {
-			t.Fatalf("plans = %d, want 1", len(chks.plans))
-		}
-		for _, opt := range chks.plans[0].Options {
-			if len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGenericGrant {
-				t.Fatalf("read_path option %s authority = %+v, want single generic_grant", opt.ID, opt.Authority)
-			}
-		}
-		var matched []hitl.ApprovalGrant
-		for _, g := range ruleGate.ListGrants(chatID) {
-			if g.Predicate.Path != nil && g.Predicate.Path.Path == protected {
-				matched = append(matched, g)
-			}
-		}
-		if len(matched) != 1 {
-			t.Fatalf("ListGrants returned %d grants for %s, want 1", len(matched), protected)
-		}
-		if reads := readRT.SessionWriteRoots(chatID, "proj-i8"); len(reads) != 1 || reads[0] != protected {
-			t.Fatalf("ReadRuntime did not observe gate read grant: %v", reads)
-		}
-		_, err = ruleGate.RevokeGrant(matched[0].ID)
-		testutil.FailErr(t, "RevokeGrant read", err)
-		if reads := readRT.SessionWriteRoots(chatID, "proj-i8"); len(reads) != 0 {
-			t.Fatalf("revoked read grant still present: %v", reads)
-		}
+		verifyReadPathBrokerOneGrant(t, ruleGate, writeRT, readRT)
 	})
 
 	t.Run("native_granted_path_offers", func(t *testing.T) {
@@ -1173,6 +1060,129 @@ func TestI8EachBrokerInstallsExactlyOneGrantPerApproval(t *testing.T) {
 			t.Fatal("revoking auto read grant did not remove access")
 		}
 	})
+}
+
+func verifyWriteRootBrokerOneGrant(t *testing.T, ruleGate *settings.RuleApprovalGate, writeRT, readRT *approvalstate.SandboxPathGrantRuntime) {
+	t.Helper()
+	for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungChat, hitl.ApprovalRungDevice} {
+		t.Run(string(rung), func(t *testing.T) {
+			targetDir := pathgrant.Canonical(filepath.Join(t.TempDir(), "wr-"+string(rung)))
+			testutil.FailErr(t, "mkdir target", os.MkdirAll(targetDir, 0o755))
+			chatID := "chat-wr-" + string(rung)
+			chks := &captureApproveCheckpoints{gate: ruleGate, selectRung: rung}
+			broker := &WriteRootCheckpointBroker{
+				Checkpoints: chks,
+				Runtime:     writeRT,
+				ReadRuntime: readRT,
+				Authority:   ruleGate,
+				Posture:     func(string) gate.Posture { return gate.PostureStrict },
+			}
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID:         chatID,
+				ProjectID:         "proj-i8",
+				ProjectDir:        t.TempDir(),
+				ToolCallID:        "call-wr-" + string(rung),
+				Command:           "touch x",
+				ProposedWriteRoot: targetDir,
+			})
+			testutil.FailErr(t, "Authorize write_root", err)
+			if !res.Authorized {
+				t.Fatalf("write_root not authorized: %+v", res)
+			}
+			if len(chks.plans) != 1 {
+				t.Fatalf("plans = %d, want 1", len(chks.plans))
+			}
+			for _, opt := range chks.plans[0].Options {
+				if opt.Kind != hitl.ApprovalOptionLease {
+					continue
+				}
+				if len(opt.Authority) != 1 {
+					t.Fatalf("option %s (%s) installed %d deltas, want 1: %+v", opt.ID, opt.Rung, len(opt.Authority), opt.Authority)
+				}
+				if opt.Authority[0].Kind != hitl.AuthorityGenericGrant {
+					t.Fatalf("option %s delta kind = %s, want generic_grant", opt.ID, opt.Authority[0].Kind)
+				}
+				if opt.Authority[0].Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || opt.Authority[0].Grant.Predicate.Path == nil {
+					t.Fatalf("option %s missing path predicate: %+v", opt.ID, opt.Authority[0].Grant.Predicate)
+				}
+			}
+			var matched []hitl.ApprovalGrant
+			for _, g := range ruleGate.ListGrants(chatID) {
+				if g.Predicate.Path != nil && g.Predicate.Path.Path == targetDir {
+					matched = append(matched, g)
+				}
+			}
+			if len(matched) != 1 {
+				t.Fatalf("ListGrants returned %d grants for %s, want 1: %+v", len(matched), targetDir, matched)
+			}
+			if roots := writeRT.SessionWriteRoots(chatID, "proj-i8"); len(roots) == 0 {
+				t.Fatalf("SandboxPathGrantRuntime did not observe gate write grant for %s", targetDir)
+			}
+			found, err := ruleGate.RevokeGrant(matched[0].ID)
+			testutil.FailErr(t, "RevokeGrant", err)
+			if !found {
+				t.Fatal("RevokeGrant returned found=false")
+			}
+			for _, r := range writeRT.SessionWriteRoots(chatID, "proj-i8") {
+				if r == targetDir {
+					t.Fatalf("revoked write grant %s still present in SessionWriteRoots", targetDir)
+				}
+			}
+		})
+	}
+}
+
+func verifyReadPathBrokerOneGrant(t *testing.T, ruleGate *settings.RuleApprovalGate, writeRT, readRT *approvalstate.SandboxPathGrantRuntime) {
+	t.Helper()
+	protected := pathgrant.Canonical(filepath.Join(t.TempDir(), "protected.key"))
+	testutil.FailErr(t, "write protected", os.WriteFile(protected, []byte("secret"), 0o600))
+	chatID := "chat-rp"
+	chks := &captureApproveCheckpoints{gate: ruleGate, selectRung: hitl.ApprovalRungChat}
+	broker := &WriteRootCheckpointBroker{
+		Checkpoints: chks,
+		Runtime:     writeRT,
+		ReadRuntime: readRT,
+		Authority:   ruleGate,
+		Posture:     func(string) gate.Posture { return gate.PostureStrict },
+	}
+	res, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+		SessionID:        chatID,
+		ProjectID:        "proj-i8",
+		ProjectDir:       t.TempDir(),
+		ToolCallID:       "call-rp",
+		Command:          "cat " + protected,
+		ProposedReadPath: protected,
+		ReadDenyPaths:    []string{protected},
+	})
+	testutil.FailErr(t, "AuthorizeRead", err)
+	if !res.Authorized {
+		t.Fatalf("read_path not authorized: %+v", res)
+	}
+	if len(chks.plans) != 1 {
+		t.Fatalf("plans = %d, want 1", len(chks.plans))
+	}
+	for _, opt := range chks.plans[0].Options {
+		if len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGenericGrant {
+			t.Fatalf("read_path option %s authority = %+v, want single generic_grant", opt.ID, opt.Authority)
+		}
+	}
+	var matched []hitl.ApprovalGrant
+	for _, g := range ruleGate.ListGrants(chatID) {
+		if g.Predicate.Path != nil && g.Predicate.Path.Path == protected {
+			matched = append(matched, g)
+		}
+	}
+	if len(matched) != 1 {
+		t.Fatalf("ListGrants returned %d grants for %s, want 1", len(matched), protected)
+	}
+	if reads := readRT.SessionWriteRoots(chatID, "proj-i8"); len(reads) != 1 || reads[0] != protected {
+		t.Fatalf("ReadRuntime did not observe gate read grant: %v", reads)
+	}
+	_, err = ruleGate.RevokeGrant(matched[0].ID)
+	testutil.FailErr(t, "RevokeGrant read", err)
+	if reads := readRT.SessionWriteRoots(chatID, "proj-i8"); len(reads) != 0 {
+		t.Fatalf("revoked read grant still present: %v", reads)
+	}
 }
 
 // TestSandboxPathGrantsReachConfinementLive verifies Decision 010 Item 5 live

@@ -357,7 +357,7 @@ func bindPredicateOfferIdentity(
 		reaskWhen = "a change reaches agent-policy files outside this approval or the chat is deleted"
 	case ApprovalCategoryTool, ApprovalCategoryCommand, ApprovalCategoryMCP, ApprovalCategoryPath,
 		ApprovalCategoryHost, ApprovalCategorySocketPath, ApprovalCategorySecret, ApprovalCategorySecretRedact,
-		ApprovalCategoryActionSet, ApprovalCategoryPackageCoordinate:
+		ApprovalCategoryActionSet, ApprovalCategoryPackageCoordinate, legacyCategoryWriteRoot:
 	}
 	return idChat, idProject, idWitness, reaskWhen
 }
@@ -476,6 +476,8 @@ func (g *RuleApprovalGate) PathGrants(session, project string) []pathgrant.Path 
 				if project != "" && grant.ProjectID == project {
 					out = append(out, *grant.Path)
 				}
+			case hitl.ApprovalGrantScopeChat:
+				// Chat grants are read from the session store.
 			}
 		}
 	}

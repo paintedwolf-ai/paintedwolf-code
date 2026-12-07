@@ -50,8 +50,7 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 }
 
 func normalizePathGrant(grant ApprovalGrant) ApprovalGrant {
-	switch grant.Category {
-	case legacyCategoryWriteRoot:
+	if grant.Category == legacyCategoryWriteRoot {
 		if grant.Path != nil || grant.LegacyGrantedPath != nil {
 			return grant
 		}
@@ -60,33 +59,36 @@ func normalizePathGrant(grant ApprovalGrant) ApprovalGrant {
 			grant.Pattern = canonical
 			grant.Path = &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: true}
 		}
-	case ApprovalCategoryPath:
-		switch {
-		case grant.LegacyGrantedPath != nil:
-			if grant.Path != nil {
-				return grant
+		return grant
+	}
+	if grant.Category != ApprovalCategoryPath {
+		return grant
+	}
+	switch {
+	case grant.LegacyGrantedPath != nil:
+		if grant.Path != nil {
+			return grant
+		}
+		if canonical := pathgrant.Canonical(grant.LegacyGrantedPath.Path); canonical != "" {
+			access := pathgrant.AccessRead
+			if grant.LegacyGrantedPath.Write {
+				access = pathgrant.AccessWrite
 			}
-			if canonical := pathgrant.Canonical(grant.LegacyGrantedPath.Path); canonical != "" {
-				access := pathgrant.AccessRead
-				if grant.LegacyGrantedPath.Write {
-					access = pathgrant.AccessWrite
-				}
-				grant.Path = &pathgrant.Path{Path: canonical, Access: access, Tree: grant.LegacyGrantedPath.Tree}
-				grant.Pattern = canonical
-				grant.LegacyGrantedPath = nil
-			}
-		case grant.Path != nil:
-			if canonical := pathgrant.Canonical(grant.Path.Path); canonical != "" {
-				cp := *grant.Path
-				cp.Path = canonical
-				grant.Path = &cp
-				grant.Pattern = canonical
-			}
-		default:
-			if canonical := resolveGrantPath(grant.Pattern, grant.ProjectDir); canonical != "" {
-				grant.Pattern = canonical
-				grant.Path = &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: false}
-			}
+			grant.Path = &pathgrant.Path{Path: canonical, Access: access, Tree: grant.LegacyGrantedPath.Tree}
+			grant.Pattern = canonical
+			grant.LegacyGrantedPath = nil
+		}
+	case grant.Path != nil:
+		if canonical := pathgrant.Canonical(grant.Path.Path); canonical != "" {
+			cp := *grant.Path
+			cp.Path = canonical
+			grant.Path = &cp
+			grant.Pattern = canonical
+		}
+	default:
+		if canonical := resolveGrantPath(grant.Pattern, grant.ProjectDir); canonical != "" {
+			grant.Pattern = canonical
+			grant.Path = &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: false}
 		}
 	}
 	return grant

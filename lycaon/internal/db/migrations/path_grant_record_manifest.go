@@ -11,7 +11,7 @@ var pathGrantRecordStep = Step{
 	ID:       "path-grant-record",
 	From:     Baseline{Revision: 5, Shape: checkpointFamilyScopesShape},
 	To:       Baseline{Revision: 5, Shape: pathGrantRecordShape},
-	Checksum: "eec5267503caf761661f710e28dca6048852c12432a30d81f28acb34e4b300ec",
+	Checksum: "e52a09ecd57ab03cf19c5d62089cc04e7dbab51e877aabb7a5048b9a25b9c5a8",
 }
 
 // WithPathGrantRecord extends the checkpoint family scopes format to rewrite
