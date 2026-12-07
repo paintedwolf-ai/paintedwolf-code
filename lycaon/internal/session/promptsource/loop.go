@@ -44,6 +44,7 @@ type Loop struct {
 	TranscriptStore Transcript
 	Settlement      *turnsettlement.Service
 	State           *workeroutcomes.State
+	Results         *workeroutcomes.Results
 	Submissions     *submissions.Service
 	Turns           *execution.Journal
 	Workers         workeroutcomes.CycleLedger
@@ -146,6 +147,13 @@ func (m *Loop) Build() loopwake.LoopDeps {
 					return ""
 				}
 				return name
+			},
+			CompletionOwed: func(ctx context.Context, sessionID, jobID string) bool {
+				if m == nil || m.Results == nil {
+					return true
+				}
+				owed, _ := m.Results.CompletionOwed(ctx, sessionID, jobID)
+				return owed
 			},
 			HostWakeOverlayPromoteDue: func(ctx context.Context, sessionID string) bool {
 				if m == nil {

@@ -1,0 +1,121 @@
+package kick_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// TestBR07KickStateTableRenderMatrix renders every row of the BR07 kick state
+// table from oar-and-prompts-contract.md#br07 through KickEngine + real template
+// so the complete matrix can be captured as PR evidence (invariant I10).
+func TestBR07KickStateTableRenderMatrix(t *testing.T) {
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+
+	tools := []string{"promote_overlay", "reject_overlay", "instruct_worker", "update_progress", "wait"}
+	loaded := map[string]bool{}
+	for _, name := range tools {
+		loaded[name] = true
+	}
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		Offered:   readerDeclaredOffer(profiles, prompts.CoordinatorProfileID, tools, loaded),
+		Declared:  true,
+	})
+	testutil.FailErr(t, "NewReader", err)
+
+	rows := []struct {
+		name            string
+		disposition     string
+		acknowledged    bool
+		changed         []string
+		siblings        int
+		resultsPending  int
+		directReturns   bool
+		decisionPending bool
+	}{
+		{
+			name:        "disposition=pending, unack, siblings=1, results_pending=1",
+			disposition: "pending", acknowledged: false, changed: []string{"src/app.go"},
+			siblings: 1, resultsPending: 1, directReturns: true,
+		},
+		{
+			name:        "disposition=none, unack, siblings=0, results_pending=1",
+			disposition: "none", acknowledged: false, changed: nil,
+			siblings: 0, resultsPending: 1, directReturns: true,
+		},
+		{
+			name:        "disposition=landed, unack, siblings=0, results_pending=0, direct_work_returns=true",
+			disposition: "landed", acknowledged: false, changed: []string{"src/app.go"},
+			siblings: 0, resultsPending: 0, directReturns: true,
+		},
+		{
+			name:        "disposition=rejected, unack, siblings=0, results_pending=0, direct_work_returns=false",
+			disposition: "rejected", acknowledged: false, changed: []string{"src/app.go"},
+			siblings: 0, resultsPending: 0, directReturns: false,
+		},
+		{
+			name:        "disposition=shelved, unack, siblings=2, results_pending=0",
+			disposition: "shelved", acknowledged: false, changed: []string{"src/app.go"},
+			siblings: 2, resultsPending: 0, directReturns: false,
+		},
+		{
+			name:        "disposition=landed, ack, decision_pending=true, siblings=0, results_pending=0",
+			disposition: "landed", acknowledged: true, changed: []string{"src/app.go"},
+			siblings: 0, resultsPending: 0, directReturns: true, decisionPending: true,
+		},
+	}
+
+	kicks := &kick.KickEngine{}
+	kicks.SetPromptEngine(engine)
+
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			var opts []kick.KickOption
+			opts = append(opts, kick.WithSubject("job-1"))
+			if row.decisionPending {
+				opts = append(opts, kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
+					BlockerClass: "decision",
+					Question:     "Use SQLite or JSON?",
+					Options:      []string{"sqlite", "json"},
+				}, "builder"))
+			}
+			kicks.QueueDeferred("s1", "coordinator-worker-task-finished", opts...)
+			if id := kicks.TakePendingKickIDUnless("s1", nil); id == "" {
+				t.Fatal("failed to stage kick")
+			}
+			out, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "s1", kick.CoordinatorKickRenderContext{
+				Reader:            reader,
+				WorkersInFlight:   row.siblings,
+				PendingOverlays:   row.resultsPending,
+				DirectWorkReturns: row.directReturns,
+				CompletedResult: map[string]any{
+					"worker":        "builder",
+					"leg_status":    "complete",
+					"result_handle": "result-1",
+					"disposition":   row.disposition,
+					"acknowledged":  row.acknowledged,
+					"changed":       row.changed,
+					"not_applied":   []string(nil),
+				},
+			})
+			testutil.FailErr(t, "RenderPendingNudge", err)
+			if !ok || strings.TrimSpace(out) == "" {
+				t.Fatalf("empty render for %s", row.name)
+			}
+			kicks.AckPendingNudge("s1", lease)
+			t.Logf("\n--- ROW: %s ---\n%s\n", row.name, out)
+		})
+	}
+}

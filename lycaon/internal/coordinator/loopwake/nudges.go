@@ -130,6 +130,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	pending.ticket = ticket
 	defer finishClaim()
 	wake, inform, legID, completingJobID, env := pending.wake, pending.inform, pending.legID, pending.completingJobID, pending.env
+	if l.Subscriptions.staleWorkerCompletion(ctx, sessionID, wake, completingJobID) {
+		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
+		return
+	}
 	deps := l.loopDeps()
 	// A wait that a worker notice resumes reports only that it ended, so the
 	// notice itself is queued before any route can consume the wake.
