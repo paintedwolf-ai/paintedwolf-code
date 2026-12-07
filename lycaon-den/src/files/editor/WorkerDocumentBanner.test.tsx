@@ -1,8 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import { LycaonApiError } from "../../api/http.ts";
-import type { LycaonClient } from "../../api/client.ts";
 import type { ProjectRoot, RestoreWorkerWorkspaceResponse } from "../../api/types.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import { WorkerDocumentBanner } from "./WorkerDocumentBanner.tsx";
 import {
   clearFilesStoresForTests,
@@ -155,7 +155,7 @@ describe("WorkerDocumentBanner & read-only worker chrome (D12, D15, D21, D22)", 
       <WorkerDocumentBanner
         projectId="p1"
         sessionId="chat-1"
-        client={{ restoreWorkerWorkspace } as unknown as LycaonClient}
+        client={stubClient({ restoreWorkerWorkspace })}
         buffer={projectFilesState("p1").byKey[buf.key]!}
         roots={ROOTS}
         onReload={onReload}

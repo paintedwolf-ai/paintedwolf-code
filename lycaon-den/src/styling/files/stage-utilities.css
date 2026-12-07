@@ -74,6 +74,26 @@
   text-overflow: ellipsis;
 }
 
+@utility den-files-tree__twisty-spacer {
+  flex: 0 0 16px;
+  height: 26px;
+}
+
+@utility den-files-editor__worker-banner-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+@utility den-files-editor__worker-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
 @utility den-move-source-dialog__crumbs {
   display: flex;
   align-items: center;
