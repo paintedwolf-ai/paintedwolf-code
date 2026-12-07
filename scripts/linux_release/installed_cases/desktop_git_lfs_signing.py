@@ -143,7 +143,11 @@ def _desktop_commit(ui, git, repo: Path, *, signed: bool) -> dict:
     mode = 'signed' if signed else 'unsigned'
     previous = git('rev-parse', 'HEAD')
     message = f'Installed desktop {mode} qualification'
-    (repo / f'gui-{mode}.txt').write_text(message + '\n', encoding='utf-8')
+    fixture = repo / f'gui-{mode}.txt'
+    fixture.write_text(message + '\n', encoding='utf-8')
+    if f'?? {fixture.name}' not in git('status', '--porcelain=v1', '--untracked-files=all').splitlines():
+        raise CaseFailed('installed Git fixture did not have its expected working-tree change')
+    ui.click('Git')
     checkbox = ui.find(ui.api.ROLE_CHECK_BOX, 'Sign commit')
     if checkbox.getState().contains(ui.api.STATE_CHECKED):
         raise CaseFailed('installed Git signing control did not default off')
@@ -208,8 +212,8 @@ def _installed_gui_signing(binding: dict, git_bin: Path, repo: Path, env: dict, 
             if _poll_project_for_root(app, repo) is None:
                 raise CaseUnavailable('installed Git signing fixture project is unavailable')
             with DesktopUI(app) as ui:
-                ui.click('Git')
                 proof['unsigned_default_under_local_config'] = _desktop_commit(ui, git, repo, signed=False)
+                ui.click('Git')
                 proof['explicit_signing'] = _desktop_commit(ui, git, repo, signed=True)
         if app.observations.get('capture_complete') is not True or app.observations.get('output_limit'):
             raise CaseFailed('installed Git signing proof failed to retain a clean desktop observation')

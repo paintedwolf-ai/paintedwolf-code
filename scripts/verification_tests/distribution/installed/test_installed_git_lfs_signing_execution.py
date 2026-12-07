@@ -170,7 +170,7 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                 headers = 'tree test'
                 if signed or unexpected_signature:
                     headers += '\ngpgsig -----BEGIN SSH SIGNATURE-----'
-                git = mock.Mock(side_effect=['original', 'created', word, headers, ''])
+                git = mock.Mock(side_effect=['original', f'?? gui-{name}.txt', 'created', word, headers, ''])
                 with tempfile.TemporaryDirectory() as directory:
                     repo = Path(directory)
                     if unexpected_signature:
@@ -184,7 +184,7 @@ class GitLfsSigningExecutionTests(unittest.TestCase):
                             checkbox.queryAction.return_value.doAction.assert_called_once_with(0)
                         else:
                             checkbox.queryAction.assert_not_called()
-                        ui.click.assert_called_once_with('Stage & commit')
+                        self.assertEqual(ui.click.call_args_list, [mock.call('Git'), mock.call('Stage & commit')])
 
     def test_negative_control_fails_when_exec_path_escapes_install_root(self) -> None:
         result, doc = self._run_simulated(escape_exec_path=True)
