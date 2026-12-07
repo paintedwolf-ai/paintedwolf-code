@@ -389,7 +389,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			withKnownHost  bool
 			withHostExec   bool
 			withPkgInstall bool
-			chooseRung     hitl.ApprovalRung
+			chooseRung     hitl.ApprovalOptionRung
 			toolName       string
 			args           map[string]any
 			inRunHopURLs   []string
