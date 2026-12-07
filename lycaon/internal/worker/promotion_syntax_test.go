@@ -129,6 +129,20 @@ func TestValidatePromoteSyntaxCountsEveryUnhealthyPathAndScopeMembership(t *test
 			wantCount:   3,
 			wantInScope: 3,
 		},
+		{
+			name: "duplicate_planned_writes_counted_once",
+			plans: []promoteMutation{
+				{path: "src/broken.go", targetExists: true, target: brokenGo},
+				{path: "./src/broken.go", targetExists: true, target: brokenGo},
+				{path: "build/gen.go", targetExists: true, target: brokenGo},
+				{path: "build/gen.go", targetExists: true, target: brokenGo},
+				{path: "src/broken.go", rootID: "root-b", targetExists: true, target: brokenGo},
+			},
+			scopePaths:  []string{"src"},
+			wantFirst:   "src/broken.go",
+			wantCount:   3,
+			wantInScope: 2,
+		},
 	}
 
 	for _, tc := range cases {
@@ -369,5 +383,35 @@ func TestPromotionSyntaxOverrideIsExplicit(t *testing.T) {
 	}
 	if issue := validatePromoteSyntax(context.Background(), plans, nil); issue == nil {
 		t.Fatal("override leaked into subsequent promotion")
+	}
+}
+
+func TestUniquePromotePlanKeyFallbackAndRenderedSyntaxRefusal(t *testing.T) {
+	if got := uniquePromotePlanKey(promoteMutation{path: " . "}); got != "\x00." {
+		t.Fatalf("uniquePromotePlanKey fallback = %q, want %q", got, "\x00.")
+	}
+	cfg, err := guidance.LoadHintConfigStock()
+	if err != nil {
+		t.Fatalf("LoadHintConfigStock: %v", err)
+	}
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	fmttr := guidance.NewStaticRejectFormatter(cfg)
+
+	brokenGo := []byte("package p\nfunc (\n")
+	plans := []promoteMutation{
+		{path: "build/a.go", targetExists: true, target: brokenGo},
+		{path: "src/b.go", targetExists: true, target: brokenGo},
+		{path: "gen/c.go", targetExists: true, target: brokenGo},
+	}
+	issue := validatePromoteSyntax(context.Background(), plans, []string{"src"})
+	if issue == nil {
+		t.Fatal("expected syntax refusal, got nil")
+	}
+	rendered := toolrejection.FormatDecisionReject(OverlayPromoteSyntaxUnhealthyCode, issue.rejectData("job-render"), fmttr).Error()
+	if !strings.Contains(rendered, "3 file(s) did not parse; 1 of them are in the paths this worker was asked to change.") {
+		t.Fatalf("rendered syntax refusal missing expected counts:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "`promote_overlay` with `drop`") {
+		t.Fatalf("rendered syntax refusal missing drop guidance:\n%s", rendered)
 	}
 }

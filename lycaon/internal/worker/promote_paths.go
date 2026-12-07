@@ -207,6 +207,7 @@ func validatePromoteSyntaxWith(
 	eval func(context.Context, string, []byte) syntaxhealth.Change,
 ) *promoteSyntaxIssue {
 	var issue *promoteSyntaxIssue
+	seenUnhealthy := make(map[string]struct{})
 	for _, plan := range plans {
 		if !plan.targetExists {
 			continue
@@ -224,12 +225,25 @@ func validatePromoteSyntaxWith(
 		if issue == nil {
 			issue = &promoteSyntaxIssue{path: plan.path, change: change}
 		}
+		key := uniquePromotePlanKey(plan)
+		if _, dup := seenUnhealthy[key]; dup {
+			continue
+		}
+		seenUnhealthy[key] = struct{}{}
 		issue.unhealthyCount++
 		if pathInSuggestedScope(plan.path, scopePaths) {
 			issue.unhealthyInScopeCount++
 		}
 	}
 	return issue
+}
+
+func uniquePromotePlanKey(plan promoteMutation) string {
+	key := pathglob.NormalizeRel(plan.path)
+	if key == "" {
+		key = strings.TrimSpace(plan.path)
+	}
+	return plan.rootID + "\x00" + key
 }
 
 func pathInSuggestedScope(relPath string, scopePaths []string) bool {

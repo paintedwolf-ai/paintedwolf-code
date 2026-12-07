@@ -162,6 +162,39 @@ func TestPromoteOverlaySyntaxRefusalCountsAndDropClearsRefusal(t *testing.T) {
 	if rej.Data["unhealthy_in_scope_count"] != 1 {
 		t.Fatalf("unhealthy_in_scope_count = %v, want 1 (data=%+v)", rej.Data["unhealthy_in_scope_count"], rej.Data)
 	}
+	if task.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("merge status after syntax refusal = %q, want pending", task.MergeStatus)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "src", "ok.go")); err != nil || string(got) != "package src\n" {
+		t.Fatalf("primary file modified on syntax refusal: %q err=%v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(branch, "src", "broken.go")); err != nil {
+		t.Fatalf("overlay worktree file not preserved after refusal: %v", err)
+	}
+
+	// Partial drop (out-of-scope folder only) still refuses the remaining unhealthy in-scope file
+	// and preserves primary and overlay state.
+	_, err = svc.PromoteOverlay(ctx, "parent-1", "job-syntax-drop", api.PromoteOverlayInput{
+		Resolutions: []api.WorkerPromoteResolution{
+			{Path: "gen/", Action: api.WorkerPromoteResolutionActionDrop},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected syntax refusal after partial drop, got nil")
+	}
+	rej = toolrejection.AsToolReject(err)
+	if rej == nil || rej.Code != worker.OverlayPromoteSyntaxUnhealthyCode {
+		t.Fatalf("expected OVERLAY_PROMOTE_SYNTAX_UNHEALTHY after partial drop, got %v", err)
+	}
+	if rej.Data["unhealthy_count"] != 1 || rej.Data["unhealthy_in_scope_count"] != 1 {
+		t.Fatalf("counts after partial drop = (%v, %v), want (1, 1)", rej.Data["unhealthy_count"], rej.Data["unhealthy_in_scope_count"])
+	}
+	if task.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("merge status after partial-drop refusal = %q, want pending", task.MergeStatus)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "src", "ok.go")); err != nil || string(got) != "package src\n" {
+		t.Fatalf("primary file modified on partial-drop refusal: %q err=%v", got, err)
+	}
 
 	// Dropping every unhealthy path (file drop + folder drop) is not refused for syntax.
 	out, err := svc.PromoteOverlay(ctx, "parent-1", "job-syntax-drop", api.PromoteOverlayInput{
