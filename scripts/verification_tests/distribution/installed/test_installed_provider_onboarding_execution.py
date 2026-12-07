@@ -35,6 +35,32 @@ class InstalledProviderOnboardingTests(unittest.TestCase):
                 self.assertEqual(result, {'project_id': 'project', 'session_id': 'session',
                                           'tool_call_id': 'invocation', 'authenticated_requests': 1})
 
+    def test_first_turn_retains_only_credential_identity_for_relaunch_and_cleans_up_errors(self):
+        selection = {'default_selection_observed': True}
+        turn = {'session_id': 'first-session', 'project_id': 'first-project'}
+        app = SimpleNamespace(observations={'engine_identity': {'pid': 100}})
+        for error in [None, driver.CaseFailed('failed to send')]:
+            with self.subTest(error=error), ExitStack() as stack:
+                stack.enter_context(patch.object(driver, 'add_litellm_provider_via_ui',
+                                                return_value=('owned', {'provider_id': 'keyed'}, [])))
+                select = stack.enter_context(patch.object(driver, 'select_discovered_model_via_ui',
+                                                          return_value=selection))
+                send = stack.enter_context(patch.object(driver, 'credential_turn', return_value=turn,
+                                                        side_effect=error))
+                cleanup = stack.enter_context(patch.object(driver, 'remove_provider_via_ui'))
+                provider = object()
+                if error:
+                    with self.assertRaises(driver.CaseFailed):
+                        driver.first_credential_turn(app, provider)
+                    cleanup.assert_called_once_with(app, 'owned')
+                else:
+                    self.assertEqual(driver.first_credential_turn(app, provider), {
+                        'engine_pid': 100, 'model_selection': selection, 'provider_id': 'keyed',
+                        'provider_label': 'owned', 'turn': turn})
+                    cleanup.assert_not_called()
+                select.assert_called_once_with(app, 'owned', driver.MODEL, 'keyed')
+                send.assert_called_once_with(app, provider, 'keyed')
+
     def test_reconnect_requires_new_process_project_session_and_persisted_default(self):
         first = {'engine_pid': 100, 'provider_id': 'keyed', 'provider_label': 'owned',
                  'turn': {'session_id': 'first-session', 'project_id': 'first-project'}}
