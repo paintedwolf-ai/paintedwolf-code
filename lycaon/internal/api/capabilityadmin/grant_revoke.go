@@ -2,6 +2,7 @@ package capabilityadmin
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -19,11 +20,11 @@ import (
 // revokeGrantByID removes the grant from the gate's unified store and records
 // revocation audit rows for socket and direct-IP capabilities.
 func (s *Grants) revokeGrantByID(ctx context.Context, id string) (bool, error) {
-	var prior hitl.ApprovalGrant
-	var hadPrior bool
-	if store, ok := s.Gate.(hitl.CapabilityGrantStore); ok {
-		prior, hadPrior = store.FindGrantByID(id)
+	store, ok := s.Gate.(hitl.CapabilityGrantStore)
+	if !ok || store == nil {
+		return false, fmt.Errorf("approval gate %T does not implement CapabilityGrantStore", s.Gate)
 	}
+	prior, hadPrior := store.FindGrantByID(id)
 	stored, err := s.Gate.RevokeGrant(id)
 	if err != nil {
 		return false, err
