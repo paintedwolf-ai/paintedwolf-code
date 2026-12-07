@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -118,5 +119,16 @@ func TestParentCheckpointQueryIncludesGrandchildAndResolvesFamilyRoot(t *testing
 	testutil.FailErr(t, "read child family pending checkpoints", err)
 	if len(fromChild) != 1 || fromChild[0].ID != "cp-grandchild" {
 		t.Fatalf("child family scope = %+v, want [cp-grandchild]", fromChild)
+	}
+
+	// Attention candidates read the same pending_checkpoint_scopes view and must see root for grandchild's pending checkpoint.
+	candidates, err := db.New(database).ListAttentionCandidateSessions(t.Context())
+	testutil.FailErr(t, "list attention candidates", err)
+	gotIDs := make(map[string]bool, len(candidates))
+	for _, c := range candidates {
+		gotIDs[c.ID] = true
+	}
+	if !gotIDs["root"] || !gotIDs["other"] {
+		t.Fatalf("attention candidates = %+v, want root and other", candidates)
 	}
 }
