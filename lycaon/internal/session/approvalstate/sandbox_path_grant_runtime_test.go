@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
 
@@ -58,7 +59,7 @@ func TestSandboxWriteRootSessionOverlayKeepsMissingPath(t *testing.T) {
 	}
 	foundMissing := false
 	for _, gotRoot := range got {
-		if gotRoot == filepath.Clean(missing) {
+		if gotRoot == pathgrant.Canonical(missing) {
 			foundMissing = true
 		}
 	}
@@ -90,10 +91,10 @@ func TestSandboxWriteRootSessionOverlayCapFIFO(t *testing.T) {
 	for _, g := range got {
 		set[g] = true
 	}
-	if set[filepath.Clean(dirs[0])] {
+	if set[pathgrant.Canonical(dirs[0])] {
 		t.Fatal("oldest entry should be evicted first (FIFO)")
 	}
-	if !set[filepath.Clean(dirs[39])] {
+	if !set[pathgrant.Canonical(dirs[39])] {
 		t.Fatal("newest entry must survive")
 	}
 }
@@ -110,7 +111,7 @@ func TestSandboxWriteRootSessionOverlayRegrantPreservesFIFO(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("re-grant must not duplicate, got %v", got)
 	}
-	if got[0] != filepath.Clean(a) {
+	if got[0] != pathgrant.Canonical(a) {
 		t.Fatalf("re-granted root moved in FIFO: %v", got)
 	}
 }
@@ -122,10 +123,10 @@ func TestSandboxWriteRootTaskGrantInventoryAndRevoke(t *testing.T) {
 	rt.GrantChat(rootSession, writeRoot, "grant_write_root", "checkpoint-1", nil)
 
 	grants := rt.ListChatGrants(rootSession)
-	if len(grants) != 1 || grants[0].ID != "grant_write_root" || grants[0].Root != filepath.Clean(writeRoot) {
+	if len(grants) != 1 || grants[0].ID != "grant_write_root" || grants[0].Root != pathgrant.Canonical(writeRoot) {
 		t.Fatalf("task grants = %+v", grants)
 	}
-	if found, sessionID, ok := rt.FindByID("grant_write_root"); !ok || sessionID != rootSession || found.Root != filepath.Clean(writeRoot) {
+	if found, sessionID, ok := rt.FindByID("grant_write_root"); !ok || sessionID != rootSession || found.Root != pathgrant.Canonical(writeRoot) {
 		t.Fatalf("FindByID = %+v, %q, %t", found, sessionID, ok)
 	}
 	if _, ok := rt.RevokeByID("grant_write_root"); !ok {

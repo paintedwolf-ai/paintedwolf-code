@@ -2,6 +2,8 @@ package approvalstate
 
 import (
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // Matching calls join an open card; settled cards release the reservation.
@@ -82,7 +84,7 @@ func TestReleaseRunKeepsApprovedPathGrants(t *testing.T) {
 
 	runtime.ReleaseRun("root")
 	roots := runtime.SessionWriteRoots("root")
-	if len(roots) != 1 || roots[0] != "/tmp/approved" {
+	if len(roots) != 1 || roots[0] != pathgrant.Canonical("/tmp/approved") {
 		t.Fatalf("roots after Stop = %v, want only the approved grant", roots)
 	}
 	if begin, _ := runtime.Begin("root", "/tmp/denied", "call-2"); begin != SandboxAskMint {
