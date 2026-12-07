@@ -25,15 +25,15 @@ class EntryFocus:
         self.root_launch = dict(app.observations['launch_identity'])
         shell = app.observations.get('shell_identity')
         self.launch = dict(shell) if isinstance(shell, dict) and 'pid' in shell else self.root_launch
-        self._ensure_window_active()
+        self.x11_frame = self._activate_x11_frame()
         if self.node.queryComponent().grabFocus() is not True:
             raise CaseUnavailable('normal-owned-editor-focus-refused')
         self.observe()
 
-    def _ensure_window_active(self) -> None:
+    def _activate_x11_frame(self) -> tuple[dict[str, str], str, str] | None:
         session = self.app.observations.get('session')
         if not isinstance(session, dict) or session.get('Type') != 'x11':
-            return
+            return None
         env = self.ui._x11_session_env()
         tool = shutil.which('xdotool')
         if env is None or tool is None:
@@ -45,6 +45,19 @@ class EntryFocus:
         window = self.ui._activate_x11_window(env, tool, pids=[self.launch['pid']])
         if not window or not self.ui._x11_window_is_owned_active(env, tool, window, self.launch):
             raise CaseUnavailable('normal-owned-editor-x11-activation-refused')
+        return env, tool, window
+
+    def _native_frame_active(self, node, frame, identity: dict) -> bool:
+        if self.x11_frame is None:
+            return bool(frame.getState().contains(self.ui.api.STATE_ACTIVE))
+        # WebKit's accessible frame can omit ACTIVE while the X window actually has focus.
+        env, tool, window = self.x11_frame
+        ext = node.queryComponent().getExtents(getattr(self.ui.api, 'DESKTOP_COORDS', 0))
+        return (ext.width > 0 and ext.height > 0
+                and self.ui._x11_window_local_client_pid(env, window) == identity['pid']
+                and self.ui._x11_point_in_window(
+                    env, tool, window, ext.x + ext.width // 2, ext.y + ext.height // 2)
+                and self.ui._x11_window_is_owned_active(env, tool, window, identity))
 
     def _stable(self, expected: dict):
         try:
@@ -106,9 +119,10 @@ class EntryFocus:
         if frame is None:
             raise _FocusUnavailable('normal-owned-editor-container-unavailable')
         frame_identity = process_identity(frame.get_process_id())
-        active, visible = frame.getState().contains(ui.api.STATE_ACTIVE), bool(ui.visible(frame))
-        if (frame_identity != self.launch or not owned_process(frame_identity['pid'], self.app)
-                or not active or not visible):
+        visible = bool(ui.visible(frame))
+        active = (frame_identity == self.launch and owned_process(frame_identity['pid'], self.app)
+                  and visible and self._native_frame_active(node, frame, frame_identity))
+        if not active:
             refusal = _FocusUnavailable('normal-owned-editor-active-frame-unavailable')
             refusal.observations = {'editor_focus': {'entry_identity': self.entry,
                 'entry_focused': True, 'container_identity': frame_identity, 'container_active': bool(active)}}

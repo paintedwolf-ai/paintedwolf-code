@@ -73,6 +73,31 @@ class InstalledWorkspaceTests(unittest.TestCase):
             entry.queryComponent.return_value.grabFocus.assert_called_once_with()
             observe.assert_called_once_with()
 
+    def test_x11_focus_requires_native_active_window_owned_by_the_visible_frame(self):
+        actor = focus_owner.EntryFocus.__new__(focus_owner.EntryFocus)
+        actor.ui, node, frame = MagicMock(), MagicMock(), MagicMock()
+        env, tool = {'DISPLAY': ':1'}, '/usr/bin/xdotool'
+        actor.x11_frame = (env, tool, '345')
+        identity = {'pid': 123}
+        node.queryComponent.return_value.getExtents.return_value = SimpleNamespace(x=20, y=30, width=40, height=60)
+        frame.getState.return_value.contains.return_value = False
+        actor.ui._x11_window_local_client_pid.return_value = 123
+        actor.ui._x11_point_in_window.return_value = True
+        actor.ui._x11_window_is_owned_active.return_value = True
+        self.assertTrue(actor._native_frame_active(node, frame, identity))
+        actor.ui._x11_point_in_window.assert_called_once_with(env, tool, '345', 40, 60)
+        actor.ui._x11_window_is_owned_active.assert_called_once_with(env, tool, '345', identity)
+        actor.ui._x11_window_is_owned_active.return_value = False
+        self.assertFalse(actor._native_frame_active(node, frame, identity))
+        actor.ui._x11_window_is_owned_active.return_value = True
+        actor.ui._x11_point_in_window.return_value = False
+        self.assertFalse(actor._native_frame_active(node, frame, identity))
+        actor.ui._x11_point_in_window.return_value = True
+        actor.ui._x11_window_local_client_pid.return_value = 456
+        self.assertFalse(actor._native_frame_active(node, frame, identity))
+        actor.x11_frame = None
+        self.assertFalse(actor._native_frame_active(node, frame, identity))
+
     def test_x11_keyboard_requires_a_graphical_session_and_keyboard_tool(self):
         ui, actor = Mock(), Mock()
         ui._x11_session_env.return_value = None
