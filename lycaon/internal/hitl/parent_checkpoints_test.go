@@ -125,7 +125,8 @@ func TestParentCheckpointQueryIncludesDescendantsAndIsolatesSiblings(t *testing.
 		t.Fatalf("root scope = %+v, want [cp-root, cp-grandchild, cp-sibling]", fromRoot)
 	}
 
-	// Attention candidates read the same pending_checkpoint_scopes view and must see root for descendant pending checkpoints.
+	// Attention candidates use the same view and must show the root when a descendant has
+	// pending checkpoints.
 	candidates, err := db.New(database).ListAttentionCandidateSessions(t.Context())
 	testutil.FailErr(t, "list attention candidates", err)
 	gotIDs := make(map[string]bool, len(candidates))
