@@ -2,6 +2,7 @@ package board
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -164,7 +165,7 @@ func boundDiffStat(stats []api.WorkerDiffStat) ([]api.WorkerDiffStat, int) {
 		if curBytes+len(st.Path)-16 > workercompletion.MaxChangedPathSummaryBytes {
 			continue
 		}
-		cand := append(kept[:len(kept):len(kept)], st)
+		cand := slices.Concat(kept, []api.WorkerDiffStat{st})
 		raw, err := json.Marshal(cand)
 		if err != nil || len(raw) > workercompletion.MaxChangedPathSummaryBytes {
 			continue

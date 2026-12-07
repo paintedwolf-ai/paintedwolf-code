@@ -50,11 +50,6 @@ func (counts WorkerOutcomeCounts) Labels() []string {
 	return labels
 }
 
-// FormatNamedWorkerLine renders one orientation row for a named worker.
-func FormatNamedWorkerLine(w api.BoardWorker, includeDetail bool) string {
-	return FormatNamedWorkerLineWithSummary(w, nil, includeDetail)
-}
-
 // FormatNamedWorkerLineWithSummary renders one orientation row for a named worker
 // using its stored changed-path summary when available.
 func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *workercompletion.ChangedPathSummary, includeDetail bool) string {

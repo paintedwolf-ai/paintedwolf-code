@@ -3,6 +3,7 @@ package workercompletion
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -211,7 +212,7 @@ func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmitted
 			Files:   acc.files,
 			InScope: acc.inScope,
 		}
-		candGroups := append(summary.Groups[:len(summary.Groups):len(summary.Groups)], g)
+		candGroups := slices.Concat(summary.Groups, []ChangedPathGroup{g})
 		rawGroups, err := json.Marshal(candGroups)
 		if err != nil || len(rawGroups) > groupBudget {
 			break
@@ -240,8 +241,10 @@ func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmitted
 		}
 	}
 
-	curRaw, _ := json.Marshal(summary)
-	curBytes := len(curRaw)
+	curBytes := 2
+	if curRaw, err := json.Marshal(summary); err == nil {
+		curBytes = len(curRaw)
+	}
 	for _, p := range candidates {
 		if len(summary.Sample) >= MaxChangedPathSample {
 			break
@@ -251,7 +254,7 @@ func summarizeEntries(entries []ChangedEntry, suggested []string, unknownOmitted
 			continue
 		}
 		cand := summary
-		cand.Sample = append(summary.Sample[:len(summary.Sample):len(summary.Sample)], p)
+		cand.Sample = slices.Concat(summary.Sample, []string{p})
 		cand.Omitted = totalKept - len(cand.Sample)
 		raw, err := json.Marshal(cand)
 		if err != nil || len(raw) > MaxChangedPathSummaryBytes {
@@ -455,7 +458,7 @@ func BoundReportFilesModified(paths []string, priorOmitted int) ([]string, int) 
 		if curBytes+len(p)-24 > MaxChangedPathSummaryBytes {
 			continue
 		}
-		candKept := append(kept[:len(kept):len(kept)], p)
+		candKept := slices.Concat(kept, []string{p})
 		candOmitted := priorOmitted + (len(unique) - len(candKept))
 		raw, err := json.Marshal(wire{
 			FilesModified:        candKept,

@@ -2,6 +2,7 @@ package board
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -229,7 +230,7 @@ func boundBoardPathList(paths []string) ([]string, int) {
 		if curBytes+len(p)-16 > workercompletion.MaxChangedPathSummaryBytes {
 			continue
 		}
-		cand := append(kept[:len(kept):len(kept)], p)
+		cand := slices.Concat(kept, []string{p})
 		raw, err := json.Marshal(cand)
 		if err != nil || len(raw) > workercompletion.MaxChangedPathSummaryBytes {
 			continue
@@ -257,7 +258,7 @@ func boundSharedPaths(rows []api.OverlayMergeSharedPath) ([]api.OverlayMergeShar
 		if curBytes+len(r.Path)-16 > workercompletion.MaxChangedPathSummaryBytes {
 			continue
 		}
-		cand := append(kept[:len(kept):len(kept)], r)
+		cand := slices.Concat(kept, []api.OverlayMergeSharedPath{r})
 		raw, err := json.Marshal(cand)
 		if err != nil || len(raw) > workercompletion.MaxChangedPathSummaryBytes {
 			continue
