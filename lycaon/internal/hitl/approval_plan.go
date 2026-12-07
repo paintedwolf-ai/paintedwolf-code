@@ -150,6 +150,16 @@ const (
 	AuthorityTrustDestination AuthorityDeltaKind = "trust_destination"
 )
 
+// AuthorityDeltaKinds returns the closed catalog of authority delta kinds.
+func AuthorityDeltaKinds() []AuthorityDeltaKind {
+	return []AuthorityDeltaKind{
+		AuthorityCurrentAction,
+		AuthorityGrant,
+		AuthorityAskQuiet,
+		AuthorityTrustDestination,
+	}
+}
+
 // TrustDestinationDelta names the provider instance and the resolved
 // destination identity a trust option binds to.
 type TrustDestinationDelta struct {
