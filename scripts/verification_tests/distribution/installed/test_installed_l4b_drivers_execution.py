@@ -81,7 +81,10 @@ class InstalledL4bDriversTests(unittest.TestCase):
             with self.assertRaisesRegex(CaseFailed, 'different attachment bytes|differ'):
                 browser_capture.capture_result(rows, dest, digest, len(payload))
             saved.write_bytes(payload)
-            outside = [self._capture_row('denied', []), self._capture_row('chosen', [{
+            silent = [self._capture_row('denied', []), rows[1]]
+            with self.assertRaisesRegex(CaseFailed, 'did not report the attachment denied'):
+                browser_capture.capture_result(silent, dest, digest, len(payload))
+            outside = [rows[0], self._capture_row('chosen', [{
                 'state': 'completed', 'path': str(Path(tmp, 'elsewhere.txt')), 'bytes': len(payload), 'sha256': digest}])]
             with self.assertRaisesRegex(CaseFailed, 'outside the chosen destination'):
                 browser_capture.capture_result(outside, dest, digest, len(payload))

@@ -70,6 +70,8 @@ def capture_result(results: list[dict], destination: Path, digest: str, size: in
     denied_id, denied_downloads, _ = denied[0]
     if any(d.get('path') for d in denied_downloads if isinstance(d, dict)):
         raise CaseFailed('installed browser reported a saved file without a chosen destination')
+    if [d.get('state') for d in denied_downloads if isinstance(d, dict)] != ['denied']:
+        raise CaseFailed('installed browser did not report the attachment denied without a destination')
     chosen_id, chosen_downloads, completed = chosen[0]
     if len(completed) != 1:
         raise CaseFailed('installed browser saved an unexpected number of attachments')
@@ -174,6 +176,9 @@ def capture_and_download(binding: dict) -> tuple[str, dict, dict]:
                 error = CaseFailed('installed browser wrote the attachment outside the chosen destination')
                 error.observations = facts
                 raise error
-            if sorted(p.name for p in destination.iterdir()) != [Path(allowed[1]).name]:
-                raise CaseFailed('chosen destination holds unexpected files')
+            facts['destination_entries'] = sorted(p.name for p in destination.iterdir())
+            if facts['destination_entries'] != [Path(allowed[1]).name]:
+                error = CaseFailed('chosen destination holds unexpected files')
+                error.observations = facts
+                raise error
             return 'passed', facts, app.streams()
