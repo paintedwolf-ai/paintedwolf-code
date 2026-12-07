@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func seedGenericGrantChatRow(t *testing.T, dbPath string) {
+func seedGenericGrantChatRow(t *testing.T, dbPath string) map[string]int {
 	t.Helper()
 	conn, err := sql.Open("sqlite", dbPath)
 	testutil.FailErr(t, "open store for generic_grant seed", err)
@@ -23,6 +23,7 @@ func seedGenericGrantChatRow(t *testing.T, dbPath string) {
 	_, err = conn.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES (?, 'grant_gen_1', 'cp-gen-1', ?, '2026-10-01T00:00:00Z')`,
 		sessionID, delta)
 	testutil.FailErr(t, "insert generic_grant chat_grant", err)
+	return countChatGrantKinds(t, conn)
 }
 
 // TestAuthorityKindsUpgradeFromRevision4AndCapabilityGrantStoreHead verifies D12
@@ -35,7 +36,8 @@ func TestAuthorityKindsUpgradeFromRevision4AndCapabilityGrantStoreHead(t *testin
 
 	t.Run("revision_4_store", func(t *testing.T) {
 		dbPath := copyCorpusStore(t, "1.0.3-rc1")
-		seedGenericGrantChatRow(t, dbPath)
+		before := seedGenericGrantChatRow(t, dbPath)
+		t.Logf("rev4 before chat_grants kinds: %v", before)
 
 		testutil.FailErr(t, "UpgradeStaged rev4 -> authority-kinds", UpgradeStaged(ctx, dbPath))
 		verifyUpgradedAuthorityKindsStore(t, dbPath)
@@ -61,7 +63,8 @@ func TestAuthorityKindsUpgradeFromRevision4AndCapabilityGrantStoreHead(t *testin
 		testutil.FailErr(t, "build capability-grant-store registry", err)
 		testutil.FailErr(t, "upgrade to capability-grant-store head", upgradeExistingUsing(ctx, dbPath, UpgradeHooks{}, true, prevReg))
 
-		seedGenericGrantChatRow(t, dbPath)
+		before := seedGenericGrantChatRow(t, dbPath)
+		t.Logf("capability-grant-store head before chat_grants kinds: %v", before)
 
 		testutil.FailErr(t, "UpgradeStaged capability-grant-store -> authority-kinds", UpgradeStaged(ctx, dbPath))
 		verifyUpgradedAuthorityKindsStore(t, dbPath)
@@ -84,6 +87,7 @@ func verifyUpgradedAuthorityKindsStore(t *testing.T, dbPath string) {
 		t.Fatalf("upgraded store still requires upgrade: %+v", plan)
 	}
 	after := countChatGrantKinds(t, conn)
+	t.Logf("after chat_grants kinds: %v", after)
 	if after["grant"] < 1 {
 		t.Fatalf("expected rewritten grant row, got %v", after)
 	}

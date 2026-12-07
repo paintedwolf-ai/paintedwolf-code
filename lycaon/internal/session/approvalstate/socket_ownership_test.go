@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/scopedstore"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -109,22 +110,38 @@ func TestSocketPermitReplacementAndEvictionCloseOwners(t *testing.T) {
 
 func TestSocketChatExpiryAndReplacementPreserveIntent(t *testing.T) {
 	path, capture := ownedSocketFixture(t)
-	runtime := NewSocketCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	runtime := NewSocketCapabilityRuntime(store)
 	defer runtime.Close()
+	applySocket := func(id, checkpoint string, g confine.SocketGrant, expiresAt *time.Time) bool {
+		target := hitl.ApprovalSocketTarget{ApprovedPath: g.ApprovedPath, ResolvedPath: g.ResolvedPath, Binding: g.Binding}
+		created, err := store.ApplyGrant(hitl.ApprovalGrant{
+			ID:               id,
+			Scope:            hitl.ApprovalGrantScopeChat,
+			ChatSessionID:    "root",
+			Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: g.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
+			ApprovedPath:     g.ApprovedPath,
+			ResolvedPath:     g.ResolvedPath,
+			Binding:          g.Binding,
+			ExpiresAt:        expiresAt,
+			OwnerOperationID: checkpoint,
+		})
+		return err == nil && created
+	}
 	old, oldOwner := capture()
 	expiry := time.Now().Add(80 * time.Millisecond)
 	deadline := expiry
-	if !runtime.GrantChat("root", old, "old", "checkpoint", "digest", &expiry) {
+	if !applySocket("old", "checkpoint", old, &expiry) {
 		t.Fatal("install chat grant")
 	}
 	oldOwner.Close()
 	expiry = time.Now().Add(2 * time.Hour)
-	exported := runtime.ListChatGrants("root")
+	exported := store.ListGrants("root")
 	if len(exported) != 1 || exported[0].ExpiresAt == nil || !exported[0].ExpiresAt.Equal(deadline) {
 		t.Fatal("caller changed authoritative expiry")
 	}
 	*exported[0].ExpiresAt = expiry
-	if !runtime.ListChatGrants("root")[0].ExpiresAt.Equal(deadline) {
+	if !store.ListGrants("root")[0].ExpiresAt.Equal(deadline) {
 		t.Fatal("reader changed authoritative expiry")
 	}
 	waitUntil := time.Now().Add(2 * time.Second)
@@ -139,7 +156,7 @@ func TestSocketChatExpiryAndReplacementPreserveIntent(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	assertSocketBinding(t, old.Binding, false)
-	if len(runtime.ListChatGrants("root")) != 1 {
+	if len(store.ListGrants("root")) != 1 {
 		t.Fatal("expiry discarded intent")
 	}
 	if err := os.Rename(path, path+"-old"); err != nil {
@@ -149,11 +166,11 @@ func TestSocketChatExpiryAndReplacementPreserveIntent(t *testing.T) {
 	testutil.FailErr(t, "replacement listener", err)
 	defer replacement.Close()
 	fresh, freshOwner := capture()
-	if !runtime.GrantChat("root", fresh, "fresh", "new-checkpoint", "new-digest", nil) {
+	if !applySocket("fresh", "new-checkpoint", fresh, nil) {
 		t.Fatal("fresh approval not installed")
 	}
 	freshOwner.Close()
-	rows := runtime.ListChatGrants("root")
+	rows := store.ListGrants("root")
 	var foundOldUnavailable, foundFreshLive bool
 	for _, row := range rows {
 		if row.ID == "old" && row.Unavailable {

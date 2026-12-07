@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -64,7 +65,8 @@ func assertHostResourceSocketBinding(t *testing.T, operation string) {
 	root := shortTempDir(t)
 	path := filepath.Join(root, "service")
 	original := listenUnixSocket(t, path)
-	runtime := approvalstate.NewSocketCapabilityRuntime()
+	grantStore := settings.NewMemoryCapabilityGrantStore()
+	runtime := approvalstate.NewSocketCapabilityRuntime(grantStore)
 	defer runtime.Close()
 	recorder := &capabilityRecorder{}
 	executor := NewExecutor(nil, nil, "")
@@ -95,8 +97,18 @@ func assertHostResourceSocketBinding(t *testing.T, operation string) {
 	}
 	assertSocketLedgerSource(t, recorder.records, authzledger.ActionCapabilityGranted, authzledger.AuthorizationSourceHuman)
 	grant := first.SocketGrants[0]
-	if !runtime.GrantChat(tc.ChatSessionID(), grant, "reviewed-chat", "human-review", first.ActionDigest, nil) {
-		t.Fatal("install explicitly reviewed live chat binding")
+	target := hitl.ApprovalSocketTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}
+	if created, err := grantStore.ApplyGrant(hitl.ApprovalGrant{
+		ID:               "reviewed-chat",
+		Scope:            hitl.ApprovalGrantScopeChat,
+		ChatSessionID:    tc.ChatSessionID(),
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
+		ApprovedPath:     grant.ApprovedPath,
+		ResolvedPath:     grant.ResolvedPath,
+		Binding:          grant.Binding,
+		OwnerOperationID: "human-review",
+	}); err != nil || !created {
+		t.Fatalf("install explicitly reviewed live chat binding: created=%v err=%v", created, err)
 	}
 	nextContext, scope := socketref.WithScope(t.Context())
 	defer scope.Close()
