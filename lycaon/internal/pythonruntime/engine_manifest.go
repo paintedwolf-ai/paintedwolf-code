@@ -410,7 +410,10 @@ func (m *BundledEngineManifest) ArtifactForPlatform(goos, goarch string) (*Engin
 	if err := ValidateBundledEngineManifest(m); err != nil {
 		return nil, err
 	}
-	if m.identity != nil && m.identity.GOOS == goos && m.identity.GOARCH == goarch {
+	if m.identity != nil {
+		if m.identity.GOOS != goos || m.identity.GOARCH != goarch {
+			return nil, fmt.Errorf("engine build identity platform mismatch: bound to %s/%s, requested %s/%s", m.identity.GOOS, m.identity.GOARCH, goos, goarch)
+		}
 		return &EngineReleaseArtifact{
 			GOOS:         m.identity.GOOS,
 			GOARCH:       m.identity.GOARCH,
@@ -480,24 +483,41 @@ func ManifestWithEngineBuildIdentity(m *BundledEngineManifest, encoded string) (
 	if err := json.Unmarshal(raw, &id); err != nil {
 		return nil, fmt.Errorf("unmarshal engine build identity: %w", err)
 	}
+	if id.Version != m.Engine.Version {
+		return nil, fmt.Errorf("engine build identity version mismatch: got %q want %q", id.Version, m.Engine.Version)
+	}
 	if id.ABIVersion != m.Engine.ABIVersion ||
 		!strings.EqualFold(id.CPythonWasmSHA256, m.Engine.CPythonWasmSHA256) ||
 		!strings.EqualFold(id.MeteredWasmSHA256, m.Engine.MeteredWasmSHA256) ||
 		!strings.EqualFold(id.ImportInventorySHA256, m.Engine.ImportInventorySHA256) {
 		return nil, fmt.Errorf("engine build identity does not match bundled manifest digests")
 	}
+	var matched *EngineReleaseArtifact
 	for i := range m.Engine.Artifacts {
 		art := &m.Engine.Artifacts[i]
 		if art.GOOS == id.GOOS && art.GOARCH == id.GOARCH {
-			wantTag, wantCommit := expectedArtifactProvenance(m, art)
-			if gotTag := strings.TrimSpace(id.EngineTag); gotTag != "" && wantTag != "" && gotTag != wantTag {
-				return nil, fmt.Errorf("engine build identity engine_tag mismatch: got %q want %q", gotTag, wantTag)
-			}
-			if gotCommit := strings.TrimSpace(id.SourceCommit); gotCommit != "" && wantCommit != "" && !strings.EqualFold(gotCommit, wantCommit) {
-				return nil, fmt.Errorf("engine build identity source_commit mismatch: got %s want %s", gotCommit, wantCommit)
-			}
+			matched = art
 			break
 		}
+	}
+	if matched == nil {
+		return nil, fmt.Errorf("engine build identity platform %s/%s is not pinned in bundled manifest", id.GOOS, id.GOARCH)
+	}
+	if id.LibraryName != matched.LibraryName {
+		return nil, fmt.Errorf("engine build identity library_name mismatch: got %q want %q", id.LibraryName, matched.LibraryName)
+	}
+	if !strings.EqualFold(id.LibrarySHA256, matched.SHA256) {
+		return nil, fmt.Errorf("engine build identity library_sha256 mismatch: got %s want %s", id.LibrarySHA256, matched.SHA256)
+	}
+	if matched.Bytes > 0 && id.LibraryBytes != matched.Bytes {
+		return nil, fmt.Errorf("engine build identity library_bytes mismatch: got %d want %d", id.LibraryBytes, matched.Bytes)
+	}
+	wantTag, wantCommit := expectedArtifactProvenance(m, matched)
+	if gotTag := strings.TrimSpace(id.EngineTag); wantTag != "" && gotTag != wantTag {
+		return nil, fmt.Errorf("engine build identity engine_tag mismatch: got %q want %q", gotTag, wantTag)
+	}
+	if gotCommit := strings.TrimSpace(id.SourceCommit); wantCommit != "" && !strings.EqualFold(gotCommit, wantCommit) {
+		return nil, fmt.Errorf("engine build identity source_commit mismatch: got %s want %s", gotCommit, wantCommit)
 	}
 	cp := *m
 	cp.identity = &id
