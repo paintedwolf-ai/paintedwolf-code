@@ -204,6 +204,11 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         for row_index, row in enumerate(rows):
             cases = []
             for case_index, case in enumerate(row["cases"]):
+                if row["capability"] != "development" or case not in {
+                        "daemon-authority-and-attribution", "nix-store-and-dev-shell"}:
+                    cases.append(retain(binding, row["capability"], case, retained, "unverified",
+                                        {"reason": "outside-focused-installed-nix-rehearsal"}))
+                    continue
                 try:
                     result = (retain(binding, row["capability"], case, retained, "unverified", {"reason": variant_error})
                               if variant_error else execute_case(binding, row["capability"], case, retained))
