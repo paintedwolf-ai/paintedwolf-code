@@ -1,5 +1,4 @@
 from contextlib import nullcontext
-from io import BytesIO
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -9,23 +8,21 @@ from linux_release.installed_cases.records import CaseUnavailable
 
 
 class InstalledActivityRegionTests(unittest.TestCase):
-    def test_crop_rejects_blank_and_outside_regions_and_ignores_adjacent_clock(self):
-        from PIL import Image
-        image = Image.new("RGB", (60, 20), "white")
-        image.putpixel((6, 7), (10, 10, 10))
-
-        def rendered():
-            stream = BytesIO()
-            image.save(stream, format="PNG")
-            return stream.getvalue()
-
-        first = region.crop_frame(rendered(), (0, 0, 20, 20))
-        image.putpixel((45, 8), (5, 5, 5))
-        self.assertEqual(region.crop_frame(rendered(), (0, 0, 20, 20)), first)
-        with self.assertRaisesRegex(CaseUnavailable, "blank"):
-            region.crop_frame(rendered(), (20, 0, 40, 20))
-        with self.assertRaisesRegex(CaseUnavailable, "outside"):
-            region.crop_frame(rendered(), (-1, 0, 19, 20))
+    def test_crop_rejects_blank_and_outside_regions_and_excludes_clock(self):
+        image = MagicMock(width=60, height=20)
+        decoder = MagicMock()
+        decoder.Image.open.return_value = nullcontext(image)
+        crop = image.crop.return_value.convert.return_value
+        crop.getextrema.return_value = [(4, 255)] * 3
+        crop.save.side_effect = lambda stream, format: stream.write(b"rendered icon")
+        with patch.dict("sys.modules", {"PIL": decoder}):
+            self.assertEqual(region.crop_frame(b"root frame", (0, 0, 20, 20)), b"rendered icon")
+            image.crop.assert_called_once_with((0, 0, 20, 20))
+            crop.getextrema.return_value = [(210, 210), (250, 250), (12, 12)]
+            with self.assertRaisesRegex(CaseUnavailable, "blank"):
+                region.crop_frame(b"root frame", (20, 0, 40, 20))
+            with self.assertRaisesRegex(CaseUnavailable, "outside"):
+                region.crop_frame(b"root frame", (-1, 0, 19, 20))
 
     def test_owned_busy_status_uses_leading_icon_slot(self):
         ui = MagicMock()
