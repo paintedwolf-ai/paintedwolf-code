@@ -274,6 +274,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		r.Snapshot.NamedWorkers = roster.Board
 	}
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
+	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
 	records := r.WorkerRecords
 	baseCtx := context.WithoutCancel(ctx)
 	session.SetRoundCheckpoints(func(jobID string) (string, bool) {

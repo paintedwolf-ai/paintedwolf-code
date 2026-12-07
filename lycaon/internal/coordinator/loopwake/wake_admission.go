@@ -9,26 +9,27 @@ import (
 )
 
 // completionOwed asks the live completion predicate whether jobID still owes
-// the coordinator a wake at admission time. Nil defaults to owed.
-func (l *WaitSubscriptions) completionOwed(ctx context.Context, sessionID, jobID string) bool {
+// the coordinator a wake at admission time. Nil defaults to owed. A non-nil
+// error means live state could not be read authoritatively.
+func (l *WaitSubscriptions) completionOwed(ctx context.Context, sessionID, jobID string) (bool, error) {
 	jobID = strings.TrimSpace(jobID)
 	if l == nil || jobID == "" {
-		return true
+		return true, nil
 	}
 	fn := l.loopDeps().CompletionOwed
 	if fn == nil {
-		return true
+		return true, nil
 	}
 	return fn(ctx, sessionID, jobID)
 }
 
-// staleWorkerCompletion reports whether a worker-finished wake names a job
-// whose completion is no longer owed at wake admission time.
-func (l *WaitSubscriptions) staleWorkerCompletion(ctx context.Context, sessionID string, wake anchor.ID, completingJobID string) bool {
+// checkWorkerCompletion evaluates live completion obligation for a
+// worker-finished wake. Non-worker-finished wakes return (true, nil).
+func (l *WaitSubscriptions) checkWorkerCompletion(ctx context.Context, sessionID string, wake anchor.ID, completingJobID string) (bool, error) {
 	if wake != anchor.WorkerTaskFinished || strings.TrimSpace(completingJobID) == "" {
-		return false
+		return true, nil
 	}
-	return !l.completionOwed(ctx, sessionID, completingJobID)
+	return l.completionOwed(ctx, sessionID, completingJobID)
 }
 
 func (pending pendingLoopWake) actionableInput(sessionID string) HostWakeActionableInput {

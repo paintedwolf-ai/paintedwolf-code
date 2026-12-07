@@ -8,8 +8,8 @@ type CoordinatorKickRenderContext struct {
 	Reader       prompts.Reader
 	WorkflowID   string
 	CurrentPhase string
-	BatchPhase string
-	BatchSeq   int
+	BatchPhase   string
+	BatchSeq     int
 	// WorkersInFlight counts running and pending worker jobs at render time.
 	WorkersInFlight int
 	// PendingOverlays counts results awaiting landing; the roster names them.

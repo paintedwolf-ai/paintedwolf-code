@@ -63,9 +63,15 @@ func (m *mutableCycleState) ForSession(context.Context, *api.Session) surface.Im
 	return m.state
 }
 
-type mutableDecisions struct{ pending bool }
+type mutableDecisions struct {
+	pending bool
+	err     error
+}
 
 func (m *mutableDecisions) GetByJob(context.Context, string) (api.WorkerDecisionRequest, bool, error) {
+	if m.err != nil {
+		return api.WorkerDecisionRequest{}, false, m.err
+	}
 	if !m.pending {
 		return api.WorkerDecisionRequest{}, false, nil
 	}
@@ -186,7 +192,8 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 
 						testutil.FailErr(t, "DeliverPending", svc.DeliverPending(t.Context(), sessionID))
 
-						wantOwed, _ := results.CompletionOwed(t.Context(), sessionID, jobID)
+						wantOwed, _, owedErr := results.CompletionOwed(t.Context(), sessionID, jobID)
+						testutil.FailErr(t, "CompletionOwed", owedErr)
 						expectedOwed := !(ack && disp != "pending" && !dec)
 						if wantOwed != expectedOwed {
 							t.Fatalf("disp=%s ack=%v dec=%v: CompletionOwed=%v want %v", disp, ack, dec, wantOwed, expectedOwed)
@@ -230,5 +237,85 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestBR07KickStagingTransientDecisionReadFailureThenRecovery verifies that a
+// transient decision-store read failure on a landed+acknowledged job does NOT
+// clear the kick and does NOT render invented facts; after recovery with an
+// open decision, the preserved kick is staged and delivered cleanly.
+func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
+	const sessionID = "coord-session"
+	const jobID = "job-open-decision"
+
+	reader := br07CoordinatorReader(t)
+	baseEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: br07ConfigRoot(t)})
+	decisions := &mutableDecisions{pending: true, err: context.DeadlineExceeded}
+	cycleState := &mutableCycleState{state: surface.ImplementSessionState{}}
+
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
+		Digests:   workeroutcomes.NewDigests(),
+		Decisions: decisions,
+	})
+	noticeReads := 0
+	results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, bool, error) {
+		if askedJob != jobID {
+			return nil, false, nil
+		}
+		noticeReads++
+		return map[string]any{
+			"worker":        "builder",
+			"leg_status":    "complete",
+			"result_handle": "result-1",
+			"disposition":   "landed",
+			"acknowledged":  true,
+			"changed":       []string{"src/app.go"},
+			"not_applied":   []string(nil),
+		}, true, nil
+	})
+
+	capture := &capturingKickEngine{inner: baseEngine}
+	kicks := &kick.KickEngine{}
+	kicks.SetPromptEngine(capture)
+	var signals recordedSignals
+	svc := New(
+		br07StubSessions{sess: &api.Session{ID: sessionID, ProjectID: "proj-1"}},
+		br07StubTranscriptStore{},
+		&signals,
+		cycleState,
+		results,
+		nil,
+	)
+	svc.SetRequestReader(func(context.Context, *api.Session, []api.Message) (prompts.Reader, error) {
+		return reader, nil
+	})
+	svc.Bind(kicks, anchor.NewBus(kicks))
+	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())
+
+	// Queue kick with subject jobID.
+	svc.Emit(t.Context(), sessionID, anchor.WorkerTaskFinished, anchor.Envelope{Subject: jobID})
+
+	// 1. Transient decision read failure: DeliverPending returns error, appends
+	// zero messages (no invented facts), and preserves the kick in the queue.
+	if err := svc.DeliverPending(t.Context(), sessionID); err == nil {
+		t.Fatal("expected DeliverPending error on transient decision read failure")
+	}
+	if len(signals) != 0 || len(capture.captured) != 0 {
+		t.Fatalf("rendered kick during read failure: signals=%v renders=%d", signals, len(capture.captured))
+	}
+	if pending := svc.PendingIDs(t.Context(), sessionID); len(pending) != 1 {
+		t.Fatalf("kick was cleared during transient read failure: pending=%v", pending)
+	}
+
+	// 2. Decision read recovers with an open decision: DeliverPending succeeds
+	// using a single coherent observation (one ResultNotices call).
+	decisions.err = nil
+	noticeReads = 0
+	testutil.FailErr(t, "DeliverPending after recovery", svc.DeliverPending(t.Context(), sessionID))
+	if len(signals) != 1 || len(capture.captured) != 1 {
+		t.Fatalf("after recovery: signals=%v renders=%d, want 1", signals, len(capture.captured))
+	}
+	if noticeReads != 1 {
+		t.Fatalf("ResultNotices called %d times during staging+render, want 1 (coherent observation)", noticeReads)
 	}
 }

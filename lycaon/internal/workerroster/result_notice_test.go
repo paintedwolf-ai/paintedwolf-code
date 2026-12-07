@@ -25,6 +25,9 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	if notice["disposition"] != "pending" || notice["acknowledged"] != false {
 		t.Fatalf("pending notice = %#v, want disposition=pending acknowledged=false", notice)
 	}
+	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err != nil || !ok || disp != "pending" || ack {
+		t.Fatalf("pending ResultFacts = (%q, %v, %v, %v)", disp, ack, ok, err)
+	}
 
 	// 2. Landed, not yet acknowledged.
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO landed_changes (id, worker_job_id, canonical_path, created_at) VALUES ('landed-1', 'job-1', '/repo', ?)`, now())
@@ -38,6 +41,9 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	if !ok || notice["disposition"] != "landed" || notice["acknowledged"] != false {
 		t.Fatalf("landed notice = %#v, want disposition=landed acknowledged=false", notice)
 	}
+	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err != nil || !ok || disp != "landed" || ack {
+		t.Fatalf("landed ResultFacts = (%q, %v, %v, %v)", disp, ack, ok, err)
+	}
 
 	// 3. Acknowledged after landing.
 	_, err = f.records.AccountResult(t.Context(), f.coord, workerrecords.Op{ID: "ack-1"}, "result-job-1")
@@ -46,6 +52,9 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	testutil.FailErr(t, "ResultNotice landed+ack", err)
 	if !ok || notice["disposition"] != "landed" || notice["acknowledged"] != true {
 		t.Fatalf("landed+ack notice = %#v, want disposition=landed acknowledged=true", notice)
+	}
+	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-1"); err != nil || !ok || disp != "landed" || !ack {
+		t.Fatalf("landed+ack ResultFacts = (%q, %v, %v, %v)", disp, ack, ok, err)
 	}
 
 	// 4. Read-only / no-checkpoint result starts as disposition=none, acknowledged=false.
@@ -57,5 +66,8 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	testutil.FailErr(t, "ResultNotice none", err)
 	if !ok || notice["disposition"] != "none" || notice["acknowledged"] != false {
 		t.Fatalf("none notice = %#v, want disposition=none acknowledged=false", notice)
+	}
+	if disp, ack, ok, err := f.source.ResultFacts(t.Context(), "job-2"); err != nil || !ok || disp != "none" || ack {
+		t.Fatalf("none ResultFacts = (%q, %v, %v, %v)", disp, ack, ok, err)
 	}
 }
