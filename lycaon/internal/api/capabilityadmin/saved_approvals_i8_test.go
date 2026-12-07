@@ -217,11 +217,11 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 		}
 		byID[row.ID] = row
 	}
-	if byID["grant_path_chat_file"].Subject.Summary != "this file only" {
-		t.Fatalf("file grant summary = %q, want this file only", byID["grant_path_chat_file"].Subject.Summary)
+	if byID["grant_path_chat_file"].Subject.Summary != "exact.txt only" {
+		t.Fatalf("file grant summary = %q, want exact.txt only", byID["grant_path_chat_file"].Subject.Summary)
 	}
-	if byID["grant_path_attached_folder"].Subject.Summary != "everything in" {
-		t.Fatalf("attached folder grant summary = %q, want everything in", byID["grant_path_attached_folder"].Subject.Summary)
+	if byID["grant_path_attached_folder"].Subject.Summary != "everything in attached/" {
+		t.Fatalf("attached folder grant summary = %q, want everything in attached/", byID["grant_path_attached_folder"].Subject.Summary)
 	}
 
 	// Verify enforcement sees every grant before revocation.
@@ -421,6 +421,9 @@ func TestDevStoreEveningReplaySavedApprovalsList(t *testing.T) {
 	}
 	var lines []string
 	for _, g := range listed.Grants {
+		if g.ID == "grant_evening_02_open" && g.Subject.Title != hitl.HostExecutionTitle {
+			t.Fatalf("execution_capability subject = %q, want %q", g.Subject.Title, hitl.HostExecutionTitle)
+		}
 		allows := g.Coverage
 		if g.Category == wire.ApprovalGrantCategoryPath && g.Subject.Summary != "" {
 			allows = fmt.Sprintf("Write · %s", g.Subject.Summary)

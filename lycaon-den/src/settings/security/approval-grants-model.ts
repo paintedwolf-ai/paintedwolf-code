@@ -3,6 +3,7 @@ import type {
   ApprovalGrantCategory,
   AskQuiet,
 } from "../../api/types.ts";
+import { pathScopeLabel } from "./approvals-copy.ts";
 import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
@@ -82,14 +83,12 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     const path = detailString(pathTarget?.details, "path") ?? grant.subject.title;
     const tree =
       detailBoolean(pathTarget?.details, "tree") ??
-      grant.subject.summary === SAVED_APPROVALS_COPY.pathEverythingIn;
+      Boolean(grant.subject.summary?.startsWith("everything in"));
     const access =
       detailString(pathTarget?.details, "access") === "read"
         ? SAVED_APPROVALS_COPY.pathReadAccess
         : SAVED_APPROVALS_COPY.pathWriteAccess;
-    const reach = tree
-      ? SAVED_APPROVALS_COPY.pathEverythingIn
-      : SAVED_APPROVALS_COPY.pathThisFileOnly;
+    const reach = pathScopeLabel(path, tree);
     return {
       subject: path,
       chips: [],

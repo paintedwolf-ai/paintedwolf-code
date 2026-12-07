@@ -91,8 +91,6 @@ export const SAVED_APPROVALS_COPY = {
 
   actionSetSummary: (n: number) =>
     n === 1 ? "1 approved command" : `${n} approved commands`,
-  pathThisFileOnly: "this file only",
-  pathEverythingIn: "everything in",
   pathReadAccess: "Read",
   pathWriteAccess: "Write",
   resourceIdsHint: "Named host resources",

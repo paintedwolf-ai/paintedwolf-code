@@ -3,6 +3,7 @@ package approvals
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -102,10 +103,7 @@ func populatePathSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	if p.Access == pathgrant.AccessWrite {
 		kind = wire.ApprovalSubjectKindWriteRootSet
 	}
-	summary := "this file only"
-	if p.Tree {
-		summary = "everything in"
-	}
+	summary := pathScopeSummary(p.Path, p.Tree)
 	if p.Access == pathgrant.AccessWrite && p.Tree {
 		if _, err := os.Lstat(p.Path); err != nil {
 			row.Unavailable = true
@@ -251,14 +249,49 @@ func populateSecretSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	}
 }
 
+func pathScopeSummary(canonical string, tree bool) string {
+	trimmed := strings.TrimSpace(canonical)
+	if trimmed == "" || trimmed == "/" {
+		if tree {
+			return "everything in /"
+		}
+		return "/"
+	}
+	base := filepath.Base(trimmed)
+	if base == "" || base == "/" || base == "." {
+		if tree {
+			return "everything in /"
+		}
+		return "/"
+	}
+	if tree {
+		return "everything in " + base + "/"
+	}
+	return base + " only"
+}
+
 func populateExecutionCapabilitySubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
-	label := fallbackLabel(grant.Predicate.Pattern, grant.Title)
+	capability := strings.TrimSpace(grant.Predicate.Pattern)
 	kind := wire.ApprovalSubjectKindHostExecution
-	switch strings.TrimSpace(grant.Predicate.Pattern) {
+	label := hitl.HostExecutionTitle
+	switch capability {
+	case "host_execution":
+		kind = wire.ApprovalSubjectKindHostExecution
+		label = hitl.HostExecutionTitle
 	case "process_control":
 		kind = wire.ApprovalSubjectKindProcessControl
+		label = hitl.ProcessControlTitle
 	case "credential_store":
 		kind = wire.ApprovalSubjectKindCredentialStore
+		label = hitl.CredentialStoreTitle
+	case "process_list":
+		kind = wire.ApprovalSubjectKindAction
+		label = hitl.ProcessListTitle
+	case "process_signal":
+		kind = wire.ApprovalSubjectKindActionSet
+		label = hitl.ProcessSignalTitle
+	default:
+		label = fallbackLabel(grant.Title, hitl.HostExecutionTitle)
 	}
 	row.Subject = wire.ApprovalSubject{
 		Kind:    kind,
