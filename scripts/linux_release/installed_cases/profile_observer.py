@@ -15,7 +15,7 @@ import yaml
 from .products import require_owned_guest
 from .app import engine_image
 
-TOOLS = frozenset({'command', 'read', 'write', 'edit', 'list', 'search', 'view_image', 'page_open',
+TOOLS = frozenset({'python', 'command', 'read', 'write', 'edit', 'list', 'search', 'view_image', 'page_open',
                    'terminal_open', 'terminal_send', 'terminal_read', 'terminal_close'})
 COLUMNS = {
     'projects': {'id': 'TEXT'},

@@ -280,18 +280,12 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         observations, streams = visual_roundtrip(binding, True)
         status = 'passed'
     elif case == 'ocr-and-documents':
-        observations, streams, failed = {}, {}, False
-        for role in ('ocr-engine', 'document-core'):
-            result = run(binding, 'pw', ['diagnostics', role], timeout=90)
-            streams.update({role + '-' + key: result.pop(key) for key in ('stdout', 'stderr')})
-            observations[role] = result
-            failed |= result['exit_code'] != 0 or result['timed_out'] or result['output_limit']
-        if not failed:
-            observations['native_visual'], visual_streams = visual_roundtrip(binding, False)
-            streams.update(visual_streams)
-        observations['remaining_requirements'] = ['raster-rotation-scale-language-geometry-suite',
-            'empty-malformed-oversized-and-exhaustion-fixtures', 'full-document-format-workflow']
-        status = 'failed' if failed else 'unverified'
+        from .document_recovery import observe
+        observations, streams = observe(binding)
+        # This branch observes only the Python subset of the broader OCR/document case.
+        status = 'unverified' if (
+            len(observations['cases']) == 12 and all(row['passed'] for row in observations['cases'])
+            and observations.get('final_health') == 200) else 'failed'
     else:
         raise ValueError('document case belongs to a different fixed probe owner')
     return retain(binding, capability, case, root, status, observations, streams)
