@@ -591,7 +591,9 @@ class DesktopUI:
         if type(prefer_keyboard) is not bool:
             raise ValueError('desktop fill prefer_keyboard flag must be explicit')
         pw_role = getattr(self.api, 'ROLE_PASSWORD_TEXT', None)
-        allowed_kb_roles = {self.api.ROLE_ENTRY} | ({pw_role} if pw_role is not None else set())
+        combo_role = getattr(self.api, 'ROLE_COMBO_BOX', None)
+        allowed_kb_roles = ({self.api.ROLE_ENTRY} | ({pw_role} if pw_role is not None else set())
+                            | ({combo_role} if combo_role is not None else set()))
         if (allow_keyboard_fallback or prefer_keyboard) and role not in allowed_kb_roles:
             raise ValueError('keyboard fallback requires an explicit editable entry fixture')
         if allow_keyboard_fallback and not prefer_keyboard and dialog_name is None:
