@@ -126,6 +126,9 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
     const rows: DisplayRow[] = [];
     if (workersStart > 0) rows.push({ kind: "section-gap", key: "workers-section-gap", depth: 0 });
     rows.push({ kind: "workers-section", key: "workers-section", depth: 0 });
+    if (workersUnavailable) {
+      rows.push({ kind: "workers-unavailable", key: "workers-unavailable", depth: 0 });
+    }
     inserted.push({ at: workersStart, rows });
   }
   inserted.sort((a, b) => a.at - b.at);
@@ -183,7 +186,7 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
   const chains = new Map<string, StickyAncestor[]>();
   const chainAt = (index: number): StickyAncestor[] => {
     const kind = rows.get(index)?.kind;
-    if (kind === "section-gap" || kind === "outside-section" || kind === "workers-section") return [];
+    if (kind === "section-gap" || kind === "outside-section" || kind === "workers-section" || kind === "workers-unavailable") return [];
     const sourceAt = sourceIndex(index);
     const sourceRow = source.get(sourceAt);
     if (!sourceRow) {
