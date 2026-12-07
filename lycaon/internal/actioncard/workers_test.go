@@ -12,6 +12,7 @@ import (
 )
 
 const taskCatalogLabelFixture = "Start worker"
+
 func makeWorkerEnvelope(agentType string, status api.WorkerSummaryStatus, summary string) string {
 	out, _ := xml.MarshalIndent(workercompletionxml.Doc{
 		Worker:    "fixer",
