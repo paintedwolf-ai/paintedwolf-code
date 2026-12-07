@@ -72,15 +72,41 @@ def choose_review(app, row, remote, command, decision):
     return {"id": checkpoint, "kind": kind, "action": label}
 
 
+def program_receipt(turn, call_id, ref):
+    with _database(turn.app) as connection:
+        receipt = connection.execute("""
+            SELECT p.state, p.status_code, p.stop_code, r.failure_code,
+                EXISTS(SELECT 1 FROM invocation_program_executions e WHERE e.program_id=p.id
+                       AND (e.stop_code='OUTBOUND_SECRET_DENIED' OR e.host_stop_code='OUTBOUND_SECRET_DENIED')),
+                EXISTS(SELECT 1 FROM invocation_program_outputs o WHERE o.program_id=p.id AND o.stream='stdout'
+                       AND instr(char(10)||o.preview||char(10), char(10)||?||char(10))>0)
+            FROM invocation_receipts r JOIN invocation_programs p ON p.parent_receipt_id=r.id
+            WHERE r.session_id=? AND r.tool_call_id=? AND r.tool_name='command' AND p.settled_at IS NOT NULL
+            """, (ref + "\trefs/heads/main", turn.session_id, call_id)).fetchone()
+    if receipt is None:
+        raise CaseFailed("no settled command program matched the Git invocation")
+    return {"state": receipt[0], "status": receipt[1], "stop_code": receipt[2], "failure_code": receipt[3],
+            "child_denied": bool(receipt[4]), "ref_in_stdout": bool(receipt[5])}
+
+
+def command_body(content):
+    # Match the host's declared evidence handle grammar before decoding its
+    # JSON object. A producer may append guidance after that object.
+    tag = r'\[(?:[a-zA-Z0-9_-]+:)*[a-z_]+#[1-9][0-9]*(?: (?:"[^"\n\]]*"|[^\s\],"]+):[0-9]+(?:-[0-9]+)?)?\]\s*'
+    content = re.sub("^(?:" + tag + ")+", "", content.strip())
+    try:
+        body, _ = json.JSONDecoder().raw_decode(content)
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 def command_facts(row):
     # Retain only typed status and recognized diagnostic kinds; never print raw
     # tool text, custom helper output, request headers or a fixture password.
     content = row.get("content", "")
     facts = {"message_id": row.get("message_id"), "outcome": row.get("outcome"), "codes": row["codes"]}
-    try:
-        body, _ = json.JSONDecoder().raw_decode(content.lstrip())
-    except ValueError:
-        body = {}
+    body = command_body(content)
     if isinstance(body, dict):
         for key in ("status", "exit_code"):
             if type(body.get(key)) is int:
@@ -94,20 +120,18 @@ def command_facts(row):
 
 
 def verify_result(row, ref, decision, counts):
-    try:
-        body = json.loads(row.get("content", ""))
-    except (TypeError, ValueError):
-        body = {}
-    if not isinstance(body, dict):
-        raise CaseFailed("installed Git tool result was malformed")
+    body = command_body(row.get("content", ""))
+    program = row["program"]
     if decision == "decline":
-        codes = [*row["codes"], (body.get("refusal") or {}).get("code"), body.get("stop_code")]
-        if ("OUTBOUND_SECRET_DENIED" not in codes or type(body.get("status")) is not int or body["status"] == 0
+        codes = [*row["codes"], program["stop_code"], program["failure_code"]]
+        if not (program["child_denied"] or "OUTBOUND_SECRET_DENIED" in codes):
+            raise CaseFailed("Git decline lacked the typed credential-refusal code")
+        if (program["state"] != "rejected" or type(program["status"]) is not int or program["status"] == 0
                 or counts["challenges"] < 1 or counts["authorization_received"] != 0):
             raise CaseFailed("Git decline lacked terminal refusal or released a credential")
     else:
-        if (row["outcome"] != "completed" or body.get("status") != 0
-                or (ref + "\trefs/heads/main") not in str(body.get("stdout", "")).splitlines()):
+        matched = program["ref_in_stdout"] or (ref + "\trefs/heads/main") in str(body.get("stdout", "")).splitlines()
+        if row["outcome"] != "completed" or program["state"] != "completed" or program["status"] != 0 or not matched:
             raise CaseFailed("installed Git operation did not return the seeded ref")
         if decision == "allow" and (counts["challenges"] < 1 or counts["authorized"] < 1
                 or counts["authorized"] != counts["authorization_received"]):
@@ -171,12 +195,19 @@ def operation(turn, provider, remote, decision, ref):
             if actual != (expected_status, "human"):
                 raise CaseFailed("installed consent control did not settle the matching checkpoint")
     counts = remote.counts()
-    verify_result(results[0], ref, decision, counts)
+    row = results[0]
+    row["program"] = program_receipt(turn, host_id, ref)
+    try:
+        verify_result(row, ref, decision, counts)
+    except CaseFailed as error:
+        details = {"operation": decision, "call": host_id, "requests": counts,
+                   "program": row["program"], "result": command_facts(row), "reviews": list(reviews.values())}
+        raise CaseFailed(str(error) + ": " + json.dumps(details, sort_keys=True)) from error
     settled, _ = _wait_session_idle(turn.app, turn.observations["project_id"], turn.session_id, 30)
     if not settled or turn.app.request("GET", "/health")["status"] != 200:
         raise CaseFailed("installed session did not recover after its Git command")
     return {"operation": decision, "tool_call_id": host_id, "message_id": results[0]["message_id"],
-            "reviews": list(reviews.values()), "requests": counts, "ref": ref if decision != "decline" else None}
+            "reviews": list(reviews.values()), "program": row["program"], "requests": counts, "ref": ref if decision != "decline" else None}
 
 
 def verify(binding, bare, ref, project):
