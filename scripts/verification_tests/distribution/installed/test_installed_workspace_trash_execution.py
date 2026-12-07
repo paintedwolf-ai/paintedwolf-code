@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -443,10 +444,11 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
             ws = root / "ws"
             ws.mkdir()
             real_stat = wt.os.stat
+            supplied_resolved = str(supplied.resolve())
 
             def distinct_supplied_stat(p, *a, **kw):
                 st = real_stat(p, *a, **kw)
-                if Path(p).resolve() == supplied.resolve():
+                if os.path.normpath(os.fspath(p)) == supplied_resolved:
                     return SimpleNamespace(st_dev=st.st_dev + 77, st_mode=st.st_mode)
                 return st
 
@@ -522,7 +524,7 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
                     return SimpleNamespace(returncode=1, stderr=b"")
 
                 def fake_probe(target: Path, **_kw):
-                    if mounted["active"] and str(target.resolve()) == mounted["target"]:
+                    if mounted["active"] and os.path.normpath(os.fspath(target)) == mounted["target"]:
                         return True, {
                             "mount_id": "99",
                             "major_minor": "0:123",
@@ -534,7 +536,7 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
 
                 def fake_stat(p, *a, **kw):
                     st = real_stat(p, *a, **kw)
-                    if mounted["active"] and str(Path(p).resolve()) == mounted["target"]:
+                    if mounted["active"] and os.path.normpath(os.fspath(p)) == mounted["target"]:
                         return SimpleNamespace(st_dev=st.st_dev + 555, st_mode=st.st_mode)
                     return st
 
@@ -572,7 +574,7 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stderr=b"")
 
             def fake_probe2(target: Path, **_kw):
-                if mounted2["active"] and str(target.resolve()) == mounted2["target"]:
+                if mounted2["active"] and os.path.normpath(os.fspath(target)) == mounted2["target"]:
                     return True, {
                         "mount_id": mounted2.get("id", "99"),
                         "major_minor": "0:123",
@@ -584,7 +586,7 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
 
             def fake_stat2(p, *a, **kw):
                 st = real_stat(p, *a, **kw)
-                if mounted2["active"] and str(Path(p).resolve()) == mounted2["target"]:
+                if mounted2["active"] and os.path.normpath(os.fspath(p)) == mounted2["target"]:
                     return SimpleNamespace(st_dev=st.st_dev + 555, st_mode=st.st_mode)
                 return st
 
@@ -694,7 +696,7 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
                 return SimpleNamespace(returncode=1, stderr=b"")
 
             def fake_probe(target: Path, **_kw):
-                if state["active"] and str(target.resolve()) == state["target"]:
+                if state["active"] and os.path.normpath(os.fspath(target)) == state["target"]:
                     return True, {
                         "mount_id": "101",
                         "major_minor": "0:155",
@@ -765,7 +767,7 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
             def fake_probe_exit(target: Path, **_kw):
                 if not st_exit["readable"]:
                     return False, None
-                if st_exit["target"] and str(target.resolve()) == st_exit["target"]:
+                if st_exit["target"] and os.path.normpath(os.fspath(target)) == st_exit["target"]:
                     return True, {
                         "mount_id": "202",
                         "major_minor": "0:166",
@@ -777,7 +779,7 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
 
             def fake_stat_exit(p, *a, **kw):
                 st = real_stat(p, *a, **kw)
-                if st_exit["target"] and str(Path(p).resolve()) == st_exit["target"]:
+                if st_exit["target"] and os.path.normpath(os.fspath(p)) == st_exit["target"]:
                     return SimpleNamespace(st_dev=st.st_dev + 555, st_mode=st.st_mode)
                 return st
 
@@ -1163,7 +1165,7 @@ class WorkspaceTrashDriverTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stderr=b"")
 
             def fake_probe(target: Path, **_kw):
-                if state["active"] and str(target.resolve()) == state["target"]:
+                if state["active"] and os.path.normpath(os.fspath(target)) == state["target"]:
                     return True, {
                         "mount_id": "55",
                         "major_minor": "0:200",

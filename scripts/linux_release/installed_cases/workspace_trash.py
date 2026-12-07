@@ -94,7 +94,10 @@ def _find_trashed_entry(
             continue
         stem = info_file.name[: -len(".trashinfo")]
         trashed_file = files_dir / stem
-        if not trashed_file.is_file() or trashed_file.is_symlink():
+        try:
+            if not trashed_file.is_file() or trashed_file.is_symlink():
+                continue
+        except OSError:
             continue
         try:
             payload = trashed_file.read_bytes()
