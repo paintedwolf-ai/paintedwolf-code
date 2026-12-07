@@ -142,93 +142,115 @@ const RENDER_MATRIX: MatrixRow[] = [
 ];
 
 webE2e.describe("path access card layout and render matrix", () => {
-  webE2e("card height stays bounded between depth 2 and depth 40 at 380px and 1280px", async ({ page, request }) => {
-    test.setTimeout(240_000);
-    const screenshotDir = process.env.UA05_SCREENSHOT_DIR?.trim();
-    if (screenshotDir) {
-      mkdirSync(screenshotDir, { recursive: true });
-    }
-
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto("/");
-    await waitHarnessConnected(page);
-    const project = await apiFindHarnessProject(request);
-    const { apiUrl, token } = apiConfig();
-    const auth = { Authorization: `Bearer ${token}` };
-    await activateProject(page, project.id);
-
-    const heights: Record<string, { cardHeight: number; ladderHeight: number }> = {};
-
-    const injectAndMeasure = async (
-      label: string,
-      width: number,
-      subjects: HarnessPathSubject[],
-      command: string,
-    ) => {
-      await page.setViewportSize({ width, height: 900 });
-      const sessionId = await openNewChatSession(page);
-      const inject = await request.post(`${apiUrl}/harness/checkpoints/tool_approval`, {
-        headers: { ...auth, "Content-Type": "application/json" },
-        data: {
-          session_id: sessionId,
-          command,
-          path_subjects: subjects,
-        },
-      });
-      expect(inject.ok(), await inject.text()).toBeTruthy();
-
-      const stage = liveChatStage(page);
-      const card = stage.getByTestId("tool-approval-card");
-      await expect(card).toBeVisible({ timeout: 30_000 });
-      const ladder = card.getByTestId("approval-path-ladder-0");
-      await expect(ladder).toBeVisible();
-
-      const cardBox = await card.boundingBox();
-      const ladderBox = await ladder.boundingBox();
-      expect(cardBox).not.toBeNull();
-      expect(ladderBox).not.toBeNull();
-      const cardHeight = Math.round((cardBox?.height ?? 0) * 10) / 10;
-      const ladderHeight = Math.round((ladderBox?.height ?? 0) * 10) / 10;
-      heights[label] = { cardHeight, ladderHeight };
+  webE2e(
+    "card height stays bounded between depth 2 and depth 40 at 380px and 1280px",
+    async ({ page, request }, testInfo) => {
+      test.setTimeout(240_000);
+      const screenshotDir = process.env.UA05_SCREENSHOT_DIR?.trim();
       if (screenshotDir) {
-        await card.screenshot({ path: join(screenshotDir, `${label}.png`) });
+        mkdirSync(screenshotDir, { recursive: true });
       }
-      return { cardHeight, ladderHeight, card };
-    };
+      const savePng = async (
+        locator: ReturnType<typeof page.locator>,
+        filename: string,
+      ) => {
+        const outPath = testInfo.outputPath(filename);
+        await locator.screenshot({ path: outPath });
+        if (screenshotDir) {
+          await locator.screenshot({ path: join(screenshotDir, filename) });
+        }
+      };
 
-    const h2_380 = await injectAndMeasure(
-      "depth2-380px",
-      380,
-      [{ path: DEPTH_2, access: "write", folder: false }],
-      `> ${DEPTH_2}`,
-    );
-    const h40_380 = await injectAndMeasure(
-      "depth40-380px",
-      380,
-      [{ path: DEPTH_40, access: "write", folder: false }],
-      `> ${DEPTH_40}`,
-    );
-    const h2_1280 = await injectAndMeasure(
-      "depth2-1280px",
-      1280,
-      [{ path: DEPTH_2, access: "write", folder: false }],
-      `> ${DEPTH_2}`,
-    );
-    const h40_1280 = await injectAndMeasure(
-      "depth40-1280px",
-      1280,
-      [{ path: DEPTH_40, access: "write", folder: false }],
-      `> ${DEPTH_40}`,
-    );
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto("/");
+      await waitHarnessConnected(page);
+      const project = await apiFindHarnessProject(request);
+      const { apiUrl, token } = apiConfig();
+      const auth = { Authorization: `Bearer ${token}` };
+      await activateProject(page, project.id);
 
-    // Real browser layout check: depth 40 vs depth 2 differs by at most the 3-line path box limit.
-    expect(Math.abs(h40_380.cardHeight - h2_380.cardHeight)).toBeLessThanOrEqual(84);
-    expect(Math.abs(h40_1280.cardHeight - h2_1280.cardHeight)).toBeLessThanOrEqual(84);
-    expect(h40_380.ladderHeight).toBeLessThanOrEqual(90);
-    expect(h40_1280.ladderHeight).toBeLessThanOrEqual(90);
+      const heights: Record<string, { cardHeight: number; ladderHeight: number }> = {};
 
-    if (screenshotDir) {
-      writeFileSync(join(screenshotDir, "heights.json"), JSON.stringify(heights, null, 2));
+      const injectAndMeasure = async (
+        label: string,
+        width: number,
+        subjects: HarnessPathSubject[],
+        command: string,
+      ) => {
+        // Keep desktop width while clicking sidebar new-chat-btn, then resize to target width.
+        await page.setViewportSize({ width: 1280, height: 900 });
+        const sessionId = await openNewChatSession(page);
+        const inject = await request.post(`${apiUrl}/harness/checkpoints/tool_approval`, {
+          headers: { ...auth, "Content-Type": "application/json" },
+          data: {
+            session_id: sessionId,
+            command,
+            path_subjects: subjects,
+          },
+        });
+        expect(inject.ok(), await inject.text()).toBeTruthy();
+
+        if (width !== 1280) {
+          await page.setViewportSize({ width, height: 900 });
+        }
+
+        const stage = liveChatStage(page);
+        const card = stage.getByTestId("tool-approval-card");
+        await expect(card).toBeVisible({ timeout: 30_000 });
+        const ladder = card.getByTestId("approval-path-ladder-0");
+        await expect(ladder).toBeVisible();
+        await page.evaluate(
+          () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+        );
+
+        const cardBox = await card.boundingBox();
+        const ladderBox = await ladder.boundingBox();
+        expect(cardBox).not.toBeNull();
+        expect(ladderBox).not.toBeNull();
+        const cardHeight = Math.round((cardBox?.height ?? 0) * 10) / 10;
+        const ladderHeight = Math.round((ladderBox?.height ?? 0) * 10) / 10;
+        heights[label] = { cardHeight, ladderHeight };
+        await savePng(card, `${label}.png`);
+        return { cardHeight, ladderHeight, card };
+      };
+
+      const h2_380 = await injectAndMeasure(
+        "depth2-380px",
+        380,
+        [{ path: DEPTH_2, access: "write", folder: false }],
+        `> ${DEPTH_2}`,
+      );
+      const h40_380 = await injectAndMeasure(
+        "depth40-380px",
+        380,
+        [{ path: DEPTH_40, access: "write", folder: false }],
+        `> ${DEPTH_40}`,
+      );
+      const h2_1280 = await injectAndMeasure(
+        "depth2-1280px",
+        1280,
+        [{ path: DEPTH_2, access: "write", folder: false }],
+        `> ${DEPTH_2}`,
+      );
+      const h40_1280 = await injectAndMeasure(
+        "depth40-1280px",
+        1280,
+        [{ path: DEPTH_40, access: "write", folder: false }],
+        `> ${DEPTH_40}`,
+      );
+
+      console.log(`UA05_HEIGHTS_JSON=${JSON.stringify(heights)}`);
+      writeFileSync(testInfo.outputPath("heights.json"), JSON.stringify(heights, null, 2));
+      if (screenshotDir) {
+        writeFileSync(join(screenshotDir, "heights.json"), JSON.stringify(heights, null, 2));
+      }
+
+      // Real browser layout check: depth 40 vs depth 2 differs by at most the 3-line path box limit.
+      expect(Math.abs(h40_380.cardHeight - h2_380.cardHeight)).toBeLessThanOrEqual(84);
+      expect(Math.abs(h40_1280.cardHeight - h2_1280.cardHeight)).toBeLessThanOrEqual(84);
+      expect(h40_380.ladderHeight).toBeLessThanOrEqual(90);
+      expect(h40_1280.ladderHeight).toBeLessThanOrEqual(90);
+
       for (const row of RENDER_MATRIX) {
         await page.setViewportSize({ width: 1280, height: 900 });
         const sessionId = await openNewChatSession(page);
@@ -253,12 +275,11 @@ webE2e.describe("path access card layout and render matrix", () => {
         if (row.openMenu) {
           await card.getByTestId("approval-grant-face").click();
           await expect(page.getByRole("menu")).toBeVisible();
-          // Capture the region containing both card and open drop-up menu.
-          await stage.screenshot({ path: join(screenshotDir, `${row.id}.png`) });
+          await savePng(stage, `${row.id}.png`);
         } else {
-          await card.screenshot({ path: join(screenshotDir, `${row.id}.png`) });
+          await savePng(card, `${row.id}.png`);
         }
       }
-    }
-  });
+    },
+  );
 });
