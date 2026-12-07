@@ -248,7 +248,6 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
         pass
     overview_deadline = time.monotonic() + 30
     overview_active = ''
-    overview_dismissal_sent = False
     overview_dismissed = False
     last_overview_error: Exception | None = None
     while True:
@@ -256,16 +255,6 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
         if remaining <= 0:
             break
         try:
-            if not overview_dismissal_sent:
-                run([*user_session_env, 'gdbus', 'call', '--session',
-                     '--dest', 'org.gnome.Shell',
-                     '--object-path', '/org/gnome/Shell',
-                     '--method', 'org.freedesktop.DBus.Properties.Set',
-                     'org.gnome.Shell', 'OverviewActive', '<false>'], timeout=min(15.0, remaining), cwd=home)
-                overview_dismissal_sent = True
-                remaining = overview_deadline - time.monotonic()
-                if remaining <= 0:
-                    break
             overview_active = run(
                 [*user_session_env, 'gdbus', 'call', '--session',
                  '--dest', 'org.gnome.Shell',
@@ -280,6 +269,12 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
             if overview_active == '(<false>,)':
                 overview_dismissed = True
                 break
+            if overview_active == '(<true>,)':
+                run([*user_session_env, 'gdbus', 'call', '--session',
+                     '--dest', 'org.gnome.Shell',
+                     '--object-path', '/org/gnome/Shell',
+                     '--method', 'org.freedesktop.DBus.Properties.Set',
+                     'org.gnome.Shell', 'OverviewActive', '<false>'], timeout=min(15.0, remaining), cwd=home)
         except (OSError, subprocess.SubprocessError) as error:
             last_overview_error = error
             remaining = overview_deadline - time.monotonic()
