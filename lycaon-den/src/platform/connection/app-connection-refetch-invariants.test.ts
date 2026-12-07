@@ -466,6 +466,61 @@ describe("TF04 refetch invariants (I9, I10)", () => {
     }
   });
 
+  it("I9: newer progress arriving during an in-flight read reruns only when the response does not cover it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { TOPIC_STORE_INVALIDATION } = await vi.importActual<typeof import("../../api/events.ts")>(
+        "../../api/events.ts",
+      );
+
+      for (const firstResponseCovers of [false, true]) {
+        let resolveFirst!: (digest: ProgressDigest) => void;
+        const getSessionProgress = vi
+          .fn<(sid: string) => Promise<ProgressDigest>>()
+          .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+          .mockImplementation(async () => makeProgress(4));
+
+        createLycaonClient.mockReturnValue({
+          listProjects: vi.fn(async () => []),
+          getSessionProgress,
+        });
+
+        const appStore = createFixtureApp();
+        const mod = await loadModule();
+        await mod.connectAppBackend(appStore);
+        mod.subscribeProjectEvents(appStore, "proj-1");
+        appStore.actions.installSessionBootstrap(makeBootstrap(makeSession("child-1", "root-1"), 1));
+
+        // Start a coalesced read for rev 2.
+        const rootScope: EventScope = { kind: "session", project_id: "proj-1", session_id: "root-1" };
+        emitProgressHandler(2, rootScope);
+        lastSubscribeOptions?.onInvalidate?.([...TOPIC_STORE_INVALIDATION.progress], rootScope);
+        await flushCoalesceWindow();
+        expect(getSessionProgress).toHaveBeenCalledTimes(1);
+
+        // While rev 2's read is in flight, rev 4 arrives and arms a trailing coalesced run.
+        emitProgressHandler(4, rootScope);
+        lastSubscribeOptions?.onInvalidate?.([...TOPIC_STORE_INVALIDATION.progress], rootScope);
+
+        // First read resolves either with rev 2 (non-covering) or rev 4 (covering).
+        resolveFirst(makeProgress(firstResponseCovers ? 4 : 2));
+        await Promise.resolve();
+        await Promise.resolve();
+
+        await flushCoalesceWindow();
+        if (firstResponseCovers) {
+          expect(getSessionProgress).toHaveBeenCalledTimes(1);
+          expect(appStore.state.progress?.revision).toBe(4);
+        } else {
+          expect(getSessionProgress).toHaveBeenCalledTimes(2);
+          expect(appStore.state.progress?.revision).toBe(4);
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("I10: generated scan event streams issue zero scan-summary reads outside reconcile", async () => {
     vi.useFakeTimers();
     try {
