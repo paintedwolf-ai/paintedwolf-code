@@ -1,6 +1,7 @@
 """Verify the installed editor chooser, exact menu activation and confined content witness."""
 from pathlib import Path
 from types import SimpleNamespace
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -64,16 +65,41 @@ class FlatpakEditorAccessibilityTests(unittest.TestCase):
         nodes[10].queryAction.return_value.doAction.assert_called_once_with(0)
 
     def test_only_the_selected_flatpak_process_can_supply_the_file_contents(self):
+        instance = {"pid": 121, "child_pid": 122, "application": "org.gnome.TextEditor"}
         canary = "unique marker"
         foreign = Accessible("Other editor", [Accessible("notes.txt", text=canary)], pid=120)
         owned = Accessible("Text Editor", [Accessible("notes.txt", [Accessible("Text", text="different")])], pid=121)
         desktop = Accessible("Desktop", [foreign, owned])
         with patch.object(editor, "DesktopUI") as ui:
             ui.return_value.__enter__.return_value.api.Registry.getDesktop.return_value = desktop
-            before = editor._inspect_flatpak_editor_atspi(object(), {121}, "notes.txt", canary)
+            before = editor._inspect_flatpak_editor_atspi(object(), instance, "notes.txt", canary)
             self.assertTrue(before["title_matched"])
             self.assertFalse(before["marker_matched"])
             owned[0][0].text = canary
-            after = editor._inspect_flatpak_editor_atspi(object(), {121}, "notes.txt", canary)
+            after = editor._inspect_flatpak_editor_atspi(object(), instance, "notes.txt", canary)
         self.assertTrue(after["marker_matched"])
         self.assertEqual(after["matched_app_names"], ["Text Editor"])
+
+    def test_only_the_instance_bus_proxy_can_witness_the_editor_marker(self):
+        instance = {"pid": 800, "child_pid": 801, "application": "org.gnome.TextEditor"}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            proxy = root / "xdg-dbus-proxy"
+            proxy.touch()
+            for pid in (800, 805):
+                path = root / str(pid)
+                path.mkdir()
+                (path / "exe").symlink_to(proxy)
+                (path / "cgroup").write_text("0::/user.slice/app-flatpak-org.gnome.TextEditor-800.scope\n")
+            def owns(pid):
+                return editor._instance_accessible_owner(pid, instance, proc=root, proxy=proxy)
+            self.assertTrue(owns(805))
+            self.assertFalse(owns(1))
+            self.assertFalse(owns(806))
+            (root / "805/cgroup").write_text("0::/user.slice/app-flatpak-org.gnome.TextEditor-900.scope\n")
+            self.assertFalse(owns(805))
+            (root / "800/cgroup").write_text((root / "805/cgroup").read_text())
+            self.assertFalse(owns(805))
+            (root / "805/exe").unlink()
+            (root / "805/exe").touch()
+            self.assertFalse(owns(805))
