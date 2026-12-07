@@ -38,6 +38,10 @@ type CaptureRequest struct {
 	Preview      *CapturePreview
 	CaptureScope captureprojection.Scope
 	Loopback     LoopbackPolicy
+	// DownloadDir is the user-chosen attachment destination; empty denies downloads.
+	DownloadDir string
+	// RecordDownload sees each saved attachment's path before the file appears there.
+	RecordDownload func(path string)
 }
 
 // CapturePreview binds a one-shot capture drive to the live preview stream.
@@ -67,6 +71,8 @@ type CaptureResult struct {
 	Frames []CaptureFrame `json:"frames,omitempty"`
 	// Timeline holds a timeline capture's derived facts; frames remain in the archive.
 	Timeline *timelinearchive.Report `json:"timeline,omitempty"`
+	// Downloads lists attachments the drive started and where any was saved.
+	Downloads []DownloadRecord `json:"downloads,omitempty"`
 }
 
 // CapturePool runs capture_page against a pooled browser.

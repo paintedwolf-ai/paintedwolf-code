@@ -260,10 +260,10 @@ func (p *Pool) Close() {
 
 // NewPage opens a viewport without invalidating the pool on page errors.
 func (p *Pool) NewPage(ctx context.Context, width, height int) (*rod.Page, error) {
-	return p.newPageWithProxy(ctx, width, height, "")
+	return p.newPageWithProxy(ctx, width, height, "", "")
 }
 
-func (p *Pool) newPageWithProxy(ctx context.Context, width, height int, proxyServer string) (*rod.Page, error) {
+func (p *Pool) newPageWithProxy(ctx context.Context, width, height int, proxyServer, downloadDir string) (*rod.Page, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -271,7 +271,7 @@ func (p *Pool) newPageWithProxy(ctx context.Context, width, height int, proxySer
 	if err != nil {
 		return nil, err
 	}
-	page, err := createPageWithProxy(ctx, b, proxyServer)
+	page, err := createPageWithProxy(ctx, b, proxyServer, downloadDir)
 	if err != nil {
 		return nil, cdpUnavailable("page_failed", err)
 	}
