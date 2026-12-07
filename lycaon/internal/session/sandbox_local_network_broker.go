@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"net/netip"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -14,7 +15,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// LocalNetworkCheckpointBroker reviews combined listen and connect authority.
+// LocalNetworkCheckpointBroker is the single broker for local-network port
+// authority (listen, loopback connect, and combined requests).
 type LocalNetworkCheckpointBroker struct {
 	Checkpoints       hitl.CheckpointManager
 	Store             sessiontree.Reader
@@ -27,11 +29,197 @@ type LocalNetworkCheckpointBroker struct {
 	Authz             authzledger.Recorder
 }
 
+// ListenGate returns a tools.LocalListenGate view backed by this broker.
+func (b *LocalNetworkCheckpointBroker) ListenGate() tools.LocalListenGate {
+	return localListenGateAdapter{b}
+}
+
+// LoopbackGate returns a tools.LoopbackConnectGate view backed by this broker.
+func (b *LocalNetworkCheckpointBroker) LoopbackGate() tools.LoopbackConnectGate {
+	return loopbackConnectGateAdapter{b}
+}
+
+type localListenGateAdapter struct{ b *LocalNetworkCheckpointBroker }
+
+func (a localListenGateAdapter) Await(ctx context.Context, in tools.LocalListenAsk) (tools.LocalListenResult, error) {
+	return a.b.AwaitListen(ctx, in)
+}
+
+func (a localListenGateAdapter) SessionListenGrant(ctx context.Context, sessionID, parentSessionID string) (bool, []uint16) {
+	return a.b.SessionListenGrant(ctx, sessionID, parentSessionID)
+}
+
+type loopbackConnectGateAdapter struct{ b *LocalNetworkCheckpointBroker }
+
+func (a loopbackConnectGateAdapter) Await(ctx context.Context, in tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
+	return a.b.AwaitLoopback(ctx, in)
+}
+
+func (a loopbackConnectGateAdapter) SessionLoopbackGrant(ctx context.Context, sessionID, parentSessionID string) (bool, []uint16) {
+	return a.b.SessionLoopbackGrant(ctx, sessionID, parentSessionID)
+}
+
 func (b *LocalNetworkCheckpointBroker) posture(projectDir string) gate.Posture {
 	if b.Posture == nil {
 		return gate.DefaultPosture
 	}
 	return b.Posture(projectDir)
+}
+
+func (b *LocalNetworkCheckpointBroker) sessionProjectID(ctx context.Context, rootSessionID string) string {
+	if b == nil || b.Store == nil || rootSessionID == "" {
+		return ""
+	}
+	sess, err := b.Store.Get(ctx, rootSessionID)
+	if err != nil || sess == nil {
+		return ""
+	}
+	return strings.TrimSpace(sess.ProjectID)
+}
+
+// SessionListenGrant reports live listener authority for a session tree.
+func (b *LocalNetworkCheckpointBroker) SessionListenGrant(ctx context.Context, sessionID, parentSessionID string) (bool, []uint16) {
+	if b == nil || b.Listen == nil {
+		return false, nil
+	}
+	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	return b.Listen.SessionPortsForProject(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
+}
+
+// SessionLoopbackGrant reports live loopback-connect authority for a session tree.
+func (b *LocalNetworkCheckpointBroker) SessionLoopbackGrant(ctx context.Context, sessionID, parentSessionID string) (bool, []uint16) {
+	if b == nil || b.Loopback == nil {
+		return false, nil
+	}
+	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	return b.Loopback.SessionPortsForProject(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
+}
+
+// AwaitListen reviews a listen-only local port request.
+func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools.LocalListenAsk) (tools.LocalListenResult, error) {
+	var out tools.LocalListenResult
+	if b == nil || b.Listen == nil {
+		return out, nil
+	}
+	ports := append([]uint16(nil), in.Ports...)
+	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	if granted, covered := b.Listen.SessionPortsForProject(rootSessionID, in.ProjectID); granted && portLeaseCovers(covered, ports) {
+		return tools.LocalListenResult{Authorized: true, Ports: covered}, nil
+	}
+	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
+		b.Listen.GrantSessionPorts(rootSessionID, nil)
+		return tools.LocalListenResult{Authorized: true}, nil
+	}
+	facts := gate.Facts{
+		Stage: gate.StagePreSpawn,
+		Ran:   gate.ProducerApprovalRequest,
+		CapabilityWidening: &gate.CapabilityWidening{
+			Axes:  []string{gate.AxisLocalListen},
+			Ports: ports,
+		},
+	}
+	verdict, _ := gate.Evaluate(facts, b.posture(in.ProjectDir))
+	if verdict != gate.Ask {
+		b.Listen.GrantSessionPorts(rootSessionID, ports)
+		return tools.LocalListenResult{Authorized: true, Ports: ports}, nil
+	}
+	if b.Checkpoints == nil {
+		return out, nil
+	}
+	resolved, err := awaitSandboxAsk(ctx, sandboxAskRequest{
+		Gate: b.Listen, Checkpoints: b.Checkpoints, Authz: b.Authz,
+		InvokingSessionID: invokingSessionID, Key: in.SecretPermission.Key(listenAxisKey), ToolCallID: in.ToolCallID,
+		ProjectID: in.ProjectID, Tool: "local_listen",
+		AskFamily: authzledger.AskFamilyLocalListen, CheckpointLabel: "local-listen",
+		BuildCard: func() (sandboxAskCard, error) {
+			return b.buildPortCard(ctx, localPortCardInput{
+				SecretPermission: in.SecretPermission,
+				ProjectID:        in.ProjectID,
+				ProjectDir:       in.ProjectDir,
+				ToolName:         in.ToolName,
+				Command:          in.Command,
+				ListenRequested:  true,
+				ListenPorts:      ports,
+			}, invokingSessionID, rootSessionID)
+		},
+	})
+	if err != nil || !resolved.Answered {
+		return tools.LocalListenResult{}, err
+	}
+	return tools.LocalListenResult{
+		Raised: resolved.Raised, Authorized: resolved.Authorized, Denied: resolved.Denied,
+		DenialCause: resolved.DenialCause, ApprovalResolvedBy: resolved.ResolvedBy,
+		SecretApproved: resolved.Authorized && in.SecretPermission != nil,
+		Ports:          ports, UserGuidance: resolved.UserGuidance,
+	}, nil
+}
+
+// AwaitLoopback reviews a connect-only local port request.
+func (b *LocalNetworkCheckpointBroker) AwaitLoopback(ctx context.Context, in tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
+	var out tools.LoopbackConnectResult
+	if b == nil || b.Loopback == nil {
+		return out, nil
+	}
+	ports := append([]uint16(nil), in.Ports...)
+	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	if granted, covered := b.Loopback.SessionPortsForProject(rootSessionID, in.ProjectID); granted && portLeaseCovers(covered, ports) {
+		return tools.LoopbackConnectResult{Authorized: true, Ports: covered}, nil
+	}
+	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
+		b.Loopback.GrantSessionPorts(rootSessionID, nil)
+		return tools.LoopbackConnectResult{Authorized: true}, nil
+	}
+	facts := gate.Facts{
+		Stage: gate.StagePreSpawn,
+		Ran:   gate.ProducerApprovalRequest,
+		CapabilityWidening: &gate.CapabilityWidening{
+			Axes:        []string{gate.AxisLoopbackConnect},
+			Ports:       ports,
+			SelfSpawned: sessionOwnsPorts(ctx, b.Provenance, invokingSessionID, in.ProjectDir, ports),
+		},
+	}
+	verdict, _ := gate.Evaluate(facts, b.posture(in.ProjectDir))
+	if verdict != gate.Ask {
+		return tools.LoopbackConnectResult{Authorized: true, Ports: ports, RequiresOwnedListener: facts.CapabilityWidening.SelfSpawned}, nil
+	}
+	if b.Checkpoints == nil {
+		return out, nil
+	}
+	key := in.SecretPermission.Key(loopbackAxisKey)
+	var reservation string
+	var reviewKeys []string
+	if in.ReviewExecutionID != "" {
+		reviewKeys = []string{"sandbox:" + authzledger.AskFamilyLoopbackConnect + ":" + key}
+		reservation = in.ReviewExecutionID + ":" + approvalstate.PortGrantKey(ports) + ":" + key
+		key = reservation
+	}
+	resolved, err := awaitSandboxAsk(ctx, sandboxAskRequest{
+		Gate: b.Loopback, Checkpoints: b.Checkpoints, Authz: b.Authz,
+		InvokingSessionID: invokingSessionID, Key: key, ToolCallID: in.ToolCallID, ReservationID: reservation, ReviewKeys: reviewKeys,
+		ProjectID: in.ProjectID, Tool: "loopback_connect",
+		AskFamily: authzledger.AskFamilyLoopbackConnect, CheckpointLabel: "loopback-connect",
+		BuildCard: func() (sandboxAskCard, error) {
+			return b.buildPortCard(ctx, localPortCardInput{
+				SecretPermission: in.SecretPermission,
+				ProjectID:        in.ProjectID,
+				ProjectDir:       in.ProjectDir,
+				ToolName:         in.ToolName,
+				Command:          in.Command,
+				ConnectRequested: true,
+				ConnectPorts:     ports,
+			}, invokingSessionID, rootSessionID)
+		},
+	})
+	if err != nil || !resolved.Answered {
+		return tools.LoopbackConnectResult{}, err
+	}
+	return tools.LoopbackConnectResult{
+		InvocationOnly: resolved.OptionID == localPortOnceOption,
+		Raised:         resolved.Raised, Authorized: resolved.Authorized, Denied: resolved.Denied,
+		DenialCause: resolved.DenialCause, ApprovalResolvedBy: resolved.ResolvedBy,
+		SecretApproved: resolved.Authorized && in.SecretPermission != nil,
+		Ports:          ports, UserGuidance: resolved.UserGuidance,
+	}, nil
 }
 
 // AwaitCombined implements tools.LocalNetworkGate.
@@ -43,8 +231,8 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
 	listenPorts := append([]uint16(nil), in.ListenPorts...)
 	connectPorts := append([]uint16(nil), in.ConnectPorts...)
-	listenGranted, listenCovered := b.Listen.SessionPorts(rootSessionID)
-	loopbackGranted, loopbackCovered := b.Loopback.SessionPorts(rootSessionID)
+	listenGranted, listenCovered := b.Listen.SessionPortsForProject(rootSessionID, in.ProjectID)
+	loopbackGranted, loopbackCovered := b.Loopback.SessionPortsForProject(rootSessionID, in.ProjectID)
 	if listenGranted && loopbackGranted && portLeaseCovers(listenCovered, listenPorts) && portLeaseCovers(loopbackCovered, connectPorts) {
 		return tools.LocalNetworkResult{Authorized: true}, nil
 	}
@@ -82,17 +270,25 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 	if b.Checkpoints == nil {
 		return out, nil
 	}
-	return b.raise(ctx, in, invokingSessionID, rootSessionID)
-}
-
-func (b *LocalNetworkCheckpointBroker) raise(ctx context.Context, in tools.LocalNetworkAsk, invokingSessionID, rootSessionID string) (tools.LocalNetworkResult, error) {
 	resolved, err := awaitSandboxAsk(ctx, sandboxAskRequest{
 		Gate: b.Listen, Checkpoints: b.Checkpoints, Authz: b.Authz,
 		ReviewKeys:        []string{"sandbox:" + authzledger.AskFamilyLocalListen + ":" + in.SecretPermission.Key(listenAxisKey), "sandbox:" + authzledger.AskFamilyLoopbackConnect + ":" + in.SecretPermission.Key(loopbackAxisKey)},
 		InvokingSessionID: invokingSessionID, Key: in.SecretPermission.Key(localNetworkAxisKey), ToolCallID: in.ToolCallID,
 		ProjectID: in.ProjectID, Tool: "local_network",
 		AskFamily: authzledger.AskFamilyLocalListen, CheckpointLabel: "local-network",
-		BuildCard: func() (sandboxAskCard, error) { return b.buildCard(ctx, in, invokingSessionID, rootSessionID) },
+		BuildCard: func() (sandboxAskCard, error) {
+			return b.buildPortCard(ctx, localPortCardInput{
+				SecretPermission: in.SecretPermission,
+				ProjectID:        in.ProjectID,
+				ProjectDir:       in.ProjectDir,
+				ToolName:         in.ToolName,
+				Command:          in.Command,
+				ListenRequested:  true,
+				ListenPorts:      listenPorts,
+				ConnectRequested: true,
+				ConnectPorts:     connectPorts,
+			}, invokingSessionID, rootSessionID)
+		},
 	})
 	if err != nil || !resolved.Answered {
 		return tools.LocalNetworkResult{}, err
@@ -105,18 +301,46 @@ func (b *LocalNetworkCheckpointBroker) raise(ctx context.Context, in tools.Local
 	}, nil
 }
 
-func (b *LocalNetworkCheckpointBroker) buildCard(ctx context.Context, in tools.LocalNetworkAsk, invokingSessionID, rootSessionID string) (sandboxAskCard, error) {
+type localPortCardInput struct {
+	SecretPermission *hitl.SecretPermission
+	ProjectID        string
+	ProjectDir       string
+	ToolName         string
+	Command          string
+	ListenRequested  bool
+	ListenPorts      []uint16
+	ConnectRequested bool
+	ConnectPorts     []uint16
+}
+
+func (b *LocalNetworkCheckpointBroker) buildPortCard(
+	ctx context.Context,
+	in localPortCardInput,
+	invokingSessionID, rootSessionID string,
+) (sandboxAskCard, error) {
 	summary := sandboxAskCommandSummary(in.Command)
-	listenPorts := append([]uint16(nil), in.ListenPorts...)
-	connectPorts := append([]uint16(nil), in.ConnectPorts...)
+	subjects := hitl.LocalPortsFromDirections(in.ListenRequested, in.ListenPorts, in.ConnectRequested, in.ConnectPorts)
+
+	args := map[string]any{}
+	var axes []string
+	toolKey := "local_network"
+	switch {
+	case in.ListenRequested && in.ConnectRequested:
+		args["listen_ports"] = listenPortInts(in.ListenPorts)
+		args["connect_ports"] = listenPortInts(in.ConnectPorts)
+		axes = []string{gate.AxisLocalListen, gate.AxisLoopbackConnect}
+	case in.ListenRequested:
+		toolKey = "local_listen"
+		args["listen_ports"] = listenPortInts(in.ListenPorts)
+		axes = []string{gate.AxisLocalListen}
+	default:
+		toolKey = "loopback_connect"
+		args["connect_ports"] = listenPortInts(in.ConnectPorts)
+		axes = []string{gate.AxisLoopbackConnect}
+	}
+
 	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{
-			Tool: "local_network",
-			Args: map[string]any{
-				"listen_ports":  listenPortInts(listenPorts),
-				"connect_ports": listenPortInts(connectPorts),
-			},
-		},
+		Invocation: hitl.ActionInvocation{Tool: toolKey, Args: args},
 		Scope: hitl.ActionScope{
 			ProjectID:     in.ProjectID,
 			ProjectDir:    in.ProjectDir,
@@ -125,28 +349,18 @@ func (b *LocalNetworkCheckpointBroker) buildCard(ctx context.Context, in tools.L
 		},
 		Execution: hitl.ActionExecution{
 			Contained: hitl.ContainedForAction(hitl.ActionConfineInputs{
-				ProjectID: in.ProjectID, Roots: projectRoots(in.ProjectDir),
-				LocalListen: true, LocalListenPorts: listenPorts,
-				LoopbackConnect: true, LoopbackConnectPorts: connectPorts,
+				ProjectID:            in.ProjectID,
+				Roots:                projectRoots(in.ProjectDir),
+				LocalListen:          in.ListenRequested,
+				LocalListenPorts:     in.ListenPorts,
+				LoopbackConnect:      in.ConnectRequested,
+				LoopbackConnectPorts: in.ConnectPorts,
 			}),
 		},
 	}
-	listenGrant := listenChatGrant(action)
-	connectGrant := loopbackChatGrant(action)
-	listenOptions := portAuthorityLadder(
-		"approve_local_network_once",
-		"only this invocation",
-		"a later action needs local-network authority",
-		hitl.AuthorityLocalListenChat, listenGrant, rootSessionID, true,
-	)
-	connectChat := portAuthorityLadder(
-		"approve_local_network_once",
-		"only this invocation",
-		"a later action needs local-network authority",
-		hitl.AuthorityLoopbackConnectChat, connectGrant, rootSessionID, false,
-	)
-	options := composeLocalNetworkOptions(listenOptions, connectChat)
-	decision := capabilityWideningDecisionWithPosture(b.posture(in.ProjectDir), gate.AxisLocalListen, gate.AxisLoopbackConnect)
+
+	options := portAuthorityLadder(action, subjects)
+	decision := capabilityWideningDecisionWithPosture(b.posture(in.ProjectDir), axes...)
 	options = append(options, hitl.QuietOptions(action, decision, nil, func(key string) bool {
 		if b.Authority == nil {
 			return false
@@ -154,38 +368,44 @@ func (b *LocalNetworkCheckpointBroker) buildCard(ctx context.Context, in tools.L
 		_, live := b.Authority.AskQuietLive(action.Scope.ChatSession(), key)
 		return live
 	})...)
-	title := "Allow local network use"
-	targets := []hitl.ApprovalTarget{
-		{Kind: "local_listen", Label: listenGrantLabel(listenPorts), Details: map[string]any{
-			"listen_ports": listenPortInts(listenPorts),
-		}},
-		{Kind: "loopback_connect", Label: loopbackGrantLabel(connectPorts), Details: map[string]any{
-			"connect_ports": listenPortInts(connectPorts),
-		}},
-	}
-	listenLead := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, listenPorts, targets[0].Details)
-	connectLead := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, connectPorts, targets[1].Details)
-	lead := listenLead
-	if connectLead != "" && connectLead != listenLead {
-		if lead != "" {
-			lead += " " + connectLead
-		} else {
-			lead = connectLead
+
+	targets := make([]hitl.ApprovalTarget, 0, len(subjects))
+	var leads []string
+	seenLeads := map[string]struct{}{}
+	for _, lp := range subjects {
+		details := lp.TargetDetails()
+		var holderPorts []uint16
+		if lp.Port > 0 {
+			holderPorts = []uint16{uint16(lp.Port)}
 		}
+		if part := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, holderPorts, details); part != "" {
+			if _, dup := seenLeads[part]; !dup {
+				seenLeads[part] = struct{}{}
+				leads = append(leads, part)
+			}
+		}
+		targets = append(targets, hitl.ApprovalTarget{
+			Kind:    string(hitl.ApprovalSubjectLocalPort),
+			Label:   lp.TargetLabel(),
+			Details: details,
+		})
 	}
+
+	title, actionLabel, impact, who, ifWrong, allowLine, consequenceCode := localPortCardCopy(in.ListenRequested, in.ConnectRequested)
 	primary, cited, reasons := hitl.PresentDecision(decision)
 	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
-		Kind: hitl.ApprovalSubjectActionSet, Title: title, Targets: targets,
+		Kind: hitl.ApprovalSubjectLocalPort, Title: title, Targets: targets,
 	}, hitl.ApprovalPresentation{
-		Action: "Local server and local connections", Tool: strings.TrimSpace(in.ToolName), Command: summary,
-		Lead:      lead,
-		Impact:    hitl.LocalListenWhat + " " + hitl.LoopbackConnectWhat,
-		Who:       hitl.WhoAgentCommand,
-		IfWrong:   hitl.LocalListenIfWrong + " " + hitl.LoopbackConnectIfWrong,
-		AllowLine: hitl.LocalListenAllowLine + "; " + hitl.LoopbackConnectAllowLine,
-		Gate:      primary, Cited: cited,
+		Action: actionLabel, Tool: strings.TrimSpace(in.ToolName), Command: summary,
+		Lead:            strings.Join(leads, " "),
+		Impact:          impact,
+		Who:             who,
+		IfWrong:         ifWrong,
+		AllowLine:       allowLine,
+		Gate:            primary,
+		Cited:           cited,
 		ConsequenceBand: string(api.ConsequenceBandStandard),
-		ConsequenceCode: string(api.ConsequenceCodeLocalListen),
+		ConsequenceCode: consequenceCode,
 	}, reasons, options, hitl.FaceContext{})
 	if err != nil {
 		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
@@ -193,19 +413,88 @@ func (b *LocalNetworkCheckpointBroker) buildCard(ctx context.Context, in tools.L
 	return composeSandboxSecretCard(sandboxAskCard{Action: action, Title: title, Plan: plan, Decision: decision}, in.SecretPermission)
 }
 
-// composeLocalNetworkOptions merges the listen ladder with the matching
-// loopback-connect authority so each rung continues both axes.
-func composeLocalNetworkOptions(listen, connect []hitl.ApprovalOption) []hitl.ApprovalOption {
-	byRung := map[hitl.ApprovalOptionRung]hitl.ApprovalOption{}
-	for _, option := range connect {
-		byRung[option.Rung] = option
+func localPortCardCopy(listen, connect bool) (title, actionLabel, impact, who, ifWrong, allowLine, consequenceCode string) {
+	switch {
+	case listen && connect:
+		return "Allow local network use",
+			"Local server and local connections",
+			hitl.LocalListenWhat + " " + hitl.LoopbackConnectWhat,
+			hitl.WhoAgentCommand,
+			hitl.LocalListenIfWrong + " " + hitl.LoopbackConnectIfWrong,
+			hitl.LocalListenAllowLine + "; " + hitl.LoopbackConnectAllowLine,
+			string(api.ConsequenceCodeLocalListen)
+	case listen:
+		return "Allow a local server",
+			"Local server",
+			hitl.LocalListenWhat,
+			hitl.WhoAgentCommand,
+			hitl.LocalListenIfWrong,
+			hitl.LocalListenAllowLine,
+			string(api.ConsequenceCodeLocalListen)
+	default:
+		return "Allow a local service connection",
+			"Local service connection",
+			hitl.LoopbackConnectWhat,
+			hitl.WhoAgentAction,
+			hitl.LoopbackConnectIfWrong,
+			hitl.LoopbackConnectAllowLine,
+			string(api.ConsequenceCodeLoopbackConnect)
 	}
-	out := make([]hitl.ApprovalOption, 0, len(listen))
-	for _, option := range listen {
-		if extra, ok := byRung[option.Rung]; ok {
-			option.Authority = append(append([]hitl.ApprovalAuthorityDelta(nil), option.Authority...), extra.Authority...)
+}
+
+// sessionOwnsPorts reports whether every requested port is exclusively served
+// by this session across loopback families, by holder observation or a kernel
+// exclusion that covers what cannot be read. An unnarrowed, unproven, or shared
+// port is never owned.
+func sessionOwnsPorts(ctx context.Context, provenance LoopbackProvenanceResolver, invokingSessionID, projectDir string, ports []uint16) bool {
+	observer, ok := provenance.(ExactSessionListener)
+	if !ok || invokingSessionID == "" || len(ports) == 0 || ctx.Err() != nil {
+		return false
+	}
+	for _, p := range ports {
+		if p == 0 || provenance.HeldByOther(ctx, invokingSessionID, projectDir, p) {
+			return false
 		}
-		out = append(out, option)
+		id4, owned4, err4 := observer.ObserveSessionListener(ctx, invokingSessionID, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), p))
+		id6, owned6, err6 := observer.ObserveSessionListener(ctx, invokingSessionID, netip.AddrPortFrom(netip.IPv6Loopback(), p))
+		if err4 != nil || err6 != nil || ctx.Err() != nil {
+			return false
+		}
+		if (id4 != "" && !owned4) || (id6 != "" && !owned6) {
+			return false
+		}
+		if (!owned4 || id4 == "") && (!owned6 || id6 == "") {
+			return false
+		}
+	}
+	return true
+}
+
+// Empty port sets mean unrestricted ports on both asks and leases.
+func portLeaseCovers(covered, ports []uint16) bool {
+	if len(covered) == 0 {
+		return true
+	}
+	if len(ports) == 0 {
+		return false
+	}
+	set := make(map[uint16]struct{}, len(covered))
+	for _, p := range covered {
+		set[p] = struct{}{}
+	}
+	for _, p := range ports {
+		if _, ok := set[p]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// listenPortInts converts for JSON args and target details.
+func listenPortInts(ports []uint16) []int {
+	out := make([]int, 0, len(ports))
+	for _, p := range ports {
+		out = append(out, int(p))
 	}
 	return out
 }

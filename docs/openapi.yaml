@@ -26743,6 +26743,10 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/ApprovalGrantPath'
           description: Canonical path predicate for category path grants.
+        local_port:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ApprovalGrantLocalPort'
+          description: Canonical local-port predicate for category local_port grants.
         action_count:
           type: integer
           minimum: 1
@@ -26808,8 +26812,7 @@ components:
         - secret
         - secret_redact
         - direct_ip
-        - local_listen
-        - loopback_connect
+        - local_port
         - egress_command
         - execution_capability
         - agent_policy
@@ -34297,8 +34300,7 @@ components:
         - process_control
         - credential_store
         - host_execution
-        - local_listen
-        - loopback_connect
+        - local_port
         - destination_set
         - write_root_set
         - read_path_set
@@ -43429,6 +43431,24 @@ components:
         tree:
           type: boolean
           description: True when the grant covers the folder and every descendant; false for exact path only.
+    ApprovalGrantLocalPort:
+      x-go-generate: true
+      type: object
+      required:
+        - port
+      additionalProperties: false
+      properties:
+        port:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: Local TCP/UDP port number; 0 means any local port.
+        listen:
+          type: boolean
+          description: True when the grant permits binding/accepting on this port.
+        connect:
+          type: boolean
+          description: True when the grant permits connecting to this port on loopback.
     SocketCapabilityAuthority:
       type: string
       enum:

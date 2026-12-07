@@ -234,29 +234,29 @@ func TestReviewGuidanceFollowsLiveVerdictGate(t *testing.T) {
 
 func TestListenPlanOffersStandardRungs(t *testing.T) {
 	t.Parallel()
-	broker := &ListenCheckpointBroker{}
-	card, err := broker.buildListenCard(t.Context(), tools.LocalListenAsk{
-		Command: "docker compose up", ToolName: "command", ProjectDir: "/tmp/proj",
-		Ports: []uint16{3000},
-	}, "child", "root", []uint16{3000})
+	broker := &LocalNetworkCheckpointBroker{}
+	card, err := broker.buildPortCard(t.Context(), localPortCardInput{
+		Command: "docker compose up", ToolName: "command", ProjectID: "proj-1", ProjectDir: "/tmp/proj",
+		ListenRequested: true, ListenPorts: []uint16{3000},
+	}, "child", "root")
 	if err != nil {
-		t.Fatalf("buildListenCard: %v", err)
+		t.Fatalf("buildPortCard: %v", err)
 	}
-	assertStandardPortRungs(t, card.Plan, hitl.ApprovalSubjectLocalListen)
+	assertStandardPortRungs(t, card.Plan, hitl.ApprovalSubjectLocalPort, hitl.LocalPort{Port: 3000, Listen: true})
 }
 
 func TestLoopbackPlanOffersStandardRungs(t *testing.T) {
 	t.Parallel()
-	broker := &LoopbackCheckpointBroker{}
-	card, err := broker.buildCard(t.Context(), tools.LoopbackConnectAsk{
-		Command: "curl localhost:8123", ToolName: "command", ProjectDir: "/tmp/proj",
-		Ports: []uint16{8123},
-	}, "root", "root", []uint16{8123})
-	testutil.FailErr(t, "buildCard", err)
-	assertStandardPortRungs(t, card.Plan, hitl.ApprovalSubjectLoopbackConnect)
+	broker := &LocalNetworkCheckpointBroker{}
+	card, err := broker.buildPortCard(t.Context(), localPortCardInput{
+		Command: "curl localhost:8123", ToolName: "command", ProjectID: "proj-1", ProjectDir: "/tmp/proj",
+		ConnectRequested: true, ConnectPorts: []uint16{8123},
+	}, "root", "root")
+	testutil.FailErr(t, "buildPortCard", err)
+	assertStandardPortRungs(t, card.Plan, hitl.ApprovalSubjectLocalPort, hitl.LocalPort{Port: 8123, Connect: true})
 }
 
-func assertStandardPortRungs(t *testing.T, plan *hitl.ApprovalPlan, kind hitl.ApprovalSubjectKind) {
+func assertStandardPortRungs(t *testing.T, plan *hitl.ApprovalPlan, kind hitl.ApprovalSubjectKind, wantPort hitl.LocalPort) {
 	t.Helper()
 	if plan == nil {
 		t.Fatal("plan is nil")
@@ -285,29 +285,25 @@ func assertStandardPortRungs(t *testing.T, plan *hitl.ApprovalPlan, kind hitl.Ap
 	if quietCount != 0 {
 		t.Fatalf("quiet options = %d want 0 when chat lease is enabled", quietCount)
 	}
-	if _, ok := seen[hitl.ApprovalRungOnce]; !ok {
-		t.Fatal("missing Allow once")
-	}
-	if _, ok := seen[hitl.ApprovalRungDay]; !ok {
-		t.Fatal("missing Allow for 1 day")
-	}
-	if _, ok := seen[hitl.ApprovalRungChat]; !ok {
-		t.Fatal("missing Allow for this chat")
-	}
-	// Local-network authority ends with the chat: the durable slot is present,
-	// disabled, and says so.
-	if project, ok := seen[hitl.ApprovalRungProject]; !ok || !project.Disabled || project.Note != hitl.NoteEndsWithChat {
-		t.Fatalf("durable slot = %+v, want disabled with the ends-with-chat note", project)
+	for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungOnce, hitl.ApprovalRungDay, hitl.ApprovalRungChat, hitl.ApprovalRungProject, hitl.ApprovalRungDevice} {
+		if _, ok := seen[rung]; !ok {
+			t.Fatalf("missing rung %s", rung)
+		}
 	}
 	if plan.RecommendedOptionID != seen[hitl.ApprovalRungChat].ID {
 		t.Fatalf("face = %q, want the chat lease %q", plan.RecommendedOptionID, seen[hitl.ApprovalRungChat].ID)
 	}
-	for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungDay, hitl.ApprovalRungChat} {
+	for _, rung := range []hitl.ApprovalOptionRung{hitl.ApprovalRungDay, hitl.ApprovalRungChat, hitl.ApprovalRungProject, hitl.ApprovalRungDevice} {
 		option := seen[rung]
-		for _, delta := range option.Authority {
-			if len(delta.ListenPorts) != 0 || len(delta.ConnectPorts) != 0 {
-				t.Fatalf("%s lease is port-narrowed: listen=%v connect=%v", rung, delta.ListenPorts, delta.ConnectPorts)
-			}
+		if len(option.Authority) != 1 {
+			t.Fatalf("%s authority count = %d, want 1", rung, len(option.Authority))
+		}
+		delta := option.Authority[0]
+		if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
+			t.Fatalf("%s delta = %+v, want generic_grant with local_port", rung, delta)
+		}
+		if *delta.Grant.Predicate.LocalPort != wantPort {
+			t.Fatalf("%s local_port = %+v, want %+v", rung, *delta.Grant.Predicate.LocalPort, wantPort)
 		}
 	}
 }
@@ -315,16 +311,19 @@ func assertStandardPortRungs(t *testing.T, plan *hitl.ApprovalPlan, kind hitl.Ap
 func TestLocalNetworkPlanContinuesBothAxes(t *testing.T) {
 	t.Parallel()
 	broker := &LocalNetworkCheckpointBroker{}
-	card, err := broker.buildCard(t.Context(), tools.LocalNetworkAsk{
-		Command: "node server.js", ToolName: "command", ProjectDir: "/tmp/proj",
-		ListenPorts: []uint16{3000}, ConnectPorts: []uint16{3000},
+	card, err := broker.buildPortCard(t.Context(), localPortCardInput{
+		Command: "node server.js", ToolName: "command", ProjectID: "proj-1", ProjectDir: "/tmp/proj",
+		ListenRequested: true, ListenPorts: []uint16{3000}, ConnectRequested: true, ConnectPorts: []uint16{3000},
 	}, "root", "root")
-	testutil.FailErr(t, "buildCard", err)
+	testutil.FailErr(t, "buildPortCard", err)
 	if card.Decision == nil || card.Decision.Primary != api.GateCapabilityWidening {
 		t.Fatalf("primary = %v, want capability_widening", card.Decision)
 	}
 	plan := card.Plan
-	assertStandardPortRungs(t, plan, hitl.ApprovalSubjectActionSet)
+	assertStandardPortRungs(t, plan, hitl.ApprovalSubjectLocalPort, hitl.LocalPort{Port: 3000, Listen: true, Connect: true})
+	if len(plan.Subject.Targets) != 1 {
+		t.Fatalf("combined same-port targets = %d, want 1", len(plan.Subject.Targets))
+	}
 	for _, option := range plan.Options {
 		if option.Kind == hitl.ApprovalOptionQuiet {
 			continue
@@ -336,16 +335,18 @@ func TestLocalNetworkPlanContinuesBothAxes(t *testing.T) {
 }
 
 func TestListenPlanKeepsChatAuthorityOnChildSession(t *testing.T) {
-	broker := &ListenCheckpointBroker{}
-	card, err := broker.buildListenCard(t.Context(), tools.LocalListenAsk{ProjectDir: "/tmp/proj", Ports: []uint16{3000}}, "child", "root", []uint16{3000})
+	broker := &LocalNetworkCheckpointBroker{}
+	card, err := broker.buildPortCard(t.Context(), localPortCardInput{
+		ProjectDir: "/tmp/proj", ListenRequested: true, ListenPorts: []uint16{3000},
+	}, "child", "root")
 	testutil.FailErr(t, "build listen card", err)
 	if card.Action.Scope.RootSessionID != "root" || card.Action.ChatSession() != "root" || card.Action.Scope.SessionID != "child" {
 		t.Fatalf("action sessions = root %q chat %q child %q", card.Action.Scope.RootSessionID, card.Action.ChatSession(), card.Action.Scope.SessionID)
 	}
 	for _, option := range card.Plan.Options {
 		for _, delta := range option.Authority {
-			if delta.Kind == hitl.AuthorityLocalListenChat && delta.ChatSession() != "root" {
-				t.Fatalf("chat authority session = %q, want root", delta.ChatSession())
+			if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && delta.Grant.ChatSessionID != "root" {
+				t.Fatalf("chat authority session = %q, want root", delta.Grant.ChatSessionID)
 			}
 		}
 	}

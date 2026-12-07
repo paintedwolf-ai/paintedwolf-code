@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -357,7 +358,7 @@ func bindPredicateOfferIdentity(
 		reaskWhen = "a change reaches agent-policy files outside this approval or the chat is deleted"
 	case ApprovalCategoryTool, ApprovalCategoryCommand, ApprovalCategoryMCP, ApprovalCategoryPath,
 		ApprovalCategoryHost, ApprovalCategorySocketPath, ApprovalCategorySecret, ApprovalCategorySecretRedact,
-		ApprovalCategoryActionSet, ApprovalCategoryPackageCoordinate:
+		ApprovalCategoryActionSet, ApprovalCategoryPackageCoordinate, ApprovalCategoryLocalPort:
 	}
 	return idChat, idProject, idWitness, reaskWhen
 }
@@ -400,6 +401,11 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 		grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP {
 		return false, nil
 	}
+	if grant.Predicate.Category == hitl.ApprovalGrantCategoryLocalPort {
+		if grant.Predicate.LocalPort == nil || !grant.Predicate.LocalPort.Valid() {
+			return false, fmt.Errorf("local_port grant requires a valid local_port predicate")
+		}
+	}
 	grant = canonicalizePathGrant(grant)
 	grant.ExpiresAt = grant.ResolveExpiry(time.Now())
 	if grant.Scope == hitl.ApprovalGrantScopeChat {
@@ -411,6 +417,7 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 		Coverage: grant.Coverage, GrantedAt: grant.GrantedAt, ExpiresAt: grant.ExpiresAt,
 		ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Witness: grant.Witness,
 		Path:         clonePathPredicate(grant.Predicate.Path),
+		LocalPort:    grant.Predicate.LocalPort.Clone(),
 		ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, Unavailable: grant.Unavailable, Source: grant.Source,
 		OwnerOperationID:    grant.OwnerOperationID,
 		GrantedByPersonID:   grant.GrantedByPersonID,
@@ -482,6 +489,44 @@ func (g *RuleApprovalGate) PathGrants(session, project string) []pathgrant.Path 
 	return out
 }
 
+// PortGrants returns every active local_port grant visible to session and project,
+// combining chat leases from sessionGrants with durable leases from approvals.yaml.
+func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort {
+	if g == nil {
+		return nil
+	}
+	session = strings.TrimSpace(session)
+	project = strings.TrimSpace(project)
+	var out []hitl.LocalPort
+	if g.grants != nil && session != "" {
+		for _, grant := range g.grants.live(session) {
+			if grant.Predicate.Category != string(ApprovalCategoryLocalPort) || grant.Predicate.LocalPort == nil || !grant.Predicate.LocalPort.Valid() {
+				continue
+			}
+			if project != "" && grant.ProjectID != "" && grant.ProjectID != project {
+				continue
+			}
+			out = append(out, *grant.Predicate.LocalPort)
+		}
+	}
+	if g.store != nil {
+		for _, grant := range g.store.GlobalGrants() {
+			if grant.Category != ApprovalCategoryLocalPort || grant.LocalPort == nil || !grant.LocalPort.Valid() {
+				continue
+			}
+			switch grant.Scope {
+			case hitl.ApprovalGrantScopeDevice:
+				out = append(out, *grant.LocalPort)
+			case hitl.ApprovalGrantScopeProject:
+				if project != "" && grant.ProjectID == project {
+					out = append(out, *grant.LocalPort)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // approvalScopeRef resolves the settings layer an action is evaluated against.
 // An action carrying either project identity reads the project layer.
 func approvalScopeRef(action hitl.ProposedAction) (llm.SettingsScope, ProjectRef) {
@@ -541,7 +586,7 @@ func (g *RuleApprovalGate) ListGrants(chatSessionID string) []hitl.ApprovalGrant
 func (grant ApprovalGrant) ToDomain() hitl.ApprovalGrant {
 	return hitl.ApprovalGrant{
 		ID: grant.ID, Scope: grant.Scope,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(grant.Category), Pattern: grant.Pattern, Path: clonePathPredicate(grant.Path)},
+		Predicate: hitl.ApprovalGrantPredicate{Category: string(grant.Category), Pattern: grant.Pattern, Path: clonePathPredicate(grant.Path), LocalPort: grant.LocalPort.Clone()},
 		ProjectID: grant.ProjectID, ProjectDir: grant.ProjectDir, Title: grant.Title, Coverage: grant.Coverage,
 		GrantedAt: grant.GrantedAt, ExpiresAt: grant.ExpiresAt, ExpiresWhen: grant.ExpiresWhen,
 		ReaskWhen: grant.ReaskWhen, Witness: grant.Witness,

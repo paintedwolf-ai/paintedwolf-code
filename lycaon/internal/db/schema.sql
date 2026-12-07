@@ -2490,8 +2490,6 @@ CREATE TABLE IF NOT EXISTS chat_grants (
             'generic_grant',
             'socket_chat',
             'direct_ip_chat',
-            'local_listen_chat',
-            'loopback_connect_chat',
             'ask_quiet'
         )
     ),

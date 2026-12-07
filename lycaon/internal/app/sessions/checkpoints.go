@@ -95,6 +95,12 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
 	r.SandboxLoopback = loopbackRT
 	r.Manager.SetSandboxLoopbackRuntime(loopbackRT)
+	if portSource, ok := deps.Execution.Host.Authority.ApprovalGate().(interface {
+		PortGrants(session, project string) []hitl.LocalPort
+	}); ok {
+		listenRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionListen)
+		loopbackRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionConnect)
+	}
 	loopbackProv := session.NewLoopbackProvenance(ctx)
 	r.Manager.SetLoopbackProvenance(loopbackProv)
 	releaseOwnedLoopback := confine.SetOwnedLoopbackResolver(ownedLoopbackResolver(loopbackProv, deps.Execution.Host.Authority.ApprovalPosture))
@@ -143,27 +149,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	}
 	deps.Execution.Host.Commands.SetSandboxWriteRootGate(writeBroker)
 	r.Manager.Profiles.SessionWriteRoots = writeBroker.SessionWriteRoots
-	deps.Execution.Host.Authority.SetSandboxListenGate(&session.ListenCheckpointBroker{
-		Checkpoints:       r.Checkpoints,
-		Store:             deps.Sessions.Sessions,
-		Runtime:           listenRT,
-		Provenance:        loopbackProv,
-		Authority:         deps.Execution.Host.Authority.ApprovalGate(),
-		ApprovalsDisabled: deps.Execution.Host.Authority.ApprovalsDisabled,
-		Posture:           deps.Execution.Host.Authority.ApprovalPosture,
-		Authz:             authzRec,
-	})
-	deps.Execution.Host.Authority.SetSandboxLoopbackGate(&session.LoopbackCheckpointBroker{
-		Checkpoints:       r.Checkpoints,
-		Store:             deps.Sessions.Sessions,
-		Runtime:           loopbackRT,
-		Provenance:        loopbackProv,
-		Authority:         deps.Execution.Host.Authority.ApprovalGate(),
-		ApprovalsDisabled: deps.Execution.Host.Authority.ApprovalsDisabled,
-		Posture:           deps.Execution.Host.Authority.ApprovalPosture,
-		Authz:             authzRec,
-	})
-	deps.Execution.Host.Authority.SetLocalNetworkGate(&session.LocalNetworkCheckpointBroker{
+	localNetBroker := &session.LocalNetworkCheckpointBroker{
 		Checkpoints:       r.Checkpoints,
 		Store:             deps.Sessions.Sessions,
 		Listen:            listenRT,
@@ -173,7 +159,10 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		ApprovalsDisabled: deps.Execution.Host.Authority.ApprovalsDisabled,
 		Posture:           deps.Execution.Host.Authority.ApprovalPosture,
 		Authz:             authzRec,
-	})
+	}
+	deps.Execution.Host.Authority.SetSandboxListenGate(localNetBroker.ListenGate())
+	deps.Execution.Host.Authority.SetSandboxLoopbackGate(localNetBroker.LoopbackGate())
+	deps.Execution.Host.Authority.SetLocalNetworkGate(localNetBroker)
 	toolApprovalRT := wireAskSpamGuards(r, deps.Execution.Host.Authority)
 	if deps.SettingsService != nil {
 		if err := deps.Security.BuildExceptional(ctx, deps.Execution.Host.Executor.Capabilities, deps.SettingsService.Approvals, deps.Execution.Host.Authority.ApprovalsDisabled, r.Manager.Resources, deps.Security.Authority.Recorder, r.Manager.Chats.Protection.SetDirectIPReconstructHook); err != nil {

@@ -5,7 +5,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/authzledger"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
@@ -82,68 +81,4 @@ func (s *Inventory) revokeDirectIPGrant(ctx context.Context, id string) bool {
 		})
 	}
 	return true
-}
-
-func (s *Inventory) localListenGrantsForList(chat string) []hitl.ApprovalGrant {
-	if s == nil || s.Listen == nil {
-		return nil
-	}
-	if chat != "" {
-		return chatListenGrantsToDomain(chat, s.Listen.ListChatGrants(chat))
-	}
-	var out []hitl.ApprovalGrant
-	for root, grants := range s.Listen.ListAllChatGrants() {
-		out = append(out, chatListenGrantsToDomain(root, grants)...)
-	}
-	return out
-}
-
-// portLeaseGrantsToDomain projects one capability's port leases. Category and
-// coverage verb are all that separate binding a port from connecting to one.
-func portLeaseGrantsToDomain(
-	rootSessionID, category, coverageVerb string,
-	grants []approvalstate.PortLeaseChatGrant,
-) []hitl.ApprovalGrant {
-	out := make([]hitl.ApprovalGrant, 0, len(grants))
-	for _, grant := range grants {
-		out = append(out, hitl.ApprovalGrant{
-			ID: grant.ID, Scope: hitl.ApprovalGrantScopeChat,
-			Predicate: hitl.ApprovalGrantPredicate{
-				Category: category,
-				Pattern:  approvalstate.PortGrantKey(grant.Ports),
-			},
-			ChatSessionID: rootSessionID,
-			Title:         hitl.TitleAllowForThisChat,
-			Coverage:      coverageVerb + " " + confine.ListenPortsLabel(grant.Ports),
-			GrantedAt:     grant.CreatedAt,
-			ExpiresWhen:   hitl.ExpiresWhenChatDeleted,
-			ReaskWhen:     "a port outside this grant is needed",
-			Source:        "checkpoint",
-		})
-	}
-	return out
-}
-
-func chatListenGrantsToDomain(rootSessionID string, grants []approvalstate.PortLeaseChatGrant) []hitl.ApprovalGrant {
-	return portLeaseGrantsToDomain(rootSessionID,
-		hitl.ApprovalGrantCategoryLocalListen, "binding", grants)
-}
-
-func (s *Inventory) loopbackGrantsForList(chat string) []hitl.ApprovalGrant {
-	if s == nil || s.Loopback == nil {
-		return nil
-	}
-	if chat != "" {
-		return chatLoopbackGrantsToDomain(chat, s.Loopback.ListChatGrants(chat))
-	}
-	var out []hitl.ApprovalGrant
-	for root, grants := range s.Loopback.ListAllChatGrants() {
-		out = append(out, chatLoopbackGrantsToDomain(root, grants)...)
-	}
-	return out
-}
-
-func chatLoopbackGrantsToDomain(rootSessionID string, grants []approvalstate.PortLeaseChatGrant) []hitl.ApprovalGrant {
-	return portLeaseGrantsToDomain(rootSessionID,
-		hitl.ApprovalGrantCategoryLoopbackConnect, "connecting to", grants)
 }

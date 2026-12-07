@@ -144,15 +144,15 @@ func denialInvariantCases(t *testing.T) []denialInvariantCase {
 	outsidePath := filepath.Join(t.TempDir(), "outside")
 	ports := []uint16{8000}
 	return []denialInvariantCase{
-		{name: "ListenCheckpointBroker.Await", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
-			b := &ListenCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.listen, Posture: strict}
-			res, err := b.Await(ctx, tools.LocalListenAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir, Ports: ports})
+		{name: "LocalNetworkCheckpointBroker.AwaitListen", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
+			b := &LocalNetworkCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Listen: s.listen, Posture: strict}
+			res, err := b.AwaitListen(ctx, tools.LocalListenAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir, Ports: ports})
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
 		}},
-		{name: "LoopbackCheckpointBroker.Await", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
-			b := &LoopbackCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Runtime: s.loopback,
+		{name: "LocalNetworkCheckpointBroker.AwaitLoopback", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
+			b := &LocalNetworkCheckpointBroker{Checkpoints: s.checkpoints, Store: s.store.Sessions, Loopback: s.loopback,
 				Provenance: denialInvariantProvenance{}, Posture: strict}
-			res, err := b.Await(ctx, tools.LoopbackConnectAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir, Ports: ports})
+			res, err := b.AwaitLoopback(ctx, tools.LoopbackConnectAsk{SessionID: s.invokingSession, ToolCallID: call, ProjectDir: projectDir, Ports: ports})
 			return denialInvariantOutcome{res.Raised, res.Authorized, res.Denied}, err
 		}},
 		{name: "LocalNetworkCheckpointBroker.AwaitCombined", request: func(ctx context.Context, s *denialInvariantStores, call string) (denialInvariantOutcome, error) {
@@ -412,8 +412,8 @@ func TestSandboxBrokerDenialInvariantCoversEveryAskEntryPoint(t *testing.T) {
 	if len(uncoveredRaisers) > 0 {
 		t.Errorf("types raising sandbox asks without a denial-invariant case: %v; add a case for each exported ask entry point", uncoveredRaisers)
 	}
-	if !askRaisers["LoopbackCheckpointBroker"] {
-		t.Error("the structural scan found no ask raised by LoopbackCheckpointBroker; the scan no longer recognizes sandbox asks, so fix denialInvariantCallsAwaitSandboxAsk")
+	if !askRaisers["LocalNetworkCheckpointBroker"] {
+		t.Error("the structural scan found no ask raised by LocalNetworkCheckpointBroker; the scan no longer recognizes sandbox asks, so fix denialInvariantCallsAwaitSandboxAsk")
 	}
 }
 

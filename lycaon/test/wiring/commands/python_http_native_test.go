@@ -112,7 +112,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 						}
 					}
 				} else {
-					if got != 0 || len(cards) != 1 || cards[0].ToolApproval.Plan.Subject.Kind != wire.ApprovalSubjectKindLoopbackConnect {
+					if got != 0 || len(cards) != 1 || cards[0].ToolApproval.Plan.Subject.Kind != wire.ApprovalSubjectKindLocalPort {
 						t.Fatalf("hits=%d cards=%d", got, len(cards))
 					}
 					targets := cards[0].ToolApproval.Plan.Subject.Targets

@@ -244,7 +244,7 @@ func approvalSubjectAllowedAtStage(kind ApprovalSubjectKind, stage ApprovalStage
 	switch kind {
 	case ApprovalSubjectAction, ApprovalSubjectActionSet, ApprovalSubjectSocketSet, ApprovalSubjectPackageSet, ApprovalSubjectProcessControl, ApprovalSubjectCredentialStore, ApprovalSubjectHostExecution:
 		return stage == ApprovalStagePreSpawn
-	case ApprovalSubjectDirectIP, ApprovalSubjectLocalListen, ApprovalSubjectLoopbackConnect:
+	case ApprovalSubjectDirectIP, ApprovalSubjectLocalPort:
 		return stage == ApprovalStagePreSpawn
 	case ApprovalSubjectDestinationSet:
 		return stage == ApprovalStagePreDial

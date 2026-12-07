@@ -41,14 +41,18 @@ func TestApprovalCardsKeepInvokingContextForHolderObservations(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	p := &cardContextProvenance{t: t, want: ctx}
-	_, err := (&ListenCheckpointBroker{Provenance: p}).buildListenCard(ctx,
-		tools.LocalListenAsk{ProjectDir: t.TempDir()}, "child", "root", []uint16{8000})
+	broker := &LocalNetworkCheckpointBroker{Provenance: p}
+	_, err := broker.buildPortCard(ctx, localPortCardInput{
+		ProjectDir: t.TempDir(), ListenRequested: true, ListenPorts: []uint16{8000},
+	}, "child", "root")
 	testutil.FailErr(t, "build listen card", err)
-	_, err = (&LoopbackCheckpointBroker{Provenance: p}).buildCard(ctx,
-		tools.LoopbackConnectAsk{ProjectDir: t.TempDir()}, "child", "root", []uint16{8001})
+	_, err = broker.buildPortCard(ctx, localPortCardInput{
+		ProjectDir: t.TempDir(), ConnectRequested: true, ConnectPorts: []uint16{8001},
+	}, "child", "root")
 	testutil.FailErr(t, "build loopback card", err)
-	_, err = (&LocalNetworkCheckpointBroker{Provenance: p}).buildCard(ctx,
-		tools.LocalNetworkAsk{ProjectDir: t.TempDir(), ListenPorts: []uint16{8002}, ConnectPorts: []uint16{8003}}, "child", "root")
+	_, err = broker.buildPortCard(ctx, localPortCardInput{
+		ProjectDir: t.TempDir(), ListenRequested: true, ListenPorts: []uint16{8002}, ConnectRequested: true, ConnectPorts: []uint16{8003},
+	}, "child", "root")
 	testutil.FailErr(t, "build local network card", err)
 	if p.calls != 4 {
 		t.Fatalf("observed %d port holders, want all four", p.calls)

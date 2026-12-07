@@ -520,6 +520,8 @@ type ApprovalGrant struct {
 	Unavailable bool `json:"unavailable,omitempty"`
 	// Canonical path predicate for category path grants.
 	Path *ApprovalGrantPath `json:"path,omitempty"`
+	// Canonical local-port predicate for category local_port grants.
+	LocalPort *ApprovalGrantLocalPort `json:"local_port,omitempty"`
 	// Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire.
 	ActionCount int `json:"action_count,omitempty"`
 	// Host resource ids for host_resource leases. Coverage composes per id.
@@ -543,6 +545,16 @@ type ApprovalGrant struct {
 	SessionTitle string `json:"session_title,omitempty"`
 	// Host copy for revoke consequences. Socket grants use "Applies to the next local-service operation. Already-running processes and admitted requests retain access."
 	RevokeAppliesTo string `json:"revoke_applies_to,omitempty"`
+}
+
+// ApprovalGrantLocalPort
+type ApprovalGrantLocalPort struct {
+	// Local TCP/UDP port number; 0 means any local port.
+	Port int `json:"port"`
+	// True when the grant permits binding/accepting on this port.
+	Listen bool `json:"listen,omitempty"`
+	// True when the grant permits connecting to this port on loopback.
+	Connect bool `json:"connect,omitempty"`
 }
 
 // ApprovalGrantPath
