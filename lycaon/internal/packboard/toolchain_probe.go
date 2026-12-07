@@ -161,7 +161,9 @@ func (p *toolchainProbes) toolchains(ctx context.Context, languages []string) []
 }
 
 func (p *toolchainProbes) refresh(parent context.Context, key, pathValue string, answers []toolchainAnswer, due []int) {
-	ctx, cancel := context.WithTimeout(parent, toolchainProbeBudget)
+	// Give one full catalog refresh time for bounded waves of version commands.
+	waves := (len(knownToolchains) + toolchainProcessLimit - 1) / toolchainProcessLimit
+	ctx, cancel := context.WithTimeout(parent, time.Duration(waves)*toolchainProbeBudget)
 	defer cancel()
 	var wg sync.WaitGroup
 	for _, i := range due {
@@ -170,6 +172,14 @@ func (p *toolchainProbes) refresh(parent context.Context, key, pathValue string,
 		})
 	}
 	wg.Wait()
+	// Start retry windows when this refresh publishes its answers. Earlier waves
+	// may finish before the last process exits.
+	published := time.Now()
+	for _, i := range due {
+		if delay := answers[i].backoff; delay > 0 {
+			answers[i].due = published.Add(delay)
+		}
+	}
 
 	p.mu.Lock()
 	p.results[key] = toolchainResult{answers: answers}
@@ -184,7 +194,9 @@ func (p *toolchainProbes) probe(ctx context.Context, pathValue string, tc toolch
 	var output string
 	if err = p.processes.Acquire(ctx, 1); err == nil {
 		defer p.processes.Release(1)
-		output, err = p.host.version(ctx, binary, tc.args)
+		probeCtx, cancel := context.WithTimeout(ctx, toolchainProbeBudget)
+		defer cancel()
+		output, err = p.host.version(probeCtx, binary, tc.args)
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, exec.ErrTimeout) {
 		backoff := min(toolchainResultTTL, max(toolchainRetryInterval, previousBackoff*2))
