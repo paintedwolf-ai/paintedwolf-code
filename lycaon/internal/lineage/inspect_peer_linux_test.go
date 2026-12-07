@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestInspectLoopbackPeerPositiveAndNegativeControls(t *testing.T) {
@@ -23,30 +25,18 @@ func TestInspectLoopbackPeerPositiveAndNegativeControls(t *testing.T) {
 	)
 
 	// Build a minimal fake /proc tree with /proc/net/tcp and /proc/27117/fd.
-	if err := os.MkdirAll(filepath.Join(root, "net"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "mkdir /proc/net", os.MkdirAll(filepath.Join(root, "net"), 0o755))
 	// /proc/net/tcp encodes IPv4 127.0.0.1 as 0100007F; client's local is remote, remote is local.
 	tcpRow := fmt.Sprintf("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"+
 		"   0: 0100007F:%04X 0100007F:%04X 01 00000000:00000000 00:00000000 00000000  1000        0 %d 1 0000000000000000 20 4 30 10 -1\n",
 		remote.Port(), local.Port(), sockInode)
-	if err := os.WriteFile(filepath.Join(root, "net", "tcp"), []byte(tcpRow), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "write /proc/net/tcp", os.WriteFile(filepath.Join(root, "net", "tcp"), []byte(tcpRow), 0o644))
 
 	fdDir := filepath.Join(root, fmt.Sprintf("%d", peerPIDNum), "fd")
-	if err := os.MkdirAll(fdDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(fmt.Sprintf("socket:[%d]", sockInode), filepath.Join(fdDir, "10")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(fmt.Sprintf("pipe:[%d]", retiredHdl), filepath.Join(fdDir, "198")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(fmt.Sprintf("pipe:[%d]", liveHandle), filepath.Join(fdDir, "199")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "mkdir /proc/pid/fd", os.MkdirAll(fdDir, 0o755))
+	testutil.FailErr(t, "symlink socket fd", os.Symlink(fmt.Sprintf("socket:[%d]", sockInode), filepath.Join(fdDir, "10")))
+	testutil.FailErr(t, "symlink retired pipe fd", os.Symlink(fmt.Sprintf("pipe:[%d]", retiredHdl), filepath.Join(fdDir, "198")))
+	testutil.FailErr(t, "symlink live pipe fd", os.Symlink(fmt.Sprintf("pipe:[%d]", liveHandle), filepath.Join(fdDir, "199")))
 
 	stableID := func(pid int) (ProcessIdentity, bool) {
 		return ProcessIdentity{PID: pid, Started: 12345}, true
