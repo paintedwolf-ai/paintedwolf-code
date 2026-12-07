@@ -26671,7 +26671,7 @@ components:
         - id
         - scope
         - category
-        - pattern
+        - subject
         - title
         - coverage
         - granted_at
@@ -26679,23 +26679,13 @@ components:
         - reask_when
       additionalProperties: false
       description: |
-        One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Unix socket leases use category socket_path with approved_path and resolved_path. Managed-secret leases name their secrets and recipients; local connection leases remain separately revocable.
+        One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Each grant carries its typed subject (the same ApprovalSubject union as checkpoint plans) in place of per-kind fields.
       properties:
         elevated_effects:
           description: Host-classified elevated authority; empty for ordinary approvals.
           type: array
           items:
             $ref: '#/components/schemas/ElevatedAccessEffect'
-        secret_names:
-          type: array
-          description: Display names of the protected values covered by this lease.
-          items:
-            type: string
-        secret_recipients:
-          type: array
-          description: Reviewed receivers, without secret values or fingerprints.
-          items:
-            $ref: '#/components/schemas/ApprovalSecretRecipient'
         id:
           type: string
           pattern: ^[A-Za-z0-9_-]+$
@@ -26704,10 +26694,10 @@ components:
           $ref: '#/components/schemas/ApprovalGrantScope'
         category:
           $ref: '#/components/schemas/ApprovalGrantCategory'
-        pattern:
-          type: string
+        subject:
+          $ref: '#/components/schemas/ApprovalSubject'
           description: |
-            Searchable host label. For socket_path this mirrors approved_path; authority matching also checks the host-owned enforcement mode and live socket binding. Secret releases expose only a count label; their fingerprints stay host-only.
+            Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire.
         title:
           type: string
           description: Host-rendered bounded-lease label.
@@ -26739,32 +26729,6 @@ components:
           type: boolean
           description: |
             True when the granted target no longer exists on this host — a path grant whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked.
-        path:
-          x-go-pointer: true
-          $ref: '#/components/schemas/ApprovalGrantPath'
-          description: Canonical path predicate for category path grants.
-        local_port:
-          x-go-pointer: true
-          $ref: '#/components/schemas/ApprovalGrantLocalPort'
-          description: Canonical local-port predicate for category local_port grants.
-        action_count:
-          type: integer
-          minimum: 1
-          description: |
-            Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire.
-        resource_ids:
-          x-go-name: ResourceIDs
-          type: array
-          items:
-            type: string
-          description: |
-            Host resource ids for host_resource leases. Coverage composes per id.
-        approved_path:
-          type: string
-          description: Exact AF_UNIX path the human approved (socket_path grants).
-        resolved_path:
-          type: string
-          description: Current host-resolved target for the approved path.
         repointed:
           type: boolean
           description: |
@@ -26780,7 +26744,7 @@ components:
             Host copy stating the service runs outside the sandbox and may act on files, processes, devices, and network.
         source:
           type: string
-          description: Origin of the lease (settings, checkpoint, recovery).
+          description: Origin of the lease (settings, checkpoint, recovery, attachment).
         chat_session_id:
           type: string
           format: uuid
@@ -43408,47 +43372,6 @@ components:
         detail:
           type: string
           description: What was wrong, for display beside the part.
-    ApprovalGrantPathAccess:
-      type: string
-      enum:
-        - read
-        - write
-    ApprovalGrantPath:
-      x-go-generate: true
-      type: object
-      required:
-        - path
-        - access
-        - tree
-      additionalProperties: false
-      properties:
-        path:
-          type: string
-          description: Canonical path covered by this grant.
-        access:
-          x-go-type: string
-          $ref: '#/components/schemas/ApprovalGrantPathAccess'
-        tree:
-          type: boolean
-          description: True when the grant covers the folder and every descendant; false for exact path only.
-    ApprovalGrantLocalPort:
-      x-go-generate: true
-      type: object
-      required:
-        - port
-      additionalProperties: false
-      properties:
-        port:
-          type: integer
-          minimum: 0
-          maximum: 65535
-          description: Local TCP/UDP port number; 0 means any local port.
-        listen:
-          type: boolean
-          description: True when the grant permits binding/accepting on this port.
-        connect:
-          type: boolean
-          description: True when the grant permits connecting to this port on loopback.
     SocketCapabilityAuthority:
       type: string
       enum:

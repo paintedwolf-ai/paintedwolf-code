@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ApprovalGrant } from "../../api/types.ts";
+import type { ApprovalGrant, ApprovalSubject } from "../../api/types.ts";
 import { allApprovalGrantCategories } from "../../api/enum-registries.ts";
 import {
   expiredGrants,
@@ -11,16 +11,21 @@ import {
   hasElevatedEffects,
   projectApprovalGrants,
   projectAskQuiets,
+  savedApprovalRowView,
   unavailableGrants,
 } from "./approval-grants-model.ts";
 import { GRANT_KIND_LABELS } from "./saved-approvals-copy.ts";
+
+function defaultSubject(label: string, kind: ApprovalSubject["kind"] = "action"): ApprovalSubject {
+  return { kind, title: label, targets: [{ kind: "action", label }] };
+}
 
 function grant(overrides: Partial<ApprovalGrant> & { id: string }): ApprovalGrant {
   return {
     title: overrides.title ?? "Grant",
     scope: overrides.scope ?? "project",
     category: overrides.category ?? "tool",
-    pattern: overrides.pattern ?? "read",
+    subject: overrides.subject ?? defaultSubject("read"),
     coverage: overrides.coverage ?? "the read tool",
     granted_at: overrides.granted_at ?? "2026-01-01T00:00:00Z",
     expires_when: overrides.expires_when ?? "in 7 days",
@@ -83,7 +88,15 @@ describe("grantCategoryFilterOptions", () => {
     const rows = [
       grant({ id: "a", category: "tool" }),
       grant({ id: "b", category: "tool" }),
-      grant({ id: "c", category: "socket_path", pattern: "/tmp/x.sock" }),
+      grant({
+        id: "c",
+        category: "socket_path",
+        subject: {
+          kind: "socket_set",
+          title: "/tmp/x.sock",
+          targets: [{ kind: "socket", label: "/tmp/x.sock", details: { approved_path: "/tmp/x.sock", resolved_path: "/tmp/x.sock" } }],
+        },
+      }),
     ];
     expect(grantCategoryFilterOptions(rows)).toEqual([
       { id: "all", count: 3 },
@@ -104,23 +117,36 @@ describe("filterApprovalGrants", () => {
       id: "b",
       title: "Write root /tmp/gone",
       category: "path",
-      pattern: "/tmp/gone",
-      path: { path: "/tmp/gone", access: "write", tree: true },
+      subject: {
+        kind: "write_root_set",
+        title: "/tmp/gone",
+        summary: "everything in",
+        targets: [{ kind: "path", label: "/tmp/gone", details: { path: "/tmp/gone", access: "write", tree: true } }],
+      },
       unavailable: true,
     }),
     grant({
       id: "c",
       title: "Planned verification calls",
       category: "action_set",
-      pattern: "exact-action-digest",
-      action_count: 2,
+      subject: {
+        kind: "action_set",
+        title: "2 approved commands",
+        targets: [{ kind: "action_set", label: "2 approved commands", details: { action_count: 2 } }],
+      },
     }),
     grant({
       id: "d",
       title: "Host resources",
       category: "host_resource",
-      pattern: "screen.capture,audio.input",
-      resource_ids: ["screen.capture", "audio.input"],
+      subject: {
+        kind: "action",
+        title: "screen.capture, audio.input",
+        targets: [
+          { kind: "host_resource", label: "screen.capture" },
+          { kind: "host_resource", label: "audio.input" },
+        ],
+      },
     }),
     grant({
       id: "e",
@@ -130,7 +156,7 @@ describe("filterApprovalGrants", () => {
     }),
   ];
 
-  it("matches search across title, pattern, category, and structured fields", () => {
+  it("matches search across title, subject, category, and structured details", () => {
     expect(filterApprovalGrants(rows, "write", "all").map((g) => g.id)).toEqual(["b"]);
     expect(filterApprovalGrants(rows, "/tmp/gone", "all").map((g) => g.id)).toEqual(["b"]);
     expect(filterApprovalGrants(rows, "verification", "all").map((g) => g.id)).toEqual(["c"]);
@@ -141,6 +167,106 @@ describe("filterApprovalGrants", () => {
   it("filters by category", () => {
     expect(filterApprovalGrants(rows, "", "action_set").map((g) => g.id)).toEqual(["c"]);
     expect(filterApprovalGrants(rows, "", "path").map((g) => g.id)).toEqual(["b"]);
+  });
+});
+
+describe("savedApprovalRowView", () => {
+  it("renders path rows with path and card wording (this file only / everything in)", () => {
+    const fileRow = savedApprovalRowView(
+      grant({
+        id: "p-file",
+        scope: "chat",
+        category: "path",
+        subject: {
+          kind: "write_root_set",
+          title: "/private/tmp/bookcheck.swift",
+          summary: "this file only",
+          targets: [{ kind: "path", label: "/private/tmp/bookcheck.swift", details: { path: "/private/tmp/bookcheck.swift", access: "write", tree: false } }],
+        },
+      }),
+    );
+    expect(fileRow.subject).toBe("/private/tmp/bookcheck.swift");
+    expect(fileRow.allows).toBe("Write · this file only");
+    expect(fileRow.scope).toBe("This chat");
+
+    const treeRow = savedApprovalRowView(
+      grant({
+        id: "p-tree",
+        scope: "device",
+        category: "path",
+        subject: {
+          kind: "read_path_set",
+          title: "/private/tmp/ptest2",
+          summary: "everything in",
+          targets: [{ kind: "path", label: "/private/tmp/ptest2", details: { path: "/private/tmp/ptest2", access: "read", tree: true } }],
+        },
+      }),
+    );
+    expect(treeRow.subject).toBe("/private/tmp/ptest2");
+    expect(treeRow.allows).toBe("Read · everything in · Every project");
+  });
+
+  it("renders socket, secret, action_set, local_port, direct_ip, and host_resource uniformly", () => {
+    const sock = savedApprovalRowView(
+      grant({
+        id: "s1",
+        category: "socket_path",
+        subject: {
+          kind: "socket_set",
+          title: "/tmp/svc.sock",
+          targets: [{ kind: "socket", label: "/tmp/svc.sock", details: { approved_path: "/tmp/svc.sock", resolved_path: "/private/tmp/svc.sock" } }],
+        },
+      }),
+    );
+    expect(sock.subject).toBe("/tmp/svc.sock");
+    expect(sock.allows).toContain("resolves to /private/tmp/svc.sock");
+
+    const secret = savedApprovalRowView(
+      grant({
+        id: "sec1",
+        category: "secret",
+        coverage: "release to reviewed services",
+        subject: {
+          kind: "secret",
+          title: "API token",
+          targets: [
+            { kind: "secret", label: "API token" },
+            { kind: "secret_recipient", label: "https://api.example.test", details: { surface: "http_request", kind: "service" } },
+          ],
+        },
+      }),
+    );
+    expect(secret.subject).toBe("API token");
+    expect(secret.recipients).toEqual(["https://api.example.test"]);
+
+    const actions = savedApprovalRowView(
+      grant({
+        id: "a1",
+        category: "action_set",
+        subject: {
+          kind: "action_set",
+          title: "3 approved commands",
+          targets: [{ kind: "action_set", label: "3 approved commands", details: { action_count: 3 } }],
+        },
+      }),
+    );
+    expect(actions.isActionSet).toBe(true);
+    expect(actions.subject).toBe("3 approved commands");
+
+    const port = savedApprovalRowView(
+      grant({
+        id: "lp1",
+        category: "local_port",
+        coverage: "listen and connect on localhost:8765",
+        subject: {
+          kind: "local_port",
+          title: "8765 (listen, connect)",
+          targets: [{ kind: "local_port", label: "8765 (listen, connect)", details: { port: 8765, listen: true, connect: true } }],
+        },
+      }),
+    );
+    expect(port.subject).toBe("8765 (listen, connect)");
+    expect(port.allows).toBe("listen and connect on localhost:8765");
   });
 });
 

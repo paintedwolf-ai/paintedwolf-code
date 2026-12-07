@@ -3,10 +3,14 @@ import { stubClient } from "../../../test/client-fixture.ts";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { LycaonClient } from "../../../api/client.ts";
-import type { ApprovalGrant } from "../../../api/types.ts";
+import type { ApprovalGrant, ApprovalSubject } from "../../../api/types.ts";
 import { invalidateApprovalGrantsCache } from "../../../settings/security/approval-grants-cache.ts";
 import { SAVED_APPROVALS_COPY } from "../../../settings/security/saved-approvals-copy.ts";
 import { SavedApprovalsPanel } from "./SavedApprovalsPanel.tsx";
+
+function subjectOf(label: string, kind: ApprovalSubject["kind"] = "action"): ApprovalSubject {
+  return { kind, title: label, targets: [{ kind: "action", label }] };
+}
 
 function openSavedApprovalsOverflow() {
   fireEvent.click(screen.getByTestId("saved-approvals-overflow-trigger"));
@@ -34,7 +38,7 @@ function grant(
     title: overrides.title ?? "Allow read for this project",
     scope: overrides.scope ?? "project",
     category: overrides.category ?? "tool",
-    pattern: overrides.pattern ?? "read",
+    subject: overrides.subject ?? subjectOf("read"),
     coverage: overrides.coverage ?? "the read tool",
     granted_at: overrides.granted_at ?? "2026-01-01T00:00:00Z",
     expires_when: overrides.expires_when ?? "in 7 days",
@@ -60,12 +64,12 @@ describe("SavedApprovalsPanel", () => {
     const elevated = ["host_execution"] as const;
     const client = mockClient({
       listApprovalGrants: vi.fn().mockResolvedValue({ grants: [
-        grant({ id: "ordinary", scope: "project", project_id: "proj-1", pattern: "ordinary" }),
-        grant({ id: "host", scope: "chat", chat_session_id: "chat-1", title: "Host execution", coverage: "Commands outside the sandbox", pattern: "host", elevated_effects: [...elevated] }),
-        grant({ id: "worker", scope: "chat", chat_session_id: "worker-1", pattern: "worker", elevated_effects: [...elevated] }),
-        grant({ id: "shared", scope: "device", pattern: "shared", elevated_effects: ["direct_network"] }),
-        grant({ id: "other-project", scope: "project", project_id: "proj-2", pattern: "other-project", elevated_effects: [...elevated] }),
-        grant({ id: "other-chat", scope: "chat", chat_session_id: "chat-2", pattern: "other-chat", elevated_effects: [...elevated] }),
+        grant({ id: "ordinary", scope: "project", project_id: "proj-1", subject: subjectOf("ordinary") }),
+        grant({ id: "host", scope: "chat", chat_session_id: "chat-1", title: "Host execution", coverage: "Commands outside the sandbox", subject: subjectOf("host", "host_execution"), elevated_effects: [...elevated] }),
+        grant({ id: "worker", scope: "chat", chat_session_id: "worker-1", subject: subjectOf("worker", "host_execution"), elevated_effects: [...elevated] }),
+        grant({ id: "shared", scope: "device", subject: subjectOf("shared", "direct_ip"), elevated_effects: ["direct_network"] }),
+        grant({ id: "other-project", scope: "project", project_id: "proj-2", subject: subjectOf("other-project", "host_execution"), elevated_effects: [...elevated] }),
+        grant({ id: "other-chat", scope: "chat", chat_session_id: "chat-2", subject: subjectOf("other-chat", "host_execution"), elevated_effects: [...elevated] }),
       ] }),
       getElevatedAccess: vi.fn().mockResolvedValue({
         root_session_id: "chat-1", approvals_enabled: true, total: 3, shared_scopes: ["device"],
@@ -95,7 +99,7 @@ describe("SavedApprovalsPanel", () => {
   it("confirms and revokes live elevated access from the approvals page", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     let rows = [grant({ id: "grant_host", scope: "chat", chat_session_id: "chat-1",
-      pattern: "host", elevated_effects: ["host_execution"] })];
+      subject: subjectOf("host", "host_execution"), elevated_effects: ["host_execution"] })];
     const listApprovalGrants = vi.fn().mockImplementation(async () => ({ grants: [...rows] }));
     const getElevatedAccess = vi.fn().mockImplementation(async () => ({
       root_session_id: "chat-1", approvals_enabled: true, total: rows.length, shared_scopes: [],
@@ -122,11 +126,16 @@ describe("SavedApprovalsPanel", () => {
   it("shows readable secret names and recipients in the revocation inventory", async () => {
     const client = mockClient({ listApprovalGrants: vi.fn().mockResolvedValue({ grants: [grant({
       id: "secret-service", category: "secret", scope: "chat", chat_session_id: "chat-1",
-      title: "Send for this chat", pattern: "this secret", secret_names: ["Service password"],
-      secret_recipients: [
-        { label: "Processes in this chat", surface: "command", kind: "process" },
-        { label: "http://127.0.0.1:8080", surface: "http_request", kind: "service" },
-      ],
+      title: "Send for this chat",
+      subject: {
+        kind: "secret",
+        title: "Service password",
+        targets: [
+          { kind: "secret", label: "Service password" },
+          { kind: "secret_recipient", label: "Processes in this chat", details: { surface: "command", kind: "process" } },
+          { kind: "secret_recipient", label: "http://127.0.0.1:8080", details: { surface: "http_request", kind: "service" } },
+        ],
+      },
     })] }) });
     render(() => <SavedApprovalsPanel client={client} />);
     await waitFor(() => expect(screen.getByText("Service password")).toBeTruthy());
@@ -153,22 +162,29 @@ describe("SavedApprovalsPanel", () => {
           chat_session_id: "sess-1",
           session_title: "Wire LocalStack into the harness",
           category: "action_set",
-          pattern: "digest",
-          action_count: 1,
+          subject: {
+            kind: "action_set",
+            title: "1 approved command",
+            targets: [{ kind: "action_set", label: "1 approved command", details: { action_count: 1 } }],
+          },
         }),
         grant({
           id: "p1",
           scope: "project",
           project_dir: "/Users/me/proj",
           category: "path",
-          pattern: "/Users/me/Library/Caches/pnpm",
-          path: { path: "/Users/me/Library/Caches/pnpm", access: "write", tree: true },
+          subject: {
+            kind: "write_root_set",
+            title: "/Users/me/Library/Caches/pnpm",
+            summary: "everything in",
+            targets: [{ kind: "path", label: "/Users/me/Library/Caches/pnpm", details: { path: "/Users/me/Library/Caches/pnpm", access: "write", tree: true } }],
+          },
         }),
         grant({
           id: "d1",
           scope: "device",
           category: "host",
-          pattern: "api.anthropic.com",
+          subject: subjectOf("api.anthropic.com", "destination_set"),
           project_dir: "/Users/me/proj",
         }),
       ],
@@ -203,7 +219,7 @@ describe("SavedApprovalsPanel", () => {
             id: "grant_direct",
             scope: "chat",
             category: "direct_ip",
-            pattern: "ntpdate time.nist.gov",
+            subject: subjectOf("ntpdate time.nist.gov", "direct_ip"),
             coverage: "`ntpdate time.nist.gov`, reaching the network unobserved",
             title: "Allow direct network for 1 day",
             chat_session_id: "sess-1",
@@ -225,12 +241,16 @@ describe("SavedApprovalsPanel", () => {
       listApprovalGrants: vi.fn().mockResolvedValue({
         grants: [
           grant({ id: "g1", category: "tool" }),
-          grant({ id: "g2", category: "tool", pattern: "write" }),
+          grant({ id: "g2", category: "tool", subject: subjectOf("write") }),
           grant({
             id: "g3",
             category: "path",
-            pattern: "/tmp/x",
-            path: { path: "/tmp/x", access: "write", tree: true },
+            subject: {
+              kind: "write_root_set",
+              title: "/tmp/x",
+              summary: "everything in",
+              targets: [{ kind: "path", label: "/tmp/x", details: { path: "/tmp/x", access: "write", tree: true } }],
+            },
           }),
         ],
       }),
@@ -262,8 +282,14 @@ describe("SavedApprovalsPanel", () => {
           grant({
             id: "g2",
             category: "host_resource",
-            pattern: "screen.capture,audio.input",
-            resource_ids: ["screen.capture", "audio.input"],
+            subject: {
+              kind: "action",
+              title: "screen.capture, audio.input",
+              targets: [
+                { kind: "host_resource", label: "screen.capture" },
+                { kind: "host_resource", label: "audio.input" },
+              ],
+            },
           }),
         ],
       }),
@@ -285,7 +311,7 @@ describe("SavedApprovalsPanel", () => {
   it("revokes a row through the bulk endpoint and hides it optimistically", async () => {
     let rows = [
       grant({ id: "g1" }),
-      grant({ id: "g2", pattern: "write" }),
+      grant({ id: "g2", subject: subjectOf("write") }),
     ];
     const listApprovalGrants = vi.fn().mockImplementation(async () => ({
       grants: [...rows],
@@ -318,7 +344,7 @@ describe("SavedApprovalsPanel", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     let rows = [
       grant({ id: "p1", project_dir: "/proj" }),
-      grant({ id: "p2", project_dir: "/proj", pattern: "write" }),
+      grant({ id: "p2", project_dir: "/proj", subject: subjectOf("write") }),
       grant({ id: "d1", scope: "device" }),
     ];
     const listApprovalGrants = vi.fn().mockImplementation(async () => ({
@@ -366,8 +392,12 @@ describe("SavedApprovalsPanel", () => {
       grant({
         id: "gone",
         category: "path",
-        pattern: "/gone",
-        path: { path: "/gone", access: "write", tree: true },
+        subject: {
+          kind: "write_root_set",
+          title: "/gone",
+          summary: "everything in",
+          targets: [{ kind: "path", label: "/gone", details: { path: "/gone", access: "write", tree: true } }],
+        },
         unavailable: true,
       }),
     ];
@@ -435,7 +465,7 @@ describe("SavedApprovalsPanel", () => {
       listApprovalGrants: vi.fn().mockResolvedValue({
         grants: [
           grant({ id: "p1", project_dir: "/proj" }),
-          grant({ id: "p2", project_dir: "/proj", pattern: "write" }),
+          grant({ id: "p2", project_dir: "/proj", subject: subjectOf("write") }),
         ],
       }),
       revokeApprovalGrants: vi.fn().mockResolvedValue({
@@ -481,9 +511,11 @@ describe("SavedApprovalsPanel", () => {
             category: "socket_path",
             scope: "project",
             project_dir: "/proj",
-            pattern: "/tmp/svc.sock",
-            approved_path: "/tmp/svc.sock",
-            resolved_path: "/private/tmp/svc.sock",
+            subject: {
+              kind: "socket_set",
+              title: "/tmp/svc.sock",
+              targets: [{ kind: "socket", label: "/tmp/svc.sock", details: { approved_path: "/tmp/svc.sock", resolved_path: "/private/tmp/svc.sock" } }],
+            },
             unavailable: true,
             revoke_applies_to: SAVED_APPROVALS_COPY.socketRevokeConfirm,
             source: "settings",
@@ -515,9 +547,11 @@ describe("SavedApprovalsPanel", () => {
           grant({
             id: "grant_sock",
             category: "socket_path",
-            pattern: "/tmp/svc.sock",
-            approved_path: "/tmp/svc.sock",
-            resolved_path: "/tmp/svc.sock",
+            subject: {
+              kind: "socket_set",
+              title: "/tmp/svc.sock",
+              targets: [{ kind: "socket", label: "/tmp/svc.sock", details: { approved_path: "/tmp/svc.sock", resolved_path: "/tmp/svc.sock" } }],
+            },
             revoke_applies_to: "Applies to the next command.",
           }),
         ],
@@ -552,7 +586,11 @@ describe("SavedApprovalsPanel", () => {
       grant({
         id: "grant_new",
         category: "socket_path",
-        pattern: "/tmp/svc.sock",
+        subject: {
+          kind: "socket_set",
+          title: "/tmp/svc.sock",
+          targets: [{ kind: "socket", label: "/tmp/svc.sock", details: { approved_path: "/tmp/svc.sock", resolved_path: "/tmp/svc.sock" } }],
+        },
       }),
     );
     const listProjects = vi.fn().mockResolvedValue([

@@ -10,8 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -41,7 +41,7 @@ type Deps struct {
 	Sessions       *session.Host
 	VisualStore    visual.Store
 	Sources        *sourceapi.Handler
-	GrantedPaths   *grantedpath.Runtime
+	Gate           hitl.ApprovalGate
 	// Video decodes attached videos; nil refuses them.
 	Video promptattach.VideoDecoder
 }
@@ -110,7 +110,7 @@ type Submission struct {
 	References     *References
 	Sessions       *session.Host
 	SessionQueries requestscope.Sessions
-	GrantedPaths   *grantedpath.Runtime
+	Gate           hitl.ApprovalGate
 	Video          promptattach.VideoDecoder
 	VisualStore    visual.Store
 	responses      *httpio.Responder
@@ -135,7 +135,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) Ha
 	h.Execution = &Execution{EventPublisher: deps.EventPublisher, Sessions: deps.Sessions, SessionQueries: deps.Store.Sessions, TranscriptQueries: deps.Store.Transcript, background: background, responses: responses}
 	h.Queue = &Queue{Sessions: deps.Sessions, SessionQueries: deps.Store.Sessions, background: background, responses: responses}
 	h.References = &References{Caps: caps, Projects: deps.Projects, SessionQueries: deps.Store.Sessions, Database: deps.Store.DB(), VisualStore: deps.VisualStore, sourceEditor: deps.Sources.Editor}
-	h.Submission = &Submission{Caps: caps, EventPublisher: deps.EventPublisher, ManagedSecrets: deps.ManagedSecrets, Sessions: deps.Sessions, SessionQueries: deps.Store.Sessions, GrantedPaths: deps.GrantedPaths, Video: deps.Video, VisualStore: deps.VisualStore, responses: responses}
+	h.Submission = &Submission{Caps: caps, EventPublisher: deps.EventPublisher, ManagedSecrets: deps.ManagedSecrets, Sessions: deps.Sessions, SessionQueries: deps.Store.Sessions, Gate: deps.Gate, Video: deps.Video, VisualStore: deps.VisualStore, responses: responses}
 	h.Attachments.Submission = h.Submission
 	h.Execution.Attachments = h.Attachments
 	h.Submission.Attachments = h.Attachments

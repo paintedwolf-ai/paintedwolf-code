@@ -14,19 +14,30 @@ import (
 )
 
 // ApprovalGrants maps active host authority to the revoke-management wire shape.
+// One-use permits (scope=once) are never listed.
 func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 	now := time.Now().UTC()
 	out := make([]wire.ApprovalGrant, 0, len(grants))
 	for _, grant := range grants {
+		if grant.Scope == hitl.ApprovalGrantScopeOnce {
+			continue
+		}
 		grantedAt := grant.GrantedAt.UTC()
 		row := wire.ApprovalGrant{
 			ElevatedEffects: hitl.ElevatedGrantEffects(grant),
-			ID:              grant.ID, Scope: wire.ApprovalGrantScope(grant.Scope),
-			Category: wire.ApprovalGrantCategory(grant.Predicate.Category), Pattern: grant.Predicate.Pattern,
-			Title: grant.Title, Coverage: grant.Coverage, GrantedAt: grantedAt,
-			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen,
-			ProjectID: grant.ProjectID, ProjectDir: grant.ProjectDir, ChatSessionID: grant.ChatSessionID,
-			Source: grant.Source, Unavailable: grant.Unavailable,
+			ID:              grant.ID,
+			Scope:           wire.ApprovalGrantScope(grant.Scope),
+			Category:        wire.ApprovalGrantCategory(grant.Predicate.Category),
+			Title:           grant.Title,
+			Coverage:        grant.Coverage,
+			GrantedAt:       grantedAt,
+			ExpiresWhen:     grant.ExpiresWhen,
+			ReaskWhen:       grant.ReaskWhen,
+			ProjectID:       grant.ProjectID,
+			ProjectDir:      grant.ProjectDir,
+			ChatSessionID:   grant.ChatSessionID,
+			Source:          grant.Source,
+			Unavailable:     grant.Unavailable,
 		}
 		if grant.ExpiresAt != nil {
 			expires := grant.ExpiresAt.UTC()
@@ -35,43 +46,229 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 				row.Expired = true
 			}
 		}
-		if len(grant.ExactActionSet) > 0 {
-			row.ActionCount = len(grant.ExactActionSet)
-		}
-		if grant.Predicate.Category == string(settings.ApprovalCategoryHostResource) {
-			row.ResourceIDs = splitResourceIDs(grant.Predicate.Pattern)
-		}
-		if grant.Predicate.Category == string(settings.ApprovalCategorySecret) {
-			row.Pattern = secretGrantPattern(len(grant.SecretFingerprints))
-			row.SecretNames = append([]string(nil), grant.SecretNames...)
-			row.SecretRecipients = hitl.WireSecretRecipients(grant.SecretRecipients)
-		}
-		if grant.Predicate.Category == string(settings.ApprovalCategoryPath) && grant.Predicate.Path != nil {
-			row.Path = &wire.ApprovalGrantPath{
-				Path:   grant.Predicate.Path.Path,
-				Access: string(grant.Predicate.Path.Access),
-				Tree:   grant.Predicate.Path.Tree,
-			}
-			if grant.Predicate.Path.Access == pathgrant.AccessWrite && grant.Predicate.Path.Tree {
-				if _, err := os.Lstat(grant.Predicate.Path.Path); err != nil {
-					row.Unavailable = true
-				}
-			}
-		}
-		if grant.Predicate.Category == string(settings.ApprovalCategoryLocalPort) && grant.Predicate.LocalPort != nil {
-			row.LocalPort = &wire.ApprovalGrantLocalPort{
-				Port:    grant.Predicate.LocalPort.Port,
-				Listen:  grant.Predicate.LocalPort.Listen,
-				Connect: grant.Predicate.LocalPort.Connect,
-			}
-		}
-		if grant.Predicate.Category == string(settings.ApprovalCategorySocketPath) ||
-			grant.Predicate.Category == hitl.ApprovalGrantCategorySocketCapability {
-			annotateSocketGrant(&row, grant)
-		}
+		populateGrantSubject(&row, grant)
 		out = append(out, row)
 	}
 	return out
+}
+
+func populateGrantSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
+	switch grant.Predicate.Category {
+	case string(settings.ApprovalCategoryPath):
+		populatePathSubject(row, grant)
+	case string(settings.ApprovalCategoryLocalPort):
+		populateLocalPortSubject(row, grant)
+	case string(settings.ApprovalCategorySocketPath), hitl.ApprovalGrantCategorySocketCapability:
+		annotateSocketGrant(row, grant)
+	case hitl.ApprovalGrantCategoryDirectIP:
+		populateDirectIPSubject(row, grant)
+	case string(settings.ApprovalCategoryHost):
+		populateHostSubject(row, grant)
+	case hitl.ApprovalGrantCategoryActionSet:
+		populateActionSetSubject(row, grant)
+	case string(settings.ApprovalCategoryHostResource):
+		populateHostResourceSubject(row, grant)
+	case string(settings.ApprovalCategorySecret), string(settings.ApprovalCategorySecretRedact):
+		populateSecretSubject(row, grant)
+	case hitl.ApprovalGrantCategoryPackageCoordinate:
+		label := fallbackLabel(grant.Predicate.Pattern, grant.Title)
+		row.Subject = wire.ApprovalSubject{
+			Kind:    wire.ApprovalSubjectKindPackageSet,
+			Title:   label,
+			Targets: []wire.ApprovalTarget{{Kind: "package", Label: label}},
+		}
+	case hitl.ApprovalGrantCategoryExecutionCapability:
+		populateExecutionCapabilitySubject(row, grant)
+	default:
+		label := fallbackLabel(grant.Predicate.Pattern, grant.Title)
+		row.Subject = wire.ApprovalSubject{
+			Kind:    wire.ApprovalSubjectKindAction,
+			Title:   label,
+			Targets: []wire.ApprovalTarget{{Kind: grant.Predicate.Category, Label: label}},
+		}
+	}
+}
+
+func populatePathSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
+	p := pathgrant.Path{
+		Path:   strings.TrimSpace(grant.Predicate.Pattern),
+		Access: pathgrant.AccessWrite,
+		Tree:   false,
+	}
+	if grant.Predicate.Path != nil {
+		p = *grant.Predicate.Path
+	}
+	kind := wire.ApprovalSubjectKindReadPathSet
+	if p.Access == pathgrant.AccessWrite {
+		kind = wire.ApprovalSubjectKindWriteRootSet
+	}
+	summary := "this file only"
+	if p.Tree {
+		summary = "everything in"
+	}
+	if p.Access == pathgrant.AccessWrite && p.Tree {
+		if _, err := os.Lstat(p.Path); err != nil {
+			row.Unavailable = true
+		}
+	}
+	label := fallbackLabel(p.Path, grant.Title)
+	row.Subject = wire.ApprovalSubject{
+		Kind:    kind,
+		Title:   label,
+		Summary: summary,
+		Targets: []wire.ApprovalTarget{{
+			Kind:  "path",
+			Label: label,
+			Details: map[string]any{
+				"path":   p.Path,
+				"access": string(p.Access),
+				"tree":   p.Tree,
+			},
+		}},
+	}
+}
+
+func populateLocalPortSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
+	label := strings.TrimSpace(grant.Predicate.Pattern)
+	var details map[string]any
+	if lp := grant.Predicate.LocalPort; lp != nil {
+		if label == "" {
+			label = lp.Pattern()
+		}
+		details = map[string]any{
+			"port":    lp.Port,
+			"listen":  lp.Listen,
+			"connect": lp.Connect,
+		}
+	}
+	label = fallbackLabel(label, grant.Title)
+	row.Subject = wire.ApprovalSubject{
+		Kind:    wire.ApprovalSubjectKindLocalPort,
+		Title:   label,
+		Targets: []wire.ApprovalTarget{{Kind: "local_port", Label: label, Details: details}},
+	}
+}
+
+func populateDirectIPSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
+	label := strings.TrimSpace(grant.Predicate.Pattern)
+	var details map[string]any
+	if d := grant.Predicate.DirectIP; d != nil {
+		if s := strings.TrimSpace(d.Lease.CommandSummary); s != "" {
+			label = s
+		}
+		if len(d.Lease.DeclaredDestinations) > 0 {
+			details = map[string]any{
+				"declared_destinations": append([]string(nil), d.Lease.DeclaredDestinations...),
+			}
+		}
+	}
+	label = fallbackLabel(label, "direct network")
+	row.Subject = wire.ApprovalSubject{
+		Kind:    wire.ApprovalSubjectKindDirectIP,
+		Title:   label,
+		Targets: []wire.ApprovalTarget{{Kind: "direct_ip", Label: label, Details: details}},
+	}
+}
+
+func populateHostSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
+	label := fallbackLabel(grant.Predicate.Pattern, grant.Title)
+	var details map[string]any
+	if h := grant.Predicate.Host; h != nil && h.Valid() {
+		details = map[string]any{
+			"pattern": h.Pattern,
+			"port":    h.Port,
+		}
+	}
+	row.Subject = wire.ApprovalSubject{
+		Kind:    wire.ApprovalSubjectKindDestinationSet,
+		Title:   label,
+		Targets: []wire.ApprovalTarget{{Kind: "destination", Label: label, Details: details}},
+	}
+}
+
+func populateActionSetSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
+	count := len(grant.ExactActionSet)
+	if count < 1 {
+		count = 1
+	}
+	label := "1 approved command"
+	if count != 1 {
+		label = fmt.Sprintf("%d approved commands", count)
+	}
+	row.Subject = wire.ApprovalSubject{
+		Kind:  wire.ApprovalSubjectKindActionSet,
+		Title: label,
+		Targets: []wire.ApprovalTarget{{
+			Kind:    "action_set",
+			Label:   label,
+			Details: map[string]any{"action_count": count},
+		}},
+	}
+}
+
+func populateHostResourceSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
+	ids := splitResourceIDs(grant.Predicate.Pattern)
+	targets := make([]wire.ApprovalTarget, 0, max(1, len(ids)))
+	for _, id := range ids {
+		targets = append(targets, wire.ApprovalTarget{Kind: "host_resource", Label: id})
+	}
+	title := strings.Join(ids, ", ")
+	if len(targets) == 0 {
+		title = fallbackLabel(grant.Predicate.Pattern, grant.Title)
+		targets = append(targets, wire.ApprovalTarget{Kind: "host_resource", Label: title})
+	}
+	row.Subject = wire.ApprovalSubject{
+		Kind:    wire.ApprovalSubjectKindAction,
+		Title:   title,
+		Targets: targets,
+	}
+}
+
+func populateSecretSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
+	title := strings.Join(grant.SecretNames, ", ")
+	if strings.TrimSpace(title) == "" {
+		title = secretGrantPattern(len(grant.SecretFingerprints))
+	}
+	targets := make([]wire.ApprovalTarget, 0, max(1, len(grant.SecretNames))+len(grant.SecretRecipients))
+	for _, name := range grant.SecretNames {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			targets = append(targets, wire.ApprovalTarget{Kind: "secret", Label: trimmed})
+		}
+	}
+	if len(targets) == 0 {
+		targets = append(targets, wire.ApprovalTarget{Kind: "secret", Label: title})
+	}
+	for _, recipient := range hitl.WireSecretRecipients(grant.SecretRecipients) {
+		targets = append(targets, wire.ApprovalTarget{
+			Kind:  "secret_recipient",
+			Label: recipient.Label,
+			Details: map[string]any{
+				"surface": recipient.Surface,
+				"kind":    string(recipient.Kind),
+			},
+		})
+	}
+	row.Subject = wire.ApprovalSubject{
+		Kind:    wire.ApprovalSubjectKindSecret,
+		Title:   title,
+		Targets: targets,
+	}
+}
+
+func populateExecutionCapabilitySubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
+	label := fallbackLabel(grant.Predicate.Pattern, grant.Title)
+	kind := wire.ApprovalSubjectKindHostExecution
+	switch strings.TrimSpace(grant.Predicate.Pattern) {
+	case "process_control":
+		kind = wire.ApprovalSubjectKindProcessControl
+	case "credential_store":
+		kind = wire.ApprovalSubjectKindCredentialStore
+	}
+	row.Subject = wire.ApprovalSubject{
+		Kind:    kind,
+		Title:   label,
+		Targets: []wire.ApprovalTarget{{Kind: string(kind), Label: label}},
+	}
 }
 
 func secretGrantPattern(count int) string {
@@ -91,11 +288,6 @@ func annotateSocketGrant(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	if resolved == "" {
 		resolved = approved
 	}
-	row.ApprovedPath = approved
-	row.ResolvedPath = resolved
-	if row.Pattern == "" {
-		row.Pattern = approved
-	}
 	row.EffectiveAuthority = wire.SocketCapabilityAuthorityOutsideSandboxDaemon
 	row.AuthorityWarning = wire.SocketGrantAuthorityWarning
 	row.RevokeAppliesTo = wire.SocketGrantRevokeAppliesTo
@@ -104,23 +296,43 @@ func annotateSocketGrant(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	}
 	if approved == "" {
 		row.Unavailable = true
-		return
+	} else {
+		g := confine.SocketGrant{ApprovedPath: approved, ResolvedPath: resolved, Binding: grant.Binding}
+		if err := confine.RevalidateSocketGrant(g); err != nil {
+			now, rerr := confine.ResolveSocketRequest(approved)
+			if rerr != nil {
+				row.Unavailable = true
+			} else if now.ResolvedPath != resolved {
+				row.Repointed = true
+				resolved = now.ResolvedPath
+			} else {
+				row.Unavailable = true
+			}
+		}
 	}
-	g := confine.SocketGrant{ApprovedPath: approved, ResolvedPath: resolved, Binding: grant.Binding}
-	if err := confine.RevalidateSocketGrant(g); err == nil {
-		return
+	label := fallbackLabel(approved, grant.Title)
+	row.Subject = wire.ApprovalSubject{
+		Kind:  wire.ApprovalSubjectKindSocketSet,
+		Title: label,
+		Targets: []wire.ApprovalTarget{{
+			Kind:  "socket",
+			Label: label,
+			Details: map[string]any{
+				"approved_path": approved,
+				"resolved_path": resolved,
+			},
+		}},
 	}
-	now, err := confine.ResolveSocketRequest(approved)
-	if err != nil {
-		row.Unavailable = true
-		return
+}
+
+func fallbackLabel(primary, secondary string) string {
+	if s := strings.TrimSpace(primary); s != "" {
+		return s
 	}
-	if now.ResolvedPath != resolved {
-		row.Repointed = true
-		row.ResolvedPath = now.ResolvedPath
-		return
+	if s := strings.TrimSpace(secondary); s != "" {
+		return s
 	}
-	row.Unavailable = true
+	return "approval"
 }
 
 func splitResourceIDs(pattern string) []string {
