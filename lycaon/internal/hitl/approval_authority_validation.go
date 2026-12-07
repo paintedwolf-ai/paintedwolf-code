@@ -30,6 +30,9 @@ func (o ApprovalOption) validateGrantIdentities() error {
 func (o ApprovalOption) validateKind() error {
 	reusable := false
 	for _, delta := range o.Authority {
+		if !delta.Kind.Valid() {
+			return fmt.Errorf("unknown authority delta %q", delta.Kind)
+		}
 		switch delta.Kind {
 		case AuthorityGrant:
 			if delta.Grant == nil || delta.Grant.Scope != ApprovalGrantScopeOnce {
@@ -141,6 +144,9 @@ func (d ApprovalAuthorityDelta) validateFields() error {
 }
 
 func (d ApprovalAuthorityDelta) validate() error {
+	if !d.Kind.Valid() {
+		return fmt.Errorf("unknown authority delta %q", d.Kind)
+	}
 	if err := d.validateFields(); err != nil {
 		return err
 	}

@@ -34,6 +34,9 @@ type ChatGrant struct {
 // Saved approvals revokes it by. Current-action, project, and device authority
 // are not chat grants.
 func (d ApprovalAuthorityDelta) ChatLifetime() (chat, id string, ok bool) {
+	if !d.Kind.Valid() {
+		return "", "", false
+	}
 	switch d.Kind {
 	case AuthorityGrant:
 		if d.Grant != nil && d.Grant.Scope == ApprovalGrantScopeChat {
@@ -131,6 +134,9 @@ func (s *SQLStore) eachChatGrant(ctx context.Context, state toolcontract.ReviewS
 			grant := ChatGrant{ChatSessionID: row.ChatSessionID, ID: row.ID, CheckpointID: row.CheckpointID, authorityFormat: row.AuthorityFormat}
 			if err := json.Unmarshal([]byte(row.DeltaJson), &grant.Delta); err != nil {
 				return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
+			}
+			if !grant.Delta.Kind.Valid() {
+				return fmt.Errorf("decode chat grant %s: unknown authority delta %q", row.ID, grant.Delta.Kind)
 			}
 			if grant.Delta.Grant != nil {
 				if grant.Delta.Grant.Predicate.Category == ApprovalGrantCategorySocketPath || grant.Delta.Grant.Predicate.Socket != nil {
