@@ -17,7 +17,7 @@ from .desktop_workflow_latency_gui import workflow_samples_gui
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
 from .security_boundary import successful_invocation
-from .workflow import ToolTurn, accepted, wait_settled
+from .workflow import ToolTurn, wait_settled
 
 SAMPLES = 20
 TIME_BUDGET_SECONDS = 1500  # ten-minute soak plus two idle windows and launch
@@ -483,41 +483,6 @@ def start_samples(binding: dict) -> tuple[dict, dict]:
             'engine_identities': engine_ids, 'cache_state': 'uncontrolled', 'failures': failures,
             'launch_limits': launch_limits(), 'remaining_requirements': ['boot-bound-cold-launch']}, \
            {key: bytes(value) for key, value in streams.items()}
-
-
-def workflow_samples(binding: dict) -> tuple[dict, dict]:
-    app = InstalledApp(binding)
-    samples = {'session.prepare': [], 'prompt.settle': []}
-    witnesses = []
-    with tempfile.TemporaryDirectory(prefix='paintedwolf-installed-perf-') as directory:
-        project = Path(directory)
-        (project / 'fixture.txt').write_text('Installed performance fixture.\n')
-        try:
-            with app:
-                for index in range(SAMPLES):
-                    turn_project = project / str(index)
-                    turn_project.mkdir()
-                    (turn_project / 'fixture.txt').write_text('Installed performance fixture.\n')
-                    with ProviderFixture([{'name': 'command', 'arguments': {'command': 'printf installed-performance-fixture'}}]) as provider:
-                        started = time.monotonic()
-                        with ToolTurn(app, provider, turn_project) as turn:
-                            samples['session.prepare'].append((time.monotonic() - started) * 1000)
-                            started = time.monotonic()
-                            turn.submit()
-                            results = turn.wait(timeout=60)
-                            wait_settled(app, turn.session_id)
-                            samples['prompt.settle'].append((time.monotonic() - started) * 1000)
-                            if not successful_invocation(results):
-                                raise ValueError('performance fixture command did not actually complete')
-                            witnesses.append(turn.observations)
-        finally:
-            app.stop()
-    if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
-        raise ValueError('performance workflow lost its bounded process capture')
-    return {'measurements_ms': {key: distribution(value) for key, value in samples.items()},
-            'samples_ms': samples, 'workload': 'deterministic-local-provider-command', 'witnesses': witnesses,
-            'remaining_requirements': ['Bialy-load-reference-and-turn-latency', 'Bialy-quality-parity',
-                                       'parallel-index-search-scan', 'qualified-macos-reference']}, app.streams()
 
 
 IDLE_SAMPLES = 31

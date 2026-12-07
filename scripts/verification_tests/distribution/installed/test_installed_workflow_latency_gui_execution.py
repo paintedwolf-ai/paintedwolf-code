@@ -165,7 +165,7 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             self.assertEqual(obs["failures"], [])
             self.assertEqual(obs["sub_assertions"]["protected_gui_workflow_turn_latency"], "passed")
             self.assertIn("unverified", obs["sub_assertions"]["bialy_decision_latency"])
-            self.assertIn("unverified", obs["sub_assertions"]["qualified_macos_reference"])
+            self.assertNotIn("GUI-responsiveness", obs["remaining_requirements"])
             self.assertEqual(obs["measurements_ms"]["session.prepare"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
             self.assertEqual(obs["measurements_ms"]["prompt.settle"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
 
@@ -176,9 +176,10 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             self.assertEqual(res_api["status"], "unverified")
             self.assertEqual(doc_api["observations"]["via"], "standalone_private_api")
             self.assertFalse(doc_api["observations"]["via_gui"])
-            self.assertEqual(
-                doc_api["observations"]["sub_assertions"]["protected_gui_workflow_turn_latency"], "passed"
+            self.assertIn(
+                "unverified", doc_api["observations"]["sub_assertions"]["protected_gui_workflow_turn_latency"]
             )
+            self.assertIn("GUI-responsiveness", doc_api["observations"]["remaining_requirements"])
 
     def test_broken_app_negative_controls_fail_closed_through_performance_execute_with_streams(self):
         with tempfile.TemporaryDirectory() as tmp:

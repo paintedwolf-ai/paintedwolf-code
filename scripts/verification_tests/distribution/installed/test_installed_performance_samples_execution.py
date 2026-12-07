@@ -69,56 +69,6 @@ class StartSampleTests(unittest.TestCase):
             self.assertEqual(app.stop.call_count, 1)
 
 
-class WorkflowSampleTests(unittest.TestCase):
-    def measure(self, invoked=True, app=None):
-        app = installed_app() if app is None else app
-        turns = []
-
-        def tool_turn(app_, provider, project):
-            turn = MagicMock()
-            turn.session_id = 'session'
-            turn.observations = {'turn': len(turns), 'project': project.name}
-            turn.wait.return_value = [{'tool': 'command'}]
-            turn.__enter__.return_value = turn
-            turns.append(turn)
-            return turn
-        provider = MagicMock()
-        provider.__enter__.return_value = provider
-        with patch.object(performance, 'InstalledApp', return_value=app), \
-                patch.object(performance, 'ProviderFixture', return_value=provider) as fixtures, \
-                patch.object(performance, 'ToolTurn', side_effect=tool_turn), \
-                patch.object(performance, 'wait_settled') as settled, \
-                patch.object(performance, 'successful_invocation', return_value=invoked) as invocation, \
-                patch.object(performance.time, 'monotonic', Clock(0.25)):
-            facts, streams = performance.workflow_samples({'artifact': {}})
-        return facts, streams, turns, fixtures, settled, invocation, app
-
-    def test_twenty_tool_turns_report_session_preparation_and_prompt_settlement(self):
-        facts, streams, turns, fixtures, settled, invocation, app = self.measure()
-        self.assertEqual(len(turns), 20)
-        self.assertEqual(facts['samples_ms'], {'session.prepare': [250.0] * 20, 'prompt.settle': [250.0] * 20})
-        self.assertEqual(facts['measurements_ms']['prompt.settle']['samples'], 20)
-        self.assertNotIn('failures', facts)
-        self.assertEqual(facts['workload'], 'deterministic-local-provider-command')
-        self.assertEqual([row['project'] for row in facts['witnesses']], [str(index) for index in range(20)])
-        self.assertEqual(fixtures.call_args.args[0], [{'name': 'command', 'arguments': {'command': 'printf installed-performance-fixture'}}])
-        self.assertEqual(settled.call_count, 20)
-        self.assertEqual([call.args[0] for call in invocation.call_args_list], [[{'tool': 'command'}]] * 20)
-        for turn in turns:
-            turn.submit.assert_called_once_with()
-            turn.wait.assert_called_once_with(timeout=60)
-        app.stop.assert_called_once_with()
-        self.assertEqual(streams, {'app-stdout': b'out', 'app-stderr': b'err'})
-
-    def test_a_turn_whose_command_did_not_actually_run_is_refused(self):
-        with self.assertRaises(ValueError):
-            self.measure(invoked=False)
-
-    def test_a_workflow_without_bounded_capture_is_refused(self):
-        with self.assertRaises(ValueError):
-            self.measure(app=installed_app(limit=True))
-
-
 IDLE_LIMITS = {'engine_cpu_percent': 20.0, 'engine_wakeups_per_second': 50.0}
 
 

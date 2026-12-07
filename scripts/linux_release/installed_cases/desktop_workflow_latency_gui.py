@@ -5,8 +5,9 @@ Measures real installed-product workflow turn latency (`session.prepare` and
 against an ephemeral mock OpenAI-compatible `ProviderFixture` with ZERO
 `api.token` usage (or `ToolTurn` when a standalone private API token is active).
 
-Does NOT train or adopt Bialy; honestly reports `bialy_decision_latency` and
-`qualified_macos_reference` as `unverified` in `sub_assertions` (and overall
+Does NOT train or adopt Bialy; honestly reports `bialy_decision_latency` as
+`unverified` in `sub_assertions`. A standalone private API turn does not show
+installed GUI responsiveness, so it leaves `GUI-responsiveness` remaining (and overall
 `status: "unverified"` unless a latency budget, witness, engine health, or
 capture failure occurs, which fails closed with `status: "failed"` and retains
 structured failure facts plus `app.streams()`).
@@ -73,7 +74,6 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
     sub_assertions = {
         "protected_gui_workflow_turn_latency": "not_run",
         "bialy_decision_latency": "unverified: bialy-load-reference-and-turn-latency-not-wired",
-        "qualified_macos_reference": "unverified: qualified-macos-reference-baseline-not-wired",
     }
 
     with tempfile.TemporaryDirectory(prefix="pw-perf-workflow-gui-") as tmp:
@@ -153,7 +153,8 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
             "limit_ms": MAX_PROMPT_SETTLE_MS,
         })
 
-    sub_assertions["protected_gui_workflow_turn_latency"] = "failed" if failures else "passed"
+    sub_assertions["protected_gui_workflow_turn_latency"] = (
+        "failed" if failures else "passed" if via_gui else "unverified: standalone-private-api-turns")
     observations = {
         "via": "protected_gui_atspi" if via_gui else "standalone_private_api",
         "via_gui": via_gui,
@@ -169,7 +170,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
             "Bialy-load-reference-and-turn-latency",
             "Bialy-quality-parity",
             "parallel-index-search-scan",
-            "qualified-macos-reference",
+            *([] if via_gui else ["GUI-responsiveness"]),
         ],
     }
     return observations, app.streams()
