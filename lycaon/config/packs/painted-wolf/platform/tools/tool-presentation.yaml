@@ -23,6 +23,13 @@
 # path_entry names what the tool's `path` argument addresses (file or
 # folder), so Den opens the right kind of entry from the argument fact.
 #
+# chat_item marks a coordination tool that reaches the coordinator, and how
+# its call reads in the chat:
+#   note     — the sender keeps working.
+#   question — the sender stops until it is answered.
+# Den and the prompts that list a worker's ways to reach its coordinator read
+# it, so a new tool of this kind needs only its entry here.
+#
 # Visible calls form activity spans. activity weights each span's headline:
 #   incidental — bookkeeping that should not rename substantive work.
 #   supporting — orientation and small supporting actions.
@@ -394,10 +401,12 @@ tools:
   message_coordinator:
     label: "Message coordinator"
     title_keys: [text]
+    chat_item: note
     activity: {headline: "messaging the coordinator", salience: supporting, role: coordination}
   request_decision:
     label: "Decision"
     title_keys: [question]
+    chat_item: question
     activity: {headline: "resolving decisions", salience: defining, role: coordination}
   request_tools:
     label: "Request tools"

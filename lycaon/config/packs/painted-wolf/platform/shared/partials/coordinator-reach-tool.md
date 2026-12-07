@@ -1,0 +1,1 @@
+{% if check_in.chat_item == "note" %}`{{ check_in.tool }}` (a note; work goes on){% elif check_in.chat_item == "question" %}`{{ check_in.tool }}` (a question, only when work cannot go on without the answer; work stops until it is answered){% endif %}
