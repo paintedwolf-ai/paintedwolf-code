@@ -744,7 +744,8 @@ export function createAppStore(
           ? event.status
           : draft.currentSession.status;
         draft.currentSession.status = status;
-        if (event.title?.trim()) draft.currentSession.title = event.title.trim();
+        const nextTitle = event.title?.trim();
+        if (nextTitle) Object.assign(draft.currentSession, { title: nextTitle });
         if (event.ui !== undefined) reconcileStoreSlot(draft.currentSession, "ui", event.ui);
         if (typeof event.untrusted_content === "boolean") {
           draft.currentSession.untrusted_content = event.untrusted_content;
