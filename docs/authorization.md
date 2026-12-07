@@ -57,9 +57,9 @@ A pending plan changes only by escalating to the [high-risk band](#high-risk-app
 
 Posture chooses which eligible gates ask. **Light** keeps fewer judgement asks, **Balanced** (the default) leaves bounded work silent and asks about exceptional effects, and **Strict** asks about more declared risks. Each gate's quietest posture is its row in `gateFloor` ([`gate/posture.go`](../lycaon/internal/gate/posture.go)), so every posture runs the gates of the quieter ones by construction. Missing facts ask at every posture; an unknown posture never quiets anything. Posture never changes the control-plane floor, deny rules, confinement or observed and unobserved reporting. What Light leaves quiet, and why: [What stays quiet](security.md#what-stays-quiet-and-why).
 
-### What Advanced Off turns off
+### Approvals off
 
-Advanced Off (`never_ask`) suppresses eligible asks and grants requested capabilities without a card. Commands still start sandboxed, deny rules and unsupported-capability refusals still apply, and the sealed context still records the posture and grant set.
+Turning approvals off (Settings → Advanced → Approvals, `never_ask`) suppresses eligible asks and grants requested capabilities without a card. Commands still start sandboxed, deny rules and unsupported-capability refusals still apply, and the sealed context still records the posture and grant set.
 
 ### Gates
 
@@ -100,7 +100,7 @@ Direct network, host execution, process control and OS credential store access a
 - **Device** authority exists only for subjects defined that way and expires.
 - **Once** authority binds a digest of the exact action and changes with any material argument.
 
-**Saved approvals** (Project configuration → Approvals) is the one list of live reusable authority, one row per grant: the subject, what it allows ("Write · everything in pw-ua/"), its scope and **Revoke**. Once grants are not listed. Revoking a row removes everything that grant allowed, including access to attached outside files, before reporting success, and revokes a shared project or device grant for every consumer. It does not stop running processes.
+**Saved approvals** (Project configuration → Approvals) is the one list of live reusable authority, one row per grant: the subject, what it allows ("Write · everything in src/"), its scope and **Revoke**. Once grants are not listed. Revoking a row removes everything that grant allowed, including access to attached outside files, before reporting success, and revokes a shared project or device grant for every consumer. It does not stop running processes.
 
 The composer's lock appears when the chat holds **elevated access**: direct-network, host-execution, process-control, OS credential-store or outside-sandbox local-service grants. It opens Saved approvals, which lists those first with a confirmed revoke-all that reselects the records when it runs. The lock is hidden while approvals are off and never certifies confinement.
 
