@@ -74,6 +74,32 @@ func (s ChangedPathSummary) Clone() *ChangedPathSummary {
 	return &cp
 }
 
+// WithPathsRef attaches pathsRef and re-fits sample and groups if needed so the
+// serialized ChangedPathSummary stays within MaxChangedPathSummaryBytes while
+// preserving I3 exact accounting.
+func (s ChangedPathSummary) WithPathsRef(pathsRef string) ChangedPathSummary {
+	cp := *s.Clone()
+	cp.PathsRef = pathsRef
+	fits := func(c ChangedPathSummary) bool {
+		raw, err := json.Marshal(c)
+		return err == nil && len(raw) <= MaxChangedPathSummaryBytes
+	}
+	if fits(cp) {
+		return cp
+	}
+	for len(cp.Sample) > 0 && !fits(cp) {
+		cp.Sample = cp.Sample[:len(cp.Sample)-1]
+		cp.Omitted++
+	}
+	for len(cp.Groups) > 0 && !fits(cp) {
+		last := cp.Groups[len(cp.Groups)-1]
+		cp.Groups = cp.Groups[:len(cp.Groups)-1]
+		cp.GroupsOmitted++
+		cp.GroupsOmittedFiles += last.Files
+	}
+	return cp
+}
+
 // ChangedEntriesFromPaths converts legacy path-only lists into file entries.
 func ChangedEntriesFromPaths(paths []string) []ChangedEntry {
 	if len(paths) == 0 {

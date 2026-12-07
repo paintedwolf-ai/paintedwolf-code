@@ -380,6 +380,11 @@ func buildPromoteSpillResult(out api.WorkerMergeResult, assessment PromoteAssess
 // WritePromoteSpill persists a full overlay assessment under the project host data dir.
 // Returns the host-data-relative wire path (promote-spills/<id>.json) for agent read.
 func WritePromoteSpill(hostDataDir, overlayID string, result api.WorkerMergeResult) (string, error) {
+	return WritePromoteSpillWithCap(hostDataDir, overlayID, result, 0)
+}
+
+// WritePromoteSpillWithCap persists a full overlay assessment with an optional byte cap override.
+func WritePromoteSpillWithCap(hostDataDir, overlayID string, result api.WorkerMergeResult, maxSpillBytes int) (string, error) {
 	hostDataDir = strings.TrimSpace(hostDataDir)
 	overlayID = strings.TrimSpace(overlayID)
 	if hostDataDir == "" || overlayID == "" {
@@ -390,8 +395,8 @@ func WritePromoteSpill(hostDataDir, overlayID string, result api.WorkerMergeResu
 	if err != nil {
 		return "", err
 	}
-	if tooloutput.SpillFileTooLarge(len(raw), 0) {
-		return "", fmt.Errorf("promote spill exceeds %d byte cap", tooloutput.EffectiveMaxSpillFileBytes(0))
+	if tooloutput.SpillFileTooLarge(len(raw), maxSpillBytes) {
+		return "", fmt.Errorf("promote spill exceeds %d byte cap", tooloutput.EffectiveMaxSpillFileBytes(maxSpillBytes))
 	}
 	abs := filepath.Join(hostDataDir, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
@@ -412,9 +417,14 @@ func (s *MergeService) attachPromoteSpill(hostDataDir, overlayID string, out *ap
 	if out == nil || len(assessment.Conflicts) == 0 {
 		return
 	}
-	rel, err := WritePromoteSpill(hostDataDir, overlayID, buildPromoteSpillResult(*out, assessment))
+	spillID := strings.TrimSpace(out.SpillID)
+	if spillID == "" {
+		spillID = nextPromoteSpillID(overlayID)
+	}
+	rel, err := WritePromoteSpillWithCap(hostDataDir, spillID, buildPromoteSpillResult(*out, assessment), out.SpillMaxBytes)
 	if err != nil || rel == "" {
 		return
 	}
+	out.SpillID = spillID
 	out.SpillPath = rel
 }
