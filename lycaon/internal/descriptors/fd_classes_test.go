@@ -63,7 +63,7 @@ func TestPerformanceSnapshotSamplesFreshFDsWithoutChangingAdmissionCensus(t *tes
 	before := controller.Snapshot()
 	read, write, err := os.Pipe()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("create descriptor census fixture pipe: %v", err)
 	}
 	defer read.Close()
 	defer write.Close()
