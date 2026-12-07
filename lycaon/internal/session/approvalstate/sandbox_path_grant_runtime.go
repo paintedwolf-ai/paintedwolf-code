@@ -122,17 +122,30 @@ func (r *SandboxPathGrantRuntime) SessionWriteRoots(rootSessionID, projectID str
 	return roots
 }
 
-// ReleaseRun clears one run's pending reviews.
+// ReleaseRun clears one run's pending reviews and one-use control-plane grants.
 func (r *SandboxPathGrantRuntime) ReleaseRun(rootSessionID string) {
-	if r != nil {
-		r.guard.releaseRun(rootSessionID)
+	if r == nil {
+		return
+	}
+	r.guard.releaseRun(rootSessionID)
+	r.pathGrantsMu.RLock()
+	store := r.grantStore
+	r.pathGrantsMu.RUnlock()
+	if store != nil {
+		store.ReleaseOnceCategory(rootSessionID, hitl.ApprovalGrantCategoryControlPlane)
 	}
 }
 
-// ForgetSession releases pending review state when the chat is disposed.
+// ForgetSession releases pending review state and session grants when the chat is disposed.
 func (r *SandboxPathGrantRuntime) ForgetSession(rootSessionID string) {
 	if r == nil {
 		return
 	}
 	r.guard.forgetSession(rootSessionID)
+	r.pathGrantsMu.RLock()
+	store := r.grantStore
+	r.pathGrantsMu.RUnlock()
+	if store != nil {
+		store.ForgetSession(rootSessionID)
+	}
 }
