@@ -61,10 +61,7 @@ func socketPatternFromTargets(targets []any) string {
 }
 
 func rewriteSocketChatDelta(d map[string]any) (map[string]any, bool, error) {
-	targets, ok := d["sockets"].([]any)
-	if !ok || len(targets) == 0 {
-		return nil, false, fmt.Errorf("socket_chat requires non-empty sockets")
-	}
+	targets, _ := d["sockets"].([]any)
 	chatSession, _ := d["chat_session_id"].(string)
 	next := cloneAnyMap(d)
 	next["kind"] = "generic_grant"
@@ -88,11 +85,19 @@ func rewriteSocketChatDelta(d map[string]any) (map[string]any, bool, error) {
 		g["ttl_seconds"] = ttl
 	}
 	pattern := socketPatternFromTargets(targets)
-	g["predicate"] = map[string]any{
+	if pattern == "" {
+		if pred, _ := g["predicate"].(map[string]any); pred != nil {
+			pattern, _ = pred["pattern"].(string)
+		}
+	}
+	pred := map[string]any{
 		"category": "socket_path",
 		"pattern":  pattern,
-		"socket":   map[string]any{"targets": targets},
 	}
+	if len(targets) > 0 {
+		pred["socket"] = map[string]any{"targets": targets}
+	}
+	g["predicate"] = pred
 	if len(targets) == 1 {
 		if first, ok := targets[0].(map[string]any); ok {
 			if ap, _ := first["approved_path"].(string); strings.TrimSpace(ap) != "" {
@@ -168,7 +173,7 @@ func rewriteDirectIPChatDelta(d map[string]any) (map[string]any, bool, error) {
 func permitIdentityMap(d map[string]any) (map[string]any, string, error) {
 	sessionID, _ := d["session_id"].(string)
 	toolCallID, _ := d["tool_call_id"].(string)
-	executionID, _ := d["execution_id"].(string)
+	executionID, hasExecID := d["execution_id"].(string)
 	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(toolCallID) == "" {
 		return nil, "", fmt.Errorf("permit requires session_id and tool_call_id")
 	}
@@ -176,7 +181,7 @@ func permitIdentityMap(d map[string]any) (map[string]any, string, error) {
 		"session_id":   strings.TrimSpace(sessionID),
 		"tool_call_id": strings.TrimSpace(toolCallID),
 	}
-	if executionID != "" {
+	if hasExecID {
 		id["execution_id"] = executionID
 	}
 	key := strings.TrimSpace(sessionID) + "\x01" + strings.TrimSpace(toolCallID) + "\x01" + executionID

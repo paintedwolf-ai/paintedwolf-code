@@ -36,8 +36,9 @@ func TestSocketApprovalOptionsContinueTheHeldSocketSet(t *testing.T) {
 		t.Fatalf("options = %d, want once and task", len(options))
 	}
 	for _, option := range options {
-		if option.Authority[0].Kind != AuthoritySocketPermit {
-			t.Fatalf("option %q first authority = %q, want socket permit", option.ID, option.Authority[0].Kind)
+		d := option.Authority[0]
+		if d.Kind != AuthorityGenericGrant || d.Grant == nil || d.Grant.Scope != ApprovalGrantScopeOnce || d.Grant.Predicate.Socket == nil {
+			t.Fatalf("option %q first authority = %+v, want socket once grant", option.ID, d)
 		}
 	}
 }
@@ -63,8 +64,9 @@ func TestDirectIPApprovalOptionsContinueTheHeldAction(t *testing.T) {
 		t.Fatalf("options = %d, want once and task", len(options))
 	}
 	for _, option := range options {
-		if option.Authority[0].Kind != AuthorityDirectIPPermit {
-			t.Fatalf("option %q first authority = %q, want direct-IP permit", option.ID, option.Authority[0].Kind)
+		d := option.Authority[0]
+		if d.Kind != AuthorityGenericGrant || d.Grant == nil || d.Grant.Scope != ApprovalGrantScopeOnce || d.Grant.Predicate.DirectIP == nil {
+			t.Fatalf("option %q first authority = %+v, want direct-IP once grant", option.ID, d)
 		}
 	}
 }

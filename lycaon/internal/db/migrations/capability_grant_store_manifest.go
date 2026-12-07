@@ -11,7 +11,7 @@ var capabilityGrantStoreStep = Step{
 	ID:       "capability-grant-store",
 	From:     Baseline{Revision: 5, Shape: localPortGrantShape},
 	To:       Baseline{Revision: 5, Shape: capabilityGrantStoreShape},
-	Checksum: "d75e0e7cb2e06b8d535fcb405c268218264402e503be7f89262e9650c6bbb01c",
+	Checksum: "20608f81278f897632351cdaec07c1bc0e300bbd54ebaae2095ed99309da51b0",
 }
 
 // WithCapabilityGrantStore extends every registered format through local-port-grant

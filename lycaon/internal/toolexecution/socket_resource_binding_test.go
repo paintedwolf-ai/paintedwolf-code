@@ -36,11 +36,10 @@ func (r *resourceSocketReview) RequestCheckpoint(_ context.Context, req hitl.Che
 			continue
 		}
 		for _, delta := range option.Authority {
-			if delta.Kind != hitl.AuthoritySocketPermit {
-				continue
-			}
-			for _, target := range delta.Sockets {
-				r.runtime.IssuePermit(delta.ChatSession(), hitl.EffectPermitIdentity{SessionID: delta.SessionID, ToolCallID: delta.ToolCallID}, delta.ActionDigest, confine.SocketGrant{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding})
+			if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeOnce && delta.Grant.Permit != nil {
+				for _, target := range delta.Grant.SocketTargets() {
+					r.runtime.IssuePermit(delta.Grant.ChatSessionID, delta.Grant.Permit.Identity, delta.Grant.Permit.ActionDigest, confine.SocketGrant{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding})
+				}
 			}
 		}
 	}

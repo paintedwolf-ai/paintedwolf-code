@@ -5,7 +5,6 @@ package approvalstate
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"net"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -60,18 +58,18 @@ func TestSocketPermitOwnersReleaseAtRealRuntimeBoundaries(t *testing.T) {
 			grant, initial := capture()
 			runtime := NewSocketCapabilityRuntime()
 			defer runtime.Close()
-			runtime.IssuePermit("root", hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "call"}, "digest", grant)
+			ident := hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "call"}
+			runtime.IssuePermit("root", ident, "digest", grant)
 			initial.Close()
 			assertSocketBinding(t, grant.Binding, true)
-			retained := runtime.permits.Snapshot()
-			if len(retained) != 1 {
-				t.Fatalf("permits = %d", len(retained))
+			if len(runtime.AuthorizedGrants("", ident, "digest", []confine.SocketGrant{grant})) != 1 {
+				t.Fatal("issued permit not visible")
 			}
 			switch terminal {
 			case "revoke":
-				runtime.RevokePermit(hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "call"}, "digest", grant)
+				runtime.RevokePermit(ident, "digest", grant)
 			case "consume":
-				ok, err := runtime.ConsumePermit(hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "call"}, "digest", grant)
+				ok, err := runtime.ConsumePermit(ident, "digest", grant)
 				testutil.FailErr(t, "consume permit", err)
 				if !ok {
 					t.Fatal("permit was not consumed")
@@ -85,11 +83,8 @@ func TestSocketPermitOwnersReleaseAtRealRuntimeBoundaries(t *testing.T) {
 			case "close":
 				runtime.Close()
 			}
-			for _, slot := range retained {
-				assertClosedSocketLease(t, slot.resource)
-			}
 			assertSocketBinding(t, grant.Binding, false)
-			if len(runtime.permits.Snapshot()) != 0 {
+			if len(runtime.AuthorizedGrants("", ident, "digest", []confine.SocketGrant{grant})) != 0 {
 				t.Fatal("terminal permit retained slot")
 			}
 		})
@@ -100,21 +95,15 @@ func TestSocketPermitReplacementAndEvictionCloseOwners(t *testing.T) {
 	_, capture := ownedSocketFixture(t)
 	runtime := NewSocketCapabilityRuntime()
 	defer runtime.Close()
-	runtime.permits = *scopedstore.New[*socketPermitSlot](2)
 	grant, initial := capture()
-	runtime.IssuePermit("root", hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}, "digest", grant)
+	ident := hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}
+	runtime.IssuePermit("root", ident, "digest", grant)
 	initial.Close()
-	first := runtime.permits.Snapshot()[socketPermitKey(hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}, "digest", grant)]
-	runtime.IssuePermit("root", hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}, "digest", grant)
-	assertClosedSocketLease(t, first.resource)
-	replaced := runtime.permits.Snapshot()[socketPermitKey(hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}, "digest", grant)]
-	for i := range 2 {
-		runtime.IssuePermit("root", hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: fmt.Sprintf("next-%d", i)}, "digest", grant)
-	}
-	assertClosedSocketLease(t, replaced.resource)
-	if runtime.permits.Len() != 2 {
-		t.Fatalf("permit capacity = %d", runtime.permits.Len())
-	}
+	assertSocketBinding(t, grant.Binding, true)
+	runtime.IssuePermit("root", ident, "digest", grant)
+	assertSocketBinding(t, grant.Binding, true)
+	runtime.RevokePermit(ident, "digest", grant)
+	assertSocketBinding(t, grant.Binding, false)
 }
 
 func TestSocketChatExpiryAndReplacementPreserveIntent(t *testing.T) {

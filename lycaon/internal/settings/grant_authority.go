@@ -424,6 +424,10 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 		}
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP {
+		// Direct-IP grants never reach the durable approvals.yaml store.
+		if grant.Scope != hitl.ApprovalGrantScopeChat && grant.Scope != hitl.ApprovalGrantScopeOnce {
+			return false, nil
+		}
 		if grant.Predicate.DirectIP == nil || !grant.Predicate.DirectIP.Valid() {
 			return false, fmt.Errorf("direct_ip grant requires a valid direct_ip predicate")
 		}
