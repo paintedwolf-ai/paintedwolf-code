@@ -105,6 +105,7 @@ webE2e("composer asks and approvals cannot publish space below the transcript", 
   const stream = stage
     .locator(".den-chat-stream")
     .first();
+  await scrollSettled(stream);
   const composerScrollTop = await stream.evaluate((element) => element.scrollTop);
   await setTailBoundaryTracePhase(page, "composer growth");
   await composer.fill(

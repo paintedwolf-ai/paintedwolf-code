@@ -106,6 +106,11 @@ def platform_results(directory: Path, release: str, key: Key) -> Path:
         (directory / "opengrep" / f"{stem}.json").write_text("{}\n")
         updater = row.get("updater_extension")
         if updater is None:
+            if row.get("goos") == "linux":
+                (directory / "candidate-packages.json").write_text(json.dumps(
+                    {"schema_version": 1, "version": release, "packages": []}) + "\n")
+                (directory / f"{stem}.pacman-candidate.json").write_text(json.dumps(
+                    {"schema_version": 1, "platform": row["updater_key"]}) + "\n")
             continue
         artifact = updater_archive(directory / f"{stem}.{updater}", release)
         signature = key.sign(artifact, release)

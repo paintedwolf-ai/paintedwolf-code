@@ -1,0 +1,60 @@
+{
+ "affected": [
+  {
+   "ecosystem_specific": {},
+   "package": {
+    "ecosystem": "Go",
+    "name": "github.com/kubeflow/pipelines"
+   },
+   "ranges": [
+    {
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "0.0.0-20260403210607-ac3a4c65677a"
+      }
+     ],
+     "type": "SEMVER"
+    }
+   ]
+  }
+ ],
+ "aliases": [
+  "CVE-2026-88985",
+  "GHSA-r4mx-2gr2-8277"
+ ],
+ "database_specific": {
+  "review_status": "UNREVIEWED",
+  "url": "https://pkg.go.dev/vuln/GO-2026-6960"
+ },
+ "details": "Kubeflow Pipelines: SQL injection through unvalidated pagination tokens in Kubeflow Pipelines API server in github.com/kubeflow/pipelines",
+ "id": "GO-2026-6960",
+ "modified": "2026-11-23T20:02:42Z",
+ "published": "2026-11-23T20:02:42Z",
+ "references": [
+  {
+   "type": "ADVISORY",
+   "url": "https://github.com/kubeflow/pipelines/security/advisories/GHSA-r4mx-2gr2-8277"
+  },
+  {
+   "type": "ADVISORY",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-88985"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/kubeflow/pipelines/commit/ac3a4c65677a3bc7a3d5b1e264fba41178d4ab32"
+  },
+  {
+   "type": "FIX",
+   "url": "https://github.com/kubeflow/pipelines/pull/13127"
+  },
+  {
+   "type": "WEB",
+   "url": "https://github.com/kubeflow/pipelines/releases/tag/2.17.0"
+  }
+ ],
+ "schema_version": "1.3.1",
+ "summary": "Kubeflow Pipelines: SQL injection through unvalidated pagination tokens in Kubeflow Pipelines API server in github.com/kubeflow/pipelines"
+}

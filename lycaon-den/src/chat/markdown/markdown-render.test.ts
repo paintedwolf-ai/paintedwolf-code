@@ -1,10 +1,34 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderMarkdownHtml } from "./markdown-render.ts";
 import {
   buildProseCitationIndex,
   buildProseNavigationIndex,
 } from "./prose-path-opens.ts";
+
+let forceNullSanitizeOnce = false;
+
+vi.mock("isomorphic-dompurify", async (importOriginal) => {
+  const actual = await importOriginal<{
+    default: typeof import("isomorphic-dompurify").default;
+  }>();
+  const real = actual.default;
+  const wrapped = new Proxy(real, {
+    get(target, prop, receiver) {
+      if (prop === "sanitize") {
+        return (...args: Parameters<typeof real.sanitize>) => {
+          if (forceNullSanitizeOnce) {
+            forceNullSanitizeOnce = false;
+            return null;
+          }
+          return target.sanitize(...args);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  return { ...actual, default: wrapped };
+});
 
 const navigation = buildProseNavigationIndex([
   {
@@ -607,5 +631,17 @@ describe("root-addressed tool destinations", () => {
     expect(html).toContain('data-den-source-path="first/a.go"');
     expect(html).toContain('data-den-source-path="second/a.go"');
     expect(html).not.toContain('href="source:');
+  });
+});
+
+describe("sanitizer fail-closed", () => {
+  it("fails closed when DOMPurify.sanitize returns null for a DOM fragment", () => {
+    forceNullSanitizeOnce = true;
+    try {
+      expect(renderMarkdownHtml("<script>alert(1)</script>**hi**")).toBe("");
+    } finally {
+      forceNullSanitizeOnce = false;
+    }
+    expect(renderMarkdownHtml("**hi**")).toContain("<strong>hi</strong>");
   });
 });

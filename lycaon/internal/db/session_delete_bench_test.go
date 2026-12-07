@@ -77,7 +77,7 @@ func assertDeleteSessionTreeFixture(t *testing.T, runCount, chainLen, entryCount
 
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin delete tx", err)
-	_, err = DeleteSessionTree(ctx, tx, benchSessionID)
+	_, _, err = DeleteSessionTreeOnly(ctx, tx, benchSessionID)
 	testutil.FailErr(t, "DeleteSessionTree", err)
 	testutil.FailErr(t, "commit delete tx", tx.Commit())
 
@@ -105,7 +105,7 @@ func BenchmarkDeleteSessionTreeBulkFixture(b *testing.B) {
 		testutil.FailErr(b, "begin delete tx", err)
 		b.StartTimer()
 
-		_, err = DeleteSessionTree(ctx, tx, sessionID)
+		_, _, err = DeleteSessionTreeOnly(ctx, tx, sessionID)
 		testutil.FailErr(b, "DeleteSessionTree", err)
 		testutil.FailErr(b, "commit delete tx", tx.Commit())
 	}

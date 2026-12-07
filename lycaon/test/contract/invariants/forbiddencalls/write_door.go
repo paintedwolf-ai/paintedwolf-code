@@ -90,6 +90,8 @@ var doorExemptions = []invariants.Exemption{
 	{Key: "internal/api/owner_only_posix.go", Reason: "O_EXCL create so the 0600 mode is in force before any byte lands"},
 	{Key: "internal/api/owner_only_windows.go", Reason: "owner-only ACL applied to a freshly created manifest"},
 	{Key: "internal/db/rebuild_copy.go", Reason: "O_EXCL staging database created with 0600 mode before SQLite populates and fseffect exchanges it"},
+	{Key: "internal/db/store_mode_unix.go", Reason: "in-place O_CREATE|O_NOFOLLOW|O_NONBLOCK 0600 pre-open preserving existing SQLite inode and lock identity with no data mutation"},
+	{Key: "internal/db/store_mode_other.go", Reason: "in-place O_CREATE 0600 pre-open preserving existing SQLite inode and lock identity with no data mutation"},
 	{Key: "internal/filelock/filelock.go", Reason: "lock file opened for the flock it carries, not for its contents"},
 	{Key: "internal/launchguard/stage_linux.go", Reason: "/dev/null opened read-write for the detached broker agent's standard streams"},
 	{Key: "internal/packagegeneration/lifetime.go", Reason: "lock file opened for the flock it carries, not for its contents"},

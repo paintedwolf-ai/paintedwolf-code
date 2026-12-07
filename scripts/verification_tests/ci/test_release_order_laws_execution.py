@@ -107,6 +107,17 @@ class ReleaseGateLaws(unittest.TestCase):
             self.assertTrue(truthy(evaluate(step.condition or "success()", built, "failure")))
             self.assertFalse(step.continues)
 
+    def test_qualification_static_provisions_bundled_git_before_compatibility_check(self):
+        steps = workflow("qualification").jobs["static"].steps
+        fetch_indices = [index for index, step in enumerate(steps) if "gitengine:fetch" in step.tasks()]
+        compat_indices = [index for index, step in enumerate(steps)
+                          if step.invokes("release:preflight", "--compatibility-only")]
+        self.assertTrue(fetch_indices, "qualification static job must provision bundled git via gitengine:fetch")
+        self.assertTrue(compat_indices, "qualification static job must run release:preflight --compatibility-only")
+        self.assertLess(min(fetch_indices), min(compat_indices))
+        for index in fetch_indices + compat_indices:
+            self.assertEqual((steps[index].condition, steps[index].continues), ("", False))
+
 
 class ReleaseCheckoutLaws(unittest.TestCase):
     def test_every_checkout_binds_the_selected_source_or_its_trusted_controller(self):

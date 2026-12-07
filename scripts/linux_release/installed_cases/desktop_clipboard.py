@@ -12,6 +12,7 @@ import time
 from .app import InstalledApp, session_environment
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .records import CaseFailed, CaseUnavailable, retain
+from .x11 import ownership as _x11_ownership
 
 _ONBOARDING_LAYOUT_LABELS = ("Files and chat", "Chat only")
 _ONBOARDING_SKIP_LABELS = (
@@ -69,70 +70,21 @@ def _set_x11_clipboard(text: str, env: dict[str, str], xclip_bin: str) -> None:
 
 
 def _descendant_pids(root_pids: list[int], proc_root: Path = Path("/proc")) -> list[int]:
-    children: dict[int, list[int]] = {}
-    try:
-        entries = list(proc_root.iterdir())
-    except OSError:
-        entries = []
-    for entry in entries:
-        if not entry.name.isdigit():
-            continue
-        try:
-            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
-            rparen = stat.rfind(")")
-            if rparen < 0:
-                continue
-            fields = stat[rparen + 2 :].split()
-            if len(fields) < 2:
-                continue
-            pid = int(entry.name)
-            ppid = int(fields[1])
-            children.setdefault(ppid, []).append(pid)
-        except (OSError, ValueError):
-            continue
-    ordered: list[int] = []
-    seen: set[int] = set()
-    queue = [pid for pid in root_pids if isinstance(pid, int) and pid > 0]
-    while queue:
-        pid = queue.pop(0)
-        if pid in seen:
-            continue
-        seen.add(pid)
-        ordered.append(pid)
-        for child in sorted(children.get(pid, ())):
-            if child not in seen:
-                queue.append(child)
-    return ordered
+    return _x11_ownership.descendant_pids(root_pids, proc_root=proc_root)
 
 
-def _find_x11_window_ids(
-    env: dict[str, str], xdotool_bin: str, pids: list[int]
-) -> list[str]:
-    found: list[str] = []
-    seen: set[int] = set()
-    for pid in _descendant_pids(pids):
-        result = subprocess.run(
-            [xdotool_bin, "search", "--onlyvisible", "--pid", str(pid)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            timeout=5,
-            check=False,
-        )
-        if result.returncode == 0:
-            for line in result.stdout.decode("utf-8", errors="replace").splitlines():
-                wid = line.strip()
-                wid_int = _normalize_x11_window_id(wid)
-                if wid and wid_int is not None and wid_int not in seen:
-                    seen.add(wid_int)
-                    found.append(wid)
-    return found
+def _x11_window_local_client_pid(env: dict[str, str], wid: str) -> int | None:
+    return _x11_ownership.x11_window_local_client_pid(env, wid, run=subprocess.run)
 
 
-def _find_x11_window_id(
-    env: dict[str, str], xdotool_bin: str, pids: list[int]
-) -> str | None:
+def _find_x11_window_ids(env: dict[str, str], xdotool_bin: str, pids: list[int]) -> list[str]:
+    candidates, _, _ = _x11_ownership.find_x11_window_ids(
+        env, xdotool_bin, pids=pids, descendants_fn=_descendant_pids, run=subprocess.run
+    )
+    return [wid for wid in candidates if _normalize_x11_window_id(wid) is not None]
+
+
+def _find_x11_window_id(env: dict[str, str], xdotool_bin: str, pids: list[int]) -> str | None:
     wids = _find_x11_window_ids(env, xdotool_bin, pids)
     return wids[0] if wids else None
 
@@ -140,78 +92,20 @@ def _find_x11_window_id(
 def _read_x11_clipboard(env: dict[str, str], xclip_bin: str) -> str:
     result = subprocess.run(
         [xclip_bin, "-selection", "clipboard", "-o"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env,
-        timeout=5,
-        check=False,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=5, check=False,
     )
-    if result.returncode != 0:
-        return ""
-    return result.stdout.decode("utf-8", errors="replace")
+    return "" if result.returncode != 0 else result.stdout.decode("utf-8", errors="replace")
 
 
 def _normalize_x11_window_id(raw: str | None) -> int | None:
-    if not raw:
+    if not raw or not raw.strip():
         return None
-    stripped = raw.strip()
-    if not stripped:
-        return None
-    token = stripped.splitlines()[0].strip()
-    if not token:
-        return None
+    token = raw.strip().splitlines()[0].strip()
     try:
         wid = int(token, 0)
     except ValueError:
         return None
     return wid if wid > 0 else None
-
-
-def _active_x11_window_ids(env: dict[str, str], xdotool_bin: str) -> list[int]:
-    active: list[int] = []
-    for query in ("getactivewindow", "getwindowfocus"):
-        res = subprocess.run(
-            [xdotool_bin, query],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=env,
-            timeout=5,
-            check=False,
-        )
-        if res.returncode == 0:
-            wid = _normalize_x11_window_id(res.stdout.decode("utf-8", errors="replace"))
-            if wid is not None and wid not in active:
-                active.append(wid)
-    return active
-
-
-def _active_x11_window_id(env: dict[str, str], xdotool_bin: str) -> int | None:
-    active = _active_x11_window_ids(env, xdotool_bin)
-    return active[0] if active else None
-
-
-def _x11_window_pid(env: dict[str, str], xdotool_bin: str, wid: int) -> int | None:
-    res = subprocess.run(
-        [xdotool_bin, "getwindowpid", str(wid)],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        env=env,
-        timeout=5,
-        check=False,
-    )
-    if res.returncode != 0:
-        return None
-    token = res.stdout.decode("utf-8", errors="replace").strip().splitlines()
-    if not token:
-        return None
-    try:
-        pid = int(token[0].strip())
-    except ValueError:
-        return None
-    return pid if pid > 0 else None
 
 
 def _match_owned_active_x11_window(
@@ -237,11 +131,22 @@ def _match_owned_active_x11_window(
         wid = _normalize_x11_window_id(res.stdout.decode("utf-8", errors="replace"))
         if wid is None:
             continue
-        if wid == target_wid_int or (allowed_wids and wid in allowed_wids):
+        if allowed_wids is not None:
+            if wid not in allowed_wids:
+                return None
+            if owned_pids:
+                status = _x11_ownership.x11_window_ownership_status(
+                    env, str(wid), set(), owned_pids, local_pid_fn=_x11_window_local_client_pid
+                )
+                return wid if status == "owned" else None
+            return wid
+        if owned_pids is None and wid == target_wid_int:
             return wid
         if owned_pids:
-            pid = _x11_window_pid(env, xdotool_bin, wid)
-            if pid is not None and pid in owned_pids:
+            status = _x11_ownership.x11_window_ownership_status(
+                env, str(wid), set(), owned_pids, local_pid_fn=_x11_window_local_client_pid
+            )
+            if status == "owned":
                 return wid
         # Authoritative active/focused X11 window is foreign or unapproved:
         # never fall through to getwindowfocus after getactivewindow reported a window.
@@ -315,40 +220,60 @@ def _activate_x11_window(
     pids: list[int] | None = None,
 ) -> str:
     candidate_wids: list[str] = []
-    # When window_id is explicitly pinned, require that exact window rather than
-    # accepting an arbitrary sibling window of the same PID.
-    owned_pids: set[int] | None = None
+    # When window_id is explicitly pinned, require that exact window AND still verify
+    # authoritative XRes ownership whenever owned PID evidence is available.
+    owned_pids: set[int] | None = set(_descendant_pids(pids)) if pids else None
+    pinned_wids: set[int] = set()
     if window_id:
         candidate_wids = [window_id]
+        pinned_int = _normalize_x11_window_id(window_id)
+        if pinned_int is not None:
+            pinned_wids.add(pinned_int)
     elif pids:
-        owned_pids = set(_descendant_pids(pids))
         candidate_wids = _find_x11_window_ids(env, xdotool_bin, pids)
     if not candidate_wids:
         raise CaseUnavailable("installed-app-x11-window-unavailable")
-    allowed_wids = {
-        wid_int
-        for wid_int in (_normalize_x11_window_id(w) for w in candidate_wids)
-        if wid_int is not None
-    }
-    if not allowed_wids:
-        raise CaseUnavailable("installed-app-x11-window-unavailable")
 
+    _x11_ownership.dismiss_gnome_shell_overview(env, run=subprocess.run)
+    pinned_strs = {str(w) for w in pinned_wids}
+    saw_xres_unavailable = False
+    saw_owned_candidate = False
     last_activation_error: CaseUnavailable | None = None
-    for target_wid in candidate_wids:
-        target_wid_int = _normalize_x11_window_id(target_wid)
-        if target_wid_int is None:
-            continue
-        act = subprocess.run(
-            [xdotool_bin, "windowactivate", "--sync", target_wid],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            env=env,
-            timeout=5,
-            check=False,
-        )
-        if act.returncode != 0:
-            # Bare Xvfb without an EWMH WM lacks _NET_ACTIVE_WINDOW; fall back to windowfocus.
+    tried_strs: set[str] = set()
+
+    def _try_wids(wids: list[str]) -> str | None:
+        nonlocal saw_xres_unavailable, saw_owned_candidate, last_activation_error
+        for target_wid in wids:
+            tried_strs.add(target_wid)
+            target_wid_int = _normalize_x11_window_id(target_wid)
+            if target_wid_int is None:
+                continue
+            status = _x11_ownership.x11_window_ownership_status(
+                env, str(target_wid_int), pinned_strs, owned_pids or set(),
+                local_pid_fn=_x11_window_local_client_pid,
+            )
+            if status != "owned":
+                if status == "xres-unavailable":
+                    saw_xres_unavailable = True
+                continue
+            saw_owned_candidate = True
+            act = subprocess.run(
+                [xdotool_bin, "windowactivate", "--sync", target_wid],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                env=env,
+                timeout=5,
+                check=False,
+            )
+            if act.returncode == 0:
+                matched = _match_owned_active_x11_window(
+                    env, xdotool_bin, target_wid_int, allowed_wids=pinned_wids or None, owned_pids=owned_pids
+                )
+                if matched is not None:
+                    return target_wid if matched == target_wid_int else str(matched)
+            # Fall back to windowfocus --sync both when windowactivate fails and when
+            # windowactivate exits 0 without moving focus (e.g. Mutter focus stealing).
             foc = subprocess.run(
                 [xdotool_bin, "windowfocus", "--sync", target_wid],
                 stdin=subprocess.DEVNULL,
@@ -359,15 +284,31 @@ def _activate_x11_window(
                 check=False,
             )
             if foc.returncode != 0:
-                last_activation_error = CaseUnavailable(
-                    f"installed-app-x11-window-activation-failed: activate_rc={act.returncode} focus_rc={foc.returncode}"
-                )
+                if act.returncode != 0:
+                    last_activation_error = CaseUnavailable(
+                        f"installed-app-x11-window-activation-failed: activate_rc={act.returncode} focus_rc={foc.returncode}"
+                    )
                 continue
-        matched = _match_owned_active_x11_window(
-            env, xdotool_bin, target_wid_int, allowed_wids=allowed_wids, owned_pids=owned_pids
+            matched = _match_owned_active_x11_window(
+                env, xdotool_bin, target_wid_int, allowed_wids=pinned_wids or None, owned_pids=owned_pids
+            )
+            if matched is not None:
+                return target_wid if matched == target_wid_int else str(matched)
+        return None
+
+    activated = _try_wids(candidate_wids)
+    if activated is not None:
+        return activated
+    if not pinned_wids and not saw_owned_candidate:
+        fallback_wids = _x11_ownership.find_x11_class_window_ids(
+            env, xdotool_bin, exclude=tried_strs, run=subprocess.run
         )
-        if matched is not None:
-            return target_wid if matched == target_wid_int else str(matched)
+        if fallback_wids:
+            activated = _try_wids(fallback_wids)
+            if activated is not None:
+                return activated
+    if saw_xres_unavailable and not saw_owned_candidate:
+        raise CaseUnavailable("installed-app-x11-xres-unavailable")
     if last_activation_error is not None:
         raise last_activation_error
     raise CaseUnavailable("installed-app-x11-window-not-active")
@@ -409,7 +350,13 @@ def _send_paste_keystroke(
             raise CaseUnavailable(
                 f"xdotool-composer-click-failed: rc={click_res.returncode} stderr={click_res.stderr[:200]!r}"
             )
-    _require_active_x11_window(env, xdotool_bin, target_wid)
+    owned_pids = set(_descendant_pids(pids)) if pids else None
+    target_int = _normalize_x11_window_id(target_wid)
+    _require_active_x11_window(
+        env, xdotool_bin, target_wid,
+        allowed_wids={target_int} if target_int is not None else None,
+        owned_pids=owned_pids,
+    )
     if focus_state_callback is not None and focus_state_callback() is False:
         raise CaseFailed("installed app composer is not focused before keyboard paste")
     result = subprocess.run(
@@ -506,8 +453,14 @@ def _readback_pasted_via_app_copy(
             raise CaseUnavailable(
                 f"xdotool-composer-click-failed: rc={click_res.returncode} stderr={click_res.stderr[:200]!r}"
             )
+    owned_pids = set(_descendant_pids(pids)) if pids else None
+    target_int = _normalize_x11_window_id(target_wid)
     for key_combo in ("ctrl+a", "ctrl+c"):
-        _require_active_x11_window(env, xdotool_bin, target_wid)
+        _require_active_x11_window(
+            env, xdotool_bin, target_wid,
+            allowed_wids={target_int} if target_int is not None else None,
+            owned_pids=owned_pids,
+        )
         if _composer_has_atspi_focus(ui, composer) is False:
             return "", False
         res = subprocess.run(

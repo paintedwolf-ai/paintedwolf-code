@@ -6,11 +6,12 @@
      {
       "path": "os",
       "symbols": [
-       "File.ReadDir",
-       "File.Readdir",
-       "ReadDir",
-       "dirFS.ReadDir",
-       "rootFS.ReadDir"
+       "OpenInRoot",
+       "Root.Open",
+       "Root.ReadFile",
+       "rootFS.Open",
+       "rootFS.ReadDir",
+       "rootFS.ReadFile"
       ]
      }
     ]
@@ -54,7 +55,7 @@
  },
  "details": "On Unix platforms, when listing the contents of a directory using File.ReadDir or File.Readdir the returned FileInfo could reference a file outside of the Root in which the File was opened.\n\nThe impact of this escape is limited to reading metadata provided by lstat from arbitrary locations on the filesystem without permitting reading or writing files outside the root.",
  "id": "GO-2026-4602",
- "modified": "2026-03-06T21:03:42Z",
+ "modified": "2026-11-23T20:03:16Z",
  "published": "2026-03-06T21:03:42Z",
  "references": [
   {

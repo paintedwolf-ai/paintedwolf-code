@@ -23,7 +23,7 @@ DESKTOP_PARENTS = tuple(Path('/usr/share') / part for part in (
     'icons/hicolor/128x128', 'icons/hicolor/128x128/apps',
     'icons/hicolor/256x256', 'icons/hicolor/256x256/apps'))
 PACKAGES = ['gdm3', 'gnome-session', 'gnome-shell', 'gnome-settings-daemon', 'gnome-keyring',
-            'at-spi2-core', 'python3-pyatspi', 'python3-yaml', 'dbus-x11', 'xclip', 'xdotool',
+            'at-spi2-core', 'python3-pyatspi', 'python3-yaml', 'dbus-x11', 'xclip', 'xdotool', 'libxres1',
             'xserver-xorg-core',
             'xserver-xorg-video-dummy', 'xserver-xorg-input-libinput', 'x11-xserver-utils',
             'libgl1-mesa-dri', 'mesa-utils', 'fonts-dejavu-core', 'libglib2.0-bin', 'xauth']
@@ -58,6 +58,9 @@ idle-activation-enabled=false
 
 [org.gnome.desktop.lockdown]
 disable-lock-screen=true
+
+[org.gnome.shell]
+welcome-dialog-last-shown-version='9999999999'
 '''
 
 
@@ -208,7 +211,8 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
             raw = run(['runuser', '-u', USER, '--', 'env',
                        'HOME=' + str(home), 'PYTHONPATH=' + str(controller / 'scripts'), '/usr/bin/python3', '-c', probe], timeout=15, cwd=home)
             session = json.loads(raw)
-            if session.get('Type') == 'x11' and session.get('Active') == 'yes':
+            if (session.get('Type') == 'x11' and session.get('Active') == 'yes'
+                    and session.get('User') == str(account.pw_uid)):
                 break
         except (OSError, subprocess.TimeoutExpired, ValueError):
             pass
@@ -242,8 +246,30 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
              '--method', 'org.gnome.ScreenSaver.SetActive', 'false'], timeout=15, cwd=home)
     except (OSError, subprocess.SubprocessError):
         pass
+    try:
+        run([*user_session_env, 'gdbus', 'call', '--session',
+             '--dest', 'org.gnome.Shell',
+             '--object-path', '/org/gnome/Shell',
+             '--method', 'org.freedesktop.DBus.Properties.Set',
+             'org.gnome.Shell', 'OverviewActive', '<false>'], timeout=15, cwd=home)
+        overview_active = run(
+            [*user_session_env, 'gdbus', 'call', '--session',
+             '--dest', 'org.gnome.Shell',
+             '--object-path', '/org/gnome/Shell',
+             '--method', 'org.freedesktop.DBus.Properties.Get',
+             'org.gnome.Shell', 'OverviewActive'], timeout=15, cwd=home
+        ).decode(errors='replace').strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        raise OSError('hosted GNOME startup Overview dismissal failed') from error
+    if overview_active != '(<false>,)':
+        raise OSError(f'hosted GNOME startup Overview remained active: {overview_active}')
     session_id = session.get('id')
-    session_lock_state: dict[str, object] = {'session_id': session_id, 'locked_hint': None, 'screensaver_active': None}
+    session_lock_state: dict[str, object] = {
+        'session_id': session_id,
+        'locked_hint': None,
+        'screensaver_active': None,
+        'overview_active': overview_active,
+    }
     if isinstance(session_id, str) and session_id:
         run(['loginctl', 'unlock-session', session_id], timeout=15)
         try:

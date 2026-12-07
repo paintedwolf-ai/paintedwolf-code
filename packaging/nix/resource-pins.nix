@@ -2,7 +2,7 @@
 let
   fingerprints = {
     "lycaon/config/gitengine/pin.yaml" = "c93afb1ae736d03504df78ff36b4e8a6979c04b87b88e0133810cd474372c127";
-    "lycaon/config/runtime/ocrengine/pin.yaml" = "4d4b2645f091ab1f02c8920c5043c68fd53d5bde7b4e6ff0fafb1942a1e82d6f";
+    "lycaon/config/runtime/ocrengine/pin.yaml" = "ba93db87f0dd1e9203b6b7cdce87778eadffa8375392c45f0ad544133b06024b";
     "lycaon/internal/browserengine/chrome_pin.go" = "051dcbd662384c9ba772a5331ef48574528ab6197f6c49139cefce56aae3c072";
     "lycaon/internal/decide/bialy/models.go" = "e1d59b931389b1b8edd1dd54a497eb9fde89476ca62742e8087d7a9e1d0d59b9";
     "lycaon/config/runtime/scanners/bundled-manifest.yaml" = "df0565f03d60c4aaffaef3f8647da63293fe683c7cc1792d7e1f5ad71c6e19b9";
@@ -14,7 +14,7 @@ let
       chromePlatform = "linux64";
       browserSHA256 = "a471489f6d63a8bf235009d2a74f4465e9adff3c79eb8620602775a284b999af";
       gitSHA256 = "3f697fcd7a5cc288ddaef8cf40c085a0e597b47add5418b4610c0b80eeb0c522";
-      ocrSHA256 = "7104c62a1a43d72840c522433bbf60bed0618f223480b0628603f439c5444f06";
+      ocrSHA256 = "5644e7edaaf23bb0dbca57e59a5888c9ed93668fc4e2793c2a5a14c5ce2d740e";
       scannerSHA256 = "3f475535a937edae0ad2429f3720af509c45365a7858925f04f6e92656bd5d61";
     };
     aarch64-linux = {
@@ -23,7 +23,7 @@ let
       chromePlatform = "linux-arm64";
       browserSHA256 = "efa5fb5763113b9ef27ca815ec53550e20626c033681a59a7f00bbbde7a59bcd";
       gitSHA256 = "ac29e31fbe2370a26bb0c56832b8b7cf847b3db8a933f12fa78937fd848a94ca";
-      ocrSHA256 = "be02c0c80ff58b2f7ffe8167da483fa4603ea197ce57667ecb9204641c6bcbd4";
+      ocrSHA256 = "735879c7e6d139f6ef40e36b28a132595b51dd7432d688a5790ce6cc52bcf61c";
       scannerSHA256 = "c10664d83045aecded510387fff078ceb53d3ff2f56f53f24e42ba3a74080d2a";
     };
   };
@@ -37,7 +37,7 @@ platforms.${system} // {
   gitVersion = "2.56.1";
   gitBuild = "paintedwolf.1";
   lfsVersion = "3.8.1";
-  ocrVersion = "5.5.3+paintedwolf.1";
+  ocrVersion = "5.5.5+paintedwolf.1";
   ocrData = {
     repository = "tesseract-ocr/tessdata_fast";
     revision = "87416418657359cb625c412a48b6e1d6d41c29bd";

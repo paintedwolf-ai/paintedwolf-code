@@ -11,6 +11,9 @@
      "events": [
       {
        "introduced": "0"
+      },
+      {
+       "fixed": "1.18.0"
       }
      ],
      "type": "SEMVER"
@@ -22,12 +25,12 @@
   "GHSA-qr4g-8hrp-c4rw"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-5594"
  },
  "details": "Kyverno has unrestricted outbound requests in Kyverno apiCall enabling SSRF in github.com/kyverno/kyverno",
  "id": "GO-2026-5594",
- "modified": "2026-06-25T22:34:34Z",
+ "modified": "2026-11-23T20:03:54Z",
  "published": "2026-06-25T22:34:34Z",
  "references": [
   {

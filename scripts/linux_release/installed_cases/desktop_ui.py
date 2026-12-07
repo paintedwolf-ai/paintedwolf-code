@@ -10,6 +10,7 @@ import time
 from scripts.harness import atspi_client
 from .app import process_identity, session_environment
 from .records import CaseFailed, CaseUnavailable
+from .x11 import ownership as _x11_ownership
 
 
 class _InventoryChanged(Exception):
@@ -141,7 +142,11 @@ class DesktopUI:
                     'limits': {'visited': 4096, 'depth': 64, 'child_count': 1024}}}
                 raise error
             yield node
-            pending.extend((node[index], depth + 1) for index in range(count))
+            for index in range(count):
+                try:
+                    pending.append((node[index], depth + 1))
+                except IndexError:
+                    continue
 
     def _dialog_roots(self, window, dialog_name: str, deadline: float):
         for node in self.descendants(window, deadline):
@@ -226,6 +231,20 @@ class DesktopUI:
         except Exception:
             raise CaseUnavailable('normal-native-button-action-unavailable') from None
 
+    @staticmethod
+    def _same_accessible(left, right) -> bool:
+        if left is right:
+            return True
+        left_path = getattr(left, 'path', None)
+        right_path = getattr(right, 'path', None)
+        if isinstance(left_path, str) and left_path and left_path == right_path:
+            left_app = getattr(left, 'app', None)
+            right_app = getattr(right, 'app', None)
+            if left_app is not None and right_app is not None:
+                return left_app == right_app
+            return True
+        return False
+
     def _entry_has_focus(
         self,
         role: int,
@@ -233,8 +252,9 @@ class DesktopUI:
         identity: dict,
         *,
         require_showing: bool,
-        dialog_name: str,
+        dialog_name: str | None,
         deadline: float,
+        node=None,
     ) -> bool:
         state_focused = getattr(self.api, 'STATE_FOCUSED', None)
         if state_focused is None or self.app.process.poll() is not None:
@@ -242,21 +262,46 @@ class DesktopUI:
         try:
             if process_identity(identity['pid']) != identity or not owned_process(identity['pid'], self.app):
                 return False
-            matches = []
+            name_matches = []
+            same_node_matches = []
             for win_identity, window in self.windows(deadline):
                 if win_identity != identity:
                     continue
-                for root in self._dialog_roots(window, dialog_name, deadline):
+                roots = (
+                    self._dialog_roots(window, dialog_name, deadline)
+                    if dialog_name is not None
+                    else (window,)
+                )
+                for root in roots:
                     for candidate in self.descendants(root, deadline):
-                        if (
-                            candidate.getRole() == role
-                            and candidate.name == name
-                            and self.visible(candidate, require_showing=require_showing)
-                        ):
-                            matches.append(candidate)
-            if len(matches) != 1:
+                        if candidate.getRole() != role or not self.visible(candidate, require_showing=require_showing):
+                            continue
+                        if candidate.name == name:
+                            name_matches.append(candidate)
+                        if node is not None and self._same_accessible(candidate, node):
+                            same_node_matches.append(candidate)
+            if len(name_matches) > 1:
                 return False
-            if not matches[0].getState().contains(state_focused):
+            if node is not None:
+                # Re-identify the exact accessible object within the current owned window/dialog
+                # so WebKitGTK accessible-name recomputation after BackSpace stays bound to it.
+                if len(same_node_matches) != 1:
+                    return False
+                if len(name_matches) == 1 and not self._same_accessible(name_matches[0], node):
+                    return False
+                target = same_node_matches[0]
+            else:
+                if len(name_matches) != 1:
+                    return False
+                target = name_matches[0]
+            target_state = target.getState()
+            if not target_state.contains(state_focused):
+                return False
+            state_read_only = getattr(self.api, 'STATE_READ_ONLY', None)
+            if state_read_only is not None and target_state.contains(state_read_only):
+                return False
+            state_editable = getattr(self.api, 'STATE_EDITABLE', None)
+            if state_editable is not None and not target_state.contains(state_editable):
                 return False
             return process_identity(identity['pid']) == identity and owned_process(identity['pid'], self.app)
         except Exception:
@@ -269,8 +314,9 @@ class DesktopUI:
         identity: dict,
         *,
         require_showing: bool,
-        dialog_name: str,
+        dialog_name: str | None,
         timeout: float = 0.5,
+        node=None,
     ) -> bool:
         deadline = time.monotonic() + timeout
         scan_deadline = deadline + 2.0
@@ -282,6 +328,7 @@ class DesktopUI:
                 require_showing=require_showing,
                 dialog_name=dialog_name,
                 deadline=scan_deadline,
+                node=node,
             ):
                 return True
             if time.monotonic() >= deadline:
@@ -290,43 +337,11 @@ class DesktopUI:
 
     @staticmethod
     def _descendant_pids(root_pids: list[int], proc_root: Path = Path('/proc')) -> list[int]:
-        children: dict[int, list[int]] = {}
-        try:
-            entries = list(proc_root.iterdir())
-        except OSError:
-            entries = []
-        for entry in entries:
-            if not entry.name.isdigit():
-                continue
-            try:
-                stat = (entry / 'stat').read_text(encoding='utf-8', errors='replace')
-                rparen = stat.rfind(')')
-                if rparen < 0:
-                    continue
-                fields = stat[rparen + 2:].split()
-                if len(fields) < 2:
-                    continue
-                children.setdefault(int(fields[1]), []).append(int(entry.name))
-            except (OSError, ValueError):
-                continue
-        ordered: list[int] = []
-        seen: set[int] = set()
-        queue = [pid for pid in root_pids if isinstance(pid, int) and pid > 0]
-        while queue:
-            pid = queue.pop(0)
-            if pid in seen:
-                continue
-            seen.add(pid)
-            ordered.append(pid)
-            for child in sorted(children.get(pid, ())):
-                if child not in seen:
-                    queue.append(child)
-        return ordered
+        return _x11_ownership.descendant_pids(root_pids, proc_root=proc_root)
 
     @staticmethod
     def _decode_stdout(res) -> str:
-        raw_out = getattr(res, 'stdout', b'') or b''
-        return raw_out.decode('utf-8', errors='replace') if isinstance(raw_out, bytes) else str(raw_out)
+        return _x11_ownership.decode_stdout(res)
 
     def _x11_session_env(self) -> dict[str, str] | None:
         session = getattr(self.app, 'observations', {}).get('session', {})
@@ -360,29 +375,48 @@ class DesktopUI:
         env['LC_ALL'] = 'C'
         return env
 
+    _APP_X11_SEARCH_ARGS = _x11_ownership.APP_X11_SEARCH_ARGS
+    _XRES_LOCAL_PID_HELPER = _x11_ownership.XRES_LOCAL_PID_HELPER
+
     @classmethod
     def _active_x11_window(cls, env: dict[str, str], xdotool_bin: str) -> str | None:
-        for subcmd in ('getactivewindow', 'getwindowfocus'):
-            try:
-                res = subprocess.run(
-                    [xdotool_bin, subcmd],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    env=env, timeout=5, check=False,
-                )
-            except (OSError, subprocess.SubprocessError):
-                continue
-            if res.returncode == 0:
-                wid = cls._decode_stdout(res).strip()
-                if wid and wid != '0':
-                    return wid
-        return None
+        return _x11_ownership.active_x11_window(env, xdotool_bin, run=subprocess.run)
+
+    @classmethod
+    def _x11_window_local_client_pid(cls, env: dict[str, str], wid: str) -> int | None:
+        return _x11_ownership.x11_window_local_client_pid(env, wid, run=subprocess.run)
+
+    @classmethod
+    def _x11_window_ownership_status(
+        cls, env: dict[str, str], wid: str, pinned_wids: set[str], owned_pids: set[int],
+    ) -> str:
+        return _x11_ownership.x11_window_ownership_status(
+            env, wid, pinned_wids, owned_pids, local_pid_fn=cls._x11_window_local_client_pid,
+        )
+
+    @classmethod
+    def _x11_window_is_owned_wid(
+        cls, env: dict[str, str], xdotool_bin: str, wid: str, pinned_wids: set[str], owned_pids: set[int],
+    ) -> bool:
+        return cls._x11_window_ownership_status(env, wid, pinned_wids, owned_pids) == 'owned'
+
+    @classmethod
+    def _find_x11_class_window_ids(
+        cls, env: dict[str, str], xdotool_bin: str, *, exclude: set[str] | None = None,
+    ) -> list[str]:
+        return _x11_ownership.find_x11_class_window_ids(env, xdotool_bin, exclude=exclude, run=subprocess.run)
+
+    @classmethod
+    def _find_x11_window_ids(
+        cls, env: dict[str, str], xdotool_bin: str, *, window_id: str | None = None, pids: list[int] | None = None,
+    ) -> tuple[list[str], set[str], set[int]]:
+        return _x11_ownership.find_x11_window_ids(
+            env, xdotool_bin, window_id=window_id, pids=pids,
+            descendants_fn=cls._descendant_pids, run=subprocess.run,
+        )
 
     def _x11_window_is_owned_active(
-        self,
-        env: dict[str, str],
-        xdotool_bin: str,
-        expected_wid: str,
-        identity: dict,
+        self, env: dict[str, str], xdotool_bin: str, expected_wid: str, identity: dict,
     ) -> bool:
         if not expected_wid or expected_wid == '0' or self.app.process.poll() is not None:
             return False
@@ -392,99 +426,45 @@ class DesktopUI:
             active_wid = self._active_x11_window(env, xdotool_bin)
             if active_wid != expected_wid:
                 return False
+            candidate_pids = [
+                pid for pid in (
+                    identity.get('pid'),
+                    getattr(getattr(self.app, 'process', None), 'pid', None),
+                )
+                if isinstance(pid, int) and pid > 0
+            ]
+            owned_pids = set(self._descendant_pids(candidate_pids)) if candidate_pids else set()
+            if owned_pids and self._x11_window_ownership_status(env, active_wid, set(), owned_pids) != 'owned':
+                return False
             return process_identity(identity['pid']) == identity and owned_process(identity['pid'], self.app)
         except Exception:
             return False
 
     @classmethod
-    def _x11_point_in_window(
-        cls,
-        env: dict[str, str],
-        xdotool_bin: str,
-        window_id: str,
-        x: int,
-        y: int,
-    ) -> bool:
-        try:
-            res = subprocess.run(
-                [xdotool_bin, 'getwindowgeometry', '--shell', window_id],
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                env=env, timeout=5, check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return False
-        if res.returncode != 0:
-            return False
-        geom: dict[str, str] = {}
-        for line in cls._decode_stdout(res).splitlines():
-            key, sep, val = line.partition('=')
-            if sep:
-                geom[key.strip()] = val.strip()
-        if 'WINDOW' in geom and geom['WINDOW'] != window_id:
-            return False
-        try:
-            wx = int(geom['X'])
-            wy = int(geom['Y'])
-            ww = int(geom['WIDTH'])
-            wh = int(geom['HEIGHT'])
-        except (KeyError, ValueError):
-            return False
-        return ww > 0 and wh > 0 and wx <= x < wx + ww and wy <= y < wy + wh
+    def _x11_point_in_window(cls, env: dict[str, str], xdotool_bin: str, window_id: str, x: int, y: int) -> bool:
+        return _x11_ownership.x11_point_in_window(env, xdotool_bin, window_id, x, y, run=subprocess.run)
+
+    @classmethod
+    def _activate_x11_window_with_reason(
+        cls, env: dict[str, str], xdotool_bin: str, *,
+        window_id: str | None = None, pids: list[int] | None = None, diag: dict | None = None,
+    ) -> tuple[str | None, str | None]:
+        return _x11_ownership.activate_x11_window_with_reason(
+            env, xdotool_bin, window_id=window_id, pids=pids,
+            find_fn=cls._find_x11_window_ids,
+            class_find_fn=cls._find_x11_class_window_ids,
+            ownership_fn=cls._x11_window_ownership_status,
+            active_fn=cls._active_x11_window,
+            run=subprocess.run,
+            diag=diag,
+        )
 
     @classmethod
     def _activate_x11_window(
-        cls,
-        env: dict[str, str],
-        xdotool_bin: str,
-        *,
-        window_id: str | None = None,
-        pids: list[int] | None = None,
+        cls, env: dict[str, str], xdotool_bin: str, *, window_id: str | None = None, pids: list[int] | None = None,
     ) -> str | None:
-        candidate_wids: list[str] = []
-        if isinstance(window_id, str) and window_id.strip() and window_id.strip() != '0':
-            candidate_wids.append(window_id.strip())
-        elif pids:
-            for pid in cls._descendant_pids(pids):
-                try:
-                    res = subprocess.run(
-                        [xdotool_bin, 'search', '--onlyvisible', '--pid', str(pid)],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                        env=env, timeout=5, check=False,
-                    )
-                except (OSError, subprocess.SubprocessError):
-                    continue
-                if res.returncode == 0:
-                    for line in cls._decode_stdout(res).splitlines():
-                        wid = line.strip()
-                        if wid and wid != '0' and wid not in candidate_wids:
-                            candidate_wids.append(wid)
-        if not candidate_wids:
-            return None
-        for target_wid in candidate_wids:
-            activated = False
-            try:
-                act = subprocess.run(
-                    [xdotool_bin, 'windowactivate', '--sync', target_wid],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                    env=env, timeout=5, check=False,
-                )
-                if act.returncode == 0:
-                    activated = True
-                else:
-                    foc = subprocess.run(
-                        [xdotool_bin, 'windowfocus', '--sync', target_wid],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                        env=env, timeout=5, check=False,
-                    )
-                    activated = foc.returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                continue
-            if not activated:
-                continue
-            active_wid = cls._active_x11_window(env, xdotool_bin)
-            if active_wid == target_wid:
-                return target_wid
-        return None
+        wid, _ = cls._activate_x11_window_with_reason(env, xdotool_bin, window_id=window_id, pids=pids)
+        return wid
 
     def _fill_via_keyboard_fallback(
         self,
@@ -495,7 +475,7 @@ class DesktopUI:
         name: str,
         identity: dict,
         require_showing: bool,
-        dialog_name: str,
+        dialog_name: str | None,
     ) -> str | None:
         if getattr(self.api, 'STATE_FOCUSED', None) is None:
             return 'focus-state-unavailable'
@@ -513,12 +493,18 @@ class DesktopUI:
             )
             if isinstance(pid, int) and pid > 0
         ]
-        owned_wid = self._activate_x11_window(
+        act_diag: dict = {}
+        owned_wid, act_error = self._activate_x11_window_with_reason(
             env, xdotool_bin,
             window_id=identity.get('window_id'),
             pids=candidate_pids,
+            diag=act_diag,
         )
-        if not owned_wid or not self._x11_window_is_owned_active(env, xdotool_bin, owned_wid, identity):
+        self._last_x11_activation_diag = act_diag or None
+        if not owned_wid:
+            return act_error or 'x11-window-activation-failed'
+        if not self._x11_window_is_owned_active(env, xdotool_bin, owned_wid, identity):
+            act_diag['active_wid'] = self._active_x11_window(env, xdotool_bin)
             return 'x11-window-activation-failed'
         try:
             comp = node.queryComponent()
@@ -530,7 +516,7 @@ class DesktopUI:
             except Exception:
                 pass
         focused = self._wait_for_entry_focus(
-            role, name, identity, require_showing=require_showing, dialog_name=dialog_name,
+            role, name, identity, require_showing=require_showing, dialog_name=dialog_name, node=node,
         )
         if not focused and comp is not None:
             try:
@@ -550,7 +536,8 @@ class DesktopUI:
                         )
                         if click_res.returncode == 0:
                             focused = self._wait_for_entry_focus(
-                                role, name, identity, require_showing=require_showing, dialog_name=dialog_name,
+                                role, name, identity, require_showing=require_showing,
+                                dialog_name=dialog_name, node=node,
                             )
             except Exception:
                 pass
@@ -572,6 +559,7 @@ class DesktopUI:
                 require_showing=require_showing,
                 dialog_name=dialog_name,
                 deadline=time.monotonic() + 2.0,
+                node=node,
             ):
                 return f'focus-lost-before-{op}'
             try:
@@ -602,26 +590,32 @@ class DesktopUI:
             raise ValueError('desktop fill keyboard fallback flag must be explicit')
         if type(prefer_keyboard) is not bool:
             raise ValueError('desktop fill prefer_keyboard flag must be explicit')
-        if (allow_keyboard_fallback or prefer_keyboard) and (dialog_name is None or role != self.api.ROLE_ENTRY):
+        pw_role = getattr(self.api, 'ROLE_PASSWORD_TEXT', None)
+        allowed_kb_roles = {self.api.ROLE_ENTRY} | ({pw_role} if pw_role is not None else set())
+        if (allow_keyboard_fallback or prefer_keyboard) and role not in allowed_kb_roles:
+            raise ValueError('keyboard fallback requires an explicit editable entry fixture')
+        if allow_keyboard_fallback and not prefer_keyboard and dialog_name is None:
             raise ValueError('keyboard fallback requires an explicit dialog-scoped entry fixture')
+        if prefer_keyboard and pw_role is not None and role == pw_role and dialog_name is None:
+            raise ValueError('keyboard input into password control requires an explicit dialog scope')
         identity, node = self._find_owned(role, name, require_showing=require_showing, dialog_name=dialog_name)
         if not isinstance(value, str) or len(value.encode()) > 65536:
             raise ValueError('normal native editable input exceeds its fixture bound')
-        if prefer_keyboard and dialog_name is not None:
+        if prefer_keyboard:
             node_state = node.getState()
             read_only = hasattr(self.api, 'STATE_READ_ONLY') and node_state.contains(self.api.STATE_READ_ONLY)
             non_editable = hasattr(self.api, 'STATE_EDITABLE') and not node_state.contains(self.api.STATE_EDITABLE)
             if read_only or non_editable:
                 refusal = CaseUnavailable('normal-native-editable-action-unavailable')
-                refusal.observations = {
-                    'desktop_mutation': {
-                        'phase': 'editable-state-refused',
-                        'exception_type': 'ValueError',
-                        'role': int(role),
-                        'name': name,
-                        'dialog_name': dialog_name,
-                    }
+                mutation_obs = {
+                    'phase': 'editable-state-refused',
+                    'exception_type': 'ValueError',
+                    'role': int(role),
+                    'name': name,
                 }
+                if dialog_name is not None:
+                    mutation_obs['dialog_name'] = dialog_name
+                refusal.observations = {'desktop_mutation': mutation_obs}
                 raise refusal from None
             kb_error = self._fill_via_keyboard_fallback(
                 node,
@@ -643,16 +637,19 @@ class DesktopUI:
                     pass
                 return
             refusal = CaseUnavailable('normal-native-editable-action-unavailable')
-            refusal.observations = {
-                'desktop_mutation': {
-                    'phase': 'keyboard-input',
-                    'exception_type': 'KeyboardFallbackError',
-                    'fallback_error': kb_error,
-                    'role': int(role),
-                    'name': name,
-                    'dialog_name': dialog_name,
-                }
+            mutation_obs = {
+                'phase': 'keyboard-input',
+                'exception_type': 'KeyboardFallbackError',
+                'fallback_error': kb_error,
+                'role': int(role),
+                'name': name,
             }
+            if dialog_name is not None:
+                mutation_obs['dialog_name'] = dialog_name
+            act_diag = getattr(self, '_last_x11_activation_diag', None)
+            if kb_error in ('x11-window-activation-failed', 'x11-xres-unavailable') and isinstance(act_diag, dict):
+                mutation_obs['x11_activation'] = act_diag
+            refusal.observations = {'desktop_mutation': mutation_obs}
             raise refusal from None
         phase = 'editable-interface'
         primary_error: Exception | None = None
