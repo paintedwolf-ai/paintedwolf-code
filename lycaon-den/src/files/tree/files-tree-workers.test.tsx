@@ -1,5 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { render, fireEvent, screen, waitFor } from "@solidjs/testing-library";
+import { LycaonApiError } from "../../api/http.ts";
 import type {
   ProjectRoot,
   RestoreWorkerWorkspaceResponse,
@@ -8,11 +9,13 @@ import type {
   SourceTreeRow,
   SourceTreeSection,
   SourceTreeView,
+  WorkerTask,
   WorkerWorkspaceDescriptor,
 } from "../../api/types.ts";
 import type { SourceViewsClient } from "../../api/source-views-client.ts";
 import { buildPagedTreeModel } from "./files-tree-paged-model.ts";
 import { FilesTree } from "./FilesTree.tsx";
+import type { FilesTreeHandle } from "./files-tree-context.ts";
 import { FilesNavigationPane } from "../components/FilesNavigationPane.tsx";
 import { briefingSelectionForBuffer } from "../components/file-briefing-target.ts";
 import { createSourceHistoryCommands } from "../history/project-files-history.ts";
@@ -20,8 +23,22 @@ import type { LifecycleHooks } from "../commands/project-files-lifecycle.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { saveWorkerTreeDisclosures } from "./files-tree-intent-state.ts";
+import { takeProjectFilesRevealRequest } from "./project-files-reveal.ts";
 import { applySourceChangesEvent } from "../source/source-events.ts";
-import { clearWorkerWorkspacesForTests } from "../source/worker-workspaces.ts";
+import {
+  clearWorkerWorkspacesForTests,
+  recordWorkerWorkspaces,
+  restoreWorkerWorkspace,
+} from "../source/worker-workspaces.ts";
+import { WorkerDocumentBanner } from "../editor/WorkerDocumentBanner.tsx";
+import { clearFilesStoresForTests, projectFilesState } from "../documents/files-buffer-state.ts";
+import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
+import { applyProjectSourceLoadFailure } from "../components/project-files-load-error.ts";
+import { WorkerRoundActions } from "../../components/worker/WorkerRoundActions.tsx";
+import {
+  registerOpenFilesSurfaceSink,
+  resetOpenFilesSurfaceForTests,
+} from "../../platform/navigation/open-files-surface.ts";
 
 const ROOTS: ProjectRoot[] = [
   { id: "r1", label: "app", path: "/repo/app", is_primary: true, kind: "attached", added_at: "2026-01-01T00:00:00Z" },
@@ -554,5 +571,522 @@ describe("FilesTree Workers section UI", () => {
       expect.anything(),
       expect.objectContaining({ surface: "tree-row", workspaceKey: "ws-nav", rootId: "r1", path: "src/imports.ts" }),
     );
+  });
+
+  afterEach(() => {
+    resetOpenFilesSurfaceForTests();
+    clearFilesStoresForTests();
+    clearWorkerWorkspacesForTests();
+  });
+
+  it("shares one in-flight Restore across quick double press and tree row + document banner, and links Restore report counts to worker detail", async () => {
+    clearFilesStoresForTests();
+    const clearedWs = workerDescriptor({
+      workspace_key: "ws-single-flight",
+      binding_job_id: "job-sf",
+      worker_name: "Update parser",
+      state: "cleared",
+    });
+    const rows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      {
+        address: { workspace_key: "ws-single-flight", root_id: "ws-single-flight", path: "." },
+        name: "Update parser",
+        kind: "workspace",
+        depth: 0,
+        expanded: false,
+        workspace_key: "ws-single-flight",
+        workspace_state: "cleared",
+      },
+    ];
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS,
+      rows,
+      sections: [
+        { kind: "project", start: 0 },
+        { kind: "workers", start: 1 },
+      ],
+      worker_workspaces: [clearedWs],
+    });
+
+    let resolveRestore: (value: RestoreWorkerWorkspaceResponse) => void = () => {};
+    const restorePromise = new Promise<RestoreWorkerWorkspaceResponse>((res) => {
+      resolveRestore = res;
+    });
+    const restoreSpy = vi.fn(() => restorePromise);
+    const client = stubClient({
+      createSourceView: fixture.client.createSourceView,
+      getSourceView: fixture.client.getSourceView,
+      releaseSourceView: fixture.client.releaseSourceView,
+      createSourcePresentation: fixture.client.createSourcePresentation,
+      releaseSourcePresentation: fixture.client.releaseSourcePresentation,
+      getSourceViewRows: fixture.client.getSourceViewRows,
+      applySourceViewIntent: fixture.client.applySourceViewIntent,
+      locateSourceView: fixture.client.locateSourceView,
+      replaceSourceViewportInterest: fixture.client.replaceSourceViewportInterest,
+      releaseSourceViewportInterest: fixture.client.releaseSourceViewportInterest,
+      restoreWorkerWorkspace: restoreSpy,
+    });
+
+    const bufKey = openFilesBuffer("p1", {
+      rootId: "r1",
+      rootLabel: "app",
+      path: "src/parser.ts",
+      intent: "permanent",
+      workspaceKey: "ws-single-flight",
+      incarnation: "inc-1",
+      workerLabel: "Update parser",
+      jobId: "job-sf",
+    });
+    applyProjectSourceLoadFailure(
+      "p1",
+      bufKey,
+      new LycaonApiError("cleared", 410, "worker_workspace_cleared", { details: { restorable: true } }),
+    );
+    const buf = projectFilesState("p1").byKey[bufKey];
+    expect(buf).toBeDefined();
+    if (!buf) return;
+
+    const onOpenWorkerDetail = vi.fn();
+    const onOpenWorker = vi.fn();
+    const onReload = vi.fn();
+
+    render(() => (
+      <div>
+        <FilesTree
+          projectId="p1"
+          workspaceId="w1"
+          roots={ROOTS}
+          client={client}
+          chatId="chat-sf"
+          activeFile={null}
+          selectedEntry={null}
+          onSelectEntry={vi.fn()}
+          onOpenFile={vi.fn()}
+          onOpenWorkerDetail={onOpenWorkerDetail}
+          createEntry={vi.fn(async () => "x")}
+        />
+        <WorkerDocumentBanner
+          projectId="p1"
+          sessionId="chat-sf"
+          client={client}
+          buffer={projectFilesState("p1").byKey[bufKey] ?? buf}
+          roots={ROOTS}
+          onOpenWorker={onOpenWorker}
+          onReload={onReload}
+        />
+      </div>
+    ));
+
+    const treeRestoreBtn = await screen.findByTestId("files-tree-workspace-restore");
+    const bannerRestoreBtn = screen.getByTestId("files-editor-worker-restore");
+
+    // Quick double press on the tree row sends only one Restore request.
+    fireEvent.click(treeRestoreBtn);
+    fireEvent.click(treeRestoreBtn);
+    expect(restoreSpy).toHaveBeenCalledTimes(1);
+
+    // Banner reflects the same in-flight Restore; pressing banner too (or concurrent call) still sends only one request.
+    await waitFor(() => {
+      expect(bannerRestoreBtn.textContent).toContain("Restoring");
+      expect((bannerRestoreBtn as HTMLButtonElement).disabled).toBe(true);
+    });
+    fireEvent.click(bannerRestoreBtn);
+    const joinedPromise = restoreWorkerWorkspace(client, "p1", "chat-sf", "ws-single-flight");
+    expect(restoreSpy).toHaveBeenCalledTimes(1);
+
+    // Resolve Restore with unavailable + substituted file counts and verify both surfaces link to worker detail.
+    resolveRestore({
+      descriptor: { ...clearedWs, state: "ready", incarnation: "inc-2" },
+      restored: true,
+      incarnation: "inc-2",
+      unavailable_files: ["assets/logo.bin"],
+      substituted_files: ["data/base.bin", "data/extra.bin"],
+    });
+    await joinedPromise;
+
+    const treeUnavail = await screen.findByTestId("files-tree-workspace-restore-unavailable");
+    const treeSub = await screen.findByTestId("files-tree-workspace-restore-substituted");
+    expect(treeUnavail.textContent).toBe("1 file couldn't be restored");
+    expect(treeSub.textContent).toBe("2 files use the project's current copy");
+    fireEvent.click(treeUnavail);
+    fireEvent.click(treeSub);
+    expect(onOpenWorkerDetail).toHaveBeenNthCalledWith(1, "job-sf", "restore-report");
+    expect(onOpenWorkerDetail).toHaveBeenNthCalledWith(2, "job-sf", "restore-report");
+
+    const bannerUnavail = await screen.findByTestId("files-editor-worker-restore-unavailable");
+    const bannerSub = await screen.findByTestId("files-editor-worker-restore-substituted");
+    expect(bannerUnavail.textContent).toBe("1 file couldn't be restored");
+    expect(bannerSub.textContent).toBe("2 files use the project's current copy");
+    fireEvent.click(bannerUnavail);
+    fireEvent.click(bannerSub);
+    expect(onOpenWorker).toHaveBeenNthCalledWith(1, "job-sf");
+    expect(onOpenWorker).toHaveBeenNthCalledWith(2, "job-sf");
+  });
+
+  it("Show in Files from worker detail selects Files, locates via typed address, discloses ready workspace, and focuses row", async () => {
+    const readyWs = workerDescriptor({
+      workspace_key: "ws-show",
+      worker_record_id: "rec-show",
+      binding_job_id: "job-show",
+      worker_name: "Audit imports",
+      state: "ready",
+      incarnation: "inc-1",
+    });
+    recordWorkerWorkspaces("p1", [readyWs]);
+
+    const openFilesSink = vi.fn();
+    registerOpenFilesSurfaceSink(openFilesSink);
+
+    const worker: WorkerTask = {
+      id: "job-show",
+      worker_record_id: "rec-show",
+      worker_name: "Audit imports",
+      round: 1,
+      project_id: "p1",
+      parent_session_id: "chat-1",
+      child_session_id: "child-1",
+      agent_type: "implementer",
+      status: "complete",
+      brief: "Audit imports",
+      created_at: "2026-12-01T00:00:00Z",
+    };
+
+    const { unmount } = render(() => (
+      <WorkerRoundActions
+        worker={worker}
+        rounds={[]}
+        onSelectRound={vi.fn()}
+        hasEvidence={false}
+        onOpenEvidence={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("worker-detail-show-in-files"));
+    expect(openFilesSink).toHaveBeenCalledWith({ kind: "stage", projectId: "p1" });
+    const revealReq = takeProjectFilesRevealRequest("p1");
+    expect(revealReq).toEqual({
+      projectId: "p1",
+      rootId: "ws-show",
+      path: ".",
+      isDir: true,
+      workspaceKey: "ws-show",
+    });
+    unmount();
+    if (!revealReq) return;
+
+    const rows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      {
+        address: { workspace_key: "ws-show", root_id: "ws-show", path: "." },
+        name: "Audit imports",
+        kind: "workspace",
+        depth: 0,
+        expanded: false,
+        workspace_key: "ws-show",
+        workspace_state: "ready",
+        incarnation: "inc-1",
+      },
+    ];
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS,
+      rows,
+      sections: [
+        { kind: "project", start: 0 },
+        { kind: "workers", start: 1 },
+      ],
+      worker_workspaces: [readyWs],
+    });
+    vi.mocked(fixture.client.applySourceViewIntent).mockImplementation(async (_project, _id, req) => {
+      const base = await fixture.client.getSourceView("p1", "view-1");
+      if (base.kind === "tree" && req.kind === "tree" && req.command.kind === "disclose") {
+        const target = rows[1];
+        if (target) rows[1] = { ...target, expanded: true };
+        return { ...base, intent: { ...base.intent, disclosures: req.command.disclosures } };
+      }
+      return base;
+    });
+
+    let treeHandle: FilesTreeHandle | undefined;
+    render(() => (
+      <FilesTree
+        projectId="p1"
+        workspaceId="w1"
+        roots={ROOTS}
+        client={fixture.client}
+        chatId="chat-1"
+        activeFile={null}
+        selectedEntry={null}
+        onSelectEntry={vi.fn()}
+        onOpenFile={vi.fn()}
+        onReady={(handle) => { treeHandle = handle; }}
+        createEntry={vi.fn(async () => "x")}
+      />
+    ));
+
+    await screen.findByTestId("files-tree-workers-section");
+    expect(treeHandle).toBeDefined();
+    treeHandle?.revealPath(revealReq.rootId, revealReq.path, revealReq.isDir, revealReq.workspaceKey);
+
+    await waitFor(() => {
+      expect(fixture.client.applySourceViewIntent).toHaveBeenCalledWith(
+        "p1",
+        "view-1",
+        expect.objectContaining({
+          kind: "tree",
+          command: expect.objectContaining({
+            kind: "disclose",
+            disclosures: expect.arrayContaining([
+              expect.objectContaining({
+                address: { workspace_key: "ws-show", root_id: "ws-show", path: "." },
+                open: true,
+              }),
+            ]),
+          }),
+        }),
+      );
+      expect(fixture.client.getSourceViewRows).toHaveBeenCalledWith(
+        "p1",
+        "view-1",
+        expect.objectContaining({
+          anchor: { workspace_key: "ws-show", root_id: "ws-show", path: "." },
+        }),
+        expect.anything(),
+      );
+      const wsButton = screen.getByTestId("files-tree-workspace-label");
+      expect(document.activeElement).toBe(wsButton);
+    });
+  });
+
+  it("Show in Files on a cleared workspace focuses the row and shows cleared state without starting Restore", async () => {
+    const clearedWs = workerDescriptor({
+      workspace_key: "ws-show-cleared",
+      worker_record_id: "rec-show-cleared",
+      binding_job_id: "job-show-cleared",
+      worker_name: "Cleared worker",
+      state: "cleared",
+    });
+    recordWorkerWorkspaces("p1", [clearedWs]);
+
+    const openFilesSink = vi.fn();
+    registerOpenFilesSurfaceSink(openFilesSink);
+
+    const worker: WorkerTask = {
+      id: "job-show-cleared",
+      worker_record_id: "rec-show-cleared",
+      worker_name: "Cleared worker",
+      round: 1,
+      project_id: "p1",
+      parent_session_id: "chat-1",
+      child_session_id: "child-2",
+      agent_type: "implementer",
+      status: "complete",
+      brief: "Cleared worker",
+      created_at: "2026-12-01T00:00:00Z",
+    };
+
+    const { unmount } = render(() => (
+      <WorkerRoundActions
+        worker={worker}
+        rounds={[]}
+        onSelectRound={vi.fn()}
+        hasEvidence={false}
+        onOpenEvidence={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("worker-detail-show-in-files"));
+    expect(openFilesSink).toHaveBeenCalledWith({ kind: "stage", projectId: "p1" });
+    const revealReq = takeProjectFilesRevealRequest("p1");
+    expect(revealReq).toEqual({
+      projectId: "p1",
+      rootId: "ws-show-cleared",
+      path: ".",
+      isDir: true,
+      workspaceKey: "ws-show-cleared",
+    });
+    unmount();
+    if (!revealReq) return;
+
+    const rows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      {
+        address: { workspace_key: "ws-show-cleared", root_id: "ws-show-cleared", path: "." },
+        name: "Cleared worker",
+        kind: "workspace",
+        depth: 0,
+        expanded: false,
+        workspace_key: "ws-show-cleared",
+        workspace_state: "cleared",
+      },
+    ];
+    const fixture = createWorkerTreeFixture({
+      roots: ROOTS,
+      rows,
+      sections: [
+        { kind: "project", start: 0 },
+        { kind: "workers", start: 1 },
+      ],
+      worker_workspaces: [clearedWs],
+    });
+    const restoreSpy = vi.fn();
+    const client = stubClient({
+      createSourceView: fixture.client.createSourceView,
+      getSourceView: fixture.client.getSourceView,
+      releaseSourceView: fixture.client.releaseSourceView,
+      createSourcePresentation: fixture.client.createSourcePresentation,
+      releaseSourcePresentation: fixture.client.releaseSourcePresentation,
+      getSourceViewRows: fixture.client.getSourceViewRows,
+      applySourceViewIntent: fixture.client.applySourceViewIntent,
+      locateSourceView: fixture.client.locateSourceView,
+      replaceSourceViewportInterest: fixture.client.replaceSourceViewportInterest,
+      releaseSourceViewportInterest: fixture.client.releaseSourceViewportInterest,
+      restoreWorkerWorkspace: restoreSpy,
+    });
+
+    let treeHandle: FilesTreeHandle | undefined;
+    render(() => (
+      <FilesTree
+        projectId="p1"
+        workspaceId="w1"
+        roots={ROOTS}
+        client={client}
+        chatId="chat-1"
+        activeFile={null}
+        selectedEntry={null}
+        onSelectEntry={vi.fn()}
+        onOpenFile={vi.fn()}
+        onReady={(handle) => { treeHandle = handle; }}
+        createEntry={vi.fn(async () => "x")}
+      />
+    ));
+
+    await screen.findByTestId("files-tree-workers-section");
+    treeHandle?.revealPath(revealReq.rootId, revealReq.path, revealReq.isDir, revealReq.workspaceKey);
+
+    await waitFor(() => {
+      const wsButton = screen.getByTestId("files-tree-workspace-label");
+      expect(document.activeElement).toBe(wsButton);
+    });
+    expect(screen.getByText("Cleared to save space")).toBeTruthy();
+    expect(fixture.client.applySourceViewIntent).not.toHaveBeenCalled();
+    expect(restoreSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows 'Workers couldn't be loaded' with 'Try again' on workers_unavailable and clears on recovery", async () => {
+    let recovered = false;
+    const readyWs = workerDescriptor({
+      workspace_key: "ws-recovered",
+      binding_job_id: "job-recovered",
+      worker_name: "Audit imports",
+      state: "ready",
+      incarnation: "inc-1",
+    });
+    const unavailableRows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+    ];
+    const recoveredRows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      {
+        address: { workspace_key: "ws-recovered", root_id: "ws-recovered", path: "." },
+        name: "Audit imports",
+        kind: "workspace",
+        depth: 0,
+        expanded: false,
+        workspace_key: "ws-recovered",
+        workspace_state: "ready",
+        incarnation: "inc-1",
+      },
+    ];
+    const currentView = (): SourceTreeView => ({
+      kind: "tree",
+      id: "view-unavail",
+      workspace_id: "w1",
+      roots: ROOTS,
+      outside_locations: [],
+      worker_workspaces: recovered ? [readyWs] : [],
+      workers_unavailable: !recovered,
+      intent: { include_workers: true },
+      state: "ready",
+      intent_revision: "ir-1",
+      projection_revision: recovered ? "pr-2" : "pr-1",
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      extent: { rows: recovered ? recoveredRows.length : unavailableRows.length, complete: true },
+      loading_directories: 0,
+    });
+
+    const getSourceView = vi.fn(async () => currentView());
+    const client = stubClient({
+      createSourceView: vi.fn(async () => currentView()),
+      getSourceView,
+      releaseSourceView: vi.fn(async () => undefined),
+      createSourcePresentation: vi.fn(async () => ({
+        id: recovered ? "pres-2" : "pres-1",
+        view: currentView(),
+      })),
+      releaseSourcePresentation: vi.fn(async () => undefined),
+      getSourceViewRows: vi.fn(async (_project, id): Promise<SourceTreeFrame> => {
+        const rows = recovered ? recoveredRows : unavailableRows;
+        return {
+          kind: "tree",
+          view_id: id,
+          intent_revision: "ir-1",
+          projection_revision: recovered ? "pr-2" : "pr-1",
+          sections: recovered
+            ? [{ kind: "project", start: 0 }, { kind: "workers", start: 1 }]
+            : [{ kind: "project", start: 0 }],
+          workers_unavailable: !recovered,
+          extent: { rows: rows.length, complete: true },
+          span: { start: 0, end: rows.length },
+          anchor: { root_id: "r1", path: "." },
+          rows,
+          ancestors: [],
+        };
+      }),
+      applySourceViewIntent: vi.fn(async () => currentView()),
+      locateSourceView: vi.fn(async () => ({
+        kind: "tree" as const,
+        view_id: "view-unavail",
+        projection_revision: recovered ? "pr-2" : "pr-1",
+        pending: false,
+        visible: true,
+        index: 0,
+        address: { root_id: "r1", path: "." },
+      })),
+      replaceSourceViewportInterest: vi.fn(async () => undefined),
+      releaseSourceViewportInterest: vi.fn(async () => undefined),
+    });
+
+    render(() => (
+      <FilesTree
+        projectId="p1"
+        workspaceId="w1"
+        roots={ROOTS}
+        client={client}
+        chatId="chat-1"
+        activeFile={null}
+        selectedEntry={null}
+        onSelectEntry={vi.fn()}
+        onOpenFile={vi.fn()}
+        createEntry={vi.fn(async () => "x")}
+      />
+    ));
+
+    const unavailableEl = await screen.findByTestId("files-tree-workers-unavailable");
+    expect(unavailableEl.textContent).toBe("Workers couldn't be loaded");
+    const retryBtn = screen.getByTestId("files-tree-workers-retry");
+    expect(retryBtn.textContent).toBe("Try again");
+
+    // Clicking "Try again" refreshes the paged view and clears the unavailable notice on recovery.
+    const getCallsBefore = getSourceView.mock.calls.length;
+    recovered = true;
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(getSourceView.mock.calls.length).toBeGreaterThan(getCallsBefore);
+      expect(screen.queryByTestId("files-tree-workers-unavailable")).toBeNull();
+      expect(screen.queryByTestId("files-tree-workers-retry")).toBeNull();
+      expect(screen.getByTestId("files-tree-workspace-label").textContent).toContain("Audit imports");
+    });
   });
 });

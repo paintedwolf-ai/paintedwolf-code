@@ -43,8 +43,9 @@ async function retainedNavigation(options: RevealOptions) {
   const sameCoordinates = () => previous.presentation.id && view.presentation().id === previous.presentation.id &&
     view.state()?.intent_revision === previous.presentation.state?.intent_revision;
   if (!sameCoordinates() || !previous.presentation.frames.length) return;
+  const isWorkspaceRoot = Boolean(address.workspace_key && address.root_id === address.workspace_key && address.path === ".");
   let model = options.model(view.presentation());
-  if (model.indexOfEntry(address.root_id, address.path, isDir, address.workspace_key) < 0) {
+  if (model.indexOfEntry(address.root_id, address.path, isWorkspaceRoot ? undefined : isDir, address.workspace_key) < 0) {
     const parts = address.path === "." ? [] : address.path.split("/");
     const parents = [".", ...parts.slice(0, -1).map((_part, index) => parts.slice(0, index + 1).join("/"))];
     if (parents.some(path => {
@@ -56,9 +57,10 @@ async function retainedNavigation(options: RevealOptions) {
     if (!sameCoordinates()) return;
     model = options.model(view.presentation());
   }
-  const index = model.indexOfEntry(address.root_id, address.path, isDir, address.workspace_key);
+  const index = model.indexOfEntry(address.root_id, address.path, isWorkspaceRoot ? undefined : isDir, address.workspace_key);
   const row = model.rowAt(index);
-  if (row?.kind !== "entry" || (isDir && !row.entry.isWorkspace && !row.entry.expanded)) return;
+  if (row?.kind !== "entry") return;
+  if (isDir && (!row.entry.isWorkspace || row.entry.workspaceState === "ready") && !row.entry.expanded) return;
   const navigation = new FilesTreeNavigation(options);
   try {
     await navigation.prepare(previous.offset, signal);
@@ -120,7 +122,14 @@ export async function prepareFilesTreeNavigation(options: RevealOptions): Promis
   const align = options.align === "nearest" ? "center" : options.align;
   const previousModel = options.model(previous.presentation);
   const anchor = treeViewportAnchor(previousModel, Math.floor(previous.offset / H));
-  if (isDir) {
+  const isWorkspaceRoot = Boolean(address.workspace_key && address.root_id === address.workspace_key && address.path === ".");
+  const existingWorkspaceRow = isWorkspaceRoot
+    ? previousModel.rowAt(previousModel.indexOfEntry(address.root_id, address.path, undefined, address.workspace_key))
+    : undefined;
+  const isNonReadyWorkspace = existingWorkspaceRow?.kind === "entry" &&
+    existingWorkspaceRow.entry.isWorkspace === true &&
+    existingWorkspaceRow.entry.workspaceState !== "ready";
+  if (isDir && !isNonReadyWorkspace) {
     const parts = address.path === "." ? [] : address.path.split("/");
     const paths = [".", ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))];
     const wsPrefix = address.workspace_key ? { workspace_key: address.workspace_key } : {};
@@ -129,14 +138,14 @@ export async function prepareFilesTreeNavigation(options: RevealOptions): Promis
       disclosures.unshift({ address: { workspace_key: address.workspace_key, root_id: address.workspace_key, path: "." }, open: true, recursive: false });
     }
     await view.command({ kind: "disclose", disclosures }, previous.presentation.id, signal);
-  } else {
+  } else if (!isNonReadyWorkspace) {
     await view.command({ kind: "reveal", address }, previous.presentation.id, signal);
   }
   const before = treeViewportLeadingRows(0, Math.ceil(options.height() / H));
   await view.frameAt(address, signal, before);
   signal.throwIfAborted();
   const destination = options.model(view.presentation());
-  const index = destination.indexOfEntry(address.root_id, address.path, isDir, address.workspace_key);
+  const index = destination.indexOfEntry(address.root_id, address.path, isWorkspaceRoot ? undefined : isDir, address.workspace_key);
   if (index < 0) throw new FilesTreePathAbsentError(address.path);
   const navigation = new FilesTreeNavigation(options);
   try {

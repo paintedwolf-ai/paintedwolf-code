@@ -11,8 +11,11 @@ import {
 } from "../documents/project-files-buffer-io.ts";
 import {
   formatWorkerCopyPath,
+  restoreSubstitutedCountCopy,
+  restoreUnavailableCountCopy,
   restoreWorkerWorkspace,
   workerDocumentChangeStatusCopy,
+  workerRestoreState,
   workerWorkspaceDescriptor,
   workerWorkspaceLabel,
   workerWorkspaceRoot,
@@ -31,11 +34,13 @@ export type WorkerDocumentBannerProps = {
 
 /** Read-only document chrome for private worker workspace files (D12, D15, D21, D22). */
 export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
-  const [restoring, setRestoring] = createSignal(false);
-  const [restoreError, setRestoreError] = createSignal<string | null>(null);
   const [copiedPath, setCopiedPath] = createSignal(false);
 
   const wsKey = () => props.buffer?.workspaceKey?.trim() ?? "";
+  const restore = () => workerRestoreState(props.projectId, wsKey());
+  const restoring = () => restore().restoring;
+  const restoreError = () => restore().error;
+  const restoreReport = () => restore().report;
   const descriptor = () => workerWorkspaceDescriptor(props.projectId, wsKey());
   const wsRoot = () => workerWorkspaceRoot(props.projectId, wsKey(), props.buffer?.rootId);
   const workerLabel = () =>
@@ -82,18 +87,14 @@ export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
     const client = props.client;
     const sessionId = props.sessionId?.trim();
     const key = wsKey();
-    if (!client || !sessionId || !key || restoring()) return;
-    setRestoring(true);
-    setRestoreError(null);
+    if (!client || !sessionId || !key) return;
     try {
       const result = await restoreWorkerWorkspace(client, props.projectId, sessionId, key);
       setFilesBufferWorkerIncarnation(props.projectId, props.buffer.key, result.incarnation);
       if (props.onReload) props.onReload();
       else markFilesBufferLoading(props.projectId, props.buffer.key);
-    } catch (error: unknown) {
-      setRestoreError(error instanceof Error && error.message.trim() ? error.message.trim() : "Couldn't restore workspace.");
-    } finally {
-      setRestoring(false);
+    } catch {
+      // Shared restore state surfaces the error inline in both tree row and banner.
     }
   };
 
@@ -112,6 +113,30 @@ export function WorkerDocumentBanner(props: WorkerDocumentBannerProps) {
           <span class="den-files-editor__worker-status" data-testid="files-editor-worker-change-status">
             {changeStatus()}
           </span>
+          <Show when={(restoreReport()?.unavailableFiles.length ?? 0) > 0}>
+            <button
+              type="button"
+              class="den-files-tree__worker-link"
+              data-testid="files-editor-worker-restore-unavailable"
+              onClick={() => {
+                if (workerId()) props.onOpenWorker?.(workerId());
+              }}
+            >
+              {restoreUnavailableCountCopy(restoreReport()?.unavailableFiles.length ?? 0)}
+            </button>
+          </Show>
+          <Show when={(restoreReport()?.substitutedFiles.length ?? 0) > 0}>
+            <button
+              type="button"
+              class="den-files-tree__worker-link"
+              data-testid="files-editor-worker-restore-substituted"
+              onClick={() => {
+                if (workerId()) props.onOpenWorker?.(workerId());
+              }}
+            >
+              {restoreSubstitutedCountCopy(restoreReport()?.substitutedFiles.length ?? 0)}
+            </button>
+          </Show>
         </div>
         <div class="den-files-editor__worker-banner-actions">
           <DenButton
