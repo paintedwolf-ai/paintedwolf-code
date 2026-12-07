@@ -1,7 +1,8 @@
 import { render } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActionDescriptor, Message } from "../../api/types.ts";
+import * as workerTranscriptModule from "../../chat/worker/worker-transcript.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
@@ -33,10 +34,21 @@ function makeInstrumentedStore() {
 }
 
 describe("ordinary worker rows rendering", () => {
-  afterEach(resetSessionTranscriptChatTest);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetSessionTranscriptChatTest();
+  });
 
-  it("renders worker rows with an empty roster and performs zero roster, board, or checkpoint reads", () => {
+  it("renders worker rows with an empty roster and performs zero roster, board, checkpoint, or child-transcript reads", () => {
     const { store, forbiddenReads } = makeInstrumentedStore();
+    let childTranscriptReads = 0;
+    const realWorkerTranscriptRows = workerTranscriptModule.workerTranscriptRows;
+    vi.spyOn(workerTranscriptModule, "workerTranscriptRows").mockImplementation(
+      (cache, workerId) => {
+        childTranscriptReads += 1;
+        return realWorkerTranscriptRows(cache, workerId);
+      },
+    );
 
     const messages: Message[] = [
       {
@@ -197,8 +209,13 @@ describe("ordinary worker rows rendering", () => {
     expect(cards[3]?.textContent).toContain("Answer decision");
     expect(cards[3]?.textContent).toContain("Answered");
 
-    // Zero roster, board, or checkpoint reads from activity rows (and row components take no child-transcript cache).
+    // Expand an individual worker row card to prove details also make zero roster or child-transcript reads.
+    const rowToggle = cards[0]?.querySelector<HTMLElement>(".den-transcript-disclosure-header");
+    flush(() => rowToggle?.click());
+
+    // Zero roster, board, checkpoint, or child-transcript reads from activity rows.
     expect(forbiddenReads).toEqual([]);
+    expect(childTranscriptReads).toBe(0);
   });
 
   it("updates a round-starting row only on its message update while a queued instruction keeps Queued", () => {

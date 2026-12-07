@@ -5,7 +5,10 @@ import type {
 } from "../../api/types.ts";
 import type { Message } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import { taskJobIdFromToolMessage } from "../task/task-result-model.ts";
+import {
+  isWorkerDispatchTool,
+  taskJobIdFromToolMessage,
+} from "../task/task-result-model.ts";
 import { workerOverlayOpen } from "./worker-branch-model.ts";
 import {
   collapseWorkersByIdentity,
@@ -447,11 +450,6 @@ function forEachStructuredToolResult(
     const call = { id, name: tool, args: result.tool_result?.tool_args ?? {} };
     if (visit({ call, result })) return;
   }
-}
-
-function isWorkerDispatchTool(name: string): boolean {
-  const lower = name.trim().toLowerCase();
-  return lower === "task" || lower === "delegate_dispatch";
 }
 
 /** Parent transcript call that enqueued this worker. */

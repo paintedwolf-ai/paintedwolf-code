@@ -1,8 +1,8 @@
 import type { Message } from "../../api/types.ts";
 import type { ToolPartView } from "../tool/tool-part-model.ts";
 
-function isWorkerDispatchTool(toolName: string): boolean {
-  const n = toolName.toLowerCase();
+export function isWorkerDispatchTool(toolName: string): boolean {
+  const n = toolName.trim().toLowerCase();
   return n === "task" || n === "delegate_dispatch";
 }
 
