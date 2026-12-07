@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -89,5 +90,49 @@ func TestPendingCheckpointScopeAgeAndIsolation(t *testing.T) {
 	testutil.FailErr(t, "read remaining scope ages", err)
 	if !ages["parent"].Equal(oldest.Add(2 * time.Minute)) {
 		t.Fatalf("parent oldest after child resolution = %s", ages["parent"])
+	}
+}
+
+func TestParentCheckpointQueryIncludesDescendantsAndIsolatesSiblings(t *testing.T) {
+	database := testdbfixture.Open(t, "grandchild-checkpoints.db")
+	testdbseed.InsertSession(t, database, "root", "p")
+	testdbseed.InsertChildSession(t, database, "child", "root")
+	testdbseed.InsertChildSession(t, database, "grandchild", "child")
+	testdbseed.InsertChildSession(t, database, "sibling", "root")
+	testdbseed.InsertSession(t, database, "other", "p")
+
+	store := hitl.NewSQLStore(database)
+	base := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for i, id := range []string{"root", "grandchild", "sibling", "other"} {
+		testutil.FailErr(t, "insert checkpoint", store.Insert(t.Context(), hitl.StoredCheckpoint{
+			ID: "cp-" + id, ProjectID: "p", SessionID: id,
+			Kind: api.CheckpointKindToolApproval, Status: hitl.DecisionStatusPending,
+			Type: hitl.DecisionTypeApprove, CreatedAt: base.Add(time.Duration(i) * time.Second),
+		}))
+	}
+
+	// Listing from child sees only its own descendants (not root, sibling, or other).
+	fromChild, err := store.ListPendingForParent(t.Context(), "child", nil)
+	testutil.FailErr(t, "read child descendant pending checkpoints", err)
+	if len(fromChild) != 1 || fromChild[0].ID != "cp-grandchild" {
+		t.Fatalf("child scope = %+v, want [cp-grandchild]", fromChild)
+	}
+
+	// Listing from root sees root, grandchild, and sibling (not other).
+	fromRoot, err := store.ListPendingForParent(t.Context(), "root", nil)
+	testutil.FailErr(t, "read root family pending checkpoints", err)
+	if len(fromRoot) != 3 || fromRoot[0].ID != "cp-root" || fromRoot[1].ID != "cp-grandchild" || fromRoot[2].ID != "cp-sibling" {
+		t.Fatalf("root scope = %+v, want [cp-root, cp-grandchild, cp-sibling]", fromRoot)
+	}
+
+	// Attention candidates read the same pending_checkpoint_scopes view and must see root for descendant pending checkpoints.
+	candidates, err := db.New(database).ListAttentionCandidateSessions(t.Context())
+	testutil.FailErr(t, "list attention candidates", err)
+	gotIDs := make(map[string]bool, len(candidates))
+	for _, c := range candidates {
+		gotIDs[c.ID] = true
+	}
+	if !gotIDs["root"] || !gotIDs["other"] {
+		t.Fatalf("attention candidates = %+v, want root and other", candidates)
 	}
 }

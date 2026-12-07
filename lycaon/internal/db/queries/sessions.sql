@@ -678,6 +678,16 @@ WITH RECURSIVE ancestors(id, parent_session_id) AS (
 )
 SELECT ancestors.id FROM ancestors WHERE ancestors.parent_session_id IS NULL LIMIT 1;
 
+-- name: GetWorkerSummaryByToolCallID :one
+SELECT COALESCE(worker_summary_json, '') AS worker_summary_json
+FROM messages
+WHERE session_id = sqlc.arg(session_id)
+  AND tool_result_call_id = sqlc.arg(tool_call_id)
+  AND worker_summary_json IS NOT NULL
+  AND worker_summary_json != ''
+ORDER BY ord DESC
+LIMIT 1;
+
 -- name: CommitRewindOperation :execrows
 UPDATE rewind_operations SET status = 'committed', error = '', response_json = ?, updated_at = ?
 WHERE id = ? AND status = 'files_applied';

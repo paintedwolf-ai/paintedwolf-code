@@ -1,6 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
 import type { WorkerTask } from "../../api/types.ts";
-import { workersForSession } from "../worker/workers-model.ts";
+import { familySessionIds } from "../worker/workers-model.ts";
 import {
   pendingFromEvent,
   type PendingCheckpoint,
@@ -12,12 +12,9 @@ export function childSessionIdsForParent(
 ): string[] {
   const parent = parentSessionId.trim();
   if (!parent) return [];
-  const ids = new Set<string>();
-  for (const worker of workersForSession(workers, parent)) {
-    const child = worker.child_session_id?.trim();
-    if (child) ids.add(child);
-  }
-  return [...ids];
+  const family = familySessionIds(workers, parent);
+  family.delete(parent);
+  return [...family];
 }
 
 /** True when a checkpoint belongs to the coordinator session or its worker children. */

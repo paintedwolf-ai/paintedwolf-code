@@ -178,7 +178,7 @@ export interface SessionsClient {
   ): Promise<AttachmentUploadResponse>;
   listWorkers(
     projectId: string,
-    query?: { sessionId?: string },
+    query?: { sessionId?: string; scope?: "direct" | "family" },
   ): Promise<WorkerTask[]>;
   getWorkerHistory(
     projectId: string,
@@ -384,7 +384,7 @@ export function createSessionsClient(j: JsonRequester, connection: BackendConnec
       let cursor: string | undefined;
       do {
         const page = await j<WorkerListResponse>(
-          `/v1/workers${formatQuery({ project_id: projectId, session_id: query?.sessionId, cursor, limit: 500 })}`,
+          `/v1/workers${formatQuery({ project_id: projectId, session_id: query?.sessionId, scope: query?.scope, cursor, limit: 500 })}`,
         );
         workers.push(...page.workers);
         cursor = page.next_cursor || undefined;

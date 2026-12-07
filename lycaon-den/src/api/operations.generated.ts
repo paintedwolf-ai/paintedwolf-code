@@ -590,6 +590,7 @@ export const API_OPERATIONS = {
     {"name":"cursor","type":"string"},
     {"name":"limit","type":"integer","minimum":1,"maximum":500},
     {"name":"project_id","type":"string","required":true},
+    {"name":"scope","type":"string","enum":["direct","family"]},
     {"name":"session_id","type":"string","required":true},
     {"name":"status","type":"string","enum":["pending","running","waiting","complete","failed","canceled","held"]},
   ] },
