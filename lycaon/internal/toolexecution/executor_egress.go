@@ -40,6 +40,27 @@ func (e *Network) resolveEgress(ctx context.Context, cmd confine.EgressCommand, 
 		return false
 	}
 	ctx = authzledger.WithInvocation(ctx, cmd.SessionID, cmd.RootSessionID, cmd.ToolCallID)
+	raise, needsAsk, clean := e.evaluateEgress(ctx, cmd, ep, detection)
+	if !needsAsk {
+		if clean {
+			e.recordAuditedVisit(ctx, raise.facts.RetrievalCovers(), raise.action.Scope.ChatSession(), ep.Host)
+		} else {
+			e.recordHostVisit(ctx, raise.facts.RetrievalCovers(), raise.action.Scope.ChatSession(), ep.Host)
+		}
+		return true
+	}
+
+	final := e.raiseEgressCard(ctx, raise)
+	if final == nil {
+		return false
+	}
+	allowed := hitl.CheckpointAuthorizes(final)
+	e.settleEgressDecision(ctx, raise, allowed, final)
+	return allowed
+}
+
+// evaluateEgress evaluates one endpoint against the egress gate without raising a card.
+func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint, detection *confine.EgressDetectionCitation) (egressRaise, bool, bool) {
 	subject := egressAskFor(cmd, ep, detection)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
@@ -129,26 +150,11 @@ func (e *Network) resolveEgress(ctx context.Context, cmd confine.EgressCommand, 
 	clean := facts.Ran.Has(gate.ProducerIngestion) && !facts.UntrustedIngested
 	facts.Destination.FirstUseThisSession = e.firstUseThisSession(covered, action.Scope.ChatSession(), ep.Host, clean)
 	verdict, decision := gate.Evaluate(facts, e.egressPosture(cmd))
-	if verdict != gate.Ask {
-		if clean {
-			e.recordAuditedVisit(ctx, covered, action.Scope.ChatSession(), ep.Host)
-		} else {
-			e.recordHostVisit(ctx, covered, action.Scope.ChatSession(), ep.Host)
-		}
-		return true
-	}
-
 	raise := egressRaise{
 		cmd: cmd, ep: ep, action: action, subject: subject, decision: decision, facts: facts,
 		detection: det, matches: approvalMatches,
 	}
-	final := e.raiseEgressCard(ctx, raise)
-	if final == nil {
-		return false
-	}
-	allowed := hitl.CheckpointAuthorizes(final)
-	e.settleEgressDecision(ctx, raise, allowed, final)
-	return allowed
+	return raise, verdict == gate.Ask, clean
 }
 
 // firstUseThisSession is whether the chat has not reached host in this way: a

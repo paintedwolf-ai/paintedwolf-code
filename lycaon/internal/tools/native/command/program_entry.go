@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -146,9 +147,11 @@ type programRun struct {
 	commands      map[string]toolcontract.CommandSpecification
 	baseEnv       []string
 
-	// envelope carries the call's launch capability requests to each launch.
-	envelope        map[string]any
-	progressOutcome *ProgramProgressOutcome
+	// envelope carries the call's launch transport flags (socks_proxy) to each launch.
+	// Call-level capability_request declarations are reviewed once before the program starts.
+	envelope            map[string]any
+	requestedWriteRoots []string
+	progressOutcome     *ProgramProgressOutcome
 	window          *programWindow
 	custody         programCustodyReader
 	provenance      programProvenanceState
@@ -214,7 +217,11 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	var requestedWriteRoots []string
+	if req, reject := capabilityrequest.ParseCapabilityRequest(args); reject == nil && req != nil {
+		requestedWriteRoots = append([]string(nil), req.WriteRoots...)
+	}
+	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
@@ -782,10 +789,10 @@ func (r *programRun) externalDefinition() (toolcontract.OperationDefinition, err
 	return compiledExternalDefinition()
 }
 
-// launchCapabilityFields are the call's declarations that every confined launch
-// it reaches is reviewed with: confinement capabilities and SOCKS injection.
-// Managed-secret use is validated once at the call boundary and carried on context.
-var launchCapabilityFields = []string{"capability_request", "socks_proxy"}
+// launchCapabilityFields are the call's transport flags carried to each launch.
+// Call-level capability_request declarations are reviewed once before the
+// program starts; each step's boundary receives the approved grants.
+var launchCapabilityFields = []string{"socks_proxy"}
 
 func launchEnvelope(args map[string]any) map[string]any {
 	envelope := map[string]any{}
@@ -797,29 +804,23 @@ func launchEnvelope(args map[string]any) map[string]any {
 	return envelope
 }
 
-// nativeArguments attaches any call-level capability declarations that the
-// bound native operation contract accepts.
+// nativeArguments builds the bound native operation's arguments without copying
+// the call's capability_request onto each step. Auto-detected foreign loopback
+// ports still request loopback_connect when not already granted at the call level.
 func (r *programRun) nativeArguments(base map[string]any, contract toolcontract.Contract, loopbackPorts []uint16) map[string]any {
-	arguments := make(map[string]any, len(base)+len(r.envelope))
+	arguments := make(map[string]any, len(base)+1)
 	for k, v := range base {
 		arguments[k] = v
 	}
-	if raw, ok := r.envelope["capability_request"].(map[string]any); ok {
-		supported := map[string]any{}
-		for _, field := range contract.CapabilityRequestFields() {
-			if value, exists := raw[field]; exists {
-				supported[field] = value
-			}
-		}
-		if len(supported) > 0 {
-			arguments["capability_request"] = supported
-		}
-	}
 	foreignPorts := make([]uint16, 0, len(loopbackPorts))
 	for _, port := range loopbackPorts {
-		if !slices.Contains(r.tc.Local.OwnedLoopbackPorts, port) {
-			foreignPorts = append(foreignPorts, port)
+		if slices.Contains(r.tc.Local.OwnedLoopbackPorts, port) {
+			continue
 		}
+		if r.tc.Local.LoopbackConnectGranted && (len(r.tc.Local.LoopbackConnectPorts) == 0 || slices.Contains(r.tc.Local.LoopbackConnectPorts, port)) {
+			continue
+		}
+		foreignPorts = append(foreignPorts, port)
 	}
 	if len(foreignPorts) > 0 && contract.Supports(toolcontract.CapabilityLoopbackConnect) {
 		request, _ := arguments["capability_request"].(map[string]any)

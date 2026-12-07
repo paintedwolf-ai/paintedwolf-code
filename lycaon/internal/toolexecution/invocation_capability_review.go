@@ -1,21 +1,24 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-
+	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,21 +32,26 @@ func approveCapabilitySecretPermission(ctx context.Context, tc tools.ToolContext
 	}
 }
 
-// Reviews prepare together; execution preflight uses committed grants and answers.
-func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) (context.Context, error) {
-	request, reject := capabilityrequest.ParseCapabilityRequest(args)
-	if reject != nil {
-		return ctx, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, reject)
-	}
-	if request == nil || (len(request.ReadPaths) < 2 && len(request.WriteRoots) < 2 && !multipleCapabilityFamilies(request)) {
-		return ctx, nil
-	}
-	permission, err := e.Secrets.prepareSecretPermission(ctx, tool, args, tc)
-	if err != nil {
-		return ctx, err
-	}
-	reviews, err := e.prepareInvocationCapabilities(hitl.WithApprovalPreparation(ctx), tool, args, tc, request)
-	if err != nil || len(reviews) == 0 {
+type preparedPreInvokeCollection struct {
+	reviews          []*hitl.PreparedApproval
+	pendingEgress    []preRunEgressApproval
+	toolPolicyReview *hitl.PreparedApproval
+	secretPermission *hitl.SecretPermission
+}
+
+// reviewPreInvokeApprovals runs every pre-run gate in preparation mode, refuses
+// immediately if any gate refuses outright, and composes >= 1 approval items
+// into a single card before execution proceeds.
+func (e *Executor) reviewPreInvokeApprovals(
+	ctx context.Context,
+	tool, profileID string,
+	args, inspectArgs map[string]any,
+	tc tools.ToolContext,
+	request *capabilityrequest.CapabilityRequest,
+	includeToolPolicy bool,
+) (context.Context, error) {
+	collected, err := e.collectPreInvokeApprovals(ctx, tool, profileID, args, inspectArgs, tc, request, includeToolPolicy)
+	if err != nil || len(collected.reviews) == 0 {
 		return ctx, err
 	}
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
@@ -51,12 +59,12 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 		Invocation: hitl.ActionInvocation{
 			NativeInputs: tc.Invocation.NativeInputs,
 			Tool:         tool,
-			Args:         args,
+			Args:         inspectArgs,
 			ToolCallID:   tc.Identity.ToolCallID,
 			ActionID:     tc.EffectActionID(),
 		},
 		Presentation: hitl.ActionPresentation{
-			Command: commandsurface.PrimaryCommandLine(args, nil),
+			Command: commandsurface.PrimaryCommandLine(inspectArgs, nil),
 		},
 		Scope: hitl.ActionScope{
 			ProjectID:         tc.Identity.ProjectID,
@@ -73,34 +81,23 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 			HostResourceFamilies: append([]string(nil), tc.Host.HostResourceFamilies...),
 		},
 	}
-	plan, decision, err := hitl.ComposeCapabilityApprovals(action, reviews)
-	if len(reviews) == 1 {
-		action = *reviews[0].Request.ProposedAction
-		plan, decision, err = reviews[0].Request.ApprovalPlan, reviews[0].Request.Decision, nil
-	}
+	plan, decision, err := hitl.ComposeCapabilityApprovals(action, collected.reviews)
 	if err != nil {
 		if errors.Is(err, hitl.ErrNoCommonApprovalDuration) {
 			return ctx, nil
 		}
-		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, toolrejection.ApprovalPlanInvalid())
+		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, toolrejection.ApprovalPlanInvalid())
 	}
-	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == "secret" })
-	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
-		Action: action, Plan: plan, Decision: decision, Title: plan.Subject.Title,
-		ToolCallID: tc.Identity.ToolCallID, ProjectID: tc.Identity.ProjectID,
-		SkipGrantOfferAutofill: true,
-		ApprovalMatches:        plan.Presentation.ApprovalRules, Detection: plan.Presentation.Detection,
-		ConsequenceBand: api.ConsequenceBand(plan.Presentation.ConsequenceBand),
-		ConsequenceCode: api.ConsequenceCode(plan.Presentation.ConsequenceCode),
-		ReviewKeys:      hitl.PreparedReviewKeys(reviews),
-		CoalesceKey:     hitl.CapabilityApprovalKey(action, plan),
-		SecretScreenHit: secretIncluded,
-	})
+	raise := e.buildComposedApprovalRaise(action, plan, decision, collected, tc)
+	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, raise)
 	if err != nil {
 		return ctx, err
 	}
-	ctx = hitl.WithPreparedApprovalAnswer(ctx, reviews, final)
+	ctx = hitl.WithPreparedApprovalAnswer(ctx, collected.reviews, final)
 	if !hitl.CheckpointAuthorizes(final) {
+		if len(collected.reviews) == 1 && collected.toolPolicyReview == collected.reviews[0] {
+			return ctx, e.toolPolicyDeclineErr(final)
+		}
 		denialCode, denialPath := capabilityReviewDenialCodeAndPath(plan)
 		var reject *toolrejection.ToolReject
 		if final != nil && final.Status == hitl.DecisionStatusRejected && final.ResolvedBy != authzledger.ResolvedByHuman {
@@ -115,12 +112,273 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 			reject.Data["path"] = denialPath
 			reject.Data["tool"] = tool
 		}
-		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, reject)
+		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
-	if secretIncluded {
-		ctx = context.WithValue(ctx, capabilityReviewSecretKey{}, permission)
+	e.commitPreRunEgressApprovals(ctx, collected.pendingEgress)
+	if raise.SecretScreenHit && collected.secretPermission != nil {
+		ctx = context.WithValue(ctx, capabilityReviewSecretKey{}, collected.secretPermission)
 	}
 	return ctx, nil
+}
+
+func (e *Executor) buildComposedApprovalRaise(
+	action hitl.ProposedAction,
+	plan *hitl.ApprovalPlan,
+	decision *gate.Decision,
+	collected preparedPreInvokeCollection,
+	tc tools.ToolContext,
+) toolApprovalRaise {
+	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == "secret" })
+	if len(collected.reviews) == 1 {
+		req := collected.reviews[0].Request
+		singleAction := action
+		if req.ProposedAction != nil {
+			singleAction = *req.ProposedAction
+		}
+		title := req.Title
+		if title == "" {
+			title = plan.Subject.Title
+		}
+		coalesceKey := req.CoalesceGrantKey
+		if coalesceKey == "" {
+			coalesceKey = hitl.CapabilityApprovalKey(singleAction, plan)
+		}
+		reviewKeys := req.ReviewKeys
+		if len(reviewKeys) == 0 {
+			reviewKeys = hitl.PreparedReviewKeys(collected.reviews)
+		}
+		return toolApprovalRaise{
+			Action:                 singleAction,
+			Plan:                   plan,
+			Decision:               decision,
+			Title:                  title,
+			ToolCallID:             tc.Identity.ToolCallID,
+			ProjectID:              tc.Identity.ProjectID,
+			ApprovalMatches:        req.ApprovalMatches,
+			Explanation:            req.Explanation,
+			Detection:              req.Detection,
+			DetectionEndpoints:     req.DetectionEndpoints,
+			GrantOffers:            req.GrantOffers,
+			GrantDelta:             req.GrantDelta,
+			SkipGrantOfferAutofill: true,
+			ConsequenceBand:        req.ConsequenceBand,
+			ConsequenceCode:        req.ConsequenceCode,
+			ReviewKeys:             reviewKeys,
+			CoalesceKey:            coalesceKey,
+			SocketCapability:       req.SocketCapability,
+			DirectIPCapability:     req.DirectIPCapability,
+			DeclaredEndpoints:      req.DeclaredEndpoints,
+			SecretScreen:           req.SecretScreen,
+			SecretScreenHit:        secretIncluded || req.SecretScreen != nil,
+			Presence:               tc.Effects.Presence,
+		}
+	}
+	return toolApprovalRaise{
+		Action:                 action,
+		Plan:                   plan,
+		Decision:               decision,
+		Title:                  plan.Subject.Title,
+		ToolCallID:             tc.Identity.ToolCallID,
+		ProjectID:              tc.Identity.ProjectID,
+		SkipGrantOfferAutofill: true,
+		ApprovalMatches:        plan.Presentation.ApprovalRules,
+		Detection:              plan.Presentation.Detection,
+		ConsequenceBand:        api.ConsequenceBand(plan.Presentation.ConsequenceBand),
+		ConsequenceCode:        api.ConsequenceCode(plan.Presentation.ConsequenceCode),
+		ReviewKeys:             hitl.PreparedReviewKeys(collected.reviews),
+		CoalesceKey:            hitl.CapabilityApprovalKey(action, plan),
+		SecretScreenHit:        secretIncluded,
+		Presence:               tc.Effects.Presence,
+	}
+}
+
+func (e *Executor) toolPolicyDeclineErr(final *hitl.CheckpointResponse) error {
+	if final == nil {
+		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+	}
+	switch final.Status {
+	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
+		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+	case hitl.DecisionStatusExpired:
+		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalExpired)
+	case hitl.DecisionStatusCanceled:
+		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalCanceled)
+	default:
+		return fmt.Errorf("approval decision unresolved: %s", final.Status)
+	}
+}
+
+func (e *Executor) collectPreInvokeApprovals(
+	ctx context.Context,
+	tool, profileID string,
+	args, inspectArgs map[string]any,
+	tc tools.ToolContext,
+	request *capabilityrequest.CapabilityRequest,
+	includeToolPolicy bool,
+) (preparedPreInvokeCollection, error) {
+	var out preparedPreInvokeCollection
+	prepCtx := hitl.WithApprovalPreparation(ctx)
+	prepTC := tc
+
+	permission, err := e.Secrets.prepareSecretPermission(ctx, tool, inspectArgs, prepTC)
+	if err != nil {
+		return out, err
+	}
+	out.secretPermission = permission
+
+	collect := func(err error) (*hitl.PreparedApproval, error) {
+		if err == nil {
+			return nil, nil
+		}
+		var review *hitl.PreparedApproval
+		if errors.As(err, &review) {
+			out.reviews = append(out.reviews, review)
+			return review, nil
+		}
+		return nil, err
+	}
+
+	// 1. File access: write roots, read paths, native control-plane reads.
+	if request != nil && prepTC.Invocation.Contract.Supports(toolcontract.CapabilityWriteRoot) {
+		before := len(out.reviews)
+		for _, root := range request.WriteRoots {
+			if _, err := collect(e.Boundary.preflightWriteRootPath(prepCtx, tool, inspectArgs, &prepTC, root)); err != nil {
+				return out, err
+			}
+		}
+		if len(out.reviews) > before {
+			prepCtx = context.WithValue(prepCtx, capabilityReviewRootsKey{}, request.WriteRoots)
+		}
+	}
+	if request != nil && prepTC.Invocation.Contract.Supports(toolcontract.CapabilityReadPath) {
+		for _, path := range request.ReadPaths {
+			if _, err := collect(e.Boundary.authorizeReadPath(prepCtx, tool, inspectArgs, &prepTC, path)); err != nil {
+				return out, err
+			}
+		}
+	}
+	if _, err := collect(e.Boundary.preflightNativeControlPlaneReads(prepCtx, tool, inspectArgs, &prepTC)); err != nil {
+		return out, err
+	}
+	if e.Boundary.sessionReadOverlay != nil {
+		prepTC.Files.SessionReadPaths = append([]string(nil), e.Boundary.sessionReadOverlay(prepCtx, prepTC.Identity.SessionID, prepTC.Identity.ParentSessionID)...)
+	}
+	if request != nil && len(request.ReadPaths) > 0 {
+		prepTC.Files.SessionReadPaths = append(prepTC.Files.SessionReadPaths, request.ReadPaths...)
+	}
+
+	// 2. Socket capability.
+	socketPrepared := false
+	sockets, err := e.Capabilities.preflightSocketCapability(prepCtx, tool, args, prepTC)
+	if review, cErr := collect(err); cErr != nil {
+		return out, cErr
+	} else if review != nil {
+		socketPrepared = true
+	}
+	if sockets != nil {
+		prepTC.Socket.SocketGrants = append([]confine.SocketGrant(nil), sockets.SocketGrants...)
+		prepTC.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), sockets.DurableSocketGrants...)
+		prepTC.Socket.AuthorizedSocketDigests = append([]string(nil), sockets.AuthorizedSocketDigests...)
+		prepTC.Socket.SocketActionDigest = sockets.ActionDigest
+		prepTC.Socket.SocketScopes = append([]string(nil), sockets.SocketScopes...)
+		prepTC.Socket.SocketGrantStates = append([]string(nil), sockets.SocketGrantStates...)
+	}
+
+	// 3. Direct IP capability.
+	directPrepared := false
+	var direct *directIPCapabilityPreflightResult
+	if !reviewsCoverDirectIP(out.reviews) {
+		direct, err = e.Capabilities.preflightDirectIPCapability(prepCtx, tool, args, prepTC, sockets != nil && sockets.ApprovalSatisfied)
+		if review, cErr := collect(err); cErr != nil {
+			return out, cErr
+		} else if review != nil {
+			directPrepared = true
+		}
+	} else {
+		directPrepared = true
+	}
+	if direct != nil {
+		prepTC.Direct.DirectIPRequested = direct.Requested
+		prepTC.Direct.DirectIPDeclared = append([]string(nil), direct.Declared...)
+		prepTC.Direct.DirectIPAuthorized = direct.Authorized
+	} else if request != nil && request.DirectIP != nil {
+		prepTC.Direct.DirectIPRequested = true
+		prepTC.Direct.DirectIPDeclared = append([]string(nil), request.DirectIP.DeclaredDestinations...)
+	}
+
+	// 4. Local network capability.
+	e.Boundary.applySessionListenGrant(prepCtx, &prepTC)
+	e.Boundary.applySessionLoopbackGrant(prepCtx, &prepTC)
+	if e.Capabilities.localNetworkGate == nil {
+		if _, err := collect(func() error {
+			_, e := e.Capabilities.preflightLocalListenCapability(prepCtx, tool, args, prepTC)
+			return e
+		}()); err != nil {
+			return out, err
+		}
+		if _, err := collect(func() error {
+			_, e := e.Capabilities.preflightLoopbackConnectCapability(prepCtx, tool, args, prepTC)
+			return e
+		}()); err != nil {
+			return out, err
+		}
+	} else {
+		_, _, err = e.Capabilities.preflightLocalNetworkCapability(prepCtx, tool, args, prepTC)
+		if _, cErr := collect(err); cErr != nil {
+			return out, cErr
+		}
+	}
+
+	// 5. Execution capability (host_execution, process_control, credential_store).
+	if request != nil {
+		predictExecutionReviewCapabilities(&prepTC, request)
+	}
+	executionPrepared := false
+	for _, execErr := range e.Process.reviewExecutionCapabilities(prepCtx, tool, inspectArgs, &prepTC) {
+		if review, cErr := collect(execErr); cErr != nil {
+			return out, cErr
+		} else if review != nil {
+			executionPrepared = true
+		}
+	}
+
+	// 6. Known-host egress preflight.
+	egressReviews, pendingEgress, err := e.preparePreRunEgress(prepCtx, tool, inspectArgs, prepTC)
+	if err != nil {
+		return out, err
+	}
+	out.reviews = append(out.reviews, egressReviews...)
+	out.pendingEgress = append(out.pendingEgress, pendingEgress...)
+
+	// 7. Tool policy preflight.
+	if includeToolPolicy {
+		prepConfReq := e.Boundary.actionConfineRequest(prepCtx, prepTC)
+		prepTC.Files.GrantedWriteRoots = append([]string(nil), prepConfReq.GrantedWriteRoots...)
+		if sockets != nil && sockets.ReviewedApproval != nil {
+			prepTC.Files.ApprovedFileAccess = append(prepTC.Files.ApprovedFileAccess, sockets.ReviewedApproval.FileAccess...)
+			prepTC.RecordCurrentActionReview(inspectArgs, prepConfReq, sockets.ReviewedAction, sockets.ReviewedApproval)
+		}
+		if direct != nil && direct.ReviewedApproval != nil {
+			prepTC.Files.ApprovedFileAccess = append(prepTC.Files.ApprovedFileAccess, direct.ReviewedApproval.FileAccess...)
+			prepTC.RecordCurrentActionReview(inspectArgs, prepConfReq, direct.ReviewedAction, direct.ReviewedApproval)
+		}
+		prepBoundaryApproved := (sockets != nil && sockets.ApprovalSatisfied) ||
+			socketPrepared ||
+			(direct != nil && direct.ApprovalSatisfied) ||
+			directPrepared ||
+			prepTC.Direct.DirectIPAuthorized ||
+			len(prepTC.Socket.AuthorizedSocketDigests) > 0 ||
+			prepTC.HasExecutionApproval() ||
+			executionPrepared
+		_, policyErr := e.applyPreInvokePolicy(prepCtx, tool, profileID, inspectArgs, &prepTC, prepConfReq, prepBoundaryApproved)
+		if review, cErr := collect(policyErr); cErr != nil {
+			return out, cErr
+		} else if review != nil {
+			out.toolPolicyReview = review
+		}
+	}
+
+	return out, nil
 }
 
 func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
@@ -133,6 +391,11 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string)
 			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
 		case "read_path":
 			return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
+		case "path":
+			if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
+				return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
+			}
+			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
 		case "socket":
 			return isolation.CodeSocketPathDenied, strings.TrimSpace(target.Label)
 		case "process_control", "credential_store", "host_execution":
@@ -144,105 +407,6 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string)
 		}
 	}
 	return isolation.CodeApprovalUnavailable, ""
-}
-
-func multipleCapabilityFamilies(request *capabilityrequest.CapabilityRequest) bool {
-	if request == nil {
-		return false
-	}
-	count := 0
-	for _, present := range []bool{
-		len(request.WriteRoots) > 0, len(request.ReadPaths) > 0, len(request.SocketPaths) > 0,
-		request.ProcessControl || request.HostExecution, request.CredentialStore, request.DirectIP != nil, request.LocalListen != nil || request.LoopbackConnect != nil,
-	} {
-		if present {
-			count++
-		}
-	}
-	return count > 1
-}
-
-func (e *Executor) prepareInvocationCapabilities(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, request *capabilityrequest.CapabilityRequest) ([]*hitl.PreparedApproval, error) {
-	var reviews []*hitl.PreparedApproval
-	collect := func(err error) error {
-		var review *hitl.PreparedApproval
-		if errors.As(err, &review) {
-			reviews = append(reviews, review)
-			return nil
-		}
-		return err
-	}
-	if tc.Invocation.Contract.Supports(toolcontract.CapabilityWriteRoot) {
-		for _, root := range request.WriteRoots {
-			if err := collect(e.Boundary.preflightWriteRootPath(ctx, tool, args, &tc, root)); err != nil {
-				return nil, err
-			}
-		}
-		// Predicted roots belong only to review preparation.
-		if len(reviews) > 0 {
-			ctx = context.WithValue(ctx, capabilityReviewRootsKey{}, request.WriteRoots)
-		}
-	}
-	if tc.Invocation.Contract.Supports(toolcontract.CapabilityReadPath) {
-		for _, path := range request.ReadPaths {
-			if err := collect(e.Boundary.authorizeReadPath(ctx, tool, args, &tc, path)); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if e.Boundary.sessionReadOverlay != nil {
-		tc.Files.SessionReadPaths = append([]string(nil), e.Boundary.sessionReadOverlay(ctx, tc.Identity.SessionID, tc.Identity.ParentSessionID)...)
-	}
-	tc.Files.SessionReadPaths = append(tc.Files.SessionReadPaths, request.ReadPaths...)
-	sockets, err := e.Capabilities.preflightSocketCapability(ctx, tool, args, tc)
-	if err := collect(err); err != nil {
-		return nil, err
-	}
-	if sockets != nil {
-		tc.Socket.SocketGrants = sockets.SocketGrants
-		tc.Socket.AuthorizedSocketDigests = sockets.AuthorizedSocketDigests
-	}
-	// Socket reviews can also cover the requested direct-IP authority.
-	if !reviewsCoverDirectIP(reviews) {
-		_, err := e.Capabilities.preflightDirectIPCapability(ctx, tool, args, tc, false)
-		if err := collect(err); err != nil {
-			return nil, err
-		}
-	}
-	tc.Direct.DirectIPRequested = request.DirectIP != nil
-	if request.DirectIP != nil {
-		tc.Direct.DirectIPDeclared = append([]string(nil), request.DirectIP.DeclaredDestinations...)
-	}
-	e.Boundary.applySessionListenGrant(ctx, &tc)
-	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
-	if e.Capabilities.localNetworkGate == nil {
-		_, err = e.Capabilities.preflightLocalListenCapability(ctx, tool, args, tc)
-		if err := collect(err); err != nil {
-			return nil, err
-		}
-		_, err = e.Capabilities.preflightLoopbackConnectCapability(ctx, tool, args, tc)
-		if err := collect(err); err != nil {
-			return nil, err
-		}
-		predictExecutionReviewCapabilities(&tc, request)
-		for _, err := range e.Process.reviewExecutionCapabilities(ctx, tool, args, &tc) {
-			if err := collect(err); err != nil {
-				return nil, err
-			}
-		}
-		return reviews, nil
-	}
-	_, _, err = e.Capabilities.preflightLocalNetworkCapability(ctx, tool, args, tc)
-	if err := collect(err); err != nil {
-		return nil, err
-	}
-	predictExecutionReviewCapabilities(&tc, request)
-	for _, err := range e.Process.reviewExecutionCapabilities(ctx, tool, args, &tc) {
-		if err := collect(err); err != nil {
-			return nil, err
-		}
-	}
-	return reviews, nil
 }
 
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {

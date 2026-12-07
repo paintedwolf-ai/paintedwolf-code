@@ -84,7 +84,7 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 			return out, err
 		}
 		if final, ok := hitl.PreparedApprovalAnswer(ctx, &card.Action, card.Plan); ok {
-			if card.Plan.Subject.Kind == hitl.ApprovalSubjectPathAccess {
+			if card.Plan.Subject.Kind == hitl.ApprovalSubjectPathAccess && !preparedAnswerIsCurrentAction(final) {
 				return out, &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{"reason": "approval did not install authority"}}
 			}
 			return sandboxAskAnswer(final), nil
@@ -196,6 +196,17 @@ func (req sandboxAskRequest) checkpoint(card sandboxAskCard) hitl.CheckpointRequ
 
 // planOffersSingleUse reports whether plan offers an "Allow once" option scoped
 // to a single invocation. Such cards must never be shared across invocations.
+func preparedAnswerIsCurrentAction(final *hitl.CheckpointResponse) bool {
+	if final == nil || final.Result == nil {
+		return false
+	}
+	switch strings.TrimSpace(final.Result.OptionID) {
+	case "path_access_once", "capabilities_once", "approve_once":
+		return true
+	}
+	return false
+}
+
 func planOffersSingleUse(plan *hitl.ApprovalPlan) bool {
 	if plan == nil {
 		return false

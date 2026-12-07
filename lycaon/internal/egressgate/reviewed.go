@@ -15,8 +15,12 @@ type reviewedRecipients struct {
 
 type reviewedContextKey struct{}
 
-// WithReviewedRecipients starts the invocation's record of approved recipients.
+// WithReviewedRecipients starts the invocation's record of approved recipients,
+// preserving any record already attached to ctx.
 func WithReviewedRecipients(ctx context.Context) context.Context {
+	if existing, _ := ctx.Value(reviewedContextKey{}).(*reviewedRecipients); existing != nil {
+		return ctx
+	}
 	return context.WithValue(ctx, reviewedContextKey{}, &reviewedRecipients{ids: map[string]bool{}})
 }
 
@@ -31,6 +35,11 @@ func ApproveRecipient(ctx context.Context, recipientID string) {
 	reviewed.mu.Lock()
 	reviewed.ids[recipientID] = true
 	reviewed.mu.Unlock()
+}
+
+// RecipientReviewed reports whether recipientID was already approved in this invocation.
+func RecipientReviewed(ctx context.Context, recipientID string) bool {
+	return recipientReviewed(ctx, recipientID)
 }
 
 func recipientReviewed(ctx context.Context, recipientID string) bool {
