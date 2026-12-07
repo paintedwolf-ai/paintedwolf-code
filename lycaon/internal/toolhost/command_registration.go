@@ -130,18 +130,28 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
-	statePythonCardFacts(tc.Effects.Out, resp)
+	var terminalReject *toolrejection.ToolReject
+	stopCode := ""
+	if resp.Stop != nil {
+		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
+		stopCode = terminalReject.Code
+	}
+	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
 	encoded, err := json.Marshal(resp)
 	if err != nil {
 		return "", err
 	}
-	if tc.Effects.ReportTerminalStop != nil && resp.Stop != nil {
-		tc.Effects.ReportTerminalStop(pythonTerminalRejection(resp))
+	if tc.Effects.ReportTerminalStop != nil && terminalReject != nil {
+		tc.Effects.ReportTerminalStop(terminalReject)
 	}
 	return string(encoded), nil
 }
 
 func statePythonCardFacts(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
+	statePythonCardFactsWithCode(out, resp, "")
+}
+
+func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse, overrideStopCode string) {
 	if out == nil || resp == nil {
 		return
 	}
@@ -150,7 +160,11 @@ func statePythonCardFacts(out *tools.ToolInvocationOut, resp *portablepython.Too
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "interrupted"})
 	case resp.Stop != nil:
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed"})
-		if code := strings.TrimSpace(string(resp.Stop.Code)); code != "" {
+		code := strings.TrimSpace(overrideStopCode)
+		if code == "" {
+			code = strings.TrimSpace(string(resp.Stop.Code))
+		}
+		if code != "" {
 			out.StateCardFact(api.ActionFact{Kind: api.ActionFactStoppedBy, By: "host_stop", Code: code})
 		}
 	case resp.PreviewRecord != nil:
