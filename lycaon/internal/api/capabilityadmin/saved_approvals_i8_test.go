@@ -183,6 +183,8 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 		gCopy := g
 		if gCopy.Scope == hitl.ApprovalGrantScopeChat {
 			ledger.ids[gCopy.ID] = true
+		} else if gCopy.GrantedByPersonID == "" {
+			gCopy.GrantedByPersonID = testutil.HostOwner().ID
 		}
 		_, err := h.Installation.InstallApprovalOption(t.Context(), "cp-"+gCopy.ID, hitl.ApprovalOption{
 			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &gCopy}},
@@ -397,6 +399,9 @@ func TestDevStoreEveningReplaySavedApprovalsList(t *testing.T) {
 
 	for _, g := range replay {
 		gCopy := g
+		if gCopy.Scope != hitl.ApprovalGrantScopeChat && gCopy.GrantedByPersonID == "" {
+			gCopy.GrantedByPersonID = testutil.HostOwner().ID
+		}
 		_, err := h.Installation.InstallApprovalOption(t.Context(), "cp-"+gCopy.ID, hitl.ApprovalOption{
 			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &gCopy}},
 		})
