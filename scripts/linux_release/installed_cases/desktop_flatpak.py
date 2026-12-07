@@ -125,7 +125,6 @@ _CATALOG_FLATPAK_EDITORS: dict[str, dict[str, str]] = {
     },
 }
 
-_OPEN_IN_BUTTON_LABELS = ("Open in\u2026", "Open in...")
 
 
 def _default_application_dirs() -> list[Path]:
@@ -459,6 +458,7 @@ def _wait_and_activate(
     *,
     timeout: float = 15.0,
     description: str,
+    focus_only: bool = False,
 ) -> str:
     """Poll the installed app's live AT-SPI tree until a matching visible control activates."""
     deadline = time.monotonic() + timeout
@@ -477,7 +477,10 @@ def _wait_and_activate(
                             if ui.visible(node, require_showing=False):
                                 node.queryComponent().scrollTo(ui.api.SCROLL_ANYWHERE)
                             continue
-                        if _activate_node(node):
+                        if focus_only:
+                            if node.queryComponent().grabFocus():
+                                return name
+                        elif _activate_node(node):
                             return name
                     except Exception as error:
                         if retry_inventory(ui.app, error):
@@ -596,17 +599,6 @@ def _trigger_open_fixture_in_editor_via_ui(
     with DesktopUI(app) as ui:
         push_role = ui.api.ROLE_PUSH_BUTTON
         menu_item_role = ui.api.ROLE_MENU_ITEM
-        file_row_roles = {
-            role
-            for role in (
-                push_role,
-                getattr(ui.api, "ROLE_TREE_ITEM", None),
-                getattr(ui.api, "ROLE_LIST_ITEM", None),
-                getattr(ui.api, "ROLE_TABLE_CELL", None),
-                getattr(ui.api, "ROLE_LABEL", None),
-            )
-            if role is not None
-        }
         mode_roles = {
             role
             for role in (
@@ -633,46 +625,22 @@ def _trigger_open_fixture_in_editor_via_ui(
         actions.append(
             _wait_and_activate(
                 ui,
-                file_row_roles,
+                {push_role},
                 lambda name: name == fixture_name or name.startswith(f"{fixture_name} "),
                 timeout=timeout,
                 description=f"file tree row {fixture_name}",
+                focus_only=True,
             )
         )
-
-        # Prefer the file's 'More actions for <fixture_name>' -> 'Open in' -> '<display_name>' menu;
-        # fall back to a directly visible 'Open in…' button if the file opens as an info card.
-        used_direct_open_in = False
-        try:
-            actions.append(
-                _wait_and_activate(
-                    ui,
-                    {push_role},
-                    lambda name: name == f"More actions for {fixture_name}",
-                    timeout=10.0,
-                    description=f"More actions for {fixture_name}",
-                )
-            )
-            actions.append(
-                _wait_and_activate(
-                    ui,
-                    {menu_item_role},
-                    lambda name: _match_accessible_label(name, "Open in"),
-                    timeout=10.0,
-                    description="Open in submenu",
-                )
-            )
-        except CaseUnavailable:
-            actions.append(
-                _wait_and_activate(
-                    ui,
-                    {push_role},
-                    lambda name: name in _OPEN_IN_BUTTON_LABELS,
-                    timeout=10.0,
-                    description="Open in button",
-                )
-            )
-            used_direct_open_in = True
+        # Focusing the file row exposes its own overflow control without opening the document.
+        actions.append(_wait_and_activate(
+            ui, {push_role}, lambda name: name == f"More actions for {fixture_name}",
+            timeout=10.0, description=f"More actions for {fixture_name}",
+        ))
+        actions.append(_wait_and_activate(
+            ui, {menu_item_role}, lambda name: _match_accessible_label(name, "Open in"),
+            timeout=10.0, description="Open in submenu",
+        ))
 
         editor_item = _wait_and_activate(
             ui,
@@ -686,7 +654,6 @@ def _trigger_open_fixture_in_editor_via_ui(
     return {
         "project_id": project_id,
         "editor_menu_item": editor_item,
-        "used_direct_open_in": used_direct_open_in,
         "actions": actions,
     }
 
