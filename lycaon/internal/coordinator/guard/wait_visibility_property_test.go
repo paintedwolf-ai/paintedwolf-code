@@ -28,6 +28,7 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 	sess := &api.Session{ID: "coordinator", Posture: api.SessionPostureBuild}
 
 	t.Run("published note allows wait at row 35", func(t *testing.T) {
+		t.Parallel()
 		stored := []api.Message{user, c27, t28, c32, n33, t34, c35}
 		projected := api.FilterPromptHistory(stored)
 
@@ -47,6 +48,7 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 	})
 
 	t.Run("withheld update still refuses wait at row 35", func(t *testing.T) {
+		t.Parallel()
 		stored := []api.Message{user, c27, t28, c32, t34, c35}
 		projected := api.FilterPromptHistory(stored)
 
