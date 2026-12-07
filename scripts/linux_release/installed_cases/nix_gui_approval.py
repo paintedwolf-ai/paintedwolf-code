@@ -13,22 +13,25 @@ from .profile_observer import _database
 from .records import CaseUnavailable
 
 
+def offline_nix_command(program, nonce, mode, target, store_path):
+    # Bind the program bytes in the reviewed command instead of reopening a mutable project script after approval.
+    return shlex.join([str(Path(sys.executable).resolve()), '-I', '-c', SCRIPT, str(program), SOCKET,
+                       nonce, mode, target, store_path])
+
+
 def fixed_nix_command(turn, arguments):
     # Import the native inputs lazily because the caller also imports this adapter.
     from .package_development import native_nix_client, native_source_target
     if set(arguments) != {'command', 'capability_request'} or arguments['capability_request'] != {'host_execution': True}:
         raise ValueError('offline Nix rehearsal requires its single host-execution request')
     argv = shlex.split(arguments['command'])
-    script = turn.project / 'nix-workflow.py'
-    if (len(argv) != 8 or argv[:2] != [str(Path(sys.executable).resolve()), str(script)]
-            or script.resolve(strict=True) != script or script.read_text() != SCRIPT
-            or argv[3] != SOCKET or not re.fullmatch('[0-9a-f]{32}', argv[4])
-            or argv[5] not in ('daemon', 'develop') or arguments['command'] != shlex.join(argv)):
+    if (len(argv) != 10 or not re.fullmatch('[0-9a-f]{32}', argv[6])
+            or argv[7] not in ('daemon', 'develop')):
         raise ValueError('Nix approval is outside the fixed offline rehearsal')
     program = native_nix_client()
-    inputs = native_source_target(turn.app.binding, program) if argv[5] == 'develop' else ('', '')
-    if argv[2] != str(program) or tuple(argv[6:]) != inputs:
-        raise ValueError('Nix approval differs from the validated native inputs')
+    target, store_path = native_source_target(turn.app.binding, program) if argv[7] == 'develop' else ('', '')
+    if arguments['command'] != offline_nix_command(program, argv[6], argv[7], target, store_path):
+        raise ValueError('Nix approval differs from the fixed offline program or validated native inputs')
 
 
 def pending(turn, arguments):
@@ -98,7 +101,8 @@ def approve_nix_host_once(turn, arguments):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if resolved(turn, checkpoint, option):
-            receipt = {'checkpoint_id': checkpoint, 'option_id': option, 'status': 'approved', 'via': 'atspi_ui'}
+            receipt = {'checkpoint_id': checkpoint, 'option_id': option, 'status': 'approved', 'via': 'atspi_ui',
+                       'actor': 'automated_fixture', 'recorded_resolution_route': 'human'}
             turn.observations['host_execution_approval'] = receipt
             return receipt
         time.sleep(0.1)

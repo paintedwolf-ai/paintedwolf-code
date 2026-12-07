@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import shlex
 import sqlite3
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -79,21 +78,19 @@ class NixGuiApprovalTests(unittest.TestCase):
             gui.resolved(self.turn, CHECKPOINT, 'opaque_once')
 
     def test_fixed_command_checks_pinned_offline_probe_and_inputs(self):
-        script = self.project / 'nix-workflow.py'
-        script.write_text(gui.SCRIPT)
-        command = [str(Path(sys.executable).resolve()), str(script), '/usr/bin/nix', gui.SOCKET, 'a'*32, 'daemon', '', '']
+        command = shlex.split(gui.offline_nix_command(Path('/usr/bin/nix'), 'a'*32, 'daemon', '', ''))
         def packaged():
             return {'command': shlex.join(command), 'capability_request': {'host_execution': True}}
         prefix = 'linux_release.installed_cases.package_development.'
         with patch(prefix+'native_nix_client', return_value=Path('/usr/bin/nix')), \
                 patch(prefix+'native_source_target', return_value=('pinned', 'store-path')):
             gui.fixed_nix_command(self.turn, packaged())
-            command[5:] = ['develop', 'pinned', 'store-path']
+            command[7:] = ['develop', 'pinned', 'store-path']
             gui.fixed_nix_command(self.turn, packaged())
             command[-1] = 'other'
             with self.assertRaisesRegex(ValueError, 'native inputs'):
                 gui.fixed_nix_command(self.turn, packaged())
-            script.write_text('unknown probe')
+            command[3] = 'unknown probe'
             with self.assertRaisesRegex(ValueError, 'fixed offline'):
                 gui.fixed_nix_command(self.turn, packaged())
             with self.assertRaisesRegex(ValueError, 'single host-execution'):
