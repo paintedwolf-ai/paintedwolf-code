@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo } from "solid-js";
 import type { ApprovalPathSubject } from "../../api/types.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
@@ -89,10 +89,10 @@ function PathAccessRow(props: {
         observer = new ResizeObserver(() => scrollChosenIntoView(idx));
         observer.observe(boxEl);
       }
-      onCleanup(() => {
+      return () => {
         if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
         observer?.disconnect();
-      });
+      };
     },
   );
 
