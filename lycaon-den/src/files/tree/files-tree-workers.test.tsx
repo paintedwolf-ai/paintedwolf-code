@@ -972,4 +972,121 @@ describe("FilesTree Workers section UI", () => {
     expect(fixture.client.applySourceViewIntent).not.toHaveBeenCalled();
     expect(restoreSpy).not.toHaveBeenCalled();
   });
+
+  it("shows 'Workers couldn't be loaded' with 'Try again' on workers_unavailable and clears on recovery", async () => {
+    let recovered = false;
+    const readyWs = workerDescriptor({
+      workspace_key: "ws-recovered",
+      binding_job_id: "job-recovered",
+      worker_name: "Audit imports",
+      state: "ready",
+      incarnation: "inc-1",
+    });
+    const unavailableRows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+    ];
+    const recoveredRows: SourceTreeRow[] = [
+      { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
+      {
+        address: { workspace_key: "ws-recovered", root_id: "ws-recovered", path: "." },
+        name: "Audit imports",
+        kind: "workspace",
+        depth: 0,
+        expanded: false,
+        workspace_key: "ws-recovered",
+        workspace_state: "ready",
+        incarnation: "inc-1",
+      },
+    ];
+    const currentView = (): SourceTreeView => ({
+      kind: "tree",
+      id: "view-unavail",
+      workspace_id: "w1",
+      roots: ROOTS,
+      outside_locations: [],
+      worker_workspaces: recovered ? [readyWs] : [],
+      workers_unavailable: !recovered,
+      intent: { include_workers: true },
+      state: "ready",
+      intent_revision: "ir-1",
+      projection_revision: recovered ? "pr-2" : "pr-1",
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      extent: { rows: recovered ? recoveredRows.length : unavailableRows.length, complete: true },
+      loading_directories: 0,
+    });
+
+    const getSourceView = vi.fn(async () => currentView());
+    const client = stubClient({
+      createSourceView: vi.fn(async () => currentView()),
+      getSourceView,
+      releaseSourceView: vi.fn(async () => undefined),
+      createSourcePresentation: vi.fn(async () => ({
+        id: recovered ? "pres-2" : "pres-1",
+        view: currentView(),
+      })),
+      releaseSourcePresentation: vi.fn(async () => undefined),
+      getSourceViewRows: vi.fn(async (_project, id): Promise<SourceTreeFrame> => {
+        const rows = recovered ? recoveredRows : unavailableRows;
+        return {
+          kind: "tree",
+          view_id: id,
+          intent_revision: "ir-1",
+          projection_revision: recovered ? "pr-2" : "pr-1",
+          sections: recovered
+            ? [{ kind: "project", start: 0 }, { kind: "workers", start: 1 }]
+            : [{ kind: "project", start: 0 }],
+          workers_unavailable: !recovered,
+          extent: { rows: rows.length, complete: true },
+          span: { start: 0, end: rows.length },
+          anchor: { root_id: "r1", path: "." },
+          rows,
+          ancestors: [],
+        };
+      }),
+      applySourceViewIntent: vi.fn(async () => currentView()),
+      locateSourceView: vi.fn(async () => ({
+        kind: "tree" as const,
+        view_id: "view-unavail",
+        projection_revision: recovered ? "pr-2" : "pr-1",
+        pending: false,
+        visible: true,
+        index: 0,
+        address: { root_id: "r1", path: "." },
+      })),
+      replaceSourceViewportInterest: vi.fn(async () => undefined),
+      releaseSourceViewportInterest: vi.fn(async () => undefined),
+    });
+
+    render(() => (
+      <FilesTree
+        projectId="p1"
+        workspaceId="w1"
+        roots={ROOTS}
+        client={client}
+        chatId="chat-1"
+        activeFile={null}
+        selectedEntry={null}
+        onSelectEntry={vi.fn()}
+        onOpenFile={vi.fn()}
+        createEntry={vi.fn(async () => "x")}
+      />
+    ));
+
+    const unavailableEl = await screen.findByTestId("files-tree-workers-unavailable");
+    expect(unavailableEl.textContent).toBe("Workers couldn't be loaded");
+    const retryBtn = screen.getByTestId("files-tree-workers-retry");
+    expect(retryBtn.textContent).toBe("Try again");
+
+    // Clicking "Try again" refreshes the paged view and clears the unavailable notice on recovery.
+    const getCallsBefore = getSourceView.mock.calls.length;
+    recovered = true;
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(getSourceView.mock.calls.length).toBeGreaterThan(getCallsBefore);
+      expect(screen.queryByTestId("files-tree-workers-unavailable")).toBeNull();
+      expect(screen.queryByTestId("files-tree-workers-retry")).toBeNull();
+      expect(screen.getByTestId("files-tree-workspace-label").textContent).toContain("Audit imports");
+    });
+  });
 });

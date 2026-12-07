@@ -102,6 +102,22 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
       <Match when={props.row.kind === "workers-section"}>
         <h3 class="den-files-tree__section" data-testid="files-tree-workers-section">
           <span class="truncate">Workers</span>
+          <Show when={ctx.workersUnavailable()}>
+            <span
+              class="den-files-tree__worker-meta"
+              data-testid="files-tree-workers-unavailable"
+            >
+              Workers couldn't be loaded
+            </span>
+            <button
+              type="button"
+              class="den-files-tree__worker-link"
+              data-testid="files-tree-workers-retry"
+              onClick={() => ctx.retryWorkers()}
+            >
+              Try again
+            </button>
+          </Show>
         </h3>
       </Match>
     </Switch>

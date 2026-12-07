@@ -170,6 +170,8 @@ export type TreeOps = {
   ) => void;
   restoreWorkspace: (workspaceKey: string) => Promise<void>;
   retryWorkspace: (workspaceKey: string) => Promise<void>;
+  workersUnavailable: () => boolean;
+  retryWorkers: () => void;
   openWorkerDetail: (workerId: string, section?: "changed-paths" | "restore-report") => void;
   workerWorkspace: (workspaceKey: string) => WorkerWorkspaceDescriptor | undefined;
   startNaming: (
