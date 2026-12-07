@@ -138,7 +138,7 @@
   "files/review/DiffsSectionHeader.tsx": 1,
   "files/review/ReviewWalkContext.tsx": 1,
   "files/tree/FilesTreeRows.tsx": 5,
-  "files/tree/FilesTreeSurface.tsx": 3,
+  "files/tree/FilesTreeSurface.tsx": 2,
   "files/walk/files-workspace-walk.tsx": 1,
   "files/walk/StepBar.tsx": 1,
   "files/walk/WalkGitReview.tsx": 2,

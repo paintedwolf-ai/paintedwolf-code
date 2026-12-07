@@ -35,7 +35,7 @@ func TestParentProofFromOmitsHostLedger(t *testing.T) {
 	if parent.Empty() {
 		t.Fatal("expected parent fields")
 	}
-	if parent.ReceiptCount != 86 || len(parent.ChangedPaths) != 1 || parent.ChangedPaths[0] != "src/a.go" {
+	if parent.ReceiptCount != 86 || parent.Changed == nil || parent.Changed.Files != 1 || len(parent.Changed.Sample) != 1 || parent.Changed.Sample[0] != "src/a.go" {
 		t.Fatalf("parent = %+v", parent)
 	}
 	raw, err := json.Marshal(parent)
@@ -44,7 +44,7 @@ func TestParentProofFromOmitsHostLedger(t *testing.T) {
 	}
 	s := string(raw)
 	for _, banned := range []string{
-		"invocation_receipts", "source_revision", "source_root_digest",
+		"changed_paths", "invocation_receipts", "source_revision", "source_root_digest",
 		"declared_command", "6bef141c", "f7945ae9",
 	} {
 		if strings.Contains(s, banned) {
@@ -67,16 +67,35 @@ func TestParentProofEmpty(t *testing.T) {
 }
 
 func TestParentProofParseIgnoresReceiptJSON(t *testing.T) {
-	const raw = `{"changed_paths":["a.go"],"receipt_count":2,"invocation_receipts":[{"id":"r1","tool":"grep"}],"source_revision":"rev"}`
+	const raw = `{"changed":{"files":1,"deleted":0,"directories":0,"groups":[{"segment":".","files":1,"in_scope":0}],"sample":["a.go"]},"receipt_count":2,"invocation_receipts":[{"id":"r1","tool":"grep"}],"source_revision":"rev"}`
 	var parent workercompletion.ParentProof
 	if err := json.Unmarshal([]byte(raw), &parent); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(parent.ChangedPaths) != 1 || parent.ReceiptCount != 2 {
+	if parent.Changed == nil || parent.Changed.Files != 1 || parent.ReceiptCount != 2 {
 		t.Fatalf("parent = %+v", parent)
 	}
 	proof := parent.Proof()
 	if len(proof.InvocationReceipts) != 0 || proof.SourceRevision != "" {
 		t.Fatalf("Proof() = %+v", proof)
+	}
+}
+
+func TestParentProofUnmarshalLegacyChangedPaths(t *testing.T) {
+	const raw = `{"changed_paths":["src/a.go","src/b.go"],"workspace_dirty":true,"receipt_count":3}`
+	var parent workercompletion.ParentProof
+	if err := json.Unmarshal([]byte(raw), &parent); err != nil {
+		t.Fatalf("unmarshal legacy proof: %v", err)
+	}
+	if parent.Changed == nil || parent.Changed.Files != 2 || len(parent.Changed.Sample) != 2 ||
+		parent.Changed.Sample[0] != "src/a.go" || parent.Changed.Sample[1] != "src/b.go" {
+		t.Fatalf("legacy parent.Changed = %+v", parent.Changed)
+	}
+	reEncoded, err := json.Marshal(parent)
+	if err != nil {
+		t.Fatalf("marshal legacy parent: %v", err)
+	}
+	if strings.Contains(string(reEncoded), "changed_paths") {
+		t.Fatalf("re-marshaled parent proof leaked changed_paths: %s", reEncoded)
 	}
 }

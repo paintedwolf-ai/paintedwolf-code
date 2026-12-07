@@ -17,8 +17,8 @@ func TestParseWorkerCompletionReportFromJSONFence(t *testing.T) {
 	if report.LegStatus != "complete" || report.Brief != "Done." {
 		t.Fatalf("report = %+v", report)
 	}
-	if len(report.FilesModified) != 0 {
-		t.Fatalf("worker-supplied files_modified must be dropped, got %v", report.FilesModified)
+	if len(report.FilesModified) != 1 || report.FilesModified[0] != "src/a.go" {
+		t.Fatalf("worker-supplied files_modified must be preserved, got %v", report.FilesModified)
 	}
 }
 
@@ -216,7 +216,7 @@ func TestParseWorkerCompletionReportRejectsHybrid(t *testing.T) {
 	}
 }
 
-func TestEnrichWorkerCompletionReportFilesModifiedIsHostAuthoritative(t *testing.T) {
+func TestEnrichWorkerCompletionReportPreservesWorkerFilesModified(t *testing.T) {
 	report := workercompletion.WorkerCompletionReport{
 		LegStatus:     "complete",
 		FilesModified: []string{"src/a.go"},
@@ -224,8 +224,8 @@ func TestEnrichWorkerCompletionReportFilesModifiedIsHostAuthoritative(t *testing
 	}
 	proof := workercompletion.WorkerCompletionProof{ChangedPaths: []string{"src/b.go"}}
 	out := workercompletion.EnrichWorkerCompletionReport(report, proof, "complete")
-	if len(out.FilesModified) != 1 || out.FilesModified[0] != "src/b.go" {
-		t.Fatalf("files = %v want exactly host proof [src/b.go]", out.FilesModified)
+	if len(out.FilesModified) != 1 || out.FilesModified[0] != "src/a.go" || out.FilesModifiedOmitted != 0 {
+		t.Fatalf("files = %v (omitted=%d) want worker-listed [src/a.go]", out.FilesModified, out.FilesModifiedOmitted)
 	}
 	if out.LegStatus != "complete" || len(out.EvidenceObligations) != 1 ||
 		out.EvidenceObligations[0].Status != workercompletion.EvidenceStatusUnmet {

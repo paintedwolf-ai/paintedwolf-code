@@ -7,7 +7,7 @@ import type {
   CommandReceiptDocumentPage,
   CommandReceiptRow,
 } from "../../api/types.ts";
-import { invalidateSourceQueries } from "../../files/source/source-invalidation.ts";
+import { invalidateSourceHistory } from "../../files/source/source-invalidation.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { CardAction } from "../action/action-merge.ts";
@@ -287,12 +287,12 @@ describe("I16 · projection preserves completeness", () => {
       await vi.waitFor(() => expect(prunedCalls).toBe(1));
       await flush();
 
-      invalidateSourceQueries({ projectId: "proj-i16" });
+      invalidateSourceHistory({ projectId: "proj-i16" });
       await vi.waitFor(() => expect(liveCalls).toBe(2));
       await flush();
 
-      invalidateSourceQueries({ projectId: "proj-i16" });
-      invalidateSourceQueries({ projectId: "proj-i16" });
+      invalidateSourceHistory({ projectId: "proj-i16" });
+      invalidateSourceHistory({ projectId: "proj-i16" });
       await flush();
 
       expect(prunedCalls).toBe(1);

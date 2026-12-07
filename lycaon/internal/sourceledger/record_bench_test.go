@@ -106,7 +106,7 @@ func benchmarkOpenCommandWindow(b *testing.B, files int, committed, watched bool
 	}
 	store := New(sqlDB, b.TempDir(), Timing{})
 	setWindowTimer(store.Commands, func() <-chan time.Time { return time.After(0) })
-	store.Commands.startQuietGrace, store.Commands.startQuietWait = 0, 0
+	store.Commands.startUnprovenGrace, store.Commands.startQuietWait = 0, 0
 	if watched {
 		repochangetest.Watch(b, root)
 		b.Cleanup(func() { repochange.CloseRoot(root) })

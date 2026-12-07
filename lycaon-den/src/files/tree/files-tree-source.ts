@@ -6,7 +6,7 @@ import type { SourceTreeCommand } from "../../api/types.ts";
 import { retainFilesTreeSession, type FilesTreeSession } from "./files-tree-paged-session.ts";
 import { FilesTreePathAbsentError, type TreePresentation } from "./files-tree-navigation.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
-import { createDeferred, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { scrollportMotionForHost } from "../../platform/scrolling/scrollport-motion.ts";
 import { FILES_TREE_ROW_HEIGHT_PX } from "./project-files-tree-flat.ts";
 import { getFilesTreeScrollTop } from "./files-tree-view-state.ts";
@@ -21,7 +21,7 @@ function activeFileRevealKey(file: ActiveFile): string | null {
 
 
 type SourceProps = Pick<FilesTreeProps, "projectId" | "workspaceId" | "roots" | "client" | "sessionId" | "worktreeIds" | "chatId" | "approvalsRevision" |
-  "filterQuery" | "reviewScope" | "activeFile" | "navigationRevision" | "autoReveal" |
+  "reviewScope" | "activeFile" | "navigationRevision" | "autoReveal" |
   "onWorkspaceMismatch" | "workspaceReady" | "onInitialLoadSettled" | "onSelectEntry">;
 
 const TREE_FAILURE = {
@@ -157,7 +157,7 @@ export function createFilesTreeSource(props: SourceProps, deps: {
         const roots = new Set(props.roots.map(root => root.id));
         const disclosures = restoredFilesTreeDisclosures(workspace)?.filter(rule => !rule.address.workspace_key && roots.has(rule.address.root_id));
         return retainFilesTreeSession(client, project, workspace, session, {
-          chat_id: props.chatId, include_workers: true, disclosures, filter: props.filterQuery, review: props.reviewScope,
+          chat_id: props.chatId, include_workers: true, disclosures, review: props.reviewScope,
         }, worktrees);
       });
       if (seededWorkspaceKey !== workspace) {
@@ -337,21 +337,6 @@ export function createFilesTreeSource(props: SourceProps, deps: {
     });
   }
 
-  function observeFilter() {
-    const deferredFilterQuery = createDeferred(() => props.filterQuery ?? "");
-    createEffect(() => ({ view: sourceView(), query: deferredFilterQuery() }), ({ view, query }) => {
-      if (!view) return;
-      const abort = new AbortController();
-      void view.open().then(current => {
-        if (!abort.signal.aborted && (current.intent.filter ?? "") !== query) {
-          cancelTreeReveal();
-          return view.command({ kind: "filter", query }, undefined, abort.signal);
-        }
-      }).catch(reportTreeError);
-      return () => abort.abort();
-    });
-    return deferredFilterQuery;
-  }
   const scrollToPath = (rootId: string, path: string, isDir: boolean, workspaceKey?: string) => {
     deps.restoration.pendingScroll = undefined;
     deps.restoration.activeReveal = null;
@@ -377,7 +362,7 @@ export function createFilesTreeSource(props: SourceProps, deps: {
   };
   return { sourceView, viewVersion, state,
     cancelTreeReveal, reportTreeError, runCommand,
-    observeFailure, observeSession, observeReveal, observeFilter, scrollToPath,
+    observeFailure, observeSession, observeReveal, scrollToPath,
     advanceNavigation: () => ++revealPathGeneration,
     navigationGeneration: () => revealPathGeneration,
   };

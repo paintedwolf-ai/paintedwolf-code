@@ -3,6 +3,7 @@ package packboard
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -83,6 +84,42 @@ func EnrichSnapshotOverlay(
 		tasks := WorkerTasksFromSnapshot(*snap)
 		EnrichSnapshotOverlayMergePlan(snap, planFn(ctx, sessionID, tasks))
 	}
+}
+
+// ChangedSummariesFromSnapshot returns stored changed-path summaries keyed by job ID.
+func ChangedSummariesFromSnapshot(snap api.BoardSnapshot) map[string]workercompletion.ChangedPathSummary {
+	if snap.Workers == nil {
+		return nil
+	}
+	raw, _ := (*snap.Workers)["changed_summaries"].(map[string]workercompletion.ChangedPathSummary)
+	return raw
+}
+
+// EnrichSnapshotChangedSummaries attaches stored changed-path summaries for board rendering.
+func EnrichSnapshotChangedSummaries(snap *api.BoardSnapshot, lookup func(jobID string) (*workercompletion.ChangedPathSummary, bool)) {
+	if snap == nil || lookup == nil {
+		return
+	}
+	workers := NamedWorkersFromSnapshot(*snap)
+	if len(workers) == 0 {
+		return
+	}
+	summaries := make(map[string]workercompletion.ChangedPathSummary)
+	for _, w := range workers {
+		if w.LatestJobID == "" {
+			continue
+		}
+		if s, ok := lookup(w.LatestJobID); ok && s != nil && !s.Empty() {
+			summaries[w.LatestJobID] = *s.Clone()
+		}
+	}
+	if len(summaries) == 0 {
+		return
+	}
+	if snap.Workers == nil {
+		snap.Workers = &api.BoardWorkersSlice{}
+	}
+	(*snap.Workers)["changed_summaries"] = summaries
 }
 
 // EnrichSnapshotReservationsForSession loads active handoff reservations onto a board snapshot.

@@ -208,18 +208,10 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	if clearedUnavailable {
 		view.projectionRevision = uuid.NewString()
 	}
-	var previous *sourcetree.Filtered
-	if changed && view.navigation.treeIntent.Filter != "" {
-		previous = view.changeTreeFilter(view.navigation.treeIntent.Filter)
-	}
 	view.mu.Unlock()
 
-	if previous != nil {
-		previous.Close()
-	}
 	if changed {
 		s.retainSourceWork(view, tree.Prepare())
-		s.refreshTreeFilter(view)
 		view.notifier.Notify(true)
 	} else if clearedUnavailable {
 		view.notifier.Notify(true)

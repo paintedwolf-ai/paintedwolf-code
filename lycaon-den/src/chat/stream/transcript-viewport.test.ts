@@ -2,6 +2,7 @@
 import { transcriptDisclosureKey } from "../transcript/presentation/transcript-disclosure-key.ts";
 
 import { flushScrollportFrameForTests, scheduleScrollportFrame } from "../../platform/scrolling/scrollport-frame.ts";
+import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
 import { describe, expect, it, vi } from "vitest";
 
 import { cancelStreamSpringScroll } from "./stream-scroll-spring.ts";
@@ -139,6 +140,129 @@ describe("following the latest message", () => {
     flushScrollportFrameForTests(f.stream);
     expect(f.controller.following()).toBe(true);
     expect(f.stream.scrollTop).toBe(1_700);
+  });
+
+  it("keeps following through a close that began while following without a deferred repin on settle", () => {
+    const f = followingFixture("s-motion-close-following", { content: 2_000, scrollTop: 1_700 });
+    expect(f.controller.following()).toBe(true);
+
+    const finishClose = f.controller.beginDisclosureMotion(transcriptDisclosureKey.tool("card-1"), "close");
+    expect(f.controller.following()).toBe(true);
+    f.resize(1_700);
+    expect(f.stream.scrollTop).toBe(1_400);
+
+    let writesOnSettle = 0;
+    const stopCommits = scrollportMotionForViewport(f.stream)!.subscribeCommits(() => {
+      writesOnSettle += 1;
+    });
+    finishClose();
+    flushScrollportFrameForTests(f.stream);
+    stopCommits();
+    expect(f.controller.following()).toBe(true);
+    expect(f.stream.scrollTop).toBe(1_400);
+    expect(writesOnSettle).toBe(0);
+  });
+
+  it("open at the tail while following keeps the clicked header at the same viewport position on every frame", () => {
+    const f = followingFixture("s-motion-open-tail", { content: 2_000, scrollTop: 1_700 });
+    expect(f.controller.following()).toBe(true);
+
+    const shell = document.createElement("details");
+    const header = document.createElement("summary");
+    shell.appendChild(header);
+    f.stream.appendChild(shell);
+    const headerDocumentTop = 1_820;
+    const rect = () => ({ top: headerDocumentTop - f.stream.scrollTop, height: 40 }) as DOMRect;
+    shell.getBoundingClientRect = rect;
+    header.getBoundingClientRect = rect;
+    const initialHeaderTop = rect().top;
+
+    header.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    const finishMotion = f.controller.beginDisclosureMotion(transcriptDisclosureKey.tool("card-open"), "open");
+    const change = scrollportMotionForViewport(f.stream)!.declareHeightChange(shell, "open");
+
+    for (const height of [2_120, 2_260, 2_400]) {
+      f.resize(height);
+      flushScrollportFrameForTests(f.stream);
+      expect(f.stream.scrollTop).toBe(1_700);
+      expect(rect().top).toBe(initialHeaderTop);
+    }
+
+    change.end();
+    finishMotion();
+    flushScrollportFrameForTests(f.stream);
+    expect(f.controller.following()).toBe(false);
+    expect(f.stream.scrollTop).toBe(1_700);
+    expect(rect().top).toBe(initialHeaderTop);
+  });
+
+  it("open mid-history keeps the clicked header at the same viewport position on every frame", () => {
+    const f = followingFixture("s-motion-open-mid", { content: 2_000, scrollTop: 400 });
+    f.controller.stopFollowing();
+
+    const shell = document.createElement("details");
+    const header = document.createElement("summary");
+    shell.appendChild(header);
+    f.stream.appendChild(shell);
+    const headerDocumentTop = 520;
+    const rect = () => ({ top: headerDocumentTop - f.stream.scrollTop, height: 40 }) as DOMRect;
+    shell.getBoundingClientRect = rect;
+    header.getBoundingClientRect = rect;
+    const initialHeaderTop = rect().top;
+
+    header.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    const finishMotion = f.controller.beginDisclosureMotion(transcriptDisclosureKey.tool("card-open-mid"), "open");
+    const change = scrollportMotionForViewport(f.stream)!.declareHeightChange(shell, "open");
+
+    for (const height of [2_120, 2_260, 2_400]) {
+      f.resize(height);
+      flushScrollportFrameForTests(f.stream);
+      expect(f.stream.scrollTop).toBe(400);
+      expect(rect().top).toBe(initialHeaderTop);
+    }
+
+    change.end();
+    finishMotion();
+    flushScrollportFrameForTests(f.stream);
+    expect(f.controller.following()).toBe(false);
+    expect(f.stream.scrollTop).toBe(400);
+    expect(rect().top).toBe(initialHeaderTop);
+  });
+
+  it("keeps the header in place on open at the tail and resumes following when the reader reaches the new tail", () => {
+    const f = followingFixture("s-open-tail-reach", { content: 2_000, scrollTop: 1_700 });
+    const stop = f.controller.bindRuntime(runtime("s-open-tail-reach"));
+    const commitSpy = vi.spyOn(f.motion, "commit");
+    expect(f.controller.following()).toBe(true);
+
+    const finishOpen = f.controller.beginDisclosureMotion(transcriptDisclosureKey.tool("card-1"), "open");
+    f.resize(2_500);
+    finishOpen();
+    flushScrollportFrameForTests(f.stream);
+
+    // Header stays at the old tail; following pauses until the reader reaches the new tail.
+    expect(f.stream.scrollTop).toBe(1_700);
+    expect(f.controller.following()).toBe(false);
+    expect(commitSpy).not.toHaveBeenCalled();
+
+    // Reader scrolls down to the new tail (2_200), including a final 1px step.
+    f.stream.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+    f.scrollTo(2_119);
+    expect(f.controller.following()).toBe(false);
+    f.scrollTo(2_120);
+    expect(f.controller.following()).toBe(true);
+
+    // Downward wheel at the new tail does not issue a spurious repin_tail commit.
+    f.scrollTo(2_200);
+    commitSpy.mockClear();
+    f.stream.dispatchEvent(new WheelEvent("wheel", { deltaY: 40, bubbles: true, cancelable: true }));
+    expect(f.controller.following()).toBe(true);
+    expect(commitSpy).not.toHaveBeenCalled();
+
+    // Subsequent content growth keeps following the live tail.
+    f.resize(2_700);
+    expect(f.stream.scrollTop).toBe(2_400);
+    stop();
   });
 
   // An accordion closes the open row and opens the pressed one in one motion, in either call order.

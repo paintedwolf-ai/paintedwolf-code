@@ -7,11 +7,9 @@ import type { DisplayRow } from "./files-tree-display-model.ts";
 import type { RenderedRow } from "./files-tree-virtual-scroll.ts";
 import { FilesTreeStickyOverlay } from "./FilesTreeStickyOverlay.tsx";
 import { StickySlotBox, SwitchDisplayRow } from "./FilesTreeRows.tsx";
-import { unsearchedWorkspacesCopy } from "../source/worker-workspaces.ts";
 type FilesTreeSurfaceProps = {
   ops: TreeOps;
   bindNavEl(element: HTMLElement): void;
-  bindFilterEl(element: HTMLInputElement): void;
   onKeyDown(event: KeyboardEvent): void;
   forwardStickyWheel(event: WheelEvent): void;
   stickyHost(): HTMLElement | undefined;
@@ -24,8 +22,6 @@ type FilesTreeSurfaceProps = {
   extentHeight(): number;
   paintOffset(): number;
   renderedRows(): ReadonlyMap<string, RenderedRow<DisplayRow>>;
-  showFilterEmpty(): boolean;
-  unsearchedWorkspaces(): number;
   dragGhost(): { x: number; y: number; label: string } | null;
   dropAssessment(): DropAssessment | null;
   movePending(): PendingMove | null;
@@ -34,37 +30,6 @@ type FilesTreeSurfaceProps = {
 export function FilesTreeSurface(props: FilesTreeSurfaceProps) {
   return (
     <>
-      <Show when={props.ops.props.filterOpen}>
-        <div class="den-files-tree-pane-header">
-          <input
-            ref={props.bindFilterEl}
-            type="search"
-            class="den-files-tree__filter"
-            data-testid="files-tree-filter"
-            data-files-ctx="no-menu"
-            placeholder="Filter files"
-            value={props.ops.props.filterQuery ?? ""}
-            onInput={(e) => props.ops.props.onFilterQueryChange?.(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                props.ops.props.onFilterQueryChange?.("");
-                props.ops.props.onFilterClose?.();
-                e.preventDefault();
-                e.stopPropagation();
-              }
-            }}
-          />
-        </div>
-        <Show when={(props.ops.props.filterQuery ?? "").trim() && props.unsearchedWorkspaces() > 0}>
-          <p
-            class="den-files-tree__filter-status"
-            data-testid="files-tree-unsearched-workspaces"
-            role="status"
-          >
-            {unsearchedWorkspacesCopy(props.unsearchedWorkspaces())}
-          </p>
-        </Show>
-      </Show>
       <TreeContext value={props.ops}>
         <FilesTreeStickyOverlay
           host={props.stickyHost()}
@@ -116,14 +81,6 @@ export function FilesTreeSurface(props: FilesTreeSurfaceProps) {
               </For>
             </div>
           </div>
-          <Show when={props.showFilterEmpty()}>
-            <p
-              class="den-files-tree__hint"
-              data-testid="files-tree-filter-empty"
-            >
-              No files match "{(props.ops.props.filterQuery ?? "").trim()}"
-            </p>
-          </Show>
       </nav>
       </TreeContext>
       <Show when={props.dragGhost()} keyed>

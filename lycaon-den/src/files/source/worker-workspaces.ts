@@ -243,7 +243,7 @@ export function workerWorkspaceLabel(
   return key && key.length >= 8 ? `worker-${key.slice(0, 8)}` : "Worker";
 }
 
-/** Exact D9 state copy for non-ready workspace rows. */
+/** Exact D9 state copy for non-ready workspace rows (aria-label, data-tip, and banner). */
 export function workerWorkspaceStateCopy(state: WorkerWorkspaceState | undefined): string {
   switch (state) {
     case "preparing":
@@ -256,6 +256,24 @@ export function workerWorkspaceStateCopy(state: WorkerWorkspaceState | undefined
       return "Cleared to save space";
     case "gone":
       return "No longer available";
+    default:
+      return "";
+  }
+}
+
+/** Compact visible state copy for narrow workspace tree rows (full copy stays in aria-label / data-tip). */
+export function workerWorkspaceShortStateCopy(state: WorkerWorkspaceState | undefined): string {
+  switch (state) {
+    case "preparing":
+      return "Preparing";
+    case "recovering":
+      return "Recovering";
+    case "volume_unavailable":
+      return "Not connected";
+    case "cleared":
+      return "Cleared";
+    case "gone":
+      return "Unavailable";
     default:
       return "";
   }
@@ -288,13 +306,6 @@ export function workerDocumentChangeStatusCopy(args: {
   return "Not changed in this workspace";
 }
 
-/** Exact D14 filter status notice for collapsed workspaces. */
-export function unsearchedWorkspacesCopy(count: number): string {
-  return count === 1
-    ? "1 closed workspace wasn't searched"
-    : `${count} closed workspaces weren't searched`;
-}
-
 /** Exact D15 "Copy path" format: `<worker label>: <display_prefix><path>`. */
 export function formatWorkerCopyPath(
   workerLabel: string,
@@ -320,7 +331,7 @@ export function workerChangeAccessibleLabel(
   return "";
 }
 
-/** Exact D10 restore report count copy. */
+/** Exact D10 restore report count copy (aria-label, data-tip, and document banner). */
 export function restoreUnavailableCountCopy(count: number): string {
   return count === 1
     ? "1 file couldn't be restored"
@@ -331,4 +342,13 @@ export function restoreSubstitutedCountCopy(count: number): string {
   return count === 1
     ? "1 file uses the project's current copy"
     : `${count} files use the project's current copy`;
+}
+
+/** Compact visible restore count copy for workspace tree rows. */
+export function restoreUnavailableShortCountCopy(count: number): string {
+  return `${count} not restored`;
+}
+
+export function restoreSubstitutedShortCountCopy(count: number): string {
+  return `${count} use project copy`;
 }

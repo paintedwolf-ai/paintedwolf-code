@@ -163,6 +163,7 @@ export function TranscriptItemRow(props: {
   branchJobId?: string;
   projectDir?: string;
   exploreContext?: CitationExploreContext;
+  revealSessionId?: string;
   onExploreInSearch?: (query: string) => void;
   blueprint?: ChatBlueprintState;
   onBlueprintRevise?: (blueprintPath: string, text: string) => void;
@@ -217,6 +218,7 @@ export function TranscriptItemRow(props: {
                 client={props.checkpointClient}
                 appStore={props.checkpointAppStore}
                 exploreContext={props.exploreContext}
+                revealSessionId={props.revealSessionId}
                 onExploreInSearch={props.onExploreInSearch}
                 onCopy={props.recovery?.onCopy}
               />

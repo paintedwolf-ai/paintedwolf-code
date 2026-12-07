@@ -65,7 +65,7 @@ it.each(["expand", "folder"])("recovers an expired view for %s commands", async 
     if (init?.method === "POST" && path.endsWith("/apply")) expansions.push({ path, body: JSON.parse(String(init.body)) });
     return current as T;
   });
-  const intent = { filter: "src" };
+  const intent = { chat_id: "00000000-0000-4000-8000-000000000001" };
   const session = new FilesTreeSession(client, "project", "workspace", undefined, intent);
   await session.open();
   expired = true;
@@ -230,7 +230,7 @@ it("keeps a strict read in its declared coordinates while the head publishes beh
 });
 
 it.each([false, true])("recovers failed preparation and preserves recursive disclosure (explicit expansion=%s)", async explicit => {
-  const intent = { disclosures: [{ address: { root_id: "root", path: "." }, open: true, recursive: true }], filter: "test" };
+  const intent = { disclosures: [{ address: { root_id: "root", path: "." }, open: true, recursive: true }] };
   const creates: SourceTreeViewCreate[] = [];
   const released: string[] = [];
   const expanded: unknown[] = [];
@@ -560,10 +560,10 @@ it("discards a superseded reveal before dispatch and lets collapse proceed", asy
   const host = treeViewFixture();
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
-  host.update(async command => { if (command.kind === "filter") await held; });
+  host.update(async command => { if (command.kind === "review") await held; });
   const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
   try {
-    const first = session.command({ kind: "filter", query: "src" });
+    const first = session.command({ kind: "review", scope: { baseline: "session:chat" } });
     await expect.poll(() => host.commands.length).toBe(1);
     const abort = new AbortController();
     const reveal = session.command({ kind: "reveal", address: { root_id: "r1", path: "old.ts" } }, undefined, abort.signal);
@@ -571,7 +571,7 @@ it("discards a superseded reveal before dispatch and lets collapse proceed", asy
     abort.abort(); await cancelled;
     const collapse = session.command({ kind: "disclose", disclosures: [{ address: { root_id: "r1", path: "." }, open: false, recursive: true }] });
     release(); await first; await collapse;
-    expect(host.commands.map(command => command.kind)).toEqual(["filter", "disclose"]);
+    expect(host.commands.map(command => command.kind)).toEqual(["review", "disclose"]);
   } finally { release(); await session.close(); }
 });
 
