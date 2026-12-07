@@ -1185,6 +1185,7 @@ func TestSandboxPathGrantsReachConfinementLive(t *testing.T) {
 		t.Skip("live confinement requires darwin or linux")
 	}
 	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	testutil.RequireConfinement(t, confine.Available())
 	python := "/usr/bin/python3"
 	if _, err := os.Stat(python); err != nil {
