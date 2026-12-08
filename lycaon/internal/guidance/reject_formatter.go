@@ -65,14 +65,20 @@ func entryCoversTool(code string, entry HintEntry, data map[string]any) error {
 	if tool == "" {
 		return nil
 	}
-	if err := selectorCovers(code, entry.Tools, tool); err != nil {
+	operation, _ := data["native_operation"].(string)
+	return entry.Selects(code, tool, operation)
+}
+
+// Selects reports whether the card's selectors admit a rejection from tool;
+// operation is the host-attributed native operation, else the tool itself.
+func (e HintEntry) Selects(code, tool, operation string) error {
+	if err := selectorCovers(code, e.Tools, tool); err != nil {
 		return err
 	}
-	operation, _ := data["native_operation"].(string)
 	if operation == "" {
 		operation = tool
 	}
-	return selectorCovers(code, entry.Operations(), operation)
+	return selectorCovers(code, e.Operations(), operation)
 }
 
 func selectorCovers(code string, selected []string, value string) error {

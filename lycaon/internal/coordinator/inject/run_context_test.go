@@ -97,6 +97,7 @@ func TestActiveWorkflowInjectRendersFlowBrief(t *testing.T) {
 		PhaseExit: &PhaseExitView{
 			Kind:                "proof",
 			CoordinatorAdvances: true,
+			AdvancesOnGates:     true,
 			OpenGates:           []string{"evidence_passed:plan_review"},
 		},
 	}
@@ -123,7 +124,8 @@ func TestActiveWorkflowInjectAutoAdvancePhaseOmitsAdvanceCall(t *testing.T) {
 			{ID: "build", Gates: []WorkflowGateState{{ID: "child_run_complete", Satisfied: false}}},
 		},
 		PhaseExit: &PhaseExitView{
-			Kind: "invoke",
+			Kind:            "invoke",
+			AdvancesOnGates: true,
 		},
 	}
 	block := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
@@ -144,8 +146,9 @@ func TestActiveWorkflowInjectMakesStampedFanoutActionable(t *testing.T) {
 			Gates: []WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}},
 		}},
 		PhaseExit: &PhaseExitView{
-			Kind:         "proof",
-			DormantGates: []string{"worker_cycle_ready"},
+			Kind:            "proof",
+			AdvancesOnGates: true,
+			DormantGates:    []string{"worker_cycle_ready"},
 		},
 	}
 	block := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)

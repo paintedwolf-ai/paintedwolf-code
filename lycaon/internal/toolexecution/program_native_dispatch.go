@@ -74,6 +74,21 @@ type NativeEffect struct {
 	ValidateCandidate func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool)
 }
 
+// OperationAddressedSessionOnlyCode refuses, in a worker, a native operation
+// declared for sessions the user addresses directly.
+const OperationAddressedSessionOnlyCode = "OPERATION_ADDRESSED_SESSION_ONLY"
+
+// sessionScopeRefusal refuses an operation outside its declared session scope.
+func sessionScopeRefusal(contract toolcontract.Contract, operation string, workerChild bool) error {
+	if contract.AdmitsSession(workerChild) {
+		return nil
+	}
+	if contract.SessionScope == toolcontract.SessionScopeAddressed {
+		return &toolrejection.ToolReject{Code: OperationAddressedSessionOnlyCode, Data: map[string]any{"tool": operation}}
+	}
+	return fmt.Errorf("native operation is outside its declared session scope")
+}
+
 // InvokeNative is reached-effect admission, not an interpreter or JSON tool call.
 // The introducing entry validates the complete syntax/progress envelope first.
 // A held review keeps the same child identity; a fresh invocation uses a new one.
@@ -132,8 +147,8 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	tc.Effects.CheckMutationProgress = func(ctx context.Context, rootID, path string) error {
 		return CheckReachedMutationProgress(ctx, progressFacts, definition, invocation, rootID, path)
 	}
-	if !facts.Contract.AdmitsSession(tc.Identity.ParentSessionID != "") {
-		return result, fmt.Errorf("native operation is outside its declared session scope")
+	if err := sessionScopeRefusal(facts.Contract, facts.Identity, tc.Identity.ParentSessionID != ""); err != nil {
+		return result, err
 	}
 	if err := tc.CheckScopePolicy(ctx, invocation.Scope.RootID, invocation.Scope.Directory, nativePolicyMutation(bound)); err != nil {
 		return result, err
