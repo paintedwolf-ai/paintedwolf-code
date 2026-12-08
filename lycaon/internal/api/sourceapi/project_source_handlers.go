@@ -348,6 +348,15 @@ func (s *Workspace) HandleBrowseProjectSource(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
+	workspaceKey, expectedIncarnation, invalidField, invalidReason := validateSourceReadSelectors(r, false)
+	if invalidField != "" {
+		s.responses.InvalidField(w, invalidField, invalidReason)
+		return
+	}
+	if workspaceKey != "" {
+		s.handleBrowseWorkerSource(w, r, p, workspaceKey, expectedIncarnation)
+		return
+	}
 	p, ok = requestscope.ProjectForRequest(s.SessionQueries, s.responses, w, r, p)
 	if !ok {
 		return

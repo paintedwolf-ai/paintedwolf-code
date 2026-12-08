@@ -1,4 +1,5 @@
 import { outsideFileId } from "./outside-namespace.ts";
+import { workerWorkspaceUnavailableError } from "./worker-workspace-unavailable.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "./files-checkout-scope.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "../documents/document-residency.ts";
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
@@ -14,10 +15,6 @@ export function explicitSourceEncoding(
   encoding: SourceEncoding | null | undefined,
 ) {
   return encoding === "utf-16le" || encoding === "utf-16be" ? encoding : undefined;
-}
-
-function workerWorkspaceUnavailableError(): LycaonApiError {
-  return new LycaonApiError("This worker workspace is not available.", 404, "worker_workspace_not_found");
 }
 
 /** Reuse a human's BOM-less encoding only when the current bytes need it. */

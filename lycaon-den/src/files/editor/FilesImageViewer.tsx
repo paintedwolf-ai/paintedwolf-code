@@ -1,4 +1,5 @@
 import { outsideFileId } from "../source/outside-namespace.ts";
+import { WORKER_WORKSPACE_UNAVAILABLE } from "../source/worker-workspace-unavailable.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { createPresentationWaiting } from "../../ui/presentation.ts";
 import { observeSurfaceFailure } from "../../notices/surface-failure.ts";
@@ -136,7 +137,7 @@ export function FilesImageViewer(props: Props) {
     if (request.unavailable) {
       loadedSource = request;
       setLoadingRaw(false);
-      setLoadError("This worker workspace is not available.");
+      setLoadError(WORKER_WORKSPACE_UNAVAILABLE);
       return;
     }
     let cancelled = false;

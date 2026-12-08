@@ -2,6 +2,7 @@
 
 import { outsideHostPath } from "../../files/source/outside-namespace.ts";
 import { resolveCheckoutRootPath } from "../../files/source/files-checkout-scope.ts";
+import { workerWorkspaceUnavailableError } from "../../files/source/worker-workspace-unavailable.ts";
 import {
   resolveProjectFile,
   relativeUnderRoot,
@@ -38,6 +39,8 @@ export type OpenSourceLocationArgs = {
   workspaceKey?: string;
   /** Expected incarnation token for the worker workspace. */
   expectedIncarnation?: string;
+  /** Session whose family the host listing is resolved for. */
+  sessionId?: string;
   /** Verified repository containing the checkout. */
   repoId?: string;
   /** Verified registered checkout containing the path. */
@@ -209,30 +212,39 @@ export function resolveSourceRequest(
   };
 }
 
-/** What the host listing holds at a project path; absent from the listing is missing. */
+/** What the host listing holds at a path; absent from the listing is missing. */
 export type HostEntryKind = NavigationEntryKind | "missing";
 
-/** Worker paths have no host listing, so their kind cannot be resolved here. */
-export const WORKER_PATH_KIND_UNRESOLVED = "Painted Wolf Code can't tell whether this worker path is a file or a folder.";
+export type SourceEntryKindRequest = Pick<OpenSourceRequest, "projectId" | "rootId" | "path" | "worktreeId" | "jobId" | "workspaceKey" | "expectedIncarnation"> & {
+  sessionId?: string;
+};
 
-/** Asks the host listing for a project path's entry kind. */
+/** Asks the listing of the workspace holding the path (project or worker copy) for its entry kind. */
 export async function sourceEntryKind(
-  req: Pick<OpenSourceRequest, "projectId" | "rootId" | "path" | "worktreeId">,
+  req: SourceEntryKindRequest,
   client?: OpenSourceOptions["client"],
 ): Promise<HostEntryKind> {
+  // A worker path is addressed only by its workspace key, never through the project tree.
+  if (req.jobId && !req.workspaceKey) throw workerWorkspaceUnavailableError();
   const path = req.path.replace(/\/+$/, "");
   if (path === "." || path === "") return "folder";
   if (!client) throw new Error("The host is unavailable. Try opening this path again after reconnecting.");
   const slash = path.lastIndexOf("/");
   const dir = slash < 0 ? "." : path.slice(0, slash);
   const name = path.slice(slash + 1);
-  const listing = req.worktreeId
-    ? await client.browseProjectSource(req.projectId, { rootId: req.rootId, dir }, undefined, req.worktreeId)
-    : await client.browseProjectSource(req.projectId, { rootId: req.rootId, dir });
+  const scope = req.workspaceKey
+    ? { workspaceKey: req.workspaceKey, ...(req.expectedIncarnation ? { expectedIncarnation: req.expectedIncarnation } : {}) }
+    : req.worktreeId ? { worktreeId: req.worktreeId } : {};
+  const listing = await client.browseProjectSource(req.projectId, { rootId: req.rootId, dir, ...scope }, req.sessionId);
   const entry = listing.entries.find((candidate) => candidate.name === name);
   if (!entry) return "missing";
   return entry.is_dir ? "folder" : "file";
 }
+
+const WORKER_OUTSIDE_TREE: OpenSourceLocationResult = {
+  status: "rejected",
+  reason: "This location belongs to a worker workspace, outside the project tree.",
+};
 
 /** Opens paths resolved inside attached roots or the project's outside namespace. */
 export async function openSourceLocation(
@@ -247,14 +259,12 @@ export async function openSourceLocation(
   const req = resolved.request;
   // Resolution normalizes every root path to "."; an absent kind addresses a file.
   let entryKind: SourceEntryKind = req.path === "." ? "folder" : args.entryKind ?? "file";
-  if (req.jobId && (args.action === "reveal" || entryKind === "folder")) {
-    return { status: "rejected", reason: "This location belongs to a worker workspace, outside the project tree." };
-  }
+  const worker = Boolean(req.jobId || req.workspaceKey);
+  if (worker && args.action === "reveal") return WORKER_OUTSIDE_TREE;
   if (entryKind === "unknown") {
-    if (req.jobId) return { status: "rejected", reason: WORKER_PATH_KIND_UNRESOLVED };
     let hostKind: HostEntryKind;
     try {
-      hostKind = await sourceEntryKind(req, options?.client);
+      hostKind = await sourceEntryKind({ ...req, ...(args.sessionId ? { sessionId: args.sessionId } : {}) }, options?.client);
     } catch (error) {
       if (!navigation.current()) return { status: "superseded" };
       return { status: "rejected", reason: error instanceof Error ? error.message : "Could not resolve this source path." };
@@ -263,6 +273,7 @@ export async function openSourceLocation(
     if (hostKind === "missing") return { status: "noop", reason: "missing" };
     entryKind = hostKind;
   }
+  if (worker && entryKind === "folder") return WORKER_OUTSIDE_TREE;
 
   if (args.action === "reveal" || entryKind === "folder") {
     dispatchInApp({

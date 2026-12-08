@@ -1,6 +1,6 @@
 import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
 import { Show, createMemo, createSignal, onCleanup } from "solid-js";
-import { openSourceLocation, sourceEntryKind, WORKER_PATH_KIND_UNRESOLVED, type OpenSourceLocationArgs, type SourceEntryKind } from "../../platform/navigation/open-source.ts";
+import { openSourceLocation, sourceEntryKind, type OpenSourceLocationArgs, type SourceEntryKind } from "../../platform/navigation/open-source.ts";
 import { isAbsolutePath } from "../../platform/files/reveal-in-file-manager.ts";
 import { resolveLegacyLiveCandidates } from "../../files/source/file-open-target.ts";
 import { NavigationChooser } from "../transcript/NavigationChooser.tsx";
@@ -127,6 +127,10 @@ export function SourcePathLink(props: SourcePathLinkProps) {
   let menuGeneration = 0;
   onCleanup(() => { menuGeneration++; });
 
+  const sessionScope = () => {
+    const sessionId = chatDestination()?.sessionId;
+    return sessionId ? { sessionId } : {};
+  };
   const recordedTarget = () => props.navigationTarget?.project_id === projectId() ? props.navigationTarget : undefined;
   const openArgsFromNavigationTarget = (target: NavigationTarget): OpenSourceLocationArgs => ({
     intent: "permanent",
@@ -136,6 +140,8 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     fileId: target.file_id,
     entryKind: target.entry_kind,
     jobId: target.worker_id,
+    ...(target.workspace_key ? { workspaceKey: target.workspace_key, ...(target.incarnation ? { expectedIncarnation: target.incarnation } : {}) } : {}),
+    ...sessionScope(),
     line: props.line,
     endLine: props.endLine,
     ...(target.repo_id ? { repoId: target.repo_id } : {}),
@@ -155,6 +161,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       line: props.line,
       endLine: props.endLine,
       jobId: jobId(),
+      ...sessionScope(),
       ...(repoId ? { repoId } : {}),
       ...(worktreeId ? { worktreeId, selectCheckout: props.selectCheckout ?? true } : {}),
     };
@@ -309,9 +316,11 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     const refs = rootRefs() ?? [];
     const destination = chatDestination();
     try {
-      if (target.entryKind === "unknown" && target.jobId) throw new Error(WORKER_PATH_KIND_UNRESOLVED);
       const kind = target.entryKind === "unknown"
-        ? await sourceEntryKind({ projectId: target.projectId, rootId: resolved.rootId, path: relative }, getLycaonClient())
+        ? await sourceEntryKind({
+          projectId: target.projectId, rootId: resolved.rootId, path: relative,
+          jobId: target.jobId, workspaceKey: target.workspaceKey, expectedIncarnation: target.expectedIncarnation, sessionId: target.sessionId,
+        }, getLycaonClient())
         : target.entryKind ?? "file";
       if (generation !== menuGeneration) return;
       if (kind === "missing") throw new Error(MISSING_PATH);

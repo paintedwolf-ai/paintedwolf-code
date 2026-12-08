@@ -183,36 +183,52 @@ describe("source navigation actions", () => {
 
   const hostKinds = ["file", "folder", "missing"] as const;
   const names = ["docs.v2", ".config", "Makefile", "docs.v2/"];
-  const scopes = ["project", "worker"] as const;
+  const workspaces = {
+    project: {},
+    worker: { jobId: "job-1", workspaceKey: "key-1", expectedIncarnation: "inc-1" },
+    "worker without a workspace key": { jobId: "job-1" },
+  } as const;
+  const scopes = Object.keys(workspaces) as (keyof typeof workspaces)[];
   const actions = ["open", "reveal"] as const;
   const kindCases = hostKinds.flatMap((kind) => names.flatMap((name) => scopes.flatMap((scope) => actions.map((action) => ({ kind, name, scope, action })))));
 
-  it.each(kindCases)("takes an untyped path's kind from the host listing: $kind $name in $scope, $action", async ({ kind, name, scope, action }) => {
+  it.each(kindCases)("takes an untyped path's kind from its workspace listing: $kind $name in $scope, $action", async ({ kind, name, scope, action }) => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
     const leaf = name.replace(/\/+$/, "");
     const entries = kind === "missing" ? [{ name: `${leaf}.other`, is_dir: false }] : [{ name: leaf, is_dir: kind === "folder" }];
     const browseProjectSource = vi.fn().mockResolvedValue({ entries });
+    const workspace = workspaces[scope];
     const result = await openSourceLocation(
-      { projectId: "p", path: `@other/src/${name}`, entryKind: "unknown", intent: "permanent", action, ...(scope === "worker" ? { jobId: "job-1" } : {}) },
+      { projectId: "p", path: `@other/src/${name}`, entryKind: "unknown", intent: "permanent", action, sessionId: "s-1", ...workspace },
       { client: { browseProjectSource } },
     );
-    if (scope === "worker") {
-      // A worker path has no host listing here, so its kind stays unknown.
+    const worker = "jobId" in workspace;
+    const listed = !worker || ("workspaceKey" in workspace && action === "open");
+    if (!listed) {
+      // A worker location never reveals in the project tree, and without a workspace key it has no listing.
       expect(result.status).toBe("rejected");
       expect(browseProjectSource).not.toHaveBeenCalled();
       expect(sink).not.toHaveBeenCalled();
       return;
     }
-    expect(browseProjectSource).toHaveBeenCalledWith("p", { rootId: "other", dir: "src" });
+    const listingScope = "workspaceKey" in workspace
+      ? { workspaceKey: workspace.workspaceKey, expectedIncarnation: workspace.expectedIncarnation }
+      : {};
+    expect(browseProjectSource).toHaveBeenCalledWith("p", { rootId: "other", dir: "src", ...listingScope }, "s-1");
     if (kind === "missing") {
       expect(result).toEqual({ status: "noop", reason: "missing" });
       expect(sink).not.toHaveBeenCalled();
       return;
     }
+    if (worker && kind === "folder") {
+      expect(result.status).toBe("rejected");
+      expect(sink).not.toHaveBeenCalled();
+      return;
+    }
     expect(result).toEqual({ status: "opened-in-app" });
     const request = sink.mock.calls[0]![0];
-    expect(request.rootId).toBe("other");
+    expect(request).toMatchObject({ rootId: "other", ...workspace });
     if (action === "open" && kind === "file") expect(request).not.toHaveProperty("action");
     else expect(request).toMatchObject({ action: "reveal", entryKind: kind });
   });

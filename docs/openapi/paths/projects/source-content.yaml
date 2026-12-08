@@ -53,24 +53,8 @@ paths:
         schema:
           type: string
           format: uuid
-      - name: workspace_key
-        in: query
-        required: false
-        description: |
-          Worker workspace key (UUIDv5) for a worker's own copy of the project in the
-          request's session family. Strict resolution with no project fallback.
-        schema:
-          type: string
-          format: uuid
-      - name: expected_incarnation
-        in: query
-        required: false
-        description: |
-          Expected opaque incarnation token for workspace_key. Returns 409
-          worker_workspace_replaced if the workspace was replaced.
-        schema:
-          type: string
-          minLength: 1
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceExpectedIncarnationQuery
       - name: include_deleted
         in: query
         description: Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths.
@@ -461,20 +445,8 @@ paths:
         schema:
           type: string
           format: uuid
-      - name: workspace_key
-        in: query
-        required: false
-        description: Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family
-        schema:
-          type: string
-          format: uuid
-      - name: expected_incarnation
-        in: query
-        required: false
-        description: Expected opaque incarnation token for workspace_key
-        schema:
-          type: string
-          minLength: 1
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceExpectedIncarnationQuery
       responses:
         '200':
           description: Image bytes
@@ -723,12 +695,20 @@ paths:
         back folders first, then case-insensitive by name. The browse follows
         the same root jail as the source read: a dir that resolves outside the
         selected root — including through a symlink — is denied.
+
+        Pass workspace_key (with session_id) to list a directory of a worker's
+        own copy of the project, resolved exactly as the source read resolves
+        it: strictly, with no fallback to the project roots. Combining
+        workspace_key with worktree_id, or passing the retired worker_id
+        parameter, is rejected with 400 invalid_request.
       parameters:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceRootIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceDirQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceExpectedIncarnationQuery
       responses:
         '200':
           description: Immediate children of the directory
@@ -749,13 +729,25 @@ paths:
               schema:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         '404':
-          description: Project, root, or directory not found
+          description: Project, root, directory, or worker workspace not found
           content:
             application/json:
               schema:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         '409':
-          description: Physical workspace changed while the directory was being read
+          description: Physical workspace or worker workspace incarnation changed while the directory was being read
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
           content:
             application/json:
               schema:

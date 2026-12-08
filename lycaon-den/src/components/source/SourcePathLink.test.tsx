@@ -131,7 +131,7 @@ describe("SourcePathLink", () => {
     expect(screen.queryByTestId("path-menu-open")).toBeNull();
   });
 
-  it("offers no menu for an untyped worker path, which has no host listing", async () => {
+  it("offers no menu for an untyped worker path that carries no workspace key", async () => {
     const reportError = vi.fn();
     render(() => <NoticeReporterProvider reporter={{ reportError, publish: vi.fn() }}>
       <SourcePathLink projectId="p1" path="docs.v2" entryKind="unknown" jobId="job-1" rootRefs={[{ id: "r", path: "/repo" }]} />
