@@ -292,7 +292,9 @@ export function WorkerTranscript(props: Props) {
     return findSessionWorker(props.workers, workerJobRef(id), props.appStore.state.workers) ?? null;
   });
 
-  createEffect(() => worker()?.id, () => {
+  // A refreshed roster row is the same job; only another job starts History over.
+  const workerJobId = createMemo(() => worker()?.id);
+  createEffect(workerJobId, () => {
     setRounds([]);
     setHistoryMessages([]);
     setSelectedRoundOrdinal(undefined);
