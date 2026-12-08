@@ -58,8 +58,11 @@ sys.exit(int(control.get('nonflake_exit', 0)))
     def assert_allowlisted(self, calls):
         """Every Nix call receives every provided allowlisted variable and nothing unlisted."""
         provided = (set(os.environ) | set(self.environment)) & ALLOWED
+        # Names the fakes' interpreter sets for itself, whatever it receives.
+        own = set(json.loads(subprocess.run([sys.executable, "-c", "import json,os;print(json.dumps(sorted(os.environ)))"],
+                                            env={}, text=True, stdout=subprocess.PIPE, check=True).stdout))
         for call in calls:
-            received = set(call["environment"])
+            received = set(call["environment"]) - own
             self.assertLessEqual(received, ALLOWED, call["args"])
             self.assertLessEqual(provided, received, call["args"])
 
