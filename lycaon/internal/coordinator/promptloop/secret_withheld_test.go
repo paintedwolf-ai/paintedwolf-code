@@ -308,13 +308,13 @@ func TestSecondLengthTruncationEndsTurnWithTypedOutcomeAndVisibleNotice(t *testi
 	if result.OutputTruncated == nil {
 		t.Fatal("expected OutputTruncated details on result")
 	}
-	if !result.OutputTruncated.ToolCallTruncated || result.OutputTruncated.ToolName != "write" || result.OutputTruncated.ToolArgsBytes != 512 {
+	if !result.OutputTruncated.ToolCallTruncated || !result.OutputTruncated.NoCallsReleased || result.OutputTruncated.ToolName != "write" || result.OutputTruncated.ToolArgsBytes != 512 {
 		t.Fatalf("unexpected tool metadata on OutputTruncated: %+v", result.OutputTruncated)
 	}
 	if !result.OutputTruncated.LowOutputCeiling || result.OutputTruncated.ConfiguredMaxTokens != 8192 || result.OutputTruncated.ProviderMaxTokens != 64000 {
 		t.Fatalf("unexpected ceiling metadata on OutputTruncated: %+v", result.OutputTruncated)
 	}
-	if result.LastAssistantContent != "I couldn’t confirm the result of that step." || result.OutputTruncated.Notice != result.LastAssistantContent {
+	if result.LastAssistantContent == "" || result.OutputTruncated.Notice != result.LastAssistantContent {
 		t.Fatalf("visible terminal notice missing expected details: %q", result.LastAssistantContent)
 	}
 

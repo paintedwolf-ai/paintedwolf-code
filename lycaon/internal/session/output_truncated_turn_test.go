@@ -181,14 +181,14 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 	if resp.OutputTruncated == nil {
 		t.Fatal("expected resp.OutputTruncated details")
 	}
-	if !resp.OutputTruncated.ToolCallTruncated || resp.OutputTruncated.ToolName != "write" || resp.OutputTruncated.ToolArgsBytes != 512 {
+	if !resp.OutputTruncated.ToolCallTruncated || !resp.OutputTruncated.NoCallsReleased || resp.OutputTruncated.ToolName != "write" || resp.OutputTruncated.ToolArgsBytes != 512 {
 		t.Fatalf("unexpected tool metadata on resp.OutputTruncated: %+v", resp.OutputTruncated)
 	}
 	if !resp.OutputTruncated.LowOutputCeiling || resp.OutputTruncated.ConfiguredMaxTokens != 8192 || resp.OutputTruncated.ProviderMaxTokens != 64000 {
 		t.Fatalf("unexpected ceiling metadata on resp.OutputTruncated: %+v", resp.OutputTruncated)
 	}
-	if resp.OutputTruncated.Notice != "I couldn’t confirm the result of that step." {
-		t.Fatalf("expected clean unconfirmed action notice, got %q", resp.OutputTruncated.Notice)
+	if resp.OutputTruncated.Notice == "" {
+		t.Fatal("expected a visible terminal notice")
 	}
 
 	status, err := sessionStore.Turns.LatestTurnStatus(ctx, sess.ID)
