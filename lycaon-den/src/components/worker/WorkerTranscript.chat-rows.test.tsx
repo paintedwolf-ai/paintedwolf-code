@@ -1,4 +1,5 @@
 import { render, waitFor } from "@solidjs/testing-library";
+import { For } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CitationGrounding, Message, WorkerHistoryResponse, WorkerTask } from "../../api/types.ts";
 import { createTranscriptDisplayProjector } from "../../chat/transcript/projection/transcript-display-projection.ts";
@@ -72,12 +73,12 @@ describe("the worker drawer's Activity section", () => {
     it(`draws ${name} with the chat's row components`, () => {
       const items = project(messages);
       const chat = render(() => (
-        <>
-          {items.map((item) => (
-            <TranscriptItemRow item={() => item} messages={messages} messageById={() => new Map(messages.map((m) => [m.id, m]))}
+        <For each={items}>
+          {(item) => (
+            <TranscriptItemRow item={item} messages={messages} messageById={() => new Map(messages.map((m) => [m.id, m]))}
               reviewTurns={() => new Map()} visibleTurnActive={false} sessionId="chat-1" />
-          ))}
-        </>
+          )}
+        </For>
       ));
       const inChat = identity();
       chat.unmount();
