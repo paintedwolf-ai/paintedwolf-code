@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
@@ -29,7 +30,9 @@ func (s *Store) Bytes(ctx context.Context, entry Entry) ([]byte, error) {
 			return raw, nil
 		}
 	}
-	if entry.GitOID != "" {
+	// Only a repository has an object store to ask; a Git process for a root
+	// outside one is a launch that cannot find anything.
+	if entry.GitOID != "" && gitrepo.FindRoot(entry.RootPath) != "" {
 		if raw, err := s.gitObject(ctx, entry); err == nil {
 			return raw, nil
 		}
