@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from linux_release.installed_cases import performance, workflow
+from verification_tests.distribution.installed.test_installed_performance_samples_execution import engine_work_read
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
@@ -532,9 +533,8 @@ class InstalledPerformanceTests(unittest.TestCase):
                 patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked), \
                 patch.object(performance, 'tree_resources', side_effect=fake_tree_resources), \
                 patch.object(performance, 'thread_wakeups', side_effect=itertools.count(0, 10)), \
-                patch.object(performance, 'engine_work', side_effect=lambda _app, reads=itertools.count(1): {
-                    'sequence': (index := next(reads)), 'goroutines': 20,
-                    **dict.fromkeys(performance.ENGINE_WORK_COUNTS, 0), 'store_statements': 10 * index}), \
+                patch.object(performance, 'engine_work',
+                             side_effect=lambda _app, reads=itertools.count(1): engine_work_read(next(reads))), \
                 patch.object(performance.work_snapshot, 'enable_snapshot', return_value=None), \
                 patch.object(performance, 'tree_wakeups', return_value=0), \
                 patch.object(performance, 'idle_limits', return_value={'engine_cpu_percent': 2.0, 'engine_wakeups_per_second': 250}), \

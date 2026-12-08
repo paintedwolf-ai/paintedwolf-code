@@ -65,7 +65,10 @@ def read() -> dict:
     goroutines = (gauges.get('runtime') or {}).get('goroutines')
     if type(goroutines) is not int or goroutines <= 0:
         raise CaseUnavailable('installed engine does not report its goroutines')
-    return {'sequence': body['sequence'], 'counters': counters, 'goroutines': goroutines}
+    if any(not isinstance(family, dict) or any(type(value) is not int or value < 0 for value in family.values())
+           for family in gauges.values()):
+        raise CaseUnavailable('installed engine reported invalid work gauges')
+    return {'sequence': body['sequence'], 'counters': counters, 'gauges': gauges, 'goroutines': goroutines}
 
 
 def between(before: dict, after: dict) -> dict:
@@ -114,13 +117,32 @@ def judge_search(work: dict, query: int) -> list[dict]:
     return []
 
 
-def judge_scan(work: dict) -> list[dict]:
-    """The scan window: no scanner waited for a lease or a deferred claim."""
-    waited = {name: value for name, value in work.get('broker_waited', {}).items() if value}
+def lease_bounds_read(finished: dict) -> bool:
+    """Whether the engine reports each broker resource's capacity and releases, which the lease bar needs."""
+    return 'broker_capacity' in finished['gauges'] and 'broker_released' in finished['counters']
+
+
+def judge_scan(work: dict, finished: dict) -> list[dict]:
+    """Broker leases over the window, per resource: waits at most the peak requesters over capacity, no grant
+    delayed while it fitted, and every acquisition released by the end."""
+    failures = []
+    peaks, capacity = finished['counters'].get('broker_peak_requesters', {}), finished['gauges']['broker_capacity']
+    for resource in sorted(set(work.get('broker_acquired', {})) | set(work.get('broker_waited', {}))):
+        waited, allowed = _count(work, 'broker_waited', resource), max(0, peaks.get(resource, 0) - capacity.get(resource, 0))
+        delayed = _count(work, 'broker_delayed_with_free_slot', resource)
+        acquired, released = _count(work, 'broker_acquired', resource), _count(work, 'broker_released', resource)
+        if waited > allowed or delayed or released != acquired:
+            failures.append({'analog': 'scan.lease-waits-beyond-capacity', 'resource': resource, 'waited': waited,
+                             'allowed': allowed, 'peak_requesters': peaks.get(resource, 0),
+                             'capacity': capacity.get(resource, 0), 'delayed_with_free_slot': delayed,
+                             'acquired': acquired, 'released': released})
+    return failures
+
+
+def judge_claims(work: dict) -> list[dict]:
+    """The scan window: no scanner claim was deferred."""
     deferred = _count(work, 'scan', 'claims_deferred')
-    if waited or deferred:
-        return [{'analog': 'scan.queue-or-lease-waits', 'waited': waited, 'deferred': deferred}]
-    return []
+    return [{'analog': 'scan.claims-deferred', 'deferred': deferred}] if deferred else []
 
 
 def judge_startup(counts: dict) -> list[dict]:

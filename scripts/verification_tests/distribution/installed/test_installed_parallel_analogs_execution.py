@@ -20,7 +20,10 @@ SETTLED = {
                     'searches': [{'api_requests': {'search': 1}, 'search': {'queries': 1}}] * 5,
                     'workload': {'catalog_walks_started': {'root-1': 1}, 'catalog_walks_completed': {'root-1': 1},
                                  'catalog_walks_full': {'root-1': 1}, 'api_requests': {'getProjectSourceIndex': 4},
-                                 'broker_waited': {'cpu': 0}}},
+                                 'broker_acquired': {'cpu': 3}, 'broker_released': {'cpu': 3},
+                                 'broker_waited': {'cpu': 1}},
+                    'finished': {'counters': {'broker_peak_requesters': {'cpu': 3}, 'broker_released': {'cpu': 3}},
+                                 'gauges': {'broker_capacity': {'cpu': 2}}}},
 }
 
 
@@ -68,7 +71,8 @@ class JudgeTests(unittest.TestCase):
             'index.status-polls': counted(workload={**workload, 'api_requests': {'getProjectSourceIndex': 12}}),
             'index.blocking-waits': counted(workload={**workload, 'catalog_write_admissions': {'waited': 2}}),
             'search.repeated-queries-or-polls': counted(searches=[*searches[:4], {'api_requests': {'search': 4}}]),
-            'scan.queue-or-lease-waits': counted(workload={**workload, 'broker_waited': {'cpu': 1}}),
+            'scan.lease-waits-beyond-capacity': counted(workload={**workload, 'broker_waited': {'cpu': 2}}),
+            'scan.claims-deferred': counted(workload={**workload, 'scan': {'claims_deferred': 1}}),
             'startup.repeated-task': counted(since_start={'startup_tasks': {'boot-recovery': 2}}),
         }
         for cause, result in counted_cases.items():
@@ -81,7 +85,11 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(analogs.judge({'search_rows': [None] * 5}), [])
         self.assertEqual(analogs.covered({'search_rows': [None] * 5}), {
             'index_store': False, 'index_count_mounts': False, 'search_rows': False,
-            'search_row_mounts': False, 'scan_ledger': False, 'engine_work': False})
+            'search_row_mounts': False, 'scan_ledger': False, 'engine_work': False, 'lease_bounds': False})
+        unreported = counted(finished={'counters': {}, 'gauges': {}},
+                             workload={**SETTLED['engine_work']['workload'], 'broker_waited': {'cpu': 9}})
+        self.assertEqual(analogs.judge(unreported), [])
+        self.assertFalse(analogs.covered(unreported)['lease_bounds'])
         self.assertFalse(analogs.covered(counted(searches=[]))['engine_work'])
 
     def test_a_ceiling_stays_in_force_while_a_cause_is_open_or_its_analog_unread(self):
