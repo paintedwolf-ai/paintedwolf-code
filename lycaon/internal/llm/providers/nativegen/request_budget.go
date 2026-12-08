@@ -133,7 +133,7 @@ func (a *requestAdmission) acquirePrompt(ctx context.Context, p *Runtime, model 
 		if capacity == nil {
 			capacity = &liveLoadError{phase: "measure", renderer: true, required: startupHostBytes}
 		}
-		if err := a.wait(ctx, p, release, err, capacity, nil); err != nil {
+		if err := a.wait(ctx, p, release, err, capacity); err != nil {
 			return nil, nil, err
 		}
 	}
