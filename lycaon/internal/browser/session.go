@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,18 +43,41 @@ func (o LaunchOptions) attachedWriteRoots() []string {
 // LaunchHeadless starts the pinned browser with an isolated profile.
 // Auto-confine uses BrowserConfinement.
 func LaunchHeadless(ctx context.Context, opts LaunchOptions) (*rod.Browser, func(), error) {
+	l, err := launchHeadless(ctx, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	return l.browser, l.cleanup, nil
+}
+
+// launchedBrowser is a connected browser and the folder its pages may save into.
+type launchedBrowser struct {
+	browser   *rod.Browser
+	cleanup   func()
+	downloads string
+}
+
+func launchHeadless(ctx context.Context, opts LaunchOptions) (*launchedBrowser, error) {
 	if err := confine.ValidateAttachedWriteRoots(opts.attachedWriteRoots()); err != nil {
-		return nil, nil, fmt.Errorf("validate browser write roots: %w", err)
+		return nil, fmt.Errorf("validate browser write roots: %w", err)
 	}
 	cacheDir := opts.resolvedCacheDir()
 	resolved, err := browserengine.EnsureBinary(ctx, browserengine.ResolveOptions{CacheDir: cacheDir})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	profileDir, err := os.MkdirTemp(profileParent(cacheDir), "profile-*")
 	if err != nil {
-		return nil, nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
+		return nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
+			"reason": "profile_dir_failed",
+		})
+	}
+	// Downloads land in the profile, a write root that exists before the browser starts.
+	downloads := filepath.Join(profileDir, "downloads")
+	if err := os.Mkdir(downloads, 0o700); err != nil {
+		_ = os.RemoveAll(profileDir)
+		return nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
 			"reason": "profile_dir_failed",
 		})
 	}
@@ -64,7 +88,7 @@ func LaunchHeadless(ctx context.Context, opts LaunchOptions) (*rod.Browser, func
 	conf, confined, err := browserBoundary(append(opts.attachedWriteRoots(), profileDir))
 	if err != nil {
 		_ = os.RemoveAll(profileDir)
-		return nil, nil, err
+		return nil, err
 	}
 	l := newHeadlessLauncher(launchCtx, resolved.Path, profileDir, opts.DisableJS, confined)
 
@@ -77,7 +101,7 @@ func LaunchHeadless(ctx context.Context, opts LaunchOptions) (*rod.Browser, func
 		_ = os.RemoveAll(profileDir)
 		reason := "launch_failed"
 		detail := launchErr.Error()
-		return nil, nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
+		return nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
 			"reason":   reason,
 			"source":   resolved.Source,
 			"detail":   detail,
@@ -94,7 +118,7 @@ func LaunchHeadless(ctx context.Context, opts LaunchOptions) (*rod.Browser, func
 		cancelBrowser()
 		kill()
 		_ = os.RemoveAll(profileDir)
-		return nil, nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
+		return nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
 			"reason": "connect_failed",
 			"source": resolved.Source,
 		})
@@ -107,7 +131,7 @@ func LaunchHeadless(ctx context.Context, opts LaunchOptions) (*rod.Browser, func
 		kill()
 		_ = os.RemoveAll(profileDir)
 	}
-	return b, cleanup, nil
+	return &launchedBrowser{browser: b, cleanup: cleanup, downloads: downloads}, nil
 }
 
 // newHeadlessLauncher configures the pinned browser. Its own sandbox is turned
@@ -172,6 +196,7 @@ type Pool struct {
 	cacheDir     string
 	browser      *rod.Browser
 	cleanup      func()
+	downloads    string
 	projector    *captureprojection.Projector
 	disconnected <-chan struct{}
 }
@@ -219,15 +244,17 @@ func (p *Pool) browserLocked(ctx context.Context) (*rod.Browser, error) {
 			return p.browser, nil
 		}
 	}
-	b, cleanup, err := LaunchHeadless(ctx, LaunchOptions{
+	l, err := launchHeadless(ctx, LaunchOptions{
 		CacheDir:  p.cacheDir,
 		DisableJS: false,
 	})
 	if err != nil {
 		return nil, err
 	}
+	b := l.browser
 	p.browser = b
-	p.cleanup = cleanup
+	p.cleanup = l.cleanup
+	p.downloads = l.downloads
 	done := make(chan struct{})
 	p.disconnected = done
 	events := b.Event()
@@ -245,6 +272,7 @@ func (p *Pool) invalidateLocked() {
 	}
 	p.browser = nil
 	p.cleanup = nil
+	p.downloads = ""
 	p.disconnected = nil
 }
 
@@ -258,32 +286,40 @@ func (p *Pool) Close() {
 	p.invalidateLocked()
 }
 
-// downloadStaging makes a fresh folder for one page's downloads under the managed
-// cache, which is inside the browser's write roots.
-func (p *Pool) downloadStaging() (string, error) {
-	parent := filepath.Join(LaunchOptions{CacheDir: p.cacheDir}.resolvedCacheDir(), "downloads")
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return "", err
-	}
-	return os.MkdirTemp(parent, "page-*")
-}
-
 // NewPage opens a viewport without invalidating the pool on page errors.
 func (p *Pool) NewPage(ctx context.Context, width, height int) (*rod.Page, error) {
-	return p.newPageWithProxy(ctx, width, height, "", "")
+	page, _, err := p.newPageWithProxy(ctx, width, height, "", false)
+	return page, err
 }
 
-func (p *Pool) newPageWithProxy(ctx context.Context, width, height int, proxyServer, downloadPath string) (*rod.Page, error) {
+func (p *Pool) browserWithDownloads(ctx context.Context) (*rod.Browser, string, error) {
+	if p == nil {
+		return nil, "", browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_pool"})
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b, err := p.browserLocked(ctx)
+	return b, p.downloads, err
+}
+
+// newPageWithProxy opens a page; with allowDownloads its attachments save into the
+// launch's download folder, which it returns.
+func (p *Pool) newPageWithProxy(ctx context.Context, width, height int, proxyServer string, allowDownloads bool) (*rod.Page, string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	b, err := p.Browser(ctx)
+	b, downloads, err := p.browserWithDownloads(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	page, err := createPageWithProxy(ctx, b, proxyServer, downloadPath)
+	if !allowDownloads {
+		downloads = ""
+	} else if downloads == "" {
+		return nil, "", cdpUnavailable("download_folder_missing", errors.New("browser launched without a download folder"))
+	}
+	page, err := createPageWithProxy(ctx, b, proxyServer, downloads)
 	if err != nil {
-		return nil, cdpUnavailable("page_failed", err)
+		return nil, "", cdpUnavailable("page_failed", err)
 	}
 	ctx, cancel := pageOperationContext(ctx, page, RasterizeTimeout)
 	defer cancel()
@@ -295,7 +331,7 @@ func (p *Pool) newPageWithProxy(ctx context.Context, width, height int, proxySer
 		Mobile:            false,
 	}); err != nil {
 		_ = closePage(ctx, page)
-		return nil, cdpUnavailable("viewport_failed", err)
+		return nil, "", cdpUnavailable("viewport_failed", err)
 	}
-	return page, nil
+	return page, downloads, nil
 }

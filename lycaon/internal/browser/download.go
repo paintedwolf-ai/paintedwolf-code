@@ -151,7 +151,7 @@ func (d *pageDownloads) settled() bool {
 }
 
 // finish waits briefly for attachments the drive started, publishes each completed
-// file under its sanitized suggested name inside the destination, and removes staging.
+// file under its sanitized suggested name inside the destination, and removes its staged files.
 func (d *pageDownloads) finish(ctx context.Context) []DownloadRecord {
 	if d == nil {
 		return nil
@@ -192,7 +192,9 @@ wait:
 		out = append(out, record)
 	}
 	if d.staging != "" {
-		_ = os.RemoveAll(d.staging)
+		for _, entry := range d.entries {
+			_ = os.Remove(filepath.Join(d.staging, entry.guid))
+		}
 	}
 	return out
 }

@@ -60,6 +60,7 @@ func TestCompletedDownloadPublishesExactBytesWithoutReplacing(t *testing.T) {
 	d := newTestDownloads(staging, dir, func(path string) { recorded = append(recorded, path) })
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "g1", SuggestedFilename: "../report.txt"})
 	stage(t, staging, "g1", payload)
+	stage(t, staging, "other-page", []byte("not this page"))
 	d.progress(&proto.BrowserDownloadProgress{GUID: "g1", State: proto.BrowserDownloadProgressStateInProgress})
 	d.progress(&proto.BrowserDownloadProgress{GUID: "g1", State: proto.BrowserDownloadProgressStateCompleted})
 
@@ -82,8 +83,8 @@ func TestCompletedDownloadPublishesExactBytesWithoutReplacing(t *testing.T) {
 	if names := entries(t, dir); len(names) != 2 {
 		t.Fatalf("destination entries = %v", names)
 	}
-	if _, err := os.Stat(staging); !os.IsNotExist(err) {
-		t.Fatalf("staging remains: %v", err)
+	if left := entries(t, staging); !slices.Equal(left, []string{"other-page"}) {
+		t.Fatalf("staging kept %v, want only another page's download", left)
 	}
 }
 
@@ -96,6 +97,7 @@ func TestCanceledAndUnfinishedDownloadsLeaveNoStagedFile(t *testing.T) {
 	d.begin(&proto.BrowserDownloadWillBegin{FrameID: testDownloadFrame, GUID: "stuck"})
 	stage(t, staging, "canceled", []byte("partial"))
 	stage(t, staging, "stuck", []byte("partial"))
+	stage(t, staging, "other-page", []byte("not this page"))
 	d.progress(&proto.BrowserDownloadProgress{GUID: "canceled", State: proto.BrowserDownloadProgressStateCanceled})
 
 	got := d.finish(t.Context())
@@ -105,8 +107,8 @@ func TestCanceledAndUnfinishedDownloadsLeaveNoStagedFile(t *testing.T) {
 	if entries := entries(t, dir); len(entries) != 0 {
 		t.Fatalf("destination kept %v", entries)
 	}
-	if _, err := os.Stat(staging); !os.IsNotExist(err) {
-		t.Fatalf("staging remains: %v", err)
+	if left := entries(t, staging); !slices.Equal(left, []string{"other-page"}) {
+		t.Fatalf("staging kept %v, want only another page's download", left)
 	}
 }
 
@@ -131,18 +133,4 @@ func TestFailedPublishReportsCanceled(t *testing.T) {
 	if len(got) != 1 || got[0].State != DownloadCanceled || got[0].Path != "" {
 		t.Fatalf("downloads = %+v", got)
 	}
-}
-
-func TestDownloadStagingIsInsideTheManagedCache(t *testing.T) {
-	cache := t.TempDir()
-	staging, err := NewPool(cache).downloadStaging()
-	testutil.FailErr(t, "download staging", err)
-	if filepath.Dir(staging) != filepath.Join(cache, "downloads") {
-		t.Fatalf("staging = %s, want a folder under %s", staging, cache)
-	}
-	removeStaging(staging)
-	if _, err := os.Stat(staging); !os.IsNotExist(err) {
-		t.Fatalf("staging remains: %v", err)
-	}
-	removeStaging("")
 }
