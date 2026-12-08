@@ -18,9 +18,9 @@ import (
 
 // RepoSetCache separates project and session root sets before applying generation and TTL.
 type RepoSetCache struct {
-	ttl      time.Duration
-	now      func() time.Time
-	probe    toplevelProbe
+	ttl   time.Duration
+	now   func() time.Time
+	probe toplevelProbe
 
 	mu         sync.Mutex
 	entries    map[repoSetKey]*repoSetCacheEntry
