@@ -77,13 +77,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 		return nil, err
 	}
 	if approval.Denied {
-		return &platform.PolicyDecision{
-			Blocked:     true,
-			RejectCode:  approval.DenyCode,
-			RejectData:  denyRejectData(eval, approval),
-			BlockReason: approval.DenyCode,
-			Approval:    approval,
-		}, nil
+		return ruleDenyDecision(eval, approval), nil
 	}
 	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval.Decision, approval.DetectionCitation, approval.MatchedRules) {
 		return &platform.PolicyDecision{
@@ -94,6 +88,33 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 		}, nil
 	}
 	return &platform.PolicyDecision{Allowed: true}, nil
+}
+
+// ruleDenyDecision is the policy decision for an action a deny rule refuses.
+func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult) *platform.PolicyDecision {
+	return &platform.PolicyDecision{
+		Blocked:     true,
+		RejectCode:  approval.DenyCode,
+		RejectData:  denyRejectData(eval, approval),
+		BlockReason: approval.DenyCode,
+		Approval:    approval,
+	}
+}
+
+// stageDenyRule refuses a program stage that a deny rule names, before the
+// run, even when the stage's profile would refuse it once reached.
+func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, args map[string]any, tc tools.ToolContext, confReq confine.Request) error {
+	if e.Approvals.approvalGate == nil {
+		return nil
+	}
+	eval := e.Boundary.preInvokePolicyContext(tool, profileID, args, tc, confReq)
+	approval, err := e.Approvals.approvalGate.Evaluate(ctx, proposedActionFromPolicy(eval))
+	if err != nil || !approval.Denied {
+		return err
+	}
+	decision := ruleDenyDecision(eval, approval)
+	e.Approvals.recordToolDenied(ctx, eval, decision, approval)
+	return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
 }
 
 func executionBoundaryDigestForPolicy(confReq confine.Request) string {
