@@ -608,10 +608,8 @@ def engine_work(app) -> dict:
     """The soak's flat names for the engine's work counts and loop gauges in its profile snapshot."""
     snapshot = work_snapshot.read()
     counters, gauges = snapshot['counters'], snapshot['gauges']
-    work = {'sequence': snapshot['sequence'], 'goroutines': snapshot['goroutines']}
-    periodic = {'launches_by_program': counters.get('process_launches_by_program') or {},
-                'scheduled_wakes': counters.get('scheduled_wakes') or {},
-                'periodic_wakes': counters.get('periodic_wakes') or {},
+    work = {'sequence': snapshot['sequence'], 'goroutines': snapshot['goroutines'], 'counters': counters}
+    periodic = {'periodic_wakes': counters.get('periodic_wakes') or {},
                 'periodic_period_ms': gauges.get('periodic_period_ms') or {},
                 'periodic_peak_instances': gauges.get('periodic_peak_instances') or {}}
     work.update(periodic)
@@ -625,9 +623,17 @@ def work_between(before: dict, after: dict) -> dict:
         raise ValueError('engine work count fell within its captured lifetime')
     counts['goroutines_added'] = after['goroutines'] - before['goroutines']
     counts['counted_work'] = after['sequence'] - before['sequence']
-    for family in ('launches_by_program', 'scheduled_wakes'):
-        counts[family] = {name: value - before[family].get(name, 0)
-                          for name, value in after[family].items() if value != before[family].get(name, 0)}
+    # Every changed counter is evidence naming the work; the periodic wakes are
+    # judged separately and the runtime and store families are counted above.
+    changed = {}
+    for family, values in after['counters'].items():
+        if family in ('periodic_wakes', 'runtime', 'store'):
+            continue
+        earlier = before['counters'].get(family) or {}
+        deltas = {name: value - earlier.get(name, 0) for name, value in values.items() if value != earlier.get(name, 0)}
+        if deltas:
+            changed[family] = deltas
+    counts['changed'] = changed
     if counts['counted_work'] < 0:
         raise ValueError('engine work sequence fell within its captured lifetime')
     return counts
