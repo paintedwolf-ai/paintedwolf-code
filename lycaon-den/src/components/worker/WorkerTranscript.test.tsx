@@ -201,10 +201,9 @@ describe("WorkerTranscript", () => {
     const appStore = createAppStore();
     appStore.actions.applyWorkerTranscriptRows("job-1", [
       {
-        id: "a1",
-        role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-        content: "",
-        tool_calls: [{ id: "tc1", name: "read", args: { path: "main.go" } }],
+        id: "u1",
+        role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const,
+        kind: "worker_assignment", content: "Read main.go",
         created_at: "2026-01-01T00:00:00Z",
       },
     ]);
@@ -246,10 +245,9 @@ describe("WorkerTranscript", () => {
       "../../chat/worker/worker-transcript-coalesce.ts"
     );
     queueWorkerTranscriptPatch(appStore, "job-1", {
-      id: "a1",
-      role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-      content: "",
-      tool_calls: [{ id: "tc1", name: "command", args: { command: "echo hi" } }],
+      id: "u1",
+      role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const,
+      kind: "worker_assignment", content: "Say hi",
       created_at: "2026-01-01T00:00:00Z",
     });
 
