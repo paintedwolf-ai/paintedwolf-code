@@ -795,6 +795,8 @@ class InstalledDesktopA11yTests(unittest.TestCase):
                 raise KeyError("id")
             return dict(session)
 
+        animation = "true"
+
         def fake_run(argv, **_kwargs):
             nonlocal animations
             if argv[:2] == ["gsettings", "get"]:
