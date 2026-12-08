@@ -58,7 +58,7 @@ func TestMapTextSharesWhatTheScreenKeeps(t *testing.T) {
 type keepScreen struct{}
 
 func (keepScreen) Text(_ api.TextField, value string) string { return value }
-func (keepScreen) Whole(string, []string) bool             { return false }
+func (keepScreen) Whole(string, []string) bool               { return false }
 
 // objectScreen replaces each decoded object before its strings are screened.
 type objectScreen struct {
