@@ -197,12 +197,12 @@ The worker result proves that a particular job ran and produced a particular hos
 
 After the round-starting tool message is patched with `worker_summary` and the completion envelope, a separate outcome event wakes the coordinator. The wake is a scheduling signal; the committed worker result, or the held decision checkpoint, is the execution record.
 
-In Den, coordinator worker tool calls render as ordinary Activities rows from host action descriptors (`lycaon/internal/actioncard/workers.go`), while the Workers tab (`lycaon-den/src/chat/worker/`) lists the whole session family from host records (`scope=family`) and worker detail selects rounds explicitly from the host's `rounds` list with result dispositions (`open`, `landed`, `rejected`, `shelved`), evidence, and changed paths without scanning resident chat messages. A `complete_leg` acknowledgement remains a generic tool row inside the child.
+In Den, coordinator worker tool calls render as ordinary Activities rows from host action descriptors (`lycaon/internal/actioncard/workers.go`), while the Workers tab (`lycaon-den/src/chat/worker/`) lists the whole session family from host records (`scope=family`) and the [worker drawer](den.md#worker-drawer) takes rounds from the host's `rounds` list with result dispositions (`open`, `landed`, `rejected`, `shelved`), evidence, and changed paths without scanning resident chat messages. Inside the child's Activity, the accepted `complete_leg` call is the round's answer, with the round's evidence joined by job ID; refused attempts stay tool rows.
 
 ## Invariants
 
 - Worker execution stays in an isolated child session and workspace across rounds.
-- Each settled round commits an immutable result handle; round-starting Activities rows reflect the host-rewritten outcome while Workers detail owns per-round summaries, briefings, and dispositions.
+- Each settled round commits an immutable result handle; round-starting Activities rows reflect the host-rewritten outcome while the worker drawer shows per-round summaries, briefings, and dispositions.
 - The worker supplies explanation; the host supplies observable proof.
 - Changed paths derive from the overlay, never the worker report.
 - Verification receipts bind to the current source revision and digest.

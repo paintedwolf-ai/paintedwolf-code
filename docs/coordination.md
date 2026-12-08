@@ -93,6 +93,10 @@ Workers and the coordinator communicate over two distinct paths:
 
 Message delivery uses at-least-once paging: unread messages inject in arrival order and advance their delivery cursor only after the recipient's model response commits. Round-local coordinator instructions govern the active round and clear from the pinned frame when the round delivers, while the standing brief persists until replaced. `worker_history` pages one worker's rounds, result handles, and messages newest first without mutating state.
 
+Which worker tools reach the coordinator, and whether the sender keeps working, is declared once by the catalog's `chat_item` (`note` or `question`) in [`tool-presentation.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml). The coordinator's spawn roster and each worker's assignment list a worker's check-ins from that field and the worker's resolved tools, so the coordinator knows which ones the worker holds.
+
+In Den's [worker drawer](den.md#worker-drawer), History lists the coordinator's instructions, the worker's messages, and one entry per round with that round's actions. Activity draws the child session as the chat draws the coordinator's: the brief and each instruction as messages from the coordinator, a `note` check-in as a note row, a `question` check-in as a tool row followed by the answer card, and each round's report as an answer with that round's evidence, joined by job ID.
+
 ### Shared context, dependencies, and findings
 
 `task.shared_context` carries the interface agreements a worker needs, up to 8192 UTF-8 bytes independently of the 4096-character brief. Coordinators pass the same relevant contract to collaborating workers. It travels in the pinned assignment and survives compaction. Read workers see the primary tree; write workers see a private view isolated from sibling unlanded edits.
