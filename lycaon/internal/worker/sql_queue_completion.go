@@ -53,7 +53,8 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	return true, nil
 }
 
-// WorkerResultStatusMissingCode settles a result that declares no settlement status.
+// WorkerResultStatusMissingCode settles a result that declares no settlement
+// status. Its copy and properties live in the policy document of the same ID.
 const WorkerResultStatusMissingCode = "WORKER_RESULT_STATUS_MISSING"
 
 // undeclaredStatusResult settles a result without a recognized status as
