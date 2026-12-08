@@ -43,9 +43,9 @@ type HostFacts struct {
 
 // TurnProjection is the tool projection one model request carries.
 type TurnProjection struct {
-	ProfileID     string
-	SurfaceID     string
-	Plan          toolsurface.Plan
+	ProfileID string
+	SurfaceID string
+	Plan      toolsurface.Plan
 	// Offered names the tools on the request; only plan-immediate names count.
 	Offered []string
 	// ProjectedSchemas are the request's argument schemas, offered and deferred.

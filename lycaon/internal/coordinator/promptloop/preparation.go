@@ -15,7 +15,7 @@ import (
 
 // TurnTools is the tool projection of one model request.
 type TurnTools struct {
-	ProfileID     string
+	ProfileID string
 	// SurfaceID is empty outside coordinator profiles.
 	SurfaceID string
 	// Metas are the callable provider-projected tools.

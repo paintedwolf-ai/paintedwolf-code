@@ -2,8 +2,6 @@ package llm
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	anthropicprovider "github.com/lycaon/lycaon/internal/llm/providers/anthropic"
@@ -11,7 +9,9 @@ import (
 	ollamaprovider "github.com/lycaon/lycaon/internal/llm/providers/ollama"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	vertexexpressprovider "github.com/lycaon/lycaon/internal/llm/providers/vertexexpress"
+	"maps"
 	"net/url"
+	"slices"
 
 	"runtime"
 	"strings"

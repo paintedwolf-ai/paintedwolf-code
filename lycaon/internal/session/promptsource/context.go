@@ -98,8 +98,8 @@ type Context struct {
 func (m *Context) Build() promptloop.ContextDeps {
 	rt := m.Runtime
 	deps := promptloop.ContextDeps{
-		Limits:        m.Limits.Effective,
-		Tools:         m.Tools,
+		Limits: m.Limits.Effective,
+		Tools:  m.Tools,
 		ResolveEffectiveMode: func(ctx context.Context, id string) (store.RootAuthority, error) {
 			if m.Sessions == nil {
 				return store.RootAuthority{}, store.ErrSessionModeUnavailable
