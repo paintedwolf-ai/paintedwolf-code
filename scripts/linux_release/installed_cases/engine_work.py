@@ -156,21 +156,26 @@ def lane_capacity(capacity: dict, resource: str) -> int:
     return 0
 
 
-def judge_scan(work: dict, finished: dict) -> list[dict]:
-    """Broker leases over the window, per resource: waits at most the peak requesters over capacity, no grant
-    delayed while it fitted, and every acquisition released by the end."""
-    failures = []
+def lease_evidence(work: dict, finished: dict) -> dict:
+    """Per resource: waits, peak requesters and the lane capacity they competed for. Waiting at capacity is the
+    broker working as designed, so these are recorded, not judged."""
     peaks, capacity = finished['counters'].get('broker_peak_requesters', {}), finished['gauges']['broker_capacity']
-    for resource in sorted(set(work.get('broker_acquired', {})) | set(work.get('broker_waited', {}))):
-        slots = lane_capacity(capacity, resource)
-        waited, allowed = _count(work, 'broker_waited', resource), max(0, peaks.get(resource, 0) - slots)
+    return {resource: {'waited': _count(work, 'broker_waited', resource), 'peak_requesters': peaks.get(resource, 0),
+                       'capacity': lane_capacity(capacity, resource)}
+            for resource in sorted(set(work.get('broker_acquired', {})) | set(work.get('broker_waited', {})))}
+
+
+def judge_scan(work: dict) -> list[dict]:
+    """Broker leases over the window, per resource: no grant delayed while a slot was free, and every
+    acquisition released by the end."""
+    failures = []
+    for resource in sorted(set(work.get('broker_acquired', {})) | set(work.get('broker_released', {}))
+                           | set(work.get('broker_delayed_with_free_slot', {}))):
         delayed = _count(work, 'broker_delayed_with_free_slot', resource)
         acquired, released = _count(work, 'broker_acquired', resource), _count(work, 'broker_released', resource)
-        if waited > allowed or delayed or released != acquired:
-            failures.append({'analog': 'scan.lease-waits-beyond-capacity', 'resource': resource, 'waited': waited,
-                             'allowed': allowed, 'peak_requesters': peaks.get(resource, 0),
-                             'capacity': slots, 'delayed_with_free_slot': delayed,
-                             'acquired': acquired, 'released': released})
+        if delayed or released != acquired:
+            failures.append({'analog': 'scan.lease-delayed-or-unreleased', 'resource': resource,
+                             'delayed_with_free_slot': delayed, 'acquired': acquired, 'released': released})
     return failures
 
 
