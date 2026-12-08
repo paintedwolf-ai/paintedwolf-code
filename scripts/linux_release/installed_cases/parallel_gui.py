@@ -16,6 +16,17 @@ from .ui_adapter import dismiss_first_run_gate
 MAX_NODES = 4096
 
 
+def _children(node, count: int) -> list:
+    """Children in reading order for a stack; one removed while the page re-renders is skipped until the next poll."""
+    children = []
+    for index in reversed(range(max(0, min(count, 1024)))):
+        try:
+            children.append(node[index])
+        except IndexError:
+            continue
+    return children
+
+
 class AtspiSurface:
     """Workload actions on the owned installed window, observed as an assistive client sees it."""
 
@@ -61,7 +72,7 @@ class AtspiSurface:
                 raise
             if showing:
                 yield node
-            pending.extend(node[index] for index in reversed(range(max(0, min(count, 1024)))))
+            pending.extend(_children(node, count))
 
     def _label(self, node, with_text: bool) -> str:
         name = (node.name or '').strip()
@@ -90,7 +101,7 @@ class AtspiSurface:
                     showing = node.getState().contains(self.ui.api.STATE_SHOWING)
                     rows.append([str(node.getRoleName()), (node.name or '').strip(), self._label(node, True)[:80],
                                  'showing' if showing else 'hidden'])
-                    pending.extend(node[index] for index in reversed(range(max(0, min(node.childCount, 1024)))))
+                    pending.extend(_children(node, node.childCount))
                 except Exception as error:
                     if not retry_inventory(self.ui.app, error):
                         raise
