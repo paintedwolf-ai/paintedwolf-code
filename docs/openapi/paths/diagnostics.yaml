@@ -35,9 +35,8 @@ paths:
       operationId: getEngineWork
       summary: Counts of work the engine started
       description: >-
-        Cumulative counts of goroutines, processes, store statements, source
-        change batches and scan dispatches since the engine started. Compare
-        two reads to count the work between them.
+        Monotonic counters and current gauges of engine work, keyed by
+        subsystem and name. Compare two reads to count the work between them.
       responses:
         '200':
           description: Engine work counts

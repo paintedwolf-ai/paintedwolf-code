@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // indexBatchSize bounds listing memory and bulk deletes.
@@ -28,6 +29,7 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 	if err := s.policy.scope.Err(); err != nil {
 		return err
 	}
+	catalogWalksStarted.Inc(s.root.Path)
 	full, changed := s.takeWork()
 	db, root, releaseResources, err := s.acquireIndex(ctx)
 	if err != nil {
@@ -56,6 +58,14 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 	}
 	return w.finish(ctx, epoch)
 }
+
+// Index walks per canonical root: passes started, passes that covered the
+// whole tree, and passes that published a complete generation.
+var (
+	catalogWalksStarted   = workcount.For("catalog_walks_started")
+	catalogWalksFull      = workcount.For("catalog_walks_full")
+	catalogWalksCompleted = workcount.For("catalog_walks_completed")
+)
 
 // indexWalk publishes directory changes and their frontier in the same transaction.
 type indexWalk struct {
@@ -198,6 +208,7 @@ func (w *indexWalk) prepare(ctx context.Context, full bool, changed []string) er
 	wholeTree := full || !valid || (!resumed && len(paths) == 0)
 	if wholeTree {
 		paths = []string{"."}
+		catalogWalksFull.Inc(w.store.root.Path)
 	}
 	w.covering = !wholeTree && !resumed
 	if !resumed {
@@ -395,6 +406,7 @@ func (w *indexWalk) finish(ctx context.Context, epoch repochange.Epoch) error {
 	}
 	// Checkpoint once per completed walk: a partial index publishes many times.
 	truncateTreeWAL(ctx, w.store.file)
+	catalogWalksCompleted.Inc(w.store.root.Path)
 	return nil
 }
 

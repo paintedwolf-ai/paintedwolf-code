@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // serveRunnerDrainTimeout bounds runner shutdown before lock release. It fits
@@ -105,6 +106,7 @@ func (a *ServeApp) startRunners(ctx context.Context) error {
 			continue
 		}
 		r.done = make(chan struct{})
+		runnerStarts.Inc(r.name)
 		err := runBackgroundRunnerAttempt(runnerCtx, r)
 		close(r.done)
 		if err == nil {
@@ -127,6 +129,7 @@ func (a *ServeApp) startRunners(ctx context.Context) error {
 		}
 		a.runners.runners[i].done = make(chan struct{})
 		r := &a.runners.runners[i]
+		runnerStarts.Inc(r.name)
 		a.runners.runnersWG.Add(1)
 		go func() {
 			// Accounting remains outside panic recovery.
@@ -171,7 +174,15 @@ func (a *ServeApp) superviseRunner(ctx context.Context, runner *backgroundRunner
 	}
 }
 
+// Background runner starts and attempts by name; a supervised restart is
+// another attempt of the same start.
+var (
+	runnerStarts   = workcount.For("background_runner_starts")
+	runnerAttempts = workcount.For("background_runner_attempts")
+)
+
 func runBackgroundRunnerAttempt(ctx context.Context, runner *backgroundRunner) (err error) {
+	runnerAttempts.Inc(runner.name)
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			observability.LogRecoveredPanic("app.runner."+runner.name, recovered)

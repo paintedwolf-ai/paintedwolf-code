@@ -539,7 +539,7 @@ func TestProcessLaunchesCountEachRegisteredChild(t *testing.T) {
 	single := exec.Command("sleep", "30")
 	testutil.FailErr(t, "start single process", single.Start())
 	t.Cleanup(func() { _ = single.Process.Kill(); _ = single.Wait() })
-	before := ProcessLaunches()
+	before := processLaunches.Count("launches")
 	TrackProcess(single.Process.Pid)()
 	inc, ok := osprocess.IncarnationOf(leader)
 	if !ok {
@@ -548,7 +548,7 @@ func TestProcessLaunchesCountEachRegisteredChild(t *testing.T) {
 	trackIncarnation(reaperGroup, inc)()
 	// A child that exited before its start time was read still counts.
 	TrackProcess(1 << 30)()
-	if got := ProcessLaunches() - before; got != 3 {
+	if got := processLaunches.Count("launches") - before; got != 3 {
 		t.Fatalf("three registered children counted %d launches", got)
 	}
 }

@@ -295,7 +295,7 @@ paths:
         - health
       operationId: getEngineWork
       summary: Counts of work the engine started
-      description: Cumulative counts of goroutines, processes, store statements, source change batches and scan dispatches since the engine started. Compare two reads to count the work between them.
+      description: Monotonic counters and current gauges of engine work, keyed by subsystem and name. Compare two reads to count the work between them.
       responses:
         '200':
           description: Engine work counts
@@ -16555,65 +16555,37 @@ components:
           description: RFC 3339 UTC creation time of the recovery snapshot when available. Omitted when recovery_snapshot_available is false.
     EngineWork:
       x-go-generate: true
-      description: Counts of work the engine started since it began, except goroutines, which is the current number. A caller compares two reads to count the work between them; the counts do not depend on how long that took.
+      description: Named counts of work the engine started since it began, grouped by family. A caller compares two reads to count the work between them; the counts do not depend on how long that took. New names may appear in any subsystem without a format change; `format` advances only when an existing name changes meaning or a name is removed.
       type: object
       additionalProperties: false
       required:
-        - goroutines
-        - goroutines_created
-        - gc_cycles
-        - process_launches
-        - store_statements
-        - store_transactions
-        - source_change_flushes
-        - source_changes_flushed
-        - scan_dispatches
+        - format
+        - counters
+        - gauges
       properties:
-        goroutines:
-          description: Goroutines running now.
+        format:
+          description: Meaning version of the counter and gauge names.
           type: integer
           format: int64
-          minimum: 0
-        goroutines_created:
-          description: Goroutines started.
-          type: integer
-          format: int64
-          minimum: 0
-        gc_cycles:
-          description: Completed garbage collection cycles.
-          type: integer
-          format: int64
-          minimum: 0
-        process_launches:
-          description: Child processes launched, including brokered and confined ones.
-          type: integer
-          format: int64
-          minimum: 0
-        store_statements:
-          description: Statements run against the engine's stores.
-          type: integer
-          format: int64
-          minimum: 0
-        store_transactions:
-          description: Store transactions committed.
-          type: integer
-          format: int64
-          minimum: 0
-        source_change_flushes:
-          description: Batches of watched source changes the engine processed.
-          type: integer
-          format: int64
-          minimum: 0
-        source_changes_flushed:
-          description: Changed paths those batches carried.
-          type: integer
-          format: int64
-          minimum: 0
-        scan_dispatches:
-          description: Scheduled code scans dispatched for a source root.
-          type: integer
-          format: int64
-          minimum: 0
+          minimum: 1
+        counters:
+          description: 'Monotonic counts by family, then by counter name or label value. A counter never falls while the engine runs, and a family appears once it has counted something. Families keyed by counter name: `runtime` (goroutines_created, gc_cycles), `store` (statements, transactions, rows and pages), `process` (launches), `source_feed` (change_flushes, changes_flushed), `scan` (root_dispatches, claims_deferred), `search` (queries, pages) and `catalog_write_admissions` (acquired, waited). Families keyed by label value: `api_requests` by operation ID; `catalog_walks_started`, `catalog_walks_full` and `catalog_walks_completed` by canonical root path; `broker_acquired` and `broker_waited` by background resource; `startup_tasks`, `background_runner_starts` and `background_runner_attempts` by task name; and `model_discovery_fetches`, `model_discovery_cache_hits`, `model_discovery_joins` and `model_discovery_errors` by provider ID.'
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties:
+              type: integer
+              format: int64
+              minimum: 0
+        gauges:
+          description: 'Current amounts by family, then by name: `runtime` (goroutines).'
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties:
+              type: integer
+              format: int64
+              minimum: 0
     HostResourceStatus:
       type: string
       enum:

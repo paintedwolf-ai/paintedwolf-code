@@ -6,11 +6,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/exec"
-	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
-	"github.com/lycaon/lycaon/internal/sourcefeed"
+	"github.com/lycaon/lycaon/internal/workcount"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+// engineWorkFormat advances only when an existing name changes meaning or is
+// removed; adding a name keeps it.
+const engineWorkFormat = 1
 
 var engineWorkMetrics = []string{
 	"/sched/goroutines:goroutines",
@@ -28,17 +30,17 @@ func readEngineWork() wire.EngineWork {
 		samples[i].Name = name
 	}
 	metrics.Read(samples)
-	store := db.ProcessWork()
-	flushes, paths := sourcefeed.ConvergedWork()
+	counters := workcount.Snapshot()
+	counters["runtime"] = map[string]int64{
+		"goroutines_created": int64(samples[1].Value.Uint64()),
+		"gc_cycles":          int64(samples[2].Value.Uint64()),
+	}
+	counters["store"] = db.ProcessWork().Counters()
 	return wire.EngineWork{
-		Goroutines:           int64(samples[0].Value.Uint64()),
-		GoroutinesCreated:    int64(samples[1].Value.Uint64()),
-		GcCycles:             int64(samples[2].Value.Uint64()),
-		ProcessLaunches:      exec.ProcessLaunches(),
-		StoreStatements:      store.Statements,
-		StoreTransactions:    store.Transactions,
-		SourceChangeFlushes:  flushes,
-		SourceChangesFlushed: paths,
-		ScanDispatches:       scancadence.RootDispatches(),
+		Format:   engineWorkFormat,
+		Counters: counters,
+		Gauges: map[string]map[string]int64{
+			"runtime": {"goroutines": int64(samples[0].Value.Uint64())},
+		},
 	}
 }
