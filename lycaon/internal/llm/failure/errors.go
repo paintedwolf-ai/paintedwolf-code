@@ -173,7 +173,9 @@ func AsProviderEmptyCompletion(err error) (*ProviderEmptyCompletionError, bool) 
 var ErrProviderOutputTruncated = errors.New("provider output truncated")
 
 // ProviderOutputTruncatedError carries the reported stop reason, token counts,
-// output ceiling metadata, and any truncated tool call facts.
+// output ceiling metadata, and any truncated tool call facts. Every adapter
+// reports a cut-off reply with these fields; the prompt loop's truncation path
+// reads only them.
 type ProviderOutputTruncatedError struct {
 	ProviderID          string
 	Model               string

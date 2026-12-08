@@ -28,6 +28,8 @@ type providerBuild struct {
 	resolved        ResolvedProvider
 }
 
+// driverConstructors defines the registered adapter kinds. driverFactories and
+// ProviderKinds derive from it.
 var driverConstructors = map[string]catalogruntime.Factory[providerBuild, modelcall.Provider]{
 	"nativegen": func(_ context.Context, build providerBuild) (modelcall.Provider, error) {
 		return nativegenprovider.New(build.entry.ID, nativegenprovider.Options{
