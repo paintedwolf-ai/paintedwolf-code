@@ -760,6 +760,9 @@ components:
         review_of:
           type: string
           format: uuid
+        brief:
+          type: string
+          description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
         result:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerResult

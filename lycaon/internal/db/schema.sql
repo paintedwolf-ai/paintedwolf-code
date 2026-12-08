@@ -4933,6 +4933,8 @@ CREATE TABLE worker_rounds (
     settled_at TEXT,
     -- The checkpoint the round published at settlement; '' when it changed nothing.
     checkpoint_id TEXT NOT NULL DEFAULT '',
+    -- The worker's standing brief when the round was admitted, after any change the admission made.
+    brief TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (worker_id, ordinal),
     CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),

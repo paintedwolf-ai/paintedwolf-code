@@ -11099,6 +11099,8 @@ export interface components {
             checkpoint_id?: string;
             /** Format: uuid */
             review_of?: string;
+            /** @description The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded. */
+            brief?: string;
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
             worker_summary?: components["schemas"]["WorkerSummaryMeta"];

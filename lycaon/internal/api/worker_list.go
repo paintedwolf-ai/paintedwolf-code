@@ -285,6 +285,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		InstructionFirstSeq: int(r.InstructionFirstSeq),
 		InstructionLastSeq:  int(r.InstructionLastSeq),
 		CheckpointID:        r.CheckpointID,
+		Brief:               r.Brief,
 		CreatedAt:           r.CreatedAt,
 		SettledAt:           r.SettledAt,
 	}
