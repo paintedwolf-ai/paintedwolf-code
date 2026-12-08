@@ -303,9 +303,8 @@ class ScrollportMotion {
         this.pendingCorrectionFloor = floor;
         this.pendingCorrectionLease.raise(floor, caller);
       } else if (floor < this.pendingCorrectionFloor) {
-        // The layout behind a lower correction may land after this write, so the
-        // held floor keeps the current offset reachable until the reconcile.
         this.pendingCorrectionFloor = floor;
+        this.pendingCorrectionLease.lower(floor, caller);
       } else if (floor > this.extent.nativeMaxOffsetY()) {
         this.extent.publishRetainedExtent(caller);
       }
@@ -338,7 +337,6 @@ class ScrollportMotion {
         this.releasePendingCorrection("pending_correction:covered");
         return;
       }
-      this.pendingCorrectionLease?.lower(this.pendingCorrectionFloor, "pending_correction:reconcile");
       this.tail.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
     });
   };
@@ -471,7 +469,16 @@ class ScrollportMotion {
       // Synchronize scroller geometry after programmatic offset changes.
       void this.viewport.offsetHeight;
       // Native layout can clamp or reject an absolute write without emitting a scroll event.
-      const landedY = this.viewport.scrollTop;
+      let landedY = this.viewport.scrollTop;
+      if (holdsTarget && !relative && axis === "y" && this.pendingCorrectionLease && landedY < nextY - SCROLL_EPSILON_PX) {
+        // The write's reflow landed a contraction the held extent was not sized for, so it
+        // is sized again against the laid-out content and the target placed once more.
+        this.extent.invalidateGeometry();
+        this.extent.publishRetainedExtent(`write:${source}:reflow`);
+        this.viewport.scrollTop = nextY;
+        void this.viewport.offsetHeight;
+        landedY = this.viewport.scrollTop;
+      }
       // Restore point for native clamps during contraction.
       if (axis !== "x") {
         this.lastObservedOffsetY = landedY;

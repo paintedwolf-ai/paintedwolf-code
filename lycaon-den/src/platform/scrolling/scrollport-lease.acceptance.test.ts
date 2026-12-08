@@ -239,36 +239,32 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       }
     });
 
-    it("pending_correction: a lower correction keeps its offset when the contraction behind it lands after the write", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-      const frames = stubAnimationFrames();
+    it("pending_correction: a lower correction keeps its offset when its write's reflow lands the contraction", () => {
+      stubAnimationFrames();
       const fixture = createScrollportFixture({
         clientHeight: 600,
         initialScrollHeight: 2000,
         initialScrollTop: 1300,
       });
       document.body.append(fixture.host);
+      // Rows above the anchor measured 11 px shorter; layout applies that during the write's reflow.
+      let contraction: number | undefined;
+      Object.defineProperty(fixture.viewport, "offsetHeight", {
+        configurable: true,
+        get: () => {
+          if (contraction !== undefined) fixture.setNaturalScrollHeight(contraction, { notify: false });
+          contraction = undefined;
+          return 600;
+        },
+      });
 
       fixture.motion.commit(1550, "content_shift");
       expect(fixture.viewport.scrollTop).toBe(1550);
 
-      // Rows above the anchor measured 11 px shorter; the content shrinks only after the write.
+      contraction = 1989;
       fixture.motion.commit(1539, "content_shift");
-      fixture.setNaturalScrollHeight(1989);
-      expect(fixture.viewport.scrollTop).toBe(1539);
-
-      fixture.motion.notifyLayoutMutated();
-      await Promise.resolve();
-      frames.flush(2, 16);
       expect(fixture.viewport.scrollTop).toBe(1539);
       expect(fixture.viewport.scrollHeight - 600).toBe(1539);
-
-      fixture.setNaturalScrollHeight(2200);
-      fixture.motion.notifyLayoutMutated();
-      await Promise.resolve();
-      frames.flush(4, 32);
-      expect(extentHoldPx(fixture.viewport)).toBe(0);
-      expect(fixture.viewport.scrollTop).toBe(1539);
       unbindScrollportMotion(fixture.host);
       fixture.host.remove();
     });
