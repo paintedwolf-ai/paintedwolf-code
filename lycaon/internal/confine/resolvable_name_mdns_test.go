@@ -74,7 +74,8 @@ func registerResolvableName(t *testing.T) string {
 		}
 		select {
 		case <-bound.Done():
-			t.Fatalf("registered name %s did not resolve to %s within %s: err=%v output=%q", name, resolvableNameAddr, mdnsAnswerBound, resolveErr, out)
+			probe, _ := exec.LookPath(resolveProbe[0])
+			t.Fatalf("registered name %s did not resolve to %s through %s within %s: err=%v output=%q", name, resolvableNameAddr, probe, mdnsAnswerBound, resolveErr, out)
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
