@@ -443,11 +443,12 @@ func collectPreInvokeApprovals(
 				var capturedApproval *hitl.ApprovalResult
 				captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
 				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
-				// Before the run, a stage is refused only by a deny rule; every
-				// other refusal is the stage's own, made when it is reached, so
-				// earlier stages still run and the refusal keeps its attribution.
-				// A profile refusal precedes the rules, so they are asked apart.
-				if stage && policyErr != nil {
+				// A stage bound to a native operation is bound here with
+				// placeholder scope and the form's first effect, so its operation
+				// refusal may differ from the run's and is left to the stage.
+				// Deny rules depend on identity alone and still refuse now; they
+				// follow the profile, so they are asked apart.
+				if stage && policyErr != nil && evalTC.Invocation.NativeOperation != nil {
 					var reject *toolrejection.ToolReject
 					if errors.As(policyErr, &reject) && reject.Code != hitl.CodeApprovalRuleDenied {
 						return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
