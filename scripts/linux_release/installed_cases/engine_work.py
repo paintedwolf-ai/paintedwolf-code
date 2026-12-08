@@ -65,7 +65,10 @@ def read() -> dict:
     goroutines = (gauges.get('runtime') or {}).get('goroutines')
     if type(goroutines) is not int or goroutines <= 0:
         raise CaseUnavailable('installed engine does not report its goroutines')
-    return {'sequence': body['sequence'], 'counters': counters, 'goroutines': goroutines}
+    if any(not isinstance(family, dict) or any(type(value) is not int or value < 0 for value in family.values())
+           for family in gauges.values()):
+        raise CaseUnavailable('installed engine reported invalid work gauges')
+    return {'sequence': body['sequence'], 'counters': counters, 'gauges': gauges, 'goroutines': goroutines}
 
 
 def between(before: dict, after: dict) -> dict:
