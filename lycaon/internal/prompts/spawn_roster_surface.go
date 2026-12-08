@@ -170,7 +170,6 @@ func surfaceVariableAgentView(agent agentdef.Profile, toolProfile string, surfac
 		ReadsProject:    len(orderedEnabledTools(surveyToolDisplayOrder, set)) > 0,
 		Delegates:       set["task"] || set["instruct_worker"],
 		SurfaceVariable: true,
-		CheckIns:        CheckIns(enabled),
 	}
 }
 
