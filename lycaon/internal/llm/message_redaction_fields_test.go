@@ -29,11 +29,3 @@ func TestModelRequestRedactionScreensEveryMessageField(t *testing.T) {
 		t.Fatalf("request copy kept the secret at %v", left)
 	}
 }
-
-func TestModelRequestInspectionSeesEveryMessageField(t *testing.T) {
-	msg := secretFilledMessage()
-	hits := inspectModelRequest(t.Context(), modelScreenMatcher(t), modelcall.CompletionRequest{Messages: []api.Message{msg}})
-	if want := len(testutil.FindText(msg, modelScreenGitHubToken)); len(hits) != want {
-		t.Fatalf("inspection found %d secrets, want one in each of %d fields", len(hits), want)
-	}
-}

@@ -14,7 +14,7 @@ type TextField struct {
 	// index, map values by their screened key, and map keys as <index>.key in
 	// sorted key order.
 	Path string
-	// Label is the map key that holds the value, or "" outside a map.
+	// Label is the screened map key that holds the value, or "" outside a map.
 	Label string
 }
 
@@ -46,8 +46,10 @@ var (
 )
 
 // MapText returns value with every reachable string passed through screen:
-// exported fields, list items, map keys and values, and dynamic values. The
-// input is never modified; parts the screen leaves unchanged are shared.
+// exported fields, list items, map keys and values, and dynamic values. Byte
+// strings are binary, not text; a type whose bytes are text declares itself
+// screened whole. The input is never modified; parts the screen leaves
+// unchanged are shared.
 func MapText[T any](value T, path string, screen TextScreen) T {
 	w := textWalker{screen: screen}
 	out, changed := w.value(reflect.ValueOf(&value).Elem(), path, "")
@@ -247,7 +249,7 @@ func (w *textWalker) mapValue(v reflect.Value, path string) (reflect.Value, bool
 			keyChanged = true
 		}
 		taken[name] = true
-		screened, valueChanged := w.value(v.MapIndex(key), joinTextPath(path, name), key.String())
+		screened, valueChanged := w.value(v.MapIndex(key), joinTextPath(path, name), name)
 		changed = changed || keyChanged || valueChanged
 		entries = append(entries, entry{key: safeKey, value: screened})
 	}

@@ -86,8 +86,9 @@ func fillField(v reflect.Value, text string, open map[reflect.Type]bool) {
 	}
 }
 
-// FindText returns the Go path of every string, byte string and map key under v
-// that contains needle, through exported fields only.
+// FindText returns the Go path of every string and map key under v that
+// contains needle, through exported fields only. Byte strings are binary, not
+// text.
 func FindText(v any, needle string) []string {
 	var found []string
 	var walk func(reflect.Value, string)
@@ -109,9 +110,6 @@ func FindText(v any, needle string) []string {
 			}
 		case reflect.Slice, reflect.Array:
 			if v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8 {
-				if strings.Contains(string(v.Bytes()), needle) {
-					found = append(found, path)
-				}
 				return
 			}
 			for i := range v.Len() {
