@@ -3,7 +3,6 @@ import type { WorkerTask } from "../../api/types.ts";
 import {
   formatWorkerToolCalls,
   formatWorkerTurns,
-  workerCardProgress,
   workerToolCallsAriaLabel,
   workerTurnsAriaLabel,
 } from "./worker-progress.ts";
@@ -58,42 +57,5 @@ describe("worker tool counters", () => {
   it("is absent entirely before the first tool call settles", () => {
     expect(formatWorkerToolCalls(worker())).toBeNull();
     expect(workerToolCallsAriaLabel(worker())).toBeUndefined();
-  });
-});
-
-describe("worker card progress", () => {
-  it("reports the batch a running worker is executing", () => {
-    expect(workerCardProgress(worker({ turn_tool_calls: 6, turn_tools_done: 3 }))).toEqual({
-      batch: { done: 3, total: 6, ratio: 0.5 },
-    });
-  });
-
-  it("is absent between batches", () => {
-    expect(workerCardProgress(worker({ turn_tool_calls: 0 }))).toBeUndefined();
-    expect(workerCardProgress(worker({ tool_loops_used: 12 }))).toBeUndefined();
-  });
-
-  // Terminal rows can retain their last published batch.
-  it("is absent once the worker is no longer running", () => {
-    expect(
-      workerCardProgress(
-        worker({
-          status: "complete",
-          turn_tool_calls: 6,
-          turn_tools_done: 3,
-          result: { status: "complete", summary: "done" },
-        }),
-      ),
-    ).toBeUndefined();
-  });
-
-  it("clamps a done count past the opened batch size", () => {
-    expect(workerCardProgress(worker({ turn_tool_calls: 2, turn_tools_done: 5 }))).toEqual({
-      batch: { done: 2, total: 2, ratio: 1 },
-    });
-  });
-
-  it("is absent without a worker", () => {
-    expect(workerCardProgress(undefined)).toBeUndefined();
   });
 });

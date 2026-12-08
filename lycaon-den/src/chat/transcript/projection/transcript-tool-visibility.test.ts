@@ -3,7 +3,6 @@ import type { Message } from "../../../api/types.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 import { type TranscriptItem } from "./transcript-item-model.ts";
-import { taskJobIdFromPart } from "../../task/task-result-model.ts";
 
 describe("transcript-items", () => {
 
@@ -241,7 +240,7 @@ describe("transcript-items", () => {
         ui_visibility: "normal",
         dispatch: { worker_id: "job-xml" },
       },
-      verify: (tool) => expect(taskJobIdFromPart(tool.part)).toBe("job-xml"),
+      verify: (tool) => expect(tool.part.jobId).toBe("job-xml"),
     },
   ])("keeps tool row after settle — $name", ({ toolCall, toolResult, verify }) => {
     const items = messagesToTranscriptItems(

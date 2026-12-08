@@ -9,7 +9,7 @@ import { offerViewFacet, type ViewFacet } from "../../shell/view-report.ts";
 
 type TreeEntry = { rootId: string; path: string; kind: string; workspaceKey?: string; incarnation?: string } | null | undefined;
 
-export type FilesViewFacetOptions = {
+type FilesViewFacetOptions = {
   /** Current selection in a read-only worker text viewer. */
   selection?: ViewSelection;
   /** True when the live worker workspace is no longer ready at the buffer's incarnation. */

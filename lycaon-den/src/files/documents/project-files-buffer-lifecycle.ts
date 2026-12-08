@@ -51,6 +51,7 @@ import {
   setFilesStore,
 } from "./files-buffer-state.ts";
 import { discardFilesBufferDraft } from "./project-files-buffer-io.ts";
+import { clearWorkerWorkspacesForTests } from "../source/worker-workspaces.ts";
 import { documentResidency, documentResourceKey } from "./document-residency.ts";
 import {
   branchIdForWorktree,
@@ -569,6 +570,7 @@ export function resetProjectFilesForTests(): void {
   resetWorkspaceRootCheckoutsForTests();
   closingBuffers.clear();
   clearFilesStoresForTests();
+  clearWorkerWorkspacesForTests();
 }
 
 export function setWalkGitSelection(projectId: string, key: FileBufferKey, selection: GitReviewSelection): void {

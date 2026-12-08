@@ -58,7 +58,7 @@ export class FilesBufferExclusiveRequests {
 export const sharedBufferLoadRequests = new FilesBufferExclusiveRequests();
 
 /** Versions refreshes so only the latest request for each buffer may settle. */
-export class FilesBufferLatestRequests {
+class FilesBufferLatestRequests {
   readonly #generations = new Map<FileBufferKey, number>();
   #nextGeneration = 0;
 

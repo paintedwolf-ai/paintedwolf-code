@@ -2,7 +2,6 @@ import type { Message } from "../../../api/types.ts";
 import { describe, expect, it } from "vitest";
 import { finalizeTranscriptItems, messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
-import { taskJobIdFromPart } from "../../task/task-result-model.ts";
 
 describe("transcript-items", () => {
 
@@ -489,7 +488,7 @@ describe("transcript-items", () => {
     if (group?.kind !== "activity_group") return;
     const toolEntries = group.entries.filter((e) => e.kind === "tool");
     expect(toolEntries).toHaveLength(1);
-    expect(taskJobIdFromPart(toolEntries[0]!.part)).toBe("job-cv");
+    expect(toolEntries[0]!.part.jobId).toBe("job-cv");
     expect(toolEntries[0]!.part.output).toBe(envelope);
   });
 });

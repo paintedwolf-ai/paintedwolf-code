@@ -1,5 +1,4 @@
 import type { Message } from "../../api/types.ts";
-import type { ToolPartView } from "../tool/tool-part-model.ts";
 
 export function isWorkerDispatchTool(toolName: string): boolean {
   const n = toolName.trim().toLowerCase();
@@ -11,6 +10,3 @@ export function taskJobIdFromToolMessage(msg: Message): string | undefined {
   return dispatch?.worker_id.trim() || undefined;
 }
 
-export function taskJobIdFromPart(part: ToolPartView): string | undefined {
-  return part.jobId?.trim() || undefined;
-}
