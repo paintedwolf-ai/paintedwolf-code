@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -465,18 +466,15 @@ func collectPreInvokeApprovals(
 
 			evaluatedLowered := map[string]bool{}
 			for _, op := range resolvedOps {
-				if op.Tool == "" || op.Tool == tool {
-					continue
-				}
-				// Evaluate each distinct (tool, argv) operation once; if multiple
-				// occurrences share the same tool identity, evaluate each so
-				// argument-specific deny or ask rules cannot be missed.
-				opKey := op.Tool + "\x00" + strings.Join(op.Argv, "\x00")
+				// Every reached stage is checked in the run under its own
+				// identity, the entry's when it has none, so each is decided here.
+				stageTool := cmp.Or(op.Tool, tool)
+				opKey := stageTool + "\x00" + strings.Join(op.Argv, "\x00")
 				if evaluatedLowered[opKey] {
 					continue
 				}
 				evaluatedLowered[opKey] = true
-				if err := evalPolicy(op.Tool, op.Command, op.Args, true); err != nil {
+				if err := evalPolicy(stageTool, op.Command, op.Args, true); err != nil {
 					return out, err
 				}
 			}
