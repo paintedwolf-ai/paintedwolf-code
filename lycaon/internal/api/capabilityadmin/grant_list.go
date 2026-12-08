@@ -71,18 +71,6 @@ func (s *Inventory) fillGrantSessionTitles(ctx context.Context, grants []wire.Ap
 	}
 }
 
-func socketGrantToDomain(grant settings.ApprovalGrant) hitl.ApprovalGrant {
-	return hitl.ApprovalGrant{
-		ElevatedEffects: grant.ElevatedEffects,
-		ID:              grant.ID, Scope: grant.Scope,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(grant.Category), Pattern: grant.Pattern},
-		ProjectID: grant.ProjectID, ProjectDir: grant.ProjectDir, Title: grant.Title, Coverage: grant.Coverage,
-		GrantedAt: grant.GrantedAt, ExpiresAt: grant.ExpiresAt, ExpiresWhen: grant.ExpiresWhen,
-		ReaskWhen: grant.ReaskWhen, Witness: grant.Witness,
-		ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, Unavailable: grant.Unavailable, Source: grant.Source,
-	}
-}
-
 func chatSocketGrantsToDomain(rootSessionID string, grants []approvalstate.SocketChatGrant) []hitl.ApprovalGrant {
 	out := make([]hitl.ApprovalGrant, 0, len(grants))
 	for _, tg := range grants {

@@ -304,33 +304,6 @@ func wireGrantedAccess(r *Runtime, deps CheckpointDependencies, pathSource hitl.
 	})
 }
 
-func durableGrantedPaths(leases []hitl.ApprovalGrant, projectID string) []grantedpath.Grant {
-	var out []grantedpath.Grant
-	for _, lease := range leases {
-		if lease.Predicate.Path == nil || strings.TrimSpace(lease.Predicate.Path.Path) == "" {
-			continue
-		}
-		switch lease.Scope {
-		case hitl.ApprovalGrantScopeProject:
-			if strings.TrimSpace(lease.ProjectID) == "" || strings.TrimSpace(lease.ProjectID) != strings.TrimSpace(projectID) {
-				continue
-			}
-		case hitl.ApprovalGrantScopeDevice:
-		default:
-			continue
-		}
-		mode := grantedpath.ModeRead
-		if lease.Predicate.Path.Access == pathgrant.AccessWrite {
-			mode = grantedpath.ModeWrite
-		}
-		out = append(out, grantedpath.Grant{
-			ID: lease.ID, Path: lease.Predicate.Path.Path, Mode: mode,
-			Tree: lease.Predicate.Path.Tree, ExpiresAt: lease.ExpiresAt,
-		})
-	}
-	return out
-}
-
 type checkpointConsequenceDeriver struct {
 	dests approvals.ConsequenceBandPaths
 }

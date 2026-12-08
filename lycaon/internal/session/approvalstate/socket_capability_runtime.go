@@ -215,7 +215,7 @@ func (r *SocketCapabilityRuntime) revokeByIDInstalledBy(id, checkpointID string)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	before := r.guard.listAllGrants()
-	removed, ok := r.guard.revokeByID(id, checkpointID)
+	removed, ok := revokeByID(&r.guard, id, checkpointID)
 	if ok {
 		for _, grants := range before {
 			for _, grant := range grants {

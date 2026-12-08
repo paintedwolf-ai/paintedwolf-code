@@ -176,7 +176,7 @@ func (r *DirectIPCapabilityRuntime) revokeByIDInstalledBy(id, checkpointID strin
 	if r == nil {
 		return DirectIPChatGrant{}, false
 	}
-	return r.guard.revokeByID(id, checkpointID)
+	return revokeByID(&r.guard, id, checkpointID)
 }
 
 // IssuePermit mints an ephemeral current-call permit.

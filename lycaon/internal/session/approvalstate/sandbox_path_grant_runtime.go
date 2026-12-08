@@ -13,8 +13,7 @@ type PathGrantsSource func(session, project string) []pathgrant.Path
 
 type noPathGrant struct{}
 
-func (noPathGrant) grantID() string           { return "" }
-func (noPathGrant) grantCheckpointID() string { return "" }
+func (noPathGrant) grantID() string { return "" }
 
 // SandboxPathGrantRuntime coordinates pending path reviews, reads live path
 // grants from the gate's unified store, and holds one-use control-plane permits.

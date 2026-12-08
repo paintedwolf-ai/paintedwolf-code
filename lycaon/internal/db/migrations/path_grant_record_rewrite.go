@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 func canonicalMigrationPath(raw string) string {
@@ -33,28 +35,7 @@ func canonicalMigrationPath(raw string) string {
 	if !filepath.IsAbs(path) {
 		return ""
 	}
-	cleaned := filepath.Clean(path)
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		return filepath.Clean(resolved)
-	}
-	var tail []string
-	cur := cleaned
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return cleaned
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			parts := make([]string, 0, len(tail)+1)
-			parts = append(parts, filepath.Clean(resolved))
-			for i := len(tail) - 1; i >= 0; i-- {
-				parts = append(parts, tail[i])
-			}
-			return filepath.Clean(filepath.Join(parts...))
-		}
-	}
+	return fspath.CanonicalPath(path)
 }
 
 func deltaKindFromJSON(raw string) string {

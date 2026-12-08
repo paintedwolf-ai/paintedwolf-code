@@ -22,6 +22,11 @@ const (
 // sandboxChatGrant identifies revocable authority; each capability checks its coverage.
 type sandboxChatGrant interface {
 	grantID() string
+}
+
+// checkpointedChatGrant is a stored grant minted from one review checkpoint.
+type checkpointedChatGrant interface {
+	sandboxChatGrant
 	grantCheckpointID() string
 }
 
@@ -352,7 +357,7 @@ func (g *sandboxAskGuard[T]) findByID(id string) (T, string, bool) {
 }
 
 // revokeByID removes grants installed by one approval option.
-func (g *sandboxAskGuard[T]) revokeByID(id, checkpointID string) (T, bool) {
+func revokeByID[T checkpointedChatGrant](g *sandboxAskGuard[T], id, checkpointID string) (T, bool) {
 	var removed T
 	id = strings.TrimSpace(id)
 	if g == nil || id == "" {

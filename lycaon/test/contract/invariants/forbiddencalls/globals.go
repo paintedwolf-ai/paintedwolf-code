@@ -225,5 +225,4 @@ var retentionAnswers = []invariants.Exemption{
 	{Key: "internal/session/projectcontrol/service.go#lastSessionExternalHidden", Reason: "process lifetime, justified"},
 	{Key: "internal/settings/session_grants.go#bySession", Reason: "released when its identity is disposed"},
 	{Key: "internal/settings/ask_quiet.go#byChat", Reason: "released when its identity is disposed"},
-	{Key: "internal/grantedpath/grantedpath.go#byRoot", Reason: "released when its identity is disposed"},
 }
