@@ -30,7 +30,7 @@ from ..repository_setup_rehearsal import rehearse_upgrade as rehearse_setup_upgr
 from ..repository_transaction import configuration as native_configuration, publish as publish_native
 from ..repository_validation import admit as admit_native
 from ..signing import digest, verify
-from .nix_source_owner import observation as nix_source_build
+from .development.nix_source_owner import observation as nix_source_build
 from .package_native import command, current_package, owner_commands
 from .products import require_owned_guest
 from .records import CaseFailed, CaseUnavailable, retain
