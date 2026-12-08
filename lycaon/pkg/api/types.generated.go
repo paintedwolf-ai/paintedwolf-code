@@ -3270,26 +3270,14 @@ type ElevatedAccessSummary struct {
 	SharedScopes     []ApprovalGrantScope   `json:"shared_scopes"`
 }
 
-// EngineWork Counts of work the engine started since it began, except goroutines, which is the current number. A caller compares two reads to count the work between them; the counts do not depend on how long that took.
+// EngineWork Named counts of work the engine started since it began, grouped by family. A caller compares two reads to count the work between them; the counts do not depend on how long that took. New names may appear in any subsystem without a format change; `format` advances only when an existing name changes meaning or a name is removed.
 type EngineWork struct {
-	// Goroutines running now.
-	Goroutines int64 `json:"goroutines"`
-	// Goroutines started.
-	GoroutinesCreated int64 `json:"goroutines_created"`
-	// Completed garbage collection cycles.
-	GcCycles int64 `json:"gc_cycles"`
-	// Child processes launched, including brokered and confined ones.
-	ProcessLaunches int64 `json:"process_launches"`
-	// Statements run against the engine's stores.
-	StoreStatements int64 `json:"store_statements"`
-	// Store transactions committed.
-	StoreTransactions int64 `json:"store_transactions"`
-	// Batches of watched source changes the engine processed.
-	SourceChangeFlushes int64 `json:"source_change_flushes"`
-	// Changed paths those batches carried.
-	SourceChangesFlushed int64 `json:"source_changes_flushed"`
-	// Scheduled code scans dispatched for a source root.
-	ScanDispatches int64 `json:"scan_dispatches"`
+	// Meaning version of the counter and gauge names.
+	Format int64 `json:"format"`
+	// Monotonic counts by family, then by counter name or label value. A counter never falls while the engine runs, and a family appears once it has counted something. Families keyed by counter name: `runtime` (goroutines_created, gc_cycles), `store` (statements, transactions, rows and pages), `process` (launches), `source_feed` (change_flushes, changes_flushed), `scan` (root_dispatches, claims_deferred), `search` (queries, pages) and `catalog_write_admissions` (acquired, waited). Families keyed by label value: `api_requests` by operation ID; `catalog_walks_started`, `catalog_walks_full` and `catalog_walks_completed` by canonical root path; `broker_acquired` and `broker_waited` by background resource; `startup_tasks`, `background_runner_starts` and `background_runner_attempts` by task name; and `model_discovery_fetches`, `model_discovery_cache_hits`, `model_discovery_joins` and `model_discovery_errors` by provider ID.
+	Counters map[string]map[string]int64 `json:"counters"`
+	// Current amounts by family, then by name: `runtime` (goroutines).
+	Gauges map[string]map[string]int64 `json:"gauges"`
 }
 
 // ErrorResponse Every API error body. `code` identifies the condition and maps to exactly one HTTP status; clients branch on it, never on `message` or the status alone. The presentation fields are rendered from the host notice catalog.

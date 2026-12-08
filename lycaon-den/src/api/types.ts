@@ -73,7 +73,7 @@ export interface paths {
         };
         /**
          * Counts of work the engine started
-         * @description Cumulative counts of goroutines, processes, store statements, source change batches and scan dispatches since the engine started. Compare two reads to count the work between them.
+         * @description Monotonic counters and current gauges of engine work, keyed by subsystem and name. Compare two reads to count the work between them.
          */
         get: operations["getEngineWork"];
         put?: never;
@@ -6071,53 +6071,25 @@ export interface components {
              */
             recovery_snapshot_at?: string;
         };
-        /** @description Counts of work the engine started since it began, except goroutines, which is the current number. A caller compares two reads to count the work between them; the counts do not depend on how long that took. */
+        /** @description Named counts of work the engine started since it began, grouped by family. A caller compares two reads to count the work between them; the counts do not depend on how long that took. New names may appear in any subsystem without a format change; `format` advances only when an existing name changes meaning or a name is removed. */
         EngineWork: {
             /**
              * Format: int64
-             * @description Goroutines running now.
+             * @description Meaning version of the counter and gauge names.
              */
-            goroutines: number;
-            /**
-             * Format: int64
-             * @description Goroutines started.
-             */
-            goroutines_created: number;
-            /**
-             * Format: int64
-             * @description Completed garbage collection cycles.
-             */
-            gc_cycles: number;
-            /**
-             * Format: int64
-             * @description Child processes launched, including brokered and confined ones.
-             */
-            process_launches: number;
-            /**
-             * Format: int64
-             * @description Statements run against the engine's stores.
-             */
-            store_statements: number;
-            /**
-             * Format: int64
-             * @description Store transactions committed.
-             */
-            store_transactions: number;
-            /**
-             * Format: int64
-             * @description Batches of watched source changes the engine processed.
-             */
-            source_change_flushes: number;
-            /**
-             * Format: int64
-             * @description Changed paths those batches carried.
-             */
-            source_changes_flushed: number;
-            /**
-             * Format: int64
-             * @description Scheduled code scans dispatched for a source root.
-             */
-            scan_dispatches: number;
+            format: number;
+            /** @description Monotonic counts by family, then by counter name or label value. A counter never falls while the engine runs, and a family appears once it has counted something. Families keyed by counter name: `runtime` (goroutines_created, gc_cycles), `store` (statements, transactions, rows and pages), `process` (launches), `source_feed` (change_flushes, changes_flushed), `scan` (root_dispatches, claims_deferred), `search` (queries, pages) and `catalog_write_admissions` (acquired, waited). Families keyed by label value: `api_requests` by operation ID; `catalog_walks_started`, `catalog_walks_full` and `catalog_walks_completed` by canonical root path; `broker_acquired` and `broker_waited` by background resource; `startup_tasks`, `background_runner_starts` and `background_runner_attempts` by task name; and `model_discovery_fetches`, `model_discovery_cache_hits`, `model_discovery_joins` and `model_discovery_errors` by provider ID. */
+            counters: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /** @description Current amounts by family, then by name: `runtime` (goroutines). */
+            gauges: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
         };
         /** @enum {string} */
         HostResourceStatus: "available" | "unavailable" | "unknown";
