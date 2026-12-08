@@ -32,6 +32,8 @@ export type ClientNoticeKind =
   | "engine_stopped"
   | "evidence_body_unavailable"
   | "fetch_failure"
+  | "file_chooser_denied"
+  | "file_chooser_unavailable"
   | "host_incompatible"
   | "installation_unverified"
   | "model_catalog_refresh_failed"
@@ -153,6 +155,18 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   fetch_failure: {
     title: "Could not connect",
     message: "The app lost its connection to its own background service.",
+    scope: "app",
+  },
+  file_chooser_denied: {
+    title: "File chooser access denied",
+    message: "The desktop file chooser refused this request.",
+    suggestedAction: "Check the desktop’s file chooser permissions, then try again.",
+    scope: "app",
+  },
+  file_chooser_unavailable: {
+    title: "Desktop file chooser unavailable",
+    message: "The desktop file chooser service could not be reached.",
+    suggestedAction: "Start the desktop portal and its file chooser backend, then try again.",
     scope: "app",
   },
   host_incompatible: {

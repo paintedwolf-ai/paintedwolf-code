@@ -24,7 +24,8 @@ use std::time::Duration;
 
 pub(super) enum PortalOutcome {
     Selected(Option<PathBuf>),
-    Unavailable(String),
+    Denied,
+    Unavailable,
     Error(String),
 }
 
@@ -262,7 +263,7 @@ fn run_portal_request(
 pub(super) fn pick(window: &tauri::WebviewWindow, options: &PickOptions) -> PortalOutcome {
     match run_portal_request(window, |parent| to_request(parent, options)) {
         Ok(resp) => map_response(resp.status, resp.path, resp.detail),
-        Err(Ok(reason)) => PortalOutcome::Unavailable(reason),
+        Err(Ok(_)) => PortalOutcome::Unavailable,
         Err(Err(message)) => PortalOutcome::Error(message),
     }
 }
@@ -332,10 +333,8 @@ fn map_response(
             None => PortalOutcome::Error("Desktop file chooser returned no path".to_owned()),
         },
         FileChooserStatus::Cancelled => PortalOutcome::Selected(None),
-        FileChooserStatus::Unavailable => PortalOutcome::Unavailable(reason),
-        FileChooserStatus::Denied => PortalOutcome::Error(format!(
-            "Desktop file chooser portal denied access: {reason}"
-        )),
+        FileChooserStatus::Unavailable => PortalOutcome::Unavailable,
+        FileChooserStatus::Denied => PortalOutcome::Denied,
         FileChooserStatus::Disconnected => PortalOutcome::Error(format!(
             "Desktop file chooser portal disconnected: {reason}"
         )),
@@ -471,11 +470,11 @@ mod tests {
         ));
         assert!(matches!(
             map_response(FileChooserStatus::Unavailable, None, Some("missing".into())),
-            PortalOutcome::Unavailable(msg) if msg == "missing"
+            PortalOutcome::Unavailable
         ));
         assert!(matches!(
             map_response(FileChooserStatus::Denied, None, Some("denied".into())),
-            PortalOutcome::Error(msg) if msg.contains("denied")
+            PortalOutcome::Denied
         ));
         assert!(matches!(
             map_response(FileChooserStatus::Disconnected, None, Some("gone".into())),
