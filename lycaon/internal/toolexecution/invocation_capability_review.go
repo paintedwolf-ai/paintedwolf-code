@@ -474,7 +474,10 @@ func collectPreInvokeApprovals(
 					continue
 				}
 				evaluatedLowered[opKey] = true
-				if err := evalPolicy(stageTool, op.Command, op.Args, true); err != nil {
+				// A stage with no identity of its own runs as the entry, under
+				// the entry's execution facts.
+				lowered := stageTool != tool
+				if err := evalPolicy(stageTool, op.Command, op.Args, lowered); err != nil {
 					return out, err
 				}
 			}

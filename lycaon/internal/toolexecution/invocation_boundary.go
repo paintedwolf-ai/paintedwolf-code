@@ -8,6 +8,8 @@ import (
 
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -341,12 +343,27 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	ctx = withReviewedNativeControlPlaneReads(ctx, *tc)
+	// The call's one card carried every tool-policy reason decided before the
+	// run. A reached stage may run under a different identity than the one
+	// decided, so its review records all of them; coverage still requires each
+	// reason the stage cites to have been on that card.
 	if approvedByTool, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(map[string]preInvokeToolPolicyApproved); ok {
-		if preApproved, found := approvedByTool[tool]; found && hitl.CheckpointAuthorizes(preApproved.final) && preApproved.approval != nil {
-			tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), preApproved.approval.FileAccess...)
+		var final *hitl.CheckpointResponse
+		var fileAccess []pathgrant.Path
+		for _, key := range slices.Sorted(maps.Keys(approvedByTool)) {
+			preApproved := approvedByTool[key]
+			if !hitl.CheckpointAuthorizes(preApproved.final) || preApproved.approval == nil {
+				continue
+			}
+			fileAccess = append(fileAccess, preApproved.approval.FileAccess...)
+			tc.Files.ApprovedFileAccess = fileAccess
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
-			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), preApproved.final)
+			final = preApproved.final
+		}
+		if final != nil {
+			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), final)
 		}
 	}
 	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
