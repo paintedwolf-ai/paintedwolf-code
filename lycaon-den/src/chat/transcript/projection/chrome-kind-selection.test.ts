@@ -1,30 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Message, MessageKind } from "../../../api/types.ts";
+import { MESSAGE_KIND_MODEL_HISTORY } from "../../../api/message-kinds.generated.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 
-// The compiler keeps this in step with the generated MessageKind union.
-const MESSAGE_KINDS = Object.keys({
-  workflow_boundary: true,
-  progress_complete: true,
-  progress_update: true,
-  workflow_feedback: true,
-  workflow_explain: true,
-  draft: true,
-  index_warming: true,
-  superseded: true,
-  blueprint: true,
-  agent_note: true,
-  completion_report: true,
-  iteration_cap_closeout: true,
-  host_kick: true,
-  coordinator_guidance: true,
-  host_nudge: true,
-  host_loop_wake: true,
-  host_secret_redaction_notice: true,
-  user_continuation: true,
-  worker_assignment: true,
-  worker_decision_answer: true,
-} satisfies Record<MessageKind, true>) as MessageKind[];
+const MESSAGE_KINDS = Object.keys(MESSAGE_KIND_MODEL_HISTORY) as MessageKind[];
 
 type ChromePayloads = Pick<Message,
   "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" |
