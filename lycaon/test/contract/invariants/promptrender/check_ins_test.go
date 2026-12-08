@@ -120,8 +120,10 @@ func TestRosterCheckInsFollowCatalog(t *testing.T) {
 				reached[catalog[tool]] = true
 			}
 		}
-		if !reached["note"] || !reached["question"] {
-			t.Errorf("roster reached chat items %v; both note and question must be rendered", reached)
+		for _, item := range toolpresentation.ChatItemValues() {
+			if !reached[item] {
+				t.Errorf("roster reached chat items %v; %q must be rendered", reached, item)
+			}
 		}
 	}
 
@@ -203,13 +205,15 @@ func TestAssignmentCheckInsFollowCatalog(t *testing.T) {
 	if rendered == 0 {
 		t.Fatal("no stock worker assignment rendered")
 	}
-	if !reached["note"] || !reached["question"] {
-		t.Errorf("assignments reached chat items %v; both note and question must be rendered", reached)
+	for _, item := range toolpresentation.ChatItemValues() {
+		if !reached[item] {
+			t.Errorf("assignments reached chat items %v; %q must be rendered", reached, item)
+		}
 	}
 }
 
 func withAddedCheckIn() map[string]string {
 	out := toolpresentation.ChatItems()
-	out[addedCheckIn] = "note"
+	out[addedCheckIn] = toolpresentation.ChatItemValues()[0]
 	return out
 }

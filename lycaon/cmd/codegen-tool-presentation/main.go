@@ -120,7 +120,15 @@ func renderTS(cfg Config) []byte {
 	b.WriteString("};\n\n")
 
 	b.WriteString("/** How a coordination tool's call reads in the chat: a note or a question. */\n")
-	b.WriteString("export type ToolChatItem = \"note\" | \"question\";\n\n")
+	b.WriteString("export type ToolChatItem =")
+	for i, item := range ChatItemValues() {
+		if i > 0 {
+			b.WriteString(" |")
+		}
+		b.WriteString(" ")
+		b.WriteString(strconv.Quote(string(item)))
+	}
+	b.WriteString(";\n\n")
 	b.WriteString("/** Chat item each coordination tool declares; other tools declare none. */\n")
 	b.WriteString("export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {\n")
 	chatItems := cfg.ChatItems()
@@ -298,7 +306,13 @@ func renderGo(cfg Config) []byte {
 		fmt.Fprintf(&b, "%q: %q,\n", name, string(chatItems[name]))
 	}
 	b.WriteString("}\n\n")
-	b.WriteString("// ChatItems is tool → chat item (note or question) for coordination tools that declare one.\n")
+	b.WriteString("// ChatItemValues lists every chat item a catalog entry may declare.\n")
+	b.WriteString("func ChatItemValues() []string {\n\treturn []string{")
+	for _, item := range ChatItemValues() {
+		fmt.Fprintf(&b, "%q,", string(item))
+	}
+	b.WriteString("}\n}\n\n")
+	b.WriteString("// ChatItems is tool → chat item for coordination tools that declare one.\n")
 	b.WriteString("func ChatItems() map[string]string {\n")
 	b.WriteString("\treturn maps.Clone(chatItems)\n")
 	b.WriteString("}\n")

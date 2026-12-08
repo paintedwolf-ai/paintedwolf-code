@@ -82,6 +82,16 @@ var validChatItem = map[ChatItem]bool{
 	ChatItemQuestion: true,
 }
 
+// ChatItemValues lists every chat item, sorted.
+func ChatItemValues() []ChatItem {
+	out := make([]ChatItem, 0, len(validChatItem))
+	for item := range validChatItem {
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
 // ActivitySalience weights a tool's headline vote.
 type ActivitySalience string
 

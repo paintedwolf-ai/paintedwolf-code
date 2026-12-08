@@ -49,8 +49,10 @@ func TestRenderedOutputsCarryEveryChatItem(t *testing.T) {
 		for _, item := range want {
 			reached[item] = true
 		}
-		if !reached[ChatItemNote] || !reached[ChatItemQuestion] {
-			t.Fatalf("catalog reaches chat items %v; every value must be declared by some tool", reached)
+		for _, item := range ChatItemValues() {
+			if !reached[item] {
+				t.Fatalf("catalog reaches chat items %v; %q must be declared by some tool", reached, item)
+			}
 		}
 		if got := renderedGoChatItems(t, cfg); !maps.Equal(got, want) {
 			t.Fatalf("rendered Go chat items %v, catalog %v", got, want)
