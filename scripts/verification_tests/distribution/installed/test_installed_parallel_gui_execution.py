@@ -144,6 +144,17 @@ class AtspiSurfaceTests(unittest.TestCase):
                                                  ['panel', 'Search results', 'Search results', 'showing']])
         self.assertEqual(surface.outline()[5], ['panel', '', 'module_17', 'hidden'])
 
+    def test_a_child_removed_during_a_read_is_skipped(self):
+        class Shrinking(Node):
+            def __getitem__(self, index):
+                if index:
+                    raise IndexError
+                return self.children[index]
+        window = Shrinking('Painted Wolf Code', children=[Node('Search results'), Node('Gone')])
+        surface = self.surface(window)
+        self.assertEqual(surface.labels(), ['Painted Wolf Code', 'Search results'])
+        self.assertEqual([row[1] for row in surface.outline()], ['Painted Wolf Code', 'Search results'])
+
     def test_search_types_into_the_query_combo_box(self):
         surface = self.surface(Node('w'))
         surface.fill_search('kind:file module_1/file_2.py')
