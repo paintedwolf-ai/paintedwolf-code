@@ -511,22 +511,27 @@ def idle_limits() -> dict:
     return _declared('idle', ('engine_cpu_percent', 'engine_wakeups_per_second'))
 
 
-# Work is judged in counts that do not depend on runner speed: engine wakeups
-# per soak turn must not grow with the turn count, and the window after the
-# soak must return to the work of the identical window before it. CPU time
-# and per-second rates are evidence only.
-SOAK_WORK_LIMITS = {'soak.engine_wakeups_turn_growth': 2.0, 'recovery.engine_wakeups_over_idle': 2.0}
+# The soak and recovery are judged in counts compared within one run, so a
+# slower or busier runner moves both sides: per-turn engine wakeups and CPU
+# ticks must not grow with the turn count, the recovery window must return to
+# the wakeups of the identical idle window before the soak, and it must do no
+# more engine work than one soak turn. Recovery CPU percent and wakeup rates
+# are evidence only.
+SOAK_WORK_LIMITS = {'soak.engine_wakeups_turn_growth': 2.0, 'soak.engine_cpu_ticks_turn_growth': 2.0,
+                    'recovery.engine_wakeups_over_idle': 2.0, 'recovery.engine_cpu_ticks_over_turn': 1.0}
 
 
 def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
-    per_turn = soak['engine_wakeups_per_turn']
-    if len(per_turn) < 3:
+    wakeups, ticks = soak['engine_wakeups_per_turn'], soak['engine_cpu_ticks_per_turn']
+    if len(wakeups) < 3:
         raise ValueError('performance soak needs three turns to judge per-turn work growth')
-    baseline = min(per_turn[:2])
-    if baseline <= 0 or idle['engine_wakeups'] <= 0:
+    if min(wakeups[:2]) <= 0 or min(ticks[:2]) <= 0 or idle['engine_wakeups'] <= 0:
         raise ValueError('performance soak observed no engine work to compare')
-    return {'soak.engine_wakeups_turn_growth': per_turn[-1] / baseline,
-            'recovery.engine_wakeups_over_idle': recovery['engine_wakeups'] / idle['engine_wakeups']}
+    recovery_ticks = recovery['samples'][-1]['cpu_ticks'] - recovery['samples'][0]['cpu_ticks']
+    return {'soak.engine_wakeups_turn_growth': wakeups[-1] / min(wakeups[:2]),
+            'soak.engine_cpu_ticks_turn_growth': ticks[-1] / min(ticks[:2]),
+            'recovery.engine_wakeups_over_idle': recovery['engine_wakeups'] / idle['engine_wakeups'],
+            'recovery.engine_cpu_ticks_over_turn': recovery_ticks / statistics.median(ticks)}
 
 
 def thread_wakeups(pid: int) -> int:
@@ -655,6 +660,9 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
     failures = [{'metric': key, 'measured': value, 'absolute_limit': absolute[key]}
                 for key, value in [('peak_rss_bytes', peak), ('rss_growth_bytes', max(0, idle_growth, sustained_growth))]
                 if value > absolute[key]]
+    ceilings = idle_limits()
+    failures.extend({'metric': f'idle.{key}', 'measured': idle[key], 'absolute_limit': ceilings[key]}
+                    for key in ('engine_cpu_percent', 'engine_wakeups_per_second') if idle[key] > ceilings[key])
     analogs = soak_work_analogs(idle, soak, recovery)
     failures.extend({'metric': key, 'measured': analogs[key], 'absolute_limit': limit}
                     for key, limit in SOAK_WORK_LIMITS.items() if analogs[key] > limit)
@@ -669,7 +677,8 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
             'main_thread_context_switches_per_second': idle['main_thread_context_switches_per_second'],
             'idle': {key: value for key, value in idle.items() if key != 'samples'},
             'soak': soak, 'recovery': recovery,
-            'absolute_limits': absolute, 'work_analogs': analogs, 'work_analog_limits': SOAK_WORK_LIMITS,
+            'absolute_limits': absolute, 'idle_limits': ceilings, 'work_analogs': analogs,
+            'work_analog_limits': SOAK_WORK_LIMITS,
             'reference_comparison': 'recorded in release evidence; Linux absolute budgets judge this case (Decision 090)',
             'remaining_requirements': remaining_reqs}, app.streams()
 
