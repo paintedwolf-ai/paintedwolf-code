@@ -57,3 +57,24 @@ func TestEngineWorkCountsWorkBetweenReads(t *testing.T) {
 		}
 	}
 }
+
+// A request counts as started when its route matches and completed when its
+// handler returns; an event stream counts as opened and closed instead.
+func TestOperationCountsStartAndCompletion(t *testing.T) {
+	request := generatedOperation{ID: "countedRequestTest", Method: http.MethodGet, Path: "/v1/counted"}
+	stream := generatedOperation{ID: "countedStreamTest", Method: http.MethodGet, Path: "/v1/counted/stream", Streams: true}
+	var startedInHandler, completedInHandler int64
+	countOperation(request, func(http.ResponseWriter, *http.Request) {
+		startedInHandler, completedInHandler = apiRequests.Count(request.ID), apiRequestsCompleted.Count(request.ID)
+	})(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/counted", nil))
+	if startedInHandler != 1 || completedInHandler != 0 {
+		t.Fatalf("inside its handler the request counted %d started and %d completed", startedInHandler, completedInHandler)
+	}
+	if apiRequests.Count(request.ID) != 1 || apiRequestsCompleted.Count(request.ID) != 1 {
+		t.Fatalf("an answered request counted %d started and %d completed", apiRequests.Count(request.ID), apiRequestsCompleted.Count(request.ID))
+	}
+	countOperation(stream, func(http.ResponseWriter, *http.Request) {})(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/counted/stream", nil))
+	if apiStreamsOpened.Count(stream.ID) != 1 || apiStreamsClosed.Count(stream.ID) != 1 || apiRequests.Count(stream.ID) != 0 {
+		t.Fatalf("a stream counted %d opened, %d closed and %d requests", apiStreamsOpened.Count(stream.ID), apiStreamsClosed.Count(stream.ID), apiRequests.Count(stream.ID))
+	}
+}

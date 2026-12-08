@@ -51,7 +51,11 @@ components:
             counting wakes such a loop armed sooner for due work;
             `process_launches_by_program` by the executable base name a
             launch runs; `process_launches_by_kind` by the launch kind of a
-            prepared launch; `api_requests` by operation ID;
+            prepared launch; `api_requests` and `api_requests_completed` by operation ID, counting
+            requests to non-streaming operations as their route matches and as
+            their handler returns; `api_streams_opened` and
+            `api_streams_closed` by operation ID for event streams, which stay
+            open until the client leaves;
             `catalog_walks_started`, `catalog_walks_full` and
             `catalog_walks_completed` by source root ID; `broker_acquired`,
             `broker_waited` and `broker_delayed_with_free_slot` (a grant that
