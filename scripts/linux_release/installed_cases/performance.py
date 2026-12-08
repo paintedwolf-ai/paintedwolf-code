@@ -517,8 +517,13 @@ def idle_limits() -> dict:
 # Structural:
 #   - Idle work is zero. Counted work advances the engine's sequence, and
 #     periodic loop wakes do not, so an idle window advances it by nothing.
-#     Store statements and transactions are work too, judged separately
-#     because they do not advance the sequence; no heartbeat is declared.
+#     Store statements and commits advance the sequence too, so counted work
+#     excludes them and they are judged against declared heartbeats: a loop
+#     that reads the store when it finds no work declares its fixed statements
+#     per wake. Idle and the recovery's second half run no store statement
+#     outside declared loops, and each declared loop stays within its
+#     statements per wake for its wakes plus one edge wake per instance, so the
+#     work per wake does not grow across the soak.
 #   - One burst of deletions is one batch.
 #   - A structural bound, not a rate limit: each periodic loop wakes at most its peak instances times (the reference
 #     loop's wakes plus one, scaled by the two declared periods, plus one). The
@@ -530,8 +535,10 @@ def idle_limits() -> dict:
 #     while repeated identical turns stay within it.
 # CPU percent and wakeup rates are evidence only.
 SOAK_WORK_LIMITS = {
-    'idle.counted_work': 0, 'idle.store_statements': 0, 'idle.store_transactions': 0,
-    'recovery.second_half.counted_work': 0,
+    'idle.counted_work': 0, 'idle.undeclared_store_statements': 0,
+    'idle.declared_store_statements_over_allowed': 1.0,
+    'recovery.second_half.counted_work': 0, 'recovery.second_half.undeclared_store_statements': 0,
+    'recovery.second_half.declared_store_statements_over_allowed': 1.0,
     'run.periodic_wakes_over_declared': 1.0,
     'soak.process_launches_turn_growth': 2.0, 'soak.store_statements_turn_growth': 2.0,
     'soak.engine_wakeups_turn_growth': 2.0, 'soak.engine_cpu_ticks_turn_growth': 2.0,
@@ -575,8 +582,13 @@ def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
 
     periodic, _ = periodic_wakes_over_declared(idle['engine_work_reads'][0], recovery['engine_work_reads'][-1])
     analogs = {'idle.counted_work': idle['engine_work']['counted_work'],
-               'idle.store_statements': idle['engine_work']['store_statements'],
-               'idle.store_transactions': idle['engine_work']['store_transactions'],
+               'idle.undeclared_store_statements': idle['engine_work']['undeclared_store_statements'],
+               'idle.declared_store_statements_over_allowed':
+                   idle['engine_work']['declared_store_statements_over_allowed'],
+               'recovery.second_half.undeclared_store_statements':
+                   recovery['engine_work_second_half']['undeclared_store_statements'],
+               'recovery.second_half.declared_store_statements_over_allowed':
+                   recovery['engine_work_second_half']['declared_store_statements_over_allowed'],
                'recovery.second_half.counted_work': recovery['engine_work_second_half']['counted_work'],
                'run.periodic_wakes_over_declared': periodic}
     analogs.update({
@@ -616,7 +628,8 @@ def engine_work(app) -> dict:
     work = {'sequence': snapshot['sequence'], 'goroutines': snapshot['goroutines'], 'counters': counters}
     periodic = {'periodic_wakes': counters.get('periodic_wakes') or {},
                 'periodic_period_ms': gauges.get('periodic_period_ms') or {},
-                'periodic_peak_instances': gauges.get('periodic_peak_instances') or {}}
+                'periodic_peak_instances': gauges.get('periodic_peak_instances') or {},
+                'periodic_statements_per_wake': gauges.get('periodic_statements_per_wake') or {}}
     work.update(periodic)
     work.update({key: counters.get(family, {}).get(name, 0) for key, (family, name) in ENGINE_WORK_COUNTERS.items()})
     return work
@@ -627,7 +640,11 @@ def work_between(before: dict, after: dict) -> dict:
     if any(value < 0 for value in counts.values()):
         raise ValueError('engine work count fell within its captured lifetime')
     counts['goroutines_added'] = after['goroutines'] - before['goroutines']
-    counts['counted_work'] = after['sequence'] - before['sequence']
+    # The sequence advances once per store statement and commit; counted work
+    # is everything else, and store work is judged against declarations.
+    counts['counted_work'] = (after['sequence'] - before['sequence']
+                              - counts['store_statements'] - counts['store_transactions'])
+    counts.update(declared_store_work(before, after, counts['store_statements']))
     # Every changed counter is evidence naming the work; the periodic wakes are
     # judged separately and the runtime and store families are counted above.
     changed = {}
@@ -642,6 +659,31 @@ def work_between(before: dict, after: dict) -> dict:
     if counts['counted_work'] < 0:
         raise ValueError('engine work sequence fell within its captured lifetime')
     return counts
+
+
+def declared_store_work(before: dict, after: dict, statements: int) -> dict:
+    """Store statements outside declared idle loops, and the declared loops' largest share of their allowance.
+
+    A loop declares the fixed statements one wake runs when it finds no work.
+    Its allowance is that count times its wakes in the window plus one wake per
+    instance that straddles a window edge.
+    """
+    declared = after['periodic_statements_per_wake']
+    peaks = after['periodic_peak_instances']
+    by_loop_before = before['counters'].get('store_statements_by_loop') or {}
+    by_loop = {name: value - by_loop_before.get(name, 0)
+               for name, value in (after['counters'].get('store_statements_by_loop') or {}).items()}
+    loops = {}
+    for name, per_wake in declared.items():
+        if per_wake <= 0:
+            continue
+        wakes = after['periodic_wakes'].get(name, 0) - before['periodic_wakes'].get(name, 0)
+        allowed = per_wake * (wakes + max(1, peaks.get(name, 1)))
+        loops[name] = {'statements': by_loop.get(name, 0), 'wakes': wakes, 'per_wake': per_wake,
+                       'ratio': by_loop.get(name, 0) / allowed}
+    return {'undeclared_store_statements': statements - sum(loop['statements'] for loop in loops.values()),
+            'declared_store_statements_over_allowed': max((loop['ratio'] for loop in loops.values()), default=0.0),
+            'declared_store_loops': loops}
 
 
 def thread_wakeups(pid: int) -> int:
