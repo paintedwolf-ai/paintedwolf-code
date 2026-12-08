@@ -56,7 +56,9 @@ components:
             `catalog_walks_completed` by source root ID; `broker_acquired`,
             `broker_waited` and `broker_delayed_with_free_slot` (a grant that
             waited although its request fit when made) by background resource;
-            `broker_peak_requesters` by background resource, the most requests
+            `broker_released` by background resource, counting each granted
+            request's release once; `broker_peak_requesters` by background
+            resource, the most requests
             ever holding or awaiting it at once, which never falls; `startup_tasks`,
             `background_runner_starts` and `background_runner_attempts` by
             task name; and `model_discovery_fetches`,
@@ -78,7 +80,12 @@ components:
             period), `periodic_peak_instances` (each periodic loop's peak
             number of concurrent instances) and `periodic_statements_per_wake`
             (the fixed store statements each periodic loop declares one wake
-            runs when it finds no work, zero when it declares none).
+            runs when it finds no work, zero when it declares none) and
+            `broker_capacity` (the host admission broker's configured capacity:
+            each resource's total under its name, the share background
+            requests compete for under `<resource>.background` where an
+            interactive reserve holds some back, and each lane's bound under
+            `<resource>.per_lane` where lanes are bounded).
           type: object
           additionalProperties:
             type: object

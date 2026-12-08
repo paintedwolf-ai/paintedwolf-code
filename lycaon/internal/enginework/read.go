@@ -5,6 +5,7 @@ package enginework
 import (
 	"runtime/metrics"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workcount"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -45,6 +46,7 @@ func Read() wire.EngineWork {
 			"periodic_period_ms":           periods,
 			"periodic_peak_instances":      peaks,
 			"periodic_statements_per_wake": statements,
+			"broker_capacity":              backgroundwork.Process().Capacity(),
 		},
 	}
 }
