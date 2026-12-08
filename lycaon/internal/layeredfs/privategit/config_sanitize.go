@@ -1,128 +1,139 @@
 package privategit
 
 import (
-	"bytes"
+	"errors"
+	"fmt"
 	"strings"
+	"sync"
+
+	"github.com/lycaon/lycaon/config"
 )
 
-var forbiddenCoreKeys = map[string]bool{
-	"worktree":       true,
-	"gitdir":         true,
-	"hookspath":      true,
-	"fsmonitor":      true,
-	"gitproxy":       true,
-	"sshcommand":     true,
-	"askpass":        true,
-	"pager":          true,
-	"editor":         true,
-	"attributesfile": true,
-	"excludesfile":   true,
-}
+// ErrSourceConfigUnreadable reports a source config that Git itself would refuse.
+var ErrSourceConfigUnreadable = errors.New("privategit: source repository config is not valid Git config")
 
-var forbiddenRemoteKeys = map[string]bool{
-	"uploadpack":  true,
-	"receivepack": true,
-	"proxy":       true,
-	"vcs":         true,
-}
+// privateGitBaseConfig is the host's own setting for every private repository.
+// A view's files carry the source's size and modification time but their own inode and change
+// time, so the index trusts only the first two; otherwise a worker's first status reads every file.
+// Git still re-reads an entry whose time is not older than the index, so an edit in the second the
+// index was written is caught. A change that keeps both the size and the whole-second time, such as
+// a same-size replacement that restores the old timestamp, is not.
+const privateGitBaseConfig = "[core]\n\tbare = false\n\tlogallrefupdates = true\n\tcheckStat = minimal\n\ttrustctime = false\n[gc]\n\tauto = 0\n"
 
-// SanitizeGitConfig strips configuration sections and keys that could redirect
-// metadata/working-tree writes (`core.worktree`, `core.gitdir`, `include.path`,
-// `extensions.worktreeConfig`) or execute arbitrary commands (`core.hooksPath`,
-// `core.fsmonitor`, `core.sshCommand`, `filter.*`, `alias.*`, `credential.helper`).
-func SanitizeGitConfig(raw []byte) []byte {
-	var out bytes.Buffer
-	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
-
-	curSection := ""
-	var curSub string
-	skipSection := false
-
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
-			if !skipSection {
-				out.WriteString(line)
-				out.WriteByte('\n')
-			}
+// SanitizeGitConfig rewrites a source repository's config for a private repository: it keeps
+// only the keys config.PrivateGitConfig allows, written out afresh, then the host's base settings.
+func SanitizeGitConfig(raw []byte) ([]byte, error) {
+	allowed, err := privateGitConfigAllowlist()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := parseGitConfig(raw)
+	if err != nil {
+		return nil, err
+	}
+	var out strings.Builder
+	var section, subsection string
+	open := false
+	for _, e := range entries {
+		if !allowed.admits(e) {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-			sec, sub := parseIniHeader(trimmed)
-			curSection = strings.ToLower(sec)
-			curSub = sub
-			skipSection = shouldSkipSection(curSection, curSub)
-			if !skipSection {
-				out.WriteString(line)
-				out.WriteByte('\n')
-			}
-			continue
+		if !open || e.section != section || e.subsection != subsection {
+			section, subsection, open = e.section, e.subsection, true
+			out.WriteString(configHeader(section, subsection))
 		}
-		if skipSection {
-			continue
+		out.WriteString("\t" + e.variable)
+		if e.hasValue {
+			out.WriteString(" = " + quoteConfigValue(e.value))
 		}
-		key, _, hasEq := strings.Cut(trimmed, "=")
-		keyLower := strings.ToLower(strings.TrimSpace(key))
-		if !hasEq {
-			keyLower = strings.ToLower(trimmed)
-		}
-		if shouldSkipKey(curSection, keyLower) {
-			continue
-		}
-		out.WriteString(line)
 		out.WriteByte('\n')
 	}
-
-	// A view's files carry the source's size and modification time but their own inode and change
-	// time, so the index trusts only the first two; otherwise a worker's first status reads every file.
-	// Git still re-reads an entry whose time is not older than the index, so an edit in the second the
-	// index was written is caught. A change that keeps both the size and the whole-second time, such as
-	// a same-size replacement that restores the old timestamp, is not.
-	out.WriteString("[core]\n\tbare = false\n\tlogallrefupdates = true\n\tcheckStat = minimal\n\ttrustctime = false\n[gc]\n\tauto = 0\n")
-	return out.Bytes()
+	out.WriteString(privateGitBaseConfig)
+	return []byte(out.String()), nil
 }
 
-func parseIniHeader(header string) (string, string) {
-	inner := strings.TrimSpace(header[1 : len(header)-1])
-	if idx := strings.IndexByte(inner, '"'); idx >= 0 {
-		sec := strings.TrimSpace(inner[:idx])
-		sub := strings.Trim(inner[idx:], `" `)
-		return sec, sub
-	}
-	fields := strings.Fields(inner)
-	if len(fields) == 0 {
-		return "", ""
-	}
-	if len(fields) == 1 {
-		return fields[0], ""
-	}
-	return fields[0], strings.Join(fields[1:], " ")
+type configEntry struct {
+	section, subsection, variable string
+	value                         string
+	hasValue                      bool
 }
 
-func shouldSkipSection(section, _ string) bool {
-	switch section {
-	case "include", "includeif", "alias", "filter", "credential", "protocol":
-		return true
-	default:
-		return false
-	}
+// configAllowlist holds lowercase section.variable keys, with and without a subsection.
+type configAllowlist struct {
+	plain       map[string]bool
+	subsections map[string]bool
 }
 
-func shouldSkipKey(section, key string) bool {
-	switch section {
-	case "core":
-		return forbiddenCoreKeys[key]
-	case "extensions":
-		return key == "worktreeconfig"
-	case "remote":
-		return forbiddenRemoteKeys[key]
-	case "merge":
-		return key == "driver" || key == "tool"
-	case "diff":
-		return key == "external" || key == "command" || key == "textconv"
-	case "commit", "tag":
-		return key == "gpgsign"
-	default:
-		return false
+func (a configAllowlist) admits(e configEntry) bool {
+	key := e.section + "." + e.variable
+	if e.subsection == "" {
+		return a.plain[key]
 	}
+	return a.subsections[key]
+}
+
+type privateGitConfigFile struct {
+	Version int `yaml:"version"`
+	Groups  []struct {
+		Reason string   `yaml:"reason"`
+		Keys   []string `yaml:"keys"`
+	} `yaml:"groups"`
+}
+
+// subsectionPlaceholder is Git's documented spelling of a named subsection.
+const subsectionPlaceholder = "<name>"
+
+var privateGitConfigAllowlist = sync.OnceValues(func() (configAllowlist, error) {
+	raw, err := config.Read(config.PrivateGitConfig)
+	if err != nil {
+		return configAllowlist{}, fmt.Errorf("privategit: config allowlist: %w", err)
+	}
+	return parsePrivateGitConfigAllowlist(raw)
+})
+
+func parsePrivateGitConfigAllowlist(raw []byte) (configAllowlist, error) {
+	var file privateGitConfigFile
+	if err := config.DecodeYAML(raw, &file); err != nil {
+		return configAllowlist{}, fmt.Errorf("privategit: config allowlist: %w", err)
+	}
+	if file.Version != 1 {
+		return configAllowlist{}, fmt.Errorf("privategit: config allowlist version %d is not supported", file.Version)
+	}
+	list := configAllowlist{plain: map[string]bool{}, subsections: map[string]bool{}}
+	for _, group := range file.Groups {
+		if strings.TrimSpace(group.Reason) == "" {
+			return configAllowlist{}, errors.New("privategit: config allowlist group needs a reason")
+		}
+		for _, key := range group.Keys {
+			parts := strings.Split(key, ".")
+			target := list.plain
+			switch {
+			case len(parts) == 3 && parts[1] == subsectionPlaceholder:
+				target = list.subsections
+				parts = []string{parts[0], parts[2]}
+			case len(parts) != 2:
+				return configAllowlist{}, fmt.Errorf("privategit: config allowlist key %q is not section.variable or section.<name>.variable", key)
+			}
+			if !isConfigName(parts[0], false) || !isConfigName(parts[1], true) || strings.ToLower(key) != key {
+				return configAllowlist{}, fmt.Errorf("privategit: config allowlist key %q is not a lowercase Git key", key)
+			}
+			flat := parts[0] + "." + parts[1]
+			if target[flat] {
+				return configAllowlist{}, fmt.Errorf("privategit: config allowlist key %q is listed twice", key)
+			}
+			target[flat] = true
+		}
+	}
+	return list, nil
+}
+
+func configHeader(section, subsection string) string {
+	if subsection == "" {
+		return "[" + section + "]\n"
+	}
+	return "[" + section + " \"" + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(subsection) + "\"]\n"
+}
+
+func quoteConfigValue(value string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`, "\b", `\b`).Replace(value) + `"`
 }
