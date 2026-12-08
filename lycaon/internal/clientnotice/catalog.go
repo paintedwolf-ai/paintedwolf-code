@@ -49,7 +49,9 @@ var StartFailureRecoveries = []StartFailureRecovery{
 	RecoveryResetCredentialVault,
 }
 
-// StartFailure declares how Den stops for one engine start failure.
+// StartFailure declares how Den stops for one engine start failure. This type
+// defines the start_failure schema; codegen-client-notices derives Den's
+// SidecarStartFailure, StartFailureRecovery and START_FAILURES from it.
 type StartFailure struct {
 	Recovery StartFailureRecovery `yaml:"recovery"`
 	// Resettable offers destructive vault reset beside the recovery.

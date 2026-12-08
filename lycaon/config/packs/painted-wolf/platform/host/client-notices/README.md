@@ -17,7 +17,9 @@ generated file.
 so adding a code cannot leave the routing table behind.
 
 `start_failure` marks the notice as the stop for the managed engine start
-failure whose code is the file name: `recovery` (`reconnect`, `quit_desktop`,
-`reset_credential_vault`), `resettable` (offer the destructive vault reset), and
-`show_diagnostic` (show the shell's start detail). A start-failure code with no
-entry gets the generic `offline` stop.
+failure whose code is the file name. Its keys and recovery values are defined by
+`StartFailure` in `lycaon/internal/clientnotice/catalog.go`; codegen derives
+Den's `SidecarStartFailure` and `START_FAILURES` from the entries. The codes
+themselves are defined by `SidecarStartError` in
+`lycaon-den/src-tauri/src/sidecar.rs`, and a parity test requires one entry per
+coded variant.

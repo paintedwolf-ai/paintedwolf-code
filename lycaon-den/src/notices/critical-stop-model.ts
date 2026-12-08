@@ -11,19 +11,19 @@ import {
   START_FAILURES,
   type ClientNoticeCopy,
   type SidecarStartFailure,
+  type StartFailureRecovery,
 } from "./client-notices.generated.ts";
 import { formatBytes } from "../format/format-bytes.ts";
 
+/** Start-failure recoveries are defined by the client-notice catalog; the rest by the stops below. */
 export type CriticalStopRecovery =
-  | "quit_desktop"
-  | "reconnect"
+  | StartFailureRecovery
   | "recheck"
   | "restore_snapshot"
   | "restore_backup"
   | "finish_restore"
   | "finish_fresh_start"
-  | "retry_upgrade"
-  | "reset_credential_vault";
+  | "retry_upgrade";
 
 export type CriticalStopSpec = {
   code: string;
