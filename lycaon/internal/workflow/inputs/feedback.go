@@ -225,7 +225,7 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 		return nil, fmt.Errorf("%w: single_choice phase %q expects exactly one choice", runstate.ErrDecisionChoiceInvalid, phaseID)
 	}
 	for _, c := range cleaned {
-		if !runstate.DecisionOptionAllowed(fb.Options, c) && !fb.AllowOther {
+		if !workflowdef.OptionDeclared(fb.Options, c) && !fb.AllowOther {
 			return nil, fmt.Errorf("%w: %q not in phase options", runstate.ErrDecisionChoiceInvalid, c)
 		}
 	}
@@ -246,7 +246,7 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	}
 	answer := runstate.ComposeChoiceAnswer(cleaned, comment)
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, answer, answerer.ID)
-	if len(cleaned) == 1 && runstate.IsRejectChoice(cleaned[0]) {
+	if fb.RejectsAnswer(cleaned) {
 		m.NotifyResolved(ctx, sessionID, runID, phaseID, answer)
 		if ctrl := manifest.Controls.OnDecisionReject; ctrl != nil {
 			if ctrl.Cancel {
@@ -305,7 +305,7 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 			return nil, false, fmt.Errorf("%w: single_choice phase %q expects exactly one choice", runstate.ErrDecisionChoiceInvalid, phaseID)
 		}
 		for _, c := range cleaned {
-			if !runstate.DecisionOptionAllowed(options, c) && !allowOther {
+			if !workflowdef.OptionDeclared(options, c) && !allowOther {
 				return nil, false, fmt.Errorf("%w: %q not in phase options", runstate.ErrDecisionChoiceInvalid, c)
 			}
 		}

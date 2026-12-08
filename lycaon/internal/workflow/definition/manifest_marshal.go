@@ -229,7 +229,8 @@ func phaseOnEnterYAML(enter PhaseOnEnter) *onEnterYAML {
 	if prompt := enter.RequestUserFeedback; prompt != nil {
 		out.RequestUserFeedback = &userFeedbackYAML{
 			Prompt: prompt.Prompt, ResponseType: string(prompt.ResolvedResponseType()),
-			Options: append([]string(nil), prompt.Options...), AllowOther: prompt.AllowOther,
+			Options: append([]string(nil), prompt.Options...), RejectOptions: append([]string(nil), prompt.RejectOptions...),
+			AllowOther: prompt.AllowOther,
 		}
 	}
 	for _, obligation := range enter.Obligations {

@@ -45,17 +45,8 @@ func promptTitle(text string) string {
 // Validate the whole response before trimming it to a display label.
 func usableTitle(raw string) bool {
 	candidate := strings.Trim(strings.TrimSpace(raw), `"'`)
-	if strings.ContainsAny(candidate, "\r\n") || len([]rune(candidate)) > maxSessionTitleRunes ||
-		strings.IndexFunc(candidate, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0 {
-		return false
-	}
-	folded := strings.ToLower(candidate)
-	for _, prefix := range []string{"i ", "i'm ", "i’m ", "sorry", "as an ai", "here is ", "here's ", "here’s ", "sure,", "certainly,"} {
-		if strings.HasPrefix(folded, prefix) {
-			return false
-		}
-	}
-	return true
+	return !strings.ContainsAny(candidate, "\r\n") && len([]rune(candidate)) <= maxSessionTitleRunes &&
+		strings.IndexFunc(candidate, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0
 }
 
 func trimSessionTitle(s string) string {

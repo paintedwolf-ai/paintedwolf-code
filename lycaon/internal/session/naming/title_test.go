@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/llm"
 )
@@ -109,17 +110,60 @@ func TestSessionNamerDoesNotBypassTheRoutedUtilityPlane(t *testing.T) {
 
 func TestGeneratedTitleShapeUsesOriginalSubject(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MOCK", "")
-	const subject = "Tell me about this repo"
+	const subject = "Original subject"
 	if got := NameSession(t.Context(), &recordingNamer{err: errors.New("model unavailable")}, subject); got != subject {
 		t.Fatalf("title after model failure = %q", got)
 	}
-	for _, tc := range []struct{ answer, want string }{
-		{"I cannot access this repository without additional information.", subject},
-		{"I cannot access that", subject}, {"Sure, here you go", subject}, {"#\n#", subject}, {"...", subject},
-		{"Cannot access repository", "Cannot access repository"},
-	} {
-		if got := NameSession(t.Context(), &recordingNamer{text: tc.answer}, subject); got != tc.want {
-			t.Fatalf("answer %q: title=%q want %q", tc.answer, got, tc.want)
+	runeRanges := func(ranges ...[2]rune) []rune {
+		var out []rune
+		for _, r := range ranges {
+			for c := r[0]; c <= r[1]; c++ {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	var punctuation []rune
+	for c := rune(0x21); c <= 0x7e; c++ {
+		if unicode.IsPunct(c) || unicode.IsSymbol(c) {
+			punctuation = append(punctuation, c)
+		}
+	}
+	classes := []struct {
+		name     string
+		runes    []rune
+		hasAlnum bool
+	}{
+		{"letters", runeRanges([2]rune{'a', 'z'}, [2]rune{'A', 'Z'}, [2]rune{0x3b1, 0x3c9}, [2]rune{0x430, 0x44f}, [2]rune{0x4e00, 0x4e0f}), true},
+		{"digits", runeRanges([2]rune{'0', '9'}, [2]rune{0x660, 0x669}), true},
+		{"punctuation", punctuation, false},
+	}
+	for _, empty := range []string{"", "   "} {
+		if got := NameSession(t.Context(), &recordingNamer{text: empty}, subject); got != subject {
+			t.Fatalf("empty answer %q: title=%q want %q", empty, got, subject)
+		}
+	}
+	for _, class := range classes {
+		for _, r := range class.runes {
+			word := string(r) + " " + string([]rune{r, r})
+			for _, multiLine := range []bool{false, true} {
+				for _, overCap := range []bool{false, true} {
+					answer := word
+					for overCap && len([]rune(answer)) <= maxSessionTitleRunes {
+						answer += " " + word
+					}
+					if multiLine {
+						answer += "\n" + word
+					}
+					want := subject
+					if class.hasAlnum && !multiLine && !overCap {
+						want = trimSessionTitle(answer)
+					}
+					if got := NameSession(t.Context(), &recordingNamer{text: answer}, subject); got != want {
+						t.Fatalf("%s answer %q (multi-line=%v, over cap=%v): title=%q want %q", class.name, answer, multiLine, overCap, got, want)
+					}
+				}
+			}
 		}
 	}
 }
