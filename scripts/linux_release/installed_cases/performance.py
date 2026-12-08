@@ -743,10 +743,33 @@ def tree_wakeups(root_pid: int, engine_pid: int) -> int:
     return sum(thread_wakeups(pid) for pid in pids)
 
 
+REQUESTS_ANSWERED_READS = 240
+
+
+def requests_answered(work: dict) -> bool:
+    """Every request the engine started has returned; event streams are counted apart."""
+    started = work['counters'].get('api_requests') or {}
+    completed = work['counters'].get('api_requests_completed') or {}
+    return all(completed.get(operation, 0) == count for operation, count in started.items())
+
+
+def _quiescent_work(app) -> dict:
+    """The first engine read with every started request answered, so a window never opens on one in flight."""
+    for _ in range(REQUESTS_ANSWERED_READS):
+        work = engine_work(app)
+        if requests_answered(work):
+            return work
+        time.sleep(0.25)
+    raise ValueError('engine requests did not all complete before the window')
+
+
 def _idle_window(app, root_pid: int, identity: dict) -> dict:
-    """One identity-bound idle window: RSS/CPU rows, thread-summed wakeups and engine work counts."""
+    """One identity-bound idle window: RSS/CPU rows, thread-summed wakeups and engine work counts.
+
+    The window opens once every started request has completed.
+    """
     rows = []
-    work = [engine_work(app)]
+    work = [_quiescent_work(app)]
     wakeups = [(thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid']))]
     for index in range(IDLE_SAMPLES):
         rows.append(tree_resources(root_pid, identity))
