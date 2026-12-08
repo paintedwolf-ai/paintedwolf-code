@@ -75,7 +75,7 @@ describe("the worker drawer's Activity section", () => {
       const chat = render(() => (
         <For each={items}>
           {(item) => (
-            <TranscriptItemRow item={item} messages={messages} messageById={() => new Map(messages.map((m) => [m.id, m]))}
+            <TranscriptItemRow item={() => item} messages={messages} messageById={() => new Map(messages.map((m) => [m.id, m]))}
               reviewTurns={() => new Map()} visibleTurnActive={false} sessionId="chat-1" />
           )}
         </For>
