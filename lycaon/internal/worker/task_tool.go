@@ -178,7 +178,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 
 		task.SourceArgsDigest = sourceDigest
-		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, formatTaskCharter(brief), plannedWorker)
+		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief.Goal, formatTaskCharter(brief), plannedWorker)
 		if err != nil {
 			return "", err
 		}

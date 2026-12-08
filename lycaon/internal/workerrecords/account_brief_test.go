@@ -27,6 +27,16 @@ func TestAccountJobsTxSetBriefAndOperationLookup(t *testing.T) {
 	if updated.Brief != "Tighten parser framing" {
 		t.Fatalf("updated brief = %q", updated.Brief)
 	}
+	chartered, err := f.store.SetCharter(t.Context(), f.coord, op("charter-1"), w.WorkerID, "Map the parser", "rendered charter")
+	testutil.FailErr(t, "set charter", err)
+	if chartered.Brief != "Map the parser" || chartered.Charter != "rendered charter" || chartered.StandingBrief() != chartered.Charter {
+		t.Fatalf("chartered worker = %+v", chartered)
+	}
+	regoaled, err := f.store.SetBrief(t.Context(), f.coord, op("brief-2"), w.WorkerID, "Trace the lexer")
+	testutil.FailErr(t, "replace goal", err)
+	if regoaled.Charter != "" || regoaled.StandingBrief() != "Trace the lexer" {
+		t.Fatalf("a new goal kept the old charter: %+v", regoaled)
+	}
 
 	_, _, ok, err := f.store.Operation(t.Context(), f.coord, "never-used")
 	testutil.FailErr(t, "missing operation", err)

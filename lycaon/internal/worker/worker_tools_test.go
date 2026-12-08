@@ -408,8 +408,9 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 	testutil.FailErr(t, "resolve", err)
 	rounds, err := f.records.Rounds(t.Context(), f.coord, w.ID)
 	testutil.FailErr(t, "rounds", err)
+	charter := api.WorkerTaskCharter{Goal: "Map the parser", DoneWhen: []string{"Entry points listed"}}
 	if len(rounds) != 1 || rounds[0].JobID != started.JobID || w.ScopeMode != "read" ||
-		!strings.Contains(w.Brief, "Map the parser") || !strings.Contains(w.Brief, "Entry points listed") {
+		w.Brief != charter.Goal || w.Charter != formatTaskCharter(charter) || w.StandingBrief() != w.Charter {
 		t.Fatalf("worker = %+v rounds = %+v", w, rounds)
 	}
 
@@ -721,6 +722,10 @@ func TestWorkerHistoryToolPagesBeforeRoundAndBeforePreservingUnread(t *testing.T
 func TestInstructWorkerComposesAssignmentPrompt(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	f.deliver(t, "job-1")
+	standing := api.WorkerTaskCharter{Goal: "Map the parser", DoneWhen: []string{"Entry points listed"}}
+	_, err := f.records.SetCharter(t.Context(), f.coord, workerrecords.Op{ID: "charter"}, f.workerID, standing.Goal, formatTaskCharter(standing))
+	testutil.FailErr(t, "set charter", err)
+	var composedGoal string
 
 	reg := tools.NewDefaultRegistry()
 	failNext := true
@@ -732,6 +737,7 @@ func TestInstructWorkerComposesAssignmentPrompt(t *testing.T) {
 			if failNext {
 				return "", errors.New("prompt renderer unavailable")
 			}
+			composedGoal = charter.Goal
 			return fmt.Sprintf("[%s] %s :: %s", agent, charter.Goal, task.Prompt), nil
 		},
 	}))
@@ -751,8 +757,11 @@ func TestInstructWorkerComposesAssignmentPrompt(t *testing.T) {
 	effects := &tools.ToolInvocationOut{}
 	tctx.Identity.ToolCallID = "call-ok"
 	tctx.Effects.Out = effects
-	_, err := reg.Run(t.Context(), InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "check retries"}, tctx)
+	_, err = reg.Run(t.Context(), InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "check retries"}, tctx)
 	testutil.FailErr(t, "instruct with composed prompt", err)
+	if composedGoal != standing.Goal {
+		t.Fatalf("instruct round composed goal %q, want the worker's goal %q", composedGoal, standing.Goal)
+	}
 	job, ok := f.queue.Get(effects.Dispatch.WorkerID)
 	if !ok || !strings.Contains(job.Prompt, "[repo-researcher]") || !strings.Contains(job.Prompt, "check retries") {
 		t.Fatalf("composed job prompt = %+v", job)

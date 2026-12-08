@@ -21,7 +21,8 @@ const (
 
 const maxNameLen = 64
 
-// Worker is one stored worker.
+// Worker is one stored worker. Brief is its goal; Charter is the standing
+// brief rendered from a task charter, empty when the goal alone is the brief.
 type Worker struct {
 	ID                string   `json:"id"`
 	ProjectID         string   `json:"project_id"`
@@ -30,6 +31,7 @@ type Worker struct {
 	AgentType         string   `json:"agent_type"`
 	ScopeMode         string   `json:"scope_mode"`
 	Brief             string   `json:"brief"`
+	Charter           string   `json:"charter,omitempty"`
 	ChildSessionID    string   `json:"child_session_id,omitempty"`
 	DelegationID      string   `json:"delegation_id,omitempty"`
 	LegID             string   `json:"leg_id,omitempty"`
@@ -52,7 +54,7 @@ type Worker struct {
 func workerFromRow(w db.Workers) Worker {
 	return Worker{
 		ID: w.ID, ProjectID: w.ProjectID, SessionID: w.SessionID, Name: w.Name, AgentType: w.AgentType,
-		ScopeMode: w.ScopeMode, Brief: w.Brief, ChildSessionID: w.ChildSessionID.String,
+		ScopeMode: w.ScopeMode, Brief: w.Brief, Charter: w.Charter, ChildSessionID: w.ChildSessionID.String,
 		DelegationID: w.DelegationID.String, LegID: w.LegID.String, WorkflowRunID: w.WorkflowRunID.String,
 		WorkflowPhase: w.WorkflowPhase, WorkflowWorkID: w.WorkflowWorkID,
 		BlueprintPath: w.BlueprintPath, BlueprintRevision: w.BlueprintRevision, BaseSHA: w.BaseSha,
@@ -70,6 +72,7 @@ type WorkerSpec struct {
 	AgentType         string   `json:"agent_type"`
 	ScopeMode         string   `json:"scope_mode"`
 	Brief             string   `json:"brief"`
+	Charter           string   `json:"charter,omitempty"`
 	ChildSessionID    string   `json:"child_session_id,omitempty"`
 	DelegationID      string   `json:"delegation_id,omitempty"`
 	LegID             string   `json:"leg_id,omitempty"`
@@ -124,7 +127,7 @@ func (s *Store) CreateWorker(ctx context.Context, actor Actor, op Op, spec Worke
 		}
 		if err := q.InsertWorker(ctx, db.InsertWorkerParams{
 			ID: id, ProjectID: session.ProjectID, SessionID: actor.SessionID, Name: name,
-			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, Brief: spec.Brief,
+			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, Brief: spec.Brief, Charter: spec.Charter,
 			ChildSessionID: nullString(spec.ChildSessionID), DelegationID: nullString(spec.DelegationID),
 			LegID: nullString(spec.LegID), WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
 			WorkflowWorkID: spec.WorkflowWorkID, BlueprintPath: spec.BlueprintPath,
@@ -151,6 +154,7 @@ func normalizeSpec(spec WorkerSpec) WorkerSpec {
 	spec.BlueprintPath = strings.TrimSpace(spec.BlueprintPath)
 	spec.BlueprintRevision = strings.TrimSpace(spec.BlueprintRevision)
 	spec.BaseSHA = strings.TrimSpace(spec.BaseSHA)
+	spec.Charter = strings.TrimSpace(spec.Charter)
 	spec.Files = trimStringSlice(spec.Files)
 	spec.Criteria = trimStringSlice(spec.Criteria)
 	return spec
@@ -364,23 +368,38 @@ func (s *Store) Self(ctx context.Context, actor Actor) (Worker, error) {
 	return workerFromRow(w), nil
 }
 
-// SetBrief replaces a worker's standing brief.
+// SetBrief replaces a worker's goal with brief, which is then its whole
+// standing brief.
 func (s *Store) SetBrief(ctx context.Context, actor Actor, op Op, workerID, brief string) (Worker, error) {
-	brief = strings.TrimSpace(brief)
-	if brief == "" {
+	return s.SetCharter(ctx, actor, op, workerID, brief, "")
+}
+
+// SetCharter replaces a worker's goal and the standing brief rendered from
+// its charter. An empty charter leaves the goal as the standing brief.
+func (s *Store) SetCharter(ctx context.Context, actor Actor, op Op, workerID, goal, charter string) (Worker, error) {
+	goal, charter = strings.TrimSpace(goal), strings.TrimSpace(charter)
+	if goal == "" {
 		return Worker{}, ErrInvalidProfile
 	}
-	return run(ctx, s, actor, op, "set_brief", []string{workerID, brief}, func(q *db.Queries, _ *sql.Tx) (Worker, error) {
+	return run(ctx, s, actor, op, "set_brief", []string{workerID, goal, charter}, func(q *db.Queries, _ *sql.Tx) (Worker, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return Worker{}, err
 		}
-		if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, Brief: brief, UpdatedAt: s.stamp(), ID: w.ID}); err != nil {
+		if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, Brief: goal, Charter: charter, UpdatedAt: s.stamp(), ID: w.ID}); err != nil {
 			return Worker{}, err
 		}
-		w.Brief = brief
+		w.Brief, w.Charter = goal, charter
 		return workerFromRow(w), nil
 	})
+}
+
+// StandingBrief is the brief every request of the worker's round carries.
+func (w Worker) StandingBrief() string {
+	if w.Charter != "" {
+		return w.Charter
+	}
+	return w.Brief
 }
 
 // OpenLaneRoots lists the current lane of every open worker, for the host

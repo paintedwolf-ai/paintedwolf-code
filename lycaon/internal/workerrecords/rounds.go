@@ -135,7 +135,8 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 }
 
 // RoundStart starts a stopped worker's next round on an enqueued job with the
-// instruction that starts it. A non-empty Brief replaces the standing brief;
+// instruction that starts it. A non-empty Brief replaces the worker's goal,
+// which is then its whole standing brief;
 // a non-empty AgentType changes the worker's agent and scope mode, and the
 // child session's agent with them, so every reader of either sees the new
 // agent from the round's first call.
@@ -197,14 +198,14 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		}
 		now := s.stamp()
 		if start.Brief != "" || start.AgentType != "" {
-			agent, mode, brief := w.AgentType, w.ScopeMode, w.Brief
+			agent, mode, brief, charter := w.AgentType, w.ScopeMode, w.Brief, w.Charter
 			if start.AgentType != "" {
 				agent, mode = start.AgentType, start.ScopeMode
 			}
 			if start.Brief != "" {
-				brief = start.Brief
+				brief, charter = start.Brief, ""
 			}
-			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, Brief: brief, UpdatedAt: now, ID: w.ID}); err != nil {
+			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, Brief: brief, Charter: charter, UpdatedAt: now, ID: w.ID}); err != nil {
 				return RoundStartReceipt{}, err
 			}
 			if start.AgentType != "" && start.AgentType != w.AgentType {

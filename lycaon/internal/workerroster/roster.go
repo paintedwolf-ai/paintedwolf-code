@@ -10,8 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/spawn"
-
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -384,7 +382,7 @@ func (s Source) about(ctx context.Context, actor workerrecords.Actor, snap worke
 			return clip(msgs[0].Body), nil
 		}
 	}
-	return clip(strings.TrimPrefix(snap.Worker.Brief, spawn.CharterGoalHeader)), nil
+	return clip(snap.Worker.Brief), nil
 }
 
 func (s Source) changedPaths(jobID string) []string {

@@ -99,12 +99,12 @@ func ensureTaskWorker(
 	tctx tools.ToolContext,
 	task api.WorkerTask,
 	name string,
-	brief string,
+	goal, charter string,
 	planned *workerrecords.Worker,
 ) (workerrecords.WorkerReceipt, bool, error) {
 	if planned != nil {
-		if brief != "" && brief != planned.Brief {
-			if _, err := deps.WorkerRecords.SetBrief(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "brief"), planned.ID, brief); err != nil {
+		if goal != planned.Brief || charter != planned.Charter {
+			if _, err := deps.WorkerRecords.SetCharter(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "brief"), planned.ID, goal, charter); err != nil {
 				return workerrecords.WorkerReceipt{}, false, err
 			}
 		}
@@ -115,7 +115,7 @@ func ensureTaskWorker(
 			return workerrecords.WorkerReceipt{}, false, err
 		}
 	}
-	created, err := createTaskWorker(ctx, deps, tctx, task, name, brief)
+	created, err := createTaskWorker(ctx, deps, tctx, task, name, goal, charter)
 	return created, err == nil, err
 }
 
@@ -138,7 +138,7 @@ func taskWorkerOp(tctx tools.ToolContext, part string) workerrecords.Op {
 
 // createTaskWorker records the worker a task starts. Without a name the host
 // derives one from the agent.
-func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, name, brief string) (workerrecords.WorkerReceipt, error) {
+func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, name, goal, charter string) (workerrecords.WorkerReceipt, error) {
 	if strings.TrimSpace(tctx.Identity.ToolCallID) == "" {
 		return workerrecords.WorkerReceipt{}, fmt.Errorf("task requires a tool call identity")
 	}
@@ -155,7 +155,7 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 		}
 	}
 	receipt, err := deps.WorkerRecords.CreateWorker(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), workerrecords.WorkerSpec{
-		Name: name, AgentType: task.AgentType, ScopeMode: mode, Brief: brief,
+		Name: name, AgentType: task.AgentType, ScopeMode: mode, Brief: goal, Charter: charter,
 		BaseSHA:       baseSHA,
 		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
 	})

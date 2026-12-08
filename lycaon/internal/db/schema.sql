@@ -4840,6 +4840,8 @@ BEGIN UPDATE workflow_runs SET review_revision=review_revision+1 WHERE id IN (SE
 
 -- A worker ties a child session's jobs together under one name in its
 -- coordinator's session. Roster states derive from these records and the jobs.
+-- brief is the worker's goal; charter is the standing brief rendered from a
+-- task charter, empty when the goal alone is the standing brief.
 CREATE TABLE workers (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -4848,6 +4850,7 @@ CREATE TABLE workers (
     agent_type TEXT NOT NULL CHECK (agent_type != ''),
     scope_mode TEXT NOT NULL CHECK (scope_mode IN ('read', 'write')),
     brief TEXT NOT NULL DEFAULT '',
+    charter TEXT NOT NULL DEFAULT '',
     child_session_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL,
     delegation_id TEXT,
     leg_id TEXT,

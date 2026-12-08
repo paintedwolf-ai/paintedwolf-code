@@ -167,7 +167,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	rev := roundFrameRevKey{
 		WorkerID:       w.ID,
 		UpdatedAt:      w.UpdatedAt,
-		Brief:          w.Brief,
+		Brief:          w.StandingBrief(),
 		NextRoundOrd:   w.NextRoundOrdinal,
 		NextMessageSeq: w.NextMessageSeq,
 		RoundOrdinal:   current.Ordinal,
@@ -196,7 +196,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if cached, ok := s.frameCache.get(rev); ok {
 		return cached, true, nil
 	}
-	frame := RoundFrame{Ordinal: current.Ordinal, Brief: w.Brief}
+	frame := RoundFrame{Ordinal: current.Ordinal, Brief: rev.Brief}
 	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
 		WorkerID: w.ID, RoundOrdinal: nullInt(current.Ordinal), AfterSeq: 0,
 	})
