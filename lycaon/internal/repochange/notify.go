@@ -38,6 +38,9 @@ type Event struct {
 	WorktreeEpoch uint64
 	// EpochBootID distinguishes generations created by different host processes.
 	EpochBootID string
+	// OpenedEpoch, on a resync that reports only a watch opening, is the
+	// generation from which that watch delivers every change; zero otherwise.
+	OpenedEpoch uint64
 }
 
 // WorktreeChangeKind distinguishes content edits from membership changes.
@@ -68,6 +71,9 @@ func StructuralPaths(ev Event) StructuralPathSet {
 		return StructuralPathSet{}
 	}
 	through := Epoch{BootID: ev.EpochBootID, Value: ev.WorktreeEpoch}
+	if ev.OpenedEpoch != 0 {
+		through.Value = ev.OpenedEpoch
+	}
 	changes := normalizeWorktreeChanges(canonicalDir(ev.ProjectDir), ev.Paths, ev.Changes)
 	if len(changes) == 0 {
 		return StructuralPathSet{Full: true, Through: through}

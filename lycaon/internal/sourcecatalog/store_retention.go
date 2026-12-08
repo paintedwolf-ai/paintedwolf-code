@@ -507,6 +507,8 @@ type TreeStores struct {
 	treeLifecycle   sync.RWMutex
 	fenced          map[rootBinding]int
 	broker          *backgroundwork.Broker
+	// watch opens a root's change watch; nil leaves roots unwatched.
+	watch           func(context.Context, string)
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
