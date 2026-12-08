@@ -287,9 +287,7 @@ export function WorkerTranscript(props: Props) {
   });
 
   const roundJoin = createMemo(() =>
-    worker()
-      ? workerRoundJoin({ rounds: rounds(), messages: historyMessages(), jobs: [...props.workers, ...props.appStore.state.workers], brief: brief() })
-      : undefined,
+    worker() ? workerRoundJoin({ rounds: rounds(), messages: historyMessages() }) : undefined,
   );
 
   const selectedRound = createMemo<WorkerHistoryRound | undefined>(() => {
@@ -334,7 +332,8 @@ export function WorkerTranscript(props: Props) {
     liveGeneratingTokensFromMessages(displayMessages()),
   );
 
-  const dispatchPrompt = createMemo(() => roundJoin()?.taskText() ?? "");
+  // Task is the worker's standing brief; each round's own brief is its assignment.
+  const dispatchPrompt = createMemo(() => brief()?.trim() ?? "");
 
   const dispatchParams = createMemo(() => {
     const row = worker();
