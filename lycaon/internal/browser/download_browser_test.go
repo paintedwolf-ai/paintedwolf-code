@@ -61,7 +61,7 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		testutil.FailErr(t, "home", err)
 		userDownloads := filepath.Join(home, "Downloads")
 		before := optionalEntries(t, userDownloads)
-		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{ProjectDir: site, Path: "index.html", Actions: click, Width: 400, Height: 300})
+		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{ProjectDir: site, Path: "index.html", Actions: click, Width: 400, Height: 300, Loopback: NewLoopbackPolicy(false, nil)})
 		testutil.FailErr(t, "capture", err)
 		if len(out.Downloads) != 1 || out.Downloads[0].State != DownloadDenied || out.Downloads[0].Path != "" {
 			t.Fatalf("downloads = %+v, want one denied attachment", out.Downloads)
@@ -82,6 +82,7 @@ func TestCaptureDownloadsPersistOnlyIntoChosenDestination(t *testing.T) {
 		var recorded []string
 		out, err := (&CapturePool{Pool: pool}).Capture(t.Context(), CaptureRequest{
 			ProjectDir: site, Path: "index.html", Actions: click, Width: 400, Height: 300,
+			Loopback:    NewLoopbackPolicy(false, nil),
 			DownloadDir: dest, RecordDownload: func(path string) { recorded = append(recorded, path) },
 		})
 		testutil.FailErr(t, "capture", err)

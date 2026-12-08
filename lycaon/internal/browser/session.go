@@ -74,8 +74,11 @@ func launchHeadless(ctx context.Context, opts LaunchOptions) (*launchedBrowser, 
 		})
 	}
 	// Downloads land in the profile, a write root that exists before the browser starts.
+	// Chromium creates each download in its temporary folder before naming it, so that
+	// folder lives in the profile too: inside the browser's roots, on the same file system.
 	downloads := filepath.Join(profileDir, "downloads")
-	if err := os.Mkdir(downloads, 0o700); err != nil {
+	tempDir := filepath.Join(profileDir, "tmp")
+	if err := errors.Join(os.Mkdir(downloads, 0o700), os.Mkdir(tempDir, 0o700)); err != nil {
 		_ = os.RemoveAll(profileDir)
 		return nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
 			"reason": "profile_dir_failed",
@@ -95,7 +98,7 @@ func launchHeadless(ctx context.Context, opts LaunchOptions) (*launchedBrowser, 
 	if confined {
 		confine.LogApplied("browser", "", conf)
 	}
-	controlURL, kill, launchErr := launchBrowserProcess(launchCtx, l, resolved.Path, conf)
+	controlURL, kill, launchErr := launchBrowserProcess(launchCtx, l, resolved.Path, conf, tempDir)
 
 	if launchErr != nil {
 		_ = os.RemoveAll(profileDir)
