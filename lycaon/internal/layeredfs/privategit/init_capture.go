@@ -356,6 +356,9 @@ func stageCapturedIndex(gitDir, stageGitDir string, present bool) (string, error
 	if err != nil {
 		return "", err
 	}
+	if err := CopySharedIndexes(gitDir, stageGitDir); err != nil {
+		return "", err
+	}
 	dstIndex := filepath.Join(stageGitDir, "index")
 	if err := os.WriteFile(dstIndex, idxBytes, 0o644); err != nil {
 		return "", err

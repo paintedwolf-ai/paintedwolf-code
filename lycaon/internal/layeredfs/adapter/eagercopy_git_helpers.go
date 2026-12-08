@@ -118,6 +118,9 @@ func populateSanitizedPrivateGitMetadata(gitDir, commonDir, stageDir string) (st
 		return "", err
 	}
 	_ = streamCopyIfPresent(filepath.Join(gitDir, "index"), filepath.Join(stageDir, "index"))
+	if err := privategit.CopySharedIndexes(gitDir, stageDir); err != nil {
+		return "", err
+	}
 	_ = streamCopyIfPresent(filepath.Join(commonDir, "packed-refs"), filepath.Join(stageDir, "packed-refs"))
 	_ = streamCopyIfPresent(filepath.Join(commonDir, "info", "exclude"), filepath.Join(stageDir, "info", "exclude"))
 
