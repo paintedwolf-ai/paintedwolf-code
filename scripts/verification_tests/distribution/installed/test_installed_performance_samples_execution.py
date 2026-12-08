@@ -81,6 +81,15 @@ class StartSampleTests(unittest.TestCase):
 
 
 IDLE_LIMITS = {'engine_cpu_percent': 20.0, 'engine_wakeups_per_second': 50.0}
+SOAK_WORK = {'engine_wakeups_per_turn': [500, 500, 500], 'engine_cpu_ticks_per_turn': [400, 400, 400]}
+
+
+def window_wakeups(*bounds, samples=31):
+    """Engine wakeup reads for each window: its start, one per sample rising evenly, and its end."""
+    calls = []
+    for start, end in zip(bounds[::2], bounds[1::2]):
+        calls += [start, *(start + (end - start) * index // (samples - 1) for index in range(samples)), end]
+    return calls
 
 
 class ResourceSampleTests(unittest.TestCase):
@@ -92,12 +101,13 @@ class ResourceSampleTests(unittest.TestCase):
     def probe(self, rows, app=None, recovery=None, wakeups=(0, 300, 1000, 1300), soak=None):
         app = installed_app() if app is None else app
         recovery = self.rows(offset=100) if recovery is None else recovery
-        soak = {'samples': [dict(rows[-1], desktop_tree_rss_bytes=rows[-1]['rss_bytes'])], 'turns': 3} if soak is None else soak
+        soak = {'samples': [dict(rows[-1], desktop_tree_rss_bytes=rows[-1]['rss_bytes'])], 'turns': 3,
+                **SOAK_WORK} if soak is None else soak
         with patch.object(performance, 'limits', return_value=LIMITS), \
                 patch.object(performance, 'idle_limits', return_value=IDLE_LIMITS), \
                 patch.object(performance, 'InstalledApp', return_value=app), \
                 patch.object(performance, 'resources', side_effect=rows + recovery) as observe, \
-                patch.object(performance, 'thread_wakeups', side_effect=list(wakeups)), \
+                patch.object(performance, 'thread_wakeups', side_effect=window_wakeups(*wakeups)), \
                 patch.object(performance, 'tree_wakeups', side_effect=[value * 2 for value in wakeups]), \
                 patch.object(performance, '_mixed_soak', return_value=soak) as mixed, \
                 patch.object(performance, 'probe_gpu_and_session', return_value={'graphical_session_active': True, 'hardware_gpu_required': False, 'hardware_gpu_confirmed': False}), \
@@ -143,6 +153,18 @@ class ResourceSampleTests(unittest.TestCase):
         facts = self.probe(busy)[0]
         self.assertEqual(facts['failures'], [{'metric': 'idle.engine_cpu_percent', 'measured': 30.0, 'absolute_limit': 20.0}])
 
+    def test_per_turn_work_growth_and_busy_recovery_are_failures_in_counts(self):
+        rows = self.rows()
+        growing = {'samples': [dict(rows[-1], desktop_tree_rss_bytes=rows[-1]['rss_bytes'])], 'turns': 3,
+                   'engine_wakeups_per_turn': [500, 500, 1500], 'engine_cpu_ticks_per_turn': [400, 400, 400]}
+        facts = self.probe(self.rows(), soak=growing)[0]
+        self.assertEqual([failure['metric'] for failure in facts['failures']], ['soak.engine_wakeups_turn_growth'])
+        facts = self.probe(self.rows(), wakeups=(0, 300, 1000, 1600))[0]
+        self.assertEqual([failure['metric'] for failure in facts['failures']], ['recovery.engine_wakeups_excess_over_turn'])
+        facts = self.probe(self.rows(), recovery=[dict(row, cpu_ticks=20 * index) for index, row in
+                                                  enumerate(self.rows(offset=100))])[0]
+        self.assertEqual([failure['metric'] for failure in facts['failures']], ['recovery.engine_cpu_ticks_over_turn'])
+
     def test_regressing_counters_an_empty_interval_or_lost_capture_are_refused(self):
         rows = self.rows()
         rows[5]['cpu_ticks'] = 0
@@ -168,11 +190,14 @@ class MixedSoakTests(unittest.TestCase):
             return turn, via_gui
         provider = MagicMock()
         provider.__enter__.return_value = provider
+        import itertools
         import tempfile
         from pathlib import Path
+        ticks, wakeups = itertools.count(0, 7), itertools.count(0, 11)
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(performance, 'SOAK_SECONDS', 10), \
-                patch.object(performance, 'tree_resources', return_value={'rss_bytes': 1}) as sample, \
+                patch.object(performance, 'tree_resources', side_effect=lambda *_: {'rss_bytes': 1, 'cpu_ticks': next(ticks)}) as sample, \
+                patch.object(performance, 'thread_wakeups', side_effect=lambda _pid: next(wakeups)), \
                 patch.object(performance, 'ProviderFixture', return_value=provider) as fixtures, \
                 patch.object(performance, '_open_turn', side_effect=tool_turn), \
                 patch.object(performance, 'wait_settled') as settled, \
@@ -192,6 +217,8 @@ class MixedSoakTests(unittest.TestCase):
         self.assertEqual(commands[:2], list(performance.SOAK_COMMANDS[:2]))
         self.assertEqual(len(remaining), 1 + performance.SOAK_CHURN_FILES // 2)
         self.assertEqual(facts['measurements_ms']['prompt.settle']['samples'], facts['turns'])
+        self.assertEqual(facts['engine_wakeups_per_turn'], [11] * facts['turns'])
+        self.assertEqual(facts['engine_cpu_ticks_per_turn'], [7] * facts['turns'])
 
     def test_gui_turns_settle_through_the_gui_without_the_private_api(self):
         facts, turns, _, settled, _, _ = self.soak(via_gui=True)
