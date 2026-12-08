@@ -187,11 +187,24 @@ export function SessionWorkersDrawer(props: Props) {
     }
   }), { schedule: true });
 
+  const rootRefs = createMemo(() => {
+    const project = props.projects.find((p) =>
+      p.roots?.some((r) => r.path === props.projectDir),
+    );
+    return (project?.roots ?? []).map((r) => ({
+      id: r.id,
+      path: r.path,
+      label: r.label,
+      is_primary: r.is_primary,
+    }));
+  });
+
   return (
     <WorkersDrawer
       open={open()}
       appStore={props.appStore}
       projectDir={props.projectDir}
+      rootRefs={rootRefs()}
       workers={workers()}
       selectedId={props.selectedId}
       scrollToFocus={props.scrollToFocus}

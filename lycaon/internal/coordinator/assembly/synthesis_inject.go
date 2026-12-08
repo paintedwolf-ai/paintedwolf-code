@@ -3,6 +3,7 @@ package assembly
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,7 +19,11 @@ func (e *turnContextAssembler) prependSynthesisEvidenceInject(
 	if src == nil {
 		return nil
 	}
-	block := src.SynthesisEvidenceForAssembly(ctx, sess, surfaceID)
+	var state surface.ImplementSessionState
+	if e.surface != nil {
+		state = e.surface.sessionState(ctx, sess)
+	}
+	block := src.SynthesisEvidenceForAssembly(ctx, sess, surfaceID, state)
 	if block == "" {
 		return nil
 	}

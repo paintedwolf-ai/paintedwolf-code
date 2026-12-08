@@ -165,7 +165,7 @@ type AssemblyDeps struct {
 
 // SynthesisEvidenceSource supplies evidence_digest blocks for wrapup and adjudication.
 type SynthesisEvidenceSource interface {
-	SynthesisEvidenceForAssembly(ctx context.Context, sess *api.Session, surfaceID string) string
+	SynthesisEvidenceForAssembly(ctx context.Context, sess *api.Session, surfaceID string, state surface.ImplementSessionState) string
 }
 
 // AssemblyEngine builds LLM completion messages with persona, tripartite policy, and run context.
@@ -256,6 +256,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	frame := inject.CoordinatorTurnFrame{}
 	if turnFrame != nil {
 		frame = *turnFrame
+		prompt.seedState(frame.SessionState)
 	} else if coordinator && deps.CoordinatorFrame != nil {
 		frame, err = deps.CoordinatorFrame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess)
 		if err != nil {
@@ -271,6 +272,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		}
 		// Stamped on the frame so every projection reads one roster.
 		frame.Roster = prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
+		prompt.stampSessionState(ctx, sess, &frame)
 	}
 	if turnFrame != nil {
 		*turnFrame = frame

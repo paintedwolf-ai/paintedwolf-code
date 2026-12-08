@@ -60,6 +60,7 @@ func TestResolveReadMarksBlobstoreManagedDirsCompressed(t *testing.T) {
 		filepath.Join("tool-output", "a.txt"),
 		filepath.Join("prompt-attachments", "abc123", "notes.txt"),
 		filepath.Join("promote-spills", "job.json"),
+		filepath.Join("promote-spills", "job.paths"),
 	} {
 		abs := filepath.Join(host, rel)
 		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(abs), 0o700))
@@ -80,6 +81,7 @@ func TestResolveReadMarksBlobstoreManagedDirsCompressed(t *testing.T) {
 		{"tool-output/a.txt", true},
 		{"prompt-attachments/abc123/notes.txt", true},
 		{"promote-spills/job.json", false},
+		{"promote-spills/job.paths", false},
 	}
 	for _, c := range cases {
 		resolved, err := projectpaths.ResolveRead(context.Background(), nil, tctx, c.path)

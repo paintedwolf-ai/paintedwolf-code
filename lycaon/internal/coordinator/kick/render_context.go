@@ -10,8 +10,17 @@ type CoordinatorKickRenderContext struct {
 	CurrentPhase string
 	BatchPhase   string
 	BatchSeq     int
+	// WorkersInFlight counts running and pending worker jobs at render time.
+	WorkersInFlight int
 	// PendingOverlays counts results awaiting landing; the roster names them.
 	PendingOverlays int
+	// CompletedResult holds the live result notice for the staged worker-finished kick's subject job.
+	CompletedResult map[string]any
+	// DecisionPending reports whether the staged worker-finished kick's subject job
+	// has an open worker decision request at delivery time.
+	DecisionPending bool
+	// DirectWorkReturns reports whether direct product writes return once workers and results settle.
+	DirectWorkReturns bool
 	// PartialWorkers counts workers whose latest report is partial.
 	PartialWorkers     int
 	PromotedPaths      []string

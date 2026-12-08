@@ -2011,7 +2011,7 @@ paths:
             default: pending
         - name: include_children
           in: query
-          description: Include pending checkpoints belonging to worker children of this session.
+          description: Include pending checkpoints across this session's worker family.
           schema:
             type: boolean
             default: false
@@ -9126,6 +9126,16 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/WorkerStatus'
+        - name: scope
+          in: query
+          required: false
+          description: Direct returns jobs whose parent_session_id equals session_id; family resolves the session's root coordinator and returns every descendant worker job.
+          schema:
+            type: string
+            enum:
+              - direct
+              - family
+            default: direct
       responses:
         '200':
           description: Worker tasks
@@ -28208,11 +28218,12 @@ components:
       type: string
       description: |
         Per-path merge status within one overlay promote. Every declared path
-        ends in one of clean, applied, or conflict — no skipped category.
+        ends in one of clean, applied, conflict, or dropped.
       enum:
         - clean
         - conflict
         - applied
+        - dropped
     WorkerPromoteOrderKind:
       type: string
       description: |
@@ -28575,6 +28586,9 @@ components:
         worker_name:
           type: string
           description: Canonical worker name on the session roster.
+        parent_worker_name:
+          type: string
+          description: Canonical name of the parent worker when another worker started this job.
         round:
           type: integer
           minimum: 1
@@ -28768,6 +28782,9 @@ components:
         failure:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerFailure'
+        worker_summary:
+          x-go-pointer: true
+          $ref: '#/components/schemas/WorkerSummaryMeta'
         created_at:
           x-go-type: string
           type: string
@@ -33457,6 +33474,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FileEditSnapshot'
+        files_omitted:
+          type: integer
+          minimum: 0
+          description: Further promoted text changes that files does not hold because the result reached its bound. Source history holds them.
     VisualArtifactSource:
       type: string
       description: |
