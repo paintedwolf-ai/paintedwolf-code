@@ -94,7 +94,7 @@ class NixRunnerTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0)
 
         self.assertEqual(nix_runner.prepare(["nix"], self.root, {"PATH": "/usr/bin"}, run=run,
-                                            installer=lambda environment: self.profile), 0)
+                                            installer=lambda: self.profile), 0)
         self.assertEqual(seen[0][0], ["nix", "flake", "archive", "--no-write-lock-file", f"git+file://{self.root}"])
         self.assertIn(f"import {self.root}/packaging/nix/flake-compat.nix", seen[1][0][-1])
         self.assertTrue(all(first == str(self.profile) for _, first in seen))
@@ -106,7 +106,7 @@ class NixRunnerTests(unittest.TestCase):
             seen.append(command)
             return subprocess.CompletedProcess(command, 3)
 
-        self.assertEqual(nix_runner.prepare(["nix"], self.root, {}, run=run, installer=lambda e: self.profile), 3)
+        self.assertEqual(nix_runner.prepare(["nix"], self.root, {}, run=run, installer=lambda: self.profile), 3)
         self.assertEqual(len(seen), 1)
 
 

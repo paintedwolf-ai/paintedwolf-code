@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import platform
 import subprocess
@@ -14,13 +13,11 @@ import tempfile
 import time
 
 from ..artifact_paths import artifact_root
+from .build_environment import allowlisted
 from . import nix_closure_notices as nix_scanner_tools, nix_runner, release_source as factory_source
+from .nix_runner import NIX, SYSTEMS
 
 ROOT = Path(__file__).resolve().parents[2]
-SYSTEMS = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}
-NIX = ["nix", "--extra-experimental-features", "nix-command flakes"]
-CREDENTIALS = ("GH_TOKEN", "GITHUB_TOKEN", "LINUX_PACKAGE_SIGNING_KEY", "FEED_SIGNING_KEYS_JSON",
-               "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
 COMPONENTS = ("default", "bun-lock", "frontend", "shell", "engine", "bound-engine", "bialy", "nativegen", "model-bundle", "generation-seed-check", "document-core",
               "desktop-settings-observer", "desktop-shell-check", "resources", "browser", "gitengine", "ocr",
               "decision-resources", "scanner-original", "scanner-finalized", "notices", "notice-tools",
@@ -44,11 +41,6 @@ def destination(root: Path, path: Path | None) -> Path | None:
 def copy_closure(nix: list[str], outputs: list[str], path: Path, environment: dict):
     path.mkdir(mode=0o700)
     return subprocess.run(nix + ["copy", "--to", path.as_uri(), *outputs], env=environment, text=True)
-
-
-def credential_free_environment() -> dict:
-    """Nix evaluation and builds never receive publication or repository credentials."""
-    return {name: value for name, value in os.environ.items() if name not in CREDENTIALS}
 
 
 def command(operation: str, root: Path, component: str = "default", source: str | None = None) -> list[str]:
@@ -100,7 +92,7 @@ def execute(operation: str, root: Path = ROOT, component: str = "default",
     source = None if role is None else ("git+file://" + str(factory_root) + "?rev=" +
                                        factory_commit + "&dir=" + role["subdirectory"])
     invocation = command(operation, root, component, source)
-    environment = credential_free_environment()
+    environment = allowlisted()
     report = {
         "format_version": 1, "operation": operation, "component": component,
         "lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(),
@@ -214,7 +206,7 @@ def main() -> int:
         if args.prepare:
             if args.operation != "check":
                 raise ValueError("--prepare provisions evaluation inputs for check")
-            return nix_runner.prepare(NIX, ROOT, credential_free_environment())
+            return nix_runner.prepare(NIX, ROOT, allowlisted())
         return execute(args.operation, component=args.component, archive_dir=args.archive_dir,
                        factory_root=args.factory_source_root, factory_commit=args.factory_source_commit,
                        factory_channel=args.factory_channel, prepare_factory_lock=args.prepare_factory_lock,
