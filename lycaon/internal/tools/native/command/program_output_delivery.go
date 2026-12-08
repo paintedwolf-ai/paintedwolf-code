@@ -354,15 +354,18 @@ func collectPublishedPythonStreams(ctx context.Context, run *programRun, streams
 	if out == nil {
 		return nil
 	}
+	// Background stages of the same program record facts under the lock.
 	var known map[string]struct{}
-	for _, obs := range out.Facts.PythonUnresolvedPlaces {
-		if len(obs.StreamReferences) > 0 {
-			if known == nil {
-				known = make(map[string]struct{}, len(obs.StreamReferences))
+	out.WithLock(func(out *tools.ToolInvocationOut) {
+		for _, obs := range out.Facts.PythonUnresolvedPlaces {
+			if len(obs.StreamReferences) > 0 {
+				if known == nil {
+					known = make(map[string]struct{}, len(obs.StreamReferences))
+				}
+				maps.Copy(known, obs.StreamReferences)
 			}
-			maps.Copy(known, obs.StreamReferences)
 		}
-	}
+	})
 	if len(known) == 0 {
 		return nil
 	}
@@ -381,7 +384,9 @@ func collectPublishedPythonStreams(ctx context.Context, run *programRun, streams
 		}
 	}
 	if len(delivered.Places) > 0 {
-		out.Facts = out.Facts.WithPythonReferencePlaces(delivered)
+		out.WithLock(func(out *tools.ToolInvocationOut) {
+			out.Facts = out.Facts.WithPythonReferencePlaces(delivered)
+		})
 	}
 	return nil
 }
