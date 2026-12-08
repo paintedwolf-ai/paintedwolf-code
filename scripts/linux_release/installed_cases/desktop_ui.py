@@ -479,12 +479,16 @@ class DesktopUI:
         identity: dict,
         require_showing: bool,
         dialog_name: str | None,
+        paste: bool = False,
     ) -> str | None:
         if getattr(self.api, 'STATE_FOCUSED', None) is None:
             return 'focus-state-unavailable'
         xdotool_bin = shutil.which('xdotool')
         if not xdotool_bin:
             return 'xdotool-unavailable'
+        xclip_bin = shutil.which('xclip') if paste else None
+        if paste and not xclip_bin:
+            return 'xclip-unavailable'
         env = self._x11_session_env()
         if env is None:
             return 'x11-session-required'
@@ -546,12 +550,19 @@ class DesktopUI:
                 pass
         if not focused:
             return 'focus-not-confirmed'
-        commands = [
-            ('key', [xdotool_bin, 'key', '--clearmodifiers', 'ctrl+a']),
-            ('key', [xdotool_bin, 'key', '--clearmodifiers', 'BackSpace']),
-        ]
-        if value:
-            commands.append(('type', [xdotool_bin, 'type', '--clearmodifiers', '--delay', '5', '--', value]))
+        commands = [('key', [xdotool_bin, 'key', '--clearmodifiers', 'ctrl+a'])]
+        if paste:
+            # One paste replaces the selection as a single input, as a user pasting a query would.
+            from .desktop_clipboard import _set_x11_clipboard
+            try:
+                _set_x11_clipboard(value, env, xclip_bin)
+            except CaseUnavailable:
+                return 'xclip-clipboard-write-failed'
+            commands.append(('paste', [xdotool_bin, 'key', '--clearmodifiers', 'ctrl+v']))
+        else:
+            commands.append(('key', [xdotool_bin, 'key', '--clearmodifiers', 'BackSpace']))
+            if value:
+                commands.append(('type', [xdotool_bin, 'type', '--clearmodifiers', '--delay', '5', '--', value]))
         for op, cmd in commands:
             if not self._x11_window_is_owned_active(env, xdotool_bin, owned_wid, identity):
                 return f'x11-window-lost-before-{op}'
@@ -584,6 +595,7 @@ class DesktopUI:
         dialog_name: str | None = None,
         allow_keyboard_fallback: bool = False,
         prefer_keyboard: bool = False,
+        paste: bool = False,
     ):
         if type(allow_keyboard_fallback) is not bool:
             raise ValueError('desktop fill keyboard fallback flag must be explicit')
@@ -597,6 +609,8 @@ class DesktopUI:
             raise ValueError('keyboard fallback requires an explicit editable entry fixture')
         if allow_keyboard_fallback and not prefer_keyboard and dialog_name is None:
             raise ValueError('keyboard fallback requires an explicit dialog-scoped entry fixture')
+        if paste and (not prefer_keyboard or role == pw_role):
+            raise ValueError('paste requires preferred keyboard input into a non-password control')
         if prefer_keyboard and pw_role is not None and role == pw_role and dialog_name is None:
             raise ValueError('keyboard input into password control requires an explicit dialog scope')
         identity, node = self._find_owned(role, name, require_showing=require_showing, dialog_name=dialog_name)
@@ -626,6 +640,7 @@ class DesktopUI:
                 identity=identity,
                 require_showing=require_showing,
                 dialog_name=dialog_name,
+                paste=paste,
             )
             if kb_error is None:
                 # Best-effort AT-SPI text readback (never fails if WebKitGTK omits Text).
