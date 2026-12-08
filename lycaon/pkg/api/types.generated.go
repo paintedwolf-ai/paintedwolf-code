@@ -6875,7 +6875,8 @@ type SearchHit struct {
 	SymbolKind SourceSymbolKind `json:"symbol_kind,omitempty"`
 	// Code point ranges of `title` the query matched; symbol hits carry them.
 	TitleHighlights []SourceSearchHighlight `json:"title_highlights,omitempty"`
-	CreatedAt       time.Time               `json:"created_at,omitempty"`
+	// When the hit's source was recorded; omitted when the source has no timestamp.
+	CreatedAt *time.Time `json:"created_at,omitempty"`
 }
 
 // SearchInterpretation
