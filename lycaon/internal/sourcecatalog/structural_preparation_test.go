@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -118,7 +119,7 @@ func TestStructuralParentRefreshPreservesUnrelatedSubtreeObservations(t *testing
 	store.inventory.wake = make(chan struct{}, 1)
 	store.mu.Unlock()
 	writeIndexFile(t, root.Path, "new-root-file.txt", "new")
-	catalog.Trees.invalidateTrees(root.Path, []string{"new-root-file.txt"})
+	catalog.Trees.invalidateTrees(root.Path, []string{"new-root-file.txt"}, repochange.Epoch{})
 	testutil.FailErr(t, "refresh root membership", store.inventoryPass(t.Context()))
 	after, err := store.readObservation(t.Context(), "stable/group-24/nested")
 	testutil.FailErr(t, "read preserved unrelated observation", err)
