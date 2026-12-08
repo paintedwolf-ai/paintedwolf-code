@@ -55,6 +55,14 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	waitStore := &awaitstore.Store{DB: b.storage.Database}
 	subscriptions := b.server.Coordinator.CoordinatorLoop().Waits.Subscriptions
 	watchStore := newCoordinatorWatchStore(b.storage.Database, b.sessions, subscriptions, b.workerRuntime)
+	if watchStore != nil {
+		if b.storage.Sessions != nil && b.storage.Sessions.Evidence != nil {
+			watchStore.SetMatchReceiptMint(b.storage.Sessions.Evidence.MintWatchMatchReceiptTx)
+		}
+		if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Verification != nil && b.sessions.Manager.Verification.Evidence != nil {
+			b.sessions.Manager.Verification.Evidence.SetWatchMatches(watchStore)
+		}
+	}
 	wireCoordinatorWatchDelivery(watchStore, b.storage.Database, b.sessions, b.server.Coordinator.CoordinatorLoop())
 	if watchStore != nil {
 		if b.execution.Host != nil && b.execution.Host.Commands != nil {

@@ -245,7 +245,7 @@ func parseCapabilityPath(raw any, capability string) (string, *toolrejection.Too
 			"reason": capability + " must be one absolute path of at most 1024 bytes", "capability": capability,
 		})
 	}
-	return confine.NormalizeWriteRootKey(path), nil
+	return path, nil
 }
 
 // parseLoopbackConnect accepts {} (any local port) or {ports: [8000, …]}.

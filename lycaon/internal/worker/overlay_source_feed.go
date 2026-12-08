@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -76,10 +77,27 @@ func (s *MergeService) snapshotPromoteTargets(
 }
 
 type promotionSourceFacts struct {
-	records   []sourceledger.RecordInput
-	changes   []sourcefeed.Change
-	files     []api.FileEditSnapshot
-	documents *promotedDocuments
+	records      []sourceledger.RecordInput
+	changes      []sourcefeed.Change
+	files        []api.FileEditSnapshot
+	filesOmitted int
+	omittedFiles fileedit.Omitted
+	documents    *promotedDocuments
+}
+
+func (f *promotionSourceFacts) recordFile(edit api.FileEditSnapshot) {
+	f.files, f.filesOmitted = f.omittedFiles.Record(f.files, f.filesOmitted, edit)
+}
+
+func (f promotionSourceFacts) overlayPromotion() *api.OverlayPromotion {
+	if len(f.files) == 0 && f.filesOmitted == 0 {
+		return nil
+	}
+	files := f.files
+	if files == nil {
+		files = []api.FileEditSnapshot{}
+	}
+	return &api.OverlayPromotion{Files: files, FilesOmitted: f.filesOmitted}
 }
 
 // promotedDocuments carries the editor hold and the imports it stages at commit.
@@ -219,7 +237,7 @@ func (s *MergeService) promotedSourceFacts(
 			facts.records = append(facts.records, record)
 		}
 		if snapshot := promotedFileSnapshot(target, after, afterSHA, op); snapshot != nil {
-			facts.files = append(facts.files, *snapshot)
+			facts.recordFile(*snapshot)
 		}
 		facts.changes = append(facts.changes, promotedChange(record, workspaceID, target.abs))
 	}
