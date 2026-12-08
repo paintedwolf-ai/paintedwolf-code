@@ -169,6 +169,10 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	tick := workcount.StartPeriodic("scan/execution.Runner.Run", interval)
 	defer tick.Stop()
+	ctx = tick.Context(ctx)
+	// An idle pass finds nothing to renew, recover, bind or claim, then reads its
+	// next lease expiry.
+	tick.DeclareStatements(7)
 	for ctx.Err() == nil {
 		changed := r.Settings.Changed()
 		err := r.serviceWork(ctx)

@@ -27,11 +27,12 @@ components:
           minimum: 1
         sequence:
           description: >-
-            Increments counted across every family except `periodic_wakes`
-            since the engine started. A document with a higher sequence
-            reflects more counted work; periodic loop wakes and the runtime
-            and store values are read with the document and do not advance it,
-            so an idle engine keeps its sequence.
+            Increments counted since the engine started: one per count added
+            to a family other than `periodic_wakes` and
+            `store_statements_by_loop`, and one per store statement and
+            committed store transaction. A document with a higher sequence
+            reflects more counted work; periodic loop wakes and runtime values
+            are read with the document and do not advance it.
           type: integer
           format: int64
           minimum: 0
@@ -60,7 +61,9 @@ components:
             `background_runner_starts` and `background_runner_attempts` by
             task name; and `model_discovery_fetches`,
             `model_discovery_cache_hits`, `model_discovery_joins` and
-            `model_discovery_errors` by provider ID.
+            `model_discovery_errors` by provider ID; and
+            `store_statements_by_loop` by periodic loop name, counting store
+            statements run under that loop.
           type: object
           additionalProperties:
             type: object
@@ -72,8 +75,10 @@ components:
           description: >-
             Current amounts by family, then by name: `runtime` (goroutines),
             `periodic_period_ms` (each periodic loop's shortest declared
-            period) and `periodic_peak_instances` (each periodic loop's peak
-            number of concurrent instances).
+            period), `periodic_peak_instances` (each periodic loop's peak
+            number of concurrent instances) and `periodic_statements_per_wake`
+            (the fixed store statements each periodic loop declares one wake
+            runs when it finds no work, zero when it declares none).
           type: object
           additionalProperties:
             type: object

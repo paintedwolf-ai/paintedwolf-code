@@ -238,6 +238,7 @@ func runWatchScheduler(ctx context.Context, ws *watch.Store, maxIdle time.Durati
 	defer timer.Stop()
 	tick := workcount.StartPeriodic("app.runWatchScheduler", maxIdle)
 	defer tick.Stop()
+	ctx = tick.Context(ctx)
 	for {
 		select {
 		case <-ctx.Done():
