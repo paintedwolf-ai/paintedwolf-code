@@ -1,15 +1,15 @@
 package native
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -38,7 +38,7 @@ func assertResolvedProfileWriteScope(ctx context.Context, boundary *sandbox.Boun
 // profile and surface, including the coordinator's protected progress paths.
 func AssertToolWriteScope(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, projectDir, scopeRel, path, tool string) error {
 	profile := tctx.ProfileID()
-	if profile == coordinatorProfileID && tctx.Turn.TurnSurfaceID == toolcontract.SurfaceImplementInvestigate {
+	if profile == coordinatorProfileID && surface.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
 		if progress.IsShadowBoardPath(path) {
 			return &toolrejection.ToolReject{
 				Code: "COORDINATOR_PROGRESS_SHADOW_BOARD",
