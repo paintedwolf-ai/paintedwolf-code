@@ -364,6 +364,7 @@ func TestMergeWorkerUntrustedIntoParentUsesChildEvidenceNotAgentName(t *testing.
 	cleanChild, err := store.Sessions.CreateChild(ctx, cleanParent, api.SpawnChildRequest{AgentType: orchestration.ProfileWebResearcher})
 	testutil.FailErr(t, "create clean child", err)
 	if _, err := mgr.Workers.Summaries.Append(ctx, cleanParent.ID, workeroutcomes.SummaryInput{
+		Status:  string(api.WorkerSummaryStatusComplete),
 		Summary: "done", JobID: "job-clean", ChildSessionID: cleanChild.ID, AgentType: orchestration.ProfileWebResearcher,
 	}); err != nil {
 		testutil.FailErr(t, "AppendWorkerSummary clean", err)
