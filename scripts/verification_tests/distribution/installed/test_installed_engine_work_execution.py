@@ -88,7 +88,7 @@ class BetweenTests(unittest.TestCase):
             engine_work.between(snapshot(4, search={'queries': 2}), snapshot(9, search={'queries': 1}))
 
 
-# Three requesters at a peak against two cpu slots: one wait is the broker working at capacity.
+# Waiting at capacity is evidence; only a grant delayed with a free slot or an unreleased lease fails.
 AT_CAPACITY = {'broker_acquired': {'cpu': 3, 'io': 4}, 'broker_released': {'cpu': 3, 'io': 4},
                'broker_waited': {'cpu': 1}}
 FINISHED = {'counters': {'broker_peak_requesters': {'cpu': 3, 'io': 1}},
@@ -112,7 +112,10 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(engine_work.judge_index({**ONE_WALK, 'api_requests': {'getProjectSourceIndex': 4},
                                                   'catalog_write_admissions': {'acquired': 3, 'waited': 0}}, 'root-1'), [])
         self.assertEqual(engine_work.judge_search({'api_requests': {'search': 1}, 'search': {'queries': 1}}, 0), [])
-        self.assertEqual(engine_work.judge_scan(AT_CAPACITY, FINISHED), [])
+        self.assertEqual(engine_work.judge_scan({**AT_CAPACITY, 'broker_waited': {'cpu': 5}}), [])
+        self.assertEqual(engine_work.lease_evidence({**AT_CAPACITY, 'broker_waited': {'cpu': 5}}, FINISHED), {
+            'cpu': {'waited': 5, 'peak_requesters': 3, 'capacity': 2},
+            'io': {'waited': 0, 'peak_requesters': 1, 'capacity': 1}})
         self.assertEqual(engine_work.judge_claims({'scan': {'claims_deferred': 0}}), [])
         self.assertEqual(engine_work.judge_startup({'startup_tasks': {'boot-recovery': 1}}), [])
         self.assertEqual(engine_work.judge_session({'model_discovery_fetches': {'provider-1': 1}}, 0), [])
@@ -127,12 +130,10 @@ class JudgeTests(unittest.TestCase):
              'index.blocking-waits'),
             (engine_work.judge_search({'api_requests': {'search': 3}, 'search': {'queries': 3}}, 2),
              'search.repeated-queries-or-polls'),
-            (engine_work.judge_scan({**AT_CAPACITY, 'broker_waited': {'cpu': 2}}, FINISHED),
-             'scan.lease-waits-beyond-capacity'),
-            (engine_work.judge_scan({**AT_CAPACITY, 'broker_delayed_with_free_slot': {'cpu': 1}}, FINISHED),
-             'scan.lease-waits-beyond-capacity'),
-            (engine_work.judge_scan({**AT_CAPACITY, 'broker_released': {'cpu': 2, 'io': 4}}, FINISHED),
-             'scan.lease-waits-beyond-capacity'),
+            (engine_work.judge_scan({**AT_CAPACITY, 'broker_delayed_with_free_slot': {'cpu': 1}}),
+             'scan.lease-delayed-or-unreleased'),
+            (engine_work.judge_scan({**AT_CAPACITY, 'broker_released': {'cpu': 2, 'io': 4}}),
+             'scan.lease-delayed-or-unreleased'),
             (engine_work.judge_claims({'scan': {'claims_deferred': 1}}), 'scan.claims-deferred'),
             (engine_work.judge_startup({'startup_tasks': {'boot-recovery': 2}}), 'startup.repeated-task'),
             (engine_work.judge_session({'model_discovery_fetches': {'provider-1': 2}}, 1),

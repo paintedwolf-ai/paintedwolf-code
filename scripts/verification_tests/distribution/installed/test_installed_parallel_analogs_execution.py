@@ -71,7 +71,7 @@ class JudgeTests(unittest.TestCase):
             'index.status-polls': counted(workload={**workload, 'api_requests': {'getProjectSourceIndex': 12}}),
             'index.blocking-waits': counted(workload={**workload, 'catalog_write_admissions': {'waited': 2}}),
             'search.repeated-queries-or-polls': counted(searches=[*searches[:4], {'api_requests': {'search': 4}}]),
-            'scan.lease-waits-beyond-capacity': counted(workload={**workload, 'broker_waited': {'cpu': 2}}),
+            'scan.lease-delayed-or-unreleased': counted(workload={**workload, 'broker_released': {'cpu': 2}}),
             'scan.claims-deferred': counted(workload={**workload, 'scan': {'claims_deferred': 1}}),
             'startup.repeated-task': counted(since_start={'startup_tasks': {'boot-recovery': 2}}),
         }
@@ -87,7 +87,7 @@ class JudgeTests(unittest.TestCase):
             'index_store': False, 'index_count_mounts': False, 'search_rows': False,
             'search_row_mounts': False, 'scan_ledger': False, 'engine_work': False, 'lease_bounds': False})
         unreported = counted(finished={'counters': {}, 'gauges': {}},
-                             workload={**SETTLED['engine_work']['workload'], 'broker_waited': {'cpu': 9}})
+                             workload={**SETTLED['engine_work']['workload'], 'broker_released': {'cpu': 1}})
         self.assertEqual(analogs.judge(unreported), [])
         self.assertFalse(analogs.covered(unreported)['lease_bounds'])
         self.assertFalse(analogs.covered(counted(searches=[]))['engine_work'])
