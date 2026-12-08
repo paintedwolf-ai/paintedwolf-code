@@ -45,7 +45,7 @@ func (o LaunchOptions) attachedWriteRoots() []string {
 func LaunchHeadless(ctx context.Context, opts LaunchOptions) (*rod.Browser, func(), error) {
 	l, err := launchHeadless(ctx, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return l.browser, l.cleanup, nil
 }
