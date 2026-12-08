@@ -38,8 +38,12 @@ func documentedGitConfigKeys(t *testing.T) []documentedKey {
 			key.anyVariable = key.variable == "*"
 			key.variable = "sampleVariable"
 		}
-		if strings.HasPrefix(key.subsection, "<") {
+		if strings.HasPrefix(key.subsection, "<") || key.subsection == "*" {
 			key.subsection = "Sample.Name"
+		}
+		// A few documented names (gitweb's) are read by other programs and cannot be written as Git config.
+		if !isConfigName(strings.ToLower(key.section), false) || !isConfigName(strings.ToLower(key.variable), true) {
+			continue
 		}
 		keys = append(keys, key)
 	}
