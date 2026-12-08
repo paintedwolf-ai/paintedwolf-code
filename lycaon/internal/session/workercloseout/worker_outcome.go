@@ -218,9 +218,9 @@ func acceptedWorkerOutcome(accepted *api.WorkerReportAcceptance) WorkerSummaryOu
 
 func StateFromLegStatus(status string) string {
 	switch strings.TrimSpace(strings.ToLower(status)) {
-	case "complete":
+	case workercompletion.LegStatusComplete:
 		return string(api.WorkerSummaryStatusComplete)
-	case "partial", "blocked":
+	case workercompletion.LegStatusPartial, workercompletion.LegStatusBlocked:
 		return string(api.WorkerSummaryStatusPartial)
 	default:
 		return ""

@@ -87,20 +87,19 @@ func TestFormatWorkerCompletionEnvelopeStateSummaries(t *testing.T) {
 }
 
 func TestNormalizeWorkerCompletionStateUsesClosedVocabulary(t *testing.T) {
-	for input, want := range map[string]string{
-		"complete":       "complete",
-		"partial":        "partial",
-		"open":           "open",
-		"needs_decision": "needs_decision",
-		"held":           "held",
-		"canceled":       "canceled",
-		"failed":         "failed",
-		"completed":      "",
-		"error":          "",
-		"unknown":        "",
-	} {
-		if got := workercompletion.NormalizeWorkerCompletionState(input); got != want {
-			t.Fatalf("state %q = %q want %q", input, got, want)
+	for _, status := range api.AllWorkerSummaryStatusValues() {
+		for _, input := range []string{string(status), " " + strings.ToUpper(string(status)) + " "} {
+			if got := workercompletion.NormalizeWorkerCompletionState(input); got != string(status) {
+				t.Fatalf("state %q = %q want %q", input, got, status)
+			}
+		}
+	}
+	for _, status := range api.AllWorkerStatusValues() {
+		if _, ok := api.ParseWorkerSummaryStatus(string(status)); ok {
+			continue
+		}
+		if got := workercompletion.NormalizeWorkerCompletionState(string(status)); got != "" {
+			t.Fatalf("queue status %q = %q want refusal", status, got)
 		}
 	}
 }

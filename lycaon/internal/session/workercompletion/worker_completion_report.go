@@ -287,26 +287,11 @@ func normalizeFindingSeverity(severity string) string {
 	}
 }
 
-// NormalizeWorkerCompletionState validates a worker state.
+// NormalizeWorkerCompletionState returns the WorkerSummaryStatus a state names,
+// ignoring case and padding, or "" for a state outside that vocabulary.
 func NormalizeWorkerCompletionState(state string) string {
-	switch strings.TrimSpace(strings.ToLower(state)) {
-	case "complete":
-		return "complete"
-	case "partial":
-		return "partial"
-	case "open":
-		return "open"
-	case "needs_decision":
-		return "needs_decision"
-	case "held":
-		return "held"
-	case "canceled":
-		return "canceled"
-	case "failed":
-		return "failed"
-	default:
-		return ""
-	}
+	status, _ := api.ParseWorkerSummaryStatus(strings.TrimSpace(strings.ToLower(state)))
+	return string(status)
 }
 
 func workerStateLegStatus(state string) string {
