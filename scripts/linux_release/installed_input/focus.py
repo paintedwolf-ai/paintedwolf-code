@@ -150,9 +150,10 @@ class EntryFocus:
         if frame is None:
             raise _FocusUnavailable('normal-owned-editor-container-unavailable')
         frame_identity = process_identity(frame.get_process_id())
-        active, visible = frame.getState().contains(ui.api.STATE_ACTIVE), bool(ui.visible(frame))
-        if (frame_identity != self.launch or not owned_process(frame_identity['pid'], self.app)
-                or not active or not visible):
+        visible = bool(ui.visible(frame))
+        active = (frame_identity == self.launch and owned_process(frame_identity['pid'], self.app)
+                  and visible and self._native_frame_active(node, frame, frame_identity))
+        if not active:
             refusal = _FocusUnavailable('normal-owned-editor-active-frame-unavailable')
             refusal.observations = {'editor_focus': {'entry_identity': self.entry,
                 'entry_focused': True, 'container_identity': frame_identity, 'container_active': bool(active)}}

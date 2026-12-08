@@ -3,13 +3,114 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from linux_release.installed_cases import desktop_ui, workspace
 from linux_release.installed_input import focus as focus_owner
 
 
 class InstalledWorkspaceTests(unittest.TestCase):
+    def test_x11_keyboard_uses_only_the_focused_owned_frame(self):
+        ui = Mock()
+        focus = {'frame': {'pid': 42}}
+        actor = Mock()
+        actor.observe.return_value = focus
+        ui._x11_session_env.return_value = {'DISPLAY': ':1'}
+        ui._active_x11_window.return_value = '123'
+        ui._x11_window_local_client_pid.return_value = 42
+        ui._x11_window_is_owned_active.return_value = True
+        with patch.object(workspace.shutil, 'which', return_value='/usr/bin/xdotool'), \
+                patch.object(workspace.subprocess, 'run') as native:
+            with patch.object(workspace, 'EntryFocus', return_value=actor):
+                observed = workspace.fixed_editor_keyboard(SimpleNamespace(binding={}), ui, Path('/owned/fixture'))
+            self.assertEqual(observed['keyboard_transport'], 'x11-xtest')
+            commands = [call.args[0][1:] for call in native.call_args_list]
+            lines = workspace.EDITOR_TEXT.splitlines()
+            self.assertEqual(commands, [
+                ['key', '--clearmodifiers', 'ctrl+a'],
+                ['type', '--clearmodifiers', '--delay', '5', '--', lines[0]],
+                ['key', '--clearmodifiers', 'Return'],
+                ['type', '--clearmodifiers', '--delay', '5', '--', lines[1]],
+                ['key', '--clearmodifiers', 'Return'],
+                ['key', '--clearmodifiers', 'ctrl+s'],
+            ])
+            self.assertEqual(ui._x11_window_is_owned_active.call_count, 6)
+            native.reset_mock()
+            ui._x11_window_local_client_pid.return_value = 99
+            with self.assertRaises(workspace.CaseUnavailable):
+                workspace.x11_editor_keyboard(ui, actor)
+            native.assert_not_called()
+            ui._x11_window_local_client_pid.return_value = 42
+            ui._x11_window_is_owned_active.side_effect = [True, False]
+            with self.assertRaises(workspace.CaseUnavailable):
+                workspace.x11_editor_keyboard(ui, actor)
+            native.assert_called_once()
+
+    def test_x11_activates_verified_shell_before_grabbing_entry_focus(self):
+        identity = {'pid': 123, 'parent_pid': 1, 'start_time_ticks': 42}
+        env, tool = {'DISPLAY': ':1'}, '/usr/bin/xdotool'
+        ui = MagicMock()
+        app = SimpleNamespace(observations={'launch_identity': identity, 'session': {'Type': 'x11'}},
+                              require_running=lambda: None)
+        ui._x11_session_env.return_value = env
+        ui._activate_x11_window.return_value = '345'
+        ui._x11_window_is_owned_active.return_value = False
+        entry = ui.find.return_value
+        entry.get_process_id.return_value = 123
+        entry.queryComponent.return_value.grabFocus.return_value = True
+        with patch.object(focus_owner, 'process_identity', return_value=identity), \
+                patch.object(focus_owner, 'owned_process', return_value=True), \
+                patch.object(focus_owner.shutil, 'which', return_value=tool), \
+                patch.object(focus_owner.EntryFocus, 'observe') as observe:
+            with self.assertRaisesRegex(workspace.CaseUnavailable, 'x11-activation-refused'):
+                focus_owner.EntryFocus(app, ui, 'Contents of fixture')
+            entry.queryComponent.assert_not_called()
+            observe.assert_not_called()
+            ui._activate_x11_window.assert_called_once_with(env, tool, pids=[123])
+            ui._x11_window_is_owned_active.assert_called_once_with(env, tool, '345', identity)
+            ui._x11_window_is_owned_active.return_value = True
+            focus_owner.EntryFocus(app, ui, 'Contents of fixture')
+            entry.queryComponent.return_value.grabFocus.assert_called_once_with()
+            observe.assert_called_once_with()
+
+    def test_x11_focus_requires_native_active_window_owned_by_the_visible_frame(self):
+        actor = focus_owner.EntryFocus.__new__(focus_owner.EntryFocus)
+        actor.ui, node, frame = MagicMock(), MagicMock(), MagicMock()
+        env, tool = {'DISPLAY': ':1'}, '/usr/bin/xdotool'
+        actor.x11_frame = (env, tool, '345')
+        identity = {'pid': 123}
+        node.queryComponent.return_value.getExtents.return_value = SimpleNamespace(x=20, y=30, width=40, height=60)
+        frame.getState.return_value.contains.return_value = False
+        actor.ui._x11_window_local_client_pid.return_value = 123
+        actor.ui._x11_point_in_window.return_value = True
+        actor.ui._x11_window_is_owned_active.return_value = True
+        self.assertTrue(actor._native_frame_active(node, frame, identity))
+        actor.ui._x11_point_in_window.assert_called_once_with(env, tool, '345', 40, 60)
+        actor.ui._x11_window_is_owned_active.assert_called_once_with(env, tool, '345', identity)
+        actor.ui._x11_window_is_owned_active.return_value = False
+        self.assertFalse(actor._native_frame_active(node, frame, identity))
+        actor.ui._x11_window_is_owned_active.return_value = True
+        actor.ui._x11_point_in_window.return_value = False
+        self.assertFalse(actor._native_frame_active(node, frame, identity))
+        actor.ui._x11_point_in_window.return_value = True
+        actor.ui._x11_window_local_client_pid.return_value = 456
+        self.assertFalse(actor._native_frame_active(node, frame, identity))
+        actor.x11_frame = None
+        self.assertFalse(actor._native_frame_active(node, frame, identity))
+
+    def test_x11_keyboard_requires_a_graphical_session_and_keyboard_tool(self):
+        ui, actor = Mock(), Mock()
+        ui._x11_session_env.return_value = None
+        self.assertFalse(workspace.x11_editor_keyboard(ui, actor))
+        ui._x11_session_env.return_value = {'DISPLAY': ':1'}
+        with patch.object(workspace.shutil, 'which', return_value=None):
+            with self.assertRaises(workspace.CaseUnavailable):
+                workspace.x11_editor_keyboard(ui, actor)
+        with patch.object(workspace.shutil, 'which', return_value='/usr/bin/xdotool'):
+            ui._active_x11_window.return_value = None
+            with self.assertRaises(workspace.CaseUnavailable):
+                workspace.x11_editor_keyboard(ui, actor)
+
     def test_passive_focus_retry_never_mutates_and_respects_one_operation_deadline(self):
         actor = focus_owner.EntryFocus.__new__(focus_owner.EntryFocus)
         actor.deadline = 90
@@ -59,12 +160,122 @@ class InstalledWorkspaceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 workspace.observed_file(path)
 
+    def test_search_and_review_require_match_and_exact_seen_file(self):
+        ui = MagicMock()
+        ui.__enter__.return_value = ui
+        checkbox = MagicMock()
+        checkbox.getState.return_value.contains.side_effect = [False, True]
+        checkbox.queryAction.return_value.nActions = 1
+        checkbox.queryAction.return_value.doAction.return_value = True
+        ui.find.side_effect = [checkbox, checkbox, Mock()]
+        observations = {}
+        path = Path('/owned/fixture.txt')
+        with patch.object(workspace, 'DesktopUI', return_value=ui), \
+                patch.object(workspace, 'require_find_status') as require_status:
+            workspace.verify_search_and_review(Mock(), path, observations)
+        require_status.assert_called_once_with(ui, '1 of 1')
+        ui.click.assert_any_call('Review', role=ui.api.ROLE_TOGGLE_BUTTON)
+        self.assertEqual(ui.click.call_args_list.count(
+            call('Scope: New since you looked', role=ui.api.ROLE_COMBO_BOX)), 2)
+        self.assertEqual(observations['search']['matches'], 1)
+        self.assertEqual(observations['review'], {'file': path.name, 'open_diffs': True, 'marked_seen': True})
+        ui.click.assert_any_call('Open all diffs · new since you looked', role=ui.api.ROLE_TOGGLE_BUTTON)
+        ui.find.assert_called_with(ui.api.ROLE_PUSH_BUTTON, 'Mark fixture.txt unseen')
+        checkbox.queryAction.return_value.doAction.assert_called_once_with(0)
+
+    def test_search_status_reads_visible_text_within_the_find_bar(self):
+        ui, button, bar, result = MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        ui.find.return_value = button
+        button.get_parent.return_value = bar
+        bar.name = 'Find in view'
+        ui.descendants.return_value = [result]
+        result.name = ''
+        result.getState.return_value.contains.side_effect = lambda key: key == ui.api.STATE_SHOWING
+        text = result.queryText.return_value
+        text.characterCount = 6
+        text.getText.return_value = '1 of 1'
+        workspace.require_find_status(ui, '1 of 1')
+        text.getText.assert_called_once_with(0, 6)
+        ui.descendants.assert_called_once()
+        self.assertIs(ui.descendants.call_args.args[0], bar)
+        text.getText.return_value = '0 of 1'
+        with patch.object(workspace.time, 'monotonic', side_effect=[0, 1, 9]), \
+                patch.object(workspace.time, 'sleep'):
+            with self.assertRaises(workspace.CaseUnavailable) as refusal:
+                workspace.require_find_status(ui, '1 of 1')
+        self.assertEqual(refusal.exception.observations['find_status']['observed'], ['0 of 1'])
+
+    def test_review_requires_explicitly_checked_mark_my_edits(self):
+        for action_result in (False, True):
+            ui = MagicMock()
+            ui.__enter__.return_value = ui
+            checkbox = MagicMock()
+            checkbox.getState.return_value.contains.return_value = False
+            checkbox.queryAction.return_value.nActions = 1
+            checkbox.queryAction.return_value.doAction.return_value = action_result
+            ui.find.side_effect = [checkbox, checkbox]
+            observations = {}
+            with patch.object(workspace, 'DesktopUI', return_value=ui), \
+                    patch.object(workspace, 'require_find_status'):
+                with self.assertRaises(workspace.CaseUnavailable):
+                    workspace.verify_search_and_review(Mock(), Path('/owned/fixture.txt'), observations)
+            self.assertNotIn('review', observations)
+
+    def test_editor_case_passes_only_after_review_and_owned_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            observed = {'remaining_requirements': []}
+            app = MagicMock()
+            app.__enter__.return_value = app
+            app.observations = {'exit_code': 0, 'capture_complete': True}
+            app.streams.return_value = {}
+            with patch.object(workspace, 'InstalledApp', return_value=app), \
+                    patch.object(workspace, 'edit_and_find', return_value=(observed, {})), \
+                    patch.object(workspace, 'verify_search_and_review') as review, \
+                    patch.object(workspace, 'retain') as retain:
+                workspace.execute({}, 'files', 'edit-search-review', root)
+            review.assert_called_once()
+            self.assertEqual(retain.call_args.args[4], 'passed')
+            self.assertTrue(observed['owned_fixture_removed'])
+            self.assertFalse(Path(observed['fixture_root']).exists())
+            app.observations['capture_complete'] = False
+            with patch.object(workspace, 'InstalledApp', return_value=app), \
+                    patch.object(workspace, 'edit_and_find', return_value=({}, {})), \
+                    patch.object(workspace, 'verify_search_and_review'), \
+                    patch.object(workspace, 'retain') as retain:
+                with self.assertRaises(workspace.CaseFailed):
+                    workspace.execute({}, 'files', 'edit-search-review', root)
+            retain.assert_not_called()
+
+    def test_x11_find_uses_the_owned_native_entry_after_the_edit_is_saved(self):
+        app, ui, actor = SimpleNamespace(binding={}), MagicMock(), Mock()
+        ui.__enter__.return_value = ui
+        ui._x11_session_env.return_value = {'DISPLAY': ':1'}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'fixture.txt'
+            path.write_text(workspace.EDITOR_TEXT)
+            with patch.object(workspace, 'DesktopUI', return_value=ui), \
+                    patch.object(workspace, 'interactive_window', return_value={}), \
+                    patch.object(workspace, 'fixed_editor_keyboard', return_value={'completed': True}), \
+                    patch.object(workspace, 'EntryFocus', return_value=actor) as owned_entry, \
+                    patch.object(workspace, 'x11_owned_entry_keyboard', return_value=True) as keyboard, \
+                    patch.object(workspace, 'run', return_value={'exit_code': 0, 'timed_out': False,
+                        'output_limit': False, 'stdout': b'', 'stderr': b''}):
+                observations, _ = workspace.edit_and_find(app, path)
+            owned_entry.assert_called_once_with(app, ui, 'Find')
+            keyboard.assert_called_once_with(ui, actor, [
+                ['key', '--clearmodifiers', 'ctrl+a'],
+                ['type', '--clearmodifiers', '--delay', '5', '--', 'qualification needle'],
+            ])
+            self.assertEqual(observations['editor_search_keyboard'], {'transport': 'x11-xtest'})
+
     def test_editor_uses_exact_owned_label_then_save_and_normal_find(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'fixture.txt'
             path.write_text(workspace.BEFORE)
             ui = MagicMock()
             ui.__enter__.return_value = ui
+            ui._x11_session_env.return_value = None
             ui.api.ROLE_TEXT, ui.api.ROLE_ENTRY = 1, 2
             keyboard = Mock(side_effect=lambda *args: (path.write_text(workspace.EDITOR_TEXT), {'focused_entry': True})[1])
             with patch.object(workspace, 'DesktopUI', return_value=ui), \
@@ -79,6 +290,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             ui.find.assert_called_once_with(ui.api.ROLE_PUSH_BUTTON, 'Settings')
             self.assertEqual(ui.fill.call_args_list[0].args, (2, 'Contents of ' + path.name, workspace.EDITOR_TEXT))
             self.assertEqual(ui.fill.call_args_list[1].args, (2, 'Find', 'qualification needle'))
+            self.assertEqual(ui.fill.call_args_list[1].kwargs, {})
             self.assertIn('applied-edit-review-interaction', result['remaining_requirements'])
             cli.assert_called_once_with({}, 'pw', ['open', str(path.parent)], timeout=30)
             self.assertEqual([call.args[0] for call in ui.click.call_args_list[:3]], ['Skip', 'Files', path.name])
@@ -90,6 +302,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             path.write_text(workspace.BEFORE)
             ui = MagicMock()
             ui.__enter__.return_value = ui
+            ui._x11_session_env.return_value = None
             ui.api.ROLE_TEXT, ui.api.ROLE_ENTRY = 1, 2
             clicked = []
 
@@ -118,6 +331,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
             path.write_text(workspace.EDITOR_TEXT)
             ui = MagicMock()
             ui.__enter__.return_value = ui
+            ui._x11_session_env.return_value = None
             ui.fill.side_effect = [None, workspace.CaseUnavailable('search unavailable')]
             with patch.object(workspace, 'DesktopUI', return_value=ui), \
                     patch.object(workspace, 'interactive_window', return_value={}), \
@@ -482,6 +696,7 @@ class InstalledWorkspaceTests(unittest.TestCase):
     def test_post_onboarding_shell_accepts_settings_without_open_a_folder(self):
         ui = MagicMock()
         ui.__enter__.return_value = ui
+        ui._x11_session_env.return_value = None
         ui.api.ROLE_PUSH_BUTTON = 11
 
         def click_gate(label: str):
