@@ -59,11 +59,16 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
     result: dict = {'search_result_ms': [], 'errors': []}
     started = clock()
 
+    unseen: list[float] = []
+
     def until(predicate: Callable[[], bool], seconds: float) -> float | None:
         began = clock()
+        unseen.clear()
         while clock() - began < seconds:
+            checked = clock()
             if predicate():
                 return clock()
+            unseen.append(checked)
             sleep(POLL_SECONDS)
         return None
 
@@ -78,6 +83,8 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
         result['outline'] = surface.outline()
         return result
     result['index_ready_ms'] = (ready - started) * 1000
+    # The count first appeared between the last poll that missed it and the poll that saw it.
+    result['index_last_unseen_ms'] = (unseen[-1] - started) * 1000 if unseen else None
     surface.press('Search')
     for directory, file in SEARCH_TARGETS:
         wanted = f'file_{file}.py'

@@ -1,4 +1,5 @@
 """The parallel index, search and scan workload runs through the desktop UI and is judged against declared ceilings."""
+from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import unittest
@@ -73,6 +74,7 @@ class WorkloadTests(unittest.TestCase):
         self.assertEqual(desktop.actions[3:5], ['Search', 'kind:file module_17/file_23.py'])
         self.assertEqual(desktop.actions[-1], 'Security scanners')
         self.assertAlmostEqual(result['index_ready_ms'], 1000.0)
+        self.assertAlmostEqual(result['index_last_unseen_ms'], 900.0)
         self.assertEqual([round(value) for value in result['search_result_ms']], [500] * 5)
         self.assertAlmostEqual(result['scan_complete_ms'], 20000.0)
         self.assertEqual(parallel_workload.summary(result),
@@ -291,6 +293,26 @@ class InstalledParallelTests(unittest.TestCase):
         with self.assertRaises(CaseUnavailable):
             self.drive(registered=False)
 
+
+class EngineWalkTests(unittest.TestCase):
+    def test_walks_of_the_fixture_root_are_timed_from_the_workload_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory)
+            (config / 'engine.log.1').write_text(
+                'time=2026-12-08T01:00:00.500Z level=INFO msg="source catalog root walked" '
+                'root=/tmp/pw/fixture duration_ms=700 entries=2041 moving=false\n')
+            (config / 'engine.log').write_text(
+                'time=2026-12-08T01:00:01.000Z level=INFO msg="other" root=/tmp/pw/fixture\n'
+                'time=2026-12-08T01:00:02.250Z level=INFO msg="source catalog root walked" '
+                'root=/tmp/other duration_ms=5 entries=1 moving=false\n'
+                'time=2026-12-08T01:00:03.000Z level=INFO msg="source catalog root walked" '
+                'root=/tmp/pw/fixture duration_ms=90 entries=2041 moving=false\n'
+                'not a log line =\n')
+            started = datetime(2026, 12, 8, 1, 0, 1, tzinfo=timezone.utc).timestamp()
+            walks = parallel_gui.engine_root_walks(config, Path('/tmp/pw/fixture'), started)
+        self.assertEqual(walks, [{'completed_ms': -500.0, 'duration_ms': 700, 'entries': 2041},
+                                 {'completed_ms': 2000.0, 'duration_ms': 90, 'entries': 2041}])
+        self.assertEqual(parallel_gui.engine_root_walks(Path('/nonexistent'), Path('/tmp/pw/fixture'), started), [])
 
 class WorkflowCaseTests(unittest.TestCase):
     def compose(self, parallel):
