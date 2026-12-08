@@ -39,8 +39,27 @@ type Outcome struct {
 	Elapsed    time.Duration
 	// Abstained is true when the lexical order stands; Reason says why.
 	Abstained bool
-	Reason    string
+	Reason    AbstainReason
+	// Fault is the engine error's diagnostic text when Reason is AbstainEngineFault.
+	Fault string
 }
+
+// AbstainReason is why a rerank call kept the lexical order.
+type AbstainReason string
+
+const (
+	AbstainCandidateMismatch AbstainReason = AbstainCandidateMismatch
+	AbstainSiteDisabled      AbstainReason = "site disabled"
+	AbstainEngineUnavailable AbstainReason = "engine unavailable"
+	AbstainHeadNotLoaded     AbstainReason = AbstainHeadNotLoaded
+	AbstainNoTask            AbstainReason = AbstainNoTask
+	AbstainNothingToRank     AbstainReason = AbstainNothingToRank
+	AbstainTooSlow           AbstainReason = AbstainTooSlow
+	AbstainEngineDisabled    AbstainReason = "engine disabled"
+	AbstainDeadline          AbstainReason = "deadline exceeded"
+	AbstainCanceled          AbstainReason = "canceled"
+	AbstainEngineFault       AbstainReason = "engine fault"
+)
 
 // Observation is the full record of one call: what the site offered, what the
 // engine answered, and what the site received back.
@@ -90,25 +109,25 @@ func (r Reranker) Rerank(ctx context.Context, site Site, task string, lexical []
 	}
 	switch {
 	case len(lexical) != len(texts):
-		outcome.Reason = "candidate mismatch"
+		outcome.Reason = AbstainCandidateMismatch
 		return finish()
 	case !policy.Enabled:
-		outcome.Reason = "site disabled"
+		outcome.Reason = AbstainSiteDisabled
 		return finish()
 	case r.Decider == nil || !r.Decider.Available():
-		outcome.Reason = "engine unavailable"
+		outcome.Reason = AbstainEngineUnavailable
 		return finish()
 	case !r.Decider.Loaded(headForSite(site)):
-		outcome.Reason = "head not loaded"
+		outcome.Reason = AbstainHeadNotLoaded
 		return finish()
 	case strings.TrimSpace(task) == "":
-		outcome.Reason = "no task"
+		outcome.Reason = AbstainNoTask
 		return finish()
 	case len(texts) < 2:
-		outcome.Reason = "nothing to rank"
+		outcome.Reason = AbstainNothingToRank
 		return finish()
 	case !r.fits(policy, min(len(texts), policy.MaxCandidates)):
-		outcome.Reason = "engine too slow for the deadline"
+		outcome.Reason = AbstainTooSlow
 		return finish()
 	}
 	top := topIndices(lexical, policy.MaxCandidates)
@@ -120,6 +139,9 @@ func (r Reranker) Rerank(ctx context.Context, site Site, task string, lexical []
 	outcome.Engine = engine
 	if err != nil {
 		outcome.Reason = abstainReason(err)
+		if outcome.Reason == AbstainEngineFault {
+			outcome.Fault = err.Error()
+		}
 		return finish()
 	}
 	obs.Unit = make(map[int]float64, len(top))
@@ -196,7 +218,7 @@ func (r Reranker) rankWithin(ctx context.Context, head Head, policy RerankPolicy
 
 func (r Reranker) record(obs Observation) {
 	o := obs.Outcome
-	if o.Abstained && o.Reason == "site disabled" {
+	if o.Abstained && o.Reason == AbstainSiteDisabled {
 		log.Debug("rerank skipped", "site", o.Site, "candidates", o.Candidates)
 	} else {
 		log.Info("rerank",
@@ -208,7 +230,8 @@ func (r Reranker) record(obs Observation) {
 			"scored", o.Scored,
 			"elapsed_ms", o.Elapsed.Milliseconds(),
 			"abstained", o.Abstained,
-			"reason", o.Reason)
+			"reason", o.Reason,
+			"fault", o.Fault)
 	}
 	if r.Observe != nil {
 		r.Observe(obs)
@@ -237,17 +260,17 @@ func unitRelevance(score float64) float64 {
 	return math.Min(math.Max(score/rankScoreCeiling, 0), 1)
 }
 
-func abstainReason(err error) string {
+func abstainReason(err error) AbstainReason {
 	switch {
 	case errors.Is(err, ErrDisabled):
-		return "engine disabled"
+		return AbstainEngineDisabled
 	case errors.Is(err, ErrUnavailable):
-		return "engine unavailable"
+		return AbstainEngineUnavailable
 	case errors.Is(err, ErrDeadline), errors.Is(err, context.DeadlineExceeded):
-		return "deadline exceeded"
+		return AbstainDeadline
 	case errors.Is(err, context.Canceled):
-		return "canceled"
+		return AbstainCanceled
 	default:
-		return "engine fault: " + err.Error()
+		return AbstainEngineFault
 	}
 }

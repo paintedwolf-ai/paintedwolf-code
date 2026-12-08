@@ -1,99 +1,10 @@
 package git
 
 import (
-	"errors"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/gitengine"
-	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
-
-// ToolFailure distinguishes host rejections from command failures.
-type ToolFailure struct {
-	Available bool   `json:"available"`
-	Error     string `json:"error"`
-	Code      string `json:"code,omitempty"`
-}
-
-// MarshalToolFailure preserves diagnostics and the typed failure together.
-// A serialized error is still a failed invocation, never a successful result.
-func MarshalToolFailure(err error) (string, error) {
-	payload := ToolFailure{
-		Available: false,
-		Error:     NormalizeToolError(err),
-		Code:      ToolErrorCode(err),
-	}
-	raw, marshalErr := surveyjson.Marshal(payload)
-	if marshalErr != nil {
-		return "", errors.Join(err, marshalErr)
-	}
-	return string(raw), err
-}
-
-// ToolErrorCode returns a host rejection code or an empty string for command failures.
-func ToolErrorCode(err error) string {
-	if err == nil {
-		return ""
-	}
-	var unavailable *gitengine.UnavailableError
-	if errors.As(err, &unavailable) {
-		return "GIT_ENGINE_UNAVAILABLE"
-	}
-	var unsafeCfg *gitexec.UnsafeRepoConfigError
-	if errors.As(err, &unsafeCfg) {
-		return unsafeCfg.Code()
-	}
-	var signing *gitexec.SigningUnsupportedError
-	if errors.As(err, &signing) {
-		return signing.Code()
-	}
-	return ""
-}
-
-// NormalizeToolError maps git CLI failures to a single-line agent-readable message.
-func NormalizeToolError(err error) string {
-	if err == nil {
-		return "git command failed"
-	}
-	var cf *CommitFailed
-	if errors.As(err, &cf) {
-		return cf.Summary()
-	}
-	var unavailable *gitengine.UnavailableError
-	if errors.As(err, &unavailable) {
-		return "the app's bundled git engine is unavailable — reinstall or repair the app"
-	}
-	var unsafeCfg *gitexec.UnsafeRepoConfigError
-	if errors.As(err, &unsafeCfg) {
-		return "this repository's config declares commands the app will not run (" +
-			unsafeCfg.KeyList() + ") — use git in your terminal for this repository"
-	}
-	msg := strings.TrimSpace(err.Error())
-	if errors.Is(err, ErrNotRepository) {
-		return "not a git repository"
-	}
-	for _, prefix := range []string{
-		"git status failed: ",
-		"git diff failed: ",
-		"git diff --numstat failed: ",
-		"git log failed: ",
-		"git show failed: ",
-		"git blame failed: ",
-		"git restore failed: ",
-		"git rev-parse ",
-		"git for-each-ref failed: ",
-	} {
-		if strings.HasPrefix(msg, prefix) {
-			msg = strings.TrimSpace(strings.TrimPrefix(msg, prefix))
-			break
-		}
-	}
-	if idx := strings.IndexByte(msg, '\n'); idx >= 0 {
-		msg = strings.TrimSpace(msg[:idx])
-	}
-	return msg
-}
 
 // StatusToolResponse combines whole-tree branch facts with counts and files for the selected paths.
 type StatusToolResponse struct {

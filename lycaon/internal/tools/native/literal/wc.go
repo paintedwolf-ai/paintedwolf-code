@@ -65,7 +65,7 @@ func runWc(inv *invocation) error {
 		counts := counter.Counts()
 		counts.MaxLineLength = counter.DisplayWidth()
 		if scalars && counts.InvalidEncoding {
-			inv.fail(1, operand.Value, survey.ErrInvalidEncoding.Error())
+			inv.fail(1, operand.Value, failureReason(survey.ErrInvalidEncoding.Error()))
 			continue
 		}
 		label := ""

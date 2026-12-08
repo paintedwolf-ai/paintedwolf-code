@@ -35,8 +35,9 @@ type busConnector func(context.Context) (*dbus.Conn, error)
 var linuxLayers = sleepLayers{
 	system: login1Provider{connect: linuxbus.ConnectSystem, semantics: &lockSemantics{}},
 	session: sessionProviderChain{
-		primary:  portalProvider{connect: linuxbus.ConnectSession, appID: version.BundleID, unitAppID: ownUnitAppID},
-		fallback: gnomeSessionProvider{connect: linuxbus.ConnectSession, appID: version.BundleID},
+		primary:               portalProvider{connect: linuxbus.ConnectSession, appID: version.BundleID, unitAppID: ownUnitAppID},
+		fallback:              gnomeSessionProvider{connect: linuxbus.ConnectSession, appID: version.BundleID},
+		portalCannotAttribute: processNonDumpable,
 	},
 }
 

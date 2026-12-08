@@ -67,17 +67,17 @@ func TestRerankAbstainsWithoutChangingOrder(t *testing.T) {
 		name string
 		rr   decide.Reranker
 		task string
-		want string
+		want decide.AbstainReason
 	}{
-		{"disabled", decide.Reranker{Decider: &decidetest.Fake{}, Policies: nil}, "t", "site disabled"},
-		{"no engine", decide.Reranker{Policies: enabled(2, 2, 1)}, "t", "engine unavailable"},
-		{"unavailable", decide.Reranker{Decider: &decidetest.Fake{Unavailable: true}, Policies: enabled(2, 2, 1)}, "t", "engine unavailable"},
-		{"no task", decide.Reranker{Decider: &decidetest.Fake{}, Policies: enabled(2, 2, 1)}, "  ", "no task"},
-		{"fault", decide.Reranker{Decider: &decidetest.Fake{Err: errors.New("boom")}, Policies: enabled(2, 2, 1)}, "t", "engine fault: boom"},
+		{"disabled", decide.Reranker{Decider: &decidetest.Fake{}, Policies: nil}, "t", decide.AbstainSiteDisabled},
+		{"no engine", decide.Reranker{Policies: enabled(2, 2, 1)}, "t", decide.AbstainEngineUnavailable},
+		{"unavailable", decide.Reranker{Decider: &decidetest.Fake{Unavailable: true}, Policies: enabled(2, 2, 1)}, "t", decide.AbstainEngineUnavailable},
+		{"no task", decide.Reranker{Decider: &decidetest.Fake{}, Policies: enabled(2, 2, 1)}, "  ", decide.AbstainNoTask},
+		{"fault", decide.Reranker{Decider: &decidetest.Fake{Err: errors.New("boom")}, Policies: enabled(2, 2, 1)}, "t", decide.AbstainEngineFault},
 	}
 	for _, tc := range cases {
 		got, outcome := tc.rr.Rerank(context.Background(), decide.SiteRepomapTags, tc.task, lexical, texts)
-		if !outcome.Abstained || outcome.Reason != tc.want {
+		if !outcome.Abstained || outcome.Reason != tc.want || (tc.want == decide.AbstainEngineFault) != (outcome.Fault != "") {
 			t.Fatalf("%s: outcome = %+v", tc.name, outcome)
 		}
 		if !slices.Equal(got, lexical) {
@@ -85,7 +85,7 @@ func TestRerankAbstainsWithoutChangingOrder(t *testing.T) {
 		}
 	}
 	single, outcome := (decide.Reranker{Decider: &decidetest.Fake{}, Policies: enabled(2, 2, 1)}).Rerank(context.Background(), decide.SiteRepomapTags, "t", []float64{1}, []string{"only"})
-	if !outcome.Abstained || outcome.Reason != "nothing to rank" || len(single) != 1 {
+	if !outcome.Abstained || outcome.Reason != decide.AbstainNothingToRank || len(single) != 1 {
 		t.Fatalf("single candidate outcome = %+v", outcome)
 	}
 }
@@ -110,7 +110,7 @@ func TestRerankSkipsASiteTheEngineCannotServeInTime(t *testing.T) {
 	slow := &decidetest.Fake{ReferenceTime: 600 * time.Millisecond}
 	rr := decide.Reranker{Decider: slow, Policies: enabled(32, 16, 1)}
 	out, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "t", lexical, texts)
-	if !outcome.Abstained || outcome.Reason != "engine too slow for the deadline" || !slices.Equal(out, lexical) {
+	if !outcome.Abstained || outcome.Reason != decide.AbstainTooSlow || !slices.Equal(out, lexical) {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 	if len(slow.Ranks) != 0 {
@@ -132,7 +132,7 @@ func TestRerankHonoursTheDeadline(t *testing.T) {
 	rr := decide.Reranker{Decider: &stallFake{}, Policies: policies}
 	lexical := []float64{0.5, 0.4}
 	got, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "t", lexical, []string{"a", "b"})
-	if !outcome.Abstained || outcome.Reason != "deadline exceeded" || !slices.Equal(got, lexical) {
+	if !outcome.Abstained || outcome.Reason != decide.AbstainDeadline || !slices.Equal(got, lexical) {
 		t.Fatalf("outcome = %+v scores = %v", outcome, got)
 	}
 }
@@ -165,7 +165,7 @@ func TestObserverAloneKeepsASiteActiveAndAbstains(t *testing.T) {
 		t.Fatal("an observer must see what the site offers even without an engine")
 	}
 	got, outcome := rr.Rerank(context.Background(), decide.SiteRepomapTags, "t", []float64{0.2, 0.1}, []string{"a", "b"})
-	if !outcome.Abstained || outcome.Reason != "engine unavailable" || !slices.Equal(got, []float64{0.2, 0.1}) {
+	if !outcome.Abstained || outcome.Reason != decide.AbstainEngineUnavailable || !slices.Equal(got, []float64{0.2, 0.1}) {
 		t.Fatalf("outcome = %+v scores = %v", outcome, got)
 	}
 	if len(seen) != 1 || len(seen[0].Texts) != 2 {

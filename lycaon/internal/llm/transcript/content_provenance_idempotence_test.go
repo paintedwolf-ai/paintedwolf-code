@@ -93,3 +93,42 @@ func TestProjectModelMessagesAddsNoticeOnce(t *testing.T) {
 		t.Fatalf("authority notice appears %d times, want 1", n)
 	}
 }
+
+// The notice is recognised by its typed part, so reprojecting for any audience
+// keeps the one already present, and a transcript without one gains exactly one.
+func TestProjectForEveryAudienceCarriesOneTypedNotice(t *testing.T) {
+	inputs := map[string][]api.Message{
+		"standalone": {{Role: api.MessageRoleUser, Content: "hello"}},
+		"merged":     toolResultMessages(),
+	}
+	countNotices := func(messages []api.Message) int {
+		n := 0
+		for _, msg := range messages {
+			for _, part := range msg.ContentParts {
+				if part.Source == api.ContentSourceAuthorityNotice {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	for name, input := range inputs {
+		for _, first := range contentAudiences {
+			once := ProjectFor(first, input)
+			if n := countNotices(once); n != 1 {
+				t.Fatalf("%s for %s: %d notices, want 1", name, first, n)
+			}
+			for _, second := range contentAudiences {
+				twice := ProjectFor(second, once)
+				if n := countNotices(twice); n != 1 || len(twice) != len(once) {
+					t.Fatalf("%s for %s then %s: %d notices in %d messages, want 1 in %d", name, first, second, n, len(twice), len(once))
+				}
+				for i := range once {
+					if twice[i].Content != once[i].Content {
+						t.Fatalf("%s for %s then %s: message %d changed", name, first, second, i)
+					}
+				}
+			}
+		}
+	}
+}
