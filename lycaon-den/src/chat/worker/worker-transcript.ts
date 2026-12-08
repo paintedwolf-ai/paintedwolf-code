@@ -9,7 +9,7 @@ import {
 import { taskJobIdFromToolMessage } from "../task/task-result-model.ts";
 import { findSessionWorker, matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
 
-/** One worker's resident transcript: a live tail plus older pages, rows materialized in Ord order. */
+/** One worker's resident child session: a live tail plus older pages, rows materialized in Ord order. */
 export type WorkerTranscript = {
   window: TranscriptWindow;
   rows: Message[];
@@ -17,7 +17,31 @@ export type WorkerTranscript = {
   hydrated: boolean;
 };
 
+/** Resident worker transcripts keyed by child session (`workerTranscriptKey`). */
 export type WorkerTranscriptCache = Readonly<Record<string, WorkerTranscript>>;
+
+/** Activity is the worker's whole child session, so every round shares one transcript. */
+export function workerTranscriptKey(worker: Pick<WorkerTask, "child_session_id">): string | undefined {
+  return worker.child_session_id?.trim() || undefined;
+}
+
+/** Drop the transcripts of `dropped` workers' child sessions that no `kept` worker holds. */
+export function dropWorkerTranscripts(
+  cache: Record<string, WorkerTranscript>,
+  dropped: readonly WorkerTask[],
+  kept: readonly WorkerTask[],
+): void {
+  const held = new Set(kept.map(workerTranscriptKey));
+  for (const worker of dropped) {
+    const key = workerTranscriptKey(worker);
+    if (key && !held.has(key)) delete cache[key];
+  }
+}
+
+function cachedTranscript(cache: WorkerTranscriptCache, worker: WorkerTask): WorkerTranscript | undefined {
+  const key = workerTranscriptKey(worker);
+  return key ? cache[key] : undefined;
+}
 
 /** Evict least recently touched transcripts beyond this many bytes or entries. */
 const WORKER_TRANSCRIPT_CACHE_BYTES = 8 * 1024 * 1024;
@@ -28,15 +52,15 @@ export class WorkerTranscriptRetention {
   private readonly recent = new Map<string, true>();
   private readonly readers = new Map<string, number>();
 
-  retain(workerId: string): () => void {
-    this.readers.set(workerId, (this.readers.get(workerId) ?? 0) + 1);
+  retain(key: string): () => void {
+    this.readers.set(key, (this.readers.get(key) ?? 0) + 1);
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      const remaining = (this.readers.get(workerId) ?? 1) - 1;
-      if (remaining > 0) this.readers.set(workerId, remaining);
-      else this.readers.delete(workerId);
+      const remaining = (this.readers.get(key) ?? 1) - 1;
+      if (remaining > 0) this.readers.set(key, remaining);
+      else this.readers.delete(key);
     };
   }
 
@@ -121,21 +145,26 @@ export function workersColdCacheRevision(
   if (!selected) return cold;
   const row = findSessionWorker(workers, workerJobRef(selected));
   const progress =
-    row && !cache[row.id]?.rows.length
+    row && !cachedTranscript(cache, row)?.rows.length
       ? `${row.status}\0${row.tool_loops_used ?? 0}\0${row.child_session_id ?? ""}`
       : "";
   return `${selected}\0${progress}\0${cold}`;
 }
 
-/** The worker's newest durable page, or undefined while the host cannot answer. */
+/**
+ * The newest durable page of the worker's child session, or undefined while the
+ * host cannot answer. The session belongs to one worker record (unique
+ * `workers.child_session_id`; every round's job runs in it), so it is read
+ * whole: a job filter would hide the worker's earlier rounds.
+ */
 export async function fetchWorkerTranscriptTail(
   client: LycaonClient,
   worker: WorkerTask,
 ): Promise<SessionTranscriptPage | undefined> {
-  const childId = worker.child_session_id?.trim();
+  const childId = workerTranscriptKey(worker);
   if (!childId) return undefined;
   try {
-    return await client.listSessionMessages(childId, { workerId: worker.id });
+    return await client.listSessionMessages(childId);
   } catch {
     return undefined;
   }
@@ -183,7 +212,7 @@ export function parentReferencedWorkerPrefetchTargets(
   const picks: WorkerTask[] = [];
   for (const worker of workersReferencedInParentMessages(parentMessages, workers)) {
     if (!workerShowsAcceptedBranchEdits(worker)) continue;
-    const entry = cache[worker.id];
+    const entry = cachedTranscript(cache, worker);
     if (entry?.hydrated || entry?.rows.length) continue;
     picks.push(worker);
   }
@@ -194,8 +223,7 @@ function workerNeedsChildTranscriptHydrate(
   worker: WorkerTask,
   cache: WorkerTranscriptCache,
 ): boolean {
-  const childId = worker.child_session_id?.trim();
-  return Boolean(childId && !cache[worker.id]?.hydrated);
+  return Boolean(workerTranscriptKey(worker) && !cachedTranscript(cache, worker)?.hydrated);
 }
 
 export function workersNeedingTranscriptHydrate(
@@ -244,7 +272,7 @@ export async function hydrateWorkerTranscripts(
   parentMessages: readonly Message[],
   workers: readonly WorkerTask[],
   cache: WorkerTranscriptCache,
-  onLoaded: (workerId: string, page: SessionTranscriptPage) => void,
+  onLoaded: (childSessionId: string, page: SessionTranscriptPage) => void,
   opts?: { selectedWorkerId?: string | null; limit?: number },
 ): Promise<void> {
   const picks = workersNeedingTranscriptHydrate(
@@ -253,10 +281,15 @@ export async function hydrateWorkerTranscripts(
     cache,
     { selectedWorkerId: opts?.selectedWorkerId },
   ).slice(0, opts?.limit ?? 8);
+  const sessions = new Map<string, WorkerTask>();
+  for (const worker of picks) {
+    const key = workerTranscriptKey(worker);
+    if (key && !sessions.has(key)) sessions.set(key, worker);
+  }
   await Promise.all(
-    picks.map(async (worker) => {
+    [...sessions].map(async ([key, worker]) => {
       const page = await fetchWorkerTranscriptTail(client, worker);
-      if (page) onLoaded(worker.id, page);
+      if (page) onLoaded(key, page);
     }),
   );
 }

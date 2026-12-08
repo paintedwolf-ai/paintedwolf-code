@@ -11,7 +11,6 @@ export type PaintedLiveTarget = {
   sessionId: string;
   messageId: string;
   kind: "parent" | "worker";
-  workerId?: string;
 };
 
 /** Trailing assistant row with status=streaming, if any. */
@@ -136,14 +135,14 @@ export function applyPaintedLiveChunk(
   target: PaintedLiveTarget,
   chunk: LiveStreamChunk,
 ): void {
-  if (target.kind === "worker" && target.workerId) {
-    const rows = appStore.state.workerTranscripts[target.workerId]?.rows ?? [];
+  if (target.kind === "worker") {
+    const rows = appStore.state.workerTranscripts[target.sessionId]?.rows ?? [];
     const idx = rows.findIndex((m) => m.id === target.messageId);
     if (idx < 0) return;
     const existing = rows[idx]!;
     if (isSettled(existing)) return;
     const next = applyLiveStreamChunkToMessage(existing, chunk);
-    appStore.actions.applyWorkerTranscriptRows(target.workerId, [next]);
+    appStore.actions.applyWorkerTranscriptRows(target.sessionId, [next]);
     return;
   }
   if (appStore.state.transcriptSessionId !== target.sessionId) return;

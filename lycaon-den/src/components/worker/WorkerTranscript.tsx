@@ -16,6 +16,7 @@ import {
 import { liveGeneratingTokensFromMessages } from "../../chat/transcript/projection/generating-tokens.ts";
 import { workerTranscriptRowsForDisplay } from "../../chat/worker/worker-transcript-coalesce.ts";
 import { loadWorkerTranscriptPage, watchWorkerTranscriptLoadMore } from "../../chat/worker/worker-transcript-load-more.ts";
+import { workerTranscriptKey } from "../../chat/worker/worker-transcript.ts";
 import type { TranscriptPageEdge } from "../../chat/transcript/layout/transcript-window.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { scrollportMotionContaining } from "../../platform/scrolling/scrollport-motion.ts";
@@ -84,8 +85,8 @@ type WorkerTranscriptPaneProps = {
 };
 
 function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
-  const workerId = untrack(() => props.worker().id);
-  onCleanup(props.appStore.actions.retainWorkerTranscript(workerId));
+  const transcriptKey = () => workerTranscriptKey(props.worker());
+  createEffect(transcriptKey, (key) => (key ? props.appStore.actions.retainWorkerTranscript(key) : undefined));
   const [paneRoot, setPaneRoot] = createSignal<HTMLDivElement | null>(null);
   const [activityBody, setActivityBody] = createSignal<HTMLElement>();
   const [loadingEdge, setLoadingEdge] = createSignal<TranscriptPageEdge>();
@@ -93,7 +94,10 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
     id: "worker-transcript",
     root: paneRoot,
   });
-  const resident = () => props.appStore.state.workerTranscripts[workerId]?.window;
+  const resident = () => {
+    const key = transcriptKey();
+    return key ? props.appStore.state.workerTranscripts[key]?.window : undefined;
+  };
   // Rows wait for the first page when the reader meets the activity from above.
   const activityRows = () => (loadingEdge() === "start" ? [] : props.displayMessages());
   // Across a tail gap the rows end before the live tail, so nothing below them is current.
@@ -309,8 +313,9 @@ export function WorkerTranscript(props: Props) {
 
   const displayMessages = createMemo(() => {
     const row = worker();
-    if (!row) return [];
-    const cached = workerTranscriptRowsForDisplay(props.appStore, row.id);
+    const key = row ? workerTranscriptKey(row) : undefined;
+    if (!key) return [];
+    const cached = workerTranscriptRowsForDisplay(props.appStore, key);
     return cached ? [...cached] : [];
   });
 

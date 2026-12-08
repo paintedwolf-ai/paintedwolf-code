@@ -112,8 +112,8 @@ export function SessionWorkersDrawer(props: Props) {
           props.appStore.state.messages,
           list,
           props.appStore.state.workerTranscripts,
-          (workerId, page) => {
-            if (!disposed) props.appStore.actions.installWorkerTranscriptTail(workerId, page);
+          (childSessionId, page) => {
+            if (!disposed) props.appStore.actions.installWorkerTranscriptTail(childSessionId, page);
           },
           {
             selectedWorkerId: open() ? props.selectedId : null,

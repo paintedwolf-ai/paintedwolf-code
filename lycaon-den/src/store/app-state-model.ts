@@ -110,7 +110,7 @@ export interface AppState {
   workers: WorkerTask[];
   /** Authoritative worker mutations observed per coordinator session. */
   workerEventEpochs: Record<string, number>;
-  /** Cached child-session transcripts keyed by worker job id. */
+  /** Cached worker child-session transcripts keyed by child session ID. */
   workerTranscripts: Record<string, WorkerTranscript>;
   pendingCheckpoints: PendingCheckpoint[];
   checkpointEventEpoch: number;
@@ -174,18 +174,18 @@ export type AppStoreActions = {
     workers: WorkerTask[],
     expectedEventEpoch: number,
   ) => boolean;
-  /** Merge SSE rows into one worker's transcript in place, row by row. */
-  applyWorkerTranscriptRows: (workerId: string, rows: Message[]) => void;
-  /** Refresh a worker's live tail from its newest durable page. */
-  installWorkerTranscriptTail: (workerId: string, page: SessionTranscriptPage) => void;
-  /** Extend a worker's resident range; false when the request is stale. */
+  /** Merge SSE rows into one worker child session's transcript in place, row by row. */
+  applyWorkerTranscriptRows: (childSessionId: string, rows: Message[]) => void;
+  /** Refresh a worker child session's live tail from its newest durable page. */
+  installWorkerTranscriptTail: (childSessionId: string, page: SessionTranscriptPage) => void;
+  /** Extend a worker child session's resident range; false when the request is stale. */
   loadWorkerTranscriptPage: (
-    workerId: string,
+    childSessionId: string,
     request: TranscriptPageRequest,
     page: SessionTranscriptPage,
   ) => boolean;
-  /** Keep a worker transcript resident while a reader shows it. */
-  retainWorkerTranscript: (workerId: string) => () => void;
+  /** Keep a worker child session's transcript resident while a reader shows it. */
+  retainWorkerTranscript: (childSessionId: string) => () => void;
   setCurrentSession: (session?: Session) => void;
   invalidateSessionViewRequests: () => void;
   /** Install one authoritative session and all bootstrap-supplied chrome in one commit. */

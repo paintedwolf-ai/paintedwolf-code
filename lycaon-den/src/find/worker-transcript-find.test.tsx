@@ -26,6 +26,7 @@ afterEach(() => {
 function completeWorker(id = "job-1"): WorkerTask {
   return {
     id,
+    child_session_id: "child-1",
     agent_type: "implement",
     status: "complete",
     brief: "WORKER_FIND_NEEDLE_TASK",
@@ -36,7 +37,7 @@ function completeWorker(id = "job-1"): WorkerTask {
 describe("worker transcript findable adapter", () => {
   it("registers the worker pane and finds assignment text", async () => {
     const appStore = createAppStore();
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "a1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
@@ -104,7 +105,7 @@ describe("worker transcript findable adapter", () => {
         created_at: "2026-01-01T00:00:00Z",
       },
     );
-    appStore.actions.applyWorkerTranscriptRows("job-1", rows);
+    appStore.actions.applyWorkerTranscriptRows("child-1", rows);
 
     render(() => (
       <WorkerTranscript

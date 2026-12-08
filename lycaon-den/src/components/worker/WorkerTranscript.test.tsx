@@ -18,6 +18,7 @@ vi.mock("../../platform/navigation/open-files-surface.ts", () => ({ openFilesSur
 function runningWorker(id = "job-1"): WorkerTask {
   return {
     id,
+    child_session_id: id.replace(/^job/, "child"),
     agent_type: "implement",
     status: "running",
     brief: "Fix the handler",
@@ -28,6 +29,7 @@ function runningWorker(id = "job-1"): WorkerTask {
 function completeWorker(id = "job-1"): WorkerTask {
   return {
     id,
+    child_session_id: id.replace(/^job/, "child"),
     agent_type: "implement",
     status: "complete",
     brief: "Fix the handler",
@@ -48,7 +50,7 @@ function withCharter(worker: WorkerTask, charter: string): WorkerTask {
 
 function dragWorkerToolOutput(worker: WorkerTask): unknown {
   const appStore = createAppStore();
-  appStore.actions.applyWorkerTranscriptRows(worker.id, [{
+  appStore.actions.applyWorkerTranscriptRows(worker.child_session_id!, [{
     id: "worker-result-chat", ord: 2, role: "tool", origin: "tool",
     authority: "none", trust_tier: "untrusted", worker_id: worker.id,
     content: "worker output", created_at: "2026-01-01T00:00:01Z",
@@ -76,7 +78,7 @@ describe("WorkerTranscript", () => {
 
   it("opens worker tool output in Files with the child session identity", () => {
     const appStore = createAppStore();
-    appStore.actions.applyWorkerTranscriptRows("job-output", [{
+    appStore.actions.applyWorkerTranscriptRows("child-output", [{
       id: "worker-result-output", ord: 2, role: "tool", origin: "tool",
       authority: "none", trust_tier: "untrusted", worker_id: "job-output",
       content: "worker output", created_at: "2026-01-01T00:00:01Z",
@@ -117,7 +119,7 @@ describe("WorkerTranscript", () => {
 
   it("shows a settled approval chicklet only in its owning worker", () => {
     const appStore = createAppStore();
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "worker-assistant",
         ord: 1,
@@ -180,7 +182,7 @@ describe("WorkerTranscript", () => {
 
   it("renders Activity section with transcript messages and evidence separately", () => {
     const appStore = createAppStore();
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "a1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
@@ -206,7 +208,7 @@ describe("WorkerTranscript", () => {
 
   it("shows a spinner at the bottom while the worker is still running", () => {
     const appStore = createAppStore();
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "u1",
         role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const,
@@ -251,7 +253,7 @@ describe("WorkerTranscript", () => {
     const { queueWorkerTranscriptPatch } = await import(
       "../../chat/worker/worker-transcript-coalesce.ts"
     );
-    queueWorkerTranscriptPatch(appStore, "job-1", {
+    queueWorkerTranscriptPatch(appStore, "child-1", {
       id: "u1",
       role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const,
       kind: "worker_assignment", content: "Say hi",
@@ -470,7 +472,7 @@ describe("WorkerTranscript", () => {
   it("keeps scroll position when live worker and transcript rows update", async () => {
     const appStore = createAppStore();
     const [workers, setWorkers] = createSignal<WorkerTask[]>([runningWorker()]);
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "a1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
@@ -491,7 +493,7 @@ describe("WorkerTranscript", () => {
     await Promise.resolve();
     pane()!.scrollTop = 480;
 
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "a1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
