@@ -424,6 +424,10 @@ func collectPreInvokeApprovals(
 
 			evalPolicy := func(evalTool, opCommand string, evalArgs map[string]any, lowered, stage bool) error {
 				evalTC := prepTC
+				if stage {
+					// A reached stage carries the entry that reached it, as in the run.
+					evalTC.Invocation.EntryTool = tool
+				}
 				if lowered {
 					if def, ok := e.definitionFor(evalTool); ok {
 						evalTC.Invocation.Contract = def.Contract
