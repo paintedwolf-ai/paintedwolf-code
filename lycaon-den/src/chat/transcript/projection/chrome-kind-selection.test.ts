@@ -9,18 +9,18 @@ type ChromePayloads = Pick<Message,
   "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" |
   "workflow_explain" | "index_warming" | "blueprint">;
 
-const PAYLOADS: { [K in keyof ChromePayloads]-?: { owners: MessageKind[]; value: NonNullable<ChromePayloads[K]> } } = {
-  workflow_boundary: { owners: ["workflow_boundary"], value: { event: "started", workflow_id: "wf" } },
-  progress_complete: { owners: ["progress_complete"], value: { steps: [] } },
-  progress_update: { owners: ["progress_update"], value: { initial: true, steps: [] } },
+const PAYLOADS: { [K in keyof ChromePayloads]-?: { kinds: MessageKind[]; value: NonNullable<ChromePayloads[K]> } } = {
+  workflow_boundary: { kinds: ["workflow_boundary"], value: { event: "started", workflow_id: "wf" } },
+  progress_complete: { kinds: ["progress_complete"], value: { steps: [] } },
+  progress_update: { kinds: ["progress_update"], value: { initial: true, steps: [] } },
   workflow_feedback: {
-    owners: ["workflow_feedback", "worker_decision_answer"],
+    kinds: ["workflow_feedback", "worker_decision_answer"],
     value: { prompt: "Which one?", response_type: "single_choice", options: ["A", "B"] },
   },
-  workflow_explain: { owners: ["workflow_explain"], value: { phase_id: "p", summary: "Held", body: "Waiting" } },
-  index_warming: { owners: ["index_warming"], value: { trigger: "startup" } },
+  workflow_explain: { kinds: ["workflow_explain"], value: { phase_id: "p", summary: "Held", body: "Waiting" } },
+  index_warming: { kinds: ["index_warming"], value: { trigger: "startup" } },
   blueprint: {
-    owners: ["blueprint"],
+    kinds: ["blueprint"],
     value: {
       blueprint_path: ".paintedwolf/blueprints/a.md", revision: 1, revision_key: "r1", status: "proposed", phase: "drafting",
       phase_label: "Plan", blueprint_title: "A plan", can_approve: false, collapsed: false, show_actions: false,
@@ -34,8 +34,8 @@ function row(role: "user" | "assistant", kind: MessageKind | undefined, foreignP
     trust_tier: "trusted", content: "Row text", created_at: "2026-12-07T10:00:00Z", ...(kind ? { kind } : {}),
   };
   if (!foreignPayloads) return message;
-  for (const [field, { owners, value }] of Object.entries(PAYLOADS)) {
-    if (kind && owners.includes(kind)) continue;
+  for (const [field, { kinds, value }] of Object.entries(PAYLOADS)) {
+    if (kind && kinds.includes(kind)) continue;
     Object.assign(message, { [field]: value });
   }
   return message;
