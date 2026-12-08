@@ -279,6 +279,36 @@ def _extract_attached_root_id(
     return ""
 
 
+def _read_worker_file(
+    app: Any, project_id: str, session_id: str, job_id: str, root_id: str, path: str
+) -> tuple[int, Any]:
+    """Read a worker's copy of a file by its workspace key, found through a Files tree view."""
+    status, view = _http_call(app, f"/v1/projects/{project_id}/source/views", {
+        "kind": "tree",
+        "operation_id": str(uuid.uuid4()),
+        "client_id": "tb06",
+        "session_id": session_id,
+        "workspace_id": "tb06",
+        "intent": {"include_workers": True},
+    }, method="POST")
+    if status != 200 or not isinstance(view, dict) or not view.get("id"):
+        return status, {}
+    try:
+        workspace = next(
+            (ws for ws in view.get("worker_workspaces") or [] if ws.get("binding_job_id") == job_id),
+            None,
+        )
+        if workspace is None:
+            return 404, {}
+        query = {"session_id": session_id, "workspace_key": workspace["workspace_key"], "root_id": root_id, "path": path}
+        if workspace.get("incarnation"):
+            query["expected_incarnation"] = workspace["incarnation"]
+        q = urllib.parse.urlencode(query)
+        return _http_call(app, f"/v1/projects/{project_id}/source?{q}", method="GET")
+    finally:
+        _http_call(app, f"/v1/projects/{project_id}/source/views/{view['id']}", method="DELETE")
+
+
 def _complete_progress(app: Any, session_id: str, label: str) -> None:
     """Mark the active fixture step complete so the turn can settle to idle."""
     _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label, "state": "done"}]})
@@ -802,13 +832,8 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 worker_read_sha = ""
                 w_job = worker_run.get("job_id", "")
                 if w_job:
-                    q = urllib.parse.urlencode({
-                        "worker_id": w_job,
-                        "root_id": active_root_id,
-                        "path": "target.txt",
-                    })
-                    worker_read_status, w_read_resp = _http_call(
-                        app, f"/v1/projects/{project_id}/source?{q}", method="GET"
+                    worker_read_status, w_read_resp = _read_worker_file(
+                        app, project_id, session_id, w_job, active_root_id, "target.txt"
                     )
                     if worker_read_status == 200 and isinstance(w_read_resp, dict):
                         worker_read_sha = str(w_read_resp.get("sha256") or "")
@@ -823,7 +848,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                     "worker_source_read_sha256": worker_read_sha,
                     "worker_branch_semantics": (
                         "shell command inside worker overlay modifies isolated worker workspace (witnessed via preview_overlay "
-                        "and worker_id source read); command-window ledger reconciliation applies to project roots rather than ephemeral worker overlays"
+                        "and workspace_key source read); command-window ledger reconciliation applies to project roots rather than ephemeral worker overlays"
                     ),
                     "expected_origin": "external",
                 })
