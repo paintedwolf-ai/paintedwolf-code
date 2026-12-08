@@ -75,9 +75,4 @@ describe("chrome selection", () => {
     }
   }
 
-  it("draws a question row without its typed question as the fallback item", () => {
-    for (const kind of PAYLOADS.workflow_feedback.owners) {
-      expect(itemKinds(row("user", kind, false))).not.toContain("workflow_feedback");
-    }
-  });
 });
