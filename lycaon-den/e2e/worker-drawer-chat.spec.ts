@@ -88,6 +88,8 @@ webE2e("worker drawer draws two rounds with the chat's rows", async ({ page, req
   try {
     await sendChatPrompt(page, "Start a worker that writes one note per round.");
     const coordinator = manualHarnessTools(request, sessionId);
+    // A dispatch needs a deliverable row first.
+    await coordinator.completed(await coordinator.invoke("update_progress", { replace: [{ label: "Write one note per round" }] }));
     await coordinator.completed(await coordinator.invoke("task", {
       agent_type: "implementer",
       name: WORKER,
