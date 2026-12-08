@@ -37,9 +37,6 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	status := strings.TrimSpace(result.Status)
 	var errs []error
 	if ok && parentID != "" {
-		if status == "" {
-			status = "complete"
-		}
 		projectedStatus, err := b.Results.ProjectResult(ctx, task, result)
 		if err != nil {
 			return fmt.Errorf("project worker result: %w", err)
