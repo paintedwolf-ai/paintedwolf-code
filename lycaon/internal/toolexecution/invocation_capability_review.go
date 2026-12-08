@@ -1,7 +1,6 @@
 package toolexecution
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -466,9 +465,13 @@ func collectPreInvokeApprovals(
 
 			evaluatedLowered := map[string]bool{}
 			for _, op := range resolvedOps {
-				// Every reached stage is checked in the run under its own
-				// identity, the entry's when it has none, so each is decided here.
-				stageTool := cmp.Or(op.Tool, tool)
+				// Every reached stage is checked in the run under the identity
+				// the registry gives its owner, the entry's when it has none, so
+				// each is decided here under that same identity.
+				stageTool := tool
+				if op.Tool != "" {
+					stageTool = e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
+				}
 				opKey := stageTool + "\x00" + strings.Join(op.Argv, "\x00")
 				if evaluatedLowered[opKey] {
 					continue

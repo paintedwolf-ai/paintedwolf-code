@@ -212,6 +212,34 @@ func (r *DefaultRegistry) Operation(name string) (Definition, bool) {
 	return def, ok
 }
 
+// ProgramStageOperation returns the registered operation owner, when it is
+// offered for command; a program stage bound to owner runs as it.
+func (r *DefaultRegistry) ProgramStageOperation(owner, command string) (Definition, bool) {
+	if r == nil || owner == "" {
+		return Definition{}, false
+	}
+	def, ok := r.Operation(owner)
+	if !ok {
+		return Definition{}, false
+	}
+	for _, form := range def.Operation.ReadOnlyFacts().Commands {
+		if form.Name == command {
+			return def, true
+		}
+	}
+	return Definition{}, false
+}
+
+// ProgramStageTool is the identity a program stage for command is admitted
+// under: owner when the registry offers it for command, and otherwise the
+// command itself.
+func (r *DefaultRegistry) ProgramStageTool(owner, command string) string {
+	if _, ok := r.ProgramStageOperation(owner, command); ok {
+		return owner
+	}
+	return command
+}
+
 // Definition returns one immutable registry snapshot.
 func (r *DefaultRegistry) Definition(name string) (Definition, bool) {
 	r.mu.RLock()

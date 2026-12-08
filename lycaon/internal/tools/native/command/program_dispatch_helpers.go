@@ -290,15 +290,6 @@ func (m markingWriter) Write(p []byte) (int, error) {
 	return m.w.Write(p)
 }
 
-func definitionHasCommand(definition toolcontract.OperationDefinition, name string) bool {
-	for _, cmd := range definition.ReadOnlyFacts().Commands {
-		if cmd.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
 func selectEffectMode(spec toolcontract.CommandSpecification, requested string) string {
 	for _, effect := range spec.Effects {
 		if effect.Mode == requested && requested != "" {
