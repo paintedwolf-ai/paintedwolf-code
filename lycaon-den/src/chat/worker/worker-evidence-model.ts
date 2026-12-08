@@ -6,7 +6,6 @@ import type {
 } from "../../api/types.ts";
 import { citationGroundingPresent } from "../grounding/citation-grounding-model.ts";
 import { matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
-import { matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
 import {
   workerFailureDisplay,
   workerFailureStatusLines,
