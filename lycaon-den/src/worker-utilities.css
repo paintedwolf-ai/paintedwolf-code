@@ -367,6 +367,43 @@ margin-left: 8px;
   }
 }
 
+@utility den-worker-round-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@utility den-worker-round-selector {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@utility den-worker-detail-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@utility den-worker-changed-paths {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@utility den-worker-changed-path-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+@utility den-worker-changed-path-label {
+  font-size: var(--text-den-body);
+  color: var(--den-text);
+  overflow-wrap: anywhere;
+}
+
 
 
 .den-worker-msg--user .den-worker-msg-role { color: var(--den-text); }

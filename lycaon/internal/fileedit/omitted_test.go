@@ -1,0 +1,161 @@
+package fileedit_test
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/fileedit"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func write(path, before, after string) api.FileEditSnapshot {
+	return api.FileEditSnapshot{RootID: "r1", Path: path, Before: &before, After: after}
+}
+
+func heldBytes(edits []api.FileEditSnapshot) int {
+	total := 0
+	for _, edit := range edits {
+		total += len(edit.After)
+		if edit.Before != nil {
+			total += len(*edit.Before)
+		}
+	}
+	return total
+}
+
+func TestOmittedBoundaryCoalescingCountsOnceAndClearsOnRevert(t *testing.T) {
+	halfBefore := strings.Repeat("a", api.MaxFileEditBytes/2)
+	halfAfter := strings.Repeat("b", api.MaxFileEditBytes-len(halfBefore))
+	overAfter := strings.Repeat("c", api.MaxFileEditBytes-len(halfBefore)+1)
+
+	var tracker fileedit.Omitted
+	var tracked []api.FileEditSnapshot
+	omitted := 0
+	tracked, omitted = tracker.Record(tracked, omitted, write("boundary.txt", halfBefore, halfAfter))
+	if len(tracked) != 1 || omitted != 0 {
+		t.Fatalf("step 1: held=%d omitted=%d, want 1 and 0", len(tracked), omitted)
+	}
+	tracked, omitted = tracker.Record(tracked, omitted, write("boundary.txt", halfAfter, overAfter))
+	if len(tracked) != 0 || omitted != 1 || heldBytes(tracked) > api.MaxFileEditBytes {
+		t.Fatalf("step 2: held=%d omitted=%d bytes=%d, want 0, 1, <=%d", len(tracked), omitted, heldBytes(tracked), api.MaxFileEditBytes)
+	}
+	// A small follow-up edit must not re-add the omitted file or increment omitted.
+	tracked, omitted = tracker.Record(tracked, omitted, write("boundary.txt", overAfter, "tiny"))
+	if len(tracked) != 0 || omitted != 1 {
+		t.Fatalf("step 3: held=%d omitted=%d, want 0 and 1", len(tracked), omitted)
+	}
+	// Returning the omitted file to its original text clears its omission count.
+	tracked, omitted = tracker.Record(tracked, omitted, write("boundary.txt", "tiny", halfBefore))
+	if len(tracked) != 0 || omitted != 0 {
+		t.Fatalf("step 4 (revert to original): held=%d omitted=%d, want 0 and 0", len(tracked), omitted)
+	}
+}
+
+// I5 property: over generated sequences of snapshots (including repeated
+// coalescing edits to the same path, reverts to original text, and deletions),
+// after every step total held bytes <= MaxFileEditBytes, held count <= MaxFileEdits,
+// and held + omitted == distinct files whose final text differs from first text.
+func TestOmittedInvariantI5Property(t *testing.T) {
+	type fileState struct {
+		present bool
+		text    string
+	}
+	type fileHistory struct {
+		initial fileState
+		current fileState
+	}
+
+	rng := rand.New(rand.NewPCG(0xB805, 0x15))
+	roots := []string{"r1", "r2"}
+	numPaths := api.MaxFileEdits + 12
+
+	for trial := range 25 {
+		var edits []api.FileEditSnapshot
+		var tracker fileedit.Omitted
+		omitted := 0
+		history := make(map[fileedit.Key]*fileHistory)
+
+		for step := range 120 {
+			root := roots[rng.IntN(len(roots))]
+			path := fmt.Sprintf("f%d.txt", rng.IntN(numPaths))
+			key := fileedit.Key{RootID: root, Path: path}
+
+			h, exists := history[key]
+			if !exists {
+				var init fileState
+				if rng.IntN(2) == 0 {
+					init = fileState{present: true, text: randomSizedText(rng, api.MaxFileEditBytes)}
+				}
+				h = &fileHistory{initial: init, current: init}
+				history[key] = h
+			}
+
+			var next fileState
+			switch rng.IntN(10) {
+			case 0, 1:
+				next = h.initial
+			case 2:
+				next = fileState{present: false}
+			default:
+				next = fileState{present: true, text: randomSizedText(rng, api.MaxFileEditBytes)}
+			}
+
+			snap := api.FileEditSnapshot{RootID: root, Path: path}
+			if h.current.present {
+				before := h.current.text
+				snap.Before = &before
+			}
+			if next.present {
+				snap.After = next.text
+			} else {
+				snap.Deleted = true
+			}
+			h.current = next
+
+			edits, omitted = tracker.Record(edits, omitted, snap)
+
+			// Assert I5 after EVERY step.
+			if gotBytes := heldBytes(edits); gotBytes > api.MaxFileEditBytes {
+				t.Fatalf("trial %d step %d: held bytes %d > MaxFileEditBytes %d", trial, step, gotBytes, api.MaxFileEditBytes)
+			}
+			if len(edits) > api.MaxFileEdits {
+				t.Fatalf("trial %d step %d: held count %d > MaxFileEdits %d", trial, step, len(edits), api.MaxFileEdits)
+			}
+			changed := 0
+			for _, fh := range history {
+				if fh.initial != fh.current {
+					changed++
+				}
+			}
+			if len(edits)+omitted != changed {
+				t.Fatalf("trial %d step %d: held(%d)+omitted(%d)=%d != distinct changed(%d)",
+					trial, step, len(edits), omitted, len(edits)+omitted, changed)
+			}
+		}
+	}
+}
+
+func randomSizedText(rng *rand.Rand, limit int) string {
+	var size int
+	switch rng.IntN(6) {
+	case 0:
+		size = 0
+	case 1:
+		size = 1 + rng.IntN(32)
+	case 2:
+		size = limit / 8
+	case 3:
+		size = limit/2 + rng.IntN(3) - 1
+	case 4:
+		size = limit + rng.IntN(3) - 1
+	default:
+		size = limit + limit/4
+	}
+	if size < 0 {
+		size = 0
+	}
+	ch := byte('a' + rng.IntN(26))
+	return strings.Repeat(string(ch), size)
+}

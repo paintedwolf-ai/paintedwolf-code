@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -113,10 +114,11 @@ func TestFlowThreeWriteWorkersLandWithOneConflict(t *testing.T) {
 	f.wantState("store", workerstate.Delivered, workerstate.ReasonUnaccounted)
 	f.wantState("cli", workerstate.Delivered, workerstate.ReasonUnaccounted)
 
-	var preview api.WorkerMergeResult
+	var preview worker.OverlayToolResult
 	testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(f.run("preview_overlay", map[string]any{"overlay_id": b.ResultID})), &preview))
-	if len(preview.Conflicts) != 1 || preview.Conflicts[0].Path != "shared.go" {
-		t.Fatalf("preview conflicts = %+v, want shared.go", preview.Conflicts)
+	if preview.StatusCounts[api.WorkerPromotePathOutcomeConflict] != 1 || len(preview.NotClean) != 1 ||
+		preview.NotClean[0].Path != "shared.go" || preview.NotClean[0].Status != api.WorkerPromotePathOutcomeConflict {
+		t.Fatalf("preview not clean = %+v (counts %v), want one conflict on shared.go", preview.NotClean, preview.StatusCounts)
 	}
 	f.wantPrimary("shared.go", fromA)
 

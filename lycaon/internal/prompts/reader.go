@@ -255,7 +255,7 @@ func defaultExecutionModeForSurface(surfaceID string) string {
 		return "investigate"
 	case "implement_synthesis":
 		return "wrapup"
-	case "implement_routing", "implement_dispatch", "implement_overlay_promote", "implement_park":
+	case "implement_routing", "implement_dispatch", "implement_overlay_promote", "implement_overlay_review", "implement_park":
 		return "orchestrate"
 	default:
 		return ""

@@ -3,7 +3,7 @@ package settings
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // EvaluateHostRule returns the winning host rule: a deny over any ask, then
@@ -47,9 +47,9 @@ func EvaluateHostRuleLayers(layers ApprovalRuleLayers, host string) (ApprovalRul
 	return project, projectOK
 }
 
-// EvaluateWriteRootRule returns the winning exact normalized rule.
+// EvaluateWriteRootRule returns the winning exact canonical rule.
 func EvaluateWriteRootRule(rules []ApprovalRule, root string) (ApprovalRule, bool) {
-	root = confine.NormalizeWriteRootKey(root)
+	root = pathgrant.Canonical(root)
 	if root == "" {
 		return ApprovalRule{}, false
 	}
@@ -58,7 +58,7 @@ func EvaluateWriteRootRule(rules []ApprovalRule, root string) (ApprovalRule, boo
 		if rule.Category != ApprovalCategoryWriteRoot {
 			continue
 		}
-		if confine.NormalizeWriteRootKey(rule.Pattern) == root {
+		if pathgrant.Covers(pathgrant.Path{Path: rule.Pattern, Access: pathgrant.AccessWrite, Tree: false}, root, pathgrant.AccessWrite) {
 			matches = append(matches, rule)
 		}
 	}

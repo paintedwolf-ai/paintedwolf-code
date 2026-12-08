@@ -48,6 +48,7 @@ type Store struct {
 	treeStopping          func(sessionID string) bool
 	onProcessKickTransfer func(sessionID, handle string)
 	onProcessObserve      func(sessionID, handle string)
+	matchReceiptMint      MatchReceiptMint
 	diagnostics           diagnosticObserver
 }
 
