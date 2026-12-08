@@ -102,7 +102,6 @@ func truncatedCompletionFault(
 	}
 	l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, completion)
 	truncated := modelcall.NewOutputTruncatedError(providerID, model, completion.FinishReason, completion.Usage, req.MaxTokens, l.modelEntryForTurn(ctx, providerID, model), completion.ToolCalls)
-	truncated.CallID = llmCallID
 	if len(completion.ToolCalls) > 0 && !truncated.ToolCallTruncated {
 		// Some services finalize an open argument as a parsed call on a length stop.
 		// There is no wire proof of its closure or of which call was incomplete.
@@ -177,9 +176,6 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		st.draftSlotSeq = 0
 	}
 
-	if retry, err := l.offerPortableRecovery(ctx, sess, st, truncated); retry || err != nil {
-		return retry, err
-	}
 	if !truncated.NoAutomaticRetry && st.output.truncatedRetries < maxOutputTruncatedRetries {
 		st.output.truncatedRetries++
 		msg := buildOutputTruncatedRecoveryMessage(truncated)
@@ -223,7 +219,6 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		NoticeMessageID:     msg.ID,
 		CompletionTokens:    truncated.CompletionTokens,
 		NoCallsReleased:     truncated.NoCallsReleased,
-		CallID:              truncated.CallID,
 		ProviderID:          strings.TrimSpace(truncated.ProviderID),
 		Model:               strings.TrimSpace(truncated.Model),
 		FinishReason:        strings.TrimSpace(truncated.FinishReason),
@@ -236,11 +231,6 @@ func (l *turnNudges) handleOutputTruncatedTurn(
 		ToolName:            strings.TrimSpace(truncated.ToolName),
 		ToolArgsBytes:       truncated.ToolArgsBytes,
 		Notice:              msg.Content,
-	}
-	if r := st.output.portable; r != nil {
-		st.output.truncatedOutcome.ProgressReceiptID = r.progressReceiptID
-		st.output.truncatedOutcome.RecoveryPlan = r.planOutcome
-		st.output.truncatedOutcome.RecoveryAction = r.actionOutcome
 	}
 	return false, nil
 }

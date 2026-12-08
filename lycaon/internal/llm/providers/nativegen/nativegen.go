@@ -56,7 +56,6 @@ func New(id string, opts Options) *Provider {
 }
 
 type loadedProcess struct {
-	preparations sync.Map // scoped preparation context to current route check
 	process      *rpcProcess
 	model        string
 	sampling     samplingDefaults
@@ -65,7 +64,6 @@ type loadedProcess struct {
 
 // Runtime retains one model process across provider snapshots and roles.
 type Runtime struct {
-	memoryEnvelopes   []memoryEnvelope
 	transfers         transferState
 	capacity          *modelcall.CapacityGroup
 	config            RuntimeConfig
@@ -98,7 +96,6 @@ func NewRuntime(config RuntimeConfig) *Runtime {
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	runtime := &Runtime{capacity: modelcall.NewCapacityGroup(), config: config, lifetime: lifetime, cancel: cancel, gate: make(chan struct{}, 1)}
-	runtime.memoryEnvelopes = hostMemoryEnvelopes(config)
 	runtime.window.Store(int64(config.ContextLimit))
 	runtime.gate <- struct{}{}
 	if config.Backend == "mlx" {

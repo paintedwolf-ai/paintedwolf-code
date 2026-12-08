@@ -9,27 +9,17 @@ import (
 )
 
 type windowRequest struct {
-	minimum    int
-	reuseLimit int
+	minimum int
 }
 
-func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64, request windowRequest, warning *memoryEnvelope, underWarning bool) (command, error) {
-	highest, err := p.loadWindow(request.minimum, warning, underWarning)
+func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available uint64, request windowRequest) (command, error) {
+	highest, err := p.loadWindow(request.minimum)
 	if err != nil {
 		return command{}, err
 	}
 	minimum := min(4096, highest)
 	if request.minimum > 0 {
 		minimum = highest
-		reuseLimit := request.reuseLimit
-		if underWarning && warning != nil {
-			reuseLimit = min(reuseLimit, warning.MaxContext)
-		}
-		if reuseLimit > minimum {
-			// Keep a small amount of room for tool results and follow-up turns
-			// within the calibrated limit. Inspect still checks the real plan.
-			highest = min(((minimum+4095)/4096)*4096, reuseLimit, p.config.ContextLimit)
-		}
 	}
 	limits := command{Method: "inspect", ContextTokens: highest, PrefillChunk: p.config.PrefillChunk}
 	low, high := (minimum+255)/256, (highest-1)/256
@@ -47,7 +37,7 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 		}
 		err := p.contextFits(plan)
 		if err == nil && !plan.fitsLiveBudget(available) {
-			err = headroomRefusal("inspect", "macOS has too little memory headroom to load the model", available, plan.HostReservationBytes+plan.DeviceReservationBytes, underWarning)
+			err = headroomRefusal("inspect", "macOS has too little memory headroom to load the model", available, plan.HostReservationBytes+plan.DeviceReservationBytes, false)
 		}
 		if err != nil && !errors.Is(err, inference.ErrCapacity) {
 			return command{}, err
@@ -93,20 +83,12 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 		}
 		return command{}, err
 	}
-	if warning != nil && selected.ContextTokens > warning.MaxContext {
-		warning = nil
-	}
 	child.beforeLoad = func() error {
-		return withMemoryWindow(p.checkLiveMemory(selectedPlan, warning), selected.ContextTokens)
+		return withMemoryWindow(p.checkLiveMemory(selectedPlan), selected.ContextTokens)
 	}
 	if p.config.Backend == "mlx" {
-		growthEnvelope := p.warningForArtifact(child, selected.ContextTokens)
-		child.beforeGrowth = func(m memoryObservation, priority inference.Priority) error {
-			allowed := growthEnvelope
-			if priority != inference.Foreground {
-				allowed = nil
-			}
-			return withMemoryWindow(p.checkGrowth(selectedPlan, m, allowed), selected.ContextTokens)
+		child.beforeGrowth = func(m memoryObservation) error {
+			return withMemoryWindow(p.checkGrowth(selectedPlan, m), selected.ContextTokens)
 		}
 	}
 	selected.Method = "load"
@@ -116,16 +98,10 @@ func (p *Runtime) admitContext(ctx context.Context, child *rpcProcess, available
 
 // Explicit warming probes the largest feasible context. A measured request uses
 // its own rounded window because touching weights can change pressure before prefill.
-func (p *Runtime) loadWindow(requested int, warning *memoryEnvelope, underWarning bool) (int, error) {
+func (p *Runtime) loadWindow(requested int) (int, error) {
 	highest := p.config.ContextLimit
 	if requested > highest {
 		return 0, ErrContextCapacityExceeded
-	}
-	if underWarning && warning != nil {
-		highest = min(highest, warning.MaxContext)
-		if requested > highest {
-			return 0, &liveLoadError{phase: "inspect", pressure: "warning", reason: "the request exceeds the context measured under memory warning"}
-		}
 	}
 	if requested > 0 {
 		highest = min(highest, ((requested+255)/256)*256)
@@ -178,50 +154,33 @@ func (plan resourcePlan) fitsLiveBudget(available uint64) bool {
 	return plan.HostReservationBytes <= available && plan.DeviceReservationBytes <= available-plan.HostReservationBytes
 }
 
+// liveLoadBudget admits allocation only at normal macOS memory pressure.
 func (p *Runtime) liveLoadBudget() (uint64, error) {
-	available, _, err := p.loadBudget(nil, 0)
-	return available, err
-}
-
-func (p *Runtime) loadBudget(warning *memoryEnvelope, resident uint64) (uint64, bool, error) {
 	if !p.config.UnifiedMemory || (p.config.SystemMemory == nil && p.config.Backend != "mlx") {
-		return math.MaxUint64, false, nil
+		return math.MaxUint64, nil
 	}
 	memory, err := p.systemMemory()
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
-	margin := uint64(liveLoadHeadroomBytes)
+	available := memory.AvailableBytes - min(memory.AvailableBytes, liveLoadHeadroomBytes)
 	switch memory.Pressure {
 	case inference.PressureNormal:
+		return available, nil
 	case inference.PressureWarning:
-		if warning == nil {
-			available := memory.AvailableBytes - min(memory.AvailableBytes, margin)
-			return 0, true, headroomRefusal("cold_load", "macOS is under memory pressure", available, 0, true)
-		}
-		margin = max(margin, warning.MarginBytes)
-		available := memory.AvailableBytes - min(memory.AvailableBytes, margin)
-		if resident == 0 && !warning.ColdWarningQualified {
-			return 0, true, headroomRefusal("cold_load", "cold load has no measured macOS warning admission", available, warning.PeakBytes, true)
-		}
-		required := warning.PeakBytes - min(warning.PeakBytes, resident)
-		if required > available {
-			return 0, true, headroomRefusal("cold_load", "macOS warning headroom is below the measured peak", available, required, true)
-		}
+		return 0, headroomRefusal("cold_load", "macOS is under memory pressure", available, 0, true)
 	default:
-		available := memory.AvailableBytes - min(memory.AvailableBytes, margin)
-		return 0, false, &liveLoadError{phase: "cold_load", pressure: "critical", available: &available, reason: "macOS is under critical memory pressure"}
+		return 0, &liveLoadError{phase: "cold_load", pressure: "critical", available: &available, reason: "macOS is under critical memory pressure"}
 	}
-	return memory.AvailableBytes - min(memory.AvailableBytes, margin), memory.Pressure == inference.PressureWarning, nil
 }
 
-func (p *Runtime) checkLiveMemory(plan resourcePlan, warning *memoryEnvelope) error {
-	available, underWarning, err := p.loadBudget(warning, 0)
+func (p *Runtime) checkLiveMemory(plan resourcePlan) error {
+	available, err := p.liveLoadBudget()
 	if err != nil {
 		return atMemoryPhase(err, "load", plan.HostReservationBytes+plan.DeviceReservationBytes)
 	}
 	if !plan.fitsLiveBudget(available) {
-		return headroomRefusal("load", "macOS has too little memory headroom to load the model", available, plan.HostReservationBytes+plan.DeviceReservationBytes, underWarning)
+		return headroomRefusal("load", "macOS has too little memory headroom to load the model", available, plan.HostReservationBytes+plan.DeviceReservationBytes, false)
 	}
 	return nil
 }

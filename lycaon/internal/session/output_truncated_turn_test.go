@@ -199,7 +199,7 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 }
 
 // A generic phase wake may already be waiting on the dispatch lane when the model cap settles.
-func TestSavedIncompleteNativeToolTurnFencesOnlyItsOwnWorkflowRetry(t *testing.T) {
+func TestSavedNoRetryTurnFencesOnlyItsOwnWorkflowRetry(t *testing.T) {
 	ctx := t.Context()
 	client := &outputTruncatedFixtureLLM{completions: []*modelcall.Completion{
 		{Content: "Original reply.", FinishReason: "stop"}, {Content: "A new reply.", FinishReason: "stop"},
@@ -209,8 +209,7 @@ func TestSavedIncompleteNativeToolTurnFencesOnlyItsOwnWorkflowRetry(t *testing.T
 	testutil.FailErr(t, "create session", err)
 	_, err = mgr.Submissions.Prompt(ctx, sess.ID, "What is my project's mascot?")
 	testutil.FailErr(t, "seed actual session history", err)
-	// Legacy receipt from the signed native host predates the explicit no_automatic_retry bit.
-	const receipt = `{"outcome":"output_truncated","output_truncated":{"provider_id":"nativegen","finish_reason":"max_tokens","max_tokens":16384,"tool_call_truncated":true,"tool_name":"update_progress","tool_args_bytes":34788}}`
+	const receipt = `{"outcome":"output_truncated","output_truncated":{"finish_reason":"length","max_tokens":16384,"no_automatic_retry":true,"tool_name":"update_progress"}}`
 	capTurn := func() store.Turn {
 		t.Helper()
 		start, err := repos.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})

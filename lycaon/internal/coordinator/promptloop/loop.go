@@ -47,7 +47,6 @@ type PromptLoopDeps struct {
 
 type PromptRunInput struct {
 	SessionID, TurnID, AttemptID string
-	OpeningUserMessageID         string
 	Session                      *api.Session
 	History                      []api.Message
 	ProfileID, UserPrompt        string
@@ -72,7 +71,6 @@ type PromptRunResult struct {
 	TasksDispatchedCount int
 	Outcome              promptresult.Outcome
 	OutputTruncated      *promptresult.OutputTruncatedOutcome
-	PortableReplacement  *promptresult.PortableReplacement
 	CloseoutBlocked      *promptresult.CloseoutBlocked
 }
 
@@ -197,9 +195,6 @@ loop:
 		}
 
 		assistantMsg, completion, err := l.Model.runAssistantStreamTurn(turnCtx, id, sess, st.history, st, profileID, step, maxIter, in.HostTurn)
-		if errors.Is(err, errPortablePlanReady) {
-			continue
-		}
 		if err != nil {
 			if finalTurnGaveNoAnswer(turnCtx, err, st) && l.Closeout.canCloseWithoutAnswer(sess) {
 				if _, cerr := l.Closeout.endWithClosing(turnCtx, sess, id, surfaceID, st); cerr != nil {
@@ -274,9 +269,6 @@ func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoop
 	if err != nil {
 		return false, err
 	}
-	if sent {
-		st.output.portable = nil
-	}
 	if err := l.takePolicyFeedback(ctx, id, st); err != nil {
 		return sent, err
 	}
@@ -330,7 +322,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	setup := &promptLoopSetup{
 		sess: in.Session, sessionID: in.SessionID, profileID: in.ProfileID,
 		userPrompt: in.UserPrompt, state: &promptLoopTurnState{
-			openingUserMessageID: in.OpeningUserMessageID, history: in.History, machine: in.Machine, turnID: in.TurnID, attemptID: in.AttemptID,
+			history: in.History, machine: in.Machine, turnID: in.TurnID, attemptID: in.AttemptID,
 		},
 	}
 	if err := l.Projection.seedModelIteration(ctx, in.AttemptID, setup.state); err != nil {

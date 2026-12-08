@@ -155,7 +155,6 @@ func (d *outputDecoder) describeTruncatedTool(err *failure.ProviderOutputTruncat
 		return ""
 	}
 	err.ToolCallTruncated = true
-	err.NoAutomaticRetry = true
 	err.NoCallsReleased = true
 	header, _, complete := strings.Cut(d.body.String(), "{")
 	name, ok := strings.CutPrefix(header, "call:")
