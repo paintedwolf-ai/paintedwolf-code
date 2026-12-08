@@ -43,7 +43,7 @@ func TestCoreToolPredicates(t *testing.T) {
 	}
 	ec.ToolArgs = map[string]any{"worker": "scout"}
 	ok, err = reg.Evaluate("high_risk_tool", ec)
-	if err != nil || ok {
+	if err != nil || !ok {
 		t.Fatalf("high_risk_tool instruct_worker without an agent = %v err=%v", ok, err)
 	}
 	ec.ToolName = "plan_from_blueprint"

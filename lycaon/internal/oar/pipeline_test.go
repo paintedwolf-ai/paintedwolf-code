@@ -95,7 +95,7 @@ func TestPipelineMonitorSuppressesActions(t *testing.T) {
 	p := NewGuardPipeline(NewRuleSet([]*Rule{r}), nil, store)
 	gc := NewGuardContext()
 	gc.Session.SessionID = "s"
-	gc.Invocation.Tool = "state_create"
+	gc.Invocation.Tool = "state_start"
 	gc.DeriveToolClassFacts()
 	res, err := p.Evaluate(context.Background(), StagePreInvoke, gc)
 	testutil.FailErr(t, "eval", err)

@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-families: [host_block]
 message: Breaking-change policy required before research or critic Tasks
 what: Breaking-change policy required before research or critic Tasks
 cause: Breaking-change policy required before research or critic Tasks

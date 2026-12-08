@@ -1,6 +1,8 @@
 package toolcontract
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
@@ -154,6 +156,11 @@ func ClassesOf(name string) Class {
 // IsClass reports whether the catalog declares name in class.
 func IsClass(name string, class Class) bool {
 	return ClassesOf(name).Has(class)
+}
+
+// ContractNames returns every tool name with a compiled contract, sorted.
+func ContractNames() []string {
+	return slices.Sorted(maps.Keys(compiledContracts))
 }
 
 // Catalog owner values the class facts read.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/prompts"
 
 	"github.com/google/uuid"
@@ -41,12 +42,7 @@ const BlockedLoopRejectCap = 6
 const BlockedLoopAbsoluteCap = 12
 
 func schemaRejectExemptFromBlockedLoop(code string) bool {
-	switch strings.TrimSpace(code) {
-	case "TOOL_ARGS_INVALID", "TOOL_ARGS_MALFORMED", "TOOL_ARGS_TRUNCATED":
-		return true
-	default:
-		return false
-	}
+	return hintregistry.InFamily(code, hintregistry.FamilyInvalidArguments)
 }
 
 func TurnCloseoutReasonText(reason TurnCloseoutReason) string {

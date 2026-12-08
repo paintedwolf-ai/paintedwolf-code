@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,17 +27,13 @@ const (
 // bareJSONOffender names a withheld JSON-only response in place of a node.
 const bareJSONOffender = "the whole response is JSON"
 
-// midTurnNoteFrictionCodes spend the shared grounding budget: a reference that
-// names something unobserved. Uncited text is ordinary narration on a tool step,
-// and charging it would spend closeout repair before any closeout exists. A
-// malformed node or an artifact error makes no claim about evidence.
-var midTurnNoteFrictionCodes = map[string]bool{
-	MidTurnNoteHandleUngroundCode: true,
-	MidTurnNoteURLOnlyCode:        true,
+// MidTurnNoteChargesFriction reports whether withholding for code spends the
+// shared grounding budget: a reference that names something unobserved.
+// Uncited text is ordinary narration on a tool step, and a malformed node or an
+// artifact error makes no claim about evidence.
+func MidTurnNoteChargesFriction(code string) bool {
+	return hintregistry.InFamily(code, hintregistry.FamilyGroundingFriction)
 }
-
-// MidTurnNoteChargesFriction reports whether withholding for code spends friction.
-func MidTurnNoteChargesFriction(code string) bool { return midTurnNoteFrictionCodes[code] }
 
 // MidTurnObservation names the OAR observation that selects a code's rule.
 func MidTurnObservation(code string) string { return strings.ToLower(code) }

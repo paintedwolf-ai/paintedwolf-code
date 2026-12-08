@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-families: [host_block]
 message: Delegation/implement tools are forbidden until the plan workflow is complete
 what: Delegation/implement tools are forbidden until the plan workflow is complete
 cause: Delegation/implement tools are forbidden until the plan workflow is complete

@@ -3,6 +3,7 @@ package guidance
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -25,12 +26,7 @@ const maxUnreadFieldSample = 8
 // invalid document structural invariants are fatal; unreadable fence warnings or
 // advisory notices are non-fatal when substantive fields are retained.
 func IsFatalReportDefect(code string) bool {
-	switch code {
-	case ReportClaimUnreportedCode, ReportInventoryUnaccountedCode, ReportDocumentInvalidCode:
-		return true
-	default:
-		return false
-	}
+	return hintregistry.InFamily(code, hintregistry.FamilyFatalReportDefect)
 }
 
 // AllowedReportFenceKeys lists the top-level member names a report fence may carry.
@@ -101,18 +97,15 @@ func ReportDocumentDefects(issues []ReportDocumentIssue) []api.CompletionReportD
 // ReportDocumentObservation names each code's reject observation, the fact
 // its closeout policy matches.
 func ReportDocumentObservation(code string) string {
-	switch code {
-	case ReportFenceUnreadableCode:
-		return "report_fence_unreadable"
-	case ReportDocumentInvalidCode:
-		return "report_document_invalid"
-	case ReportClaimUnreportedCode:
-		return "report_claim_unreported"
-	case ReportInventoryUnaccountedCode:
-		return "report_inventory_unaccounted"
-	default:
+	return familyObservation(code, hintregistry.FamilyReportDocument)
+}
+
+// familyObservation is code's reject observation when code declares family.
+func familyObservation(code string, family hintregistry.Family) string {
+	if !hintregistry.InFamily(code, family) {
 		return ""
 	}
+	return strings.ToLower(strings.TrimSpace(code))
 }
 
 // RepairsReportDocument reports whether any rejection code on a closeout's

@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-families: [host_block]
 message: Handoff tools blocked until plan workflow milestones are met
 what: Handoff tools blocked until plan workflow milestones are met
 cause: Handoff tools blocked until plan workflow milestones are met

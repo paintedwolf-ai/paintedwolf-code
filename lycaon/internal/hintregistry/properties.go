@@ -37,9 +37,33 @@ const (
 	FamilyUndecodedArguments Family = "undecoded_arguments"
 	// FamilyRepeatedCall: the call repeated an earlier rejected attempt.
 	FamilyRepeatedCall Family = "repeated_call"
+	// FamilyCitationsRequired: a closeout cited nothing although the ledger
+	// holds observations.
+	FamilyCitationsRequired Family = "citations_required"
+	// FamilyCitationRepair: a closeout refusal the next attempt repairs by
+	// correcting its citations.
+	FamilyCitationRepair Family = "citation_repair"
+	// FamilyReportDocument: a closeout refusal of the run report's document
+	// fields.
+	FamilyReportDocument Family = "report_document"
+	// FamilyFatalReportDefect: a report defect that invalidates the report.
+	FamilyFatalReportDefect Family = "fatal_report_defect"
+	// FamilyPresentation: a closeout refusal of how the body presents
+	// artifacts, repaired by sending the body back.
+	FamilyPresentation Family = "presentation"
+	// FamilyGroundingFriction: withholding a mid-turn note spends grounding
+	// friction.
+	FamilyGroundingFriction Family = "grounding_friction"
+	// FamilyHostBlock: a code whose `Code:` line marks host-written block text.
+	FamilyHostBlock Family = "host_block"
 )
 
-var families = []Family{FamilyInvalidArguments, FamilyUndecodedArguments, FamilyRepeatedCall}
+var families = []Family{
+	FamilyInvalidArguments, FamilyUndecodedArguments, FamilyRepeatedCall,
+	FamilyCitationsRequired, FamilyCitationRepair, FamilyReportDocument,
+	FamilyFatalReportDefect, FamilyPresentation, FamilyGroundingFriction,
+	FamilyHostBlock,
+}
 
 // Has reports whether p declares family.
 func (p Properties) Has(family Family) bool {
@@ -130,6 +154,22 @@ func PropertiesOf(code string) Properties {
 		return Properties{}
 	}
 	return all[strings.TrimSpace(code)]
+}
+
+// CodesIn returns every code that declares family, sorted.
+func CodesIn(family Family) []string {
+	all, err := effectiveProperties()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for code, props := range all {
+		if props.Has(family) {
+			out = append(out, code)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // InFamily reports whether code declares family.

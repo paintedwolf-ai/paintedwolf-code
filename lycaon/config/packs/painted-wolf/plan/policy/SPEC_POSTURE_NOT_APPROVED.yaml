@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-families: [host_block]
 message: The current plan is awaiting approval.
 what: The current plan is awaiting approval.
 cause: The current plan is awaiting approval.
