@@ -34,6 +34,8 @@ MAX_SESSION_PREPARE_MS = 30_000.0
 MAX_PROMPT_SETTLE_MS = 60_000.0
 # A one-tool turn costs one model request that emits the call and one that completes after its result.
 MODEL_REQUESTS_PER_TURN = 2
+# The first prompt of a session may add one tools-less utility request: its title.
+UTILITY_REQUESTS_PER_TURN = 1
 OPEN_CAUSES = {
     "session.prepare": ("redundant-provider-discovery", "polling-instead-of-events", "blocking-waits"),
     "prompt.settle": ("polling-instead-of-events", "extra-transcript-renders", "blocking-waits"),
@@ -42,9 +44,12 @@ OPEN_CAUSES = {
 
 def _provider_work(provider, since: dict | None = None) -> dict:
     """Provider requests recorded so far, or since an earlier record of the same fixture."""
-    since = since or {"model_requests": 0, "discovery_requests": 0, "provider_errors": [], "refused_requests": []}
-    requests = provider.observations[since["model_requests"]:]
+    since = since or {"model_requests": 0, "utility_requests": 0, "discovery_requests": 0,
+                      "provider_errors": [], "refused_requests": []}
+    rows = provider.observations[since["model_requests"] + since["utility_requests"]:]
+    requests = [row for row in rows if not row.get("utility")]
     return {"model_requests": len(requests),
+            "utility_requests": len(rows) - len(requests),
             "completed_requests": sum(1 for row in requests if row["completed"]),
             "discovery_requests": len(provider.discovery_observations) - since["discovery_requests"],
             "provider_errors": list(provider.errors[len(since["provider_errors"]):]),
@@ -120,6 +125,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
                                 "arguments": {"command": "printf installed-performance-fixture"},
                             }
                         ])
+                        provider.answers_utility = True
                         with provider:
                             t_prepare = time.monotonic()
                             turn, via_gui = _open_turn(app, provider, turn_project)
@@ -146,6 +152,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
                             work = _provider_work(provider, since=prepared)
                             turn_work.append(work)
                             if (work["model_requests"] != MODEL_REQUESTS_PER_TURN or work["completed_requests"] != 1
+                                    or work["utility_requests"] > UTILITY_REQUESTS_PER_TURN
                                     or work["provider_errors"]):
                                 failures.append({"analog": "prompt.settle.redundant-model-requests",
                                                  "sample_index": index, **work})

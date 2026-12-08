@@ -159,6 +159,19 @@ class InstalledProviderTests(unittest.TestCase):
             self.assertEqual(fixture.refusals, [{'model_matches': False, 'stream': False, 'roles': None, 'tools': None}])
         self.assertFalse(fixture.thread.is_alive())
 
+    def test_a_request_without_tools_is_answered_only_when_utility_answers_are_enabled(self):
+        fixture = ProviderFixture([{'name': 'command', 'arguments': {}}])
+        utility = dict(self.request(), tools=[])
+        with self.assertRaises(ValueError):
+            fixture.completion(utility)
+        fixture.answers_utility = True
+        answer = fixture.completion(utility)
+        self.assertEqual(answer['choices'][0]['finish_reason'], 'stop')
+        self.assertNotIn('tool_calls', answer['choices'][0]['message'])
+        self.assertEqual([row.get('utility') for row in fixture.observations], [True])
+        fixture.completion(self.request())
+        self.assertEqual([row.get('utility') for row in fixture.observations], [True, None])
+
     def test_foreign_model_shapes_and_request_flood_are_refused(self):
         fixture = ProviderFixture([{'name': 'command', 'arguments': {}}])
         for request in [{}, {'model': MODEL, 'messages': ['invalid']}, dict(self.request(), model='foreign')]:
