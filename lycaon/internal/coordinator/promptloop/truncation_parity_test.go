@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -68,9 +69,8 @@ type truncationResult struct {
 	truncated promptresult.OutputTruncatedOutcome
 }
 
-func runTruncation(t *testing.T, provider string, shape truncationShape, cuts int) truncationResult {
+func runTruncation(t *testing.T, st *store.Repositories, provider string, shape truncationShape, cuts int) truncationResult {
 	t.Helper()
-	st := storetest.New(t, testdbseed.DefaultProjectID)
 	client := &truncationClient{provider: provider, shape: shape, cuts: cuts}
 	deps := promptloop.StoreDeps(st)
 	deps.Model.LLM = client
@@ -95,9 +95,10 @@ func runTruncation(t *testing.T, provider string, shape truncationShape, cuts in
 
 func TestTruncationOutcomeDependsOnlyOnTypedFacts(t *testing.T) {
 	kinds := llm.ProviderKinds()
+	st := storetest.New(t, testdbseed.DefaultProjectID)
 	for _, shape := range truncationShapes {
 		for _, cuts := range []int{1, 2} {
-			reference := runTruncation(t, kinds[0], shape, cuts)
+			reference := runTruncation(t, st, kinds[0], shape, cuts)
 			retryAllowed := shape != providerClosedCall
 			wantRequests := 1
 			if retryAllowed {
@@ -110,7 +111,7 @@ func TestTruncationOutcomeDependsOnlyOnTypedFacts(t *testing.T) {
 				t.Fatalf("shape %d after %d cuts: %+v", shape, cuts, reference)
 			}
 			for _, kind := range kinds[1:] {
-				if got := runTruncation(t, kind, shape, cuts); got != reference {
+				if got := runTruncation(t, st, kind, shape, cuts); got != reference {
 					t.Fatalf("provider %s, shape %d after %d cuts: %+v, want %+v", kind, shape, cuts, got, reference)
 				}
 			}

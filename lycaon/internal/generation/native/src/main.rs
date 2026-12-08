@@ -152,8 +152,7 @@ fn execute(args: Args) -> nativegen::Result<()> {
                 "invalid artifact identity".into(),
             ));
         }
-        let measured = nativegen::rendering::Renderer::load(&directory)?
-            .measure(&request)?;
+        let measured = nativegen::rendering::Renderer::load(&directory)?.measure(&request)?;
         return serde_json::to_writer(std::io::stdout().lock(), &measured)
             .map_err(|e| nativegen::Error::Protocol(e.to_string()));
     }
