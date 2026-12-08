@@ -558,7 +558,7 @@ func TestGuardedLaunchCountsItsProgram(t *testing.T) {
 	guard, err := newRunGuard(ProcessPriorityNormal)
 	testutil.FailErr(t, "newRunGuard", err)
 	defer guard.release()
-	cmd := exec.Command("true")
+	cmd := exec.CommandContext(t.Context(), "true")
 	before := programLaunches.Count("true")
 	guard.configure(cmd)
 	testutil.FailErr(t, "start true", cmd.Start())
