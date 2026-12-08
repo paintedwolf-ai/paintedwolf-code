@@ -329,7 +329,7 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
                 res = packages.execute(self._binding(pkg, family="pacman"), "updates", "source-and-channel-identity", root / "ev-ok")
             self.assertEqual(res["status"], "unverified")
             doc = json.loads((root / "ev-ok/updates/source-and-channel-identity/execution.json").read_text())
-            self.assertIn("installed-app-source-channel-identity-observation-not-yet-wired", doc["observations"]["reason"])
+            self.assertIn("installed source panel needs a verified native repository candidate", doc["observations"]["reason"])
 
             # Negative control: admitting wrong channel MUST fail, not unverified.
             with patch.object(package_distribution, "require_owned_guest"), \
