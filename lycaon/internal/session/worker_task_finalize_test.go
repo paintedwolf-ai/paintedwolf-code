@@ -113,7 +113,7 @@ func TestEnsureWorkerCardProjectionSkipsExistingToolCall(t *testing.T) {
 	}
 }
 
-func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
+func TestCoordinatorTaskDispatchOneCardThroughPatch(t *testing.T) {
 	ctx := context.Background()
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
@@ -125,8 +125,8 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 		Role:   api.MessageRoleAssistant,
 		Origin: api.MessageOriginModel,
 		ToolCalls: []api.ToolCall{{
-			ID:   "tc-delegate",
-			Name: "delegate_dispatch",
+			ID:   "tc-task",
+			Name: "task",
 			Args: map[string]any{"leg_id": "leg-1"},
 		}},
 	}); err != nil {
@@ -135,14 +135,14 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 	if err := mgr.Workers.Cards.Ensure(ctx, parent.ID, workerresults.WorkerDispatchRowInput{
 		JobID:      jobID,
 		AgentType:  "path-explorer",
-		ToolCallID: "tc-delegate",
+		ToolCallID: "tc-task",
 	}); err != nil {
 		testutil.FailErr(t, "EnsureWorkerCardProjection", err)
 	}
 	enqueueJSON := `{"delegation_id":"dep-1","leg_id":"leg-1","worker_id":"` + jobID + `","status":"enqueued"}`
 	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{}, nil)
-	guidance.ApplyTaskDispatchMetadata("delegate_dispatch", tr, &api.WorkerDispatch{WorkerID: jobID, DelegationID: "dep-1", LegID: "leg-1"})
-	tr.ToolCallID = "tc-delegate"
+	guidance.ApplyTaskDispatchMetadata("task", tr, &api.WorkerDispatch{WorkerID: jobID, DelegationID: "dep-1", LegID: "leg-1"})
+	tr.ToolCallID = "tc-task"
 	if err := store.Transcript.AppendMessages(ctx, parent.ID, api.Message{
 		ID:         "t1",
 		Role:       api.MessageRoleTool,
@@ -162,8 +162,8 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 	for _, msg := range msgs {
 		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil {
 			cards++
-			if msg.ToolResult.Tool != "delegate_dispatch" {
-				t.Fatalf("tool = %q want delegate_dispatch", msg.ToolResult.Tool)
+			if msg.ToolResult.Tool != "task" {
+				t.Fatalf("tool = %q want task", msg.ToolResult.Tool)
 			}
 			if msg.ToolResult.Dispatch == nil || msg.ToolResult.Dispatch.WorkerID != jobID {
 				t.Fatalf("dispatch = %+v", msg.ToolResult.Dispatch)
