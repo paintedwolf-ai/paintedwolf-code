@@ -2,7 +2,7 @@
 
 The in-app editor for an active project: a per-root tree, persistent tabbed buffers, and canonical editor documents over jailed project roots. What moves on its own while an agent works (presence, live playback, Review) is [files-live.md](files-live.md).
 
-**See also:** [Files stage — live layer](files-live.md) · [Source navigation](source-navigation.md) (open targets, path resolution, external editor) · [Den](den.md) · [In-view find](den-in-view-find.md) · [Context menus + reveal](den-context-menus.md) · [Keyboard shortcuts](keyboard-shortcuts.md) · [Projects](projects.md)
+**See also:** [Files stage — live layer](files-live.md) · [Source navigation](source-navigation.md) (open targets, path resolution, external editor) · [Den](den.md) · [In-view find](den.md#in-view-find) · [Context menus + reveal](den-context-menus.md) · [Keyboard shortcuts](keyboard-shortcuts.md) · [Projects](projects.md)
 
 **Machine truth:** [`ProjectFilesView.tsx`](../lycaon-den/src/files/components/ProjectFilesView.tsx) · [`editor-document.ts`](../lycaon-den/src/files/documents/editor-document.ts) · [`project-files-model.ts`](../lycaon-den/src/files/components/project-files-model.ts) · [`overview-ruler.ts`](../lycaon-den/src/components/source/annotations/overview-ruler.ts) · `/v1/projects/{id}/editor-documents/**` · `/v1/projects/{id}/source/**` (including `source/views`)
 
@@ -228,7 +228,7 @@ Editing verbs beyond character motion, and findings navigation (`F8` / `Shift+F8
 
 ### Find
 
-The stage mounts the shared Den FindBar over the whole buffer, with a live count (`3 of 47` / `No results` / `999+`) and the option to freeze matching and replacement to the selected range. Contract: [in-view find](den-in-view-find.md). While Find has a query, its results own the overview strip's match layer.
+The stage mounts the shared Den FindBar over the whole buffer, with a live count (`3 of 47` / `No results` / `999+`) and the option to freeze matching and replacement to the selected range. Contract: [in-view find](den.md#in-view-find). While Find has a query, its results own the overview strip's match layer.
 
 ### Overview strip
 
