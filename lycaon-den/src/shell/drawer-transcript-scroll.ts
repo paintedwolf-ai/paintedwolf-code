@@ -34,7 +34,7 @@ export function pinDrawerTranscriptSection(args: {
 const SECTION = ".den-worker-transcript-section";
 
 /** Height of the pinned title stack above an entry: its own section's title and every one above it. */
-export function drawerPinnedClearance(entry: Element): number {
+function drawerPinnedClearance(entry: Element): number {
   const section = entry.closest(SECTION);
   const summary = section?.querySelector<HTMLElement>(`:scope > ${SECTION_SUMMARY}`);
   if (!summary) return 0;

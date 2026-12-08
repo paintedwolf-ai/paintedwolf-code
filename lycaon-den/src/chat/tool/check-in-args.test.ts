@@ -1,11 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { createRoot, flush } from "solid-js";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ChatContentReference, Message } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { clearChatContentCache } from "../transcript/content/chat-content-reader.ts";
 import { createTranscriptDisplayProjector } from "../transcript/projection/transcript-display-projection.ts";
 import { asWorkerChildSession, checkInTools, checkInTranscript } from "../transcript/test/transcript-catalog.ts";
-import { readRetainedCheckIn } from "./check-in-args.ts";
+import { useCheckInFacts } from "./check-in-args.ts";
 
 const reference = (text: string): ChatContentReference => ({
   field: "tool_args", tool_call_id: "call", sha256: "revision", total_runes: Array.from(text).length, size_bytes: text.length, rows: 1,
@@ -42,8 +43,20 @@ describe("check-ins behind an argument reference", () => {
         if (!("offset" in position)) throw new Error("expected a range read");
         return { text, end_offset: Array.from(text).length, rows: [] };
       });
-      const facts = await readRetainedCheckIn(stubClient({ getChatContent } as never), "child", retained, new AbortController().signal);
-      expect(facts).toEqual({ text: args[tool.textKey], needsReply: true });
+      const client = stubClient({ getChatContent } as never);
+      const facts = createRoot((dispose) => {
+        onTestFinished(dispose);
+        return useCheckInFacts({ note: () => note.note, text: () => note.text, client: () => client, sessionId: () => "child" });
+      });
+      flush();
+      expect(facts()).toEqual({ text: "", needsReply: false });
+      // The read settles through a bounded chain of promises; no clock is involved.
+      for (let turn = 0; turn < 20 && !facts()?.text; turn++) {
+        await Promise.resolve();
+        flush();
+      }
+      expect(getChatContent).toHaveBeenCalled();
+      expect(facts()).toEqual({ text: args[tool.textKey], needsReply: true });
     });
   }
 });

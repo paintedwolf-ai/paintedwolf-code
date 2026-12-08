@@ -6,7 +6,7 @@ import type { CheckInNote } from "../transcript/projection/transcript-item-model
 export type CheckInFacts = { text: string; needsReply: boolean };
 
 /** Reads a check-in's facts from arguments the host retained behind a reference. */
-export async function readRetainedCheckIn(
+async function readRetainedCheckIn(
   client: LycaonClient,
   sessionId: string,
   retained: NonNullable<CheckInNote["retainedArgs"]>,
