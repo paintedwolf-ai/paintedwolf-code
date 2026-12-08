@@ -256,9 +256,16 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 			}
 		}
 	}
+	allEffects, err := toolcontract.NewCommandEffects(
+		toolcontract.CommandReadOnly,
+		toolcontract.CommandMutation,
+		toolcontract.CommandExternalExec,
+	)
+	testutil.FailErr(t, "compile command effects", err)
 	profiles := append(fixtureToolProfiles(t), sandbox.ToolProfile{
-		ID:    "ua06",
-		Tools: ua06Tools,
+		ID:             "ua06",
+		Tools:          ua06Tools,
+		CommandEffects: allEffects,
 	})
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), profiles)
 	registry := tools.NewDefaultRegistry()

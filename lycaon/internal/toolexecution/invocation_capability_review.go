@@ -392,7 +392,7 @@ func collectPreInvokeApprovals(
 	// to the in-run check.
 	if includeToolPolicy {
 		var resolvedOps []commandprogram.ResolvedNativeOperation
-		if tool == "command" {
+		if tool == "command" && tc.Invocation.NativeOperation == nil && e.Approvals.approvalGate != nil {
 			res, resolveErr := commandprogram.ResolveNativeOperations(ctx, commandsurface.PrimaryCommandLine(inspectArgs, nil))
 			if resolveErr != nil {
 				return out, resolveErr
@@ -439,6 +439,15 @@ func collectPreInvokeApprovals(
 				var capturedApproval *hitl.ApprovalResult
 				captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
 				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
+				if lowered && policyErr != nil {
+					if reject, ok := toolrejection.As(policyErr); ok &&
+						(reject.Code == "COMMAND_EFFECT_NOT_ALLOWED" || reject.Code == "COMMAND_OPERATION_NOT_ALLOWED") {
+						// Stage-level profile effect/operation refusals belong to
+						// InvokeNative so earlier stages can complete and stage
+						// attribution + recovery alternatives stay intact.
+						return nil
+					}
+				}
 				review, cErr := collect(policyErr)
 				if cErr != nil {
 					return cErr
