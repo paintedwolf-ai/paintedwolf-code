@@ -13,14 +13,50 @@ import (
 // and numbers keep their literal in decNumber's canonical scientific form, so
 // an unmodified 2.0 prints as 2.0 and 1e3 as 1E+3.
 type Decoder struct {
-	dec *json.Decoder
+	dec   *json.Decoder
+	input *inputExtent
 }
 
 // NewDecoder reads JSON values from r.
 func NewDecoder(r io.Reader) *Decoder {
-	dec := json.NewDecoder(r)
+	input := &inputExtent{r: r}
+	dec := json.NewDecoder(input)
 	dec.UseNumber()
-	return &Decoder{dec: dec}
+	return &Decoder{dec: dec, input: input}
+}
+
+// inputExtent records where the input's last non-space byte ends and whether
+// the reader is exhausted, so truncation is decided from positions.
+type inputExtent struct {
+	r          io.Reader
+	read       int64
+	contentEnd int64
+	ended      bool
+}
+
+func (in *inputExtent) Read(p []byte) (int, error) {
+	n, err := in.r.Read(p)
+	for i := n - 1; i >= 0; i-- {
+		if !isJSONSpace(p[i]) {
+			in.contentEnd = in.read + int64(i) + 1
+			break
+		}
+	}
+	in.read += int64(n)
+	if errors.Is(err, io.EOF) {
+		in.ended = true
+	}
+	return n, err
+}
+
+func isJSONSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
+
+// truncated reports a syntax error positioned at or past the end of all
+// content in an exhausted input: the value is incomplete, not malformed. The
+// encoding/json scanner positions a malformed byte before that byte.
+func (in *inputExtent) truncated(err error) bool {
+	var syntax *json.SyntaxError
+	return in.ended && errors.As(err, &syntax) && syntax.Offset >= in.contentEnd
 }
 
 // Decode returns the next complete value, io.EOF after the last one, or
@@ -28,10 +64,13 @@ func NewDecoder(r io.Reader) *Decoder {
 func (d *Decoder) Decode() (any, error) {
 	tok, err := d.dec.Token()
 	if err != nil {
+		if d.input.truncated(err) {
+			return nil, io.ErrUnexpectedEOF
+		}
 		return nil, err
 	}
 	v, err := d.value(tok)
-	if errors.Is(err, io.EOF) {
+	if errors.Is(err, io.EOF) || d.input.truncated(err) {
 		err = io.ErrUnexpectedEOF
 	}
 	return v, err

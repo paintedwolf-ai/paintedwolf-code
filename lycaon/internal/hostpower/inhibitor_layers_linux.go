@@ -81,7 +81,7 @@ func probeBlockWeak(ctx context.Context, bus *dbus.Conn) (bool, error) {
 	switch callErrorName(err) {
 	case "org.freedesktop.DBus.Error.InvalidArgs":
 		return false, nil
-	case "org.freedesktop.DBus.Error.AccessDenied", "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired":
+	case dbusAccessDenied, "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired":
 		return true, nil
 	default:
 		return false, unavailable(ReasonQueryFailed, "query login manager lock semantics: %w", err)

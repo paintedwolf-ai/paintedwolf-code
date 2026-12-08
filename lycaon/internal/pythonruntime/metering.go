@@ -58,7 +58,7 @@ func InstrumentWasmFuel(wasmBytes []byte) ([]byte, error) {
 	for _, s := range sections {
 		switch s.id {
 		case 2:
-			cnt, err := countImportedGlobals(s.payload)
+			cnt, _, err := scanImports(s.payload)
 			if err != nil {
 				return nil, fmt.Errorf("instrument wasm fuel: import section: %w", err)
 			}
@@ -194,27 +194,30 @@ func buildFuelCheckBytes(fuelGlobalIdx uint32) []byte {
 	return b.Bytes()
 }
 
-func countImportedGlobals(payload []byte) (uint32, error) {
+// scanImports walks an import section once, counting imported globals and
+// reading each imported memory's minimum page count.
+func scanImports(payload []byte) (uint32, []uint32, error) {
 	cnt, pos, err := readULEB128(payload)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	var globals uint32
+	var memoryMinimums []uint32
 	for i := uint32(0); i < cnt; i++ {
 		// module name
 		mlen, n, err := readULEB128(payload[pos:])
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		pos += n + int(mlen)
 		// field name
 		flen, n, err := readULEB128(payload[pos:])
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		pos += n + int(flen)
 		if pos >= len(payload) {
-			return 0, fmt.Errorf("truncated import kind")
+			return 0, nil, fmt.Errorf("truncated import kind")
 		}
 		kind := payload[pos]
 		pos++
@@ -222,30 +225,31 @@ func countImportedGlobals(payload []byte) (uint32, error) {
 		case 0: // func
 			_, n, err = readULEB128(payload[pos:])
 			if err != nil {
-				return 0, err
+				return 0, nil, err
 			}
 			pos += n
 		case 1: // table: reftype + limits
 			pos++
 			n, err = skipLimits(payload[pos:])
 			if err != nil {
-				return 0, err
+				return 0, nil, err
 			}
 			pos += n
 		case 2: // memory: limits
-			n, err = skipLimits(payload[pos:])
+			minPages, n, err := readLimitsMinimum(payload[pos:])
 			if err != nil {
-				return 0, err
+				return 0, nil, err
 			}
+			memoryMinimums = append(memoryMinimums, minPages)
 			pos += n
 		case 3: // global: valtype + mut
 			globals++
 			pos += 2
 		default:
-			return 0, fmt.Errorf("unsupported import kind %d", kind)
+			return 0, nil, fmt.Errorf("unsupported import kind %d", kind)
 		}
 	}
-	return globals, nil
+	return globals, memoryMinimums, nil
 }
 
 func skipLimits(b []byte) (int, error) {

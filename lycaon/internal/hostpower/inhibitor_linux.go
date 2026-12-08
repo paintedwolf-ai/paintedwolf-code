@@ -35,8 +35,9 @@ type busConnector func(context.Context) (*dbus.Conn, error)
 var linuxLayers = sleepLayers{
 	system: login1Provider{connect: linuxbus.ConnectSystem, semantics: &lockSemantics{}},
 	session: sessionProviderChain{
-		primary:  portalProvider{connect: linuxbus.ConnectSession, appID: version.BundleID, unitAppID: ownUnitAppID},
-		fallback: gnomeSessionProvider{connect: linuxbus.ConnectSession, appID: version.BundleID},
+		primary:               portalProvider{connect: linuxbus.ConnectSession, appID: version.BundleID, unitAppID: ownUnitAppID},
+		fallback:              gnomeSessionProvider{connect: linuxbus.ConnectSession, appID: version.BundleID},
+		portalCannotAttribute: processNonDumpable,
 	},
 }
 
@@ -175,6 +176,9 @@ func unavailable(code ProviderReasonCode, format string, args ...any) error {
 	return &unavailableProvider{code: code, err: fmt.Errorf(format, args...)}
 }
 
+// dbusAccessDenied is the D-Bus standard error name for a refused call.
+const dbusAccessDenied = "org.freedesktop.DBus.Error.AccessDenied"
+
 func reasonFor(candidate provider, err error) ProviderReason {
 	code := ReasonQueryFailed
 	var classified *unavailableProvider
@@ -182,7 +186,7 @@ func reasonFor(candidate provider, err error) ProviderReason {
 		code = classified.code
 	}
 	switch callErrorName(err) {
-	case "org.freedesktop.DBus.Error.AccessDenied", "org.freedesktop.DBus.Error.AuthFailed", "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired":
+	case dbusAccessDenied, "org.freedesktop.DBus.Error.AuthFailed", "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired":
 		code = ReasonPermissionDenied
 	case "org.freedesktop.DBus.Error.UnknownMethod", "org.freedesktop.DBus.Error.UnknownInterface", "org.freedesktop.DBus.Error.NotSupported":
 		code = ReasonUnsupportedOperation

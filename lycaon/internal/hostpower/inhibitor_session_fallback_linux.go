@@ -6,9 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 
 	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -73,45 +73,19 @@ func (p gnomeSessionProvider) Acquire(ctx context.Context) (Lease, error) {
 	return newSessionLease(service, p.Name(), release, ""), nil
 }
 
-// procRootAttributionPattern matches xdg-desktop-portal's failure to read
-// /proc/<pid>/root for a non-dumpable protected process (PR_SET_DUMPABLE=0).
-var procRootAttributionPattern = regexp.MustCompile(`Unable to open /proc/[0-9]+/root\b`)
-
-// portalProcRootAccessDeniedPattern matches the exact complete D-Bus error
-// message xdg-desktop-portal emits when it cannot open /proc/<pid>/root for a
-// non-dumpable protected process.
-var portalProcRootAccessDeniedPattern = regexp.MustCompile(`^Portal operation not allowed: Unable to open /proc/[0-9]+/root$`)
-
-func callDBusError(err error) (dbus.Error, bool) {
-	var value dbus.Error
-	if errors.As(err, &value) {
-		return value, true
-	}
-	var pointer *dbus.Error
-	if errors.As(err, &pointer) && pointer != nil {
-		return *pointer, true
-	}
-	return dbus.Error{}, false
-}
-
-// isPortalProcRootAccessDenied reports whether err is the exact typed D-Bus
-// AccessDenied error xdg-desktop-portal emits when it cannot read
-// /proc/<pid>/root for a non-dumpable protected process.
-func isPortalProcRootAccessDenied(err error) bool {
-	if callErrorName(err) != "org.freedesktop.DBus.Error.AccessDenied" {
-		return false
-	}
-	dbusErr, ok := callDBusError(err)
-	if !ok {
-		return false
-	}
-	return portalProcRootAccessDeniedPattern.MatchString(dbusErr.Error())
+// processNonDumpable reports whether this process is non-dumpable. The desktop
+// portal attributes every caller through /proc/<pid>/root before any other
+// check, and cannot open it for a non-dumpable process, so every portal
+// AccessDenied such a process receives is that attribution failure.
+func processNonDumpable() bool {
+	mode, err := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0)
+	return err == nil && mode == 0
 }
 
 // shouldFallbackSession reports whether a primary session-provider error reflects
 // an unavailable provider or protected-launch attribution incompatibility rather
 // than an explicit policy/user refusal or caller cancellation.
-func shouldFallbackSession(ctx context.Context, primary provider, err error) bool {
+func shouldFallbackSession(ctx context.Context, primary provider, err error, portalCannotAttribute bool) bool {
 	if err == nil || ctx.Err() != nil {
 		return false
 	}
@@ -122,8 +96,8 @@ func shouldFallbackSession(ctx context.Context, primary provider, err error) boo
 	case ReasonNotServed, ReasonUnsupportedOperation, ReasonNoApplicationID:
 		return true
 	case ReasonPermissionDenied:
-		return isPortalProcRootAccessDenied(err)
-	case ReasonCanceled,
+		return portalCannotAttribute && callErrorName(err) == dbusAccessDenied
+	case ReasonCanceled, ReasonQueryFailed,
 		ReasonBusUnreachable, ReasonNoDescriptorPassing, ReasonOwnUserOverride, ReasonPlatform:
 		return false
 	case ReasonDisconnected:
@@ -132,8 +106,6 @@ func shouldFallbackSession(ctx context.Context, primary provider, err error) boo
 			return true
 		}
 		return false
-	case ReasonQueryFailed:
-		return procRootAttributionPattern.MatchString(err.Error())
 	}
 	return false
 }
@@ -146,6 +118,9 @@ func shouldFallbackSession(ctx context.Context, primary provider, err error) boo
 type sessionProviderChain struct {
 	primary  provider
 	fallback provider
+	// portalCannotAttribute reports whether the portal is unable to attribute
+	// this process; processNonDumpable answers it in production.
+	portalCannotAttribute func() bool
 }
 
 func (c sessionProviderChain) Name() string { return c.primary.Name() }
@@ -155,7 +130,7 @@ func (c sessionProviderChain) Check(ctx context.Context) error {
 	if primaryErr == nil {
 		return nil
 	}
-	if c.fallback != nil && shouldFallbackSession(ctx, c.primary, primaryErr) && c.fallback.Check(ctx) == nil {
+	if c.fallback != nil && shouldFallbackSession(ctx, c.primary, primaryErr, c.portalCannotAttribute()) && c.fallback.Check(ctx) == nil {
 		return nil
 	}
 	return primaryErr
@@ -172,7 +147,7 @@ func (c sessionProviderChain) Acquire(ctx context.Context) (Lease, error) {
 		}
 		primaryErr = err
 	}
-	if c.fallback != nil && shouldFallbackSession(ctx, c.primary, primaryErr) {
+	if c.fallback != nil && shouldFallbackSession(ctx, c.primary, primaryErr, c.portalCannotAttribute()) {
 		if err := c.fallback.Check(ctx); err == nil {
 			held, err := c.fallback.Acquire(ctx)
 			if err == nil {
