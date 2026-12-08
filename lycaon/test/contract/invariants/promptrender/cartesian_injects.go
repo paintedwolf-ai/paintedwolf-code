@@ -377,7 +377,7 @@ func renderRemainingCoordInjectsForRep(
 		}
 		if spText != "" {
 			sum.InjectAndGuidanceCount++
-			viols := checkImplementSpawnClaims(s, "inject/implement-spawn ("+cr.state.ID+")", spText, cr.auth, cr.state.SessionMode, cr.state.Posture, resolveNamed, true)
+			viols := checkClaimsOnce(s, "inject/implement-spawn ("+cr.state.ID+")", spText, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, true)
 			sum.Violations = append(sum.Violations, viols...)
 		}
 	}

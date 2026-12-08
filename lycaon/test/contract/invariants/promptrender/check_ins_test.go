@@ -59,10 +59,10 @@ func profileTools(p sandbox.ToolProfile) []string {
 }
 
 // rosterRows maps each agent id to its roster row and the lines under it.
-func rosterRows(text string) map[string]string {
+func rosterRows(text string, agents map[string]bool) map[string]string {
 	rows := map[string]string{}
-	for _, b := range splitRosterClaims(text).rows {
-		rows[b.agentID] = b.text
+	for _, b := range splitRosterClaims(text, agents).rows {
+		rows[b.agentID] = b.row + "\n" + b.under
 	}
 	return rows
 }
@@ -96,7 +96,7 @@ func TestRosterCheckInsFollowCatalog(t *testing.T) {
 		text, err := anchor.RenderInformWithReader(t.Context(), anchor.InjectImplementSpawn,
 			anchor.MatchContext{Surface: "coordinator", SessionID: "sess-check-ins"}, inj, reader, vars)
 		contractcheck.FailErr(t, "render implement-spawn", err)
-		return rosterRows(text)
+		return rosterRows(text, stockAgentIDs(s))
 	}
 
 	for _, catalog := range []map[string]string{toolpresentation.ChatItems(), withAddedCheckIn()} {

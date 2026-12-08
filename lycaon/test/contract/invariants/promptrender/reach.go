@@ -93,6 +93,30 @@ func checkClaimsOnce(
 	resolveNamed func(string) (toolvocabtest.ActorAuthority, error),
 	checkBackticks bool,
 ) []string {
+	if subject.Kind != toolvocabtest.SubjectKindSelfNow {
+		return checkClaimBlock(s, label, text, auth, mode, posture, subject, followup, nextTurn, resolveNamed, checkBackticks)
+	}
+	split := splitRosterClaims(text, stockAgentIDs(s))
+	viols := checkClaimBlock(s, label, split.own, auth, mode, posture, subject, followup, nextTurn, resolveNamed, checkBackticks)
+	for _, row := range split.rows {
+		viols = append(viols, checkClaimBlock(s, label+" row "+row.agentID, row.under, auth, mode, posture,
+			toolvocabtest.SubjectNamedAgent(row.agentID), followup, nextTurn, resolveNamed, checkBackticks)...)
+	}
+	return viols
+}
+
+func checkClaimBlock(
+	s *Stock,
+	label, text string,
+	auth hoststate.TurnAuthority,
+	mode api.SessionMode,
+	posture api.SessionPosture,
+	subject toolvocabtest.ClaimSubject,
+	followup *toolvocabtest.ActorAuthority,
+	nextTurn *toolvocabtest.ActorAuthority,
+	resolveNamed func(string) (toolvocabtest.ActorAuthority, error),
+	checkBackticks bool,
+) []string {
 	var memoKey string
 	if auth.Digest != "" && followup == nil && nextTurn == nil {
 		sum := sha256.Sum256([]byte(text))

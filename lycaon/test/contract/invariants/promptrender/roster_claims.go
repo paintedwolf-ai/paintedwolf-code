@@ -2,82 +2,75 @@ package promptrender
 
 import (
 	"strings"
+	"sync"
 
-	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
+	"github.com/lycaon/lycaon/internal/agentdef"
 )
 
 type rosterRowClaim struct {
 	agentID string
-	text    string
+	// row is the roster line itself; under is the indented lines below it.
+	row, under string
 }
 
 type rosterClaims struct {
-	// own is the roster text with every agent's indented lines removed.
+	// own is the text with every agent row's indented lines removed.
 	own  string
 	rows []rosterRowClaim
 }
 
-// splitRosterClaims attributes the indented lines under each implement-spawn
-// row "- **`id`** …" to that agent; the rest of the roster is the reader's.
-func splitRosterClaims(text string) rosterClaims {
+// splitRosterClaims attributes the indented lines under a roster row
+// "- **`id`** …" naming an agent in agents to that agent; everything else,
+// including the row itself, stays the reader's own text.
+func splitRosterClaims(text string, agents map[string]bool) rosterClaims {
 	var out rosterClaims
-	var own []string
+	var own, under []string
 	current := -1
-	for _, line := range strings.Split(text, "\n") {
-		if rest, ok := strings.CutPrefix(line, "- **`"); ok {
-			if id, _, ok := strings.Cut(rest, "`**"); ok {
-				out.rows = append(out.rows, rosterRowClaim{agentID: id, text: line})
-				current = len(out.rows) - 1
-				own = append(own, line)
-				continue
-			}
+	flush := func() {
+		if current >= 0 {
+			out.rows[current].under = strings.Join(under, "\n")
 		}
+		current, under = -1, nil
+	}
+	for _, line := range strings.Split(text, "\n") {
 		if current >= 0 && strings.HasPrefix(line, "  ") && strings.TrimSpace(line) != "" {
-			out.rows[current].text += "\n" + line
+			under = append(under, line)
 			continue
 		}
-		current = -1
+		flush()
 		own = append(own, line)
+		rest, ok := strings.CutPrefix(line, "- **`")
+		if !ok {
+			continue
+		}
+		if id, _, ok := strings.Cut(rest, "`**"); ok && agents[id] {
+			out.rows = append(out.rows, rosterRowClaim{agentID: id, row: line})
+			current = len(out.rows) - 1
+		}
 	}
+	flush()
 	out.own = strings.Join(own, "\n")
 	return out
 }
 
-// checkImplementSpawnClaims checks the roster as the reader's own claims, and
-// what each row's indented lines say about an agent as that agent's claims.
-func checkImplementSpawnClaims(
-	s *Stock,
-	label, text string,
-	auth hoststate.TurnAuthority,
-	mode api.SessionMode,
-	posture api.SessionPosture,
-	resolveNamed func(string) (toolvocabtest.ActorAuthority, error),
-	checkBackticks bool,
-) []string {
-	split := splitRosterClaims(text)
-	viols := checkClaimsOnce(s, label, split.own, auth, mode, posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, checkBackticks)
-	for _, row := range split.rows {
-		_, under, ok := strings.Cut(row.text, "\n")
-		if !ok {
-			continue
-		}
-		viols = append(viols, checkClaimsOnce(s, label+" row "+row.agentID, under, auth, mode, posture,
-			toolvocabtest.SubjectNamedAgent(row.agentID), nil, nil, resolveNamed, checkBackticks)...)
-	}
-	return viols
-}
+var stockAgentIDsByRevision sync.Map
 
-// EvaluateImplementSpawnClaimsForTest is checkImplementSpawnClaims with the
-// stock named-agent resolution.
-func EvaluateImplementSpawnClaimsForTest(
-	s *Stock,
-	label, text string,
-	auth hoststate.TurnAuthority,
-	mode api.SessionMode,
-	posture api.SessionPosture,
-	checkBackticks bool,
-) []string {
-	return checkImplementSpawnClaims(s, label, text, auth, mode, posture, nil, checkBackticks)
+// stockAgentIDs is the set of agent ids in the stock catalog.
+func stockAgentIDs(s *Stock) map[string]bool {
+	if s == nil || s.Catalog == nil {
+		return nil
+	}
+	if ids, ok := stockAgentIDsByRevision.Load(s.Catalog.Revision); ok {
+		return ids.(map[string]bool)
+	}
+	agents, err := agentdef.LoadEffectiveWithCatalog(s.Catalog)
+	if err != nil {
+		return nil
+	}
+	ids := make(map[string]bool, len(agents))
+	for _, a := range agents {
+		ids[a.ID] = true
+	}
+	stockAgentIDsByRevision.Store(s.Catalog.Revision, ids)
+	return ids
 }

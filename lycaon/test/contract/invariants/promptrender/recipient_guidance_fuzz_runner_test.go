@@ -1237,15 +1237,7 @@ func runCoordinatorInjectTwoTurnFuzzCheck(
 	if strings.TrimSpace(warmB) == "" {
 		rep.OmittedOutcome = true
 	} else {
-		evaluate := func(label, text string) []string {
-			return promptrender.EvaluateClaimsForTest(bundle.stock, label, text, authB, stB.SessionMode, stB.Posture, toolvocabtest.SubjectSelfNow(), false)
-		}
-		if kind == "implement-spawn" {
-			evaluate = func(label, text string) []string {
-				return promptrender.EvaluateImplementSpawnClaimsForTest(bundle.stock, label, text, authB, stB.SessionMode, stB.Posture, false)
-			}
-		}
-		if viols := evaluate("fuzz/cinj/"+kind+" ("+stB.ID+")", warmB); len(viols) > 0 {
+		if viols := promptrender.EvaluateClaimsForTest(bundle.stock, "fuzz/cinj/"+kind+" ("+stB.ID+")", warmB, authB, stB.SessionMode, stB.Posture, toolvocabtest.SubjectSelfNow(), false); len(viols) > 0 {
 			rep.FailedProperty = "inject_coord_turn_b_claim_authority"
 			return rep, fmt.Errorf("coord inject %s claim violation on %s: %v", kind, stB.ID, viols[0])
 		}
