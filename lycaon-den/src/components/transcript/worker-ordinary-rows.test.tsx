@@ -2,7 +2,6 @@ import { render } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActionDescriptor, Message } from "../../api/types.ts";
-import * as workerTranscriptModule from "../../chat/worker/worker-transcript.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { SessionTranscript } from "./transcript-viewport-test-harness.tsx";
@@ -20,7 +19,7 @@ function makeInstrumentedStore() {
   const forbiddenReads: string[] = [];
   const stateProxy = new Proxy(base.state, {
     get(target, prop, receiver) {
-      if (prop === "workers" || prop === "board" || prop === "checkpoints") {
+      if (prop === "workers" || prop === "board" || prop === "checkpoints" || prop === "workerTranscripts") {
         forbiddenReads.push(String(prop));
       }
       return Reflect.get(target, prop, receiver);
@@ -41,14 +40,6 @@ describe("ordinary worker rows rendering", () => {
 
   it("renders worker rows with an empty roster and performs zero roster, board, checkpoint, or child-transcript reads", () => {
     const { store, forbiddenReads } = makeInstrumentedStore();
-    let childTranscriptReads = 0;
-    const realWorkerTranscriptRows = workerTranscriptModule.workerTranscriptRows;
-    vi.spyOn(workerTranscriptModule, "workerTranscriptRows").mockImplementation(
-      (cache, workerId) => {
-        childTranscriptReads += 1;
-        return realWorkerTranscriptRows(cache, workerId);
-      },
-    );
 
     const messages: Message[] = [
       {
@@ -215,7 +206,6 @@ describe("ordinary worker rows rendering", () => {
 
     // Zero roster, board, checkpoint, or child-transcript reads from activity rows.
     expect(forbiddenReads).toEqual([]);
-    expect(childTranscriptReads).toBe(0);
   });
 
   it("updates a round-starting row only on its message update while a queued instruction keeps Queued", () => {

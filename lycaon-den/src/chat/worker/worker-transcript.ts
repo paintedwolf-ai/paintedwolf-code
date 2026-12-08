@@ -19,13 +19,6 @@ export type WorkerTranscript = {
 
 export type WorkerTranscriptCache = Readonly<Record<string, WorkerTranscript>>;
 
-export function workerTranscriptRows(
-  cache: WorkerTranscriptCache | undefined,
-  workerId: string,
-): readonly Message[] | undefined {
-  return cache?.[workerId]?.rows;
-}
-
 /** Evict least recently touched transcripts beyond this many bytes or entries. */
 const WORKER_TRANSCRIPT_CACHE_BYTES = 8 * 1024 * 1024;
 const WORKER_TRANSCRIPT_CACHE_ENTRIES = 32;
