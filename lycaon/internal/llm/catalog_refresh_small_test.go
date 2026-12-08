@@ -234,8 +234,8 @@ func TestResolveTrueWindowFallback(t *testing.T) {
 	windows := testWindows(t)
 	policy := ModelPolicy{Coordinator: ModelRef{ProviderID: "x", Model: "totally-unknown-model"}}
 	got, source := ResolveTrueWindow(policy, nil, windows, cfg)
-	if got != 262144 {
-		t.Fatalf("true_window = %d want fallback 262144", got)
+	if got != windows.FallbackTrueWindow {
+		t.Fatalf("true_window = %d want fallback %d", got, windows.FallbackTrueWindow)
 	}
 	if source != WindowResolveFallback {
 		t.Fatalf("source = %q want %q", source, WindowResolveFallback)

@@ -41,7 +41,7 @@ func TestSettingsRoundTripE2E(t *testing.T) {
 		t.Fatalf("ollama not in ship kind catalog: %+v", kinds)
 	}
 
-	full := `{"id":"test-merge","base_url":"https://x.example/v1","models":[{"id":"keep-me","input_per_1k_nano_usd":1000000}]}`
+	full := `{"id":"test-merge","kind":"openai-compatible","base_url":"https://x.example/v1","models":[{"id":"keep-me","input_per_1k_nano_usd":1000000}]}`
 	created := OpenAPIPostJSON[wire.ProviderMeta](t, base, "/v1/providers", nil, full, http.StatusCreated)
 	if created.ID != "test-merge" {
 		t.Fatalf("created id = %q, want test-merge", created.ID)

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -200,10 +201,18 @@ func feedOnlyLimits(t *testing.T, model string, feedWindow int) (*Service, *api.
 
 func TestFeedOnlyWindowBoundsLimits(t *testing.T) {
 	t.Run("a 32K window lowers every budget", func(t *testing.T) {
+		large, largeSess, _ := feedOnlyLimits(t, "feed-large", 1_048_572)
+		ceiling := large.Compaction(t.Context(), largeSess)
 		mgr, sess, unknown := feedOnlyLimits(t, "feed-small", 32768)
 		got, fallback := mgr.Compaction(t.Context(), sess), mgr.Compaction(t.Context(), unknown)
-		if fallback.ModelContextWindow != 196608 {
-			t.Fatalf("fallback live budget = %d", fallback.ModelContextWindow)
+		windows, err := modelinfo.LoadModelContextWindows()
+		testutil.FailErr(t, "load context windows", err)
+		pct := fallback.LiveBudgetPct
+		if pct <= 0 {
+			pct = compaction.DefaultLiveBudgetPct
+		}
+		if want := windows.FallbackTrueWindow * pct / 100; fallback.ModelContextWindow != want {
+			t.Fatalf("fallback live budget = %d, want %d", fallback.ModelContextWindow, want)
 		}
 		if got.ModelContextWindow != 24576 {
 			t.Fatalf("live budget = %d, want 24576", got.ModelContextWindow)
@@ -212,13 +221,13 @@ func TestFeedOnlyWindowBoundsLimits(t *testing.T) {
 			name           string
 			value, ceiling int
 		}{
-			{"live", got.ModelContextWindow, fallback.ModelContextWindow},
-			{"hard ceiling", got.HardCeilingTokens, fallback.HardCeilingTokens},
-			{"target", got.TargetTokens, fallback.TargetTokens},
-			{"trigger", got.CompactionTriggerTokens(), fallback.CompactionTriggerTokens()},
+			{"live", got.ModelContextWindow, ceiling.ModelContextWindow},
+			{"hard ceiling", got.HardCeilingTokens, ceiling.HardCeilingTokens},
+			{"target", got.TargetTokens, ceiling.TargetTokens},
+			{"trigger", got.CompactionTriggerTokens(), ceiling.CompactionTriggerTokens()},
 		} {
 			if budget.value <= 0 || budget.value >= budget.ceiling {
-				t.Errorf("%s = %d, want below the fallback's %d", budget.name, budget.value, budget.ceiling)
+				t.Errorf("%s = %d, want below the 1M window's %d", budget.name, budget.value, budget.ceiling)
 			}
 		}
 		cfg, derived := mgr.ResolveRoots(nil)

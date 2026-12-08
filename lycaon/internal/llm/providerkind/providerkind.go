@@ -54,23 +54,23 @@ const (
 
 // Kind is one provider kind's declared behaviour.
 type Kind struct {
-	Name                        string       `yaml:"-"`
-	Protocol                    Protocol     `yaml:"protocol"`
-	ChatBaseURL                 ChatBaseURL  `yaml:"chat_base_url"`
-	ModelListing                ModelListing `yaml:"model_listing"`
-	UnlistedModelsUnsupported   bool         `yaml:"unlisted_models_unsupported"`
-	RequiresAccountID           bool         `yaml:"requires_account_id"`
-	QuotaSource                 QuotaSource  `yaml:"quota_source"`
+	Name                        string                  `yaml:"-"`
+	Protocol                    Protocol                `yaml:"protocol"`
+	ChatBaseURL                 ChatBaseURL             `yaml:"chat_base_url"`
+	ModelListing                ModelListing            `yaml:"model_listing"`
+	UnlistedModelsUnsupported   bool                    `yaml:"unlisted_models_unsupported"`
+	RequiresAccountID           bool                    `yaml:"requires_account_id"`
+	QuotaSource                 QuotaSource             `yaml:"quota_source"`
 	PickerGroup                 api.ProviderPickerGroup `yaml:"picker_group"`
-	APIKeyOptional              bool         `yaml:"api_key_optional"`
-	AdaptiveOrchestrationEffort bool         `yaml:"adaptive_orchestration_effort"`
-	ModelDefaultTag             string       `yaml:"model_default_tag"`
-	FeedIDPrefixes              []string     `yaml:"feed_id_prefixes"`
-	FeedKey                     string       `yaml:"feed_key"`
-	PricingDialects             []string     `yaml:"pricing_dialects"`
-	RateKind                    string       `yaml:"rate_kind"`
-	RateIDPrefixes              []string     `yaml:"rate_id_prefixes"`
-	RateIDPublisherSegment      bool         `yaml:"rate_id_publisher_segment"`
+	APIKeyOptional              bool                    `yaml:"api_key_optional"`
+	AdaptiveOrchestrationEffort bool                    `yaml:"adaptive_orchestration_effort"`
+	ModelDefaultTag             string                  `yaml:"model_default_tag"`
+	FeedIDPrefixes              []string                `yaml:"feed_id_prefixes"`
+	FeedKey                     string                  `yaml:"feed_key"`
+	PricingDialects             []string                `yaml:"pricing_dialects"`
+	RateKind                    string                  `yaml:"rate_kind"`
+	RateIDPrefixes              []string                `yaml:"rate_id_prefixes"`
+	RateIDPublisherSegment      bool                    `yaml:"rate_id_publisher_segment"`
 }
 
 // BundledRuntime reports whether the kind runs on the bundled local
