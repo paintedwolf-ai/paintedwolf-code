@@ -142,6 +142,47 @@ def observe_files_marks_counts(db_path: str | pathlib.Path, project_id: str) -> 
     }
 
 
+def observe_file_versions(
+    db_path: str | pathlib.Path,
+    project_id: str,
+    rel_path: str,
+    *,
+    branch_id: str | None = None,
+    job_id: str | None = None,
+    root_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Read a path's versions in order, each with its operation and latest effect, via `?mode=ro`."""
+    if not pathlib.Path(db_path).is_file():
+        return []
+    clauses = ["v.project_id = ?", "v.path = ?"]
+    params: list[Any] = [project_id, rel_path]
+    for column, value in (("o.branch_id", branch_id), ("o.job_id", job_id), ("v.root_id", root_id)):
+        if value is not None:
+            clauses.append(f"{column} = ?")
+            params.append(value)
+    sql = f"""
+        SELECT v.id AS version_id, v.file_id, v.root_id, v.path, v.state, v.content_sha256,
+               v.seq, v.landing, o.id AS operation_id, o.branch_id, o.origin, o.job_id, o.cause, o.session_id,
+               o.command_window_id, o.tool_name,
+               (SELECT e.id FROM source_effects e
+                WHERE e.project_id = v.project_id AND e.operation_id = v.operation_id AND e.file_id = v.file_id
+                ORDER BY e.ordinal DESC LIMIT 1) AS effect_id
+        FROM source_versions v
+        JOIN source_operations o ON o.id = v.operation_id
+        WHERE {' AND '.join(clauses)}
+        ORDER BY v.seq ASC
+    """
+    with contextlib.closing(_connect_ro(db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        return [dict(row) for row in conn.execute(sql, tuple(params)).fetchall()]
+
+
+def observe_latest_file_version(db_path: str | pathlib.Path, project_id: str, rel_path: str) -> dict[str, Any]:
+    """Read a path's latest version, or an empty record when it has none."""
+    rows = observe_file_versions(db_path, project_id, rel_path)
+    return rows[-1] if rows else {}
+
+
 def snapshot_rewind_boundary(
     project_root: str | pathlib.Path,
     db_path: str | pathlib.Path,
