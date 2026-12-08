@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -151,12 +152,17 @@ func TestBuildWiresDeferredGatePathGrantsToEnforcingRuntimes(t *testing.T) {
 
 			writeRoots := writeRootRT.SessionWriteRoots(sessionID, projectID)
 			readRoots := readPathRT.SessionWriteRoots(sessionID, projectID)
-			wantWriteRoot := tc.access == pathgrant.AccessWrite
+			// Exact write grants keep file scope and never become subtree write roots.
+			wantWriteRoot := tc.access == pathgrant.AccessWrite && tc.tree
+			wantExactWrite := tc.access == pathgrant.AccessWrite && !tc.tree
 			wantReadRoot := tc.access == pathgrant.AccessRead
 
 			if got := slices.Contains(writeRoots, canonTarget); got != wantWriteRoot {
 				t.Fatalf("writeRootRT.SessionWriteRoots(%s,%s) contains %q = %v, want %v (roots=%v)",
 					sessionID, projectID, canonTarget, got, wantWriteRoot, writeRoots)
+			}
+			if got := hasExactWriteGrant(writeRootRT.SessionExactWriteGrants(sessionID, projectID), canonTarget); got != wantExactWrite {
+				t.Fatalf("writeRootRT.SessionExactWriteGrants(%s,%s) has %q = %v, want %v", sessionID, projectID, canonTarget, got, wantExactWrite)
 			}
 			if got := slices.Contains(readRoots, canonTarget); got != wantReadRoot {
 				t.Fatalf("readPathRT.SessionWriteRoots(%s,%s) contains %q = %v, want %v (roots=%v)",
@@ -194,9 +200,18 @@ func TestBuildWiresDeferredGatePathGrantsToEnforcingRuntimes(t *testing.T) {
 			if slices.Contains(readPathRT.SessionWriteRoots(sessionID, projectID), canonTarget) {
 				t.Fatalf("readPathRT still contains %q after RevokeGrant", canonTarget)
 			}
+			if hasExactWriteGrant(writeRootRT.SessionExactWriteGrants(sessionID, projectID), canonTarget) {
+				t.Fatalf("writeRootRT still has exact write grant %q after RevokeGrant", canonTarget)
+			}
 			if _, ok := grantedRT.Covers(sessionID, projectID, canonChild, grantedpath.ModeRead); ok {
 				t.Fatalf("grantedRT still covers %q after RevokeGrant", canonChild)
 			}
 		})
 	}
+}
+
+func hasExactWriteGrant(grants []confine.ProtectedPathGrant, path string) bool {
+	return slices.ContainsFunc(grants, func(grant confine.ProtectedPathGrant) bool {
+		return !grant.Subtree && grant.ApprovedPath == path
+	})
 }
