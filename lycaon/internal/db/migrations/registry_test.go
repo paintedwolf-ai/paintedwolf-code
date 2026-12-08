@@ -2,7 +2,9 @@ package migrations
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	_ "modernc.org/sqlite"
 	"strings"
@@ -84,7 +86,7 @@ func TestPlanBudgetsEverySkippedMigrationWithoutOverflow(t *testing.T) {
 		{ID: "one", Source: source, Revision: 2, Apply: apply, ScratchBytes: 128},
 		{ID: "two", Source: source, Revision: 3, Apply: apply, ScratchBytes: 256},
 	}
-	registry, err := New(third, []Published{{Baseline: first}, {Baseline: second}}, steps)
+	registry, err := New(third, publishedThrough(second, steps[0]), steps)
 	testutil.FailErr(t, "register budgeted route", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan skipped route", err)
@@ -115,7 +117,7 @@ func TestPlanWriteBytesCountsUndeclaredStepsAsTheWholeStore(t *testing.T) {
 		{ID: "undeclared", Source: source, Revision: 2, Apply: apply},
 		{ID: "bounded", Source: source, Revision: 3, Apply: apply, Writes: bounded},
 	}
-	registry, err := New(third, []Published{{Baseline: first}, {Baseline: second}}, steps)
+	registry, err := New(third, publishedThrough(second, steps[0]), steps)
 	testutil.FailErr(t, "register route", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan route", err)
@@ -209,4 +211,13 @@ func TestDropReleasedEnforcesRegisteredRetirements(t *testing.T) {
 	testutil.FailErr(t, "drop registered column", DropReleased(t.Context(), tx, "retire-step", colRetirement))
 	testutil.FailErr(t, "drop registered table", DropReleased(t.Context(), tx, "retire-step", tblRetirement))
 	testutil.FailErr(t, "commit retirement transaction", tx.Commit())
+}
+
+// publishedThrough publishes first's successor second, reached by step.
+func publishedThrough(second Baseline, step Step) []Published {
+	sum := sha256.Sum256(step.Source)
+	return []Published{
+		{Baseline: Baseline{Revision: 1, Shape: strings.Repeat("a", 64)}},
+		{Baseline: second, Step: step.ID, Checksum: hex.EncodeToString(sum[:])},
+	}
 }
