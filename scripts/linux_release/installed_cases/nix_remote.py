@@ -93,8 +93,8 @@ def select(binding: dict) -> tuple[dict, dict]:
 
 
 SCRIPT = r'''import json, os, pathlib, shlex, socket, subprocess, sys
-nonce, mode = sys.argv[1:]
-fixture = json.loads(pathlib.Path('/etc/paintedwolf-nix-fixture.json').read_text())
+nonce, mode = sys.argv[1:3]
+fixture = json.loads(sys.argv[3]) if len(sys.argv) == 4 else json.loads(pathlib.Path('/etc/paintedwolf-nix-fixture.json').read_text())
 remote = fixture['remote_builder']
 from urllib.parse import urlsplit
 uri = urlsplit(remote['uri'])
