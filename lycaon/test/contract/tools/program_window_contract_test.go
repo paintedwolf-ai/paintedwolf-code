@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -120,6 +121,9 @@ func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
 	if out.Status != 0 || out.SourceWindow == nil {
 		t.Fatalf("generator outcome = %+v", out)
 	}
+	// The overview's settle wait is wall-clock bounded; awaiting the window here
+	// keeps a slow runner from reading before the program settles.
+	tools.AwaitClosingWindows(t.Context(), ledger.Commands.OpenSessionWindows(tc.Identity.ProjectID, tc.Identity.SessionID), time.Hour)
 	tool := &survey.SourceHistoryTool{Boundary: f.Seed.Boundary}
 	raw, err := tool.Run(t.Context(), map[string]any{}, tc)
 	contractcheck.FailErr(t, "source_history()", err)
