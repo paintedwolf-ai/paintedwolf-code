@@ -138,7 +138,13 @@ func cardTitles(mgr *pipelineCheckpointMgr) string {
 		if action := mgr.requests[i].ProposedAction; action != nil {
 			tool = action.Invocation.Tool
 		}
-		titles = append(titles, fmt.Sprintf("%q tool=%s items=%v", plan.Subject.Title, tool, items))
+		var cited []string
+		if decision := mgr.requests[i].Decision; decision != nil {
+			for _, fact := range decision.Cited {
+				cited = append(cited, fact.Key+"="+fact.Value)
+			}
+		}
+		titles = append(titles, fmt.Sprintf("%q tool=%s items=%v cited=%v", plan.Subject.Title, tool, items, cited))
 	}
 	return strings.Join(titles, " | ")
 }
