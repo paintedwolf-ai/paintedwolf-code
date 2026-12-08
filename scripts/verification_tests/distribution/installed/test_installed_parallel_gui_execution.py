@@ -47,6 +47,9 @@ class FakeDesktop:
         return [['AXWindow', self.view or '']]
 
     def labels_within(self, name):
+        if name == 'Stage' and self.view == 'Security scanners' and 'scan' not in self.never:
+            if self.clock() - self.scan_requested >= self.scan_at + 5:
+                return ['No findings reported', 'The last full scan finished just now and reported nothing.']
         if name == 'Project root details' and self.view == 'Files':
             return ['Files', '2,000 indexed' if 'index' not in self.never and self.clock() >= self.index_at else 'Indexing…']
         if name == 'Search results' and self.view == 'Search' and self.query and 'search' not in self.never:
@@ -74,6 +77,15 @@ class WorkloadTests(unittest.TestCase):
         self.assertAlmostEqual(result['scan_complete_ms'], 20000.0)
         self.assertEqual(parallel_workload.summary(result),
                          {'index_ready_ms': 1000.0, 'search_result_ms': 500.0, 'scan_complete_ms': 20000.0})
+
+    def test_a_pass_seen_only_after_it_settled_is_timed_when_observed(self):
+        clock = Clock()
+        desktop = FakeDesktop(clock)
+        desktop.labels = lambda: []
+        result = parallel_workload.measure(desktop, clock=clock, sleep=clock.sleep)
+        self.assertEqual(result['errors'], [])
+        self.assertAlmostEqual(result['scan_complete_ms'], 25000.0)
+        self.assertFalse(parallel_workload.scan_finished('Full scan · 2 of 3 done'))
 
     def test_a_step_that_never_shows_stops_the_workload_with_its_error(self):
         for missing, error in (('index', 'index-count-not-shown'),
