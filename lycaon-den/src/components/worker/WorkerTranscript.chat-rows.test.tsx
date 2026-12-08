@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CitationGrounding, Message, WorkerHistoryResponse, WorkerTask } from "../../api/types.ts";
 import { createTranscriptDisplayProjector } from "../../chat/transcript/projection/transcript-display-projection.ts";
 import type { DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
-import { acceptedReport, asWorkerChildSession, transcriptCatalog } from "../../chat/transcript/testdata/catalog/transcript-catalog.ts";
+import { acceptedReport, asWorkerChildSession, transcriptCatalog } from "../../chat/transcript/test/transcript-catalog.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { TranscriptItemRow } from "../transcript/TranscriptItemRow.tsx";

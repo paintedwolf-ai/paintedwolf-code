@@ -4,7 +4,7 @@ import type { ChatContentReference, Message } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { clearChatContentCache } from "../transcript/content/chat-content-reader.ts";
 import { createTranscriptDisplayProjector } from "../transcript/projection/transcript-display-projection.ts";
-import { asWorkerChildSession, checkInTools, checkInTranscript } from "../transcript/testdata/catalog/transcript-catalog.ts";
+import { asWorkerChildSession, checkInTools, checkInTranscript } from "../transcript/test/transcript-catalog.ts";
 import { readRetainedCheckIn } from "./check-in-args.ts";
 
 const reference = (text: string): ChatContentReference => ({
