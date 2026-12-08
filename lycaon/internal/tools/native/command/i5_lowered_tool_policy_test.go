@@ -103,7 +103,7 @@ func TestI5LoweredToolPolicyOneCardProperty(t *testing.T) {
 		draw := fmt.Sprintf("seed=%d program=%q tool=%s line=%q rules=%v effect=%s directIP=%v", seed, prog.Command, prog.Tool, line, patterns, effect, withDirectIP)
 		cards := mgr.cardCount()
 		if cards > 1 {
-			t.Fatalf("I5 VIOLATION %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
+			t.Errorf("I5 VIOLATION %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
 		}
 		if effect == settings.ApprovalEffectDeny && reached.count(prog.Tool) > 0 && containsPattern(patterns, prog.Tool) {
 			t.Fatalf("%s: denied identity %s ran", draw, prog.Tool)
@@ -129,8 +129,16 @@ func cardTitles(mgr *pipelineCheckpointMgr) string {
 	mgr.mu.Lock()
 	defer mgr.mu.Unlock()
 	titles := make([]string, 0, len(mgr.plans))
-	for _, plan := range mgr.plans {
-		titles = append(titles, plan.Subject.Title)
+	for i, plan := range mgr.plans {
+		items := make([]string, 0, len(plan.Subject.Targets))
+		for _, target := range plan.Subject.Targets {
+			items = append(items, fmt.Sprintf("%s:%v", target.Kind, target.Details["tool"]))
+		}
+		tool := ""
+		if action := mgr.requests[i].ProposedAction; action != nil {
+			tool = action.Invocation.Tool
+		}
+		titles = append(titles, fmt.Sprintf("%q tool=%s items=%v", plan.Subject.Title, tool, items))
 	}
 	return strings.Join(titles, " | ")
 }
