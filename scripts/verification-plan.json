@@ -115,7 +115,14 @@
       "packages": [
         "./..."
       ],
-      "report_all_failures": true
+      "report_all_failures": true,
+      "named_selectors": {
+        "release-candidate-corpus": {
+          "tests": [
+            "TestReleaseCandidateCorpusIdentity"
+          ]
+        }
+      }
     },
     "test:short": {
       "options": [],
@@ -1772,6 +1779,215 @@
       "changes": [
         "updater-native",
         "nativegen-macos"
+      ]
+    }
+  },
+  "ready_drift": {
+    "codegen:wire-enums:check": {
+      "run": [
+        "codegen:wire-enums:check"
+      ],
+      "generator": "./cmd/codegen-wire-enums",
+      "inputs": [
+        "docs/openapi/*",
+        "docs/schemas/events/*",
+        "lycaon-den/src/*.generated.ts",
+        "lycaon/pkg/api/*.generated.go",
+        "lycaon/internal/db/schema.sql"
+      ]
+    },
+    "codegen:web-research-catalog:check": {
+      "run": [
+        "codegen:web-research-catalog:check"
+      ],
+      "generator": "./cmd/codegen-web-research-catalog",
+      "inputs": [
+        "lycaon/config/packs/*/web-research-providers.yaml",
+        "lycaon/internal/webresearch/catalog.go",
+        "lycaon-den/src/settings/web-research-catalog.generated.ts",
+        "docs/openapi/components/schemas/web-search-provider.generated.yaml",
+        "lycaon/pkg/api/webresearch_provider_ids.generated.go"
+      ]
+    },
+    "codegen:contribution-facts:check": {
+      "run": [
+        "codegen:contribution-facts:check"
+      ],
+      "generator": "./cmd/codegen-contribution-facts",
+      "inputs": [
+        "lycaon/internal/contribution/vocabulary.go",
+        "lycaon-den/src/contributions/contribution-facts.generated.ts",
+        "lycaon-den/src/shortcuts/reserved-chords.generated.ts"
+      ]
+    },
+    "codegen:contribution-inventory:check": {
+      "run": [
+        "codegen:contribution-inventory:check"
+      ],
+      "generator": "./cmd/codegen-contribution-inventory",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/platform/contributions/*",
+        "lycaon/internal/theme/*",
+        "lycaon-den/src/contributions/native-ui-handlers.generated.ts",
+        "lycaon-den/src/contributions/stock-frame.generated.ts"
+      ]
+    },
+    "codegen:theme-tokens:check": {
+      "run": [
+        "codegen:theme-tokens:check"
+      ],
+      "generator": "./cmd/codegen-theme-tokens",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/platform/contributions/themes/*",
+        "lycaon/internal/theme/*",
+        "lycaon-den/src/tokens.generated.css",
+        "lycaon-den/src/components/source/editor/codemirror-highlight.generated.ts",
+        "lycaon-den/src/contributions/theme-vocabulary.generated.ts",
+        "docs/schemas/theme-unit.schema.json",
+        "docs/theme-tokens.md"
+      ]
+    },
+    "codegen:den-fonts:check": {
+      "run": [
+        "codegen:den-fonts:check"
+      ],
+      "generator": "./cmd/codegen-den-fonts",
+      "inputs": [
+        "lycaon/internal/browser/designkit/*",
+        "lycaon-den/fonts.yaml",
+        "lycaon-den/src/fonts/*.generated.*",
+        "lycaon-den/public/fonts/*"
+      ]
+    },
+    "codegen:client-notices:check": {
+      "run": [
+        "codegen:client-notices:check"
+      ],
+      "generator": "./cmd/codegen-client-notices",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/platform/host/client-notices/*",
+        "lycaon/config/packs/painted-wolf/platform/host/user-notices/*",
+        "lycaon/internal/clientnotice/*",
+        "lycaon-den/src/notices/client-notices.generated.ts",
+        "lycaon/pkg/api/notice_codes.generated.go",
+        "docs/openapi/components/schemas/notice-code.generated.yaml"
+      ]
+    },
+    "codegen:host-markers:check": {
+      "run": [
+        "codegen:host-markers:check"
+      ],
+      "generator": "./cmd/codegen-host-markers",
+      "inputs": [
+        "lycaon/internal/hostmarker/*",
+        "lycaon/internal/session/workercompletion/leg_status.go",
+        "lycaon-den/src/chat/host-markers.generated.ts"
+      ]
+    },
+    "codegen:detection-packs:check": {
+      "run": [
+        "codegen:detection-packs:check"
+      ],
+      "generator": "./cmd/codegen-detection-packs",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/security/host/detection-pack-upstream/*",
+        "lycaon/config/packs/painted-wolf/security/host/detection-packs/*"
+      ]
+    },
+    "codegen:tool-command-equivalence:check": {
+      "run": [
+        "codegen:tool-command-equivalence:check"
+      ],
+      "generator": "./cmd/codegen-tool-command-equivalence",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/platform/tools/*",
+        "lycaon/internal/toolcontract/*"
+      ]
+    },
+    "codegen:guidance-registry:check": {
+      "run": [
+        "codegen:guidance-registry:check"
+      ],
+      "generator": "./cmd/codegen-guidance-registry",
+      "inputs": [
+        "lycaon/config/packs/*",
+        "schemas/guidance_registry.json",
+        "lycaon/internal/prompts/reader_facts.generated.go"
+      ]
+    },
+    "codegen:native-tool-contracts:check": {
+      "run": [
+        "codegen:native-tool-contracts:check"
+      ],
+      "generator": "./cmd/codegen-native-tool-contracts",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
+        "lycaon/internal/nativemanifest/*",
+        "schemas/agent-public-retirements.json",
+        "lycaon/internal/settings/approval_tiers.generated.go",
+        "lycaon/internal/toolcontract/contracts.generated.go"
+      ]
+    },
+    "codegen:worker-branch-tools:check": {
+      "run": [
+        "codegen:worker-branch-tools:check"
+      ],
+      "generator": "./cmd/codegen-worker-branch-tools",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
+        "lycaon/internal/nativemanifest/*",
+        "lycaon/internal/tools/worker_branch_tools.generated.go"
+      ]
+    },
+    "codegen:approval-explanations:check": {
+      "run": [
+        "codegen:approval-explanations:check"
+      ],
+      "generator": "./cmd/codegen-approval-explanations",
+      "inputs": [
+        "lycaon/config/packs/*/approvals/*",
+        "lycaon/internal/approvals/*",
+        "lycaon/internal/settings/approval_tiers.generated.go",
+        "lycaon/internal/settings/reversibility.go"
+      ]
+    },
+    "codegen:tool-presentation:check": {
+      "run": [
+        "codegen:tool-presentation:check"
+      ],
+      "generator": "./cmd/codegen-tool-presentation",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/platform/tools/*",
+        "lycaon-den/src/chat/tool/tool-presentation.generated.ts",
+        "lycaon/internal/toolpresentation/visibility.generated.go"
+      ]
+    },
+    "codegen:den-types:check": {
+      "run": [
+        "codegen:den-types:check"
+      ],
+      "generator": "./cmd/codegen-operations",
+      "inputs": [
+        "docs/openapi.yaml",
+        "lycaon-den/package.json",
+        "lycaon-den/src/api/types.ts",
+        "lycaon-den/src/api/operations.generated.ts",
+        "lycaon/internal/api/operations.generated.go",
+        "lycaon/pkg/api/types.generated.go"
+      ]
+    },
+    "release-candidate-corpus": {
+      "run": [
+        "test:digest",
+        "--",
+        "./test/contract/release",
+        "--named-tests",
+        "test:digest/release-candidate-corpus"
+      ],
+      "inputs": [
+        "VERSION",
+        "lycaon/internal/db/*",
+        "lycaon/testdata/upgrade-corpus/*"
       ]
     }
   },
