@@ -200,12 +200,12 @@ func TestConvergedWorkCountsOneFlushPerBatch(t *testing.T) {
 		})
 		t.Cleanup(func() { c.close(t.Context()) })
 		root := RootSpec{ID: "root", WorkspaceID: "ws", Path: t.TempDir()}
-		flushes, paths := ConvergedWork()
+		flushes, paths := feedWork.Count("change_flushes"), feedWork.Count("changes_flushed")
 		for i := range 32 {
 			c.queue(t.Context(), root, fmt.Sprintf("churn-%d.txt", i))
 		}
 		<-flushed
-		afterFlushes, afterPaths := ConvergedWork()
+		afterFlushes, afterPaths := feedWork.Count("change_flushes"), feedWork.Count("changes_flushed")
 		if afterFlushes-flushes != 1 || afterPaths-paths != 32 {
 			t.Fatalf("32 changed paths counted %d flushes and %d paths, want 1 and 32", afterFlushes-flushes, afterPaths-paths)
 		}

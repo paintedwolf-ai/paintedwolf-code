@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // ReaperCommand is the argument that runs the engine binary as the companion
@@ -62,17 +62,15 @@ func trackPID(kind byte, id int) func() {
 	return trackIncarnation(kind, inc)
 }
 
-var processLaunches atomic.Int64
-
-// ProcessLaunches counts child processes registered with the reaper since the
-// engine started; every launch registers its process or group as it starts.
-func ProcessLaunches() int64 { return processLaunches.Load() }
+// processLaunches counts each child registered with the reaper; every launch
+// registers its process or group as it starts.
+var processLaunches = workcount.For("process")
 
 func trackIncarnation(kind byte, inc osprocess.Incarnation) func() {
 	if inc.PID <= 0 {
 		return func() {}
 	}
-	processLaunches.Add(1)
+	processLaunches.Inc("launches")
 	addPayload := strconv.Itoa(inc.PID)
 	if inc.Start > 0 {
 		addPayload = fmt.Sprintf("%d:%d", inc.PID, inc.Start)

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/workcount"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,6 +58,7 @@ func (s *Handler) HandleSearch(w http.ResponseWriter, r *http.Request) {
 			s.responses.InternalError(w, r, err)
 			return
 		}
+		searchWork.Inc("pages")
 		httpio.WriteJSON(w, http.StatusOK, page)
 		return
 	}
@@ -88,8 +90,12 @@ func (s *Handler) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	searchWork.Inc("queries")
 	httpio.WriteJSON(w, http.StatusOK, page)
 }
+
+// searchWork counts fresh queries and retained cursor pages served.
+var searchWork = workcount.For("search")
 
 // writeSearchError exposes structured query failures.
 func (s *Handler) writeSearchError(w http.ResponseWriter, r *http.Request, err error) {

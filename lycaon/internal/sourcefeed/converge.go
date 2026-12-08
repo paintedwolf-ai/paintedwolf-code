@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const (
@@ -189,21 +191,15 @@ func (c *changeConverger) fire(ctx context.Context, generation uint64) {
 	c.publish(ctx, changes)
 }
 
-// Flushes and the paths they carried since the process started.
-var convergedFlushes, convergedPaths atomic.Int64
-
-// ConvergedWork reports how many batched flushes external changes produced
-// and how many paths those flushes carried.
-func ConvergedWork() (flushes, paths int64) {
-	return convergedFlushes.Load(), convergedPaths.Load()
-}
+// feedWork counts batched flushes of external changes and the paths they carried.
+var feedWork = workcount.For("source_feed")
 
 func (c *changeConverger) publish(ctx context.Context, changes pendingExternalBatch) {
 	if (len(changes.changes) == 0 && !changes.resync && !changes.headMoved) || c.flush == nil {
 		return
 	}
-	convergedFlushes.Add(1)
-	convergedPaths.Add(int64(len(changes.changes)))
+	feedWork.Inc("change_flushes")
+	feedWork.Add("changes_flushed", int64(len(changes.changes)))
 	c.flush(ctx, changes)
 }
 
