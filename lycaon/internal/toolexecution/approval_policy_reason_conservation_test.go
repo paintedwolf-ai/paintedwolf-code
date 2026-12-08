@@ -523,7 +523,8 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 				default:
 					args["command"] = fmt.Sprintf("f() { %s; }; f", inner)
 				}
-				loweredTool = prog.Tool
+				// The stage runs as the identity the harness registry admits.
+				loweredTool = tools.NewDefaultRegistry().ProgramStageTool(prog.Tool, prog.Command)
 				if loweredTool != "" && loweredTool != toolName {
 					policyIdentities = append(policyIdentities, loweredTool)
 				}

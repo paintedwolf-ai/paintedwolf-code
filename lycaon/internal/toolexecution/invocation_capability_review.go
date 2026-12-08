@@ -442,10 +442,11 @@ func collectPreInvokeApprovals(
 				// Before the run, a stage is refused only by a deny rule; every
 				// other refusal is the stage's own, made when it is reached, so
 				// earlier stages still run and the refusal keeps its attribution.
+				// A profile refusal precedes the rules, so they are asked apart.
 				if stage && policyErr != nil {
 					var reject *toolrejection.ToolReject
 					if errors.As(policyErr, &reject) && reject.Code != hitl.CodeApprovalRuleDenied {
-						return nil
+						return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 					}
 				}
 				review, cErr := collect(policyErr)
