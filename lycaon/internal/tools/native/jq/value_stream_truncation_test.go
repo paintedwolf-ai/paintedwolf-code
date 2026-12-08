@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"testing/iotest"
 )
 
 // Every proper prefix of a composite or string document ends inside a value;
 // the same prefix followed by a byte JSON never accepts is malformed instead.
+// Structural bytes appear only outside the documents' strings, so trailing
+// whitespace after one is outside any token.
 func TestValueStreamSeparatesTruncationFromMalformedInput(t *testing.T) {
 	documents := []string{
 		`{"a":[1,"b",true,null,{"c":-2.5e3}],"d":{}}`,
@@ -25,7 +28,11 @@ func TestValueStreamSeparatesTruncationFromMalformedInput(t *testing.T) {
 		for cut := 1; cut < len(document); cut++ {
 			prefix := document[:cut]
 			for name, reader := range readers {
-				for _, tail := range []string{"", " \n\t"} {
+				tails := []string{""}
+				if strings.ContainsRune("{[,:", rune(prefix[len(prefix)-1])) {
+					tails = append(tails, " \n\t")
+				}
+				for _, tail := range tails {
 					_, err := NewValueStream(reader([]byte(prefix + tail))).Decode()
 					if !errors.Is(err, io.ErrUnexpectedEOF) {
 						t.Fatalf("%s %q: err = %v, want io.ErrUnexpectedEOF", name, prefix+tail, err)
