@@ -97,11 +97,8 @@ type DiffToolPage struct {
 	MaxBytes int
 }
 
-// MarshalDiffToolResponse encodes a git_diff page or structured failure.
-func MarshalDiffToolResponse(resp DiffToolResponse, err error) (string, error) {
-	if err != nil {
-		return MarshalToolFailure(err)
-	}
+// MarshalDiffToolResponse encodes a git_diff page.
+func MarshalDiffToolResponse(resp DiffToolResponse) (string, error) {
 	resp.Available = true
 	if resp.Files == nil {
 		resp.Files = []DiffToolEntry{}

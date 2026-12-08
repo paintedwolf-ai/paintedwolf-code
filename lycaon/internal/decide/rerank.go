@@ -48,13 +48,13 @@ type Outcome struct {
 type AbstainReason string
 
 const (
-	AbstainCandidateMismatch AbstainReason = AbstainCandidateMismatch
+	AbstainCandidateMismatch AbstainReason = "candidate mismatch"
 	AbstainSiteDisabled      AbstainReason = "site disabled"
 	AbstainEngineUnavailable AbstainReason = "engine unavailable"
-	AbstainHeadNotLoaded     AbstainReason = AbstainHeadNotLoaded
-	AbstainNoTask            AbstainReason = AbstainNoTask
-	AbstainNothingToRank     AbstainReason = AbstainNothingToRank
-	AbstainTooSlow           AbstainReason = AbstainTooSlow
+	AbstainHeadNotLoaded     AbstainReason = "head not loaded"
+	AbstainNoTask            AbstainReason = "no task"
+	AbstainNothingToRank     AbstainReason = "nothing to rank"
+	AbstainTooSlow           AbstainReason = "engine too slow for the deadline"
 	AbstainEngineDisabled    AbstainReason = "engine disabled"
 	AbstainDeadline          AbstainReason = "deadline exceeded"
 	AbstainCanceled          AbstainReason = "canceled"
