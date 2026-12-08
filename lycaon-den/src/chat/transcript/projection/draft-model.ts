@@ -6,8 +6,10 @@ export function isCoordinatorDraftMessage(msg: { kind?: string }): boolean {
 }
 
 /**
- * An assistant row still open on the draft rail: the host stamps `live` on every
- * coordinator slot row, and a draft row without a settled status is undecided.
+ * Den's one definition of an assistant row still open on the draft rail; the
+ * transcript gate, the coordinator slot and live announcements import it. The
+ * host stamps `live` on every coordinator slot row, and a draft row without a
+ * settled status is undecided.
  */
 export function isCoordinatorDraftWire(
   msg: Pick<Message, "role" | "draft_status" | "kind">,
