@@ -189,6 +189,17 @@ func (o GitTransportObservation) Clone() GitTransportObservation {
 	return out
 }
 
+// OutsideSandbox reports whether host transport mediation, not the sandbox
+// boundary, ended the transport, so no sandbox capability changes the outcome.
+func (c GitTransportCause) OutsideSandbox() bool {
+	switch c {
+	case GitTransportCauseSetupFailed, GitTransportCauseLeaseEnded, GitTransportCauseEndpointDenied, GitTransportCauseInvalidRequest:
+		return true
+	default:
+		return false
+	}
+}
+
 // PreAuthFailure reports whether host mediation failed before an upstream SSH stream opened.
 func (c GitTransportCause) PreAuthFailure() bool {
 	switch c {
@@ -260,6 +271,17 @@ const (
 	SSHFailureAgentUnavailable    SSHFailureCause = "agent_unavailable"
 	SSHFailurePublicKeyRejected   SSHFailureCause = "publickey_rejected"
 )
+
+// OutsideSandbox reports whether the cause is an SSH trust or authentication
+// failure that no sandbox capability changes.
+func (c SSHFailureCause) OutsideSandbox() bool {
+	switch c {
+	case SSHFailureHostKeyChanged, SSHFailureHostKeyUnverified, SSHFailureAgentUnavailable, SSHFailurePublicKeyRejected:
+		return true
+	default:
+		return false
+	}
+}
 
 // SSHRecoveryObservation records evidenced SSH trust and signing facts for one stage.
 type SSHRecoveryObservation struct {

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -186,6 +187,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"refused_listen_ports":                strList(gc.Refusals.RefusedListenPorts),
 		"refused_signals":                     strList(gc.Refusals.RefusedSignals),
 		"unsandboxed_refusals":                strList(gc.Refusals.UnsandboxedRefusals),
+		"refused_capability_families":         gc.Refusals.RefusedCapabilityFamilies(),
 		"worktree_stale_paths":                strList(gc.Source.WorktreeStalePaths),
 		"worktree_leftover_paths":             strList(gc.Source.WorktreeLeftoverPaths),
 		"worktree_conflict_paths":             strList(gc.Source.WorktreeConflictPaths),
@@ -286,6 +288,7 @@ func executionActivation(gc *GuardContext) map[string]any {
 		"process_running":                  gc.Execution.ProcessRunning,
 		"settled_processes":                gc.Execution.SettledProcesses,
 		"git_transport_cause":              gc.Execution.GitTransportCause,
+		"git_transport_outside_sandbox":    confine.GitTransportCause(gc.Execution.GitTransportCause).OutsideSandbox(),
 		"git_transport_stage":              gc.Execution.GitTransportStage,
 		"git_transport_destination":        gc.Execution.GitTransportDestination,
 		"git_transport_port":               gc.Execution.GitTransportPort,
@@ -297,6 +300,7 @@ func executionActivation(gc *GuardContext) map[string]any {
 		"completed_stages":                 strList(gc.Execution.CompletedStages),
 		"gh_credential_store_refused":      gc.Execution.GHCredentialStoreRefused,
 		"ssh_failure_cause":                gc.Execution.SSHFailureCause,
+		"ssh_failure_outside_sandbox":      confine.SSHFailureCause(gc.Execution.SSHFailureCause).OutsideSandbox(),
 		"ssh_stage":                        gc.Execution.SSHStage,
 		"ssh_destination":                  gc.Execution.SSHDestination,
 		"ssh_trust_path":                   gc.Execution.SSHTrustPath,
@@ -388,4 +392,3 @@ func strList(s []string) []string {
 	}
 	return s
 }
-

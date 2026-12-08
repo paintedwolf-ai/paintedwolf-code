@@ -53,6 +53,25 @@ host_anchors:
   - credential.assignment
   - tool.rejected
 
+# The lifecycle stage of every local anchor: rules evaluate and render with
+# the stage of their anchor.
+anchor_stages:
+  tool.pre_invoke: pre_invoke
+  coordinator.pre_invoke: pre_invoke
+  session.pre_invoke: pre_invoke
+  tool.handler: tool_handler
+  tool.rejected: tool_handler
+  tool.post_invoke: post_tool
+  coordinator.post_turn: post_turn
+  coordinator.closeout_check: post_turn
+  coordinator.mid_turn_note: post_turn
+  worker.finalize: finalize
+  worker.report_check: finalize
+  content.input: pre_invoke
+  content.output: pre_invoke
+  content.tool_result: pre_invoke
+  credential.assignment: pre_invoke
+
 profiles:
   - filesystem
   - content-safety
@@ -312,6 +331,9 @@ host_facts:
  - name: paintedwolf.unsandboxed_refusals
    type: list<string>
    observation: Operations the kernel refused the invocation's processes that no sandbox capability admits, as operation, target, and process; empty when none.
+ - name: paintedwolf.refused_capability_families
+   type: int
+   observation: How many capability families the sandbox refused on this call (read grants, write grants, the credential store, unsandboxed execution, ports, signals, sockets); each family has its own capability request.
  - name: paintedwolf.worktree_stale_paths
    type: list<string>
    observation: Agent-policy files, relative to the write root, whose Git index entry the command changed while the worktree kept the clean content it had before; empty when the index did not change or no Git repository applies.
@@ -510,6 +532,9 @@ host_facts:
  - name: paintedwolf.git_transport_cause
    type: string
    observation: Verified host transport mediation outcome for a failed network Git execution, or empty when none failed.
+ - name: paintedwolf.git_transport_outside_sandbox
+   type: bool
+   observation: Whether host transport mediation, not the sandbox boundary, ended the Git transport (confine.GitTransportCause.OutsideSandbox), so no sandbox capability changes the outcome.
  - name: paintedwolf.git_transport_stage
    type: string
    observation: Transport mediation stage recorded on the failing network Git execution.
@@ -543,6 +568,9 @@ host_facts:
  - name: paintedwolf.ssh_failure_cause
    type: string
    observation: Host-evidenced SSH trust or signing failure cause for the failing SSH stage, or empty when none applies.
+ - name: paintedwolf.ssh_failure_outside_sandbox
+   type: bool
+   observation: Whether the SSH failure cause is a trust or authentication failure that no sandbox capability changes (confine.SSHFailureCause.OutsideSandbox).
  - name: paintedwolf.ssh_stage
    type: string
    observation: Command line of the failing SSH stage.

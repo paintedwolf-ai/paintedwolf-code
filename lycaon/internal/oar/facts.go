@@ -1,6 +1,7 @@
 package oar
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -17,6 +18,14 @@ var (
 	declaredFactProfiles = buildDeclaredFacts(func(d factDecl) string { return d.profile })
 	bareFactTiers        = buildFactTiers()
 )
+
+// requireDeclaredProvider refuses a provider keyed by anything but a declared
+// fact's published name; Ensure looks providers up by that name only.
+func requireDeclaredProvider(name string) {
+	if _, ok := declaredFactTypes[name]; !ok {
+		panic(fmt.Sprintf("[OAR-FACT-15] fact provider names %q, which is not a declared fact", name))
+	}
+}
 
 func buildCatalogueFacts() map[string]struct{} {
 	out := make(map[string]struct{}, len(factDecls)+len(observationFns))

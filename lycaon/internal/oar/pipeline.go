@@ -366,6 +366,7 @@ func (p *GuardPipeline) applyOnError(ctx context.Context, r *Rule, gc *GuardCont
 
 // SetFactProvider binds a lazily produced host observation to its declared fact.
 func (p *GuardPipeline) SetFactProvider(name string, provider FactProvider) {
+	requireDeclaredProvider(name)
 	if p.factProviders == nil {
 		p.factProviders = map[string]FactProvider{}
 	}

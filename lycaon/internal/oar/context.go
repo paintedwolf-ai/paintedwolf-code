@@ -123,11 +123,12 @@ func NewGuardContext() *GuardContext {
 	}
 }
 
-// RegisterProvider registers a lazy fact provider by catalogue name.
+// RegisterProvider registers a lazy fact provider by published fact name.
 func (gc *GuardContext) RegisterProvider(name string, p FactProvider) {
-	if gc == nil || name == "" || p == nil {
+	if gc == nil || p == nil {
 		return
 	}
+	requireDeclaredProvider(name)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.providers == nil {

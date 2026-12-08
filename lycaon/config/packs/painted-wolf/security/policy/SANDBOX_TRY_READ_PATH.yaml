@@ -8,9 +8,9 @@ selector:
   tools:
     - command
     - verify
-requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_read_path, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_multiple_read_grants, paintedwolf.refused_read_grants, paintedwolf.refused_read_paths, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.ssh_failure_cause, paintedwolf.ssh_probed_paths]
+requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_read_path, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_multiple_read_grants, paintedwolf.refused_read_grants, paintedwolf.refused_read_paths, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.ssh_failure_outside_sandbox, paintedwolf.ssh_probed_paths]
 when: >-
-  paintedwolf.confine_applied && !(paintedwolf.ssh_failure_cause in ["host_key_changed", "host_key_unverified", "agent_unavailable", "publickey_rejected"]) && size(paintedwolf.refused_read_grants) > 0 && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)
+  paintedwolf.confine_applied && !paintedwolf.ssh_failure_outside_sandbox && size(paintedwolf.refused_read_grants) > 0 && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox

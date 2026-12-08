@@ -2971,7 +2971,7 @@
       "branch_instruction": "Do not discard the source through another command without recovery approval.",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "Deleting {{ paintedwolf.path }} without recovery needs approval."
+      "summary": "Removing {{ paintedwolf.path }} without recovery needs approval."
     },
     "SOURCE_VERSION_BASE_MISMATCH": {
       "branch_instruction": "Branch on Code.",

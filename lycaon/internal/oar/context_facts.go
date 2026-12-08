@@ -185,6 +185,28 @@ type RefusalsFacts struct {
 	UnsandboxedRefusals        []string
 }
 
+// RefusedCapabilityFamilies counts the capability families the sandbox
+// refused on this call: read grants, write grants, the credential store,
+// unsandboxed execution, ports, signals, and sockets. Each family has its own
+// capability request.
+func (r RefusalsFacts) RefusedCapabilityFamilies() int64 {
+	var n int64
+	for _, refused := range []bool{
+		len(r.RefusedReadGrants) > 0,
+		len(r.OrdinaryWriteGrants) > 0,
+		len(r.RefusedCredentialStorePaths) > 0,
+		len(r.UnsandboxedRefusals) > 0,
+		len(r.RefusedListenPorts) > 0 || len(r.RefusedConnectPorts) > 0,
+		len(r.RefusedSignals) > 0,
+		len(r.RefusedSocketPaths) > 0 || r.OwnSocketReferenceAvailable,
+	} {
+		if refused {
+			n++
+		}
+	}
+	return n
+}
+
 type SourceFacts struct {
 	WorktreeStalePaths        []string
 	WorktreeLeftoverPaths     []string
