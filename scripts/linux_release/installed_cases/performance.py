@@ -497,13 +497,16 @@ def idle_limits() -> dict:
 
 
 # The soak and recovery are judged in counts compared within one run, so a
-# slower or busier runner moves both sides: per-turn engine wakeups and CPU
-# ticks must not grow with the turn count, the recovery window must return to
-# the wakeups of the identical idle window before the soak, and it must do no
-# more engine work than one soak turn. Recovery CPU percent and wakeup rates
-# are evidence only.
+# slower or busier runner moves both sides. Per-turn engine wakeups and CPU
+# ticks must not grow with the turn count. The recovery window starts with the
+# engine's response to the last turn's deletions, so its work beyond the idle
+# window is judged against one turn's work, and its second half must match
+# the second half of the identical idle window. Recovery CPU percent and
+# wakeup rates are evidence only.
 SOAK_WORK_LIMITS = {'soak.engine_wakeups_turn_growth': 2.0, 'soak.engine_cpu_ticks_turn_growth': 2.0,
-                    'recovery.engine_wakeups_over_idle': 2.0, 'recovery.engine_cpu_ticks_over_turn': 1.0}
+                    'recovery.engine_wakeups_excess_over_turn': 0.25,
+                    'recovery.engine_wakeups_second_half_over_idle': 2.0,
+                    'recovery.engine_cpu_ticks_over_turn': 1.0}
 
 
 def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
@@ -513,9 +516,16 @@ def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
     if min(wakeups[:2]) <= 0 or min(ticks[:2]) <= 0 or idle['engine_wakeups'] <= 0:
         raise ValueError('performance soak observed no engine work to compare')
     recovery_ticks = recovery['samples'][-1]['cpu_ticks'] - recovery['samples'][0]['cpu_ticks']
+
+    def second_half(window: dict) -> int:
+        rows = window['samples']
+        return rows[-1]['engine_thread_wakeups'] - rows[len(rows) // 2]['engine_thread_wakeups']
+
     return {'soak.engine_wakeups_turn_growth': wakeups[-1] / min(wakeups[:2]),
             'soak.engine_cpu_ticks_turn_growth': ticks[-1] / min(ticks[:2]),
-            'recovery.engine_wakeups_over_idle': recovery['engine_wakeups'] / idle['engine_wakeups'],
+            'recovery.engine_wakeups_excess_over_turn':
+                max(0, recovery['engine_wakeups'] - idle['engine_wakeups']) / statistics.median(wakeups),
+            'recovery.engine_wakeups_second_half_over_idle': second_half(recovery) / max(1, second_half(idle)),
             'recovery.engine_cpu_ticks_over_turn': recovery_ticks / statistics.median(ticks)}
 
 
@@ -547,6 +557,7 @@ def _idle_window(root_pid: int, identity: dict) -> dict:
     wakeups = [(thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid']))]
     for index in range(IDLE_SAMPLES):
         rows.append(tree_resources(root_pid, identity))
+        rows[-1]['engine_thread_wakeups'] = thread_wakeups(identity['pid'])
         if index < IDLE_SAMPLES - 1:
             time.sleep(1)
     wakeups.append((thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid'])))
