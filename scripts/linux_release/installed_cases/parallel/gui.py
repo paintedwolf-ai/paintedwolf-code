@@ -6,6 +6,7 @@ import tempfile
 import time
 
 from . import analogs, workload
+from .. import engine_work
 from ..app import InstalledApp
 from ..desktop_ui import DesktopUI, interactive_window, retry_inventory
 from ..process import run
@@ -146,6 +147,8 @@ class AtspiSurface:
 def parallel_samples_gui(binding: dict) -> dict:
     """Open a 2,000-file project in the installed app and run the shared workload through its UI."""
     app = InstalledApp(binding)
+    snapshot_settings = engine_work.enable_snapshot()
+    work = None
     with tempfile.TemporaryDirectory(prefix='pw-perf-parallel-gui-') as directory:
         fixture = Path(directory).resolve() / 'fixture'
         digest = workload.write_fixture(fixture)
@@ -154,6 +157,10 @@ def parallel_samples_gui(binding: dict) -> dict:
                 window = interactive_window(app)
                 with DesktopUI(app) as ui:
                     onboarding = dismiss_first_run_gate(ui)
+                try:
+                    opened_work, work = engine_work.read(), engine_work.read
+                except CaseUnavailable as error:
+                    unread = str(error)
                 opened = run(app.binding, 'pw', ['open', str(fixture)], timeout=60)
                 if opened['exit_code'] or opened['timed_out'] or opened['output_limit']:
                     raise CaseFailed('installed CLI refused the parallel workload project')
@@ -163,11 +170,18 @@ def parallel_samples_gui(binding: dict) -> dict:
                         raise CaseUnavailable('installed GUI did not register the parallel workload project')
                     time.sleep(0.1)
                 with DesktopUI(app) as ui:
-                    result = workload.measure(AtspiSurface(ui))
+                    result = workload.measure(AtspiSurface(ui), work=work)
                 if not result['errors']:
                     result['scan_ledger'] = scan_ledger(app, fixture)
                     result['index_stores'] = analogs.index_stores(Path.home() / '.config/paintedwolf')
+                    if work is not None:
+                        result['engine_work'] = analogs.engine_work(
+                            opened_work, work(), result.pop('search_snapshots'),
+                            project_for_owned_root(app, fixture)['root_id'])
+                    else:
+                        result['engine_work_unread'] = unread
         finally:
             app.stop()
+            engine_work.disable_snapshot(snapshot_settings)
     return {**result, 'summary': workload.summary(result), 'fixture_sha256': digest,
             'interactive_window': window, 'onboarding': onboarding, 'app': app.observations}

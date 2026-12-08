@@ -777,16 +777,18 @@ def workflow_and_parallel_samples(binding: dict) -> tuple[dict, dict]:
             'unavailable': str(error), 'observations': getattr(error, 'observations', None)}
         return observations, streams
     measured = parallel['summary']
-    # A ceiling stays in force while any cause it catches has no analog (decision 271).
-    failures = [{'metric': f'parallel.{key}', 'measured': value, 'absolute_limit': ceilings[key]}
-                for key, value in measured.items() if value is None or value > ceilings[key]]
+    coverage = parallel_analogs.covered(parallel)
+    open_causes = parallel_analogs.ceilings_in_force(coverage)
+    # A ceiling stays in force while any cause it catches has no analog read this run (decision 271).
+    failures = [{'metric': f'parallel.{key}', 'measured': value, 'absolute_limit': ceilings[key],
+                 'open_causes': open_causes[key]}
+                for key, value in measured.items() if open_causes[key] and (value is None or value > ceilings[key])]
     if parallel['errors']:
         failures.append({'metric': 'parallel.completion', 'errors': parallel['errors']})
     failures.extend(parallel_analogs.judge(parallel))
-    coverage = parallel_analogs.covered(parallel)
     observations['parallel_index_search_scan'] = {
         **parallel, 'parallel_limits': ceilings, 'analog_coverage': coverage,
-        'open_causes': parallel_analogs.OPEN_CAUSES, 'failures': failures}
+        'open_causes': open_causes, 'failures': failures}
     observations['failures'] = [*(observations.get('failures') or []), *failures]
     remaining = [item for item in observations['remaining_requirements'] if item != 'parallel-index-search-scan']
     remaining.extend(f'parallel-analog-unread:{name}' for name, read in coverage.items() if not read)

@@ -85,19 +85,19 @@ def _count(work: dict, family: str, name: str) -> int:
     return work.get(family, {}).get(name, 0)
 
 
-# Den reads the index summary once on load and once per coverage change of a walk: start, first
-# readable generation and final generation.
-INDEX_READS_PER_WALK = 3
+# Den reads the index summary once on open and once per coverage event; a cold walk sends at most
+# three (pass started, first readable generation, final generation) and Den polls on no timer.
+COVERAGE_EVENTS_PER_WALK = 3
 
 
 def judge_index(work: dict, root_id: str) -> list[dict]:
-    """The index window: one full walk of the new root, reads only on coverage changes, no write waits."""
+    """The index window: one full walk of the new root, one summary read per coverage event, no write waits."""
     failures = []
     walks = {kind: _count(work, f'catalog_walks_{kind}', root_id) for kind in ('started', 'completed', 'full')}
     if walks != {'started': 1, 'completed': 1, 'full': 1}:
         failures.append({'analog': 'index.repeated-or-missing-walk', 'walks': walks})
     reads = _count(work, 'api_requests', 'getProjectSourceIndex')
-    if reads > 1 + INDEX_READS_PER_WALK * walks['started']:
+    if reads > 1 + COVERAGE_EVENTS_PER_WALK * walks['started']:
         failures.append({'analog': 'index.status-polls', 'reads': reads, 'walks': walks['started']})
     waited = _count(work, 'catalog_write_admissions', 'waited')
     if waited:
