@@ -585,44 +585,18 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			}
 		}
 
-		// 1. Approve path: at most 1 card, handler runs, pre-approved hops and
-		// lowered native tool-policy checks raise 0 cards, and chat-rung
-		// approvals install path grants.
+		// 1. Approve path: at most 1 card, handler runs, pre-approved hops
+		// raise 0 cards, and chat-rung approvals install path grants. Reached
+		// stages run through the real dispatcher in the command package's
+		// TestI5LoweredToolPolicyOneCardProperty.
 		h := newUA06Harness(t, rules)
 		h.readDenyPaths = readDenyPaths
 		h.mgr.chooseRung = chooseRung
 		handlerRan := false
-		var loweredArgs map[string]any
-		if loweredTool != "" && loweredTool != toolName {
-			cmdLine, _ := args["command"].(string)
-			res, resErr := commandprogram.ResolveNativeOperations(t.Context(), cmdLine)
-			if resErr != nil {
-				t.Fatalf("seed=%d iter=%d ResolveNativeOperations(%q): %v", seed, iter, cmdLine, resErr)
-			}
-			for _, op := range res.Operations {
-				if op.Tool == loweredTool {
-					loweredArgs = op.Args
-					break
-				}
-			}
-			if loweredArgs == nil {
-				t.Fatalf("seed=%d iter=%d ResolveNativeOperations(%q) missed lowered tool %q", seed, iter, cmdLine, loweredTool)
-			}
-			testutil.FailErr(t, "register "+loweredTool, h.registry.Register(loweredTool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-				return "lowered-ok", nil
-			}))
-		}
 		testutil.FailErr(t, "register "+toolName, h.registry.Register(toolName, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 			handlerRan = true
 			if withDirectIP && !withHostExec && !tc.Direct.DirectIPAuthorized {
 				return "", fmt.Errorf("expected direct_ip authorized on handler")
-			}
-			if loweredTool != "" && loweredTool != toolName {
-				childTC := tc
-				childTC.Execution = tools.InvocationExecution{}
-				if _, loweredErr := h.executor.Invoke(ctx, loweredTool, loweredArgs, childTC); loweredErr != nil {
-					return "", fmt.Errorf("lowered %s in-run invoke failed: %w", loweredTool, loweredErr)
-				}
 			}
 			if len(inRunHopURLs) > 0 {
 				hopCtx := egressgate.WithReviewedRecipients(ctx)
