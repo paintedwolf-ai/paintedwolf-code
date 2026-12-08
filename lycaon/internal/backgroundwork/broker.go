@@ -8,6 +8,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // Priority orders work from user-visible latency to speculative background work.
@@ -142,6 +144,12 @@ func processCPUCapacity() int {
 	return capacity
 }
 
+// Grants per resource, and those not given when first requested.
+var (
+	brokerAcquired = workcount.For("broker_acquired")
+	brokerWaited   = workcount.For("broker_waited")
+)
+
 // Process returns the host-wide admission broker.
 func Process() *Broker { return process }
 
@@ -167,6 +175,7 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 		w.deadline = time.AfterFunc(req.MaxWait, func() { b.expire(w) })
 	}
 	b.dispatchLocked()
+	immediate := w.granted
 	b.mu.Unlock()
 
 	select {
@@ -189,6 +198,12 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 		}
 	}
 	b.stopDeadline(w)
+	for _, resource := range req.Resources {
+		brokerAcquired.Inc(string(resource))
+		if !immediate {
+			brokerWaited.Inc(string(resource))
+		}
+	}
 
 	var once sync.Once
 	return func() {

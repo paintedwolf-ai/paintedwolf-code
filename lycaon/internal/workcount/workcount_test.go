@@ -1,0 +1,87 @@
+package workcount
+
+import (
+	"testing"
+	"time"
+)
+
+func TestFamiliesCountByKeyAndSnapshot(t *testing.T) {
+	f := For("workcount_test")
+	if For("workcount_test") != f {
+		t.Fatal("For returned a second family for one name")
+	}
+	f.Inc("a")
+	f.Add("a", 2)
+	f.Inc("b")
+	if got := f.Count("a"); got != 3 {
+		t.Fatalf("a = %d, want 3", got)
+	}
+	if got := f.Count("unused"); got != 0 {
+		t.Fatalf("unused = %d, want 0", got)
+	}
+	snap := Snapshot()["workcount_test"]
+	if snap["a"] != 3 || snap["b"] != 1 || len(snap) != 2 {
+		t.Fatalf("snapshot %v", snap)
+	}
+	For("workcount_test_empty")
+	if _, ok := Snapshot()["workcount_test_empty"]; ok {
+		t.Fatal("an empty family appeared in the snapshot")
+	}
+}
+
+// Increments raise the sequence once each and leave one pending change signal.
+func TestIncrementsRaiseSequenceAndSignalChange(t *testing.T) {
+	select {
+	case <-Changed():
+	default:
+	}
+	before := Sequence()
+	f := For("workcount_sequence_test")
+	f.Inc("a")
+	f.Add("b", 5)
+	if got := Sequence() - before; got != 2 {
+		t.Fatalf("two increments raised the sequence by %d", got)
+	}
+	select {
+	case <-Changed():
+	default:
+		t.Fatal("increments left no change signal")
+	}
+	select {
+	case <-Changed():
+		t.Fatal("two increments left more than one change signal")
+	default:
+	}
+}
+
+// Periodic wakes are counted by loop but leave the sequence and change signal
+// alone; the gauges keep the shortest period and the peak instance count.
+func TestPeriodicWakesCountWithoutAdvancingSequence(t *testing.T) {
+	select {
+	case <-Changed():
+	default:
+	}
+	before, wakes := Sequence(), periodicWakes.Count("workcount_periodic_test")
+	first := StartPeriodic("workcount_periodic_test", 2*time.Second)
+	second := StartPeriodic("workcount_periodic_test", time.Second)
+	first.Wake()
+	second.Wake()
+	second.Wake()
+	second.Stop()
+	first.Stop()
+	if got := periodicWakes.Count("workcount_periodic_test") - wakes; got != 3 {
+		t.Fatalf("three wakes counted %d", got)
+	}
+	if Sequence() != before {
+		t.Fatal("periodic wakes advanced the sequence")
+	}
+	select {
+	case <-Changed():
+		t.Fatal("periodic wakes signalled a change")
+	default:
+	}
+	periods, peaks := PeriodicGauges()
+	if periods["workcount_periodic_test"] != 1000 || peaks["workcount_periodic_test"] != 2 {
+		t.Fatalf("period %d ms and peak %d instances, want 1000 and 2", periods["workcount_periodic_test"], peaks["workcount_periodic_test"])
+	}
+}

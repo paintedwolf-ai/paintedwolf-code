@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hostlock"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // Reclaim work is trigger-driven and uses an independent cadence.
@@ -32,11 +33,14 @@ func RunGC(ctx context.Context, deps GCDeps) error {
 	}
 	ticker := time.NewTicker(gcPollInterval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("contentblob.RunGC", gcPollInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 			for range 16 {
 				if err := orphans.batch(ctx, deps); err != nil {
 					return err

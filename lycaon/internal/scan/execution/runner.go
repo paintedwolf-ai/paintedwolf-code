@@ -15,6 +15,7 @@ import (
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -162,6 +163,12 @@ func (r *Runner) Run(ctx context.Context) error {
 		return errors.New("scan runner: store and registry required")
 	}
 	defer r.inflight.Wait()
+	interval := r.ReconcileInterval
+	if interval <= 0 {
+		interval = scancfg.DefaultRunnerConfig().ReconcileInterval()
+	}
+	tick := workcount.StartPeriodic("scan/execution.Runner.Run", min(interval, r.retryDelay()))
+	defer tick.Stop()
 	for ctx.Err() == nil {
 		changed := r.Settings.Changed()
 		err := r.serviceWork(ctx)
@@ -173,10 +180,16 @@ func (r *Runner) Run(ctx context.Context) error {
 			slog.WarnContext(ctx, "service scan work", "error", err)
 			delay = r.retryDelay()
 		}
-		waitForWork(ctx, r.runs.Changed.Wake(), changed, delay)
+		if waitForWork(ctx, r.runs.Changed.Wake(), changed, delay) {
+			tick.Wake()
+		}
 	}
 	return ctx.Err()
 }
+
+// scanWork counts runner passes that stopped claiming because running scans
+// filled MaxRunning.
+var scanWork = workcount.For("scan")
 
 func (r *Runner) serviceWork(ctx context.Context) error {
 	// Renew live claims before the expiry sweep after scheduling pauses.
@@ -210,6 +223,9 @@ func (r *Runner) serviceWork(ctx context.Context) error {
 		}
 		running, err := r.runs.CountRunning(ctx)
 		if err != nil || running >= r.MaxRunning {
+			if err == nil {
+				scanWork.Inc("claims_deferred")
+			}
 			<-r.sem
 			return errors.Join(reconcileErr, err)
 		}

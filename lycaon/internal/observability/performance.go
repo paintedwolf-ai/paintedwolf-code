@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const (
@@ -274,12 +275,15 @@ func StartRuntimeSampler(ctx context.Context, provider func() map[string]int64) 
 		defer close(done)
 		ticker := time.NewTicker(performanceSamplePeriod)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("observability.StartRuntimeSampler", performanceSamplePeriod)
+		defer tick.Stop()
 		for {
 			select {
 			case <-sampleCtx.Done():
 				RecordRuntimeSample(runtimeGauges(provider))
 				return
 			case <-ticker.C:
+				tick.Wake()
 				RecordRuntimeSample(runtimeGauges(provider))
 			}
 		}

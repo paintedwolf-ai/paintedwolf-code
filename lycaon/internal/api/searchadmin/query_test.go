@@ -19,6 +19,7 @@ func TestSearchPagesThroughOneRetainedGeneration(t *testing.T) {
 			Snippet: "pager-token " + id})
 	}
 	req := wire.SearchRequest{Query: "pager-token", OriginProjectID: alpha.ID, Limit: 2}
+	queries, pages := searchWork.Count("queries"), searchWork.Count("pages")
 	first := decodeOK[wire.SearchResponse](t, f.post(t, "/v1/search", jsonBody(t, req)))
 	if len(first.Hits) != 2 || first.TotalHits != 3 || first.NextCursor == "" {
 		t.Fatalf("first page = %d hits of %d, cursor %q", len(first.Hits), first.TotalHits, first.NextCursor)
@@ -53,6 +54,13 @@ func TestSearchPagesThroughOneRetainedGeneration(t *testing.T) {
 	end := decodeOK[wire.SearchResponse](t, f.post(t, "/v1/search", jsonBody(t, req)))
 	if len(end.Hits) != 0 || end.NextCursor != "" {
 		t.Fatalf("past-end page = %+v", end)
+	}
+	// One fresh query served three pages: its first and two from the cursor.
+	if got := searchWork.Count("queries") - queries; got != 1 {
+		t.Fatalf("one fresh query counted %d", got)
+	}
+	if got := searchWork.Count("pages") - pages; got != 2 {
+		t.Fatalf("two cursor pages counted %d", got)
 	}
 }
 

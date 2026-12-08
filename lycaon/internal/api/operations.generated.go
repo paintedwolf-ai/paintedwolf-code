@@ -123,6 +123,7 @@ var (
 	operationGetCoordinatorContext              = generatedOperation{ID: "getCoordinatorContext", Method: "GET", Path: "/v1/sessions/{id}/coordinator-context", Params: []string{"id"}}
 	operationGetCostSummary                     = generatedOperation{ID: "getCostSummary", Method: "GET", Path: "/v1/cost/summary"}
 	operationGetElevatedAccess                  = generatedOperation{ID: "getElevatedAccess", Method: "GET", Path: "/v1/sessions/{id}/elevated-access", Params: []string{"id"}}
+	operationGetEngineWork                      = generatedOperation{ID: "getEngineWork", Method: "GET", Path: "/v1/diagnostics/work"}
 	operationGetExtensionPackUpdate             = generatedOperation{ID: "getExtensionPackUpdate", Method: "GET", Path: "/v1/extensions/packs/{pack_id}/update", Params: []string{"pack_id"}}
 	operationGetExtensionSuggestions            = generatedOperation{ID: "getExtensionSuggestions", Method: "GET", Path: "/v1/extensions/suggestions"}
 	operationGetExtensionUnit                   = generatedOperation{ID: "getExtensionUnit", Method: "GET", Path: "/v1/extensions/units/{unit_id}", Params: []string{"unit_id"}}
@@ -495,6 +496,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationGetCoordinatorContext,
 	operationGetCostSummary,
 	operationGetElevatedAccess,
+	operationGetEngineWork,
 	operationGetExtensionPackUpdate,
 	operationGetExtensionSuggestions,
 	operationGetExtensionUnit,

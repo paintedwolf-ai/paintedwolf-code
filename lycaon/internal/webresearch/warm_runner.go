@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectstack"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const (
@@ -46,11 +47,14 @@ func (r *WarmRunner) Run(ctx context.Context) error {
 	r.cycle(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("webresearch.WarmRunner.Run", interval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+			tick.Wake()
 			r.cycle(ctx)
 		}
 	}

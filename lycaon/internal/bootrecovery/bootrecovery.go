@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // Kind is what an entry does when it runs.
@@ -188,6 +190,7 @@ func (r *Registry) Run(ctx context.Context, phase Phase) (Report, error) {
 			failed[name] = struct{}{}
 			continue
 		}
+		startupTasks.Inc(e.Name)
 		started := time.Now()
 		runErr := e.Run(ctx)
 		outcome := Outcome{
@@ -201,6 +204,9 @@ func (r *Registry) Run(ctx context.Context, phase Phase) (Report, error) {
 	}
 	return report, nil
 }
+
+// startupTasks counts recovery entries run, by name; blocked entries do not run.
+var startupTasks = workcount.For("startup_tasks")
 
 // blockedBy lists this entry's degraded dependencies. A dependent does not run
 // on state its dependency failed to settle.
