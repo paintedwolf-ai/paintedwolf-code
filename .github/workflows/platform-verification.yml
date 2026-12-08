@@ -44,14 +44,14 @@ jobs:
           for tool in "/usr/bin/dns-sd -G v4 $name" "dscacheutil -q host -a name $name"; do
             ( $tool > out.log 2>&1 & p=$!; sleep 8; kill $p 2>/dev/null || true; cat out.log ) ; done
           for py in /usr/bin/python3 $(which python3); do
-            start=$(date +%s); timeout 60 $py -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "$name"; echo "exit=$? secs=$(( $(date +%s) - start )) py=$py"
+            start=$(date +%s); perl -e 'alarm 60; exec @ARGV' -- $py -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "$name"; echo "exit=$? secs=$(( $(date +%s) - start )) py=$py"
           done
           /usr/bin/dns-sd -lo -P pw-probe2-$$ _pwconfine._udp local 9 "pw-probe2-$$.local" 192.0.2.7 > reg2.log 2>&1 &
           sleep 3
-          start=$(date +%s); timeout 60 python3 -c "import socket,sys; print(socket.getaddrinfo(sys.argv[1], None, socket.AF_INET))" "pw-probe2-$$.local"; echo "exit=$? secs=$(( $(date +%s) - start ))"
+          start=$(date +%s); perl -e 'alarm 60; exec @ARGV' -- python3 -c "import socket,sys; print(socket.getaddrinfo(sys.argv[1], None, socket.AF_INET))" "pw-probe2-$$.local"; echo "exit=$? secs=$(( $(date +%s) - start ))"
           /usr/bin/dns-sd -P pw-probe3-$$ _pwconfine._udp local 9 "pw-probe3-$$.local" 192.0.2.7 > reg3.log 2>&1 &
           sleep 3; cat reg3.log
-          start=$(date +%s); timeout 60 /usr/bin/python3 -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "pw-probe3-$$.local"; echo "all-interfaces exit=$? secs=$(( $(date +%s) - start ))"
+          start=$(date +%s); perl -e 'alarm 60; exec @ARGV' -- /usr/bin/python3 -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "pw-probe3-$$.local"; echo "all-interfaces exit=$? secs=$(( $(date +%s) - start ))"
           ifconfig lo0; ifconfig -l
           kill $reg || true
 
