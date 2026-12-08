@@ -1,3 +1,9 @@
+# Each argument declares x-paintedwolf-egress: whether its value leaves the host,
+# with x-paintedwolf-egress-part (head or body) and an optional
+# x-paintedwolf-egress-when sibling condition. Parsing removes these keys from the
+# model's schema; ./task codegen:native-tool-contracts derives the request
+# screening table in internal/secretmatch from them and refuses an undeclared
+# argument.
 tags: [network, http]
 description: "Send one bounded request to an API, webhook, or service endpoint and return its status, headers, and raw body."
 schema:
