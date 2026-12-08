@@ -215,10 +215,10 @@ export function isFilterBoundaryAtCursor(
   }
   const allowed = DSL_FIELD_VALUES[last.field];
   if (!allowed) return false;
-  const typed = (last.value + (text ?? "")).toLowerCase();
-  return !allowed.some((entry) =>
-    text === undefined ? entry.toLowerCase() === typed : entry.toLowerCase().startsWith(typed),
-  );
+  const values = allowed.map((entry) => entry.toLowerCase());
+  if (text === undefined) return values.includes(last.value.toLowerCase());
+  const typed = (last.value + text).toLowerCase();
+  return !values.some((entry) => entry.startsWith(typed));
 }
 
 export function insertTextAtFilterBoundary(
