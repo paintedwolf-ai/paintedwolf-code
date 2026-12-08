@@ -150,7 +150,7 @@ describe("transcript-items", () => {
           prompt: "Which API?",
           response_type: "text" as const,
           answer: "REST",
-          resolved_by: "user",
+          resolved_by: "user" as const,
         },
         created_at: "t",
       },
