@@ -101,10 +101,11 @@ describe("WorkerTranscript", () => {
   });
 
   it("shows authored HTML literally in the task brief", async () => {
+    const worker = withCharter(runningWorker(), "Goal:\nUse snippet() with <mark> tags.");
     const { container } = render(() => (
       <WorkerTranscript
         workerId="job-1"
-        workers={[withCharter(runningWorker(), "Goal:\nUse snippet() with <mark> tags.")]}
+        workers={[worker]}
         appStore={createAppStore()}
         projectDir="/tmp/p"
       />
@@ -335,11 +336,12 @@ describe("WorkerTranscript", () => {
 
   it("settles the Task and Activity section cues when the worker is complete", async () => {
     const appStore = createAppStore();
+    const worker = withCharter(completeWorker(), "Goal:\nFix the handler");
 
     render(() => (
       <WorkerTranscript
         workerId="job-1"
-        workers={[withCharter(completeWorker(), "Goal:\nFix the handler")]}
+        workers={[worker]}
         appStore={appStore}
         projectDir="/tmp/p"
       />
