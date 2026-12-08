@@ -4,12 +4,14 @@ package launchguard
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -33,6 +35,14 @@ func TestBrokerAgentVerifyGitHelperPositiveAndNegativeControls(t *testing.T) {
 	sleepReal, err := filepath.EvalSymlinks(sleepPath)
 	if err != nil {
 		t.Fatalf("eval sleep symlink: %v", err)
+	}
+	helperPath, err := os.Executable()
+	if err != nil {
+		t.Fatalf("test executable: %v", err)
+	}
+	helperReal, err := filepath.EvalSymlinks(helperPath)
+	if err != nil {
+		t.Fatalf("eval test executable symlink: %v", err)
 	}
 
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
@@ -65,11 +75,12 @@ func TestBrokerAgentVerifyGitHelperPositiveAndNegativeControls(t *testing.T) {
 	}
 	defer func() { _ = outR.Close() }()
 
-	// Launch sh (standing in for served git) which spawns sleep (standing in for helper)
-	// and prints sleep's PID on stdout.
+	// Launch sh (standing in for served git), which spawns this test binary as
+	// the helper. The helper prints its own PID, so it has exec'd before the
+	// verifier reads its executable.
 	callCh, err := launchbroker.Send(clientBroker, launchbroker.Request{
-		Argv:        []string{shReal, "-c", sleepReal + " 10 & echo $!; wait"},
-		Environment: []string{"PATH=/usr/bin:/bin"},
+		Argv:        []string{shReal, "-c", `"$0" -test.run='^$' & wait`, helperReal},
+		Environment: []string{"PATH=/usr/bin:/bin", gitHelperPeerFixture + "=1"},
 		Dir:         "/",
 	}, devNull, outW, devNull)
 	_ = outW.Close()
@@ -97,12 +108,12 @@ func TestBrokerAgentVerifyGitHelperPositiveAndNegativeControls(t *testing.T) {
 		t.Fatalf("parse child pid %q: %v", line, err)
 	}
 
-	// 1. Positive control: sleep (helper) descends from sh (git) under servedPID.
+	// 1. Positive control: the helper descends from sh (git) under servedPID.
 	verified, err := launchbroker.VerifyGitHelper(clientBroker, launchbroker.GitHelperQuery{
 		PeerPID:     childPID,
 		ServedPID:   servedPID,
 		ServedStart: servedStart,
-		HelperPath:  sleepReal,
+		HelperPath:  helperReal,
 		GitBinary:   shReal,
 	})
 	if err != nil || !verified {
@@ -138,7 +149,7 @@ func TestBrokerAgentVerifyGitHelperPositiveAndNegativeControls(t *testing.T) {
 		PeerPID:     childPID,
 		ServedPID:   unrelated.Process.Pid,
 		ServedStart: unrelStart,
-		HelperPath:  sleepReal,
+		HelperPath:  helperReal,
 		GitBinary:   shReal,
 	})
 	if err != nil || verified {
@@ -153,7 +164,7 @@ func TestBrokerAgentVerifyGitHelperPositiveAndNegativeControls(t *testing.T) {
 		PeerPID:     childPID,
 		ServedPID:   servedPID,
 		ServedStart: servedStart,
-		HelperPath:  sleepReal,
+		HelperPath:  helperReal,
 		GitBinary:   shReal,
 	}); err == nil || verified {
 		t.Fatalf("closed broker must fail closed: verified=%v err=%v", verified, err)
@@ -195,4 +206,14 @@ func TestBrokerAgentVerifyGitHelperGuards(t *testing.T) {
 	if ev := callGuard(&brokerAgent{helperVerifications: maxConcurrentHelperVerifications, calls: map[int]*brokerCall{}}, validQuery); ev.Error != "broker git helper verification limit reached" {
 		t.Fatalf("limit error = %q, want %q", ev.Error, "broker git helper verification limit reached")
 	}
+}
+
+const gitHelperPeerFixture = "PW_GIT_HELPER_PEER_FIXTURE"
+
+// runGitHelperPeerFixture reports this process's PID once it is running as the
+// helper executable, then stays alive as long as the served call needs it.
+func runGitHelperPeerFixture() {
+	fmt.Println(os.Getpid())
+	time.Sleep(10 * time.Second)
+	os.Exit(0)
 }
