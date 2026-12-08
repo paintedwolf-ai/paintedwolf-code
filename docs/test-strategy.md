@@ -1691,9 +1691,8 @@ These suites hold the current host to what releases shipped:
 
 Contract suites run in both gates; wiring suites run in the full gate. Upgrade
 corpus fixtures under `lycaon/testdata/upgrade-corpus/` are sealed at each
-release, and a release that changes a released schema ships a registered
-baseline and migration step in the same change
-([compatibility](compatibility.md)).
+release; schema changes follow the
+[schema change rule](compatibility.md#schema-changes).
 
 ## Fixtures
 

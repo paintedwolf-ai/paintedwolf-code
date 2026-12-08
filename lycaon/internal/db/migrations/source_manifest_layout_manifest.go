@@ -8,9 +8,6 @@ import (
 	"math"
 )
 
-// manifestLayoutSource is the shipped revision-4 shape.
-var manifestLayoutSource = Baseline{Revision: 4, Shape: "c0280798481d97c01e3ddf30812db8b6c28db69520cd8b33b88642ddb03d18a2"}
-
 // SourceManifestLayout moves retained source snapshots onto per-root,
 // content-defined manifests and drops the unreferenced bucket chunks.
 func SourceManifestLayout() Part {
@@ -24,7 +21,7 @@ func SourceManifestLayout() Part {
 
 func retainedManifestCopy() *RetainedCopy {
 	return &RetainedCopy{
-		SourceShapes: []string{SourceNamespace().From.Shape, sourceNamespaceTarget.Shape, manifestLayoutSource.Shape},
+		SourceRevisions: []int{1, 2, 3, 4},
 		// Independent cardinalities: source chunk metadata states how many entries
 		// must survive, rather than trusting the copying predicate to validate itself.
 		ExpectedRows: map[string]string{

@@ -12,7 +12,7 @@ import (
 )
 
 //go:embed released-baselines.json
-var releasedBaselinesJSON []byte
+var publishedRevisionsJSON []byte
 
 // UpgradeSource identifies the held recovery reader and immutable block sharing.
 type UpgradeSource struct {
@@ -34,20 +34,33 @@ func schemaRegistry(ctx context.Context) (*migrations.Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var released []migrations.Baseline
-	if err := json.Unmarshal(releasedBaselinesJSON, &released); err != nil {
-		return nil, fmt.Errorf("decode released schemas: %w", err)
-	}
-	resultPaths := migrations.ToolResultPaths()
-	steps := []migrations.Step{
-		migrations.SourceNamespace(), migrations.PresenceAuthenticators(resultPaths.From), resultPaths,
-		migrations.Revision5(migrations.ComposedRecoveryFormatSource()),
-	}
-	registry, err := migrations.New(migrations.ComposedRecoveryFormatSource(), released, steps)
+	published, err := PublishedBaselines()
 	if err != nil {
 		return nil, err
 	}
-	return registry.WithSessionDeleteReclamations(current)
+	return migrations.New(current, published, []migrations.Step{
+		migrations.SourceNamespace(), migrations.PresenceAuthenticators(), migrations.ToolResultPaths(), migrations.Revision5(),
+	})
+}
+
+// PublishedBaselines lists the schema revisions some published build holds.
+// Only release preparation adds to the list.
+func PublishedBaselines() ([]migrations.Published, error) {
+	var published []migrations.Published
+	if err := json.Unmarshal(publishedRevisionsJSON, &published); err != nil {
+		return nil, fmt.Errorf("decode published schemas: %w", err)
+	}
+	return published, nil
+}
+
+// CurrentPublication is the record release preparation adds to
+// released-baselines.json when it publishes the current revision.
+func CurrentPublication(ctx context.Context) (migrations.Published, error) {
+	registry, err := schemaRegistry(ctx)
+	if err != nil {
+		return migrations.Published{}, err
+	}
+	return registry.Publication(), nil
 }
 
 // CurrentBaseline identifies the fresh-install schema.
