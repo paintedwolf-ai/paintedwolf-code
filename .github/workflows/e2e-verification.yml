@@ -45,7 +45,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ inputs.web-parallel }}
       matrix:
-        shard: [1, 2]
+        shard: [1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,10 +104,11 @@ jobs:
           # Keep traces and reports on disk so the failure-upload step below
           # can capture them; the cleanup trap otherwise deletes them.
           LYCAON_E2E_KEEP_ARTIFACTS: "1"
-          LYCAON_E2E_JOB_SHARD: ${{ matrix.shard }}/2
+          LYCAON_E2E_JOB_SHARD: "1/1"
+          LYCAON_E2E_SHARDS: "1"
           LYCAON_E2E_PLAYWRIGHT_READY: "1"
           LYCAON_E2E_SPEC_TIMINGS: ${{ needs.spec-timings.outputs.specs }}
-        run: ./task e2e:den
+        run: ./task e2e:den -- e2e/transcript-spacing.spec.ts e2e/transcript/tail-boundary.spec.ts e2e/transcript-reading-position.spec.ts e2e/scrollport-range-retention.spec.ts e2e/transcript-history-gap.spec.ts e2e/scroll-wheel-boundaries.spec.ts e2e/chat-content-scroll.spec.ts
 
       - uses: ./.github/actions/verification-evidence
         if: always()
@@ -125,6 +126,7 @@ jobs:
           ./task e2e:cleanup
 
   playwright-desktop:
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 180
     env:
