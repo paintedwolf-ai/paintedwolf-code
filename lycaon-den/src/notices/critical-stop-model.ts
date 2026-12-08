@@ -3,11 +3,15 @@ import { API_CONTRACT_VERSION } from "../api/operations.generated.ts";
 import { contractCompatible } from "../platform/connection/host-identity.ts";
 import type { PreflightProbe, PreflightReport } from "../api/types.ts";
 import type { HealthResponse } from "../platform/connection/backend.ts";
-import type { SidecarStartFailure } from "../platform/connection/backend.ts";
 import type { EngineState } from "../platform/connection/engine-supervision.ts";
 import { isBackendReachable } from "../platform/connection/sidecar-status.ts";
 import type { SidecarStatus } from "../store/app-state-model.ts";
-import { CLIENT_NOTICES, type ClientNoticeCopy } from "./client-notices.generated.ts";
+import {
+  CLIENT_NOTICES,
+  START_FAILURES,
+  type ClientNoticeCopy,
+  type SidecarStartFailure,
+} from "./client-notices.generated.ts";
 import { formatBytes } from "../format/format-bytes.ts";
 
 export type CriticalStopRecovery =
@@ -69,88 +73,21 @@ export function criticalStopRecoveryLabel(
 /** Backend unreachable before host copy can load. */
 export const OFFLINE_STOP_CODE = "offline";
 
-export const ENGINE_LOCKED_STOP_CODE = "engine_already_running";
-
-/** Attach-only development build with no engine to attach to. */
-export const ENGINE_NOT_STARTED_STOP_CODE = "engine_not_started";
-
-export const STARTUP_CANCELLED_STOP_CODE = "startup_cancelled";
-
-const NAMED_START_FAILURES: Record<
-  SidecarStartFailure,
-  { code: string; copy: ClientNoticeCopy }
-> = {
-  store_locked: {
-    code: ENGINE_LOCKED_STOP_CODE,
-    copy: CLIENT_NOTICES.engine_already_running,
-  },
-  engine_not_started: {
-    code: ENGINE_NOT_STARTED_STOP_CODE,
-    copy: CLIENT_NOTICES.engine_not_started,
-  },
-  cancelled: {
-    code: STARTUP_CANCELLED_STOP_CODE,
-    copy: CLIENT_NOTICES.startup_cancelled,
-  },
-  credential_vault_custodian_absent: {
-    code: "credential_vault_custodian_absent",
-    copy: CLIENT_NOTICES.credential_vault_custodian_absent,
-  },
-  installation_unverified: {
-    code: "installation_unverified",
-    copy: CLIENT_NOTICES.installation_unverified,
-  },
-  credential_vault_custodian_unavailable: {
-    code: "credential_vault_custodian_unavailable",
-    copy: CLIENT_NOTICES.credential_vault_custodian_unavailable,
-  },
-  desktop_restart_required: {
-    code: "desktop_restart_required",
-    copy: CLIENT_NOTICES.desktop_restart_required,
-  },
-  credential_vault_launcher_refused: {
-    code: "credential_vault_launcher_refused",
-    copy: CLIENT_NOTICES.credential_vault_launcher_refused,
-  },
-  credential_vault_identity_missing: {
-    code: "credential_vault_identity_missing",
-    copy: CLIENT_NOTICES.credential_vault_identity_missing,
-  },
-  credential_vault_corrupt: {
-    code: "credential_vault_corrupt",
-    copy: CLIENT_NOTICES.credential_vault_corrupt,
-  },
-};
-
+/** A named start failure's stop code is the failure itself, which is also its catalog kind. */
 function offlineCriticalStop(
   startFailure?: SidecarStartFailure | null,
   startDetail?: string | null,
 ): CriticalStopSpec {
-  const named = startFailure ? NAMED_START_FAILURES[startFailure] : undefined;
-  const copy = named?.copy ?? CLIENT_NOTICES.offline;
-  const recovery: CriticalStopRecovery = startFailure === "desktop_restart_required"
-    ? "quit_desktop"
-    : startFailure === "credential_vault_corrupt"
-    ? "reset_credential_vault"
-    : "reconnect";
+  const facts = startFailure ? START_FAILURES[startFailure] : undefined;
+  const copy = startFailure ? CLIENT_NOTICES[startFailure] : CLIENT_NOTICES.offline;
   return {
-    code: named?.code ?? OFFLINE_STOP_CODE,
+    code: startFailure ?? OFFLINE_STOP_CODE,
     title: copy.title,
     message: copy.message,
     retryFailed: copy.suggestedAction,
-    recovery,
-    // A missing key permits explicit recovery; an unavailable custodian
-    // preserves ciphertext while the person repairs the service.
-    ...(startFailure === "credential_vault_identity_missing"
-      ? { resettable: true }
-      : {}),
-    // Known startup failures already have actionable catalog copy.
-    diagnostic:
-      startFailure === "store_locked" ||
-        startFailure === "cancelled" ||
-        startFailure?.startsWith("credential_vault_")
-        ? undefined
-        : startDetail?.trim() || undefined,
+    recovery: facts?.recovery ?? "reconnect",
+    ...(facts?.resettable ? { resettable: true } : {}),
+    diagnostic: facts?.showDiagnostic === false ? undefined : startDetail?.trim() || undefined,
   };
 }
 

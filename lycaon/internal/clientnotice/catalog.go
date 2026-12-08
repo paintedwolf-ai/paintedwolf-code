@@ -3,6 +3,7 @@ package clientnotice
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,6 +28,34 @@ type Notice struct {
 	SuggestedAction string `yaml:"suggested_action"`
 	// Action identifies an in-app destination.
 	Action string `yaml:"action"`
+	// StartFailure marks the notice as the stop for the managed engine start
+	// failure whose code equals Kind.
+	StartFailure *StartFailure `yaml:"start_failure"`
+}
+
+// StartFailureRecovery is the way out a start-failure stop offers.
+type StartFailureRecovery string
+
+const (
+	RecoveryReconnect            StartFailureRecovery = "reconnect"
+	RecoveryQuitDesktop          StartFailureRecovery = "quit_desktop"
+	RecoveryResetCredentialVault StartFailureRecovery = "reset_credential_vault"
+)
+
+// StartFailureRecoveries is the closed recovery vocabulary, in emission order.
+var StartFailureRecoveries = []StartFailureRecovery{
+	RecoveryReconnect,
+	RecoveryQuitDesktop,
+	RecoveryResetCredentialVault,
+}
+
+// StartFailure declares how Den stops for one engine start failure.
+type StartFailure struct {
+	Recovery StartFailureRecovery `yaml:"recovery"`
+	// Resettable offers destructive vault reset beside the recovery.
+	Resettable bool `yaml:"resettable"`
+	// ShowDiagnostic shows the shell's start detail under the catalog copy.
+	ShowDiagnostic bool `yaml:"show_diagnostic"`
 }
 
 // Catalog is every client notice, ordered by kind so codegen output is stable.
@@ -82,6 +111,9 @@ func (n Notice) validate() error {
 	}
 	if n.Action != "" && n.Action != "retry_contribution_frame" {
 		return fmt.Errorf("action must be retry_contribution_frame (got %q)", n.Action)
+	}
+	if n.StartFailure != nil && !slices.Contains(StartFailureRecoveries, n.StartFailure.Recovery) {
+		return fmt.Errorf("start_failure.recovery must be one of %v (got %q)", StartFailureRecoveries, n.StartFailure.Recovery)
 	}
 	return nil
 }

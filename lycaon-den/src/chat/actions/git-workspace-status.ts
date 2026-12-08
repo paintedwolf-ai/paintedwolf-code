@@ -46,9 +46,22 @@ export async function loadGitWorkspaceStatus(
     }
     await new Promise((resolve) => setTimeout(resolve, attempt < READ_ATTEMPTS ? 25 : 100));
   }
-  throw new Error(latest?.revision === 0
-    ? "Git status is still loading. Try again."
-    : "Git status changed while loading its files. Try again.");
+  throw new GitStatusLoadingError(latest?.revision === 0 ? "loading" : "changed");
+}
+
+/** Why no coherent snapshot was read: the first one has not published, or each read raced a newer one. */
+export type GitStatusLoadingReason = "loading" | "changed";
+
+export class GitStatusLoadingError extends Error {
+  readonly reason: GitStatusLoadingReason;
+
+  constructor(reason: GitStatusLoadingReason) {
+    super(reason === "loading"
+      ? "Git status is still loading. Try again."
+      : "Git status changed while loading its files. Try again.");
+    this.name = "GitStatusLoadingError";
+    this.reason = reason;
+  }
 }
 
 async function readChanges(

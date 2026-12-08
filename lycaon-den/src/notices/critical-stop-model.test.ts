@@ -2,18 +2,20 @@ import { describe, expect, it } from "vitest";
 import type { PreflightReport } from "../api/types.ts";
 import { mockPreflightReport } from "../api/mocks/fixtures.ts";
 import {
-  ENGINE_LOCKED_STOP_CODE,
   ENGINE_STOPPED_STOP_CODE,
   HOST_INCOMPATIBLE_STOP_CODE,
-  ENGINE_NOT_STARTED_STOP_CODE,
   OFFLINE_STOP_CODE,
-  STARTUP_CANCELLED_STOP_CODE,
   STORE_INCOMPATIBLE_STOP_CODE,
   criticalStopRecoveryLabel,
   resolveCriticalStop,
   storeIncompatibleCriticalStop,
 } from "./critical-stop-model.ts";
-import { CLIENT_NOTICES } from "./client-notices.generated.ts";
+import {
+  CLIENT_NOTICES,
+  START_FAILURES,
+  type SidecarStartFailure,
+  type StartFailureFacts,
+} from "./client-notices.generated.ts";
 import { testHostInfo } from "../platform/connection/host-identity-test.ts";
 
 function report(
@@ -96,79 +98,30 @@ describe("resolveCriticalStop", () => {
     })).toBeUndefined();
   });
 
-  it("names a held store lock instead of telling the user to retry", () => {
-    const stop = resolveCriticalStop({
-      sidecarStatus: "disconnected",
-      startFailure: "store_locked",
-    });
-    expect(stop?.code).toBe(ENGINE_LOCKED_STOP_CODE);
-    expect(stop?.message).toBe(CLIENT_NOTICES.engine_already_running.message);
-    expect(stop?.message).not.toBe(CLIENT_NOTICES.offline.message);
-  });
-
-  it("names a missing development engine instead of offering a reopen", () => {
-    const stop = resolveCriticalStop({
-      sidecarStatus: "disconnected",
-      startFailure: "engine_not_started",
-    });
-    expect(stop?.code).toBe(ENGINE_NOT_STARTED_STOP_CODE);
-    expect(stop?.message).toBe(CLIENT_NOTICES.engine_not_started.message);
-    expect(`${stop?.message} ${stop?.retryFailed}`.toLowerCase()).not.toContain("reopen");
-  });
-
-  it("presents an explicitly cancelled launch as stopped rather than failed", () => {
-    const stop = resolveCriticalStop({
-      sidecarStatus: "disconnected",
-      startFailure: "cancelled",
-      startDetail: "Engine startup was stopped.",
-    });
-    expect(stop?.code).toBe(STARTUP_CANCELLED_STOP_CODE);
-    expect(stop?.message).toBe(CLIENT_NOTICES.startup_cancelled.message);
-    expect(stop?.diagnostic).toBeUndefined();
-  });
-
-  it.each([
-    ["credential_vault_corrupt", "reset_credential_vault"],
-    ["desktop_restart_required", "quit_desktop"],
-    ["installation_unverified", "reconnect"],
-    ["credential_vault_launcher_refused", "reconnect"],
-    ["credential_vault_identity_missing", "reconnect"],
-    ["credential_vault_custodian_absent", "reconnect"],
-    ["credential_vault_custodian_unavailable", "reconnect"],
-  ] as const)("maps %s to its vault recovery", (startFailure, recovery) => {
-    const stop = resolveCriticalStop({ sidecarStatus: "disconnected", startFailure });
-    expect(stop?.code).toBe(startFailure);
-    expect(stop?.recovery).toBe(recovery);
-    expect(stop?.diagnostic).toBeUndefined();
-  });
-
-  it("offers reset only when the vault's key is confirmed gone", () => {
-    for (const startFailure of [
-      "credential_vault_custodian_unavailable",
-      "credential_vault_launcher_refused",
-      "credential_vault_custodian_absent",
-    ] as const) {
-      expect(resolveCriticalStop({ sidecarStatus: "disconnected", startFailure })?.resettable).toBeUndefined();
-    }
-    for (const startFailure of ["credential_vault_identity_missing"] as const) {
-      expect(resolveCriticalStop({ sidecarStatus: "disconnected", startFailure })?.resettable).toBe(true);
-    }
-  });
-
-  it.each([
-    "store_locked",
-    "engine_not_started",
-    "cancelled",
-    "credential_vault_corrupt",
-    undefined,
-  ] as const)(
-    "holds the escalation for %s until a retry fails",
-    (startFailure) => {
-      const stop = resolveCriticalStop({ sidecarStatus: "disconnected", startFailure });
+  it.each(Object.entries(START_FAILURES) as [SidecarStartFailure, StartFailureFacts][])(
+    "stops %s with its catalog copy, recovery, reset and diagnostic",
+    (startFailure, facts) => {
+      const startDetail = "engine exited before publishing a port";
+      const copy = CLIENT_NOTICES[startFailure];
+      const stop = resolveCriticalStop({ sidecarStatus: "disconnected", startFailure, startDetail });
+      expect(stop).toEqual({
+        code: startFailure,
+        title: copy.title,
+        message: copy.message,
+        retryFailed: copy.suggestedAction,
+        recovery: facts.recovery,
+        ...(facts.resettable ? { resettable: true } : {}),
+        diagnostic: facts.showDiagnostic ? startDetail : undefined,
+      });
       expect(stop?.retryFailed).toBeTruthy();
-      expect(stop?.detail).toBeUndefined();
     },
   );
+
+  it("holds the generic escalation until a retry fails", () => {
+    const stop = resolveCriticalStop({ sidecarStatus: "disconnected" });
+    expect(stop?.retryFailed).toBe(CLIENT_NOTICES.offline.suggestedAction);
+    expect(stop?.detail).toBeUndefined();
+  });
 
   it("does not spend the escalation inside the offline message", () => {
     const stop = resolveCriticalStop({ sidecarStatus: "disconnected" });
@@ -184,15 +137,6 @@ describe("resolveCriticalStop", () => {
     expect(stop?.diagnostic).toContain("panic at boot");
   });
 
-  it("keeps the held-lock stop free of the start diagnostic", () => {
-    const stop = resolveCriticalStop({
-      sidecarStatus: "disconnected",
-      startFailure: "store_locked",
-      startDetail: "engine exited before publishing a port",
-    });
-    expect(stop?.diagnostic).toBeUndefined();
-  });
-
   it("falls back to the generic stop when the host named no reason", () => {
     for (const startFailure of [undefined, null] as const) {
       const stop = resolveCriticalStop({ sidecarStatus: "disconnected", startFailure });
@@ -201,9 +145,9 @@ describe("resolveCriticalStop", () => {
   });
 
   it("ignores a stale start reason once the backend is reachable", () => {
-    expect(
-      resolveCriticalStop({ sidecarStatus: "connected", startFailure: "store_locked" }),
-    ).toBeUndefined();
+    for (const startFailure of Object.keys(START_FAILURES) as SidecarStartFailure[]) {
+      expect(resolveCriticalStop({ sidecarStatus: "connected", startFailure })).toBeUndefined();
+    }
   });
 
   it.each(["connecting", "reconnecting", "connected"] as const)(

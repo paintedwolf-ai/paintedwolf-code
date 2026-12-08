@@ -15,3 +15,9 @@ generated file.
 
 `scope` is where the notice docks (`app`, `project`, `session`) — it lives here
 so adding a code cannot leave the routing table behind.
+
+`start_failure` marks the notice as the stop for the managed engine start
+failure whose code is the file name: `recovery` (`reconnect`, `quit_desktop`,
+`reset_credential_vault`), `resettable` (offer the destructive vault reset), and
+`show_diagnostic` (show the shell's start detail). A start-failure code with no
+entry gets the generic `offline` stop.

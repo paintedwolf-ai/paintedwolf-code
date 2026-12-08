@@ -10,6 +10,7 @@ import {
   type TypeScriptSourceFile,
 } from "../../test/source-corpus.ts";
 import { VITEST_REPOSITORY_SCAN_TIMEOUT_MS } from "../../test/vitest-timeouts.ts";
+import { START_FAILURES } from "../../notices/client-notices.generated.ts";
 
 const tauriSourceRoot = join(denRoot, "src-tauri", "src");
 
@@ -159,7 +160,7 @@ describe("Tauri IPC parity", { timeout: VITEST_REPOSITORY_SCAN_TIMEOUT_MS }, () 
     expect([...registeredCommands()].filter((name) => !permitted.has(name))).toEqual([]);
   });
 
-  it("every coded SidecarStartError variant is a SidecarStartFailure", () => {
+  it("the client-notice catalog declares a stop for every coded SidecarStartError variant", () => {
     const sidecar = rustModuleSource(["sidecar"]);
     const body = sidecar.match(/pub enum SidecarStartError \{([^}]*)\}/)?.[1];
     if (body === undefined) throw new Error("SidecarStartError not found in sidecar.rs");
@@ -170,12 +171,7 @@ describe("Tauri IPC parity", { timeout: VITEST_REPOSITORY_SCAN_TIMEOUT_MS }, () 
       .filter((variant) => variant !== "Failed")
       .map((variant) => variant.replace(/[A-Z]/g, (c, i: number) => (i > 0 ? "_" : "") + c.toLowerCase()));
 
-    const backend = readFileSync(join(denSourceRoot, "platform", "connection", "backend.ts"), "utf8");
-    const union = backend.match(/export type SidecarStartFailure =([^;]*);/)?.[1];
-    if (union === undefined) throw new Error("SidecarStartFailure not found in backend.ts");
-    const tsCodes = [...union.matchAll(/"([^"]+)"/g)].map(([, code]) => code!);
-
-    expect(tsCodes.sort()).toEqual(rustCodes.sort());
+    expect(Object.keys(START_FAILURES).sort()).toEqual(rustCodes.sort());
   });
 
   it("Den reads every EngineState the shell publishes", () => {
