@@ -71,7 +71,7 @@ type nodeScanner struct {
 // end and the node cap.
 func (s *nodeScanner) begin(window string, indexed bool, opts Options) {
 	*s = nodeScanner{opts: opts, window: window, buf: append(s.buf[:0], '['), indexed: indexed, memberStart: 1}
-	if match := namespacedHandleHead.FindStringSubmatch(window); len(match) > 1 && opts.knownKind(match[1]) {
+	if match := namespacedHandleHead.FindStringSubmatch(window); len(match) > 1 && opts.claimsHandle(match[1]) {
 		return
 	}
 	if match := reservedHead.FindStringSubmatch(window); match != nil {
@@ -109,8 +109,8 @@ func (s *nodeScanner) feed(b byte) scanResult {
 }
 
 // feedLexeme walks an unconfirmed citation group, where each byte may disqualify
-// it. A group is decided as a group: no single member settles it unless it is a
-// handle of a registered kind.
+// it. A group is decided as a group: no single member settles it unless its name
+// claims the handle namespace.
 func (s *nodeScanner) feedLexeme(b byte) scanResult {
 	switch {
 	case s.inQuote:
@@ -129,7 +129,7 @@ func (s *nodeScanner) feedLexeme(b byte) scanResult {
 		s.inQuote = true
 	case '#':
 		member := string(s.buf[s.memberStart:])
-		if s.opts.knownKind(member[strings.LastIndexByte(member, ':')+1:]) {
+		if s.opts.claimsHandle(member[strings.LastIndexByte(member, ':')+1:]) {
 			return s.confirm(modeCitation, b)
 		}
 	case ']', ',', ' ', '\t', '\r':
