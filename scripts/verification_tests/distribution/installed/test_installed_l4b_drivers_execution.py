@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 from linux_release.installed_cases import (
     browser_capture,
+    ui_adapter,
     conversation,
     profile_observer,
     security,
@@ -19,7 +20,7 @@ from linux_release.installed_cases import (
     security_vault,
     workspace,
 )
-from linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
 def _fake_app(health_status=200, rev=4, pid=1001, stderr=b'', private_api=True, capture_complete=True):
@@ -53,6 +54,192 @@ class InstalledL4bDriversTests(unittest.TestCase):
     def test_browser_capture_and_download_fails_closed_without_proxy_pass(self):
         with self.assertRaises(CaseUnavailable):
             browser_capture.capture_and_download({})
+
+    @staticmethod
+    def _capture_row(call_id, downloads):
+        return {'tool': 'capture_page', 'tool_call_id': call_id, 'outcome': 'completed',
+                'content': json.dumps({'capture': 'screenshot', 'mime': 'image/png',
+                    'width': browser_capture.WIDTH, 'height': browser_capture.HEIGHT,
+                    'snapshot': {'text': browser_capture.MARKER}, 'downloads': downloads})}
+
+    def test_installed_browser_download_persists_exact_bytes_only_in_chosen_destination(self):
+        import hashlib
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp, 'chosen')
+            dest.mkdir()
+            payload = b'payload\n'
+            digest = hashlib.sha256(payload).hexdigest()
+            saved = dest / 'qualification-attachment.txt'
+            saved.write_bytes(payload)
+            rows = [self._capture_row('denied', [{'state': 'denied', 'suggested_filename': 'q.txt'}]),
+                    self._capture_row('chosen', [{'state': 'completed', 'path': str(saved),
+                                                  'bytes': len(payload), 'sha256': digest}])]
+            facts = browser_capture.capture_result(rows, dest, digest, len(payload))
+            self.assertEqual(facts['chosen_destination']['sha256'], digest)
+            self.assertEqual(facts['without_destination']['download_states'], ['denied'])
+            saved.write_bytes(b'tampered')
+            with self.assertRaisesRegex(CaseFailed, 'different attachment bytes|differ'):
+                browser_capture.capture_result(rows, dest, digest, len(payload))
+            saved.write_bytes(payload)
+            silent = [self._capture_row('denied', []), rows[1]]
+            with self.assertRaisesRegex(CaseFailed, 'did not report the attachment denied'):
+                browser_capture.capture_result(silent, dest, digest, len(payload))
+            outside = [rows[0], self._capture_row('chosen', [{
+                'state': 'completed', 'path': str(Path(tmp, 'elsewhere.txt')), 'bytes': len(payload), 'sha256': digest}])]
+            with self.assertRaisesRegex(CaseFailed, 'outside the chosen destination'):
+                browser_capture.capture_result(outside, dest, digest, len(payload))
+            both_saved = [self._capture_row('a', [{'state': 'completed', 'path': str(saved), 'bytes': len(payload), 'sha256': digest}])] * 2
+            with self.assertRaisesRegex(CaseFailed, 'separate'):
+                browser_capture.capture_result(both_saved, dest, digest, len(payload))
+
+    def _drive_capture_and_download(self, save, stray=False, extra=False):
+        """Run capture_and_download against a fake desktop that saves like the product."""
+        import hashlib
+        import struct
+        expected_png = (b'\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR'
+                        + struct.pack('!II', *browser_capture.RASTER_SIZE) + bytes(9))
+        provider = SimpleNamespace(images=[expected_png])
+        provider_cm = MagicMock()
+        provider_cm.__enter__.return_value = provider
+        app = _fake_app()
+        app.require_running = MagicMock()
+
+        class FakeTurn:
+            def __init__(self, app_, provider_, project, *, vision):
+                self.app, self.project, self.observations = app_, Path(project), {'vision': vision}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def submit(self):
+                pass
+
+            def wait(self):
+                payload = (self.project / 'fixture.txt').read_bytes()
+                digest = hashlib.sha256(payload).hexdigest()
+                saved = self.project / 'chosen-downloads' / 'qualification-attachment.txt'
+                chosen = []
+                if save:
+                    saved.write_bytes(payload)
+                    chosen = [{'state': 'completed', 'path': str(saved), 'bytes': len(payload), 'sha256': digest}]
+                if extra:
+                    (saved.parent / 'unexpected.txt').write_bytes(b'x')
+                if stray:
+                    (self.project / 'stray-copy.txt').write_bytes(payload)
+                return [InstalledL4bDriversTests._capture_row('denied', [{'state': 'denied'}]),
+                        InstalledL4bDriversTests._capture_row('chosen', chosen)]
+
+        with patch.object(browser_capture.VisualProvider, 'gui', return_value=provider_cm) as gui, \
+                patch.object(browser_capture, 'InstalledApp', return_value=app), \
+                patch.object(browser_capture, 'interactive_window', return_value={'id': 1}), \
+                patch.object(browser_capture, 'GuiToolTurn', FakeTurn), \
+                patch.object(browser_capture, 'scan_roots', side_effect=lambda project: [str(project)]):
+            result = browser_capture.capture_and_download({'artifact': 'deb'})
+        calls = gui.call_args.args[0]
+        self.assertNotIn('download_dir', calls[0]['arguments'])
+        self.assertEqual(calls[1]['arguments']['download_dir'], 'chosen-downloads')
+        return result
+
+    def test_installed_browser_capture_and_download_passes_on_exact_chosen_bytes(self):
+        status, facts, _ = self._drive_capture_and_download(save=True)
+        self.assertEqual(status, 'passed')
+        self.assertEqual(facts['outside_destination']['copies'], [])
+        self.assertEqual(facts['destination_entries'], ['qualification-attachment.txt'])
+        self.assertEqual(facts['capture']['chosen_destination']['sha256'], facts['payload']['sha256'])
+        self.assertEqual(facts['raster']['width'], browser_capture.RASTER_SIZE[0])
+
+    def test_installed_browser_capture_and_download_fails_on_missing_stray_or_extra_files(self):
+        with self.assertRaisesRegex(CaseFailed, 'separate') as missing:
+            self._drive_capture_and_download(save=False)
+        facts = missing.exception.observations
+        self.assertIn('turn', facts)
+        self.assertIn('separate', facts['failure'])
+        self.assertEqual([c['downloads'] for c in facts['captures']],
+                         [[{'state': 'denied', 'suggested_filename': None, 'bytes': None, 'sha256': None, 'path': None}], []])
+        self.assertEqual(facts['destination_entries'], [])
+        self.assertEqual(browser_capture.capture_summary([{'tool': 'capture_page', 'content': '[page#1]\nnot json'},
+                                                          {'tool': 'read'}])[0]['parse_error'], 'JSONDecodeError')
+        with self.assertRaisesRegex(CaseFailed, 'outside the chosen destination') as stray:
+            self._drive_capture_and_download(save=True, stray=True)
+        self.assertEqual(len(stray.exception.observations['outside_destination']['copies']), 1)
+        with self.assertRaisesRegex(CaseFailed, 'unexpected files'):
+            self._drive_capture_and_download(save=True, extra=True)
+
+    def test_gui_turn_waits_on_a_repeated_tool_once(self):
+        provider = SimpleNamespace(calls=[{'name': 'capture_page', 'arguments': {}}] * 2)
+        turn = ui_adapter.GuiToolTurn(MagicMock(), provider, Path('/tmp/proj'))
+        turn.session_id = 'session'
+        rows = [{'tool_call_id': 'a', 'tool': 'capture_page', 'outcome': 'completed', 'content': '{}'}]
+        with patch.object(ui_adapter, 'invocations', return_value=rows) as observed:
+            self.assertEqual(turn.wait(timeout=1), rows)
+        self.assertEqual(observed.call_args.args[2], ['capture_page'])
+        self.assertTrue(observed.call_args.kwargs['include_result'])
+
+    def test_installed_browser_capture_keeps_facts_on_a_contract_error(self):
+        provider = SimpleNamespace(images=[], errors=['image bound exceeded'])
+        provider_cm = MagicMock()
+        provider_cm.__enter__.return_value = provider
+        turn = MagicMock()
+        turn.__enter__.return_value = turn
+        turn.observations = {'session_id': 's'}
+        turn.wait.side_effect = ValueError('profile observer encountered an undeclared tool identity or outcome')
+        with patch.object(browser_capture.VisualProvider, 'gui', return_value=provider_cm), \
+                patch.object(browser_capture, 'InstalledApp', return_value=_fake_app()), \
+                patch.object(browser_capture, 'interactive_window', return_value={'id': 1}), \
+                patch.object(browser_capture, 'GuiToolTurn', return_value=turn):
+            with self.assertRaises(ValueError) as raised:
+                browser_capture.capture_and_download({'artifact': 'deb'})
+        facts = raised.exception.observations
+        self.assertIn('undeclared tool identity', facts['contract_error'])
+        self.assertEqual(facts['provider_errors'], ['image bound exceeded'])
+        self.assertEqual(facts['turn'], {'session_id': 's'})
+
+    def test_installed_browser_stray_copy_scan_finds_only_unallowed_matches(self):
+        import hashlib
+        import tempfile
+        import time as _time
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = b'attachment-bytes\n'
+            digest = hashlib.sha256(payload).hexdigest()
+            allowed = Path(tmp, 'chosen.txt')
+            allowed.write_bytes(payload)
+            Path(tmp, 'other.txt').write_bytes(b'x' * len(payload))
+            since = _time.time() - 5
+            self.assertEqual(browser_capture.stray_copies([tmp], digest, len(payload), since, [allowed]), [])
+            stray = Path(tmp, 'Downloads', 'qualification-attachment.txt')
+            stray.parent.mkdir()
+            stray.write_bytes(payload)
+            self.assertEqual(browser_capture.stray_copies([tmp], digest, len(payload), since, [allowed]), [str(stray)])
+        roots = browser_capture.scan_roots(Path('/work/project'))
+        self.assertEqual(roots[-1], '/work/project')
+        self.assertIn(str(Path.home()), roots)
+        self.assertEqual(len(roots), len(set(roots)))
+
+    def test_installed_browser_capture_rejects_screenshot_before_attachment_action(self):
+        rows = [{'tool': 'capture_page', 'tool_call_id': f'capture-{i}', 'outcome': 'completed',
+                 'content': json.dumps({'capture': 'screenshot', 'mime': 'image/png',
+                    'width': browser_capture.WIDTH, 'height': browser_capture.HEIGHT,
+                    'snapshot': {'text': 'Ready'}})} for i in range(2)]
+        with self.assertRaisesRegex(CaseFailed, 'did not show'):
+            browser_capture.capture_result(rows, Path('/nonexistent'), '0' * 64, 1)
+
+    def test_installed_browser_capture_requires_emitted_raster_at_the_expected_size(self):
+        import struct
+        png_header = b'\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR'
+        small = png_header + struct.pack('!II', 16, 16) + bytes(9)
+        expected = png_header + struct.pack('!II', *browser_capture.RASTER_SIZE) + bytes(9)
+        provider = SimpleNamespace(images=[small])
+        turn = MagicMock()
+        with patch.object(browser_capture.time, 'monotonic', side_effect=[0, 1, 11]), \
+                patch.object(browser_capture.time, 'sleep'):
+            with self.assertRaisesRegex(CaseFailed, 'expected PNG raster'):
+                browser_capture.observed_raster(provider, turn)
+        provider.images.append(expected)
+        self.assertEqual(browser_capture.observed_raster(provider, turn)['bytes'], len(expected))
 
     def test_session_initial_lock_state_positive_and_negative_controls(self):
         ctx = {'Active': True, 'Remote': False, 'Type': 'x11', 'session_object': '/org/freedesktop/login1/session/1'}

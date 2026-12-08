@@ -547,8 +547,9 @@ class GuiToolTurn:
         return any(isinstance(row, dict) and row.get('completed') is True for row in obs[self._provider_obs_start:])
 
     def wait(self, timeout: float = 90.0) -> list[dict]:
-        names = [call['name'] for call in self.provider.calls]
-        need_result = 'page_open' in names
+        # A turn may call one tool more than once; the observer reads each tool once.
+        names = list(dict.fromkeys(call['name'] for call in self.provider.calls))
+        need_result = bool({'page_open', 'capture_page'}.intersection(names))
         deadline = time.monotonic() + timeout
         last_found: list[dict] = []
         while time.monotonic() < deadline:
