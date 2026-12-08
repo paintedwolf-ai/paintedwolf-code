@@ -60,7 +60,7 @@ describe("worker-child-message-buffer", () => {
     });
     flushWorkerTranscriptCoalesce(appStore);
 
-    expect(appStore.state.workerTranscripts["job-1"]?.rows?.map((m) => m.id)).toEqual([
+    expect(appStore.state.workerTranscripts["child-1"]?.rows?.map((m) => m.id)).toEqual([
       "m1",
     ]);
 
@@ -79,7 +79,7 @@ describe("worker-child-message-buffer", () => {
       }),
     ).toBe(true);
     flushWorkerTranscriptCoalesce(appStore);
-    expect(appStore.state.workerTranscripts["job-1"]?.rows?.map((m) => m.id)).toEqual([
+    expect(appStore.state.workerTranscripts["child-1"]?.rows?.map((m) => m.id)).toEqual([
       "m1",
       "m2",
     ]);

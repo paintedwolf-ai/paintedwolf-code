@@ -5,8 +5,11 @@ import type { CitationGrounding, Message, WorkerHistoryResponse, WorkerTask } fr
 import { createTranscriptDisplayProjector } from "../../chat/transcript/projection/transcript-display-projection.ts";
 import type { DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
 import { acceptedReport, asWorkerChildSession, transcriptCatalog } from "../../chat/transcript/test/transcript-catalog.ts";
+import { hydrateWorkerTranscripts } from "../../chat/worker/worker-transcript.ts";
+import { loadWorkerTranscriptPage } from "../../chat/worker/worker-transcript-load-more.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { createAppStore } from "../../store/app-state.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import { TranscriptItemRow } from "../transcript/TranscriptItemRow.tsx";
 import { WorkerTranscript } from "./WorkerTranscript.tsx";
 
@@ -85,7 +88,7 @@ describe("the worker drawer's Activity section", () => {
       drawn.length = 0;
 
       const appStore = createAppStore();
-      appStore.actions.applyWorkerTranscriptRows("job-1", asWorkerChildSession(messages));
+      appStore.actions.applyWorkerTranscriptRows("child-1", asWorkerChildSession(messages));
       render(() => <WorkerTranscript workerId="job-1" workers={[worker("job-1", 1)]} appStore={appStore} projectDir="/tmp/p" />);
       expect(inChat.length).toBeGreaterThan(0);
       expect(identity()).toEqual(inChat);
@@ -97,7 +100,7 @@ describe("the worker drawer's Activity section", () => {
     const appStore = createAppStore();
     const child = asWorkerChildSession(messages).map((m) =>
       m.kind === "worker_assignment" ? { ...m, content: "Host preamble the model reads" } : m);
-    appStore.actions.applyWorkerTranscriptRows("job-1", child);
+    appStore.actions.applyWorkerTranscriptRows("child-1", child);
     render(() => <WorkerTranscript workerId="job-1" workers={[worker("job-1", 1)]} appStore={appStore} projectDir="/tmp/p" />);
     const bubble = drawn.find((row) => row.component === "UserBubble")!;
     expect(bubble.props).toMatchObject({ attribution: "Coordinator", content: worker("job-1", 1).brief });
@@ -143,7 +146,7 @@ describe("the worker drawer's Activity section", () => {
         setLycaonClientForTest({ getWorkerHistory: vi.fn().mockResolvedValue(history(reversed)) } as never);
         const rows = [...round("job-1"), ...round("job-2")];
         const appStore = createAppStore();
-        appStore.actions.applyWorkerTranscriptRows("job-2", reversed ? [...rows].reverse() : rows);
+        appStore.actions.applyWorkerTranscriptRows("child-1", reversed ? [...rows].reverse() : rows);
         render(() => (
           <WorkerTranscript workerId="job-2" workers={[worker("job-1", 1), worker("job-2", 2)]} appStore={appStore} projectDir="/tmp/p" />
         ));
@@ -157,5 +160,36 @@ describe("the worker drawer's Activity section", () => {
         expect(new Set(answers)).toEqual(new Set(["job-1-answer", "job-2-answer"]));
       });
     }
+
+    it("reads the worker's whole child session and pages back into round 1 from the latest job", async () => {
+      const session = [...round("job-1"), ...round("job-2")];
+      // The host pages one session by position; its default page holds one round here.
+      const listSessionMessages = vi.fn(async (sessionId: string, opts?: { limit?: number; beforeMessageId?: string }) => {
+        const rows = sessionId === "child-1" ? session : [];
+        const end = opts?.beforeMessageId ? rows.findIndex((m) => m.id === opts.beforeMessageId) : rows.length;
+        const start = Math.max(0, end - Math.min(opts?.limit ?? 3, 3));
+        return { messages: rows.slice(start, end), ...(start > 0 ? { before_cursor: "older" } : {}), watermark: 0 };
+      });
+      const client = stubClient({ listSessionMessages, getWorkerHistory: vi.fn().mockResolvedValue(history(false)) });
+      setLycaonClientForTest(client);
+      const workers = [worker("job-1", 1), worker("job-2", 2)];
+      const appStore = createAppStore();
+      const ids = () => appStore.state.workerTranscripts["child-1"]?.rows.map((m) => m.id);
+
+      await hydrateWorkerTranscripts(client, [], workers, appStore.state.workerTranscripts,
+        (key, page) => appStore.actions.installWorkerTranscriptTail(key, page), { selectedWorkerId: "job-2" });
+      expect(ids()).toEqual(["job-2-brief", "job-2-calls", "job-2-answer"]);
+
+      expect(await loadWorkerTranscriptPage(client, appStore, workers[1]!, "older")).toBe(true);
+      expect(ids()).toEqual(session.map((m) => m.id));
+      expect(listSessionMessages.mock.calls.map(([sessionId]) => sessionId)).toEqual(["child-1", "child-1"]);
+
+      render(() => <WorkerTranscript workerId="job-2" workers={workers} appStore={appStore} projectDir="/tmp/p" />);
+      const answers = [...new Set(drawn.filter((r) => r.component === "AssistantChatTurn").map((r) => r.key))];
+      expect(answers).toEqual(["job-1-answer", "job-2-answer"]);
+      await waitFor(() => expect(drawn.some((r) => r.component === "UserBubble" && r.key === "job-2-brief")).toBe(true));
+      const assignments = [...new Set(drawn.filter((r) => r.component === "UserBubble").map((r) => r.key))];
+      expect(assignments).toEqual(["job-1-brief", "job-2-brief"]);
+    });
   });
 });

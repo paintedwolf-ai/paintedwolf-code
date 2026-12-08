@@ -218,12 +218,13 @@ describe("createAppStore", () => {
       {
         id: "w-old",
         parent_session_id: "sess-1",
+        child_session_id: "child-old",
         agent_type: "implementer",
         status: "complete",
         created_at: "t",
       },
     ]);
-    store.actions.applyWorkerTranscriptRows("w-old", [
+    store.actions.applyWorkerTranscriptRows("child-old", [
       { id: "m1", role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const, content: "gone", created_at: "t" },
     ]);
     store.actions.mergeSessionWorkers("sess-1", [
@@ -239,7 +240,21 @@ describe("createAppStore", () => {
       "w-new",
       "w-other",
     ]);
-    expect(store.state.workerTranscripts["w-old"]).toBeUndefined();
+    expect(store.state.workerTranscripts["child-old"]).toBeUndefined();
+  });
+
+  it("keeps a worker's child-session transcript when a later round replaces its job row", () => {
+    const store = createAppStore();
+    const round = (id: string, status: "complete" | "running") => ({
+      id, parent_session_id: "sess-1", child_session_id: "child-1", worker_record_id: "rec-1",
+      agent_type: "implementer", status, created_at: id,
+    });
+    store.actions.setWorkers([round("job-r1", "complete")]);
+    store.actions.applyWorkerTranscriptRows("child-1", [
+      { id: "m1", role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const, content: "round one", created_at: "t" },
+    ]);
+    store.actions.mergeSessionWorkers("sess-1", [round("job-r2", "running")], 0);
+    expect(store.state.workerTranscripts["child-1"]?.rows.map((row) => row.content)).toEqual(["round one"]);
   });
 
   it("updateWorker skips store write when worker row is unchanged", () => {

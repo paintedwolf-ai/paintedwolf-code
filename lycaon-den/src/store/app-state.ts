@@ -9,7 +9,7 @@ import { isEnterableSessionStatus } from "../api/session-status.generated.ts";
 import { replayBufferedChildMessageEvents } from "../chat/transcript/projection/worker-child-message-buffer.ts";
 import { replayForegroundBufferedMessages } from "../chat/transcript/projection/message-events.ts";
 import type { CodeScanEvent, Message, Project, QueueDraft, WorkerTask } from "../api/types.ts";
-import { WorkerTranscriptRetention } from "../chat/worker/worker-transcript.ts";
+import { dropWorkerTranscripts, WorkerTranscriptRetention } from "../chat/worker/worker-transcript.ts";
 import { loadFailed, loaded, unloaded, valueOf } from "./load-state.ts";
 import { reconcilePendingOnQueueDraft } from "../chat/send/pending-sends.ts";
 import { pendingFromEvent } from "../chat/checkpoint/checkpoint-model.ts";
@@ -171,8 +171,8 @@ export function createAppStore(
     return () => { scanListeners.delete(receive); };
   };
   const workerRetention = new WorkerTranscriptRetention();
-  const trimWorkerTranscripts = (workerId: string) => {
-    const evicted = workerRetention.evictions(state.workerTranscripts, workerId);
+  const trimWorkerTranscripts = (childSessionId: string) => {
+    const evicted = workerRetention.evictions(state.workerTranscripts, childSessionId);
     if (evicted.length) setState((draft) => {
       for (const id of evicted) delete draft.workerTranscripts[id];
     });
@@ -215,23 +215,12 @@ export function createAppStore(
             : undefined;
           if (session.status !== "busy") entry.llmTurn = undefined;
         });
-        const replacedWorkerIds = new Set(
-          draft.workers
-            .filter((worker) => worker.parent_session_id?.trim() === sid)
-            .map((worker) => worker.id),
-        );
+        const replaced = draft.workers.filter((worker) => worker.parent_session_id?.trim() === sid);
         const otherWorkers = draft.workers.filter(
           (worker) => worker.parent_session_id?.trim() !== sid,
         );
         draft.workers = [...otherWorkers, ...bootstrap.workers];
-        const keptWorkerIds = new Set(
-          bootstrap.workers.map((worker) => worker.id),
-        );
-        for (const workerId of replacedWorkerIds) {
-          if (!keptWorkerIds.has(workerId)) {
-            delete draft.workerTranscripts[workerId];
-          }
-        }
+        dropWorkerTranscripts(draft.workerTranscripts, replaced, bootstrap.workers);
         draft.pendingCheckpoints = bootstrap.checkpoints.map(pendingFromEvent);
       });
       reconcilePendingOnQueueDraft({ state, actions }, sid, queue);
@@ -256,24 +245,19 @@ export function createAppStore(
         const dropped = existingSlice.map((w) => w.id);
         const rest = draft.workers.filter((w) => !dropped.includes(w.id));
         draft.workers = [...rest, ...merged];
-        const kept = new Set(workers.map((w) => w.id));
-        for (const id of dropped) {
-          if (!kept.has(id)) {
-            delete draft.workerTranscripts[id];
-          }
-        }
+        dropWorkerTranscripts(draft.workerTranscripts, existingSlice, workers);
       });
       return applied;
     },
-    applyWorkerTranscriptRows(workerId, rows) {
-      if (!workerId || rows.length === 0) return;
+    applyWorkerTranscriptRows(childSessionId, rows) {
+      if (!childSessionId || rows.length === 0) return;
       setState((draft) => {
         const cache = draft.workerTranscripts;
-        const entry = cache[workerId];
+        const entry = cache[childSessionId];
         if (!entry) {
           let window = emptyTranscriptWindow();
           for (const row of rows) window = appendToTail(window, row);
-          cache[workerId] = { window, rows: materializeTranscriptWindow(window), hydrated: false };
+          cache[childSessionId] = { window, rows: materializeTranscriptWindow(window), hydrated: false };
           return;
         }
         const positions = new Map(entry.rows.map((row, index) => [row.id, index]));
@@ -300,34 +284,34 @@ export function createAppStore(
         entry.window = window;
         entry.rows = materializeTranscriptWindow(window);
       });
-      trimWorkerTranscripts(workerId);
+      trimWorkerTranscripts(childSessionId);
     },
-    installWorkerTranscriptTail(workerId, page) {
+    installWorkerTranscriptTail(childSessionId, page) {
       // An empty page leaves the run eligible for another hydration.
-      if (!workerId || (page.messages?.length ?? 0) === 0) return;
+      if (!childSessionId || (page.messages?.length ?? 0) === 0) return;
       setState((draft) => {
         const cache = draft.workerTranscripts;
-        const window = refreshTailWindow(cache[workerId]?.window ?? emptyTranscriptWindow(), transcriptWindowPage(page));
-        cache[workerId] = { window, rows: materializeTranscriptWindow(window), hydrated: true };
+        const window = refreshTailWindow(cache[childSessionId]?.window ?? emptyTranscriptWindow(), transcriptWindowPage(page));
+        cache[childSessionId] = { window, rows: materializeTranscriptWindow(window), hydrated: true };
       });
-      trimWorkerTranscripts(workerId);
+      trimWorkerTranscripts(childSessionId);
     },
-    loadWorkerTranscriptPage(workerId, request, page) {
+    loadWorkerTranscriptPage(childSessionId, request, page) {
       let applied = false;
       setState((draft) => {
         const cache = draft.workerTranscripts;
-        const entry = cache[workerId];
+        const entry = cache[childSessionId];
         const window = entry && applyTranscriptPage(entry.window, request, transcriptWindowPage(page));
         if (!entry || !window) return;
         entry.window = window;
         entry.rows = materializeTranscriptWindow(window);
         applied = true;
       });
-      if (applied) trimWorkerTranscripts(workerId);
+      if (applied) trimWorkerTranscripts(childSessionId);
       return applied;
     },
-    retainWorkerTranscript(workerId) {
-      return workerRetention.retain(workerId);
+    retainWorkerTranscript(childSessionId) {
+      return workerRetention.retain(childSessionId);
     },
     invalidateSessionViewRequests() {
       freshQueueSessions.clear();
@@ -909,12 +893,7 @@ export function createAppStore(
           (w) => w.parent_session_id?.trim() !== sessionId,
         );
         draft.workers = [...rest, ...snapshot.workers];
-        for (const id of Object.keys(draft.workerTranscripts)) {
-          const worker = draft.workers.find((w) => w.id === id);
-          if (worker?.parent_session_id?.trim() === sessionId) {
-            delete draft.workerTranscripts[id];
-          }
-        }
+        dropWorkerTranscripts(draft.workerTranscripts, draft.workers.filter((w) => w.parent_session_id?.trim() === sessionId), []);
         // Restored runs hydrate again; the snapshot may predate their newest rows.
         for (const [id, entry] of Object.entries(snapshot.workerTranscripts)) {
           const window = copyTranscriptWindow(entry.window);

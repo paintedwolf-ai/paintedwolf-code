@@ -46,7 +46,7 @@ export function applyMessageEvent(appStore: AppStore, event: MessageEvent): bool
     return false;
   }
 
-  return queueWorkerTranscriptPatch(appStore, worker.id, row);
+  return queueWorkerTranscriptPatch(appStore, sessionId, row);
 }
 
 /** Finish hydration and replay buffered rows. */
