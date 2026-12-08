@@ -120,11 +120,11 @@ WHERE turns.session_id = ?1 AND turns.id IN (
     WHERE message.session_id = ?1 AND message.ord >= ?2
     UNION
     SELECT attempt.turn_id
-    FROM session_entries entry
-    JOIN model_outputs output
-      ON entry.resource_kind = 'model_output' AND output.id = entry.resource_id
+    FROM model_outputs output
+    JOIN messages message ON message.id = output.message_id
     JOIN turn_attempts attempt ON attempt.id = output.turn_attempt_id
-    WHERE entry.session_id = ?1 AND entry.ord >= ?2
+    WHERE output.session_id = ?1
+      AND message.session_id = ?1 AND message.ord >= ?2
 )
 `
 

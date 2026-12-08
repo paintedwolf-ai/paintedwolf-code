@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-const sessionEntrySlotsShape = "0000000000000000000000000000000000000000000000000000000000000000"
+const sessionEntrySlotsShape = "f9946fe82c355890e0d15658bfa0380eda981fb86ddd074d6582f2ea276d7c75"
 
 var sessionEntrySlotsStep = Step{
 	ID:       "session-entry-slots",
