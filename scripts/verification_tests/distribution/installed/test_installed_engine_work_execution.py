@@ -56,6 +56,23 @@ class SnapshotFileTests(unittest.TestCase):
                 engine_work.read()
 
 
+class QuiescenceTests(unittest.TestCase):
+    def test_a_window_edge_waits_for_every_started_request_to_be_answered(self):
+        in_flight = snapshot(1, api_requests={'search': 2, 'getProject': 1},
+                             api_requests_completed={'search': 1, 'getProject': 1})
+        answered = snapshot(2, api_requests={'search': 2, 'getProject': 1},
+                            api_requests_completed={'search': 2, 'getProject': 1})
+        reads, sleeps = iter([in_flight, in_flight, answered]), []
+        self.assertEqual(engine_work.quiescent(lambda: next(reads), sleeps.append), answered)
+        self.assertEqual(len(sleeps), 2)
+        self.assertTrue(engine_work.requests_answered({'runtime': {}}))
+
+    def test_a_request_that_never_returns_stops_the_window(self):
+        in_flight = snapshot(1, api_requests={'search': 1})
+        with self.assertRaises(ValueError):
+            engine_work.quiescent(lambda: in_flight, lambda _: None)
+
+
 class BetweenTests(unittest.TestCase):
     def test_work_is_the_difference_including_families_that_appeared(self):
         work = engine_work.between(snapshot(4, api_requests={'getProjectSourceIndex': 1}),
