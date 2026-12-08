@@ -16,6 +16,15 @@ SETTLED = {
                               {'scanner_id': 'b', 'status': 'complete', 'attempt': 1, 'replaced': False}]},
 }
 CEILINGS = {'index_ready_ms': 2000.0, 'search_result_ms': 1000.0, 'scan_complete_ms': 24000.0}
+ONE_SEARCH = {'api_requests': {'search': 1}, 'search': {'queries': 1}}
+COUNTED = {**SETTLED, 'engine_work': {
+    'root_id': 'root-1', 'searches': [ONE_SEARCH] * 5, 'since_start': {'startup_tasks': {'boot-recovery': 1}},
+    'workload': {'catalog_walks_started': {'root-1': 1}, 'catalog_walks_completed': {'root-1': 1},
+                 'catalog_walks_full': {'root-1': 1}, 'api_requests': {'getProjectSourceIndex': 3}}}}
+
+
+def snapshot(sequence, **counters):
+    return {'sequence': sequence, 'goroutines': 9, 'counters': {'runtime': {}, **counters}}
 
 
 class Clock:
@@ -102,6 +111,13 @@ class WorkloadTests(unittest.TestCase):
         self.assertEqual(result['search_row_mounts'], [1] * 5)
         remounting, _ = self.run_workload(never=('remount',))
         self.assertEqual(remounting['search_row_mounts'], [parallel_workload.SETTLE_POLLS] * 5)
+
+    def test_each_search_keeps_the_work_snapshots_read_around_it(self):
+        clock, reads = Clock(), iter(range(100))
+        desktop = FakeDesktop(clock)
+        result = parallel_workload.measure(desktop, clock=clock, sleep=clock.sleep, work=lambda: next(reads))
+        self.assertEqual(result['search_snapshots'], [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9]])
+        self.assertNotIn('search_snapshots', self.run_workload()[0])
 
     def test_a_surface_without_identities_reports_no_mount_counts(self):
         clock = Clock()
@@ -290,7 +306,7 @@ class AtspiSurfaceTests(unittest.TestCase):
                                                             dialog_name=None, paste=True), 'xclip-unavailable')
 
 class InstalledParallelTests(unittest.TestCase):
-    def drive(self, opened=None, registered=True, result=None):
+    def drive(self, opened=None, registered=True, result=None, snapshots=None):
         app = MagicMock()
         app.__enter__.return_value = app
         app.binding = {'artifact': {}}
@@ -303,14 +319,19 @@ class InstalledParallelTests(unittest.TestCase):
                 patch.object(parallel_gui, 'DesktopUI'), \
                 patch.object(parallel_gui, 'dismiss_first_run_gate', return_value=['Continue']), \
                 patch.object(parallel_gui, 'run', return_value=opened) as cli, \
-                patch.object(parallel_gui, 'project_for_owned_root', return_value={'project_id': 'p'} if registered else None), \
+                patch.object(parallel_gui, 'project_for_owned_root',
+                             return_value={'project_id': 'p', 'root_id': 'root-1'} if registered else None), \
+                patch.object(parallel_gui.engine_work, 'enable_snapshot', return_value=Path('/profile/settings.yaml')), \
+                patch.object(parallel_gui.engine_work, 'disable_snapshot') as disable, \
+                patch.object(parallel_gui.engine_work, 'read',
+                             side_effect=snapshots or CaseUnavailable('installed engine does not keep its work snapshot')), \
                 patch.object(parallel_gui.time, 'monotonic', side_effect=[0.0] + [100.0] * 10), \
                 patch.object(parallel_gui.time, 'sleep'), \
                 patch.object(parallel_workload, 'measure', return_value=result), \
                 patch.object(parallel_gui, 'scan_ledger', return_value={'assessments': [], 'scans': []}) as ledger, \
                 patch.object(parallel_gui.analogs, 'index_stores', return_value=[]):
             facts = parallel_gui.parallel_samples_gui({'artifact': {}})
-        self.ledger = ledger
+        self.ledger, self.disable = ledger, disable
         return facts, app, cli
 
     def test_the_installed_cli_opens_the_fixture_and_the_app_is_stopped(self):
@@ -322,6 +343,22 @@ class InstalledParallelTests(unittest.TestCase):
         self.assertEqual((facts['scan_ledger'], facts['index_stores']), ({'assessments': [], 'scans': []}, []))
         self.assertTrue(str(self.ledger.call_args.args[1]).endswith('/fixture'))
         app.stop.assert_called_once_with()
+        self.disable.assert_called_once_with(Path('/profile/settings.yaml'))
+        self.assertEqual(facts['engine_work_unread'], 'installed engine does not keep its work snapshot')
+        self.assertNotIn('engine_work', facts)
+
+    def test_engine_work_is_counted_from_project_open_to_scan_finished(self):
+        searched = [[snapshot(3), snapshot(4, api_requests={'search': 1})]] * 5
+        result = {'index_ready_ms': 900.0, 'search_result_ms': [400.0] * 5, 'scan_complete_ms': 21000.0,
+                  'errors': [], 'search_snapshots': searched}
+        opened = snapshot(2, startup_tasks={'boot-recovery': 1})
+        finished = snapshot(9, startup_tasks={'boot-recovery': 1}, catalog_walks_started={'root-1': 1})
+        facts, _, _ = self.drive(result=result, snapshots=[opened, finished])
+        work = facts['engine_work']
+        self.assertEqual((work['root_id'], work['workload']['catalog_walks_started']), ('root-1', {'root-1': 1}))
+        self.assertEqual([searched['api_requests'] for searched in work['searches']], [{'search': 1}] * 5)
+        self.assertEqual(work['since_start']['startup_tasks'], {'boot-recovery': 1})
+        self.assertNotIn('search_snapshots', facts)
 
     def test_a_refused_open_fails_and_an_unregistered_project_is_unavailable(self):
         with self.assertRaises(CaseFailed):
@@ -351,9 +388,19 @@ class WorkflowCaseTests(unittest.TestCase):
 
     def test_within_ceilings_and_analogs_adds_no_failure_and_reads_every_analog(self):
         summary = {'index_ready_ms': 1500.0, 'search_result_ms': 900.0, 'scan_complete_ms': 23000.0}
-        facts, _ = self.compose({'summary': summary, 'errors': [], **SETTLED})
+        facts, _ = self.compose({'summary': summary, 'errors': [], **COUNTED})
         self.assertEqual(facts['failures'], [])
         self.assertEqual(facts['remaining_requirements'], ['Bialy-quality-parity'])
+
+    def test_a_ceiling_whose_causes_were_all_counted_no_longer_judges_the_run(self):
+        summary = {'index_ready_ms': 9000.0, 'search_result_ms': 9000.0, 'scan_complete_ms': 90000.0}
+        facts, _ = self.compose({'summary': summary, 'errors': [], **COUNTED})
+        self.assertEqual(facts['failures'], [{'metric': 'parallel.search_result_ms', 'measured': 9000.0,
+                                              'absolute_limit': 1000.0,
+                                              'open_causes': ['blocking-waits-before-results']}])
+        self.assertEqual(facts['parallel_index_search_scan']['open_causes'],
+                         {'index_ready_ms': [], 'search_result_ms': ['blocking-waits-before-results'],
+                          'scan_complete_ms': []})
 
     def test_an_analog_fails_the_case_inside_the_ceilings(self):
         summary = {'index_ready_ms': 1500.0, 'search_result_ms': 900.0, 'scan_complete_ms': 23000.0}

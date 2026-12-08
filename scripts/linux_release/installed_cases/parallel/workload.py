@@ -52,13 +52,16 @@ def write_fixture(root: Path) -> str:
 
 
 def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
-            sleep: Callable[[float], None] = time.sleep) -> dict:
+            sleep: Callable[[float], None] = time.sleep, work: Callable[[], dict] | None = None) -> dict:
     """Start a full scan, wait for the index count, search five paths, then wait for the scan.
 
     Index readiness is timed from the start; each search from the query being entered until its
     file renders in the results; the scan from its request until the UI reports it finished.
+    `work` reads the engine's work snapshot; each search keeps the pair read around it.
     """
     result: dict = {'search_result_ms': [], 'errors': []}
+    if work is not None:
+        result['search_snapshots'] = []
     started = clock()
 
     def until(predicate: Callable[[], bool], seconds: float) -> float | None:
@@ -102,6 +105,7 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
     surface.press('Search')
     for directory, file in SEARCH_TARGETS:
         wanted = f'file_{file}.py'
+        before = work() if work is not None else None
         surface.fill_search(f'kind:file module_{directory}/file_{file}.py')
         filled = clock()
         # macOS exposes the file name as its own label; AT-SPI names the whole row ("File file_23.py 2d ago").
@@ -117,6 +121,8 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
         rows = getattr(surface, 'rows_within', None)
         result['search_rows'].append(rows('Search results') if rows else None)
         result['search_row_mounts'].append(mounts('Search results', names_file))
+        if work is not None:
+            result['search_snapshots'].append([before, work()])
     surface.press('Security scanners')
     finished = until(lambda: any(scan_finished(label) for label in surface.labels() + surface.labels_within('Stage')),
                      SCAN_SECONDS)

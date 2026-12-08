@@ -1,7 +1,8 @@
 """Structural analogs of the parallel workload's cost, read from host state rather than the clock.
 
-Each analog detects one cause of a slow index display, a sluggish search or a slow scan. Causes
-that no host fact can show yet are listed in OPEN_CAUSES; their time ceilings stay in force.
+Each analog detects one cause of a slow index display, a sluggish search or a slow scan. A ceiling
+stays in force while any cause it catches is open: listed in OPEN_CAUSES, or covered only by an
+analog whose host facts this run could not read (decision 271).
 """
 from __future__ import annotations
 
@@ -10,17 +11,25 @@ import sqlite3
 import stat
 
 from . import workload
+from .. import engine_work as work_snapshot
 
 MAX_STORES = 64
 FILES = workload.DIRECTORIES * workload.FILES_PER_DIRECTORY
 
-# Causes of each concern that the shipped build exposes no structured fact for.
+# Each cause a ceiling catches, and the analog coverage key that reads it.
+CAUSE_ANALOGS = {
+    'index_ready_ms': {'repeated-walks-of-an-unchanged-root': 'engine_work',
+                       'polling-instead-of-a-completion-event': 'engine_work',
+                       'blocking-waits-before-publication': 'engine_work'},
+    'search_result_ms': {'repeated-queries-per-entry': 'engine_work',
+                         'polling-instead-of-a-result-event': 'engine_work'},
+    'scan_complete_ms': {'queueing-or-lease-waits-between-scanners': 'engine_work'},
+}
+# Causes no host fact can show yet.
 OPEN_CAUSES = {
-    'index_ready_ms': ('repeated-walks-of-an-unchanged-root', 'polling-instead-of-a-completion-event',
-                       'blocking-waits-before-publication'),
-    'search_result_ms': ('repeated-queries-per-entry', 'polling-instead-of-a-result-event',
-                         'blocking-waits-before-results'),
-    'scan_complete_ms': ('queueing-or-lease-waits-between-scanners',),
+    'index_ready_ms': (),
+    'search_result_ms': ('blocking-waits-before-results',),
+    'scan_complete_ms': (),
 }
 
 
@@ -58,6 +67,13 @@ def index_stores(config: Path) -> list[dict]:
     return stores
 
 
+def engine_work(opened: dict, finished: dict, searches: list, root_id: str) -> dict:
+    """Counted engine work: from project open to scan finished, per search, and since engine start."""
+    return {'root_id': root_id, 'workload': work_snapshot.between(opened, finished),
+            'searches': [work_snapshot.between(before, after) for before, after in searches],
+            'since_start': finished['counters']}
+
+
 def judge(result: dict) -> list[dict]:
     """Analog failures: each names the cause it detects and what the host recorded."""
     failures = []
@@ -80,6 +96,13 @@ def judge(result: dict) -> list[dict]:
     for index, mounts in enumerate(result.get('search_row_mounts') or []):
         if mounts is not None and mounts != 1:
             fail('search.result-remounted', query=index, mounts=mounts)
+    work = result.get('engine_work')
+    if work is not None:
+        failures.extend(work_snapshot.judge_index(work['workload'], work['root_id']))
+        for index, searched in enumerate(work['searches']):
+            failures.extend(work_snapshot.judge_search(searched, index))
+        failures.extend(work_snapshot.judge_scan(work['workload']))
+        failures.extend(work_snapshot.judge_startup(work['since_start']))
     ledger = result.get('scan_ledger')
     if ledger is not None:
         full = [row for row in ledger['assessments'] if row['target_kind'] == 'full']
@@ -105,4 +128,12 @@ def covered(result: dict) -> dict:
         'search_rows': bool(result.get('search_rows')) and None not in result['search_rows'],
         'search_row_mounts': bool(result.get('search_row_mounts')) and None not in result['search_row_mounts'],
         'scan_ledger': result.get('scan_ledger') is not None,
+        'engine_work': result.get('engine_work') is not None
+                       and len(result['engine_work']['searches']) == len(workload.SEARCH_TARGETS),
     }
+
+
+def ceilings_in_force(coverage: dict) -> dict:
+    """Each ceiling's open causes this run; a ceiling with none left no longer judges the run."""
+    return {metric: [*OPEN_CAUSES[metric], *(cause for cause, key in causes.items() if not coverage.get(key))]
+            for metric, causes in CAUSE_ANALOGS.items()}

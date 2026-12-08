@@ -16,7 +16,18 @@ SETTLED = {
     'scan_ledger': {'assessments': [{'target_kind': 'full', 'complete': True, 'required_scanners': ['a', 'b']}],
                     'scans': [{'scanner_id': 'a', 'status': 'complete', 'attempt': 1, 'replaced': False},
                               {'scanner_id': 'b', 'status': 'complete', 'attempt': 1, 'replaced': False}]},
+    'engine_work': {'root_id': 'root-1', 'since_start': {'startup_tasks': {'boot-recovery': 1}},
+                    'searches': [{'api_requests': {'search': 1}, 'search': {'queries': 1}}] * 5,
+                    'workload': {'catalog_walks_started': {'root-1': 1}, 'catalog_walks_completed': {'root-1': 1},
+                                 'catalog_walks_full': {'root-1': 1}, 'api_requests': {'getProjectSourceIndex': 4},
+                                 'broker_waited': {'cpu': 0}}},
 }
+
+
+def counted(**work):
+    result = copy.deepcopy(SETTLED)
+    result['engine_work'].update(work)
+    return result
 
 
 def changed(**updates):
@@ -50,6 +61,19 @@ class JudgeTests(unittest.TestCase):
             with self.subTest(scan=scan):
                 ledger = {**SETTLED['scan_ledger'], 'scans': [scan, scans[1]]}
                 self.assertIn('scan.rescan-or-retry', [f['analog'] for f in analogs.judge(changed(scan_ledger=ledger))])
+        workload = SETTLED['engine_work']['workload']
+        searches = SETTLED['engine_work']['searches']
+        counted_cases = {
+            'index.repeated-or-missing-walk': counted(workload={**workload, 'catalog_walks_started': {'root-1': 2}}),
+            'index.status-polls': counted(workload={**workload, 'api_requests': {'getProjectSourceIndex': 12}}),
+            'index.blocking-waits': counted(workload={**workload, 'catalog_write_admissions': {'waited': 2}}),
+            'search.repeated-queries-or-polls': counted(searches=[*searches[:4], {'api_requests': {'search': 4}}]),
+            'scan.queue-or-lease-waits': counted(workload={**workload, 'broker_waited': {'cpu': 1}}),
+            'startup.repeated-task': counted(since_start={'startup_tasks': {'boot-recovery': 2}}),
+        }
+        for cause, result in counted_cases.items():
+            with self.subTest(cause=cause):
+                self.assertEqual([failure['analog'] for failure in analogs.judge(result)], [cause])
         rescanned = {**SETTLED['scan_ledger'], 'scans': [*scans, scans[0]]}
         self.assertEqual(analogs.judge(changed(scan_ledger=rescanned))[0]['scanner'], 'a')
 
@@ -57,7 +81,15 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(analogs.judge({'search_rows': [None] * 5}), [])
         self.assertEqual(analogs.covered({'search_rows': [None] * 5}), {
             'index_store': False, 'index_count_mounts': False, 'search_rows': False,
-            'search_row_mounts': False, 'scan_ledger': False})
+            'search_row_mounts': False, 'scan_ledger': False, 'engine_work': False})
+        self.assertFalse(analogs.covered(counted(searches=[]))['engine_work'])
+
+    def test_a_ceiling_stays_in_force_while_a_cause_is_open_or_its_analog_unread(self):
+        read = analogs.ceilings_in_force(analogs.covered(SETTLED))
+        self.assertEqual(read, {metric: list(analogs.OPEN_CAUSES[metric]) for metric in analogs.CAUSE_ANALOGS})
+        unread = analogs.ceilings_in_force({})
+        for metric, causes in analogs.CAUSE_ANALOGS.items():
+            self.assertEqual(set(unread[metric]), {*analogs.OPEN_CAUSES[metric], *causes})
 
 
 def tree_store(path, *, directories=40, complete=1, files=2000, frontier=0):
