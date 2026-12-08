@@ -305,7 +305,7 @@ Natural-language user, model, and coordinator text is not a host gate. Prompt te
 
 Grounding follows the same rule. A claim is supported by an evidence handle, source coordinate, verification receipt, finding, or artifact, not by the confidence of the sentence that describes it.
 
-Details: [Grounding](grounding.md) · [Host behavior](dispatch-hints.md) · [Security](security.md) · [Detection packs](detection-packs.md).
+Details: [Grounding](grounding.md) · [Agent contract](agent-contract.md#host-decisions-use-structured-facts) · [Security](security.md) · [Detection packs](detection-packs.md).
 
 ### Host decision constraints
 
