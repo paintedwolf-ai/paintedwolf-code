@@ -719,6 +719,72 @@ describe("FilesTree Workers section UI", () => {
     expect(onOpenWorker).toHaveBeenNthCalledWith(2, "job-sf");
   });
 
+  it("Show in Files waits for Files to list a worker's workspace before revealing it", () => {
+    const openFilesSink = vi.fn();
+    registerOpenFilesSurfaceSink(openFilesSink);
+    const worker: WorkerTask = {
+      id: "job-late",
+      worker_record_id: "rec-late",
+      worker_name: "Late worker",
+      project_id: "p1",
+      parent_session_id: "chat-1",
+      agent_type: "implementer",
+      status: "running",
+      scope: { mode: "write" },
+      created_at: "2026-12-01T00:00:00Z",
+    };
+    const { unmount } = render(() => (
+      <WorkerRoundActions worker={worker} rounds={[]} onSelectRound={vi.fn()} hasEvidence={false} onOpenEvidence={vi.fn()} />
+    ));
+    expect(screen.queryByTestId("worker-detail-uses-project-files")).toBeNull();
+    fireEvent.click(screen.getByTestId("worker-detail-show-in-files"));
+    expect(openFilesSink).toHaveBeenCalledWith({ kind: "stage", projectId: "p1" });
+    expect(takeProjectFilesRevealRequest("p1")).toBeNull();
+
+    recordWorkerWorkspaces("p1", [
+      workerDescriptor({ workspace_key: "ws-late", worker_record_id: "rec-late", binding_job_id: "job-late" }),
+    ]);
+    expect(takeProjectFilesRevealRequest("p1")).toEqual({
+      projectId: "p1",
+      rootId: "ws-late",
+      path: ".",
+      isDir: true,
+      workspaceKey: "ws-late",
+    });
+    expect(takeProjectFilesRevealRequest("p1")).toBeNull();
+    unmount();
+  });
+
+  it("a read-scope worker uses project files and Show in Files reveals the primary root", () => {
+    const openFilesSink = vi.fn();
+    registerOpenFilesSurfaceSink(openFilesSink);
+    const worker: WorkerTask = {
+      id: "job-shared",
+      worker_name: "Survey",
+      project_id: "p1",
+      parent_session_id: "chat-1",
+      agent_type: "explorer",
+      status: "running",
+      scope: { mode: "read" },
+      created_at: "2026-12-01T00:00:00Z",
+    };
+    const { unmount } = render(() => (
+      <WorkerRoundActions
+        worker={worker}
+        rounds={[]}
+        onSelectRound={vi.fn()}
+        hasEvidence={false}
+        onOpenEvidence={vi.fn()}
+        rootRefs={[{ id: "r2", path: "/repo/lib" }, { id: "r1", path: "/repo/app", is_primary: true }]}
+      />
+    ));
+    expect(screen.getByTestId("worker-detail-uses-project-files").textContent).toBe("Uses project files");
+    fireEvent.click(screen.getByTestId("worker-detail-show-in-files"));
+    expect(openFilesSink).toHaveBeenCalledWith({ kind: "stage", projectId: "p1" });
+    expect(takeProjectFilesRevealRequest("p1")).toEqual({ projectId: "p1", rootId: "r1", path: ".", isDir: true });
+    unmount();
+  });
+
   it("Show in Files from worker detail selects Files, locates via typed address, discloses ready workspace, and focuses row", async () => {
     const readyWs = workerDescriptor({
       workspace_key: "ws-show",
@@ -735,6 +801,7 @@ describe("FilesTree Workers section UI", () => {
 
     const worker: WorkerTask = {
       id: "job-show",
+      scope: { mode: "write" },
       worker_record_id: "rec-show",
       worker_name: "Audit imports",
       round: 1,
@@ -892,6 +959,7 @@ describe("FilesTree Workers section UI", () => {
 
     const worker: WorkerTask = {
       id: "job-show-cleared",
+      scope: { mode: "write" },
       worker_record_id: "rec-show-cleared",
       worker_name: "Cleared worker",
       round: 1,
