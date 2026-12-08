@@ -2,8 +2,6 @@ package browser
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +13,8 @@ import (
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // Download outcomes reported for a page attachment.
@@ -217,37 +217,37 @@ func publishDownload(dir, staged string, recordPath func(string), record *Downlo
 		if recordPath != nil {
 			recordPath(target)
 		}
-		// Exclusive create refuses an existing name, so a chosen folder's files are never replaced.
-		dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // G302 — an ordinary user download
+		if _, err := src.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		result, err := fseffect.Replace(fseffect.ReplaceRequest{
+			Location:     fseffect.Location{Root: dir, Rel: candidate},
+			Source:       src,
+			Mode:         0o644,
+			BeforeCommit: refuseExisting,
+		})
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if err := copyDownload(dst, src, target, record); err != nil {
-			_ = os.Remove(target)
-			return err
-		}
+		record.Path, record.Bytes, record.SHA256 = target, result.Bytes, result.SHA256
 		return nil
 	}
 	return os.ErrExist
 }
 
-func copyDownload(dst *os.File, src io.Reader, target string, record *DownloadRecord) error {
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(dst, h), src)
+// refuseExisting keeps a chosen folder's files: a taken name moves to the next candidate.
+func refuseExisting(target fseffect.Target, _ fseffect.Result) error {
+	_, err := target.Lstat()
 	if err == nil {
-		err = dst.Sync()
+		return os.ErrExist
 	}
-	if closeErr := dst.Close(); err == nil {
-		err = closeErr
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	if err != nil {
-		return err
-	}
-	record.Path, record.Bytes, record.SHA256 = target, n, hex.EncodeToString(h.Sum(nil))
-	return nil
+	return err
 }
 
 func safeDownloadName(name string) string {
