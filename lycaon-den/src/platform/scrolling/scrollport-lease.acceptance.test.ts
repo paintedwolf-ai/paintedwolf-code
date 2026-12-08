@@ -239,7 +239,10 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       }
     });
 
-    it("pending_correction: a lower correction keeps its offset when its write's reflow lands the contraction", () => {
+    it.each([
+      ["absolute", (motion: ReturnType<typeof createScrollportFixture>["motion"]) => motion.commit(1539, "content_shift")],
+      ["relative", (motion: ReturnType<typeof createScrollportFixture>["motion"]) => motion.commitShift(-11, 1550, "content_shift")],
+    ])("pending_correction: a lower %s correction keeps its offset when its write's reflow lands the contraction", (_, lower) => {
       stubAnimationFrames();
       const fixture = createScrollportFixture({
         clientHeight: 600,
@@ -262,7 +265,7 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       expect(fixture.viewport.scrollTop).toBe(1550);
 
       contraction = 1989;
-      fixture.motion.commit(1539, "content_shift");
+      lower(fixture.motion);
       expect(fixture.viewport.scrollTop).toBe(1539);
       expect(fixture.viewport.scrollHeight - 600).toBe(1539);
       unbindScrollportMotion(fixture.host);
