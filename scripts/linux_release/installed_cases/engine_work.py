@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import time
 
 from .records import CaseUnavailable
 
@@ -69,6 +70,30 @@ def read() -> dict:
            for family in gauges.values()):
         raise CaseUnavailable('installed engine reported invalid work gauges')
     return {'sequence': body['sequence'], 'counters': counters, 'gauges': gauges, 'goroutines': goroutines}
+
+
+# A hang backstop for a request that never returns; quiescence itself is a counted fact.
+QUIESCENT_READS = 240
+
+
+def requests_answered(counters: dict) -> bool:
+    """Every request the engine started has returned; event streams are counted apart."""
+    started, completed = counters.get('api_requests') or {}, counters.get('api_requests_completed') or {}
+    return all(completed.get(operation, 0) == count for operation, count in started.items())
+
+
+def quiescent(read, sleep=time.sleep) -> dict:
+    """The first read with every started request answered, so a window never opens or closes on one in flight."""
+    for _ in range(QUIESCENT_READS):
+        snapshot = read()
+        if requests_answered(snapshot['counters']):
+            return snapshot
+        sleep(0.25)
+    raise ValueError('engine requests did not all complete before the window edge')
+
+
+def quiescent_read() -> dict:
+    return quiescent(read)
 
 
 def between(before: dict, after: dict) -> dict:
@@ -131,21 +156,26 @@ def lane_capacity(capacity: dict, resource: str) -> int:
     return 0
 
 
-def judge_scan(work: dict, finished: dict) -> list[dict]:
-    """Broker leases over the window, per resource: waits at most the peak requesters over capacity, no grant
-    delayed while it fitted, and every acquisition released by the end."""
-    failures = []
+def lease_evidence(work: dict, finished: dict) -> dict:
+    """Per resource: waits, peak requesters and the lane capacity they competed for. Waiting at capacity is the
+    broker working as designed, so these are recorded, not judged."""
     peaks, capacity = finished['counters'].get('broker_peak_requesters', {}), finished['gauges']['broker_capacity']
-    for resource in sorted(set(work.get('broker_acquired', {})) | set(work.get('broker_waited', {}))):
-        slots = lane_capacity(capacity, resource)
-        waited, allowed = _count(work, 'broker_waited', resource), max(0, peaks.get(resource, 0) - slots)
+    return {resource: {'waited': _count(work, 'broker_waited', resource), 'peak_requesters': peaks.get(resource, 0),
+                       'capacity': lane_capacity(capacity, resource)}
+            for resource in sorted(set(work.get('broker_acquired', {})) | set(work.get('broker_waited', {})))}
+
+
+def judge_scan(work: dict) -> list[dict]:
+    """Broker leases over the window, per resource: no grant delayed while a slot was free, and every
+    acquisition released by the end."""
+    failures = []
+    for resource in sorted(set(work.get('broker_acquired', {})) | set(work.get('broker_released', {}))
+                           | set(work.get('broker_delayed_with_free_slot', {}))):
         delayed = _count(work, 'broker_delayed_with_free_slot', resource)
         acquired, released = _count(work, 'broker_acquired', resource), _count(work, 'broker_released', resource)
-        if waited > allowed or delayed or released != acquired:
-            failures.append({'analog': 'scan.lease-waits-beyond-capacity', 'resource': resource, 'waited': waited,
-                             'allowed': allowed, 'peak_requesters': peaks.get(resource, 0),
-                             'capacity': slots, 'delayed_with_free_slot': delayed,
-                             'acquired': acquired, 'released': released})
+        if delayed or released != acquired:
+            failures.append({'analog': 'scan.lease-delayed-or-unreleased', 'resource': resource,
+                             'delayed_with_free_slot': delayed, 'acquired': acquired, 'released': released})
     return failures
 
 

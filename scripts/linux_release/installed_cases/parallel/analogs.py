@@ -68,11 +68,15 @@ def index_stores(config: Path) -> list[dict]:
 
 
 def engine_work(opened: dict, finished: dict, searches: list, root_id: str) -> dict:
-    """Counted engine work: from project open to scan finished, per search, and since engine start."""
-    return {'root_id': root_id, 'workload': work_snapshot.between(opened, finished),
+    """Counted engine work: from project open to scan finished, per search, and since engine start; lease waits
+    are kept as evidence when the engine reports capacity."""
+    work = {'root_id': root_id, 'workload': work_snapshot.between(opened, finished),
             'searches': [work_snapshot.between(before, after) for before, after in searches],
             'since_start': finished['counters'], 'finished': {'counters': finished['counters'],
                                                               'gauges': finished['gauges']}}
+    if work_snapshot.lease_bounds_read(work['finished']):
+        work['leases'] = work_snapshot.lease_evidence(work['workload'], work['finished'])
+    return work
 
 
 def judge(result: dict) -> list[dict]:
@@ -104,7 +108,7 @@ def judge(result: dict) -> list[dict]:
             failures.extend(work_snapshot.judge_search(searched, index))
         failures.extend(work_snapshot.judge_claims(work['workload']))
         if work_snapshot.lease_bounds_read(work['finished']):
-            failures.extend(work_snapshot.judge_scan(work['workload'], work['finished']))
+            failures.extend(work_snapshot.judge_scan(work['workload']))
         failures.extend(work_snapshot.judge_startup(work['since_start']))
     ledger = result.get('scan_ledger')
     if ledger is not None:

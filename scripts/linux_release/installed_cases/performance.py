@@ -708,10 +708,18 @@ def tree_wakeups(root_pid: int, engine_pid: int) -> int:
     return sum(thread_wakeups(pid) for pid in pids)
 
 
+def _quiescent_work(app) -> dict:
+    """The soak's work read once every started request is answered, so a window never opens on one in flight."""
+    return work_snapshot.quiescent(lambda: engine_work(app))
+
+
 def _idle_window(app, root_pid: int, identity: dict) -> dict:
-    """One identity-bound idle window: RSS/CPU rows, thread-summed wakeups and engine work counts."""
+    """One identity-bound idle window: RSS/CPU rows, thread-summed wakeups and engine work counts.
+
+    The window opens once every started request has completed.
+    """
     rows = []
-    work = [engine_work(app)]
+    work = [_quiescent_work(app)]
     wakeups = [(thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid']))]
     for index in range(IDLE_SAMPLES):
         rows.append(tree_resources(root_pid, identity))
