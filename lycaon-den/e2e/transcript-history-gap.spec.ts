@@ -317,6 +317,8 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
   await apiSeedSessionTranscript(page.request, sessionId, rows);
   await page.reload();
   await expect(liveChatStage(page).getByText("Step 160.", { exact: true })).toBeVisible({ timeout: 30_000 });
+  // The transcript lays out under the opening veil, which takes the wheel until the workspace reveals.
+  await expect(page.getByTestId("shell-workspace-veil")).toHaveAttribute("aria-hidden", "true", { timeout: 30_000 });
   readyToScroll = true;
 
   const spanRow = scroller(page).locator(`.transcript-viewport-row[data-msg-id="${leadKeyBefore}"]`);
