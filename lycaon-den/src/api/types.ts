@@ -8401,7 +8401,7 @@ export interface components {
             diet_stamp_source?: "overlay_merge" | "worker_envelope";
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_decision_answer";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -10763,6 +10763,8 @@ export interface components {
             status?: string;
             hint_code?: string;
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
+            /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
+            report_evaluated?: boolean;
         };
         /** @enum {string} */
         ExecutionTarget: "local" | "runner";

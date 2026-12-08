@@ -10474,6 +10474,8 @@ type WorkerResult struct {
 	Status           string                  `json:"status,omitempty"`
 	HintCode         string                  `json:"hint_code,omitempty"`
 	PolicyFeedback   *WorkerPolicyFeedback   `json:"policy_feedback,omitempty"`
+	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
+	ReportEvaluated bool `json:"report_evaluated,omitempty"`
 }
 
 // WorkerResultBriefingTarget

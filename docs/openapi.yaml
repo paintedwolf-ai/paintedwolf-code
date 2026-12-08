@@ -22601,6 +22601,7 @@ components:
         - host_loop_wake
         - host_secret_redaction_notice
         - user_continuation
+        - worker_decision_answer
     MessageRole:
       type: string
       enum:
@@ -28142,6 +28143,9 @@ components:
         policy_feedback:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerPolicyFeedback'
+        report_evaluated:
+          type: boolean
+          description: The host evaluated the worker report at closeout; delivery evaluates a result that was not.
     ExecutionTarget:
       type: string
       enum:
@@ -47423,8 +47427,7 @@ components:
       description: Durable session lifecycle transition represented by an event.
     SessionIdleDisposition:
       type: string
-      description: |
-        Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
+      description: Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
       enum:
         - completed
         - user_stopped

@@ -43,6 +43,9 @@ const (
 	MessageKindHostSecretRedactionNotice MessageKind = "host_secret_redaction_notice"
 	// MessageKindUserContinuation keeps mid-turn direction in the visible turn.
 	MessageKindUserContinuation MessageKind = "user_continuation"
+	// MessageKindWorkerDecisionAnswer tags the host's resume row that carries a
+	// resolved worker decision.
+	MessageKindWorkerDecisionAnswer MessageKind = "worker_decision_answer"
 )
 
 var allMessageKindValues = []MessageKind{
@@ -64,6 +67,7 @@ var allMessageKindValues = []MessageKind{
 	MessageKindHostLoopWake,
 	MessageKindHostSecretRedactionNotice,
 	MessageKindUserContinuation,
+	MessageKindWorkerDecisionAnswer,
 }
 
 // AllMessageKindValues returns every MessageKind in vocab order.
