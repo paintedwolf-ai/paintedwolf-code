@@ -1419,23 +1419,15 @@ BEGIN
     DELETE FROM prompt_attachment_admissions WHERE submission_id = NEW.id;
 END;
 
--- Immutable session ordering. Entries identify a typed durable resource or a
--- stable transcript slot without copying its payload.
+-- Immutable session ordering. Each entry is one transcript slot; the message
+-- row that fills it carries the payload and its typed links.
 CREATE TABLE IF NOT EXISTS session_entries (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     ord INTEGER NOT NULL CHECK (ord > 0),
-    resource_kind TEXT NOT NULL CHECK (
-        resource_kind IN ('utterance', 'model_output', 'tool_receipt', 'worker_job', 'workflow_event', 'host_event')
-    ),
-    resource_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    UNIQUE (session_id, ord),
-    UNIQUE (session_id, resource_kind, resource_id)
+    UNIQUE (session_id, ord)
 ) STRICT;
-
-CREATE INDEX IF NOT EXISTS idx_session_entries_resource
-    ON session_entries(resource_kind, resource_id);
 
 -- Durable transcript payload and API read model. Human/host utterance payloads
 -- are facts here; model-output and worker-result fields are repairable

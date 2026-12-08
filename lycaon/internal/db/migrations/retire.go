@@ -32,6 +32,9 @@ var retirements = map[string][]Retirement{
 		sourceWorktreeRetirement,
 		sessionProgressContentRetirement,
 	},
+	"session-entry-slots": {
+		sessionEntryResourceRetirement,
+	},
 }
 
 // DropReleased is the only way a step drops a table or column that exists in a

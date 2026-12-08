@@ -46,7 +46,7 @@ func TestSearchProjectionWriteThroughAndFTS(t *testing.T) {
 			}},
 		},
 	}
-	testdbseed.InsertSessionEntry(t, tx, "entry-"+msg.ID, sessionID, "utterance", msg.ID, 1)
+	testdbseed.InsertSessionEntry(t, tx, "entry-"+msg.ID, sessionID, 1)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO messages (
 			id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, ts
@@ -106,7 +106,7 @@ func TestSyncMessageWriteThroughReplacesEvidence(t *testing.T) {
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "BeginTx", err)
 	msg := api.Message{ID: "msg-replace-1", Role: api.MessageRoleUser, Content: "old-unique-token", CreatedAt: time.Now().UTC()}
-	testdbseed.InsertSessionEntry(t, tx, "entry-"+msg.ID, sessionID, "utterance", msg.ID, 1)
+	testdbseed.InsertSessionEntry(t, tx, "entry-"+msg.ID, sessionID, 1)
 	_, err = tx.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, ts) VALUES (?, ?, ?, ?, ?, 'user', 'user', 'trusted', '', ?)`,
 		msg.ID, "entry-"+msg.ID, sessionID, msg.Role, msg.Content, timelayout.Format(msg.CreatedAt))
 	testutil.FailErr(t, "insert", err)
@@ -167,7 +167,7 @@ func TestToolResultPathUpgradeRepairsPagedProjectionAndFTS(t *testing.T) {
 		result := &api.ToolResult{Tool: "read", ToolCallID: id, Content: "original observation", ToolArgs: map[string]any{"path": target}}
 		raw, err := json.Marshal(result)
 		testutil.FailErr(t, "encode original result", err)
-		testdbseed.InsertSessionEntry(t, tx, id, session, "model_output", id, int64(i+1))
+		testdbseed.InsertSessionEntry(t, tx, id, session, int64(i+1))
 		_, err = tx.ExecContext(t.Context(), `INSERT INTO messages(id,entry_id,session_id,role,content,tool_result_json,origin,authority,trust_tier,ord,seq,ts) VALUES(?,?,?,'tool','original observation',?,'tool','none','untrusted',?,?,'2026-10-15T00:00:00Z')`, id, id, session, string(raw), i+1, i+1)
 		testutil.FailErr(t, "insert retained observation", err)
 		testutil.FailErr(t, "index original result", search.SyncMessageWriteThrough(t.Context(), tx, projectID, session, api.Message{ID: id, Role: api.MessageRoleTool, Content: "original observation", ToolResult: result}))
