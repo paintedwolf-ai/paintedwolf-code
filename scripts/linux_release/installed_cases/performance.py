@@ -508,31 +508,52 @@ SOAK_CHURN_FILES = 64
 
 
 def idle_limits() -> dict:
-    """Idle engine ceilings; wakeups match the macOS default per-process wakeups monitor (150/s)."""
+    """Declared idle rates, recorded as evidence; the soak gates idle work by counts."""
     return _declared('idle', ('engine_cpu_percent', 'engine_wakeups_per_second'))
 
 
-# Work is judged in counts, never in time. Each limit is either structural
-# (zero work the window has no cause for, one batch for one burst of deletions,
-# at most one forced GC cycle in a window shorter than Go's two-minute forced
-# GC period) or a stated design choice. The ratio limits are design choices:
-# the soak repeats identical turns, so per-turn work that grows with the turn
-# count exceeds twice the first turns' work well before the seventh turn,
-# while repeated identical turns stay within it. CPU percent and wakeup rates
-# are evidence; only the idle-window rate checks still gate, until a count
-# covers a timer that wakes without starting work.
+# Work is judged in counts, never in time. Each limit is either structural or
+# a stated design choice.
+# Structural:
+#   - Idle work is zero. Counted work advances the engine's sequence, and
+#     periodic loop wakes do not, so an idle window advances it by nothing.
+#   - One burst of deletions is one batch.
+#   - Each periodic loop wakes at most its peak instances times (the reference
+#     loop's wakes plus one, scaled by the two declared periods, plus one). The
+#     reference is the WAL checkpointer, which runs for the engine's lifetime.
+#     Both counts are read in the same snapshot.
+# Design choices:
+#   - The soak repeats identical turns. Per-turn work that grows with the turn
+#     count exceeds twice the first turns' work well before the seventh turn,
+#     while repeated identical turns stay within it.
+# CPU percent and wakeup rates are evidence only.
 SOAK_WORK_LIMITS = {
-    'idle.process_launches': 0, 'idle.source_change_flushes': 0, 'idle.scan_dispatches': 0,
-    'idle.goroutines_added': 0, 'idle.gc_cycles': 1,
+    'idle.counted_work': 0, 'recovery.second_half.counted_work': 0,
+    'run.periodic_wakes_over_declared': 1.0,
     'soak.process_launches_turn_growth': 0, 'soak.store_statements_turn_growth': 2.0,
     'soak.engine_wakeups_turn_growth': 2.0, 'soak.engine_cpu_ticks_turn_growth': 2.0,
     'recovery.process_launches': 0, 'recovery.source_change_flushes': 1,
-    'recovery.second_half.process_launches': 0, 'recovery.second_half.source_change_flushes': 0,
-    'recovery.second_half.scan_dispatches': 0, 'recovery.second_half.goroutines_added': 0,
-    'recovery.second_half.gc_cycles': 1,
     'recovery.engine_wakeups_excess_over_turn': 0.25, 'recovery.engine_wakeups_second_half_over_idle': 2.0,
     'recovery.engine_cpu_ticks_over_turn': 1.0,
 }
+PERIODIC_REFERENCE = 'db.RunWALCheckpointer'
+
+
+def periodic_wakes_over_declared(first: dict, last: dict) -> tuple[float, dict]:
+    """Largest ratio of a periodic loop's wakes to the wakes its declared period allows."""
+    periods, peaks = last['periodic_period_ms'], last['periodic_peak_instances']
+    wakes = {name: last['periodic_wakes'].get(name, 0) - first['periodic_wakes'].get(name, 0) for name in last['periodic_wakes']}
+    if PERIODIC_REFERENCE not in wakes or periods.get(PERIODIC_REFERENCE, 0) <= 0:
+        raise ValueError('engine snapshot lacks its reference periodic loop')
+    reference = wakes[PERIODIC_REFERENCE]
+    ratios = {}
+    for name, count in wakes.items():
+        period, peak = periods.get(name, 0), peaks.get(name, 0)
+        if period <= 0 or peak <= 0:
+            raise ValueError(f'periodic loop {name} has no declared period')
+        allowed = peak * ((reference + 1) * periods[PERIODIC_REFERENCE] / period + 1)
+        ratios[name] = {'wakes': count, 'allowed': allowed, 'ratio': count / allowed}
+    return max(entry['ratio'] for entry in ratios.values()), ratios
 
 
 def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
@@ -549,10 +570,10 @@ def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
         rows = window['samples']
         return rows[-1]['engine_thread_wakeups'] - rows[len(rows) // 2]['engine_thread_wakeups']
 
-    analogs = {f'idle.{key}': idle['engine_work'][key]
-               for key in ('process_launches', 'source_change_flushes', 'scan_dispatches', 'goroutines_added', 'gc_cycles')}
-    analogs.update({f'recovery.second_half.{key}': recovery['engine_work_second_half'][key]
-                    for key in ('process_launches', 'source_change_flushes', 'scan_dispatches', 'goroutines_added', 'gc_cycles')})
+    periodic, _ = periodic_wakes_over_declared(idle['engine_work_reads'][0], recovery['engine_work_reads'][-1])
+    analogs = {'idle.counted_work': idle['engine_work']['counted_work'],
+               'recovery.second_half.counted_work': recovery['engine_work_second_half']['counted_work'],
+               'run.periodic_wakes_over_declared': periodic}
     analogs.update({
         'soak.process_launches_turn_growth': max(launches[2:]) - max(launches[:2]),
         'soak.store_statements_turn_growth': statements[-1] / min(statements[:2]),
@@ -584,10 +605,15 @@ ENGINE_WORK_COUNTS = tuple(ENGINE_WORK_COUNTERS)
 
 
 def engine_work(app) -> dict:
-    """The soak's flat names for the engine's work counts in its profile snapshot."""
+    """The soak's flat names for the engine's work counts and periodic loop gauges in its profile snapshot."""
     snapshot = work_snapshot.read()
-    work = {key: snapshot['counters'].get(family, {}).get(name, 0) for key, (family, name) in ENGINE_WORK_COUNTERS.items()}
-    return {'sequence': snapshot['sequence'], 'goroutines': snapshot['goroutines'], **work}
+    counters, gauges = snapshot['counters'], snapshot['gauges']
+    work = {'sequence': snapshot['sequence'], 'goroutines': snapshot['goroutines'],
+            'periodic_wakes': counters.get('periodic_wakes') or {},
+            'periodic_period_ms': gauges.get('periodic_period_ms') or {},
+            'periodic_peak_instances': gauges.get('periodic_peak_instances') or {}}
+    work.update({key: counters.get(family, {}).get(name, 0) for key, (family, name) in ENGINE_WORK_COUNTERS.items()})
+    return work
 
 
 def work_between(before: dict, after: dict) -> dict:
@@ -595,6 +621,9 @@ def work_between(before: dict, after: dict) -> dict:
     if any(value < 0 for value in counts.values()):
         raise ValueError('engine work count fell within its captured lifetime')
     counts['goroutines_added'] = after['goroutines'] - before['goroutines']
+    counts['counted_work'] = after['sequence'] - before['sequence']
+    if counts['counted_work'] < 0:
+        raise ValueError('engine work sequence fell within its captured lifetime')
     return counts
 
 
@@ -643,6 +672,7 @@ def _idle_window(app, root_pid: int, identity: dict) -> dict:
     ticks = os.sysconf('SC_CLK_TCK')
     return {'samples': rows, 'elapsed_seconds': elapsed,
             'engine_work': work_between(work[0], work[2]), 'engine_work_second_half': work_between(work[1], work[2]),
+            'engine_work_reads': [work[0], work[2]],
             'engine_cpu_percent': 100 * (rows[-1]['cpu_ticks'] - rows[0]['cpu_ticks']) / ticks / elapsed,
             'desktop_tree_cpu_percent': 100 * (rows[-1]['desktop_tree_cpu_ticks'] - rows[0]['desktop_tree_cpu_ticks']) / ticks / elapsed
             if 'desktop_tree_cpu_ticks' in rows[0] else None,
@@ -734,10 +764,8 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
     failures = [{'metric': key, 'measured': value, 'absolute_limit': absolute[key]}
                 for key, value in [('peak_rss_bytes', peak), ('rss_growth_bytes', max(0, idle_growth, sustained_growth))]
                 if value > absolute[key]]
-    ceilings = idle_limits()
-    failures.extend({'metric': f'idle.{key}', 'measured': idle[key], 'absolute_limit': ceilings[key]}
-                    for key in ('engine_cpu_percent', 'engine_wakeups_per_second') if idle[key] > ceilings[key])
     analogs = soak_work_analogs(idle, soak, recovery)
+    _, periodic_loops = periodic_wakes_over_declared(idle['engine_work_reads'][0], recovery['engine_work_reads'][-1])
     failures.extend({'metric': key, 'measured': analogs[key], 'absolute_limit': limit}
                     for key, limit in SOAK_WORK_LIMITS.items() if analogs[key] > limit)
     remaining_reqs = []
@@ -751,7 +779,7 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
             'main_thread_context_switches_per_second': idle['main_thread_context_switches_per_second'],
             'idle': {key: value for key, value in idle.items() if key != 'samples'},
             'soak': soak, 'recovery': recovery,
-            'absolute_limits': absolute, 'idle_limits': ceilings, 'work_analogs': analogs,
+            'absolute_limits': absolute, 'work_analogs': analogs, 'periodic_loops': periodic_loops,
             'work_analog_limits': SOAK_WORK_LIMITS,
             'reference_comparison': 'recorded in release evidence; Linux absolute budgets judge this case (Decision 090)',
             'remaining_requirements': remaining_reqs}, app.streams()
