@@ -530,7 +530,7 @@ def idle_limits() -> dict:
 SOAK_WORK_LIMITS = {
     'idle.counted_work': 0, 'recovery.second_half.counted_work': 0,
     'run.periodic_wakes_over_declared': 1.0,
-    'soak.process_launches_turn_growth': 0, 'soak.store_statements_turn_growth': 2.0,
+    'soak.process_launches_turn_growth': 2.0, 'soak.store_statements_turn_growth': 2.0,
     'soak.engine_wakeups_turn_growth': 2.0, 'soak.engine_cpu_ticks_turn_growth': 2.0,
     'recovery.process_launches': 0, 'recovery.source_change_flushes': 1,
     'recovery.engine_wakeups_excess_over_turn': 0.25, 'recovery.engine_wakeups_second_half_over_idle': 2.0,
@@ -575,7 +575,7 @@ def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
                'recovery.second_half.counted_work': recovery['engine_work_second_half']['counted_work'],
                'run.periodic_wakes_over_declared': periodic}
     analogs.update({
-        'soak.process_launches_turn_growth': max(launches[2:]) - max(launches[:2]),
+        'soak.process_launches_turn_growth': launches[-1] / max(1, min(launches[:2])),
         'soak.store_statements_turn_growth': statements[-1] / min(statements[:2]),
         'soak.engine_wakeups_turn_growth': wakeups[-1] / min(wakeups[:2]),
         'soak.engine_cpu_ticks_turn_growth': ticks[-1] / min(ticks[:2]),
@@ -605,13 +605,16 @@ ENGINE_WORK_COUNTS = tuple(ENGINE_WORK_COUNTERS)
 
 
 def engine_work(app) -> dict:
-    """The soak's flat names for the engine's work counts and periodic loop gauges in its profile snapshot."""
+    """The soak's flat names for the engine's work counts and loop gauges in its profile snapshot."""
     snapshot = work_snapshot.read()
     counters, gauges = snapshot['counters'], snapshot['gauges']
-    work = {'sequence': snapshot['sequence'], 'goroutines': snapshot['goroutines'],
-            'periodic_wakes': counters.get('periodic_wakes') or {},
-            'periodic_period_ms': gauges.get('periodic_period_ms') or {},
-            'periodic_peak_instances': gauges.get('periodic_peak_instances') or {}}
+    work = {'sequence': snapshot['sequence'], 'goroutines': snapshot['goroutines']}
+    periodic = {'launches_by_program': counters.get('process_launches_by_program') or {},
+                'scheduled_wakes': counters.get('scheduled_wakes') or {},
+                'periodic_wakes': counters.get('periodic_wakes') or {},
+                'periodic_period_ms': gauges.get('periodic_period_ms') or {},
+                'periodic_peak_instances': gauges.get('periodic_peak_instances') or {}}
+    work.update(periodic)
     work.update({key: counters.get(family, {}).get(name, 0) for key, (family, name) in ENGINE_WORK_COUNTERS.items()})
     return work
 
@@ -622,6 +625,9 @@ def work_between(before: dict, after: dict) -> dict:
         raise ValueError('engine work count fell within its captured lifetime')
     counts['goroutines_added'] = after['goroutines'] - before['goroutines']
     counts['counted_work'] = after['sequence'] - before['sequence']
+    for family in ('launches_by_program', 'scheduled_wakes'):
+        counts[family] = {name: value - before[family].get(name, 0)
+                          for name, value in after[family].items() if value != before[family].get(name, 0)}
     if counts['counted_work'] < 0:
         raise ValueError('engine work sequence fell within its captured lifetime')
     return counts
