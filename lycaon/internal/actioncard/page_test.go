@@ -8,7 +8,7 @@ import (
 
 func TestCallsOnOnePageShareAFoldAndNameTheirStep(t *testing.T) {
 	for tool, step := range map[string]string{"page_act": "act", "page_snapshot": "snapshot", "page_close": "close"} {
-		d := ForResult(api.ToolResult{Tool: tool, ToolArgs: map[string]any{"id": " page-1 "}}, nil)
+		d := ForResult(ResultInput{Result: api.ToolResult{Tool: tool, ToolArgs: map[string]any{"id": " page-1 "}}})
 		if d.FoldKey != "page:page-1" {
 			t.Fatalf("%s: fold %q", tool, d.FoldKey)
 		}
@@ -16,7 +16,7 @@ func TestCallsOnOnePageShareAFoldAndNameTheirStep(t *testing.T) {
 			t.Fatalf("%s: steps %+v", tool, steps)
 		}
 	}
-	if d := ForResult(api.ToolResult{Tool: "page_act"}, nil); d.FoldKey != "" {
+	if d := ForResult(ResultInput{Result: api.ToolResult{Tool: "page_act"}}); d.FoldKey != "" {
 		t.Fatalf("a call naming no page folded: %q", d.FoldKey)
 	}
 }

@@ -103,7 +103,7 @@ type ActionFact struct {
 	Egress string `json:"egress,omitempty"`
 	// worker: the worker's role.
 	Role string `json:"role,omitempty"`
-	// worker: the worker's state. process: the process state.
+	// worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
 	State string `json:"state,omitempty"`
 	// budget: amount used.
 	Used int64 `json:"used,omitempty"`

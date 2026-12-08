@@ -353,6 +353,14 @@ WHERE session_id = ? AND id = ?;
 -- name: GetMessageOrdAndTS :one
 SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?;
 
+-- name: GetMessageOrigin :one
+SELECT origin FROM messages
+WHERE session_id = sqlc.arg(session_id) AND id = sqlc.arg(id);
+
+-- name: ListMessageOriginsByIDs :many
+SELECT id, origin FROM messages
+WHERE session_id = sqlc.arg(session_id) AND id IN (sqlc.slice(ids));
+
 -- name: GetToolResultMessageID :one
 SELECT id FROM messages
 WHERE session_id = sqlc.arg(session_id) AND tool_result_call_id = sqlc.arg(tool_call_id)

@@ -88,11 +88,23 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if err != nil {
 			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)
 		}
-		if tctx.Effects.Out != nil && receipt.JobID != "" {
-			tctx.Effects.Out.OwnerRef = receipt.JobID
+		if tctx.Effects.Out != nil {
+			if receipt.JobID != "" {
+				tctx.Effects.Out.OwnerRef = receipt.JobID
+			}
 			// The new round's completion lands on this result, as a task's does.
-			if receipt.Outcome == workerops.OutcomeStarted {
-				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: started.AgentType}
+			if receipt.Outcome == workerops.OutcomeStarted && receipt.JobID != "" {
+				agentType := started.AgentType
+				if agentType == "" {
+					agentType = receipt.AgentType
+				}
+				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: agentType}
+			} else if receipt.Outcome != "" {
+				tctx.Effects.Out.StateCardFact(api.ActionFact{
+					Kind:  api.ActionFactWorker,
+					Role:  receipt.AgentType,
+					State: string(receipt.Outcome),
+				})
 			}
 		}
 		raw, err := json.Marshal(receipt)
