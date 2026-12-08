@@ -159,7 +159,9 @@ def measure_surface_contrast(
     from .. import desktop_a11y as a11y
 
     metrics = a11y._collect_surface_metrics(ui)
-    text_samples = metrics["text_samples"]
+    # Embedded-object streams describe children, not one rendered text box.
+    # The accessibility traversal samples their visible text children separately.
+    text_samples = [sample for sample in metrics["text_samples"] if "\ufffc" not in sample["text"]]
     if not text_samples:
         raise CaseFailed("contrast-no-visible-text-nodes")
     diag: dict = {}
@@ -190,7 +192,7 @@ def measure_surface_contrast(
             "background_source": bg_source,
             "large_text": large,
             "wcag_aa_required": required,
-            "contrast_ratio": ratio,
+            "contrast_ratio": round(ratio, 2),
             "wcag_aa_pass": ratio >= required,
         })
     if not measured:
