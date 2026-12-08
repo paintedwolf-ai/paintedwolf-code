@@ -182,9 +182,9 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             self.assertNotIn("GUI-responsiveness", obs["remaining_requirements"])
             self.assertEqual(obs["measurements_ms"]["session.prepare"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
             self.assertEqual(obs["measurements_ms"]["prompt.settle"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
-            self.assertEqual(obs["turn_work"], [{"model_requests": 2, "completed_requests": 1,
+            self.assertEqual(obs["turn_work"], [{"model_requests": 2, "utility_requests": 0, "completed_requests": 1,
                                                  "discovery_requests": 0, "provider_errors": [], "refused_requests": []}] * 3)
-            self.assertEqual(obs["prepare_work"], [{"model_requests": 0, "completed_requests": 0,
+            self.assertEqual(obs["prepare_work"], [{"model_requests": 0, "utility_requests": 0, "completed_requests": 0,
                                                     "discovery_requests": 1, "provider_errors": [], "refused_requests": []}] * 3)
             self.assertEqual(obs["open_causes"], {key: list(value) for key, value in wlg.OPEN_CAUSES.items()})
 
@@ -207,7 +207,21 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
         self.assertEqual(res["status"], "failed")
         self.assertEqual(doc["observations"]["failures"][0], {
             "analog": "prompt.settle.redundant-model-requests", "sample_index": 0, "model_requests": 3,
-            "completed_requests": 1, "discovery_requests": 0, "provider_errors": [], "refused_requests": []})
+            "utility_requests": 0, "completed_requests": 1, "discovery_requests": 0, "provider_errors": [], "refused_requests": []})
+
+    def test_a_session_title_request_is_counted_apart_and_bounded(self):
+        title = {"completed": False, "utility": True}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(_FakeProvider, "requests", (title, *_FakeProvider.requests)):
+            res, doc, _ = self._execute(Path(tmp) / "one", step_sec=0.05)
+            self.assertEqual(doc["observations"]["failures"], [])
+            self.assertEqual(doc["observations"]["turn_work"][0]["utility_requests"], 1)
+            self.assertEqual(doc["observations"]["turn_work"][0]["model_requests"], 2)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(_FakeProvider, "requests", (title, title, *_FakeProvider.requests)):
+            res, doc, _ = self._execute(Path(tmp), step_sec=0.05)
+        self.assertEqual(res["status"], "failed")
+        self.assertEqual(doc["observations"]["failures"][0]["utility_requests"], 2)
 
     def test_requests_while_the_session_is_prepared_are_recorded_apart_from_the_turn(self):
         with tempfile.TemporaryDirectory() as tmp, \
@@ -217,7 +231,7 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
         self.assertEqual(res["status"], "unverified")
         obs = doc["observations"]
         self.assertEqual(obs["failures"], [])
-        self.assertEqual(obs["prepare_work"][0], {"model_requests": 1, "completed_requests": 0,
+        self.assertEqual(obs["prepare_work"][0], {"model_requests": 1, "utility_requests": 0, "completed_requests": 0,
                                                   "discovery_requests": 1, "provider_errors": ["ValueError"],
                                                   "refused_requests": [None]})
         self.assertEqual(obs["turn_work"][0]["model_requests"], 2)

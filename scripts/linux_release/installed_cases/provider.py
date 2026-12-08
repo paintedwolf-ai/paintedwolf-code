@@ -50,6 +50,9 @@ class ProviderFixture:
         self.errors = []
         # Shape of each refused completion request: its tools, message roles and streaming mode.
         self.refusals = []
+        # When set, a request that offers no tools (a utility call such as a session title) is answered
+        # and recorded with utility=True instead of refused.
+        self.answers_utility = False
         self.lock = threading.Lock()
         self.server = None
         self.thread = None
@@ -75,6 +78,16 @@ class ProviderFixture:
                      if isinstance(row, dict) and row.get('type') == 'function'
                      and isinstance(row.get('function'), dict)
                      and isinstance(row['function'].get('name'), str)}
+        if not available and self.answers_utility:
+            with self.lock:
+                if len(self.observations) >= 64:
+                    raise ValueError('fixture request bound exceeded')
+                self.observations.append({'model': MODEL, 'roles': [row['role'] for row in messages],
+                                          'tools': [], 'completed': False, 'utility': True})
+            return {'id': 'qualification-utility', 'object': 'chat.completion', 'created': 1, 'model': MODEL,
+                    'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': 'Fixture session'},
+                                 'finish_reason': 'stop'}],
+                    'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
         def _is_trailing_visual_projection(idx: int) -> bool:
             if idx != len(messages) - 1 or idx < 1 or messages[idx]['role'] != 'user':
                 return False
