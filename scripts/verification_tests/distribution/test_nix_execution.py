@@ -62,8 +62,8 @@ sys.exit(int(control.get('nonflake_exit', 0)))
         own = set(json.loads(subprocess.run([sys.executable, "-c", "import json,os;print(json.dumps(sorted(os.environ)))"],
                                             env={}, text=True, stdout=subprocess.PIPE, check=True).stdout))
         for call in calls:
-            received = set(call["environment"]) - own
-            self.assertLessEqual(received, ALLOWED, call["args"])
+            received = set(call["environment"])
+            self.assertLessEqual(received - own, ALLOWED, call["args"])
             self.assertLessEqual(provided, received, call["args"])
 
     def invoke(self, operation, archive_dir=None):
