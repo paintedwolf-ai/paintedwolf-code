@@ -532,11 +532,16 @@ class InstalledPerformanceTests(unittest.TestCase):
                 patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked), \
                 patch.object(performance, 'tree_resources', side_effect=fake_tree_resources), \
                 patch.object(performance, 'thread_wakeups', side_effect=itertools.count(0, 10)), \
+                patch.object(performance, 'engine_work', side_effect=lambda _app, reads=itertools.count(1): {
+                    'sequence': (index := next(reads)), 'goroutines': 20,
+                    **dict.fromkeys(performance.ENGINE_WORK_COUNTS, 0), 'store_statements': 10 * index}), \
+                patch.object(performance.work_snapshot, 'enable_snapshot', return_value=None), \
                 patch.object(performance, 'tree_wakeups', return_value=0), \
                 patch.object(performance, 'idle_limits', return_value={'engine_cpu_percent': 2.0, 'engine_wakeups_per_second': 250}), \
                 patch.object(performance, '_mixed_soak', return_value={
                     'samples': [], 'turns': 3, 'engine_wakeups_per_turn': [1000] * 3,
-                    'engine_cpu_ticks_per_turn': [100] * 3}), \
+                    'engine_cpu_ticks_per_turn': [100] * 3,
+                    'engine_work_per_turn': [{'store_statements': 10, 'process_launches': 0}] * 3}), \
                 patch.object(performance.time, 'sleep', return_value=None):
             obs, _streams = performance.resource_samples({
                 'artifact': {'architecture': 'amd64'},

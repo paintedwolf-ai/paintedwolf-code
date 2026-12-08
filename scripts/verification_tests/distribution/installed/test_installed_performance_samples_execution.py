@@ -81,7 +81,20 @@ class StartSampleTests(unittest.TestCase):
 
 
 IDLE_LIMITS = {'engine_cpu_percent': 20.0, 'engine_wakeups_per_second': 50.0}
-SOAK_WORK = {'engine_wakeups_per_turn': [500, 500, 500], 'engine_cpu_ticks_per_turn': [400, 400, 400]}
+TURN_WORK = [{'store_statements': 10, 'process_launches': 0}] * 3
+SOAK_WORK = {'engine_wakeups_per_turn': [500, 500, 500], 'engine_cpu_ticks_per_turn': [400, 400, 400],
+             'engine_work_per_turn': TURN_WORK}
+
+
+def engine_work_reads():
+    """Snapshot reads in order: each read sees ten more store statements and no other work."""
+    reads = iter(range(1, 1 << 20))
+
+    def read(_app):
+        index = next(reads)
+        return {'sequence': index, 'goroutines': 20, **dict.fromkeys(performance.ENGINE_WORK_COUNTS, 0),
+                'store_statements': 10 * index}
+    return read
 
 
 def window_wakeups(*bounds, samples=31):
@@ -108,6 +121,8 @@ class ResourceSampleTests(unittest.TestCase):
                 patch.object(performance, 'InstalledApp', return_value=app), \
                 patch.object(performance, 'resources', side_effect=rows + recovery) as observe, \
                 patch.object(performance, 'thread_wakeups', side_effect=window_wakeups(*wakeups)), \
+                patch.object(performance, 'engine_work', side_effect=engine_work_reads()), \
+                patch.object(performance.work_snapshot, 'enable_snapshot', return_value=None), \
                 patch.object(performance, 'tree_wakeups', side_effect=[value * 2 for value in wakeups]), \
                 patch.object(performance, '_mixed_soak', return_value=soak) as mixed, \
                 patch.object(performance, 'probe_gpu_and_session', return_value={'graphical_session_active': True, 'hardware_gpu_required': False, 'hardware_gpu_confirmed': False}), \
@@ -156,7 +171,8 @@ class ResourceSampleTests(unittest.TestCase):
     def test_per_turn_work_growth_and_busy_recovery_are_failures_in_counts(self):
         rows = self.rows()
         growing = {'samples': [dict(rows[-1], desktop_tree_rss_bytes=rows[-1]['rss_bytes'])], 'turns': 3,
-                   'engine_wakeups_per_turn': [500, 500, 1500], 'engine_cpu_ticks_per_turn': [400, 400, 400]}
+                   'engine_wakeups_per_turn': [500, 500, 1500], 'engine_cpu_ticks_per_turn': [400, 400, 400],
+                   'engine_work_per_turn': TURN_WORK}
         facts = self.probe(self.rows(), soak=growing)[0]
         self.assertEqual([failure['metric'] for failure in facts['failures']], ['soak.engine_wakeups_turn_growth'])
         facts = self.probe(self.rows(), wakeups=(0, 300, 1000, 1600))[0]
@@ -198,6 +214,7 @@ class MixedSoakTests(unittest.TestCase):
                 patch.object(performance, 'SOAK_SECONDS', 10), \
                 patch.object(performance, 'tree_resources', side_effect=lambda *_: {'rss_bytes': 1, 'cpu_ticks': next(ticks)}) as sample, \
                 patch.object(performance, 'thread_wakeups', side_effect=lambda _pid: next(wakeups)), \
+                patch.object(performance, 'engine_work', side_effect=engine_work_reads()), \
                 patch.object(performance, 'ProviderFixture', return_value=provider) as fixtures, \
                 patch.object(performance, '_open_turn', side_effect=tool_turn), \
                 patch.object(performance, 'wait_settled') as settled, \

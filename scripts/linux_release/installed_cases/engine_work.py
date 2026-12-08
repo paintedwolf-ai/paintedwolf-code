@@ -1,54 +1,105 @@
-"""Engine work counts between two snapshots, and the analogs judged on them (decision 271).
+"""The engine's work counts from its opt-in profile snapshot, and the analogs judged on them (decision 271).
 
-Each analog names the cause it detects. Counts are cumulative in the engine; a window's work is the
-difference between the snapshots taken at its edges, so how long the window took does not matter.
+The engine writes engine-work.json in its profile when settings.yaml enables `diagnostics.work_snapshot`.
+Counts are cumulative; a window's work is the difference between the snapshots at its edges, so how long
+the window took does not matter. Each analog names the cause it detects.
 """
 from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import stat
+
+from .records import CaseUnavailable
+
+SNAPSHOT_FORMAT = 1
+SNAPSHOT_SETTINGS = 'diagnostics:\n  work_snapshot: true\n'
+SNAPSHOT_LIMIT = 1 << 20
+
+
+def profile_dir() -> Path:
+    return Path.home() / '.config' / 'paintedwolf'
+
+
+def enable_snapshot() -> Path | None:
+    """Opt the scratch profile into the work snapshot; returns the settings file to remove afterwards."""
+    settings = profile_dir() / 'settings.yaml'
+    if settings.exists():
+        if settings.read_text() != SNAPSHOT_SETTINGS:
+            raise CaseUnavailable('scratch profile already has device settings; preserving them')
+        return None
+    settings.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    descriptor = os.open(settings, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, 'w') as stream:
+        stream.write(SNAPSHOT_SETTINGS)
+    return settings
+
+
+def disable_snapshot(settings: Path | None) -> None:
+    if settings is not None:
+        settings.unlink(missing_ok=True)
+        (profile_dir() / 'engine-work.json').unlink(missing_ok=True)
+
+
+def read() -> dict:
+    """One validated snapshot: {sequence, counters: {family: {name: n}}, goroutines}."""
+    path = profile_dir() / 'engine-work.json'
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError as error:
+        raise CaseUnavailable('installed engine does not keep its work snapshot') from error
+    with os.fdopen(descriptor, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600
+                or info.st_size > SNAPSHOT_LIMIT):
+            raise ValueError('engine work snapshot is not a private owned regular file')
+        body = json.loads(stream.read(SNAPSHOT_LIMIT + 1))
+    if not isinstance(body, dict) or body.get('format') != SNAPSHOT_FORMAT or type(body.get('sequence')) is not int:
+        raise CaseUnavailable('installed engine does not report its work counts')
+    counters, gauges = body.get('counters'), body.get('gauges')
+    if not isinstance(counters, dict) or not isinstance(gauges, dict) or 'runtime' not in counters or any(
+            not isinstance(family, dict) or any(type(value) is not int or value < 0 for value in family.values())
+            for family in counters.values()):
+        raise CaseUnavailable('installed engine reported invalid work counts')
+    goroutines = (gauges.get('runtime') or {}).get('goroutines')
+    if type(goroutines) is not int or goroutines <= 0:
+        raise CaseUnavailable('installed engine does not report its goroutines')
+    return {'sequence': body['sequence'], 'counters': counters, 'goroutines': goroutines}
+
+
+def between(before: dict, after: dict) -> dict:
+    """Counted work from one snapshot to a later one of the same engine: {family: {name: n}}."""
+    if after['sequence'] < before['sequence']:
+        raise ValueError('engine work snapshots are out of sequence')
+    work = {}
+    for family, names in after['counters'].items():
+        earlier = before['counters'].get(family, {})
+        work[family] = {name: value - earlier.get(name, 0) for name, value in names.items()}
+        if any(value < 0 for value in work[family].values()):
+            raise ValueError(f'engine work count {family} fell between snapshots')
+    return work
+
+
+def _count(work: dict, family: str, name: str) -> int:
+    return work.get(family, {}).get(name, 0)
+
 
 # Den reads the index summary once on load and once per coverage change of a walk: start, first
 # readable generation and final generation.
 INDEX_READS_PER_WALK = 3
 
 
-def _diff(before, after, path: str):
-    if isinstance(after, bool) or isinstance(before, bool):
-        raise ValueError(f'engine work count {path} is not a count')
-    if isinstance(after, int) and isinstance(before, int):
-        if after < before:
-            raise ValueError(f'engine work count {path} fell between snapshots')
-        return after - before
-    if isinstance(after, dict) and isinstance(before, dict):
-        return {key: _diff(before.get(key, _zero(value)), value, f'{path}.{key}') for key, value in after.items()}
-    raise ValueError(f'engine work count {path} changed shape between snapshots')
-
-
-def _zero(value):
-    return {key: _zero(inner) for key, inner in value.items()} if isinstance(value, dict) else 0
-
-
-def between(before: dict, after: dict) -> dict:
-    """Work counted from one snapshot to a later one of the same engine."""
-    if not isinstance(before.get('sequence'), int) or not isinstance(after.get('sequence'), int) \
-            or after['sequence'] < before['sequence']:
-        raise ValueError('engine work snapshots are out of sequence')
-    counted = {key: value for key, value in after.items() if key not in ('sequence', 'goroutines')}
-    return _diff({key: before.get(key) for key in counted}, counted, 'work')
-
-
-def _requests(work: dict, operation: str) -> int:
-    return work.get('requests_by_operation', {}).get(operation, 0)
-
-
 def judge_index(work: dict, root_id: str) -> list[dict]:
-    """The index window: one walk of the new root, reads only on coverage changes, no write waits."""
+    """The index window: one full walk of the new root, reads only on coverage changes, no write waits."""
     failures = []
-    walks = work.get('catalog_walks', {}).get(root_id, {'started': 0, 'completed': 0, 'full': 0})
+    walks = {kind: _count(work, f'catalog_walks_{kind}', root_id) for kind in ('started', 'completed', 'full')}
     if walks != {'started': 1, 'completed': 1, 'full': 1}:
         failures.append({'analog': 'index.repeated-or-missing-walk', 'walks': walks})
-    reads = _requests(work, 'getProjectSourceIndex')
+    reads = _count(work, 'api_requests', 'getProjectSourceIndex')
     if reads > 1 + INDEX_READS_PER_WALK * walks['started']:
         failures.append({'analog': 'index.status-polls', 'reads': reads, 'walks': walks['started']})
-    waited = work.get('catalog_write_admissions', {}).get('waited', 0)
+    waited = _count(work, 'catalog_write_admissions', 'waited')
     if waited:
         failures.append({'analog': 'index.blocking-waits', 'waited': waited})
     return failures
@@ -56,7 +107,7 @@ def judge_index(work: dict, root_id: str) -> list[dict]:
 
 def judge_search(work: dict, query: int) -> list[dict]:
     """One entered query: one search request and one fresh engine query, no repeats or polls."""
-    requests, queries = _requests(work, 'search'), work.get('search_queries', 0)
+    requests, queries = _count(work, 'api_requests', 'search'), _count(work, 'search', 'queries')
     if requests != 1 or queries != 1:
         return [{'analog': 'search.repeated-queries-or-polls', 'query': query, 'requests': requests,
                  'queries': queries}]
@@ -65,9 +116,8 @@ def judge_search(work: dict, query: int) -> list[dict]:
 
 def judge_scan(work: dict) -> list[dict]:
     """The scan window: no scanner waited for a lease or a deferred claim."""
-    waited = {name: row.get('waited', 0) for name, row in work.get('broker_acquisitions', {}).items()
-              if row.get('waited', 0)}
-    deferred = work.get('scan_claims_deferred', 0)
+    waited = {name: value for name, value in work.get('broker_waited', {}).items() if value}
+    deferred = _count(work, 'scan', 'claims_deferred')
     if waited or deferred:
         return [{'analog': 'scan.queue-or-lease-waits', 'waited': waited, 'deferred': deferred}]
     return []
@@ -81,7 +131,7 @@ def judge_startup(counts: dict) -> list[dict]:
 
 def judge_session(work: dict, sample: int) -> list[dict]:
     """One session window: one model discovery fetch for the provider it added."""
-    fetches = work.get('model_discovery', {}).get('fetches', 0)
+    fetches = sum(work.get('model_discovery_fetches', {}).values())
     if fetches != 1:
         return [{'analog': 'session.prepare.redundant-discovery', 'sample_index': sample, 'fetches': fetches}]
     return []

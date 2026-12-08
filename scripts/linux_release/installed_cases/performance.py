@@ -7,13 +7,13 @@ import os
 from pathlib import Path
 import platform
 import shutil
-import stat
 import statistics
 import subprocess
 import tempfile
 import time
 
 from .app import InstalledApp, process_identity, session_environment
+from . import engine_work as work_snapshot
 from .desktop_workflow_latency_gui import _invocation_succeeded, _open_turn, workflow_samples_gui
 from .parallel import analogs as parallel_analogs
 from .parallel.gui import parallel_samples_gui
@@ -581,60 +581,13 @@ ENGINE_WORK_COUNTERS = {
     'scan_dispatches': ('scan', 'root_dispatches'),
 }
 ENGINE_WORK_COUNTS = tuple(ENGINE_WORK_COUNTERS)
-ENGINE_WORK_FORMAT = 1
-
-
-WORK_SNAPSHOT_SETTINGS = 'diagnostics:\n  work_snapshot: true\n'
-WORK_SNAPSHOT_LIMIT = 1 << 20
-
-
-def _profile_dir() -> Path:
-    return Path.home() / '.config' / 'paintedwolf'
-
-
-def enable_work_snapshot() -> Path | None:
-    """Opt the scratch profile into the engine work snapshot; returns the settings file to remove afterwards."""
-    settings = _profile_dir() / 'settings.yaml'
-    if settings.exists():
-        if settings.read_text() != WORK_SNAPSHOT_SETTINGS:
-            raise CaseUnavailable('scratch profile already has device settings; preserving them')
-        return None
-    settings.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    descriptor = os.open(settings, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, 'w') as stream:
-        stream.write(WORK_SNAPSHOT_SETTINGS)
-    return settings
 
 
 def engine_work(app) -> dict:
-    """The engine's own counts of work it started, from its profile snapshot (engine-work.json)."""
-    path = _profile_dir() / 'engine-work.json'
-    try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError as error:
-        raise CaseUnavailable('installed engine does not keep its work snapshot') from error
-    with os.fdopen(descriptor, 'rb') as stream:
-        info = os.fstat(stream.fileno())
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600
-                or info.st_size > WORK_SNAPSHOT_LIMIT):
-            raise ValueError('engine work snapshot is not a private owned regular file')
-        body = json.loads(stream.read(WORK_SNAPSHOT_LIMIT + 1))
-    if not isinstance(body, dict) or body.get('format') != ENGINE_WORK_FORMAT or type(body.get('sequence')) is not int:
-        raise CaseUnavailable('installed engine does not report its work counts')
-    counters, gauges = body.get('counters'), body.get('gauges')
-    if not isinstance(counters, dict) or not isinstance(gauges, dict) or 'runtime' not in counters:
-        raise CaseUnavailable('installed engine does not report its work counts')
-    work = {'sequence': body['sequence']}
-    for key, (family, name) in ENGINE_WORK_COUNTERS.items():
-        value = (counters.get(family) or {}).get(name, 0)
-        if type(value) is not int or value < 0:
-            raise CaseUnavailable('installed engine reported an invalid work count')
-        work[key] = value
-    goroutines = (gauges.get('runtime') or {}).get('goroutines')
-    if type(goroutines) is not int or goroutines <= 0:
-        raise CaseUnavailable('installed engine does not report its goroutines')
-    work['goroutines'] = goroutines
-    return work
+    """The soak's flat names for the engine's work counts in its profile snapshot."""
+    snapshot = work_snapshot.read()
+    work = {key: snapshot['counters'].get(family, {}).get(name, 0) for key, (family, name) in ENGINE_WORK_COUNTERS.items()}
+    return {'sequence': snapshot['sequence'], 'goroutines': snapshot['goroutines'], **work}
 
 
 def work_between(before: dict, after: dict) -> dict:
@@ -746,7 +699,7 @@ def _mixed_soak(app, root_pid: int, identity: dict, project: Path) -> dict:
 def resource_samples(binding: dict) -> tuple[dict, dict]:
     app = InstalledApp(binding)
     gpu_probe = None
-    snapshot_settings = enable_work_snapshot()
+    snapshot_settings = work_snapshot.enable_snapshot()
     with tempfile.TemporaryDirectory(prefix='paintedwolf-installed-soak-') as directory:
         try:
             with app:
@@ -763,9 +716,7 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
             raise
         finally:
             app.stop()
-            if snapshot_settings is not None:
-                snapshot_settings.unlink(missing_ok=True)
-                (_profile_dir() / 'engine-work.json').unlink(missing_ok=True)
+            work_snapshot.disable_snapshot(snapshot_settings)
     if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
         raise ValueError('performance resource probe lost its bounded process capture')
     samples = idle['samples']
