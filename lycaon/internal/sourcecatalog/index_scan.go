@@ -28,7 +28,7 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 	if err := s.policy.scope.Err(); err != nil {
 		return err
 	}
-	full, changed := s.takeWork()
+	full, changed := s.takeWork(epoch)
 	db, root, releaseResources, err := s.acquireIndex(ctx)
 	if err != nil {
 		return err
