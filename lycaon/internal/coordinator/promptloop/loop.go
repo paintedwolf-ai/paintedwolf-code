@@ -2,7 +2,6 @@ package promptloop
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
