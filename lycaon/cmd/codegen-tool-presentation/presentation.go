@@ -67,7 +67,8 @@ var validPathEntry = map[PathEntry]bool{
 }
 
 // ChatItem is how a coordination tool's call reads in the chat: a note keeps
-// the sender working, a question stops it until it is answered.
+// the sender working, a question stops it until it is answered. An entry's
+// chat_item is the only definition of which tools reach the coordinator.
 type ChatItem string
 
 const (
@@ -78,6 +79,16 @@ const (
 var validChatItem = map[ChatItem]bool{
 	ChatItemNote:     true,
 	ChatItemQuestion: true,
+}
+
+// ChatItemValues lists every chat item, sorted.
+func ChatItemValues() []ChatItem {
+	out := make([]ChatItem, 0, len(validChatItem))
+	for item := range validChatItem {
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }
 
 // ActivitySalience weights a tool's headline vote.

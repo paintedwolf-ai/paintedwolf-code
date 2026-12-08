@@ -496,8 +496,16 @@ func (nr *namedWorkerResolver) forCoordinatorState(st hoststate.CoordinatorState
 		if cached, found := nr.memo.Load(key); found {
 			return cached.(toolvocabtest.ActorAuthority), nil
 		}
+		// The worker sees the coordinator's roots: a non-git primary is a
+		// non-git branch view, and any other git root is a secondary one.
+		view := hoststate.BranchMainGit
+		if !st.HasGit {
+			view = hoststate.BranchMainNonGit
+		}
 		wAuth, err := hoststate.FreezeWorkerAuthority(nr.ctx, hoststate.WorkerState{
 			AgentID:               agentID,
+			BranchView:            view,
+			SecondaryRootGit:      st.HasAnyGitRoot,
 			ToolProfile:           profID,
 			ParentSessionMode:     st.SessionMode,
 			Posture:               st.Posture,

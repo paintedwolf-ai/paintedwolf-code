@@ -14,7 +14,8 @@ Worker dispatch allowlist ({{ surface_id }}); else `DISALLOWED_AGENT`.
 {% endif %}
 
 {% for a in spawn_agents %}
-- **`{{ a.id }}`** — {{ a.description }}{% if a.surface_variable %} ({% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.can_command %}; runs commands{% endif %} on this surface){% else %}{% if a.can_command %} (command{% else %} (no command{% endif %}{% if not a.reads_project %}; cannot read project files{% endif %}){% endif %}{% if a.check_ins %}. Reaches you with {% for check_in in a.check_ins %}{% include "partials/coordinator-reach-tool.md" %}{% if not forloop.Last %}, {% endif %}{% endfor %}{% endif %}
+- **`{{ a.id }}`** — {{ a.description }}{% if a.surface_variable %} ({% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.can_command %}; runs commands{% endif %} on this surface){% else %}{% if a.can_command %} (command{% else %} (no command{% endif %}{% if not a.reads_project %}; cannot read project files{% endif %}){% endif %}{% if a.check_ins %}
+  Reaches you with {% for check_in in a.check_ins %}{% include "partials/coordinator-reach-tool.md" %}{% if not forloop.Last %}, {% endif %}{% endfor %}.{% endif %}
 {% endfor %}
 
 **Excluded:** {% for a in excluded_disclosures %}`{{ a.id }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
