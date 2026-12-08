@@ -37,7 +37,8 @@
     "count": 6,
     "limit": 66,
     "retry": true,
-    "refine": true
+    "refine": false,
+    "index_event": true
   },
   {
     "executor": "symbol",
@@ -45,7 +46,8 @@
     "count": 7,
     "limit": 77,
     "retry": true,
-    "refine": true
+    "refine": false,
+    "index_event": true
   },
   {
     "executor": "symbol",
@@ -77,7 +79,8 @@
     "count": 11,
     "limit": 121,
     "retry": true,
-    "refine": true
+    "refine": false,
+    "index_event": true
   },
   {
     "executor": "symbol",
