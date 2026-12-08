@@ -1,16 +1,18 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
-
-	"github.com/lycaon/lycaon/internal/tools"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -157,26 +159,37 @@ func TestAttachRealizationWriteRootsSkipsOnce(t *testing.T) {
 	offers := capabilitygrants.SocketExecutionGrantOffers(action, []confine.SocketGrant{{
 		ApprovedPath: "/var/run/docker.sock", ResolvedPath: "/var/run/docker.sock",
 	}})
-	options := attachRealizationWriteRoots(socketCapabilityOptions(permit, offers, nil), action, []string{"/Users/me/.docker/buildx"})
-	sawLeaseWriteRoot := false
+	fixture := pathgrant.Canonical(t.TempDir())
+	roots := []string{filepath.Join(fixture, "buildx"), filepath.Join(fixture, "service-cache")}
+	options := attachRealizationWriteRoots(socketCapabilityOptions(permit, offers, nil), action, roots)
+	sawLease := false
 	for _, option := range options {
-		hasWriteRoot := false
+		var grantedRoots []string
 		for _, delta := range option.Authority {
 			if delta.Kind == hitl.AuthorityWriteRootChat {
-				hasWriteRoot = true
-				if len(delta.WriteRoots) != 1 || delta.WriteRoots[0] != "/Users/me/.docker/buildx" {
-					t.Fatalf("write roots = %v", delta.WriteRoots)
-				}
+				t.Fatal("realization root uses the retired write-root delta")
 			}
+			if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath {
+				continue
+			}
+			path := delta.Grant.Predicate.Path
+			if path == nil || path.Access != pathgrant.AccessWrite || !path.Tree ||
+				delta.Grant.Predicate.Pattern != path.Path || delta.Grant.ChatSessionID != action.Scope.ChatSession() {
+				t.Fatalf("realization grant has the wrong predicate or scope: %+v", delta.Grant)
+			}
+			grantedRoots = append(grantedRoots, path.Path)
 		}
-		if option.Kind == hitl.ApprovalOptionCurrentAction && hasWriteRoot {
+		if option.Kind == hitl.ApprovalOptionCurrentAction && len(grantedRoots) > 0 {
 			t.Fatal("once must not carry reusable write-root authority")
 		}
-		if option.Kind == hitl.ApprovalOptionLease && hasWriteRoot {
-			sawLeaseWriteRoot = true
+		if option.Kind == hitl.ApprovalOptionLease {
+			sawLease = true
+			if !slices.Equal(grantedRoots, roots) {
+				t.Fatalf("lease root grants = %v, want %v", grantedRoots, roots)
+			}
 		}
 	}
-	if !sawLeaseWriteRoot {
-		t.Fatal("day/task leases must install realization write roots")
+	if !sawLease {
+		t.Fatal("expected a lease option")
 	}
 }

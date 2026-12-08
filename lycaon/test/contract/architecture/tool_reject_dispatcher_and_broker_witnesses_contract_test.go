@@ -42,7 +42,7 @@ func batch4AuthorityScope(site rejectinventory.Site) bool {
 		"internal/toolexecution/approval_refusal.go":
 		return true
 	case "internal/toolexecution/write_root_capability.go":
-		return site.Line == 73 || site.Line == 84 || site.Line == 124
+		return site.Line == 80 || site.Line == 91 || site.Line == 131
 	default:
 		return false
 	}
@@ -197,7 +197,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/toolexecution.PathPreflightResult.Authorized",
 	)
 
-	// 4e. write_root_capability.go:124 — pathPreflightReject default branch -> SANDBOX_APPROVAL_UNAVAILABLE.
+	// 4e. write_root_capability.go:131 — pathPreflightReject default branch -> SANDBOX_APPROVAL_UNAVAILABLE.
 	execReadDefaultUnavailable := toolexecution.NewExecutor(nil, nil, "implement")
 	execReadDefaultUnavailable.Approvals.SetCheckpointManager(ctx, nil, batch4StubApprovalGate{result: &hitl.ApprovalResult{}})
 	t.Cleanup(func() { _ = execReadDefaultUnavailable.Approvals.ReleaseEgressResolver(context.Background()) })
@@ -231,7 +231,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"param github.com/lycaon/lycaon/internal/toolexecution.approvalRefusalReject.cause",
 	)
 
-	// 4g. write_root_capability.go:73 — writeRootPreflight == nil -> SANDBOX_APPROVAL_UNAVAILABLE.
+	// 4g. write_root_capability.go:80 — writeRootPreflight == nil -> SANDBOX_APPROVAL_UNAVAILABLE.
 	execNoWritePreflight := toolexecution.NewExecutor(nil, nil, "implement")
 	_, err = execNoWritePreflight.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-1", ">", outsideWrite, outsideDir)
 	recordReject(
@@ -241,7 +241,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/toolexecution.Boundary.writeRootPreflight",
 	)
 
-	// 4h. write_root_capability.go:84 — writeRootPreflight user-declined -> SANDBOX_WRITE_ROOT_DENIED.
+	// 4h. write_root_capability.go:91 — writeRootPreflight user-declined -> SANDBOX_WRITE_ROOT_DENIED.
 	execWriteDeclined := toolexecution.NewExecutor(nil, nil, "implement")
 	execWriteDeclined.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (toolexecution.PathPreflightResult, error) {
 		return toolexecution.PathPreflightResult{

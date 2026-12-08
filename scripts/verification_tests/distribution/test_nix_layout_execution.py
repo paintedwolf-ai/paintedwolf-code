@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import stat
 import struct
 import tempfile
 import unittest
@@ -14,10 +16,13 @@ class NixFinalLayoutTests(unittest.TestCase):
     def fixture(self, directory, architecture="x86_64"):
         output = Path(directory).resolve()
         root = output / "lib/painted-wolf-code"
-        (root / "bin").mkdir(parents=True)
-        (root / "engine-root").mkdir()
-        (root / "release-version").write_text("1.0.2-rc6\n")
-        (root / "THIRD-PARTY-NOTICES.md").write_text("Dependency notices\n")
+        (root / "bin").mkdir(mode=0o755, parents=True)
+        (root / "engine-root").mkdir(mode=0o755)
+        for name, contents in (("release-version", "1.0.2-rc6\n"),
+                               ("THIRD-PARTY-NOTICES.md", "Dependency notices\n")):
+            path = root / name
+            path.write_text(contents)
+            path.chmod(0o644)
         for role in nix_layout.ROLES:
             self.elf(root / "bin" / role, architecture)
         return output, root
@@ -31,6 +36,24 @@ class NixFinalLayoutTests(unittest.TestCase):
 
     def seal(self, output, architecture="x86_64"):
         return nix_layout.seal(output, architecture, "1.0.2-rc6", Path("/selected-nix/bin/nix-store"))
+
+    def test_sealed_metadata_uses_fixed_modes_without_normalizing_other_payloads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output, root = self.fixture(directory)
+            previous_umask = os.umask(0o002)
+            try:
+                manifest = self.seal(output)
+                for name in ("nix-layout.json", "manifest.json"):
+                    self.assertEqual(stat.S_IMODE((root / name).stat().st_mode), 0o644)
+                layout = next(item for item in manifest["payload"] if item["path"] == "nix-layout.json")
+                self.assertEqual(layout["mode"], 0o644)
+                payload = root / "engine-root" / "group-writable"
+                payload.write_text("an unrelated build input")
+                with self.assertRaisesRegex(ValueError, "unsafe payload mode: engine-root/group-writable"):
+                    self.seal(output)
+                self.assertEqual(stat.S_IMODE(payload.stat().st_mode), 0o664)
+            finally:
+                os.umask(previous_umask)
 
     def test_generation_ships_a_user_namespace_grant_for_its_exact_engine_only(self):
         with tempfile.TemporaryDirectory() as directory:

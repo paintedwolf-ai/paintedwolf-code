@@ -12,7 +12,6 @@ import (
 	"weak"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -260,18 +259,18 @@ func TestReleasedGrantOwnerDoesNotReplaceCurrentPathAuthority(t *testing.T) {
 // that review will not see; access a person granted does.
 func TestReliesOnPreparedAccessOnlyWithoutAGrant(t *testing.T) {
 	abs := canon(t, t.TempDir())
-	grant := hitl.GrantedPathDelta{Path: pathgrant.Canonical(abs), Write: true}
+	grant := pathgrant.Path{Path: pathgrant.Canonical(abs), Access: pathgrant.AccessWrite}
 	review := func(context.Context, []tools.FileChange) error { return nil }
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session-1"}}
 	if projectpaths.ReliesOnPreparedAccess(tctx, abs) {
 		t.Fatal("no prepared access reported as relied on")
 	}
 	tctx.Files.FileChangeReview = review
-	tctx.Files.PreparedFileAccess = []hitl.GrantedPathDelta{grant}
+	tctx.Files.PreparedFileAccess = []pathgrant.Path{grant}
 	if !projectpaths.ReliesOnPreparedAccess(tctx, abs) {
 		t.Fatal("prepared-only write access was not reported")
 	}
-	tctx.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{grant}
+	tctx.Files.ApprovedFileAccess = []pathgrant.Path{grant}
 	if projectpaths.ReliesOnPreparedAccess(tctx, abs) {
 		t.Fatal("granted write access was reported as prepared only")
 	}

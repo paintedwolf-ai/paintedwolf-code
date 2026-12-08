@@ -40,6 +40,7 @@ type sequenceRun struct {
 
 	lastExit       int
 	lastPID        int
+	lastServedPID  int
 	lastExecutable string
 }
 
@@ -163,8 +164,13 @@ func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 		s.skipped[i] = false
 	}
 	if len(wired) > 0 && wired[len(wired)-1].cmd != nil && wired[len(wired)-1].cmd.Process != nil {
+		lastCmd := wired[len(wired)-1].cmd
+		served := takeSupervisorPID(lastCmd)
+		if served <= 0 {
+			served = lastCmd.Process.Pid
+		}
 		s.mu.Lock()
-		s.lastPID, s.lastExecutable = wired[len(wired)-1].cmd.Process.Pid, preparedExecutablePath(wired[len(wired)-1].cmd)
+		s.lastPID, s.lastServedPID, s.lastExecutable = lastCmd.Process.Pid, served, preparedExecutablePath(lastCmd)
 		s.mu.Unlock()
 	}
 	return nil
@@ -173,6 +179,15 @@ func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 func (s *sequenceRun) pid() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.lastPID
+}
+
+func (s *sequenceRun) servedPID() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastServedPID > 0 {
+		return s.lastServedPID
+	}
 	return s.lastPID
 }
 

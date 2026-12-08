@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -83,15 +82,12 @@ func validateApprovalRuleBody(category wire.ApprovalCategory, pattern string, ef
 	switch category {
 	case wire.ApprovalCategoryTool, wire.ApprovalCategoryCommand, wire.ApprovalCategoryMCP,
 		wire.ApprovalCategoryPath, wire.ApprovalCategoryHost,
-		wire.ApprovalCategoryWriteRoot, wire.ApprovalCategoryHostResource:
+		wire.ApprovalCategoryHostResource:
 	default:
 		return fmt.Errorf("unsupported category %q", category)
 	}
 	if pattern == "" {
 		return fmt.Errorf("pattern is required")
-	}
-	if category == wire.ApprovalCategoryWriteRoot && !filepath.IsAbs(pattern) {
-		return fmt.Errorf("write_root pattern must be an absolute directory")
 	}
 	switch effect {
 	case wire.ApprovalEffectAsk, wire.ApprovalEffectDeny:

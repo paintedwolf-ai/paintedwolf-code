@@ -677,7 +677,6 @@
 @media (prefers-reduced-motion: reduce) {
   .den-shell-nav-fold-inner {
     transform: none;
-    transition: none;
   }
 }
 /* Fade rows beneath the dock without covering the resize strip. */

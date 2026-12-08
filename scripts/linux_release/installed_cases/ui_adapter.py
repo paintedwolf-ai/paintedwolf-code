@@ -446,6 +446,10 @@ class GuiToolTurn:
         self.provider_label = label
         sel = select_discovered_model_via_ui(self.app, label, MODEL, witness['provider_id'])
         self.observations.update({'provider_witness': witness, 'navigation': nav, 'model_selection': sel})
+        return self.open_project()
+
+    def open_project(self):
+        """Open the owned project using the currently selected desktop model."""
         opened = run(self.app.binding, 'pw', ['open', str(self.project)], timeout=30)
         if opened['exit_code'] or opened['timed_out'] or opened['output_limit']:
             raise CaseFailed('installed CLI refused the owned fixture project')

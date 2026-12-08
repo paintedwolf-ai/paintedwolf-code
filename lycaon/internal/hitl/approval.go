@@ -2,6 +2,7 @@ package hitl
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -53,7 +54,7 @@ type ApprovalResult struct {
 	GrantDelta string
 	// FileAccess freezes exact canonical paths before review. It becomes
 	// invocation-local authority only after this action is approved.
-	FileAccess []GrantedPathDelta
+	FileAccess []pathgrant.Path
 }
 
 // Required reports whether a human must answer before this action proceeds.
@@ -108,4 +109,9 @@ type ApprovalGate interface {
 	RevokeAskQuietInstalledBy(id, operationID string) bool
 	// ForgetSession drops all remembered approvals for a chat session (on session close).
 	ForgetSession(chatSessionID string)
+}
+
+// PathGrantReader lists active path grants visible to a chat session and project.
+type PathGrantReader interface {
+	PathGrants(session, project string) []pathgrant.Path
 }

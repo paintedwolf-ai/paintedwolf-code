@@ -313,6 +313,5 @@ position: relative;
   .den-context-drawer,
   .den-blueprint-workspace-modal {
     animation: none !important;
-    transition: none !important;
   }
 }

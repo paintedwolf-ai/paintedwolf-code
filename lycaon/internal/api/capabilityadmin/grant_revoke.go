@@ -26,22 +26,7 @@ func (s *Grants) revokeGrantByID(ctx context.Context, id string) (bool, error) {
 }
 
 func (s *Grants) revokeRuntimeGrant(ctx context.Context, id string) bool {
-	// Granted paths share one ID across runtime and lease projections.
-	revoked := s.GrantedPaths != nil && s.GrantedPaths.RevokeByID(id)
-	if s.Inventory.revokeDirectIPGrant(ctx, id) {
-		revoked = true
-	}
-	if s.ReadPaths != nil {
-		if _, ok := s.ReadPaths.RevokeByID(id); ok {
-			revoked = true
-		}
-	}
-	if s.WriteRoots != nil {
-		if _, _, ok := s.WriteRoots.FindByID(id); ok {
-			_, _ = s.WriteRoots.RevokeByID(id)
-			revoked = true
-		}
-	}
+	revoked := s.Inventory.revokeDirectIPGrant(ctx, id)
 	if s.Listen != nil {
 		if _, _, ok := s.Listen.FindByID(id); ok {
 			_, _ = s.Listen.RevokeByID(id)

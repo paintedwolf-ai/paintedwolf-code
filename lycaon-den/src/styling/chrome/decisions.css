@@ -161,12 +161,3 @@
     opacity 160ms ease,
     visibility 0s linear 200ms;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .den-dock-collapse,
-  .den-dock-collapse-body,
-  .den-dock-collapse[data-minimized] .den-dock-collapse-body {
-    transition: none;
-  }
-}
-

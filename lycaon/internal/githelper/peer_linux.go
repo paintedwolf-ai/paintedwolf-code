@@ -9,14 +9,31 @@ import (
 	"math"
 	"net"
 	"os"
-	"path/filepath"
-	"strconv"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 
-	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/githelper/peerproc"
 )
+
+// PeerIdentityVerifier verifies a Git helper peer's executable and ancestry
+// when local /proc inspection cannot cross a protected launch user-namespace
+// boundary. Implementations must fail closed by returning a non-nil error.
+type PeerIdentityVerifier func(peer int, helper, gitBinary string, served ServedProcess) error
+
+var (
+	peerIdentityVerifierMu sync.RWMutex
+	peerIdentityVerifier   PeerIdentityVerifier
+)
+
+// SetPeerIdentityVerifier installs or clears the protected-launch fallback
+// verifier for Git helper Unix peers.
+func SetPeerIdentityVerifier(fn PeerIdentityVerifier) {
+	peerIdentityVerifierMu.Lock()
+	peerIdentityVerifier = fn
+	peerIdentityVerifierMu.Unlock()
+}
 
 // enableListenerCredentials enables SO_PASSCRED before bind/listen so accepted
 // sockets capture SCM_CREDENTIALS even when a helper writes before Bind completes.
@@ -88,18 +105,16 @@ func verifyPeer(conn *net.UnixConn, helper, gitBinary string, served ServedProce
 		return nil, errors.New("git helper peer runs as another user")
 	}
 	peer := int(credentials.Pid)
-	started, ok := osprocess.StartTime(peer)
-	if !ok {
-		return nil, errors.New("git helper peer is not running")
-	}
-	if exe, err := processExecutable(peer); err != nil || !sameFile(exe, helper) {
-		return nil, errors.New("git helper peer is not this executable")
-	}
-	if err := descendsFromServedGit(peer, gitBinary, served); err != nil {
-		return nil, err
-	}
-	if current, ok := osprocess.StartTime(peer); !ok || current != started {
-		return nil, errors.New("git helper peer exited during verification")
+	if err := peerproc.Verify(peer, served.PID, served.Start, helper, gitBinary); err != nil {
+		peerIdentityVerifierMu.RLock()
+		verifier := peerIdentityVerifier
+		peerIdentityVerifierMu.RUnlock()
+		if verifier == nil {
+			return nil, err
+		}
+		if verifyErr := verifier(peer, helper, gitBinary, served); verifyErr != nil {
+			return nil, verifyErr
+		}
 	}
 	return data[:n], nil
 }
@@ -122,23 +137,4 @@ func attestedCredentials(oob []byte) (*unix.Ucred, error) {
 		}
 	}
 	return nil, errors.New("git helper sent no credentials")
-}
-
-func processExecutable(pid int) (string, error) {
-	return os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe"))
-}
-
-func parentProcess(pid int) (int, error) {
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return 0, err
-	}
-	record, err := osprocess.ParseLinuxStat(raw)
-	if err != nil {
-		return 0, err
-	}
-	if record.PID != pid {
-		return 0, errors.New("process record names a different pid")
-	}
-	return record.ParentPID, nil
 }

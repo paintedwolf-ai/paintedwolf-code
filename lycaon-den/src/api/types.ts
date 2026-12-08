@@ -10050,7 +10050,7 @@ export interface components {
             model: string;
         };
         /** @enum {string} */
-        ApprovalCategory: "tool" | "command" | "mcp" | "path" | "host" | "write_root" | "host_resource";
+        ApprovalCategory: "tool" | "command" | "mcp" | "path" | "host" | "host_resource";
         ApprovalConfigResponse: {
             scope: components["schemas"]["SettingsScope"];
             rules: components["schemas"]["ApprovalRule"][];
@@ -10202,8 +10202,10 @@ export interface components {
             project_id?: string;
             /** @description A folder the lease was granted from, for display only. Absent for a project with no folders attached. */
             project_dir?: string;
-            /** @description True when the granted target no longer exists on this host — a write_root whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked. */
+            /** @description True when the granted target no longer exists on this host — a path grant whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked. */
             unavailable?: boolean;
+            /** @description Canonical path predicate for category path grants. */
+            path?: components["schemas"]["ApprovalGrantPath"];
             /** @description Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire. */
             action_count?: number;
             /** @description Host resource ids for host_resource leases. Coverage composes per id. */
@@ -10237,7 +10239,7 @@ export interface components {
          * @description Categories that can carry reusable lease authority.
          * @enum {string}
          */
-        ApprovalGrantCategory: "tool" | "mcp" | "path" | "host" | "write_root" | "action_set" | "socket_path" | "host_resource" | "secret" | "secret_redact" | "direct_ip" | "local_listen" | "loopback_connect" | "egress_command" | "execution_capability" | "agent_policy" | "package_coordinate";
+        ApprovalGrantCategory: "tool" | "mcp" | "path" | "host" | "action_set" | "socket_path" | "host_resource" | "secret" | "secret_redact" | "direct_ip" | "local_listen" | "loopback_connect" | "egress_command" | "execution_capability" | "agent_policy" | "package_coordinate";
         ApprovalGrantsResponse: {
             grants: components["schemas"]["ApprovalGrant"][];
             /** @description Live ask quiets for the listed chats (suppression, not authority). */
@@ -17193,6 +17195,15 @@ export interface components {
             code: "project_unreadable" | "project_fields_forbidden" | "invalid_entry";
             /** @description What was wrong, for display beside the part. */
             detail: string;
+        };
+        /** @enum {string} */
+        ApprovalGrantPathAccess: "read" | "write";
+        ApprovalGrantPath: {
+            /** @description Canonical path covered by this grant. */
+            path: string;
+            access: components["schemas"]["ApprovalGrantPathAccess"];
+            /** @description True when the grant covers the folder and every descendant; false for exact path only. */
+            tree: boolean;
         };
         /** @enum {string} */
         SocketCapabilityAuthority: "outside_sandbox_daemon";
@@ -34469,6 +34480,8 @@ export type ThinkingOverride = components["schemas"]["ThinkingOverride"];
 export type ApprovalRuleScope = components["schemas"]["ApprovalRuleScope"];
 export type ManagedApprovalRule = components["schemas"]["ManagedApprovalRule"];
 export type ApprovalOverlayRejectedRow = components["schemas"]["ApprovalOverlayRejectedRow"];
+export type ApprovalGrantPathAccess = components["schemas"]["ApprovalGrantPathAccess"];
+export type ApprovalGrantPath = components["schemas"]["ApprovalGrantPath"];
 export type SocketCapabilityAuthority = components["schemas"]["SocketCapabilityAuthority"];
 export type AskQuiet = components["schemas"]["AskQuiet"];
 export type RevokeApprovalGrantsRequest = components["schemas"]["RevokeApprovalGrantsRequest"];

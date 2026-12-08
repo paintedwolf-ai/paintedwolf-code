@@ -612,5 +612,125 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       fixture.host.remove();
       vi.useRealTimers();
     });
+
+    it("writes the spacer zero times on declared close/open at the tail and during a reveal glide", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const frames = stubAnimationFrames();
+      resetStreamScrollDebugForTests();
+      localStorage.setItem("den:scroll-debug", "2");
+      const extentHoldRecords: string[] = [];
+      vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => {
+        const line = String(args[0] ?? "");
+        if (line.includes("[den:scroll] extent-hold ")) extentHoldRecords.push(line);
+      });
+
+      const fixture = createScrollportFixture({
+        clientHeight: 600,
+        initialScrollHeight: 2000,
+        initialScrollTop: 1400,
+      });
+      fixture.motion.tail.setTailPin(() => true);
+      const shell = document.createElement("details");
+      const press = document.createElement("summary");
+      shell.appendChild(press);
+      fixture.viewport.querySelector("section")!.prepend(shell);
+      document.body.append(fixture.host);
+      const rect = () => ({ top: 1500 - fixture.viewport.scrollTop, height: 0 }) as DOMRect;
+      shell.getBoundingClientRect = rect;
+      press.getBoundingClientRect = rect;
+
+      // 1. Declared close at the tail: 0 spacer writes across all animation and settle frames.
+      press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      const closeChange = fixture.motion.declareHeightChange(shell, "close");
+      for (const [i, height] of [1940, 1860, 1780, 1720, 1700].entries()) {
+        fixture.setNaturalScrollHeight(height);
+        fixture.motion.notifyLayoutMutated();
+        frames.flush(4, (i + 1) * 16);
+      }
+      closeChange.end();
+      frames.flush(4, 120);
+      expect(extentHoldRecords).toHaveLength(0);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
+
+      // 2. Declared open at the tail: 0 spacer writes across all expansion frames.
+      press.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      const openChange = fixture.motion.declareHeightChange(shell, "open");
+      for (const [i, height] of [1760, 1840, 1920, 2000].entries()) {
+        fixture.setNaturalScrollHeight(height);
+        fixture.motion.notifyLayoutMutated();
+        frames.flush(4, 140 + (i + 1) * 16);
+      }
+      openChange.end();
+      frames.flush(4, 240);
+      expect(extentHoldRecords).toHaveLength(0);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
+
+      // 3. Reveal glide with no active lease: 0 spacer writes across every glide step.
+      fixture.motion.tail.setTailPin(() => false);
+      const glide = fixture.motion.revealOffset(400, { motion: "settle" });
+      for (let step = 1; step <= 40; step += 1) {
+        frames.flush(2, 260 + step * 16);
+        vi.advanceTimersByTime(16);
+      }
+      await glide;
+      expect(fixture.viewport.scrollTop).toBe(400);
+      expect(extentHoldRecords).toHaveLength(0);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
+
+      unbindScrollportMotion(fixture.host);
+      fixture.host.remove();
+    });
+
+    it("emits zero mid-glide spacer writes during an undeclared-contraction settle glide and releases once at the tail", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const frames = stubAnimationFrames();
+      resetStreamScrollDebugForTests();
+      localStorage.setItem("den:scroll-debug", "2");
+      const extentHoldRecords: string[] = [];
+      vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => {
+        const line = String(args[0] ?? "");
+        if (line.includes("[den:scroll] extent-hold ")) extentHoldRecords.push(line);
+      });
+
+      const fixture = createScrollportFixture({
+        clientHeight: 600,
+        initialScrollHeight: 2000,
+        initialScrollTop: 1400,
+      });
+      document.body.append(fixture.host);
+
+      fixture.setNaturalScrollHeight(1700);
+      fixture.motion.notifyLayoutMutated();
+      frames.flush(1, 0);
+      expect(extentHoldRecords).toHaveLength(1);
+      expect(extentHoldRecords[0]).toContain("holders=undeclared_contraction");
+      expect(extentHoldRecords[0]).toContain("to=300");
+
+      // Extra layout notifications at the same offset do not rewrite the spacer.
+      fixture.motion.notifyLayoutMutated();
+      expect(extentHoldRecords).toHaveLength(1);
+
+      let midGlideWrites = 0;
+      let sawMidGlide = false;
+      for (let frame = 1; frame <= 80; frame += 1) {
+        frames.flush(1, frame * 16);
+        vi.advanceTimersByTime(16);
+        await Promise.resolve();
+        if (fixture.motion.tail.glidingToTail) {
+          sawMidGlide = true;
+          midGlideWrites = extentHoldRecords.length - 1;
+        }
+      }
+      expect(sawMidGlide).toBe(true);
+      expect(midGlideWrites).toBe(0);
+      expect(fixture.viewport.scrollTop).toBe(1100);
+      expect(extentHoldPx(fixture.viewport)).toBe(0);
+      // Exactly 2 spacer writes total: 1 acquire (to=300) and 1 release (to=0) when the glide ends.
+      expect(extentHoldRecords).toHaveLength(2);
+      expect(extentHoldRecords[1]).toContain("to=0");
+
+      unbindScrollportMotion(fixture.host);
+      fixture.host.remove();
+    });
   });
 });

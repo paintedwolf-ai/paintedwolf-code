@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/grantedpath"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -110,9 +111,14 @@ func TestWorktreeDirectoryLiveParityAndRevocation(t *testing.T) {
 	symlink(t, "sub", filepath.Join(wt, "link-sub"))
 	symlink(t, "missing-target", filepath.Join(wt, "dangling"))
 
+	granted := true
 	runtime := grantedpath.NewRuntime()
-	_, err := runtime.Grant(h.tc.Identity.SessionID, grantedpath.Grant{ID: "g1", Path: wt, Mode: grantedpath.ModeRead, Tree: true})
-	testutil.FailErr(t, "grant wt", err)
+	runtime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+		if !granted || session != h.tc.Identity.SessionID {
+			return nil
+		}
+		return []pathgrant.Path{{Path: pathgrant.Canonical(wt), Access: pathgrant.AccessRead, Tree: true}}
+	})
 	t.Cleanup(projectpaths.SetGrantedAccessSource(func(session, project, path string, write bool) (projectpaths.Access, bool) {
 		if write {
 			return projectpaths.Access{}, false
@@ -161,16 +167,13 @@ func TestWorktreeDirectoryLiveParityAndRevocation(t *testing.T) {
 	h.owners.Revisions.Boundary = origBoundary
 
 	// Revoking the grant must immediately deny access despite warm catalog entries.
-	if !runtime.RevokeByID("g1") {
-		t.Fatal("expected grant revocation")
-	}
+	granted = false
 	h.cwd = "."
 	revoked := h.exec("", "find", wt, "-name", "*.go")
 	revoked.refused(t, "revoked grant denied", "SURVEY_PATH_ESCAPE")
 
 	// Cancellation releases reader pins cleanly.
-	_, err = runtime.Grant(h.tc.Identity.SessionID, grantedpath.Grant{ID: "g2", Path: wt, Mode: grantedpath.ModeRead, Tree: true})
-	testutil.FailErr(t, "regrant wt", err)
+	granted = true
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 	paths, err := projectpaths.NewProgramPaths(t.Context(), h.boundary, h.tc, wt)

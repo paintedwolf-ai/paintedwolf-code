@@ -42,11 +42,25 @@ for need in curl jq python3; do
 done
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/bundle-smoke.XXXXXX")"
+WORK="$(cd "${WORK}" && pwd -P)"
 MOUNT=""
 APP_PID=""
 ENGINE_PID=""
 OPEN_PID=""
 APP_BINARY=""
+SMOKE_HOME=""
+
+process_executable() {
+  ps -p "$1" -o comm= 2>/dev/null || true
+}
+
+owned_gui() {
+  local executable="$1"
+  [[ "${executable}" == "${APP_BINARY}" ]] && return 0
+  # Gatekeeper may run the quarantined bundle from a read-only translocation.
+  [[ "${executable}" == /private/var/folders/*/AppTranslocation/*/d/"$(basename "${APP}")/Contents/MacOS/${APP_EXECUTABLE}" ]] &&
+    cmp -s "${APP_BINARY}" "${executable}"
+}
 
 find_launched_app_pid() {
 	[[ -n "${APP_BINARY}" ]] || return 0
@@ -83,6 +97,7 @@ cleanup() {
 	fi
 	stop_pid "${ENGINE_PID}"
   [[ -n "${MOUNT}" ]] && hdiutil detach "${MOUNT}" -quiet 2>/dev/null || true
+  [[ -n "${SMOKE_HOME}" ]] && rm -rf "${SMOKE_HOME}"
   rm -rf "${WORK}"
 }
 trap cleanup EXIT
@@ -167,8 +182,8 @@ if (( QUARANTINE == 1 )); then
   }
 fi
 
-# Use a minimal launch environment and isolated application store.
-SMOKE_HOME="${WORK}/home"
+# Keep the Unix socket path short even under the managed test runner's temp path.
+SMOKE_HOME="$(mktemp -d /tmp/pw-smoke-home.XXXXXX)"
 CONFIG_DIR="${SMOKE_HOME}/.config/paintedwolf"
 mkdir -p "${CONFIG_DIR}"
 OPEN_LOG="${WORK}/open.log"
@@ -188,46 +203,77 @@ fail() {
 	cat "${OPEN_LOG}" >&2 2>/dev/null || true
   echo "--- engine log ---" >&2
 	cat "${CONFIG_DIR}/engine.log" >&2 2>/dev/null || true
+  if [[ -f "${WORK}/standalone.log" ]]; then
+    cat "${WORK}/standalone.log" >&2
+  fi
   exit 1
 }
 
 DEADLINE=$((SECONDS + TIMEOUT))
 HEALTH=""
-PORT=""
-TOKEN=""
+read_daemon() {
+  [[ -s "${CONFIG_DIR}/daemon.json" ]] || return 1
+  read -r PORT PID < <(jq -r '[.port, .pid] | @tsv' "${CONFIG_DIR}/daemon.json" 2>/dev/null)
+  [[ "${PORT}" =~ ^[0-9]+$ && "${PID}" =~ ^[0-9]+$ ]] && (( PORT >= 1 && PORT <= 65535 && PID > 1 ))
+}
+
+probe_health() {
+  BASE="http://127.0.0.1:${PORT}"
+  HEALTH="$(curl -sf --max-time 2 "${BASE}/health" 2>/dev/null)" || return 1
+  STATUS="$(jq -r '.status // empty' <<<"${HEALTH}")"
+  [[ "${STATUS}" == "ok" || "${STATUS}" == "degraded" ]]
+}
+
 while (( SECONDS < DEADLINE )); do
 	kill -0 "${OPEN_PID}" 2>/dev/null || fail "desktop app exited during boot"
-	if [[ -s "${CONFIG_DIR}/daemon.json" && -s "${CONFIG_DIR}/api.token" ]]; then
-		PORT="$(jq -r '.port // empty' "${CONFIG_DIR}/daemon.json" 2>/dev/null || true)"
-		ENGINE_PID="$(jq -r '.pid // empty' "${CONFIG_DIR}/daemon.json" 2>/dev/null || true)"
-		TOKEN="$(tr -d '\r\n' <"${CONFIG_DIR}/api.token")"
-		if [[ -n "${PORT}" && -n "${ENGINE_PID}" && -n "${TOKEN}" ]] && kill -0 "${ENGINE_PID}" 2>/dev/null; then
-			BASE="http://127.0.0.1:${PORT}"
-			if HEALTH="$(curl -sf --max-time 2 "${BASE}/health" 2>/dev/null)"; then
-				STATUS="$(jq -r '.status // empty' <<<"${HEALTH}")"
-				[[ "${STATUS}" == "ok" || "${STATUS}" == "degraded" ]] && break
-			fi
-		fi
+	if read_daemon && probe_health; then
+		parent="$(ps -o ppid= -p "${PID}" | tr -d '[:space:]')"
+		[[ "${parent}" =~ ^[0-9]+$ ]] && (( parent > 1 )) || fail "engine has no live desktop-app parent"
+		executable="$(process_executable "${parent}")"
+		owned_gui "${executable}" || fail "engine parent is not the launched app"
+		running_engine="${executable%/Contents/MacOS/*}/${ENGINE#"${APP}/"}"
+		[[ "$(process_executable "${PID}")" == "${running_engine}" ]] &&
+			cmp -s "${ENGINE}" "${running_engine}" || fail "desktop launched a different engine"
+		APP_PID="${parent}"
+		ENGINE_PID="${PID}"
+		break
 	fi
   sleep 0.25
 done
-STATUS="$(jq -r '.status // empty' <<<"${HEALTH}")"
-[[ "${STATUS}" == "ok" || "${STATUS}" == "degraded" ]] || \
+[[ -n "${ENGINE_PID}" ]] || \
   fail "GUI-spawned engine never became healthy within ${TIMEOUT}s (status=${STATUS:-none})"
-
-APP_PID="$(ps -o ppid= -p "${ENGINE_PID}" | tr -d '[:space:]')"
-[[ -n "${APP_PID}" ]] && kill -0 "${APP_PID}" 2>/dev/null || fail "engine has no live desktop-app parent"
-APP_COMMAND="$(ps -o command= -p "${APP_PID}")"
-case "${APP_COMMAND}" in
-	"${APP_BINARY}"*) ;;
-	*) fail "engine parent is not the launched app: ${APP_COMMAND}" ;;
-esac
-echo "  health: ${STATUS}" >&2
+echo "  GUI engine health: ${STATUS}" >&2
 
 # Verify that unauthenticated API requests are rejected.
 CODE="$(curl -s -o /dev/null -w '%{http_code}' "${BASE}/v1/projects")"
 [[ "${CODE}" == "401" ]] || fail "unauthenticated /v1/projects returned ${CODE}, want 401"
 
+# The desktop's bearer stays private. Quit that installation before starting
+# its signed engine on the same disposable profile as a supported standalone host.
+stop_pid "${APP_PID}"
+stop_pid "${ENGINE_PID}"
+APP_PID=""
+APP_BINARY=""
+ENGINE_PID=""
+rm -f "${CONFIG_DIR}/daemon.json"
+TOKEN="$(uuidgen)$(uuidgen)"
+HOME="${SMOKE_HOME}" LYCAON_CONFIG_DIR="${CONFIG_DIR}" LYCAON_ADDR=127.0.0.1:0 \
+  LYCAON_API_TOKEN="${TOKEN}" LYCAON_LLM_MOCK=1 \
+  SHELL="" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+  LYCAON_ENGINE_ROOT="${APP}/Contents/Resources/engine-root" \
+  "${ENGINE}" serve >"${WORK}/standalone.log" 2>&1 &
+ENGINE_PID=$!
+DEADLINE=$((SECONDS + TIMEOUT))
+STATUS=""
+while (( SECONDS < DEADLINE )); do
+  kill -0 "${ENGINE_PID}" 2>/dev/null || fail "signed standalone engine exited during boot"
+  if read_daemon && [[ "${PID}" == "${ENGINE_PID}" ]] && probe_health; then
+    break
+  fi
+  sleep 0.25
+done
+[[ "${PID:-}" == "${ENGINE_PID}" && "${STATUS:-}" =~ ^(ok|degraded)$ ]] ||
+  fail "signed standalone engine never became healthy within ${TIMEOUT}s"
 CODE="$(curl -s -o /dev/null -w '%{http_code}' \
   -H "Authorization: Bearer ${TOKEN}" "${BASE}/v1/projects")"
 [[ "${CODE}" == "200" ]] || fail "authenticated /v1/projects returned ${CODE}, want 200"
@@ -240,12 +286,12 @@ if [[ "${COUNT}" -lt 1 ]]; then
 fi
 echo "  workflows resolved: ${COUNT}" >&2
 
-# command_path verifies account-shell recovery from the minimal launch environment.
+# command_path verifies account-shell recovery from the minimal environment.
 PREFLIGHT="$(curl -sf -H "Authorization: Bearer ${TOKEN}" "${BASE}/v1/preflight" || true)"
 PATH_STATUS="$(jq -r '.probes[]? | select(.id == "command_path") | .status' <<<"${PREFLIGHT}")"
 [[ "${PATH_STATUS}" == "ok" ]] || \
   fail "GUI command PATH did not resolve from the account shell (status=${PATH_STATUS:-missing})"
-echo "  GUI command path: ${PATH_STATUS}" >&2
+echo "  bundled engine command path: ${PATH_STATUS}" >&2
 
 # A missing credential host exercises the signed helper without changing Keychain items.
 MISSING_CREDENTIAL_HOST="bundle-smoke-$(uuidgen).invalid"
@@ -286,4 +332,4 @@ WANT_SCHEMA="$(jq -r '.schema_version' "${ROOT}/lycaon/internal/db/schema_versio
 [[ "${SCHEMA}" == "${WANT_SCHEMA}" ]] || \
   fail "bundled engine schema_version=${SCHEMA} want ${WANT_SCHEMA}"
 
-echo "bundle:smoke — GUI launched, sidecar authenticated, catalog/path/credentials resolved, document edited, schema ${SCHEMA}: ok" >&2
+echo "bundle:smoke — GUI sidecar healthy, signed standalone engine authenticated, catalog/path/credentials resolved, document edited, schema ${SCHEMA}: ok" >&2

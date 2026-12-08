@@ -30,11 +30,6 @@
   overflow: visible;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .den-shell-stage-wash {
-    transition: none;
-  }
-}
 
 .den-custom-chrome .den-shell-header {
   flex-wrap: nowrap;

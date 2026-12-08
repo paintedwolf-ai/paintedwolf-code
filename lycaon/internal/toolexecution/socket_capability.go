@@ -138,7 +138,7 @@ func (e *Capabilities) preflightSocketCapability(
 	overlay := mergeAuthorizedWithOverlay(nil, requested, saved)
 	e.recordCapabilityRequested(ctx, tc, tool, requested)
 	merged := requested
-	confInputs := tools.ActionConfineInputsForContext(tc, e.Boundary.overlayWriteRoots(ctx, tc))
+	confInputs := tools.ActionConfineInputsForContext(e.Boundary.withExactWriteOverlay(ctx, tc), e.Boundary.overlayWriteRoots(ctx, tc))
 	confInputs.SocketGrants = merged
 	if capReq.DirectIP != nil {
 		// The gate and executor use the same narrowing.
