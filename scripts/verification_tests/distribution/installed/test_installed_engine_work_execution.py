@@ -75,12 +75,17 @@ class BetweenTests(unittest.TestCase):
 AT_CAPACITY = {'broker_acquired': {'cpu': 3, 'io': 4}, 'broker_released': {'cpu': 3, 'io': 4},
                'broker_waited': {'cpu': 1}}
 FINISHED = {'counters': {'broker_peak_requesters': {'cpu': 3, 'io': 1}},
-            'gauges': {'broker_capacity': {'cpu': 2, 'io': 1}}}
+            'gauges': {'broker_capacity': {'cpu': 3, 'cpu.background': 2, 'io': 1}}}
 ONE_WALK = {'catalog_walks_started': {'root-1': 1}, 'catalog_walks_completed': {'root-1': 1},
             'catalog_walks_full': {'root-1': 1}}
 
 
 class JudgeTests(unittest.TestCase):
+    def test_a_root_competes_for_its_lane_then_the_background_share_then_the_total(self):
+        capacity = {'metadata': 4, 'metadata.per_lane': 1, 'cpu': 3, 'cpu.background': 2, 'io': 1}
+        self.assertEqual([engine_work.lane_capacity(capacity, name) for name in ('metadata', 'cpu', 'io', 'gpu')],
+                         [1, 2, 1, 0])
+
     def test_the_lease_bar_is_read_only_when_capacity_and_releases_are_reported(self):
         self.assertTrue(engine_work.lease_bounds_read({**FINISHED, 'counters': {'broker_released': {}}}))
         self.assertFalse(engine_work.lease_bounds_read(FINISHED))
