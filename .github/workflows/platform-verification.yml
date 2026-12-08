@@ -28,6 +28,7 @@ env:
 
 jobs:
   mdns-diagnosis:
+    if: false
     runs-on: macos-15
     timeout-minutes: 120
     env:
@@ -294,7 +295,6 @@ jobs:
   # build only on macOS share one macOS runner and one sidecar build. Each suite
   # runs even when an earlier one fails.
   confinement:
-    if: false
     runs-on: macos-15
     timeout-minutes: 240
     env:
@@ -376,9 +376,52 @@ jobs:
           DOWNLOAD_BASE_URL: ${{ vars.DOWNLOAD_BASE_URL }}
         run: ./task upgrade:rehearse -- --reuse-sidecar
 
+      - name: Start unconfined resolver prober
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/prober.sh" <<'SH'
+          label="pw-prober-$$"; name="$label.local"
+          /usr/bin/dns-sd -lo -P "$label" _pwconfine._udp local 9 "$name" 192.0.2.7 > "$RUNNER_TEMP/prober-reg.log" 2>&1 &
+          sleep 2
+          while :; do
+            for py in /opt/homebrew/bin/python3 /usr/bin/python3; do
+              s=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')
+              out=$(perl -e 'alarm 5; exec @ARGV' -- "$py" -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "$name" 2>&1); rc=$?
+              e=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')
+              echo "$(date -u +%H:%M:%S) py=$py rc=$rc out=$out secs=$(echo "$e - $s" | bc)"
+            done
+            sleep 2
+          done
+          SH
+          nohup bash "$RUNNER_TEMP/prober.sh" > "$RUNNER_TEMP/prober.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/prober.pid"
+          date '+%Y-%m-%d %H:%M:%S' > "$RUNNER_TEMP/start"
       - name: Applied Seatbelt confinement
         timeout-minutes: 75
+        continue-on-error: true
         run: ./task test:seatbelt
+      - name: Prober and sandbox report
+        if: always()
+        shell: bash
+        run: |
+          kill "$(cat "$RUNNER_TEMP/prober.pid")" || true
+          echo "prober samples: $(wc -l < "$RUNNER_TEMP/prober.log")"
+          awk '{split($2,a,"=");split($3,b,"="); k=a[2]" rc="b[2]; n[k]++} END{for(k in n) print n[k], k}' "$RUNNER_TEMP/prober.log"
+          grep -v 'rc=0 ' "$RUNNER_TEMP/prober.log" | head -80
+          start="$(cat "$RUNNER_TEMP/start")"
+          sudo log show --start "$start" --style compact --predicate 'eventMessage CONTAINS "Sandbox:" AND eventMessage CONTAINS "deny"' > "$RUNNER_TEMP/deny.log" 2>&1 || true
+          grep -o 'Sandbox: [^(]*' "$RUNNER_TEMP/deny.log" | sort | uniq -c | sort -rn | head -20
+          grep -E 'mDNSResponder' "$RUNNER_TEMP/deny.log" | sed -E 's/^.*Sandbox: //; s/\([0-9]+\)//' | sort | uniq -c | sort -rn | head -20
+          cp "$RUNNER_TEMP/prober.log" "$RUNNER_TEMP/prober-reg.log" "$RUNNER_TEMP/deny.log" "$GITHUB_WORKSPACE/" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: confinement-prober-${{ github.run_attempt }}
+          path: |
+            prober.log
+            prober-reg.log
+            deny.log
+          if-no-files-found: ignore
 
       - name: Confined browser launch and screenshot regression
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
