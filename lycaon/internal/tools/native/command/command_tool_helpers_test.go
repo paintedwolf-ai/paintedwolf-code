@@ -174,6 +174,13 @@ func (m *pipelineCheckpointMgr) cardCount() int {
 
 func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineCheckpointMgr) {
 	t.Helper()
+	return newPipelineApprovalFixtureWith(t, nil, nil)
+}
+
+// newPipelineApprovalFixtureWith adds device approval rules and extra profile
+// tools to the pipeline fixture.
+func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule, extraTools []string) (*askComposedFixture, *pipelineCheckpointMgr) {
+	t.Helper()
 	admissiontest.Enable(t)
 	af := newAskComposedFixture(t)
 	af.askMode = false
@@ -181,10 +188,16 @@ func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineChe
 
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
+	if len(rules) > 0 {
+		testutil.FailErr(t, "save approval rules", store.PutGlobal(settings.ApprovalConfig{Posture: store.Posture(), Rules: rules}))
+	}
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 
 	allowedTools := map[string]bool{
 		"command": true, "verify": true, "read": true, "write": true, "http_request": true,
+	}
+	for _, tool := range extraTools {
+		allowedTools[tool] = true
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
 		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects(),

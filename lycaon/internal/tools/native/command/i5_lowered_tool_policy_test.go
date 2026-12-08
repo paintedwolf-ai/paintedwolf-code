@@ -1,0 +1,187 @@
+package command_test
+
+import (
+	"context"
+	"fmt"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+)
+
+// loweredPolicyForms place one program in each grammar position the
+// dispatcher reaches: simple, pipeline, list, subshell, command substitution,
+// conditional, loop and function body.
+var loweredPolicyForms = []string{
+	"%s",
+	"echo ok | %s",
+	"true && %s",
+	"( %s )",
+	`echo "$(%s)"`,
+	"if true; then %s; fi",
+	"for _ in 1; do %s; done",
+	"f() { %s; }; f",
+}
+
+// TestI5LoweredToolPolicyOneCardProperty drives real command calls through the
+// dispatcher for every cataloged native program. Tool policy on the identity a
+// program runs as, on the command entry, or on both, with or without another
+// pre-run gate, raises at most one card for the call; a deny on a reached
+// identity refuses before any card and before that operation runs.
+func TestI5LoweredToolPolicyOneCardProperty(t *testing.T) {
+	seed := int64(20261207)
+	if raw := strings.TrimSpace(os.Getenv("I5_SEED")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		testutil.FailErr(t, "parse I5_SEED", err)
+		seed = parsed
+	}
+	rng := rand.New(rand.NewSource(seed))
+	programs, err := commandprogram.CatalogNativePrograms()
+	testutil.FailErr(t, "catalog native programs", err)
+	var identities []string
+	seen := map[string]bool{}
+	for _, p := range programs {
+		if !seen[p.Tool] {
+			seen[p.Tool] = true
+			identities = append(identities, p.Tool)
+		}
+	}
+
+	for i, prog := range programs {
+		if prog.Tool == "command" {
+			continue
+		}
+		form := loweredPolicyForms[rng.Intn(len(loweredPolicyForms))]
+		effect := settings.ApprovalEffectAsk
+		if rng.Intn(3) == 0 {
+			effect = settings.ApprovalEffectDeny
+		}
+		var patterns []string
+		switch rng.Intn(4) {
+		case 0:
+			patterns = []string{"command"}
+		case 1:
+			patterns = []string{"command", prog.Tool}
+		default:
+			patterns = []string{prog.Tool}
+		}
+		rules := make([]settings.ApprovalRule, 0, len(patterns))
+		for _, p := range patterns {
+			rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: p, Effect: effect})
+		}
+		withDirectIP := rng.Intn(2) == 0
+		if withDirectIP {
+			t.Setenv("LYCAON_SANDBOX_NETWORK", "")
+		} else {
+			t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+		}
+
+		af, mgr := newPipelineApprovalFixtureWith(t, rules, identities)
+		reached := stubNativeOwners(af)
+		operand := filepath.Join(t.TempDir(), fmt.Sprintf("operand-%d", i))
+		line := fmt.Sprintf(form, prog.Command+" "+operand)
+		args := map[string]any{"command": line}
+		if withDirectIP {
+			args["capability_request"] = map[string]any{"direct_ip": map[string]any{}}
+		}
+		_, invokeErr := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+			return af.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
+		})
+
+		draw := fmt.Sprintf("seed=%d program=%q tool=%s line=%q rules=%v effect=%s directIP=%v", seed, prog.Command, prog.Tool, line, patterns, effect, withDirectIP)
+		cards := mgr.cardCount()
+		if cards > 1 {
+			t.Fatalf("I5 VIOLATION %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
+		}
+		if effect == settings.ApprovalEffectDeny && reached.count(prog.Tool) > 0 && containsPattern(patterns, prog.Tool) {
+			t.Fatalf("%s: denied identity %s ran", draw, prog.Tool)
+		}
+		if effect == settings.ApprovalEffectDeny && containsPattern(patterns, "command") {
+			if invokeErr == nil || cards != 0 {
+				t.Fatalf("%s: denied entry: err=%v cards=%d, want refusal with no card", draw, invokeErr, cards)
+			}
+		}
+	}
+}
+
+func containsPattern(patterns []string, want string) bool {
+	for _, p := range patterns {
+		if p == want {
+			return true
+		}
+	}
+	return false
+}
+
+func cardTitles(mgr *pipelineCheckpointMgr) string {
+	mgr.mu.Lock()
+	defer mgr.mu.Unlock()
+	titles := make([]string, 0, len(mgr.plans))
+	for _, plan := range mgr.plans {
+		titles = append(titles, plan.Subject.Title)
+	}
+	return strings.Join(titles, " | ")
+}
+
+type reachedNatives struct {
+	mu    sync.Mutex
+	tools map[string]int
+}
+
+func (r *reachedNatives) count(tool string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.tools[tool]
+}
+
+// stubNativeOwners keeps every native owner's real binding and review and
+// replaces only its effect, so admission is exercised without side effects.
+func stubNativeOwners(af *askComposedFixture) *reachedNatives {
+	reached := &reachedNatives{tools: map[string]int{}}
+	inner := af.Runtime.Owners
+	af.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := inner(tc, paths, mem, spill)
+		if err != nil {
+			return owners, err
+		}
+		for name, op := range owners.Natives {
+			op := op
+			prepare := op.Prepare
+			if prepare == nil {
+				continue
+			}
+			op.Prepare = func(ctx context.Context, p *projectpaths.ProgramPaths, d commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := prepare(ctx, p, d, req)
+				if err != nil || prepared.Invoke == nil {
+					return prepared, err
+				}
+				tool := prepared.Tool
+				if tool == "" {
+					tool = op.Tool
+				}
+				prepared.Invoke = func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
+					reached.mu.Lock()
+					reached.tools[tool]++
+					reached.mu.Unlock()
+					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+				}
+				return prepared, nil
+			}
+			owners.Natives[name] = op
+		}
+		return owners, nil
+	}
+	return reached
+}

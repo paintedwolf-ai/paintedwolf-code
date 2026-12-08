@@ -134,15 +134,13 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 		if dynamicArg {
 			out.DynamicCommand = true
 		}
-		var args map[string]any
-		if bound, bindErr := binder.Bind(spec, fields); bindErr == nil {
-			args = bound.Review(tool).Arguments()
-		} else {
-			args = map[string]any{
-				"command":  spec.Name,
-				"operands": fieldsOperands(fields),
-			}
+		// A form that does not bind is refused when reached; it carries no
+		// pre-run decision.
+		bound, bindErr := binder.Bind(spec, fields)
+		if bindErr != nil {
+			return
 		}
+		args := bound.Review(tool).Arguments()
 		out.Operations = append(out.Operations, ResolvedNativeOperation{
 			Tool:    tool,
 			Command: spec.Name,
@@ -151,17 +149,6 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 		})
 	})
 	return out, nil
-}
-
-func fieldsOperands(fields Fields) []any {
-	if len(fields) <= 1 {
-		return nil
-	}
-	out := make([]any, 0, len(fields)-1)
-	for _, f := range fields[1:] {
-		out = append(out, f.Value)
-	}
-	return out
 }
 
 func staticCommandFields(words []commandsurface.DeferredWord) (fields Fields, dynamicHead bool, dynamicArg bool) {
