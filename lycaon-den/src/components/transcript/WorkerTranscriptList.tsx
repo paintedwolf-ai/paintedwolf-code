@@ -22,6 +22,7 @@ import type { CitationExploreContext } from "../citation/CitationGroundingPanel.
 import { VirtualCardList } from "../primitives/VirtualCardList.tsx";
 import { TranscriptItemRow } from "./TranscriptItemRow.tsx";
 import type { MessageRecoveryHandlers } from "./UserBubble.tsx";
+import type { WorkerRoundJoin } from "../../chat/worker/worker-round-join.ts";
 
 export type WorkerTranscriptListProps = {
   items: DisplayTranscriptItem[];
@@ -45,6 +46,7 @@ export type WorkerTranscriptListProps = {
   activePendingPhaseId?: string | null;
   visibleTurnActive: boolean;
   recovery?: MessageRecoveryHandlers;
+  workerRounds?: WorkerRoundJoin;
 };
 
 export function WorkerTranscriptList(props: WorkerTranscriptListProps) {

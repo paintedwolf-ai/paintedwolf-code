@@ -52,6 +52,8 @@ export function UserBubble(props: {
   /** Host timestamp, or the local seat instant while pending. */
   ts?: string;
   viewContext?: ViewContext | null;
+  /** Who wrote the message when it was not the person reading. */
+  attribution?: "Coordinator";
 }) {
   const chatDestination = useChatDestinationScope();
   const { bindTranscriptEntry } = useTranscriptEntry(() => ({
@@ -130,10 +132,13 @@ export function UserBubble(props: {
   const places = createMemo(() => (props.viewContext ? viewPlaces(props.viewContext) : []));
   return (
     <div class="user-turn">
+      <Show when={props.attribution}>
+        {(author) => <span class="den-user-attribution" data-testid="transcript-user-attribution">{author()}</span>}
+      </Show>
       <article
         ref={bindTranscriptEntry}
         class={["bubble bubble--user", { "bubble--reserved": props.pending?.kind === "queue_send" }]}
-        aria-label="You"
+        aria-label={props.attribution ?? "You"}
         data-testid={props.pending ? "pending-send-bubble" : "transcript-article-user"}
         data-operation-id={props.pending?.operationId}
         data-pending-kind={props.pending?.kind}

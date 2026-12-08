@@ -16,6 +16,7 @@ import { type MessageRecoveryHandlers, UserBubble } from "./UserBubble.tsx";
 import { ActivityGroupCard } from "./activity-group/ActivityGroupCard.tsx";
 import { ActivityToolEntry } from "./ActivityToolEntry.tsx";
 import { TranscriptDiffGroup } from "./TranscriptDiffGroup.tsx";
+import type { WorkerRoundJoin } from "../../chat/worker/worker-round-join.ts";
 
 function activityGroupItem(
   item: DisplayTranscriptItem,
@@ -137,6 +138,8 @@ export function TranscriptItemRow(props: {
   onBlueprintRevise?: (blueprintPath: string, text: string) => void;
   activePendingPhaseId?: string | null;
   recovery?: MessageRecoveryHandlers;
+  /** A worker's rounds, joined to its assignment and answer rows by job ID. */
+  workerRounds?: WorkerRoundJoin;
 }) {
   const item = () => props.item();
   // Keyed host lookups stay memoized in the component body so a streaming
@@ -145,6 +148,11 @@ export function TranscriptItemRow(props: {
   const wireRow = createMemo(() => {
     const key = chatKey();
     return key === undefined ? undefined : props.messageById().get(key);
+  });
+  // An accepted close-out is the round's answer; the round's audit stands in for evidence it lacks.
+  const roundGrounding = createMemo(() => {
+    const row = wireRow();
+    return row?.tool_result?.worker_report ? props.workerRounds?.roundGrounding(row.worker_id) : undefined;
   });
   const reviewTurn = createMemo(() => {
     const key = chatKey();
@@ -172,6 +180,7 @@ export function TranscriptItemRow(props: {
               <AssistantChatTurn
                 item={assistant()}
                 wireRow={wireRow}
+                fallbackGrounding={roundGrounding()}
                 sessionId={props.sessionId}
                 projectId={props.projectId}
                 rootRefs={props.rootRefs}
@@ -218,12 +227,21 @@ export function TranscriptItemRow(props: {
             const row = user();
             return row.kind === "user" ? row.artifactIds ?? [] : [];
           };
+          const fromCoordinator = () => {
+            const row = user();
+            return row.kind === "user" && row.from === "coordinator";
+          };
+          // The coordinator's own words come from the worker's record, not the model-facing row.
+          const content = () =>
+            fromCoordinator() ? props.workerRounds?.assignmentText(wire()?.worker_id) : user().text;
           return (
+            <Show when={content() !== undefined}>
             <UserBubble
-              content={user().text}
+              attribution={fromCoordinator() ? "Coordinator" : undefined}
+              content={content() ?? ""}
               pending={pending()}
-              contentParts={wire()?.content_parts}
-              redaction={wire()?.host_secret_redaction}
+              contentParts={fromCoordinator() ? undefined : wire()?.content_parts}
+              redaction={fromCoordinator() ? undefined : wire()?.host_secret_redaction}
               artifactIds={artifactIds()}
               sessionId={props.sessionId}
               projectId={props.projectId}
@@ -237,6 +255,7 @@ export function TranscriptItemRow(props: {
               ts={timestamp()}
               viewContext={wire()?.source_context?.view}
             />
+            </Show>
           );
         }}
       </Match>

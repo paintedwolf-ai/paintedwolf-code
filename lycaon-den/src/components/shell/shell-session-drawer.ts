@@ -34,7 +34,7 @@ function drawerFocusFromOptions(opts?: OpenWorkerOptions): WorkerDrawerFocus {
     return {
       section: "history",
       messageSeq: opts.messageSeq,
-      roundOrdinal: opts.roundOrdinal,
+      roundJobId: opts.roundJobId,
     };
   }
   return null;

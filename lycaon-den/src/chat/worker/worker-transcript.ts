@@ -152,30 +152,31 @@ function workersReferencedInParentMessages(
   parentMessages: readonly Message[],
   workers: readonly WorkerTask[],
 ): WorkerTask[] {
-  const ids = new Set<string>();
+  // Each identity is compared only with the same field: a job ID first, then a worker
+  // record, then a dispatched child session. Display names never identify a worker.
+  const jobIds = new Set<string>();
+  const recordIds = new Set<string>();
   const childIds = new Set<string>();
   for (const msg of parentMessages) {
     const summaryJob = msg.worker_summary?.worker_id?.trim();
-    if (summaryJob) ids.add(summaryJob);
+    if (summaryJob) jobIds.add(summaryJob);
     const recordId = msg.worker_summary?.worker_record_id?.trim();
-    if (recordId) ids.add(recordId);
-    const workerName = msg.worker_summary?.worker_name?.trim();
-    if (workerName) ids.add(workerName);
+    if (recordId) recordIds.add(recordId);
     if (msg.role === "tool") {
       const jobId = taskJobIdFromToolMessage(msg);
-      if (jobId) ids.add(jobId);
+      if (jobId) jobIds.add(jobId);
       const childId = msg.tool_result?.dispatch?.child_session_id?.trim();
       if (childId) childIds.add(childId);
     }
   }
-  if (ids.size === 0 && childIds.size === 0) return [];
-  return workers.filter(
-    (w) =>
-      ids.has(w.id) ||
-      (w.worker_record_id ? ids.has(w.worker_record_id.trim()) : false) ||
-      (w.worker_name ? ids.has(w.worker_name.trim()) : false) ||
-      (w.child_session_id ? childIds.has(w.child_session_id.trim()) : false),
-  );
+  if (jobIds.size === 0 && recordIds.size === 0 && childIds.size === 0) return [];
+  return workers.filter((w) => {
+    if (jobIds.has(w.id.trim())) return true;
+    const recordId = w.worker_record_id?.trim();
+    if (recordId && recordIds.has(recordId)) return true;
+    const childId = w.child_session_id?.trim();
+    return childId !== undefined && childIds.has(childId);
+  });
 }
 
 export function inflightWorkerPrefetchTargets(

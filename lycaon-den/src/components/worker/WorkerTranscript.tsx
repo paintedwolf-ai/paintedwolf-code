@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
-import type { FindingsDigest, Message, WorkerHistoryRound, WorkerSummaryMeta, WorkerTask } from "../../api/types.ts";
+import type { FindingsDigest, Message, WorkerHistoryMessage, WorkerHistoryRound, WorkerSummaryMeta, WorkerTask } from "../../api/types.ts";
+import { workerRoundJoin, type WorkerRoundJoin } from "../../chat/worker/worker-round-join.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { citationGroundingPresent } from "../../chat/grounding/citation-grounding-model.ts";
 import {
@@ -45,6 +46,7 @@ import { WorkerRoundActions } from "./WorkerRoundActions.tsx";
 import { WorkerWorkingIndicator } from "./WorkerWorkingIndicator.tsx";
 import {
   pinDrawerTranscriptSection,
+  revealDrawerTranscriptEntry,
 } from "../../shell/drawer-transcript-scroll.ts";
 
 type Props = {
@@ -74,6 +76,8 @@ type WorkerTranscriptPaneProps = {
   selectedRound: Accessor<WorkerHistoryRound | undefined>;
   selectedJobId: Accessor<string>;
   onRoundsChange: (rounds: readonly WorkerHistoryRound[]) => void;
+  onHistoryMessagesChange: (messages: readonly WorkerHistoryMessage[]) => void;
+  roundJoin: Accessor<WorkerRoundJoin>;
   onSelectRound: (ordinal: number) => void;
   summaryMeta: Accessor<WorkerSummaryMeta | undefined>;
   hasEvidence: Accessor<boolean>;
@@ -191,6 +195,7 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
         onFocusHandled={props.onHistoryFocusHandled}
         onSelect={() => props.selectSection("history")}
         onRoundsChange={props.onRoundsChange}
+        onMessagesChange={props.onHistoryMessagesChange}
         selectedRoundOrdinal={() => props.selectedRound()?.ordinal}
         onSelectRound={props.onSelectRound}
       />
@@ -215,6 +220,7 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
             checkpointAppStore={props.appStore}
             projectDir={props.projectDir}
             activeRootId={props.worker().workspace_root_id?.trim() || undefined}
+            workerRounds={props.roundJoin()}
           />
         </Show>
         <Show
@@ -273,6 +279,7 @@ export function WorkerTranscript(props: Props) {
 
   const [rounds, setRounds] = createSignal<readonly WorkerHistoryRound[]>([]);
   const [selectedRoundOrdinal, setSelectedRoundOrdinal] = createSignal<number | undefined>();
+  const [historyMessages, setHistoryMessages] = createSignal<readonly WorkerHistoryMessage[]>([]);
 
   const worker = createMemo(() => {
     const id = props.workerId?.trim();
@@ -282,8 +289,13 @@ export function WorkerTranscript(props: Props) {
 
   createEffect(() => worker()?.id, () => {
     setRounds([]);
+    setHistoryMessages([]);
     setSelectedRoundOrdinal(undefined);
   });
+
+  const roundJoin = createMemo(() =>
+    workerRoundJoin({ rounds: rounds(), messages: historyMessages(), jobs: [...props.workers, ...props.appStore.state.workers] }),
+  );
 
   const selectedRound = createMemo<WorkerHistoryRound | undefined>(() => {
     const list = rounds();
@@ -357,7 +369,7 @@ export function WorkerTranscript(props: Props) {
   const historyFocus = createMemo<WorkerHistoryFocusTarget | null>(() => {
     const focus = props.scrollToFocus;
     if (focus && typeof focus === "object" && focus.section === "history") {
-      return { messageSeq: focus.messageSeq, roundOrdinal: focus.roundOrdinal };
+      return { messageSeq: focus.messageSeq, roundJobId: focus.roundJobId };
     }
     return null;
   });
@@ -390,10 +402,7 @@ export function WorkerTranscript(props: Props) {
     if (!id) return;
     const el = document.getElementById(workerEvidenceSectionId(id));
     if (el) {
-      scrollportMotionContaining(el)?.revealElement(el, {
-        glide: true,
-        block: "start",
-      });
+      void revealDrawerTranscriptEntry(el);
       setHighlightedWorkerId(id);
       window.clearTimeout(evidenceHighlightTimer);
       evidenceHighlightTimer = window.setTimeout(() => setHighlightedWorkerId(undefined), 1200);
@@ -408,10 +417,7 @@ export function WorkerTranscript(props: Props) {
       if (disposed) return;
       const el = document.getElementById(workerEvidenceSectionId(id));
       if (el) {
-        scrollportMotionContaining(el)?.revealElement(el, {
-          glide: true,
-          block: "start",
-        });
+        void revealDrawerTranscriptEntry(el);
         setHighlightedWorkerId(id);
         window.clearTimeout(evidenceHighlightTimer);
         evidenceHighlightTimer = window.setTimeout(() => setHighlightedWorkerId(undefined), 1200);
@@ -484,6 +490,8 @@ export function WorkerTranscript(props: Props) {
               selectedRound={selectedRound}
               selectedJobId={selectedJobId}
               onRoundsChange={setRounds}
+              onHistoryMessagesChange={setHistoryMessages}
+              roundJoin={roundJoin}
               onSelectRound={setSelectedRoundOrdinal}
               summaryMeta={summaryMeta}
               hasEvidence={hasEvidenceSection}

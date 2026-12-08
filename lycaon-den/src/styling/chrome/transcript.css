@@ -302,6 +302,15 @@
   min-width: 0;
 }
 
+/* Names a sender other than the reader, above the bubble it introduces. */
+.den-user-attribution {
+  align-self: flex-end;
+  color: var(--den-text-muted);
+  font-size: var(--text-den-caption);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .bubble--user {
   align-self: flex-end;
   max-width: var(--transcript-user-width);

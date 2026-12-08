@@ -18,6 +18,7 @@ import { recordTranscriptRowHeight } from "../../chat/transcript/layout/transcri
 import { transcriptRowContentRevision } from "../../chat/transcript/layout/transcript-row-revision.ts";
 import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import type { OpenWorkerOptions } from "../../chat/worker/workers-model.ts";
+import type { WorkerRoundJoin } from "../../chat/worker/worker-round-join.ts";
 import { ArtifactDedupProvider } from "../../chat/visual/artifact-dedup-context.tsx";
 import type { ChatBlueprintState } from "../blueprint/chat-blueprint-state.ts";
 import type { CitationExploreContext } from "../citation/CitationGroundingPanel.tsx";
@@ -87,6 +88,8 @@ type Props = {
   tail?: readonly TranscriptTailSlot[];
   /** True when earlier messages in history exist before these items. */
   hasMoreBefore?: boolean;
+  /** The worker layout's rounds, joined to its rows by job ID. */
+  workerRounds?: WorkerRoundJoin;
 };
 
 export type TranscriptTailSlot = SlotContent & {
@@ -551,6 +554,7 @@ export function SessionTranscript(props: Props) {
               activePendingPhaseId={props.activePendingPhaseId}
               visibleTurnActive={props.visibleTurnActive ?? false}
               recovery={props.recovery}
+              workerRounds={props.workerRounds}
             />
           }
         >
