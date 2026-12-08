@@ -24,8 +24,10 @@ export const API_OPERATIONS = {
   bindGitWorktree: { method: "PUT", path: "/v1/sessions/{id}/git-worktree" },
   browseProjectSource: { method: "GET", path: "/v1/projects/{id}/source/browse", query: [
     {"name":"dir","type":"string"},
+    {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   cancelLocalModelTransfer: { method: "POST", path: "/v1/providers/{provider_id}/local-model/cancel" },
