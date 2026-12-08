@@ -40,6 +40,16 @@ OPEN_CAUSES = {
 }
 
 
+def _provider_work(provider, since: dict | None = None) -> dict:
+    """Provider requests recorded so far, or since an earlier record of the same fixture."""
+    since = since or {"model_requests": 0, "discovery_requests": 0, "provider_errors": []}
+    requests = provider.observations[since["model_requests"]:]
+    return {"model_requests": len(requests),
+            "completed_requests": sum(1 for row in requests if row["completed"]),
+            "discovery_requests": len(provider.discovery_observations) - since["discovery_requests"],
+            "provider_errors": list(provider.errors[len(since["provider_errors"]):])}
+
+
 def _distribution(values: list[float]) -> dict:
     if not values or any(not math.isfinite(v) or v < 0 for v in values):
         raise CaseFailed(f"workflow latency samples must be finite nonnegative numbers: {values!r}")
@@ -76,6 +86,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
     samples: dict[str, list[float]] = {"session.prepare": [], "prompt.settle": []}
     witnesses: list[dict] = []
     turn_work: list[dict] = []
+    prepare_work: list[dict] = []
     failures: list[dict] = []
     window: dict | None = None
     via_gui = True
@@ -115,6 +126,8 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
                                 prepare_ms = (time.monotonic() - t_prepare) * 1000.0
                                 samples["session.prepare"].append(prepare_ms)
 
+                                prepared = _provider_work(provider)
+                                prepare_work.append(prepared)
                                 t_settle = time.monotonic()
                                 turn.submit()
                                 results = turn.wait(timeout=60.0)
@@ -129,10 +142,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
                                     })
                                     break
                                 witnesses.append(dict(turn.observations))
-                            work = {"model_requests": len(provider.observations),
-                                    "completed_requests": sum(1 for row in provider.observations if row["completed"]),
-                                    "discovery_requests": len(provider.discovery_observations),
-                                    "provider_errors": list(provider.errors)}
+                            work = _provider_work(provider, since=prepared)
                             turn_work.append(work)
                             if (work["model_requests"] != MODEL_REQUESTS_PER_TURN or work["completed_requests"] != 1
                                     or work["provider_errors"]):
@@ -180,6 +190,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
         "measurements_ms": measurements,
         "samples_ms": samples,
         "turn_work": turn_work,
+        "prepare_work": prepare_work,
         "open_causes": OPEN_CAUSES,
         "witnesses": witnesses,
         "failures": failures,
