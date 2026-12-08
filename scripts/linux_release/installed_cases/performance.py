@@ -518,35 +518,12 @@ def tree_wakeups(root_pid: int, engine_pid: int) -> int:
     return sum(thread_wakeups(pid) for pid in pids)
 
 
-def _diagnostic_census(root_pid: int, engine_pid: int) -> list:
-    """Rehearsal-only diagnostic: every desktop-tree process with its parent and argv head."""
-    pids = _descendant_pids(root_pid)
-    if engine_pid not in pids:
-        pids.append(engine_pid)
-    out = []
-    for pid in pids:
-        try:
-            stat = Path(f'/proc/{pid}/stat').read_text()
-            argv = Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')
-            threads = len(list(Path(f'/proc/{pid}/task').iterdir()))
-        except OSError:
-            continue
-        comm = stat[stat.find('(') + 1:stat.rfind(')')]
-        ppid = int(stat.rpartition(') ')[2].split()[1])
-        head = [Path(argv[0].decode(errors='replace')).name] + [a.decode(errors='replace')[:40] for a in argv[1:4] if a]
-        out.append({'pid': pid, 'ppid': ppid, 'comm': comm, 'argv': head, 'threads': threads,
-                    'wakeups': thread_wakeups(pid)})
-    return out
-
-
 def _idle_window(root_pid: int, identity: dict) -> dict:
     """One identity-bound idle window: RSS/CPU rows plus thread-summed wakeups at both ends."""
     rows = []
     wakeups = [(thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid']))]
     for index in range(IDLE_SAMPLES):
         rows.append(tree_resources(root_pid, identity))
-        rows[-1]['diagnostic_engine_thread_wakeups'] = thread_wakeups(identity['pid'])
-        rows[-1]['diagnostic_processes'] = _diagnostic_census(root_pid, identity['pid'])
         if index < IDLE_SAMPLES - 1:
             time.sleep(1)
     wakeups.append((thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid'])))
