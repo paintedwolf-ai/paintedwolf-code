@@ -57,7 +57,7 @@ func upgradeFixture(t *testing.T) (string, *migrations.Registry, migrations.Plan
 		testutil.FailErr(t, "derive next schema", err)
 		next, inspectErr := inspectSchema(t.Context(), w)
 		testutil.FailErr(t, "inspect next schema", inspectErr)
-		steps = append(steps, migrations.Step{ID: "step-" + string(rune('a'+i)), Source: []byte(statement), From: baselines[i], To: next,
+		steps = append(steps, migrations.Step{ID: "step-" + string(rune('a'+i)), Source: []byte(statement), Revision: next.Revision,
 			Apply: func(ctx context.Context, tx *sql.Tx) error {
 				_, applyErr := tx.ExecContext(ctx, statement)
 				return applyErr
@@ -319,7 +319,7 @@ func TestUpgradeClassifiesSQLiteDamageDuringMigration(t *testing.T) {
 	source := []byte("attach damaged database")
 	target := migrations.Baseline{Revision: plan.Source.Revision + 1, Shape: plan.Source.Shape}
 	registry, err := migrations.New(target, []migrations.Published{{Baseline: plan.Source}}, []migrations.Step{{
-		ID: "damaged-source", Source: source, From: plan.Source, To: target,
+		ID: "damaged-source", Source: source, Revision: target.Revision,
 		Apply: func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `ATTACH DATABASE ? AS damaged`, damagedPath)
 			return err

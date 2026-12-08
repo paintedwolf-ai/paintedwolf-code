@@ -69,8 +69,11 @@ func assertRetainedStorageFallback(t *testing.T, plan Plan) {
 
 func retainedStorageContractPlan(t *testing.T) Plan {
 	t.Helper()
+	source := Baseline{Revision: 4, Shape: strings.Repeat("4", 64)}
 	target := Baseline{Revision: 5, Shape: strings.Repeat("5", 64)}
-	return Plan{Source: manifestLayoutSource, Target: target, steps: []Step{Revision5(target)}}
+	step := Revision5()
+	step.From, step.To = source, target
+	return Plan{Source: source, Target: target, steps: []Step{step}}
 }
 
 func TestRetainedSorterBudgetCoversMergeFanoutBoundaries(t *testing.T) {

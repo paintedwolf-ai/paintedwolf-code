@@ -22,6 +22,19 @@ func TestReleaseSchemaLockMatchesHost(t *testing.T) {
 	}
 }
 
+func publishedBaseline(t *testing.T, revision int) migrations.Baseline {
+	t.Helper()
+	published, err := PublishedBaselines()
+	testutil.FailErr(t, "decode published schemas", err)
+	for _, entry := range published {
+		if entry.Revision == revision {
+			return entry.Baseline
+		}
+	}
+	t.Fatalf("schema revision %d is not published", revision)
+	return migrations.Baseline{}
+}
+
 // The current schema matches its recorded identity: the published shape when a
 // published build holds SchemaVersion, otherwise the candidate fixture. Only one
 // revision past the newest published one exists.

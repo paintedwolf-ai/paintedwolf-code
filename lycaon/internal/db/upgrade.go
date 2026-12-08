@@ -12,7 +12,7 @@ import (
 )
 
 //go:embed released-baselines.json
-var releasedBaselinesJSON []byte
+var publishedRevisionsJSON []byte
 
 // UpgradeSource identifies the held recovery reader and immutable block sharing.
 type UpgradeSource struct {
@@ -38,10 +38,8 @@ func schemaRegistry(ctx context.Context) (*migrations.Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	resultPaths := migrations.ToolResultPaths()
 	return migrations.New(current, published, []migrations.Step{
-		migrations.SourceNamespace(), migrations.PresenceAuthenticators(resultPaths.From), resultPaths,
-		migrations.Revision5(current),
+		migrations.SourceNamespace(), migrations.PresenceAuthenticators(), migrations.ToolResultPaths(), migrations.Revision5(),
 	})
 }
 
@@ -49,7 +47,7 @@ func schemaRegistry(ctx context.Context) (*migrations.Registry, error) {
 // Only release preparation adds to the list.
 func PublishedBaselines() ([]migrations.Published, error) {
 	var published []migrations.Published
-	if err := json.Unmarshal(releasedBaselinesJSON, &published); err != nil {
+	if err := json.Unmarshal(publishedRevisionsJSON, &published); err != nil {
 		return nil, fmt.Errorf("decode published schemas: %w", err)
 	}
 	return published, nil

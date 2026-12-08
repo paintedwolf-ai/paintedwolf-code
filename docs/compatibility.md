@@ -207,8 +207,7 @@ The durable checkpoint authority descriptor includes `execution_id` for
 socket/direct-IP once permits. Its canonical reader keeps session and real
 model-call identity distinct from the native child. Absence or an empty value
 preserves structured-only authority and grants no native child. Schema revision
-5 includes the explicit checkpoint-data transformation. Shipped revisions 1
-through 4 and their migration checksums remain unchanged. The transformation makes old structured-only scope explicit,
+5 includes the explicit checkpoint-data transformation. The transformation makes old structured-only scope explicit,
 preserves semantic grant and plan identities, and refuses unknown authority
 shapes without committing any part of the transaction. Checkpoint/session
 retention remains unchanged; live permit caches remain ephemeral. The wire
@@ -307,7 +306,7 @@ reserved key is additive; existing runs without it have no repair episode.
 
 Review subjects and assignments are durable run-scoped records. Schema revision
 2 adds them and a review-input revision through a registered migration from the
-released revision-1 shape. Existing results and verdicts remain unchanged. Released verdict receipts in
+revision-1 shape. Existing results and verdicts remain unchanged. Released verdict receipts in
 `evidence_applied` or `committed` state retain their publication acknowledgement;
 upgrading does not replay already-published evidence. Active
 reviews without recorded assignment context require replacement work; the host
@@ -317,7 +316,7 @@ does not reconstruct historical inputs from current state. The optional
 Schema revision 3 widens the authenticator sets of the `managed_secret_reveals`
 and `vault_unlocks` audits to admit `linux_user_presence` and
 `linux_app_password`. The registered migration rebuilds both tables from the
-released revision-2 shape and keeps every recorded reveal and unlock.
+revision-2 shape and keeps every recorded reveal and unlock.
 
 Worker `coverage_gaps` is an additive completion-report field. Co-shipped Go and
 Den wire types move together, and archived workflows do not acquire the new
@@ -509,7 +508,7 @@ Session workflow composition stores authored YAML beside its resolved definition
 
 New runs store their selected workflow definition in the same transaction as run creation. Existing runs without a snapshot resolve their recorded workflow ID and version. Workflow manifests describe execution. Each operation continues through the host's current authorization checks.
 
-Revision 5 migrates `session_progress.content` into normalized `session_progress` (`document_version`, `next_item_seq`) and `session_progress_items` (`item_id`, `ord`, `state`, `label`) via `SessionProgressRows()`, staging non-checklist header text in `_session_progress_legacy_docs` before `DropReleased` retires `session_progress.content` so released Revision-4 stores reconstruct losslessly regardless of goal headers or label length. Retired `v1.0.2` progress host facts (`paintedwolf.line_count`, `paintedwolf.max_lines`) and rejection codes (`PROGRESS_NESTED_LINE`, `PROGRESS_TOO_MANY_LINES`) map to their row-DML successors in `schemas/agent-public-retirements.json`.
+Revision 5 migrates `session_progress.content` into normalized `session_progress` (`document_version`, `next_item_seq`) and `session_progress_items` (`item_id`, `ord`, `state`, `label`) via `SessionProgressRows()`, staging non-checklist header text in `_session_progress_legacy_docs` before `DropReleased` retires `session_progress.content` so revision-4 stores reconstruct losslessly regardless of goal headers or label length. Retired `v1.0.2` progress host facts (`paintedwolf.line_count`, `paintedwolf.max_lines`) and rejection codes (`PROGRESS_NESTED_LINE`, `PROGRESS_TOO_MANY_LINES`) map to their row-DML successors in `schemas/agent-public-retirements.json`.
 
 ## Agent-public vocabulary
 

@@ -12,7 +12,7 @@ func (p Plan) reviewedRetainedRoute() bool {
 	if sqlite3.SQLITE_SOURCE_ID != sourceID {
 		return false
 	}
-	if p.Source != manifestLayoutSource || p.CopyPlan() == nil || len(p.steps) != 1 {
+	if p.CopyPlan() == nil || len(p.steps) != 1 {
 		return false
 	}
 	// Manifest inserts maintain their indexes incrementally. Receipt index
@@ -20,5 +20,5 @@ func (p Plan) reviewedRetainedRoute() bool {
 	// adds empty storage or bounds its rewrite with a declared write estimate,
 	// which Plan.WriteBytes charges separately.
 	step := p.steps[0]
-	return step.ID == "source-manifests-and-command-records" && step.From == manifestLayoutSource && step.To == p.Target
+	return step.ID == "source-manifests-and-command-records" && step.From == p.Source && step.To == p.Target
 }

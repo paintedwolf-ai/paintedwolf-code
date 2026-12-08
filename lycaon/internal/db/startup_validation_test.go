@@ -84,7 +84,7 @@ func TestMigrationActivationDefersSecondaryAuditWithoutLosingItsObligation(t *te
 	testutil.FailErr(t, "open unaudited activation source", err)
 	defer database.Close()
 	testutil.FailErr(t, "admit readable primary rows", validateStoreStructure(t.Context(), database))
-	step := migrations.Step{ID: "preserve-history", Source: []byte(statement), From: first, To: second,
+	step := migrations.Step{ID: "preserve-history", Source: []byte(statement), Revision: second.Revision,
 		Apply: func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, statement)
 			return err

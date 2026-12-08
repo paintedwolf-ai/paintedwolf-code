@@ -10,12 +10,11 @@ import (
 var presenceAuthenticatorsMigration []byte
 
 // PresenceAuthenticators admits the Linux authenticators to the reveal and unlock audits.
-func PresenceAuthenticators(target Baseline) Step {
+func PresenceAuthenticators() Step {
 	return Step{
-		ID:     "linux-presence-authenticators",
-		Source: presenceAuthenticatorsMigration,
-		From:   sourceNamespaceTarget,
-		To:     target,
+		ID:       "linux-presence-authenticators",
+		Source:   presenceAuthenticatorsMigration,
+		Revision: 3,
 		Apply: func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, string(presenceAuthenticatorsMigration))
 			return err

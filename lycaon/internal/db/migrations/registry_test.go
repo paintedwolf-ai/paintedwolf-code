@@ -15,12 +15,12 @@ func TestRegistryRejectsAmbiguousOrIncompleteRoutes(t *testing.T) {
 	first := Baseline{Revision: 1, Shape: strings.Repeat("a", 64)}
 	second := Baseline{Revision: 2, Shape: strings.Repeat("b", 64)}
 	source := []byte("SELECT 1")
-	step := Step{Source: source, ID: "history-label", From: first, To: second, Apply: func(context.Context, *sql.Tx) error { return nil }}
+	step := Step{Source: source, ID: "history-label", Revision: 2, Apply: func(context.Context, *sql.Tx) error { return nil }}
 	for name, steps := range map[string][]Step{
-		"missing definition": {{ID: step.ID, From: first, To: second, Apply: step.Apply}},
-		"missing step":       nil,
-		"duplicate source":   {step, step},
-		"reverse step":       {{ID: step.ID, Source: source, From: second, To: first, Apply: step.Apply}},
+		"missing definition":  {{ID: step.ID, Revision: 2, Apply: step.Apply}},
+		"missing step":        nil,
+		"duplicate source":    {step, step},
+		"no earlier revision": {{ID: step.ID, Source: source, Revision: 1, Apply: step.Apply}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := New(second, []Published{{Baseline: first}}, steps); err == nil {
@@ -51,7 +51,7 @@ func TestRegistrySealsOnlyStepsToPublishedRevisions(t *testing.T) {
 	second := Baseline{Revision: 2, Shape: strings.Repeat("b", 64)}
 	apply := func(context.Context, *sql.Tx) error { return nil }
 	step := func(source string) Step {
-		return Step{ID: "history-label", Source: []byte(source), From: first, To: second, Apply: apply}
+		return Step{ID: "history-label", Source: []byte(source), Revision: 2, Apply: apply}
 	}
 	unpublished, err := New(second, []Published{{Baseline: first}}, []Step{step("SELECT 1")})
 	testutil.FailErr(t, "register unpublished step", err)
@@ -81,8 +81,8 @@ func TestPlanBudgetsEverySkippedMigrationWithoutOverflow(t *testing.T) {
 	apply := func(context.Context, *sql.Tx) error { return nil }
 	source := []byte("SELECT 1")
 	steps := []Step{
-		{ID: "one", Source: source, From: first, To: second, Apply: apply, ScratchBytes: 128},
-		{ID: "two", Source: source, From: second, To: third, Apply: apply, ScratchBytes: 256},
+		{ID: "one", Source: source, Revision: 2, Apply: apply, ScratchBytes: 128},
+		{ID: "two", Source: source, Revision: 3, Apply: apply, ScratchBytes: 256},
 	}
 	registry, err := New(third, []Published{{Baseline: first}, {Baseline: second}}, steps)
 	testutil.FailErr(t, "register budgeted route", err)
@@ -112,8 +112,8 @@ func TestPlanWriteBytesCountsUndeclaredStepsAsTheWholeStore(t *testing.T) {
 	source := []byte("SELECT 1")
 	bounded := func(context.Context, DBTX, uint64) (uint64, error) { return 4096, nil }
 	steps := []Step{
-		{ID: "undeclared", Source: source, From: first, To: second, Apply: apply},
-		{ID: "bounded", Source: source, From: second, To: third, Apply: apply, Writes: bounded},
+		{ID: "undeclared", Source: source, Revision: 2, Apply: apply},
+		{ID: "bounded", Source: source, Revision: 3, Apply: apply, Writes: bounded},
 	}
 	registry, err := New(third, []Published{{Baseline: first}, {Baseline: second}}, steps)
 	testutil.FailErr(t, "register route", err)
@@ -145,7 +145,7 @@ func TestExecuteChecksIntegrityBeforeCommit(t *testing.T) {
 	first := Baseline{Revision: 1, Shape: strings.Repeat("a", 64)}
 	second := Baseline{Revision: 2, Shape: strings.Repeat("b", 64)}
 	source := []byte("insert a constraint violation")
-	step := Step{ID: "invalid-data", Source: source, From: first, To: second,
+	step := Step{ID: "invalid-data", Source: source, Revision: 2,
 		Apply: func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `PRAGMA ignore_check_constraints=ON; INSERT INTO history VALUES('invalid'); PRAGMA ignore_check_constraints=OFF`)
 			return err

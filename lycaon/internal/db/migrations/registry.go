@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -23,8 +24,10 @@ type Step struct {
 	Source       []byte
 	ScratchBytes uint64
 	ID           string
-	// Checksum is the SHA-256 of Source, computed at registration. It is
-	// fixed once the step's destination revision is published.
+	// Revision is the destination revision. The registry resolves From and
+	// To from the published and current schemas, and computes Checksum, the
+	// SHA-256 of Source; a step to a published revision is sealed to it.
+	Revision int
 	Checksum string
 	// RebuildTables requires foreign-key enforcement off on the migration's
 	// held connection while tables are replaced. Execute still checks every
@@ -44,10 +47,10 @@ type Step struct {
 // Sources are SQL FROM clauses using the read-only original schema and alias e.
 // Unlisted tables are copied completely. After runs before indexes and triggers.
 type RetainedCopy struct {
-	Sources      map[string]string
-	SourceShapes []string
-	ExpectedRows map[string]string
-	After        []string
+	Sources         map[string]string
+	SourceRevisions []int
+	ExpectedRows    map[string]string
+	After           []string
 }
 
 // CopyPlan may precede earlier migrations only for explicitly reviewed source
@@ -58,10 +61,8 @@ func (p Plan) CopyPlan() *RetainedCopy {
 			if step.From == p.Source {
 				return copy
 			}
-			for _, shape := range copy.SourceShapes {
-				if shape == p.Source.Shape {
-					return copy
-				}
+			if slices.Contains(copy.SourceRevisions, p.Source.Revision) {
+				return copy
 			}
 		}
 	}
@@ -174,9 +175,12 @@ func (r *Registry) register(step Step) error {
 	sum := sha256.Sum256(step.Source)
 	step.Checksum = hex.EncodeToString(sum[:])
 	step.Source = append([]byte(nil), step.Source...)
-	if step.To.Revision != step.From.Revision+1 || r.known[step.From.Revision] != step.From || r.known[step.To.Revision] != step.To {
+	from, fromKnown := r.known[step.Revision-1]
+	to, toKnown := r.known[step.Revision]
+	if !fromKnown || !toKnown {
 		return fmt.Errorf("migration %q does not connect adjacent known revisions", step.ID)
 	}
+	step.From, step.To = from, to
 	if _, exists := r.steps[step.From.Revision]; exists {
 		return fmt.Errorf("duplicate migration from revision %d", step.From.Revision)
 	}
