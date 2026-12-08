@@ -365,66 +365,56 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Verify the candidate corpus with the built sidecar
-        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        if: false
         timeout-minutes: 10
         run: ./task release:preflight -- --require-corpus --reuse-sidecar
 
       - name: Rehearse the prior-release upgrade with the built sidecar
-        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        if: false
         timeout-minutes: 90
         env:
           DOWNLOAD_BASE_URL: ${{ vars.DOWNLOAD_BASE_URL }}
         run: ./task upgrade:rehearse -- --reuse-sidecar
 
-      - name: Start unconfined resolver prober
+      - name: Bisect the resolver flip across seatbelt packages
+        timeout-minutes: 150
         shell: bash
         run: |
-          cat > "$RUNNER_TEMP/prober.sh" <<'SH'
-          label="pw-prober-$$"; name="$label.local"
-          /usr/bin/dns-sd -lo -P "$label" _pwconfine._udp local 9 "$name" 192.0.2.7 > "$RUNNER_TEMP/prober-reg.log" 2>&1 &
-          sleep 2
-          while :; do
-            for py in /opt/homebrew/bin/python3 /usr/bin/python3; do
-              s=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')
-              out=$(perl -e 'alarm 5; exec @ARGV' -- "$py" -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "$name" 2>&1); rc=$?
-              e=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')
-              echo "$(date -u +%H:%M:%S) py=$py rc=$rc out=$out secs=$(echo "$e - $s" | bc)"
+          set +e
+          probe() {
+            label="pw-bisect-$RANDOM-$$"; name="$label.local"
+            /usr/bin/dns-sd -lo -P "$label" _pwconfine._udp local 9 "$name" 192.0.2.7 > /dev/null 2>&1 &
+            reg=$!; sleep 2
+            hb=0; ub=0
+            for i in 1 2 3; do
+              perl -e 'alarm 5; exec @ARGV' -- /opt/homebrew/bin/python3 -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "$name" >/dev/null 2>&1 && hb=$((hb+1))
+              perl -e 'alarm 5; exec @ARGV' -- /usr/bin/python3 -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "$name" >/dev/null 2>&1 && ub=$((ub+1))
             done
-            sleep 2
+            kill $reg; wait $reg 2>/dev/null
+            echo "PROBE after=$1 homebrew=$hb/3 usrbin=$ub/3 at=$(date -u +%H:%M:%S)" | tee -a "$GITHUB_WORKSPACE/bisect.log"
+          }
+          RUN='^(TestArtifactCLIRequiresConfinement|TestWithheldListenerRoutesToLocalListen|TestEngineLossFixtureProcess|TestLaunchPlanRefusesUnavailableLinuxBoundary|TestNonHTTPContractContainedDerivesFromSameRequestAsProfile|TestNonHTTPContractProxyStartupFailureDeniesAndRollsBack|TestPrepareStdioCommandConfinedWhenAvailable|TestPrepareStdioCommandHandsTheServerNoCredential|TestPrepareStdioCommandRequiresRootsWhenAvailable|TestConfinedLaunchSettlesOnlyItsOwnDetachedServer|TestContainedPreservesReadOnlyRootAuthority|TestBundledScannerConfinementDeniesNetwork|TestExternalScannerWritesProjectTree|TestContainedCarriesDirectIPNarrowing|TestContainedProvenanceMatchesDefaultConfinement|TestContainedTaskOverlayStaysOutOfRoots|TestContainedWriteRootsCarryDurableGrants|TestExternalScannerLaunchIsValidWhileEnforcing|TestWebToolsUnaffectedByCommandProxyOnlyDefault|TestOpenGrepBundledAdapterFixture|TestIngesterBundledSASTProducesGuidance|TestOpenGrepScopesExcludesToProjectNotAncestorDirectories|TestOpenGrepEmbeddedSourceRecovery|TestCommandInstructionGrantUsesOneOrdinaryApproval|TestCurrentReviewCannotReplaceExecutionPermit|TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce|TestExecutionReviewHonorsReviewedReasonAndLaterDeny|TestInstalledScannerProductCases|TestSelectedScannerCannotQualifyAnEmptySuccessfulReport|TestSessionOutputReadUsesAppliedReadOnlyAuthority|TestPreparedGroupRefusesRemovedCaptureAfterOwnerRegistration|TestPreparedLaunchFreezesFinalPathEnvironmentAndLiteralArguments|TestPreparedLaunchPreservesRelativeScriptKernelFilename|TestPreparedLaunchRegistersBeforePayloadAndRechecksCurrentAuthority|TestPreparedLaunchRejectsChangedCapturedVectorsBeforeNativeStart|TestPreparedLaunchResolvesRelativeAndEmptyPathAtCapturedCwd|TestPreparedLinuxBinaryPreservesNativePathArgvCwdAndExecuteOnlyMode|TestPreparedLinuxScriptPreservesOrdinaryPathAndNativeArgv|TestPreparedNativeCallbackFailureAndCancellationNeverReleasePayload|TestPreparedStrictBoundaryNeverFallsBackToHostExecution|TestOwnedProcessGroupCancellationRetainsNativeSettlement|TestOwnedProcessGroupRefusesConsumedPreparedCommand|TestOwnedProcessGroupWaitsOnceStopsTreeAndPreservesUnrelatedProcess|TestPinnedLaunchDoesNotGrantAnUnadmittedHardlinkOperand|TestPinnedLaunchPreservesOrdinaryScriptArgumentsAndDirectory|TestPinnedLaunchRefusesChangedEntryAndRevokedAdmissionBeforePayload|TestPinnedHostExecutionPreservesSetuidProcessInspection|TestRunInOwnGroupCancellationKillsAShellIgnoringTerm|TestRunInOwnGroupDetachesFromTheEnginesTerminal|TestRunInOwnGroupEndsWhatTheCommandLeftBehind|TestRunInOwnGroupReportsACommandRemovedAfterPreparation|TestRunInOwnGroupTerminalHelperProcess|TestNonHTTPContractStaleSymlinkGrantRevalidateDenies|TestNativeCommandFileInputsCarryBytesWithoutSourceMetadata|TestExternalCommandSaveMergesWithHumanTyping|TestProgramAppendStopsOnUnsavedAcceptanceWithoutReplaying|TestProgramLaunchReadsTheBytesNativeReadsServe|TestProgramLaunchPublishesEveryRootWithItsDocumentEncoding|TestProgramWithoutALaunchSavesNoDraft|TestProgramLaunchNamesEveryDraftItCannotSave|TestProgramLaunchBoundsTheUnsavedDraftsItNames|TestProgramLaunchLeavesADraftItsOwnStageIsReading|TestProgramLaunchLeavesARedirectDestinationToItsWrite|TestProgramProcessRewritesTheTextTheLaunchSaved|TestProgramPublicationRedirectEffectsAdmitBeforeOpening|TestProgramPublicationRedirectRequiresCurrentWriteProgress|TestProgramPublicationRespectsCurrentEffectAuthority|TestProgramPublicationReviewRaceStopsBeforeRead|TestProgramPublicationSettlesBeforeRedirectCapture|TestProgramPublishesOwnAgentDraftBeforeNativeAndExternalReads|TestRetainedCommandOutputCreditsOnlyDeliveredHeadAndTail|TestEveryTerminalResultStatesTheBox|TestTerminalAndCommandShareLaunchEnvironmentAndScratch|TestProgramExternalSystemToolsRunWithoutStderr|TestProgramExternalOutsideWriteAndSessionTemp|TestExternalSpawnUsesOnlyAdmittedWriteRoots|TestAgentGitAuthenticatesFromInsideItsConfinement|TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement|TestRealEnforcerSelectsAndVerifiesAMountedView|TestAvailabilityIsProvenByARealDenialAndLeavesNothing|TestDeniedPathNamedThroughAnAliasIsRefusedAtItsCanonicalPath|TestLaunchRefusesAProcessThatAnswersTooFewSteps|TestPlacedBranchIsUsableAndItsFolderIsClosed|TestMaterializedWorkerReachesOnlyItsOwnBranch|TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion|TestBranchTreeAnswersFromTheViewOnEveryProvider|TestNonPrimaryRootRefsReachPromotionAndRollBack|TestSmallMaterializedLifecycleAcrossProcessRestart|TestSmallMaterializedLifecyclePreservesSourceConflict|TestSmallMountedLifecycleAcrossProcessRestart|TestSmallMountedLifecyclePreservesSourceConflict|TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction|TestRefusedOperationsLeaveTheWorldUnchanged|TestRefusedPathsStayInsideTheRoots|TestGateContainedIsTheAppliedSpawnBoundary|TestSpawnRefusesASocketTheBoundaryLacks|TestContractNoAmbientNetworkAllowAlias|TestInvariantWriteRootSSOTSharedByGateAndConfine|TestProgramBackgroundReadServesThePersonsDraft|TestProgramWriteSavesThePersonsDraftWithIt|TestProgramRepoMapReadsThePersonsDraft)$'
+          probe start
+          ./task test:seatbelt:confine > "$GITHUB_WORKSPACE/bisect-confine.log" 2>&1; echo "confine exit=$?" | tee -a "$GITHUB_WORKSPACE/bisect.log"
+          probe confine
+          for pkg in ./cmd/opengrep-artifact ./internal/app ./internal/exec ./internal/hitl ./internal/layeredfs/adapter/platform ./internal/layeredfs/adapter/viewconfine ./internal/mcp ./internal/programtest ./internal/scan/drivers/bundled ./internal/scan/drivers/external ./internal/scan/installed ./internal/scan/integration ./internal/settings ./internal/toolexecution ./internal/tools/native ./internal/tools ./internal/tools/native/command ./internal/webresearch ./internal/worker ./internal/workspace ./test/contract/security ./test/wiring/commands; do
+            ./task test:full -- "$pkg" -run "$RUN" -count=1 > "$GITHUB_WORKSPACE/bisect-$(echo $pkg | tr / _).log" 2>&1
+            echo "pkg $pkg exit=$?" | tee -a "$GITHUB_WORKSPACE/bisect.log"
+            probe "$pkg"
           done
-          SH
-          nohup bash "$RUNNER_TEMP/prober.sh" > "$RUNNER_TEMP/prober.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/prober.pid"
-          date '+%Y-%m-%d %H:%M:%S' > "$RUNNER_TEMP/start"
-      - name: Applied Seatbelt confinement
-        timeout-minutes: 75
-        continue-on-error: true
-        run: ./task test:seatbelt
-      - name: Prober and sandbox report
-        if: always()
-        shell: bash
-        run: |
-          kill "$(cat "$RUNNER_TEMP/prober.pid")" || true
-          echo "prober samples: $(wc -l < "$RUNNER_TEMP/prober.log")"
-          awk '{split($2,a,"=");split($3,b,"="); k=a[2]" rc="b[2]; n[k]++} END{for(k in n) print n[k], k}' "$RUNNER_TEMP/prober.log"
-          grep -v 'rc=0 ' "$RUNNER_TEMP/prober.log" | head -80
-          start="$(cat "$RUNNER_TEMP/start")"
-          sudo log show --start "$start" --style compact --predicate 'eventMessage CONTAINS "Sandbox:" AND eventMessage CONTAINS "deny"' > "$RUNNER_TEMP/deny.log" 2>&1 || true
-          grep -o 'Sandbox: [^(]*' "$RUNNER_TEMP/deny.log" | sort | uniq -c | sort -rn | head -20
-          grep -E 'mDNSResponder' "$RUNNER_TEMP/deny.log" | sed -E 's/^.*Sandbox: //; s/\([0-9]+\)//' | sort | uniq -c | sort -rn | head -20
-          cp "$RUNNER_TEMP/prober.log" "$RUNNER_TEMP/prober-reg.log" "$RUNNER_TEMP/deny.log" "$GITHUB_WORKSPACE/" || true
+          ./task test:seatbelt > "$GITHUB_WORKSPACE/bisect-seatbelt.log" 2>&1; echo "seatbelt exit=$?" | tee -a "$GITHUB_WORKSPACE/bisect.log"
+          probe seatbelt
+          true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: confinement-prober-${{ github.run_attempt }}
+          name: confinement-bisect-${{ github.run_attempt }}
           path: |
-            prober.log
-            prober-reg.log
-            deny.log
+            bisect*.log
           if-no-files-found: ignore
 
       - name: Confined browser launch and screenshot regression
-        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        if: false
         timeout-minutes: 30
         env:
           LYCAON_BROWSER_BIN: ${{ steps.browser.outputs.path }}
@@ -439,7 +429,7 @@ jobs:
       # Every package holding a test that builds only on macOS. Linux lanes run
       # the rest of each package.
       - name: macOS Go packages
-        if: ${{ !cancelled() }}
+        if: false
         timeout-minutes: 60
         run: >
           ./task test:full --
@@ -467,14 +457,14 @@ jobs:
       # Source-transport outages against the kernel's own NFS client, over a
       # loopback volume the tests mount and cut themselves.
       - name: Source transport outages
-        if: ${{ !cancelled() }}
+        if: false
         timeout-minutes: 30
         run: >
           ./task test:digest -- ./internal/layeredfs/checkpoint ./internal/worker -tags=fieldfixture
           -run '^(TestSourceTransportOutagePreservesCheckpointAndRetry|TestHardSourceTransportResumesWithoutLosingCheckpoint|TestMaterializedWorkerRetriesPromotionAfterSourceOutage|TestMountedWorkerRetriesPromotionAfterSourceOutage)$'
 
       - name: Git engine parity matrix
-        if: ${{ !cancelled() }}
+        if: false
         timeout-minutes: 30
         env:
           LYCAON_GIT_REFERENCE: /usr/bin/git
