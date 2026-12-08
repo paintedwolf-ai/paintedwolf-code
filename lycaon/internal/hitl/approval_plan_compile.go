@@ -98,7 +98,9 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	options := approvalOptionsFromOffers(req.GrantOffers, true)
 	switch {
 	case action.Execution.PackageExecution != nil:
-		subject = packageExecutionSubject(displayAction, title)
+		if subject, err = packageExecutionSubject(displayAction, title); err != nil {
+			return nil, err
+		}
 	case req.SocketCapability != nil:
 		subject = socketApprovalSubject(title, req.SocketCapability.Targets)
 		options = socketApprovalOptions(req, action)
@@ -267,11 +269,10 @@ func redactedFileChanges(changes []api.ApprovalFileChange) []api.ApprovalFileCha
 	return out
 }
 
-func packageExecutionSubject(action ProposedAction, title string) ApprovalSubject {
+func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubject, error) {
 	execution := action.Execution.PackageExecution
 	if execution == nil {
-		sub, _ := genericApprovalSubject(action, title)
-		return sub
+		return genericApprovalSubject(action, title)
 	}
 	targets := make([]ApprovalTarget, 0, len(execution.Packages))
 	boundary := confine.NewRemotePackageExecutionBoundary(execution.AllowedHosts, execution.ApprovedReadPaths)
@@ -326,7 +327,7 @@ func packageExecutionSubject(action ProposedAction, title string) ApprovalSubjec
 		Title:   firstNonEmpty(title, "Run downloaded package code"),
 		Summary: "The exact package identity and the downloaded-code boundary are shown before this action runs.",
 		Targets: targets,
-	}
+	}, nil
 }
 
 func socketApprovalOptions(req CheckpointRequest, action ProposedAction) []ApprovalOption {
