@@ -23,6 +23,17 @@
 # path_entry names what the tool's `path` argument addresses (file or
 # folder), so Den opens the right kind of entry from the argument fact.
 #
+# chat_item marks a coordination tool that reaches the coordinator, and how
+# its call reads in the chat:
+#   note     — the sender keeps working.
+#   question — the sender stops until it is answered.
+# This field is the only definition of which tools reach the coordinator.
+# Codegen carries it to toolpresentation.ChatItems (Go); the coordinator's
+# spawn roster (SpawnAgentView.CheckIns, rendered by
+# implement-spawn) and the worker's worker_check_ins reader fact (rendered by
+# worker-task-assignment) look it up against each agent's resolved tools.
+# A new tool of this kind needs only its entry here.
+#
 # Visible calls form activity spans. activity weights each span's headline:
 #   incidental — bookkeeping that should not rename substantive work.
 #   supporting — orientation and small supporting actions.
@@ -394,10 +405,12 @@ tools:
   message_coordinator:
     label: "Message coordinator"
     title_keys: [text]
+    chat_item: note
     activity: {headline: "messaging the coordinator", salience: supporting, role: coordination}
   request_decision:
     label: "Decision"
     title_keys: [question]
+    chat_item: question
     activity: {headline: "resolving decisions", salience: defining, role: coordination}
   request_tools:
     label: "Request tools"

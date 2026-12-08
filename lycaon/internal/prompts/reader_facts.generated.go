@@ -99,6 +99,7 @@ var declaredReaderFactScalarNames = []string{
 	"visual_show_terminal",
 	"visual_show_terminal_needs_request",
 	"web_search_enabled",
+	"worker_check_ins",
 	"write_globs",
 }
 
@@ -194,6 +195,7 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"visual_show_terminal":               {Name: "visual_show_terminal", Type: "bool", States: "Terminal session capture or command is offered on this turn."},
 	"visual_show_terminal_needs_request": {Name: "visual_show_terminal_needs_request", Type: "bool", States: "Held terminal capture is loadable via request_tools alongside write reach."},
 	"web_search_enabled":                 {Name: "web_search_enabled", Type: "bool", States: "Web search and fetch are enabled for this session."},
+	"worker_check_ins":                   {Name: "worker_check_ins", Type: "[]map[string]any", States: "Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators."},
 	"write_globs":                        {Name: "write_globs", Type: "[]string", States: "Writable path globs for this reader scope."},
 }
 
@@ -313,6 +315,7 @@ type ReaderFacts struct {
 	VisualShowTerminal             bool
 	VisualShowTerminalNeedsRequest bool
 	WebSearchEnabled               bool
+	WorkerCheckIns                 []map[string]any
 	WriteGlobs                     []string
 	ProfileHas                     map[string]bool
 	ProfileCanRequest              map[string]bool
@@ -324,7 +327,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 98+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 99+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -496,6 +499,7 @@ func (f ReaderFacts) Map() map[string]any {
 	out["visual_show_terminal"] = f.VisualShowTerminal
 	out["visual_show_terminal_needs_request"] = f.VisualShowTerminalNeedsRequest
 	out["web_search_enabled"] = f.WebSearchEnabled
+	out["worker_check_ins"] = f.WorkerCheckIns
 	if f.WriteGlobs != nil {
 		out["write_globs"] = append([]string(nil), f.WriteGlobs...)
 	} else {
