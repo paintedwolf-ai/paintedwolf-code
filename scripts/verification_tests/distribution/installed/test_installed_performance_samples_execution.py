@@ -19,7 +19,7 @@ class Clock:
 
 def installed_app(complete=True, limit=False, streams=None):
     app = MagicMock()
-    app.observations = {'engine_identity': IDENTITY, 'capture_complete': complete}
+    app.observations = {'engine_identity': IDENTITY, 'capture_complete': complete, 'session': {'id': '3'}}
     if limit:
         app.observations['output_limit'] = True
     app.streams.return_value = {'app-stdout': b'out', 'app-stderr': b'err'} if streams is None else streams
