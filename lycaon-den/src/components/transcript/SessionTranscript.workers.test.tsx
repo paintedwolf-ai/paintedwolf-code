@@ -227,6 +227,7 @@ describe("SessionTranscript workers and synthesis", () => {
             role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
             content: "rejected attempt",
             visibility: "internal",
+            draft_status: "live",
             created_at: "t",
           },
         ]}
