@@ -28,7 +28,7 @@ func TestSearchPagesThroughOneRetainedGeneration(t *testing.T) {
 		t.Fatalf("first page lost facets or histogram: %+v", first)
 	}
 	for _, hit := range first.Hits {
-		if hit.ProjectID != alpha.ID || hit.ProjectName != "Alpha App" || hit.CreatedAt.IsZero() {
+		if hit.ProjectID != alpha.ID || hit.ProjectName != "Alpha App" || hit.CreatedAt == nil {
 			t.Fatalf("hit lost project identity or timestamp: %+v", hit)
 		}
 	}
@@ -201,7 +201,7 @@ func TestWireSearchResponseCarriesInterpretationAndAggregates(t *testing.T) {
 			Filters: []search.InterpretedFilter{{Field: "kind", Value: "web", Negated: true}},
 		},
 	})
-	if !response.Hits[0].CreatedAt.Equal(ts) || len(response.Hits[0].TitleHighlights) != 1 || !response.Hits[1].CreatedAt.IsZero() {
+	if response.Hits[0].CreatedAt == nil || !response.Hits[0].CreatedAt.Equal(ts) || len(response.Hits[0].TitleHighlights) != 1 || response.Hits[1].CreatedAt != nil {
 		t.Fatalf("hits = %+v", response.Hits)
 	}
 	if len(response.Facets) != 1 || response.Facets[0].Values[0].Count != 2 || len(response.Histogram) != 1 {
