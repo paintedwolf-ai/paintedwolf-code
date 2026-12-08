@@ -8712,25 +8712,19 @@ type SourceTreeDisclosure struct {
 	Recursive bool              `json:"recursive"`
 }
 
-// SourceTreeFilter
-type SourceTreeFilter struct {
-	Kind  string `json:"kind"`
-	Query string `json:"query"`
-}
-
 // SourceTreeFrame
 type SourceTreeFrame struct {
 	Kind               string `json:"kind"`
 	ViewID             string `json:"view_id"`
 	IntentRevision     string `json:"intent_revision"`
 	ProjectionRevision string `json:"projection_revision"`
-	// Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
+	// Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none.
 	OutsideStart *int64           `json:"outside_start,omitempty"`
 	Extent       SourceViewExtent `json:"extent"`
 	Span         SourceViewSpan   `json:"span"`
 	// Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
 	Target *int64 `json:"target,omitempty"`
-	// Reusable prefix proof for this frame. May be absent for filtered or review projections.
+	// Reusable prefix proof for this frame. May be absent for review projections.
 	Prefix *SourceTreeFramePrefix `json:"prefix,omitempty"`
 	// Largest supplied prefix proven unchanged in this snapshot. Cached rows below end retain their positions; ancestor bounds beyond end require fresh context.
 	RetainedPrefix *SourceTreeFramePrefix `json:"retained_prefix,omitempty"`
@@ -8751,7 +8745,6 @@ type SourceTreeFramePrefix struct {
 // SourceTreeIntent
 type SourceTreeIntent struct {
 	Disclosures []SourceTreeDisclosure `json:"disclosures,omitempty"`
-	Filter      string                 `json:"filter,omitempty"`
 	Review      *SourceTreeReviewScope `json:"review,omitempty"`
 	// Chat whose outside locations are shown. Omit for project folders only.
 	ChatID string `json:"chat_id,omitempty"`

@@ -42,7 +42,6 @@ function displayRowIdentity(row: DisplayRow): string {
 export function FilesTree(props: FilesTreeProps) {
   let navEl: HTMLElement | undefined;
   const keyboardBinding: { current?: ReturnType<typeof createFilesTreeKeyboard> } = {};
-  let filterEl: HTMLInputElement | undefined;
   let scrollEl: HTMLElement | undefined;
   const [scrollEpoch, setScrollEpoch] = createSignal(0);
 
@@ -179,7 +178,6 @@ export function FilesTree(props: FilesTreeProps) {
   treeSource.observeSession();
   treeSource.observeFailure();
   treeSource.observeReveal();
-  const deferredFilterQuery = treeSource.observeFilter();
   const [positionedFrame, setPositionedFrame] = createSignal<SourceTreeFrame>();
   const presentedTree = createMemo<{ workspace: string; presentation: ReturnType<FilesTreeSession["presentation"]> | undefined }>(previous => {
     const workspace = props.workspaceId;
@@ -254,8 +252,6 @@ export function FilesTree(props: FilesTreeProps) {
       ? { rootId: first.entry.rootId, path: first.entry.path }
       : null;
   });
-
-  const showFilterEmpty = createMemo(() => Boolean(deferredFilterQuery().trim()) && state()?.state === "ready" && displayModel().length === 0);
 
   const { virtualWindow, stickySlots, stickyTops, stickyHeight, stickyFold, stickyKeys, forwardStickyWheel, layoutViewport } = scrolling.bind({
     displayModel, state, surfaceLive, sourceView, presentedTree, reportTreeError,
@@ -543,10 +539,6 @@ export function FilesTree(props: FilesTreeProps) {
     }), false);
   });
 
-  createEffect(() => props.filterOpen, (open) => {
-    if (open) filterEl?.focus();
-  });
-
   onCleanup(() => {
     clearHoverExpandTimer();
     cancelDrag();
@@ -559,8 +551,6 @@ export function FilesTree(props: FilesTreeProps) {
     navigationGeneration: () => treeSource.navigationGeneration(),
     cancelTreeReveal, cancelScrollbarNavigation, setNavigatingViewport, cancelRebase,
     clearViewport: () => viewportReader()?.clear(), scrollToDisplayIndex, reportTreeError,
-    filterOpen: () => props.filterOpen ?? false,
-    clearFilter: () => { props.onFilterQueryChange?.(""); props.onFilterClose?.(); },
     openRowMenuAt,
   });
   const activateStickyFolder = (
@@ -604,7 +594,6 @@ export function FilesTree(props: FilesTreeProps) {
     <FilesTreeSurface
       ops={ops}
       bindNavEl={bindNavEl}
-      bindFilterEl={element => { filterEl = element; }}
       onKeyDown={keyboard.onKeyDown}
       forwardStickyWheel={forwardStickyWheel}
       stickyHost={stickyHostEl}
@@ -617,7 +606,6 @@ export function FilesTree(props: FilesTreeProps) {
       extentHeight={() => geometry.extent(displayModel().length)}
       paintOffset={paintOffset}
       renderedRows={renderedRows}
-      showFilterEmpty={showFilterEmpty}
       dragGhost={dragGhost}
       dropAssessment={dropAssessment}
       movePending={movePending}

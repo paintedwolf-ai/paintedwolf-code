@@ -45803,9 +45803,6 @@ components:
           items:
             $ref: '#/components/schemas/SourceTreeDisclosure'
           maxItems: 2048
-        filter:
-          type: string
-          maxLength: 4096
         review:
           $ref: '#/components/schemas/SourceTreeReviewScope'
           x-go-pointer: true
@@ -46683,21 +46680,6 @@ components:
             - reveal
         address:
           $ref: '#/components/schemas/SourceTreeAddress'
-    SourceTreeFilter:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - query
-      properties:
-        kind:
-          type: string
-          enum:
-            - filter
-        query:
-          type: string
-          maxLength: 4096
     SourceTreeReview:
       x-go-generate: true
       type: object
@@ -46717,7 +46699,6 @@ components:
         - $ref: '#/components/schemas/SourceTreeToggle'
         - $ref: '#/components/schemas/SourceTreeDisclose'
         - $ref: '#/components/schemas/SourceTreeReveal'
-        - $ref: '#/components/schemas/SourceTreeFilter'
         - $ref: '#/components/schemas/SourceTreeReview'
         - $ref: '#/components/schemas/SourceTreeSelectChat'
       discriminator:
@@ -46727,7 +46708,6 @@ components:
           toggle: '#/components/schemas/SourceTreeToggle'
           disclose: '#/components/schemas/SourceTreeDisclose'
           reveal: '#/components/schemas/SourceTreeReveal'
-          filter: '#/components/schemas/SourceTreeFilter'
           review: '#/components/schemas/SourceTreeReview'
     SourceTreeViewUpdate:
       x-go-generate: true
@@ -46943,7 +46923,7 @@ components:
           format: int64
           minimum: 0
           x-go-pointer: true
-          description: Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
+          description: Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none.
         extent:
           $ref: '#/components/schemas/SourceViewExtent'
         span:
@@ -46957,7 +46937,7 @@ components:
         prefix:
           $ref: '#/components/schemas/SourceTreeFramePrefix'
           x-go-pointer: true
-          description: Reusable prefix proof for this frame. May be absent for filtered or review projections.
+          description: Reusable prefix proof for this frame. May be absent for review projections.
         retained_prefix:
           $ref: '#/components/schemas/SourceTreeFramePrefix'
           x-go-pointer: true
