@@ -83,7 +83,7 @@ func (s *Store) result(ctx context.Context, projectID string, target Target) (*w
 	if err != nil {
 		return nil, err
 	}
-	out := &wire.BriefingResult{EvidenceRef: wire.BriefingEvidenceRef{ProjectID: projectID, RecordID: record.ID}}
+	out := &wire.BriefingResult{Summary: make([]wire.BriefingSummarySection, 0, len(record.Sections)), EvidenceRef: wire.BriefingEvidenceRef{ProjectID: projectID, RecordID: record.ID}}
 	for _, section := range record.Sections {
 		result, ok := results[section.ManifestHash]
 		if !ok {
