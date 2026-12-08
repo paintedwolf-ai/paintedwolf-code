@@ -84,17 +84,17 @@ func TestBoundaryFlagsCannotDiscardUnresolvedPolicyReasons(t *testing.T) {
 // deltas into the test's grant stores just like production resolution.
 type recordingCheckpointMgr struct {
 	hitl.CheckpointManager
-	mu            sync.Mutex
-	requests      []hitl.CheckpointRequest
-	plans         []*hitl.ApprovalPlan
+	mu             sync.Mutex
+	requests       []hitl.CheckpointRequest
+	plans          []*hitl.ApprovalPlan
 	decline        bool
 	chooseRung     hitl.ApprovalOptionRung
 	lastChosenRung hitl.ApprovalOptionRung
 	gate           *settings.RuleApprovalGate
-	directIP      *approvalstate.DirectIPCapabilityRuntime
-	writeRootRT   *approvalstate.SandboxPathGrantRuntime
-	readPathRT    *approvalstate.SandboxPathGrantRuntime
-	installedDelt []hitl.AuthorityDeltaKind
+	directIP       *approvalstate.DirectIPCapabilityRuntime
+	writeRootRT    *approvalstate.SandboxPathGrantRuntime
+	readPathRT     *approvalstate.SandboxPathGrantRuntime
+	installedDelt  []hitl.AuthorityDeltaKind
 }
 
 func (m *recordingCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
@@ -235,6 +235,24 @@ type ua06Harness struct {
 	readDenyPaths []string
 }
 
+// catalogOperationRegistry offers every cataloged command operation, as the app does, so
+// a program stage runs under its catalog identity.
+func catalogOperationRegistry(t *testing.T) *tools.DefaultRegistry {
+	t.Helper()
+	registry := tools.NewDefaultRegistry()
+	programs, err := commandprogram.CatalogNativePrograms()
+	testutil.FailErr(t, "catalog native programs", err)
+	offered := map[string]bool{}
+	for _, p := range programs {
+		if p.Tool == "" || offered[p.Tool] || !toolcontract.IsCommandOperation(p.Tool) {
+			continue
+		}
+		offered[p.Tool] = true
+		testutil.FailErr(t, "offer "+p.Tool, registry.RegisterOperation(p.Tool))
+	}
+	return registry
+}
+
 func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 	t.Helper()
 	admissiontest.Enable(t)
@@ -269,7 +287,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 		CommandEffects: allEffects,
 	})
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), profiles)
-	registry := tools.NewDefaultRegistry()
+	registry := catalogOperationRegistry(t)
 	executor := toolexecution.NewExecutor(
 		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate),
 		registry,
@@ -524,7 +542,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 					args["command"] = fmt.Sprintf("f() { %s; }; f", inner)
 				}
 				// The stage runs as the identity the harness registry admits.
-				loweredTool = tools.NewDefaultRegistry().ProgramStageTool(prog.Tool, prog.Command)
+				loweredTool = catalogOperationRegistry(t).ProgramStageTool(prog.Tool, prog.Command)
 				if loweredTool != "" && loweredTool != toolName {
 					policyIdentities = append(policyIdentities, loweredTool)
 				}
