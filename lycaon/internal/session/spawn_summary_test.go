@@ -36,6 +36,7 @@ func TestAppendWorkerSummaryAndTags(t *testing.T) {
 	testutil.FailErr(t, "create child", err)
 	long := strings.Repeat("x", 5000)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        long,
 		DelegationID:   "dep-1",
 		LegID:          "leg-1",
@@ -97,7 +98,7 @@ func TestAppendWorkerSummaryOverBudgetRetainsPolicyFeedback(t *testing.T) {
 	}
 }
 
-func TestAppendWorkerSummaryEmptyStatusPartial(t *testing.T) {
+func TestAppendWorkerSummaryWithoutReportRaisesReportMissing(t *testing.T) {
 	ctx := context.Background()
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
@@ -108,7 +109,8 @@ func TestAppendWorkerSummaryEmptyStatusPartial(t *testing.T) {
 	child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
-		JobID: "job-empty", ChildSessionID: child.ID, AgentType: "implementer",
+		Status: string(api.WorkerSummaryStatusPartial),
+		JobID:  "job-empty", ChildSessionID: child.ID, AgentType: "implementer",
 	}); err != nil {
 		testutil.FailErr(t, "mgr.AppendWorkerSummary failed", err)
 	}

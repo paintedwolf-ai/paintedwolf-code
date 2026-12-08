@@ -308,6 +308,7 @@ func TestMergeWorkerUntrustedIntoParent(t *testing.T) {
 	}
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        "research done",
 		JobID:          "job-web-1",
 		ChildSessionID: child.ID,
@@ -349,6 +350,7 @@ func TestMergeWorkerUntrustedIntoParentUsesChildEvidenceNotAgentName(t *testing.
 	}
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:  string(api.WorkerSummaryStatusComplete),
 		Summary: "done", JobID: "job-custom", ChildSessionID: child.ID, AgentType: "custom-all-tools",
 	}); err != nil {
 		testutil.FailErr(t, "AppendWorkerSummary", err)
