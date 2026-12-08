@@ -289,6 +289,24 @@ paths:
           description: Diagnostics export assembly failed (diagnostics_export_failed)
         default:
           $ref: '#/components/responses/Error'
+  /v1/diagnostics/work:
+    get:
+      tags:
+        - health
+      operationId: getEngineWork
+      summary: Counts of work the engine started
+      description: Cumulative counts of goroutines, processes, store statements, source change batches and scan dispatches since the engine started. Compare two reads to count the work between them.
+      responses:
+        '200':
+          description: Engine work counts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngineWork'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/home-starts/preparation:
     post:
       tags:
@@ -16535,6 +16553,67 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC creation time of the recovery snapshot when available. Omitted when recovery_snapshot_available is false.
+    EngineWork:
+      x-go-generate: true
+      description: Counts of work the engine started since it began, except goroutines, which is the current number. A caller compares two reads to count the work between them; the counts do not depend on how long that took.
+      type: object
+      additionalProperties: false
+      required:
+        - goroutines
+        - goroutines_created
+        - gc_cycles
+        - process_launches
+        - store_statements
+        - store_transactions
+        - source_change_flushes
+        - source_changes_flushed
+        - scan_dispatches
+      properties:
+        goroutines:
+          description: Goroutines running now.
+          type: integer
+          format: int64
+          minimum: 0
+        goroutines_created:
+          description: Goroutines started.
+          type: integer
+          format: int64
+          minimum: 0
+        gc_cycles:
+          description: Completed garbage collection cycles.
+          type: integer
+          format: int64
+          minimum: 0
+        process_launches:
+          description: Child processes launched, including brokered and confined ones.
+          type: integer
+          format: int64
+          minimum: 0
+        store_statements:
+          description: Statements run against the engine's stores.
+          type: integer
+          format: int64
+          minimum: 0
+        store_transactions:
+          description: Store transactions committed.
+          type: integer
+          format: int64
+          minimum: 0
+        source_change_flushes:
+          description: Batches of watched source changes the engine processed.
+          type: integer
+          format: int64
+          minimum: 0
+        source_changes_flushed:
+          description: Changed paths those batches carried.
+          type: integer
+          format: int64
+          minimum: 0
+        scan_dispatches:
+          description: Scheduled code scans dispatched for a source root.
+          type: integer
+          format: int64
+          minimum: 0
     HostResourceStatus:
       type: string
       enum:

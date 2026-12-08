@@ -64,6 +64,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/diagnostics/work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Counts of work the engine started
+         * @description Cumulative counts of goroutines, processes, store statements, source change batches and scan dispatches since the engine started. Compare two reads to count the work between them.
+         */
+        get: operations["getEngineWork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/home-starts/preparation": {
         parameters: {
             query?: never;
@@ -6050,6 +6070,54 @@ export interface components {
              * @description RFC 3339 UTC creation time of the recovery snapshot when available. Omitted when recovery_snapshot_available is false.
              */
             recovery_snapshot_at?: string;
+        };
+        /** @description Counts of work the engine started since it began, except goroutines, which is the current number. A caller compares two reads to count the work between them; the counts do not depend on how long that took. */
+        EngineWork: {
+            /**
+             * Format: int64
+             * @description Goroutines running now.
+             */
+            goroutines: number;
+            /**
+             * Format: int64
+             * @description Goroutines started.
+             */
+            goroutines_created: number;
+            /**
+             * Format: int64
+             * @description Completed garbage collection cycles.
+             */
+            gc_cycles: number;
+            /**
+             * Format: int64
+             * @description Child processes launched, including brokered and confined ones.
+             */
+            process_launches: number;
+            /**
+             * Format: int64
+             * @description Statements run against the engine's stores.
+             */
+            store_statements: number;
+            /**
+             * Format: int64
+             * @description Store transactions committed.
+             */
+            store_transactions: number;
+            /**
+             * Format: int64
+             * @description Batches of watched source changes the engine processed.
+             */
+            source_change_flushes: number;
+            /**
+             * Format: int64
+             * @description Changed paths those batches carried.
+             */
+            source_changes_flushed: number;
+            /**
+             * Format: int64
+             * @description Scheduled code scans dispatched for a source root.
+             */
+            scan_dispatches: number;
         };
         /** @enum {string} */
         HostResourceStatus: "available" | "unavailable" | "unknown";
@@ -19631,6 +19699,28 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Diagnostics export assembly failed (diagnostics_export_failed) */
             500: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getEngineWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Engine work counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineWork"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             default: components["responses"]["Error"];
         };
     };
@@ -33463,6 +33553,7 @@ export type PersonRole = components["schemas"]["PersonRole"];
 export type HostInfo = components["schemas"]["HostInfo"];
 export type HostCapability = components["schemas"]["HostCapability"];
 export type HealthResponse = components["schemas"]["HealthResponse"];
+export type EngineWork = components["schemas"]["EngineWork"];
 export type HostResourceStatus = components["schemas"]["HostResourceStatus"];
 export type HostResourceHostSupport = components["schemas"]["HostResourceHostSupport"];
 export type HostResourceExecutionSurface = components["schemas"]["HostResourceExecutionSurface"];

@@ -3270,6 +3270,28 @@ type ElevatedAccessSummary struct {
 	SharedScopes     []ApprovalGrantScope   `json:"shared_scopes"`
 }
 
+// EngineWork Counts of work the engine started since it began, except goroutines, which is the current number. A caller compares two reads to count the work between them; the counts do not depend on how long that took.
+type EngineWork struct {
+	// Goroutines running now.
+	Goroutines int64 `json:"goroutines"`
+	// Goroutines started.
+	GoroutinesCreated int64 `json:"goroutines_created"`
+	// Completed garbage collection cycles.
+	GcCycles int64 `json:"gc_cycles"`
+	// Child processes launched, including brokered and confined ones.
+	ProcessLaunches int64 `json:"process_launches"`
+	// Statements run against the engine's stores.
+	StoreStatements int64 `json:"store_statements"`
+	// Store transactions committed.
+	StoreTransactions int64 `json:"store_transactions"`
+	// Batches of watched source changes the engine processed.
+	SourceChangeFlushes int64 `json:"source_change_flushes"`
+	// Changed paths those batches carried.
+	SourceChangesFlushed int64 `json:"source_changes_flushed"`
+	// Scheduled code scans dispatched for a source root.
+	ScanDispatches int64 `json:"scan_dispatches"`
+}
+
 // ErrorResponse Every API error body. `code` identifies the condition and maps to exactly one HTTP status; clients branch on it, never on `message` or the status alone. The presentation fields are rendered from the host notice catalog.
 type ErrorResponse struct {
 	// Machine-readable error code
