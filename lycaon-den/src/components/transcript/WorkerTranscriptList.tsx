@@ -58,7 +58,7 @@ export function WorkerTranscriptList(props: WorkerTranscriptListProps) {
 
   return (
     <Show when={workerSession()} keyed>
-      {() => <WorkerTranscriptListScope {...props} />}
+      {(_session) => <WorkerTranscriptListScope {...props} />}
     </Show>
   );
 }
