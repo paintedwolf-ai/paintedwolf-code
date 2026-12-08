@@ -35,7 +35,6 @@ import (
 )
 
 type ContextDeps struct {
-	CompactNative         func(context.Context, *api.Session) bool
 	Limits                func(context.Context, *api.Session) settings.SessionLimits
 	Tools                 tools.ToolRegistry
 	RootSessionID         func(ctx context.Context, sessionID string) string

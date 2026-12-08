@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -33,12 +34,42 @@ func (s truncationShape) cutCall() bool { return s == cutMidArguments || s == cu
 
 func (s truncationShape) carriesCall() bool { return s != proseOnly }
 
-// truncationClient cuts the first cuts replies off in shape and then answers.
-// Like the hosted adapters, it reports a cut through modelcall's constructor
-// from the calls the wire carried.
+// cutReporter turns the calls a cut-off reply carried into what an adapter
+// streams: the calls it passes on and the fault it reports.
+type cutReporter func(provider string, calls []api.ToolCall) ([]api.ToolCall, error)
+
+func sharedConstructorReport(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
+	return calls, modelcall.NewOutputTruncatedError(provider, "fixture", "length", modelcall.TokenUsage{}, 64, modelinfo.Entry{}, calls)
+}
+
+// cutReporters says how each provider protocol reports a cut. Protocols whose
+// adapters build the fault with modelcall's constructor share one reporter.
+var cutReporters = map[llm.ProviderProtocol]cutReporter{
+	llm.ProtocolOpenAICompat: sharedConstructorReport,
+	llm.ProtocolAnthropic:    sharedConstructorReport,
+	llm.ProtocolBedrock:      sharedConstructorReport,
+	llm.ProtocolGeminiNative: sharedConstructorReport,
+	llm.ProtocolOllama: func(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
+		fault := &failure.ProviderOutputTruncatedError{ProviderID: provider, Model: "fixture", FinishReason: "length", MaxTokens: 64}
+		modelcall.RecordToolCalls(fault, calls)
+		return calls, fault
+	},
+	// The native decoder keeps an unfinished batch to itself and names the cut call.
+	llm.ProtocolNativeGeneration: func(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
+		fault := &failure.ProviderOutputTruncatedError{ProviderID: provider, Model: "fixture", FinishReason: "length", MaxTokens: 64}
+		if cut, ok := modelcall.FirstTruncatedToolCall(calls); ok {
+			fault.RecordCutCall(cut.Name, cut.TruncatedArgsBytes())
+		}
+		return nil, fault
+	},
+}
+
+// truncationClient cuts the first cuts replies off in shape and then answers,
+// reporting each cut the way its provider kind's adapter does.
 type truncationClient struct {
 	sequentialLLMClient
 	provider string
+	report   cutReporter
 	shape    truncationShape
 	cuts     int
 }
@@ -66,7 +97,7 @@ func (c *truncationClient) Stream(_ context.Context, req modelcall.CompletionReq
 	case proseOnly:
 		ch <- modelcall.StreamChunk{ProviderID: c.provider, Model: "fixture", Content: "An unfinished sentence"}
 	}
-	terminal.Err = modelcall.NewOutputTruncatedError(c.provider, "fixture", "length", modelcall.TokenUsage{}, 64, modelinfo.Entry{}, terminal.ToolCalls)
+	terminal.ToolCalls, terminal.Err = c.report(c.provider, terminal.ToolCalls)
 	ch <- terminal
 	return ch, nil
 }
@@ -80,7 +111,12 @@ type truncationResult struct {
 
 func runTruncation(t *testing.T, st *store.Repositories, provider string, shape truncationShape, cuts int) truncationResult {
 	t.Helper()
-	client := &truncationClient{provider: provider, shape: shape, cuts: cuts}
+	protocol := llm.ResolveProvider(llm.CatalogEntry{Kind: provider}, "").Spec.Protocol
+	report, ok := cutReporters[protocol]
+	if !ok {
+		t.Fatalf("provider kind %s uses protocol %s, which declares no cut report", provider, protocol)
+	}
+	client := &truncationClient{provider: provider, report: report, shape: shape, cuts: cuts}
 	deps := promptloop.StoreDeps(st)
 	deps.Model.LLM = client
 	deps.Context.Policy = &recordingToolPolicy{}

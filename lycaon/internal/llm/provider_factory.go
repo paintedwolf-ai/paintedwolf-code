@@ -3,9 +3,7 @@ package llm
 import (
 	"context"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -28,8 +26,6 @@ type providerBuild struct {
 	resolved        ResolvedProvider
 }
 
-// driverConstructors defines the registered adapter kinds. driverFactories and
-// ProviderKinds derive from it.
 var driverConstructors = map[string]catalogruntime.Factory[providerBuild, modelcall.Provider]{
 	"nativegen": func(_ context.Context, build providerBuild) (modelcall.Provider, error) {
 		return nativegenprovider.New(build.entry.ID, nativegenprovider.Options{
@@ -130,11 +126,6 @@ var driverFactories = catalogruntime.NewFactorySet(driverConstructors,
 		return openaicompat.New(build.entry.ID, build.entry.BaseURL, build.apiKey, build.entry.Models), nil
 	},
 )
-
-// ProviderKinds lists every registered adapter kind, read from driverConstructors.
-func ProviderKinds() []string {
-	return slices.Sorted(maps.Keys(driverConstructors))
-}
 
 func newProviderForEntry(ctx context.Context, entry CatalogEntry, apiKey string, retry providerretry.ProviderHTTPRetry, usage *openaicompat.CloudflareUsageCache, discoveryClient *http.Client, localRuntime *nativegenprovider.Runtime) (modelcall.Provider, error) {
 	resolved := ResolveProvider(entry, apiKey)
