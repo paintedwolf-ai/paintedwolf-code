@@ -477,10 +477,10 @@ func (q *Queries) GetUnsettledWorkerRound(ctx context.Context, workerID string) 
 }
 
 const getWorker = `-- name: GetWorker :one
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE id = ?
 `
 
@@ -495,7 +495,6 @@ func (q *Queries) GetWorker(ctx context.Context, id string) (Workers, error) {
 		&i.AgentType,
 		&i.ScopeMode,
 		&i.Brief,
-		&i.Charter,
 		&i.ChildSessionID,
 		&i.DelegationID,
 		&i.LegID,
@@ -514,15 +513,16 @@ func (q *Queries) GetWorker(ctx context.Context, id string) (Workers, error) {
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Charter,
 	)
 	return i, err
 }
 
 const getWorkerByChildSession = `-- name: GetWorkerByChildSession :one
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE child_session_id = ?
 `
 
@@ -537,7 +537,6 @@ func (q *Queries) GetWorkerByChildSession(ctx context.Context, childSessionID sq
 		&i.AgentType,
 		&i.ScopeMode,
 		&i.Brief,
-		&i.Charter,
 		&i.ChildSessionID,
 		&i.DelegationID,
 		&i.LegID,
@@ -556,15 +555,16 @@ func (q *Queries) GetWorkerByChildSession(ctx context.Context, childSessionID sq
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Charter,
 	)
 	return i, err
 }
 
 const getWorkerByName = `-- name: GetWorkerByName :one
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE session_id = ? AND name = ?
 `
 
@@ -584,7 +584,6 @@ func (q *Queries) GetWorkerByName(ctx context.Context, arg GetWorkerByNameParams
 		&i.AgentType,
 		&i.ScopeMode,
 		&i.Brief,
-		&i.Charter,
 		&i.ChildSessionID,
 		&i.DelegationID,
 		&i.LegID,
@@ -603,6 +602,7 @@ func (q *Queries) GetWorkerByName(ctx context.Context, arg GetWorkerByNameParams
 		&i.OperationID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Charter,
 	)
 	return i, err
 }
@@ -989,10 +989,10 @@ func (q *Queries) GetWorkflowRunSessionID(ctx context.Context, id string) (strin
 
 const insertWorker = `-- name: InsertWorker :exec
 INSERT INTO workers (
-    id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+    id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
     delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
     blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-    operation_id, created_at, updated_at
+    operation_id, created_at, updated_at, charter
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
@@ -1004,7 +1004,6 @@ type InsertWorkerParams struct {
 	AgentType         string         `json:"agent_type"`
 	ScopeMode         string         `json:"scope_mode"`
 	Brief             string         `json:"brief"`
-	Charter           string         `json:"charter"`
 	ChildSessionID    sql.NullString `json:"child_session_id"`
 	DelegationID      sql.NullString `json:"delegation_id"`
 	LegID             sql.NullString `json:"leg_id"`
@@ -1019,6 +1018,7 @@ type InsertWorkerParams struct {
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
 	UpdatedAt         string         `json:"updated_at"`
+	Charter           string         `json:"charter"`
 }
 
 func (q *Queries) InsertWorker(ctx context.Context, arg InsertWorkerParams) error {
@@ -1030,7 +1030,6 @@ func (q *Queries) InsertWorker(ctx context.Context, arg InsertWorkerParams) erro
 		arg.AgentType,
 		arg.ScopeMode,
 		arg.Brief,
-		arg.Charter,
 		arg.ChildSessionID,
 		arg.DelegationID,
 		arg.LegID,
@@ -1045,6 +1044,7 @@ func (q *Queries) InsertWorker(ctx context.Context, arg InsertWorkerParams) erro
 		arg.OperationID,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.Charter,
 	)
 	return err
 }
@@ -1395,10 +1395,10 @@ func (q *Queries) ListRoundInstructionsAfter(ctx context.Context, arg ListRoundI
 }
 
 const listSessionBlueprintWorkers = `-- name: ListSessionBlueprintWorkers :many
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id
 `
 
@@ -1424,7 +1424,6 @@ func (q *Queries) ListSessionBlueprintWorkers(ctx context.Context, arg ListSessi
 			&i.AgentType,
 			&i.ScopeMode,
 			&i.Brief,
-			&i.Charter,
 			&i.ChildSessionID,
 			&i.DelegationID,
 			&i.LegID,
@@ -1443,6 +1442,7 @@ func (q *Queries) ListSessionBlueprintWorkers(ctx context.Context, arg ListSessi
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Charter,
 		); err != nil {
 			return nil, err
 		}
@@ -1458,10 +1458,10 @@ func (q *Queries) ListSessionBlueprintWorkers(ctx context.Context, arg ListSessi
 }
 
 const listSessionWorkers = `-- name: ListSessionWorkers :many
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE session_id = ? ORDER BY created_at, id
 `
 
@@ -1482,7 +1482,6 @@ func (q *Queries) ListSessionWorkers(ctx context.Context, sessionID string) ([]W
 			&i.AgentType,
 			&i.ScopeMode,
 			&i.Brief,
-			&i.Charter,
 			&i.ChildSessionID,
 			&i.DelegationID,
 			&i.LegID,
@@ -1501,6 +1500,7 @@ func (q *Queries) ListSessionWorkers(ctx context.Context, sessionID string) ([]W
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Charter,
 		); err != nil {
 			return nil, err
 		}
@@ -2011,10 +2011,10 @@ func (q *Queries) ListWorkerRoundsBefore(ctx context.Context, arg ListWorkerRoun
 }
 
 const listWorkflowRunWorkers = `-- name: ListWorkflowRunWorkers :many
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id
 `
 
@@ -2035,7 +2035,6 @@ func (q *Queries) ListWorkflowRunWorkers(ctx context.Context, workflowRunID sql.
 			&i.AgentType,
 			&i.ScopeMode,
 			&i.Brief,
-			&i.Charter,
 			&i.ChildSessionID,
 			&i.DelegationID,
 			&i.LegID,
@@ -2054,6 +2053,7 @@ func (q *Queries) ListWorkflowRunWorkers(ctx context.Context, workflowRunID sql.
 			&i.OperationID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Charter,
 		); err != nil {
 			return nil, err
 		}

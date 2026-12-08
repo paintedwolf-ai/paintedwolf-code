@@ -8,7 +8,7 @@ import (
 	"fmt"
 )
 
-const workerCharterShape = "SHAPE_PLACEHOLDER"
+const workerCharterShape = "71791a3bfc3fa42b1304312ff8e283d40e40d386fbd0906c5c47f4aa933c7019"
 
 var workerCharterStep = Step{
 	ID:       "worker-charter",
