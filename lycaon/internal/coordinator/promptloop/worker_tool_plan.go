@@ -141,8 +141,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 		out.DeferredSchemas = deferredToolSchemas(plan, all, nil, false, nil)
 		return out, nil
 	}
-	out.CompactNative = surfaceID == toolcontract.SurfaceImplementInvestigate && l.Deps.CompactNative != nil && l.Deps.CompactNative(ctx, sess)
-	profile := surface.TurnProfile{SurfaceID: surfaceID, CompactNative: out.CompactNative}
+	profile := surface.TurnProfile{SurfaceID: surfaceID}
 	rootCount := l.projectRootCount(ctx, sess)
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {

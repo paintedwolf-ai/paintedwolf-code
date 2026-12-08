@@ -2,6 +2,8 @@ package llm
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	anthropicprovider "github.com/lycaon/lycaon/internal/llm/providers/anthropic"
@@ -225,6 +227,11 @@ var providerKindSpecs = map[string]ProviderKindSpec{
 	"omlx":                  {Kind: "omlx", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
 	"litellm-proxy":         {Kind: "litellm-proxy", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
 	"cloudflare-workers-ai": {Kind: "cloudflare-workers-ai", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
+}
+
+// ProviderKinds lists every provider kind the host can build, sorted.
+func ProviderKinds() []string {
+	return slices.Sorted(maps.Keys(providerKindSpecs))
 }
 
 func ValidateProviderProtocolBase(kind, raw string) error {

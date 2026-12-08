@@ -43,7 +43,6 @@ type HostFacts struct {
 
 // TurnProjection is the tool projection one model request carries.
 type TurnProjection struct {
-	CompactNative bool
 	ProfileID     string
 	SurfaceID     string
 	Plan          toolsurface.Plan
@@ -298,9 +297,6 @@ func readerProfileHeldSet(
 	}
 	return held
 }
-
-// CompactNative reports whether the request uses the compact native Agent surface.
-func (r Reader) CompactNative() bool { return r.turn.CompactNative }
 
 // Valid reports whether r was constructed by NewReader.
 func (r Reader) Valid() bool { return r.profileID != "" }

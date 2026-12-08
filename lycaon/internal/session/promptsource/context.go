@@ -98,7 +98,6 @@ type Context struct {
 func (m *Context) Build() promptloop.ContextDeps {
 	rt := m.Runtime
 	deps := promptloop.ContextDeps{
-		CompactNative: m.Loading.CompactNative,
 		Limits:        m.Limits.Effective,
 		Tools:         m.Tools,
 		ResolveEffectiveMode: func(ctx context.Context, id string) (store.RootAuthority, error) {
