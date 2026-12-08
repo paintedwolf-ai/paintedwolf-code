@@ -42,20 +42,6 @@ type VerifiedLiveFileOpenTarget = {
   selectCheckout?: boolean;
 };
 
-/** Typed target for a read-only file inside a worker's own copy of the project. */
-export type WorkerFileTarget = {
-  kind: "worker";
-  projectId: string;
-  sessionId?: string;
-  workspaceKey: string;
-  incarnation?: string;
-  capturedRootId: string;
-  path: string;
-  label: string;
-  displayPrefix?: string;
-  workerId?: string;
-};
-
 /** True for a file from a worker's own workspace, as opposed to a project, outside or trust file. */
 export function isWorkerFileBuffer(
   buffer: Pick<FileBuffer, "workspaceKey" | "jobId"> | null | undefined,
@@ -64,27 +50,6 @@ export function isWorkerFileBuffer(
   if (buffer.workspaceKey?.trim()) return true;
   const jobId = buffer.jobId?.trim() ?? "";
   return Boolean(jobId && !jobId.startsWith("trust:"));
-}
-
-export function workerFileTargetFromBuffer(
-  projectId: string,
-  buffer: Pick<FileBuffer, "workspaceKey" | "incarnation" | "rootId" | "path" | "workerLabel" | "workerDisplayPrefix" | "jobId">,
-  sessionId?: string,
-): WorkerFileTarget | null {
-  const workspaceKey = buffer.workspaceKey?.trim();
-  if (!workspaceKey) return null;
-  return {
-    kind: "worker",
-    projectId,
-    ...(sessionId ? { sessionId } : {}),
-    workspaceKey,
-    ...(buffer.incarnation ? { incarnation: buffer.incarnation } : {}),
-    capturedRootId: buffer.rootId,
-    path: buffer.path,
-    label: buffer.workerLabel?.trim() || "Worker",
-    ...(buffer.workerDisplayPrefix !== undefined ? { displayPrefix: buffer.workerDisplayPrefix } : {}),
-    ...(buffer.jobId ? { workerId: buffer.jobId } : {}),
-  };
 }
 
 type HistoricalRevisionBinding =

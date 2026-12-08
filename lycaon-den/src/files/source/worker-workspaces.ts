@@ -9,7 +9,7 @@ import type {
   WorkerWorkspaceState,
 } from "../../api/types.ts";
 
-export type WorkerRestoreReport = {
+type WorkerRestoreReport = {
   unavailableFiles: string[];
   substitutedFiles: string[];
 };
