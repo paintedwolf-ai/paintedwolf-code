@@ -11,7 +11,8 @@ import (
 )
 
 // Every proper prefix of a composite or string document ends inside a value;
-// the same prefix followed by a byte JSON never accepts is malformed instead.
+// the same prefix followed by a control byte, which JSON accepts neither inside
+// nor outside strings, is malformed instead.
 // Structural bytes appear only outside the documents' strings, so trailing
 // whitespace after one is outside any token.
 func TestValueStreamSeparatesTruncationFromMalformedInput(t *testing.T) {
@@ -38,10 +39,10 @@ func TestValueStreamSeparatesTruncationFromMalformedInput(t *testing.T) {
 						t.Fatalf("%s %q: err = %v, want io.ErrUnexpectedEOF", name, prefix+tail, err)
 					}
 				}
-				_, err := NewValueStream(reader([]byte(prefix + "#"))).Decode()
+				_, err := NewValueStream(reader([]byte(prefix + "\x01"))).Decode()
 				var syntax *json.SyntaxError
 				if errors.Is(err, io.ErrUnexpectedEOF) || !errors.As(err, &syntax) {
-					t.Fatalf("%s %q: err = %v, want a syntax error", name, prefix+"#", err)
+					t.Fatalf("%s %q: err = %v, want a syntax error", name, prefix+"\x01", err)
 				}
 			}
 		}
