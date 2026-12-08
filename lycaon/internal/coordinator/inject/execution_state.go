@@ -84,11 +84,6 @@ func pairedExecutionReceipt(result *api.ToolResult) bool {
 }
 
 // isChangeTool reports a tool whose contract declares the file-change capability.
-func isChangeTool(tool string) bool {
-	contract, ok := toolcontract.Lookup(tool)
-	return ok && contract.Supports(toolcontract.CapabilityFileChange)
-}
-
 // prerequisiteTool is the tool whose completed call clears code's rejection.
 func prerequisiteTool(code string) string {
 	return hintregistry.PropertiesOf(code).PrerequisiteTool
@@ -155,5 +150,5 @@ func rejectedChange(result *api.ToolResult) bool {
 	if receipt.Status != api.InvocationStatusRejected || receipt.Failure == nil {
 		return false
 	}
-	return prerequisiteTool(receipt.Failure.Code) == toolcontract.ToolUpdateProgress || isChangeTool(result.Tool)
+	return prerequisiteTool(receipt.Failure.Code) == toolcontract.ToolUpdateProgress || toolcontract.ChangesFiles(result.Tool)
 }

@@ -16,10 +16,10 @@ import (
 
 // Tool IDs required by host leaveability rules.
 const (
-	ToolWorkflowAdvance = "workflow_advance"
-	ToolAskUser         = "ask_user"
-	ToolWait            = "wait"
-	ToolSubmitVerdict   = "submit_verdict"
+	ToolWorkflowAdvance = toolcontract.ToolWorkflowAdvance
+	ToolAskUser         = toolcontract.ToolAskUser
+	ToolWait            = toolcontract.ToolWait
+	ToolSubmitVerdict   = toolcontract.ToolSubmitVerdict
 )
 
 // ValidateBlueprintWritePhases checks that authoring phases can write.

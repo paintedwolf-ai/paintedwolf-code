@@ -2,22 +2,13 @@ package prompts
 
 import (
 	"sort"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // LaneSyncTool reports whether toolName is an inline survey tool or operation.
 func LaneSyncTool(toolName string) bool {
-	toolName = strings.TrimSpace(strings.ToLower(toolName))
-	if toolName == "command" || strings.HasPrefix(toolName, "pack_") {
-		return true
-	}
-	contract, ok := toolcontract.Lookup(toolName)
-	if !ok || contract.Lifecycle != toolcontract.LifecycleReadOnly {
-		return false
-	}
-	return contract.Owner == "filesystem" || contract.Owner == "git"
+	return toolcontract.IsClass(toolName, toolcontract.ClassInlineSurvey)
 }
 
 // LaneSyncTools filters visible inline survey tools.

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -209,7 +210,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
 	gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}})
-	if strings.HasPrefix(tool, "mcp_") && m.MCP != nil {
+	if ingestion.IsMCPToolName(tool) && m.MCP != nil {
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
 	ObserveConfine(gc, raised.Confine)

@@ -5,10 +5,14 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // AuthoringToolID is the sole coordinator tool that mutates session progress rows.
-const AuthoringToolID = "update_progress"
+const AuthoringToolID = toolcontract.ToolUpdateProgress
+
+// resultHandleUnknownCode refuses a result handle the reconciler cannot place.
+const resultHandleUnknownCode = "PROGRESS_RESULT_HANDLE_UNKNOWN"
 
 var shadowBoardRelPaths = []string{
 	settingsoverlay.Rel("plans/board.md"),

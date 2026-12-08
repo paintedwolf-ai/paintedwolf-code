@@ -3,6 +3,7 @@ package workercompletion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"sort"
 	"strings"
@@ -390,7 +391,7 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 			receipt.SourceRevision != proof.SourceRevision || receipt.SourceRootDigest != proof.SourceRootDigest {
 			continue
 		}
-		if receipt.Tool != "complete_leg" && receipt.Verdict != "passed" {
+		if receipt.Tool != toolcontract.ToolCompleteLeg && receipt.Verdict != "passed" {
 			failed = true
 			continue
 		}
@@ -412,18 +413,13 @@ func sourceRunReceipt(receipt WorkerInvocationReceipt) bool {
 	if receipt.Status != api.InvocationStatusCompleted {
 		return false
 	}
-	switch receipt.Tool {
-	case "verify", "command":
-		return true
-	default:
-		return false
-	}
+	return toolcontract.IsClass(receipt.Tool, toolcontract.ClassProgramExecution)
 }
 
 func validationReceipt(receipt WorkerInvocationReceipt, proof WorkerCompletionProof) bool {
 	assessment := proof.Verification
 	if assessment.Valid() && assessment.Method == verification.Inspection {
-		return receipt.Status == api.InvocationStatusCompleted && receipt.Tool == "complete_leg"
+		return receipt.Status == api.InvocationStatusCompleted && receipt.Tool == toolcontract.ToolCompleteLeg
 	}
 	if !sourceRunReceipt(receipt) || receipt.Verdict == "" {
 		return false
@@ -432,11 +428,11 @@ func validationReceipt(receipt WorkerInvocationReceipt, proof WorkerCompletionPr
 		return receipt.IsCheck
 	}
 	if proof.DeclaredCommand == nil {
-		return receipt.Tool == "verify"
+		return receipt.Tool == toolcontract.ToolVerify
 	}
 	declared := strings.TrimSpace(*proof.DeclaredCommand)
 	if declared == "" {
-		return receipt.Tool == "verify" || receipt.IsCheck
+		return receipt.Tool == toolcontract.ToolVerify || receipt.IsCheck
 	}
 	return commandsurface.SameCommandLine(receipt.Command, declared) && receipt.Cwd == "."
 }

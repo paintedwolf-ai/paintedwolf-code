@@ -186,7 +186,7 @@ func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToo
 		cpReq.Title = "Allow network: " + countedNoun
 	}
 	if cpReq.ProposedAction != nil {
-		cpReq.ProposedAction.Invocation.Tool = "network"
+		cpReq.ProposedAction.Invocation.Tool = hitl.NetworkEgressTool
 	}
 	cpReq.Explanation = &hitl.ApprovalExplanation{
 		What: "Connect to the " + countedNoun + " this tool call reaches",

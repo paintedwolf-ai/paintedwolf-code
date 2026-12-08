@@ -144,7 +144,7 @@ func (p WorkerCompletionProof) WithSourceRuns(runs []WorkerInvocationReceipt) Wo
 
 func receiptIsCheck(tool string, args map[string]any) bool {
 	isCheck, _ := args["verification"].(bool)
-	return tool == "verify" || isCheck
+	return tool == toolcontract.ToolVerify || isCheck
 }
 
 func receiptCwd(args map[string]any) string {
@@ -200,7 +200,7 @@ func collectMutationTools(msgs []api.Message) []string {
 				continue
 			}
 			for _, name := range pending {
-				if toolcontract.MutatesContent(name) || name == "restore_version" {
+				if toolcontract.ChangesFiles(name) {
 					seen[name] = struct{}{}
 				}
 			}

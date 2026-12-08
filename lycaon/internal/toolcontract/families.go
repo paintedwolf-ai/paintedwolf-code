@@ -153,9 +153,22 @@ func ClassesOf(name string) Class {
 	return compiledClasses[strings.TrimSpace(strings.ToLower(name))]
 }
 
+// ClassMembers returns the tools the catalog declares in class, in declared
+// order.
+func ClassMembers(class Class) []string {
+	return slices.Clone(compiledClassMembers[class])
+}
+
 // IsClass reports whether the catalog declares name in class.
 func IsClass(name string, class Class) bool {
 	return ClassesOf(name).Has(class)
+}
+
+// ChangesFiles reports whether name's contract declares that it changes
+// project files.
+func ChangesFiles(name string) bool {
+	contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name)))
+	return ok && contract.Supports(CapabilityFileChange)
 }
 
 // ContractNames returns every tool name with a compiled contract, sorted.
@@ -163,10 +176,12 @@ func ContractNames() []string {
 	return slices.Sorted(maps.Keys(compiledContracts))
 }
 
-// Catalog owner values the class facts read.
+// Catalog owner and family values host code reads.
 const (
 	OwnerWorkflowState = "workflow_state"
 	OwnerHandoff       = "handoff"
+	FamilyWebResearch  = "web_research"
+	FamilyPage         = "page"
 )
 
 // InvocationClasses are the class facts published for one invoked tool. OAR

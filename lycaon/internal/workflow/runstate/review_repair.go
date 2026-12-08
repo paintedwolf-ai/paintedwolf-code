@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -128,13 +129,9 @@ func ResolveReviewRepair(vars map[string]any, phase string) (map[string]any, err
 }
 
 func RepairableVerdictCodes(codes []string) bool {
-	for _, code := range codes {
-		switch code {
-		case "TOOL_ARGS_INVALID", "WORKFLOW_REVIEW_LOOP_VERDICT_INVALID", "SUBMIT_VERDICT_INVENTORY_UNACCOUNTED", "SUBMIT_VERDICT_SCAN_GROUP_UNKNOWN", "SUBMIT_VERDICT_QUESTION_INVALID", "SUBMIT_VERDICT_CITATIONS_REQUIRED", "SUBMIT_VERDICT_CITATION_UNGROUNDED", "SUBMIT_VERDICT_REVIEWER_UNCITED":
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(codes, func(code string) bool {
+		return hintregistry.InFamily(code, hintregistry.FamilyVerdictRepairable)
+	})
 }
 
 func ReviewIssueFingerprint(feedback []api.ToolFeedback) string {

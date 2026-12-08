@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -25,22 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-var sandboxPostInvokeCodes = []string{
-	isolation.CodeBoundaryRefused,
-	isolation.CodeRemotePackageDestinationDenied,
-	toolrejection.VerifyUnverifiableCode,
-	"GIT_SSH_TRANSPORT_SETUP_FAILED",
-	"GIT_SSH_TRANSPORT_DENIED",
-	"GIT_SSH_TRANSPORT_LEASE_ENDED",
-	"GIT_SSH_TRANSPORT_DIAL_FAILED",
-	isolation.CodeSSHHostKeyChanged,
-	isolation.CodeSSHHostKeyUnverified,
-	isolation.CodeSSHAgentUnavailable,
-	isolation.CodeSSHAgentIdentitiesRequested,
-	isolation.CodeSSHRemoteAuthRejected,
-	"COMMAND_SETTLED_PROCESSES",
-}
 
 // ObserveConfine publishes post-invoke boundary facts.
 func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
@@ -75,7 +60,7 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	}
 	observeGitTransport(gc, obs.GitTransports, data)
 	observeSSHRecovery(gc, obs.SSHRecoveries, data)
-	for _, code := range sandboxPostInvokeCodes {
+	for _, code := range hintregistry.CodesIn(hintregistry.FamilySandboxPostInvoke) {
 		gc.PutRejectData(code, data)
 	}
 }

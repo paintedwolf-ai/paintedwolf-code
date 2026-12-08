@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "PROGRESS_STALE_BASIS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:update_progress
+x-paintedwolf-families: [progress_snapshot]
 message: Prepared progress edit is stale against the current plan
 what: '{% if paintedwolf.changed_ids %}Prepared update_progress targeted rows whose labels changed since preparation: {{ paintedwolf.changed_ids }}.{% else %}Prepared update_progress ran after the progress plan was replaced or cleared.{% endif %}'
 cause: While this invocation waited to apply, another turn replaced the plan or relabeled a targeted row.

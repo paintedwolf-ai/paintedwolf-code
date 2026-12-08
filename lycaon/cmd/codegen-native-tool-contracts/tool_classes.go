@@ -24,7 +24,7 @@ func renderToolNames(b *bytes.Buffer, rows []nativemanifest.ToolContractRow) {
 }
 
 // renderToolClasses emits one Class bit per tool_classes entry and each
-// contract row's class set.
+// contract row's class set, and each class's members in declared order.
 func renderToolClasses(b *bytes.Buffer, cfg nativemanifest.Config, rows []nativemanifest.ToolContractRow) {
 	classes := cfg.ToolClassNames()
 	b.WriteString("// Tool classes declared under tool_classes.\n")
@@ -53,6 +53,20 @@ func renderToolClasses(b *bytes.Buffer, cfg nativemanifest.Config, rows []native
 		b.WriteString(": ")
 		b.WriteString(strings.Join(idents, " | "))
 		b.WriteString(",\n")
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("var compiledClassMembers = map[Class][]string{\n")
+	for _, class := range classes {
+		b.WriteString("\t")
+		b.WriteString(classIdent(class))
+		b.WriteString(": {")
+		for i, member := range cfg.ToolClasses[class] {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(strconv.Quote(strings.TrimSpace(member)))
+		}
+		b.WriteString("},\n")
 	}
 	b.WriteString("}\n\n")
 }

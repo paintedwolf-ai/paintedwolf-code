@@ -124,7 +124,7 @@ func (e *ToolOutputEnricher) appendRaisedBanners(ctx context.Context, in EnrichI
 }
 
 func (e *ToolOutputEnricher) appendFindOverflowNarrowIfNeeded(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
-	if strings.TrimSpace(in.Tool) != "find" {
+	if strings.TrimSpace(in.Tool) != toolcontract.ToolFind {
 		return false
 	}
 	if acc.facts.HasCode("FIND_OVERFLOW_NARROW") {
@@ -297,13 +297,13 @@ func (e *ToolOutputEnricher) appendPendingFeedbackLine(in EnrichInput, acc *enri
 
 func (e *ToolOutputEnricher) appendToolSpecificBanners(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
 	switch {
-	case in.Tool == "web_search" && webSearchRepeatCached(acc.body):
+	case in.Tool == toolcontract.ToolWebSearch && webSearchRepeatCached(acc.body):
 		return acc.raise("WEB_SEARCH_DUPLICATE_QUERY",
 			e.bannerMessage(ctx, "WEB_SEARCH_DUPLICATE_QUERY", map[string]any{"tool": in.Tool}))
-	case in.Tool == "pack_board" && boardIsEmpty(acc.body):
+	case in.Tool == toolcontract.ToolPackBoard && boardIsEmpty(acc.body):
 		return acc.raise("BOARD_EMPTY_SKIP_TO_VERIFY",
 			e.bannerMessage(ctx, "BOARD_EMPTY_SKIP_TO_VERIFY", map[string]any{"tool": in.Tool}))
-	case in.Tool == "ask_user" && askUserPendingSuccess(acc.body) && askUserMidBatch(in):
+	case in.Tool == toolcontract.ToolAskUser && askUserPendingSuccess(acc.body) && askUserMidBatch(in):
 		return acc.raise("ASK_USER_MID_BATCH",
 			e.bannerMessage(ctx, "ASK_USER_MID_BATCH", map[string]any{"tool": in.Tool, "batch_phase": in.BatchPhase}))
 	default:

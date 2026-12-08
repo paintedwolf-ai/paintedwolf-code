@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,9 +22,7 @@ func progressRecoveryFromFailure(failure *api.InvocationFailure) progressRecover
 	if failure == nil || failure.Details == nil {
 		return progressRecovery{}
 	}
-	switch failure.Code {
-	case "PROGRESS_ITEM_NOT_FOUND", "PROGRESS_STALE_BASIS", "PROGRESS_RESULT_HANDLE_UNKNOWN":
-	default:
+	if !hintregistry.InFamily(failure.Code, hintregistry.FamilyProgressSnapshot) {
 		return progressRecovery{}
 	}
 	rawSnap, present := failure.Details["snapshot"]

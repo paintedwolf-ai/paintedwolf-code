@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/toolpresentation"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -47,7 +48,7 @@ func (m *ToolResults) AfterTool(
 	out *tools.ToolInvocationOut,
 ) string {
 	output = toolpresentation.SanitizeForCoordinator(sess, tool, output)
-	if tool == "task" && succeeded && out != nil && out.Dispatch != nil {
+	if toolcontract.IsClass(tool, toolcontract.ClassTaskDispatch) && succeeded && out != nil && out.Dispatch != nil {
 		if jobID := strings.TrimSpace(out.Dispatch.WorkerID); jobID != "" {
 			agentType, _ := args["agent_type"].(string)
 			m.Batch.TaskEnqueued(ctx, sess.ID, agentType)

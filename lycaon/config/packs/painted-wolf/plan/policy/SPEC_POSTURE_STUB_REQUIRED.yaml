@@ -10,7 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
-x-paintedwolf-families: [host_block]
+x-paintedwolf-families: [host_block, spec_posture]
 message: Phase 1 plan stub required before starting a plan-writer worker
 what: Phase 1 plan stub required before starting a plan-writer worker
 cause: Phase 1 plan stub required before starting a plan-writer worker

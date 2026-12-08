@@ -1,13 +1,17 @@
 package feedback
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
 
 // HumanApprovalLeaf is the review-bar gate. Approve satisfies it.
 const HumanApprovalLeaf = "human_approval"
 
 const evidencePassedPrefix = "evidence_passed:"
 
-const workflowAdvanceTool = "workflow_advance"
+const workflowAdvanceTool = toolcontract.ToolWorkflowAdvance
 
 func IsWorkflowAdvance(tool string) bool {
 	return strings.EqualFold(strings.TrimSpace(tool), workflowAdvanceTool)

@@ -497,8 +497,7 @@ func agentProfileChangesFiles(agent string) bool {
 			continue
 		}
 		for tool, granted := range profile.Tools {
-			contract, known := toolcontract.Lookup(tool)
-			if granted && known && contract.Supports(toolcontract.CapabilityFileChange) && profile.ToolAllowed(tool) {
+			if granted && toolcontract.ChangesFiles(tool) && profile.ToolAllowed(tool) {
 				return true
 			}
 		}

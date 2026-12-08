@@ -52,11 +52,11 @@ func TestComposeToolResultUiVisibilityFollowsRegistry(t *testing.T) {
 			outcome: api.ToolResultOutcomeRejected,
 			vis:     api.ToolResultUiVisibilityBenign,
 		},
-		"code with no registry row is benign": {
+		"code with no registry row stays visible": {
 			hints:   nil,
 			facts:   ToolResultFacts{Outcome: api.ToolResultOutcomeRejected, Codes: []string{"PROGRESS_MISSING"}},
 			outcome: api.ToolResultOutcomeRejected,
-			vis:     api.ToolResultUiVisibilityBenign,
+			vis:     api.ToolResultUiVisibilityNormal,
 		},
 		"refusal with no code stays visible": {
 			hints:   nil,
@@ -160,17 +160,6 @@ func TestApplyTaskDispatchMetadata(t *testing.T) {
 	}
 }
 
-func TestApplyDelegateDispatchMetadata(t *testing.T) {
-	tr := &api.ToolResult{Content: "Worker dispatched"}
-	ApplyTaskDispatchMetadata("delegate_dispatch", tr, &api.WorkerDispatch{WorkerID: "job-dd", LegID: "leg-1"})
-	if tr.Dispatch == nil || tr.Dispatch.WorkerID != "job-dd" {
-		t.Fatalf("dispatch = %+v", tr.Dispatch)
-	}
-	if tr.UiVisibility != api.ToolResultUiVisibilityNormal {
-		t.Fatalf("ui_visibility = %q want normal", tr.UiVisibility)
-	}
-}
-
 // An instruction that started a round carries the round's dispatch, so the
 // round's completion has a row to land on.
 func TestApplyInstructWorkerDispatchMetadata(t *testing.T) {
@@ -222,5 +211,22 @@ func TestRefusalComposesRejectedWithItsCode(t *testing.T) {
 		if tr.Outcome != api.ToolResultOutcomeRejected || len(tr.Codes) != 1 || tr.PrimaryCode() != code {
 			t.Fatalf("%s: outcome = %q codes = %v", code, tr.Outcome, tr.Codes)
 		}
+	}
+}
+
+// Every registry code takes its row's visibility; a code with no row stays
+// visible.
+func TestUiVisibilityForCodeFollowsRegistryRows(t *testing.T) {
+	hints, err := LoadHintConfigStock()
+	if err != nil {
+		t.Fatalf("load hints: %v", err)
+	}
+	for code, entry := range hints.HintCodes {
+		if got, want := UiVisibilityForCode(hints, code), uiVisibilityForEntry(entry); got != want {
+			t.Errorf("%s: ui_visibility = %q, row gives %q", code, got, want)
+		}
+	}
+	if got := UiVisibilityForCode(hints, "CODE_WITH_NO_REGISTRY_ROW"); got != api.ToolResultUiVisibilityNormal {
+		t.Errorf("unregistered code ui_visibility = %q, want normal", got)
 	}
 }

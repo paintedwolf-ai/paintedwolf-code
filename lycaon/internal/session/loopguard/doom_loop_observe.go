@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const (
@@ -89,7 +90,7 @@ func ObserveDoomLoopWarn(gc *oar.GuardContext, count, maxAttempts int, tool stri
 }
 
 func putCommandOutputRepeatData(data map[string]any, tool string, args map[string]any) {
-	if data == nil || strings.TrimSpace(tool) != "command_output" || args == nil {
+	if data == nil || strings.TrimSpace(tool) != toolcontract.ToolCommandOutput || args == nil {
 		return
 	}
 	handle, _ := args["handle"].(string)

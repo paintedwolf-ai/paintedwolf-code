@@ -56,13 +56,31 @@ const (
 	FamilyGroundingFriction Family = "grounding_friction"
 	// FamilyHostBlock: a code whose `Code:` line marks host-written block text.
 	FamilyHostBlock Family = "host_block"
+	// FamilyProgressSnapshot: a progress rejection that carries the checklist
+	// snapshot it was judged against.
+	FamilyProgressSnapshot Family = "progress_snapshot"
+	// FamilySandboxPostInvoke: a code whose copy reads the post-invoke
+	// sandbox and transport observation.
+	FamilySandboxPostInvoke Family = "sandbox_post_invoke"
+	// FamilyVerdictRepairable: a refused verdict the reviewer repairs by
+	// submitting it again.
+	FamilyVerdictRepairable Family = "verdict_repairable"
+	// FamilyPeerShared: a rejection sibling workers are told about so they do
+	// not repeat it.
+	FamilyPeerShared Family = "peer_shared"
+	// FamilyPathNotFound: the call named a project path that does not exist.
+	FamilyPathNotFound Family = "path_not_found"
+	// FamilySpecPosture: a refusal from the spec posture gate.
+	FamilySpecPosture Family = "spec_posture"
 )
 
 var families = []Family{
 	FamilyInvalidArguments, FamilyUndecodedArguments, FamilyRepeatedCall,
 	FamilyCitationsRequired, FamilyCitationRepair, FamilyReportDocument,
 	FamilyFatalReportDefect, FamilyPresentation, FamilyGroundingFriction,
-	FamilyHostBlock,
+	FamilyHostBlock, FamilyProgressSnapshot, FamilySandboxPostInvoke,
+	FamilyVerdictRepairable, FamilyPeerShared, FamilyPathNotFound,
+	FamilySpecPosture,
 }
 
 // Has reports whether p declares family.
@@ -154,6 +172,25 @@ func PropertiesOf(code string) Properties {
 		return Properties{}
 	}
 	return all[strings.TrimSpace(code)]
+}
+
+// RequireRows refuses codes the registry holds no row for, so every code a rule
+// can raise renders its declared copy and visibility.
+func RequireRows(codes []string) error {
+	all, err := effectiveProperties()
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, code := range codes {
+		if _, ok := all[strings.TrimSpace(code)]; !ok {
+			missing = append(missing, code)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("codes with no policy registry row: %s", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // CodesIn returns every code that declares family, sorted.

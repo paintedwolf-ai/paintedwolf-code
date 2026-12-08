@@ -10,7 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
-x-paintedwolf-families: [host_block]
+x-paintedwolf-families: [host_block, spec_posture]
 message: Tier skipped this phase — do not spawn agents for skipped work
 what: Tier skipped this phase — do not spawn agents for skipped work
 cause: Tier skipped this phase — do not spawn agents for skipped work

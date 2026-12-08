@@ -20,6 +20,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [sandbox_post_invoke]
 message: downloaded package code reached beyond its reviewed registries
 what: Downloaded package code tried to connect to `{{ paintedwolf.destination }}`; the remote-package execution boundary blocked that destination.
 cause: A package acquisition or one-shot runner starts without inherited credentials or sensitive reads and can reach only its reviewed package registries. That boundary cannot be widened in the same invocation.

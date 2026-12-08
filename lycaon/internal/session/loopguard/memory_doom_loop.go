@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/scopedstore"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -119,7 +120,7 @@ func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, 
 	if err := ctx.Err(); err != nil {
 		return false, 0, "", err
 	}
-	if strings.EqualFold(strings.TrimSpace(tool), "terminal_send") {
+	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {
 		return true, 0, "", nil
 	}
 	if err := g.refreshReviewIntent(ctx, sessionID); err != nil {
@@ -142,7 +143,7 @@ func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, 
 	st := sess[key]
 	if st != nil {
 		resolved := st.lastCode == "TOOL_NOT_OFFERED" && offered ||
-			strings.EqualFold(strings.TrimSpace(tool), "update_progress") && st.progressRecovery.matches(args) ||
+			strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) && st.progressRecovery.matches(args) ||
 			resolvedProgressCode != "" && st.lastCode == resolvedProgressCode
 		if st.lastCode == "EDITOR_DOCUMENT_READ_REQUIRED" && st.readDocumentID != "" {
 			basis, known := reads.Basis(st.readDocumentID)
@@ -192,12 +193,12 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 	if strings.TrimSpace(responseID) == "" {
 		return fmt.Errorf("record tool attempt: response id required")
 	}
-	if strings.EqualFold(strings.TrimSpace(tool), "terminal_send") {
+	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {
 		if mutated && failure == nil {
 			g.mu.Lock()
 			effects, _ := g.effects.Load(sessionID)
 			effects.seq++
-			effects.key = "terminal_send"
+			effects.key = toolcontract.ToolTerminalSend
 			g.effects.Store(sessionID, effects)
 			g.mu.Unlock()
 		}
@@ -231,7 +232,7 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 	if st == nil {
 		m, parseErr := progress.PrepareMutation(args)
 		terminal := parseErr == nil && mutationAllTerminal(m)
-		st = &doomLoopState{pendingProgress: strings.EqualFold(strings.TrimSpace(tool), "update_progress") && !terminal}
+		st = &doomLoopState{pendingProgress: strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) && !terminal}
 		sess[key] = st
 	}
 	g.states.Store(sessionID, sess)
@@ -244,7 +245,7 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 	st.seenProgressSeq = effects.progressSeq
 	if mutated {
 		effects.seq++
-		if strings.EqualFold(strings.TrimSpace(tool), "update_progress") {
+		if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) {
 			effects.progressSeq++
 			st.seenProgressSeq = effects.progressSeq
 		}
@@ -258,7 +259,7 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 		return nil
 	}
 	st.progressRecovery = progressRecovery{}
-	if strings.EqualFold(strings.TrimSpace(tool), "update_progress") {
+	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) {
 		st.progressRecovery = progressRecoveryFromFailure(failure)
 	}
 	st.readDocumentID = ""
