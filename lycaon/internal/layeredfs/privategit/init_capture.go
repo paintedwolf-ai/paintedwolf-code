@@ -256,7 +256,12 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 		} else {
 			setDigest("config", "absent")
 		}
-		setErr(os.WriteFile(filepath.Join(stageGitDir, "config"), SanitizeGitConfig(cfgBytes), 0o644))
+		sanitized, sErr := SanitizeGitConfig(cfgBytes)
+		if sErr != nil {
+			setErr(sErr)
+			return
+		}
+		setErr(os.WriteFile(filepath.Join(stageGitDir, "config"), sanitized, 0o644))
 	}()
 	go func() {
 		defer wg.Done()

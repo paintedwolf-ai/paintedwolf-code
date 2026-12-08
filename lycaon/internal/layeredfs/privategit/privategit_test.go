@@ -70,7 +70,7 @@ func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
 				}
 			}
 
-			exec := NewGitExecutor(mgr, viewID, RemotePolicy{})
+			exec := NewGitExecutor(mgr, viewID)
 
 			// 1. status & diff: verify staged and unstaged source changes are preserved.
 			statusOut, err := exec.Run(t.Context(), ".", "status", "--porcelain")
@@ -165,7 +165,7 @@ func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
 
 			// 7. Linked worktree initialization & operation.
 			wtCore := newMountedViewWithManager(t, mgr, viewID+"-linkedwt", fix.linkedWTDir, fix.trunkDir)
-			wtExec := NewGitExecutor(mgr, viewID+"-linkedwt", RemotePolicy{})
+			wtExec := NewGitExecutor(mgr, viewID+"-linkedwt")
 			wtStatus, err := wtExec.Run(t.Context(), ".", "status", "--short", "--branch")
 			testutil.FailErr(t, "linked worktree git status", err)
 			if !strings.Contains(wtStatus, "wt-branch") {

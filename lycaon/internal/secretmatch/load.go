@@ -103,6 +103,10 @@ func buildMatcherTemplate(layers ...Layer) (*Matcher, gconfig.Config, ocrConfusi
 	if err != nil {
 		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
+	// RedactURLCredentials reads this catalog; a matcher is not built without it.
+	if _, err := bundledURLCredentialParameters(); err != nil {
+		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
+	}
 	m := matcherFromUnits(units)
 	m.addKingfisher(vendor)
 	m.placeholders = placeholders

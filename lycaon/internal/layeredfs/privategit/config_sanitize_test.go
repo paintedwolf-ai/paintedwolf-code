@@ -1,0 +1,205 @@
+package privategit
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+)
+
+type documentedKey struct{ section, subsection, variable string }
+
+// documentedGitConfigKeys reads the bundled Git's own list of config keys, with a sample name in
+// place of each documented placeholder.
+func documentedGitConfigKeys(t *testing.T) []documentedKey {
+	t.Helper()
+	var keys []documentedKey
+	for _, line := range strings.Split(gittest.Run(t, t.TempDir(), "help", "--config"), "\n") {
+		line = strings.TrimSpace(line)
+		first, last := strings.Index(line, "."), strings.LastIndex(line, ".")
+		if line == "" || first <= 0 || strings.ContainsAny(line, " \t") {
+			continue
+		}
+		key := documentedKey{section: line[:first], variable: line[last+1:]}
+		if first < last {
+			key.subsection = line[first+1 : last]
+		}
+		if strings.HasPrefix(key.variable, "<") || key.variable == "*" {
+			key.variable = "sampleVariable"
+		}
+		if strings.HasPrefix(key.subsection, "<") {
+			key.subsection = "Sample.Name"
+		}
+		keys = append(keys, key)
+	}
+	if len(keys) < 100 {
+		t.Fatalf("git help --config listed %d keys", len(keys))
+	}
+	return keys
+}
+
+type listedEntry struct{ key, value string }
+
+// gitListConfig is the bundled Git's reading of a config file.
+func gitListConfig(t *testing.T, text string) []listedEntry {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config")
+	testutil.FailErr(t, "write config", os.WriteFile(path, []byte(text), 0o600))
+	out := gittest.Run(t, dir, "config", "--file", path, "--list", "--null")
+	var entries []listedEntry
+	for _, record := range strings.Split(out, "\x00") {
+		if record == "" {
+			continue
+		}
+		key, value, hasValue := strings.Cut(record, "\n")
+		if !hasValue {
+			value = "<no value>"
+		}
+		entries = append(entries, listedEntry{key, value})
+	}
+	return entries
+}
+
+// admitsListed decides a Git-listed key against the allowlist the way SanitizeGitConfig decides it.
+func admitsListed(t *testing.T, allowed configAllowlist, key string) bool {
+	t.Helper()
+	first, last := strings.Index(key, "."), strings.LastIndex(key, ".")
+	e := configEntry{section: key[:first], variable: key[last+1:]}
+	if first < last {
+		e.subsection = key[first+1 : last]
+	}
+	return allowed.admits(e)
+}
+
+func quotedTestValue(v string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v) + `"`
+}
+
+// Every key the bundled Git documents, in every way config text spells it, survives sanitizing
+// exactly when the allowlist names it, with the value Git read from the source.
+func TestSanitizeGitConfigKeepsOnlyAllowlistedKeys(t *testing.T) {
+	t.Parallel()
+	allowed, err := privateGitConfigAllowlist()
+	testutil.FailErr(t, "load allowlist", err)
+	keys := documentedGitConfigKeys(t)
+
+	forms := map[string]func(k documentedKey, value string) string{
+		"quoted subsection": func(k documentedKey, value string) string {
+			return headerFor(k, false) + "\n\t" + k.variable + " = " + quotedTestValue(value) + "\n"
+		},
+		"legacy dotted subsection": func(k documentedKey, value string) string {
+			return headerFor(k, true) + "\n" + k.variable + "=" + quotedTestValue(value) + "\n"
+		},
+		"same line with comments": func(k documentedKey, value string) string {
+			upper := k
+			upper.section = strings.ToUpper(k.section)
+			return headerFor(upper, false) + " ; c\n " + strings.ToUpper(k.variable) + "\t=  " + quotedTestValue(value) + " # c\n"
+		},
+		"header then key on one line": func(k documentedKey, value string) string {
+			return headerFor(k, false) + " " + k.variable + " = " + quotedTestValue(value) + "\r\n"
+		},
+		"no value": func(k documentedKey, _ string) string {
+			return headerFor(k, false) + " # c\n\t" + k.variable + "\n"
+		},
+	}
+	base := gitListConfig(t, privateGitBaseConfig)
+	for name, form := range forms {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var source strings.Builder
+			source.WriteString("\uFEFF# source config\n")
+			for i, k := range keys {
+				source.WriteString(form(k, fmt.Sprintf("value %d \"quoted\" \\ # ; tab\there", i)))
+			}
+			read := gitListConfig(t, source.String())
+			if len(read) != len(keys) {
+				t.Fatalf("git read %d keys from the source, want %d", len(read), len(keys))
+			}
+			var want []listedEntry
+			for _, e := range read {
+				if admitsListed(t, allowed, e.key) {
+					want = append(want, e)
+				}
+			}
+			if len(want) == 0 {
+				t.Fatal("no documented key is allowlisted")
+			}
+			want = append(want, base...)
+			sanitized, err := SanitizeGitConfig([]byte(source.String()))
+			testutil.FailErr(t, "sanitize", err)
+			if got := gitListConfig(t, string(sanitized)); !slices.Equal(got, want) {
+				t.Fatalf("sanitized config reads as\n%v\nwant\n%v", got, want)
+			}
+		})
+	}
+}
+
+func headerFor(k documentedKey, legacy bool) string {
+	switch {
+	case k.subsection == "":
+		return "[" + k.section + "]"
+	case legacy:
+		return "[" + k.section + "." + strings.ToLower(k.subsection) + "]"
+	default:
+		return "[" + k.section + " \"" + k.subsection + "\"]"
+	}
+}
+
+// Every allowlisted key is one the bundled Git documents.
+func TestPrivateGitConfigAllowlistNamesDocumentedKeys(t *testing.T) {
+	t.Parallel()
+	allowed, err := privateGitConfigAllowlist()
+	testutil.FailErr(t, "load allowlist", err)
+	documented := map[string]bool{}
+	for _, k := range documentedGitConfigKeys(t) {
+		flat := strings.ToLower(k.section + "." + k.variable)
+		if k.subsection != "" {
+			documented["sub:"+flat] = true
+		} else {
+			documented[flat] = true
+		}
+	}
+	for key := range allowed.plain {
+		if !documented[key] {
+			t.Errorf("allowlisted key %s is not documented by the bundled Git", key)
+		}
+	}
+	for key := range allowed.subsections {
+		if !documented["sub:"+key] {
+			t.Errorf("allowlisted key %s with a subsection is not documented by the bundled Git", key)
+		}
+	}
+}
+
+// Text Git refuses is refused whole, never partly kept.
+func TestSanitizeGitConfigRefusesWhatGitRefuses(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{
+		"[core\n\trepositoryformatversion = 0\n",
+		"[core \"x]\n",
+		"[core] x = \"open\n",
+		"[core] x = bad\\q\n",
+		"[core] 9x = 1\n",
+		"[core] x # c\n",
+		"[core] x = \"a\nb\"\n",
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config")
+		testutil.FailErr(t, "write config", os.WriteFile(path, []byte(text), 0o600))
+		_, code, err := gitexec.Run(t.Context(), dir, []string{"config", "--file", path, "--list"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
+		testutil.FailErr(t, "run git config", err)
+		if code == 0 {
+			t.Fatalf("git accepts %q", text)
+		}
+		if _, err := SanitizeGitConfig([]byte(text)); err == nil {
+			t.Fatalf("sanitizer accepted %q, which git refuses", text)
+		}
+	}
+}
