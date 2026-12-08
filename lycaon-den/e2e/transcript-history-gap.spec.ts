@@ -327,6 +327,8 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
       const body = await res.json() as { messages?: { id: string; ord?: number }[]; transcript?: { messages?: { id: string; ord?: number }[]; before_cursor?: string } };
       const list = body.messages ?? body.transcript?.messages;
       const n = list?.length;
+      const tr = (body as { transcript?: Record<string, unknown> }).transcript;
+      if (tr) console.log(`[hg-trace] transcript keys=${Object.keys(tr).join(",")} watermark=${String(tr.watermark)} bounds=${JSON.stringify(tr.ord_bounds)} turn_loads=${JSON.stringify(tr.turn_loads).slice(0, 600)} turn_clocks=${JSON.stringify(tr.turn_clocks).slice(0, 300)} lastseq=${String((list ?? []).at(-1) && (list!.at(-1) as { seq?: number }).seq)}`);
       if (list?.length) console.log(`[hg-trace] first=${list[0]!.id}@${list[0]!.ord} idx=${base.findIndex((b) => b.id === list[0]!.id)} b56=${base[56]!.id} b60=${base[60]!.id} keys=${Object.keys(body).join(",")}`);
       console.log(`[hg-trace] +${Date.now() - t0}ms response ${res.url().replace(/^.*\/v1\//, "")} messages=${n} before=${Boolean(body.transcript?.before_cursor)}`);
     } catch { /* not json */ }
@@ -338,6 +340,7 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
   // The transcript lays out under the opening veil, which takes the wheel until the workspace reveals.
   await expect(page.getByTestId("shell-workspace-veil")).toHaveAttribute("aria-hidden", "true", { timeout: 30_000 });
   readyToScroll = true;
+  console.log(`[hg-trace] dom rows=${await scroller(page).evaluate((el) => el.querySelectorAll(".transcript-viewport-row[data-msg-id]").length)} scrollHeight=${await scroller(page).evaluate((el) => el.scrollHeight)}`);
 
   const spanRow = scroller(page).locator(`.transcript-viewport-row[data-msg-id="${leadKeyBefore}"]`);
   // Step inside viewport height so the top row enters view without a runway seek.
