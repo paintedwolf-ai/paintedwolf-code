@@ -294,6 +294,51 @@ jobs:
   # Git engine's parity matrix (darwin-arm64 only) and the packages whose tests
   # build only on macOS share one macOS runner and one sidecar build. Each suite
   # runs even when an earlier one fails.
+  standalone-repro:
+    runs-on: macos-15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        trigger: [none, spindump, sandbox-violation, lsregister]
+    steps:
+      - name: Minimal resolver flip reproduction
+        shell: bash
+        run: |
+          set +e
+          sw_vers; ls -la /opt/homebrew/bin/python3; readlink -f /opt/homebrew/bin/python3
+          probe() {
+            label="pw-repro-$RANDOM-$$"; name="$label.local"
+            /usr/bin/dns-sd -lo -P "$label" _pwconfine._udp local 9 "$name" 192.0.2.7 > /dev/null 2>&1 &
+            reg=$!; sleep 2
+            hb=0; ub=0
+            for i in 1 2 3; do
+              perl -e 'alarm 5; exec @ARGV' -- /opt/homebrew/bin/python3 -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "$name" >/dev/null 2>&1 && hb=$((hb+1))
+              perl -e 'alarm 5; exec @ARGV' -- /usr/bin/python3 -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "$name" >/dev/null 2>&1 && ub=$((ub+1))
+            done
+            kill $reg; wait $reg 2>/dev/null
+            echo "PROBE trigger=${{ matrix.trigger }} after=$1 homebrew=$hb/3 usrbin=$ub/3"
+          }
+          probe start
+          app="$(dirname "$(dirname "$(readlink -f /opt/homebrew/bin/python3)")")/Resources/Python.app"
+          echo "python app: $app"; ls -d "$app"
+          case "${{ matrix.trigger }}" in
+            none) sleep 20 ;;
+            spindump)
+              /opt/homebrew/bin/python3 -c 'import time; time.sleep(30)' & py=$!; sleep 2
+              sudo spindump "$py" 1 10 -file "$RUNNER_TEMP/py.spindump" -noProcessingWhileSampling; kill $py; wait $py
+              sleep 15 ;;
+            sandbox-violation)
+              sandbox-exec -p '(version 1)(allow default)(deny file-read-data (literal "/private/etc/hosts"))' /opt/homebrew/bin/python3 -c 'open("/etc/hosts")'
+              sleep 15 ;;
+            lsregister)
+              /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+              sleep 15 ;;
+          esac
+          probe "${{ matrix.trigger }}"
+          sudo log show --last 10m --style compact --predicate 'process == "spindump" OR process == "sandboxd" OR (process == "nehelper" AND eventMessage CONTAINS "installed")' | grep -iE 'python|installed|regist|sandbox' | head -60
+          true
+
   confinement:
     runs-on: macos-15
     timeout-minutes: 240
@@ -398,15 +443,19 @@ jobs:
           lsdump() { "$LSREG" -dump 2>/dev/null | grep -B2 -A14 'identifier: *org.python.python' | grep -E '^(path|identifier|bundle|reg date|flags)' > "$GITHUB_WORKSPACE/bisect-ls-$1.log"; echo "LS $1 entries=$(grep -c '^path' "$GITHUB_WORKSPACE/bisect-ls-$1.log")" | tee -a "$GITHUB_WORKSPACE/bisect.log"; }
           lsdump start
           probe start
-          date '+%Y-%m-%d %H:%M:%S' > "$RUNNER_TEMP/flipstart"
-          shapes=("alone" "after a native read" "pipeline stage" "subshell" "background job" "second launch" "from a subdirectory")
+          date '+%Y-%m-%d %H:%M:%S' > "$RUNNER_TEMP/flipstart"; touch -t "$(date +%Y%m%d%H%M.%S)" "$RUNNER_TEMP/flipstart"
+          shapes=("alone" "alone" "after a native read")
+          n=0
           for shape in "${shapes[@]}"; do
+            n=$((n+1))
             rx="^TestProgramLaunchReadsTheBytesNativeReadsServe\$/^$(echo "$shape" | sed 's/ /_/g')\$"
-            ./task test:full -- ./internal/app -run "$rx" -count=1 > "$GITHUB_WORKSPACE/bisect-shape-$(echo "$shape" | tr ' ' _).log" 2>&1
+            ./task test:full -- ./internal/app -run "$rx" -count=1 > "$GITHUB_WORKSPACE/bisect-shape-$n-$(echo "$shape" | tr ' ' _).log" 2>&1
             echo "shape $shape exit=$?" | tee -a "$GITHUB_WORKSPACE/bisect.log"
-            probe "$shape"
-            lsdump "$(echo "$shape" | tr ' ' _)"
+            probe "$n $shape"
+            lsdump "$n-$(echo "$shape" | tr ' ' _)"
           done
+          sudo log show --start "$(cat "$RUNNER_TEMP/flipstart")" --style compact --predicate 'process == "spindump" OR process == "sandboxd" OR process == "ReportCrash" OR process == "osanalyticshelper" OR (process == "kernel" AND eventMessage CONTAINS[c] "sandbox")' > "$GITHUB_WORKSPACE/bisect-spindump.log" 2>&1
+          { sudo ls -la /Library/Logs/DiagnosticReports "$HOME/Library/Logs/DiagnosticReports"; for f in $(sudo find /Library/Logs/DiagnosticReports "$HOME/Library/Logs/DiagnosticReports" -newer "$RUNNER_TEMP/flipstart" -type f 2>/dev/null); do echo "=== $f"; sudo head -80 "$f"; done; } > "$GITHUB_WORKSPACE/bisect-reports.log" 2>&1
           sudo log show --start "$(cat "$RUNNER_TEMP/flipstart")" --style compact --predicate 'process == "lsd" OR process == "nehelper" OR subsystem == "com.apple.launchservices"' 2>&1 | grep -i -E 'python|install|regist' | head -400 > "$GITHUB_WORKSPACE/bisect-lsd.log"
           sudo log show --last 3h --style compact --predicate 'process == "nehelper" OR process == "nesessionmanager" OR (process == "mDNSResponder" AND eventMessage CONTAINS[c] "python")' > "$GITHUB_WORKSPACE/bisect-ne.log" 2>&1
           tccdb=/Library/Application\ Support/com.apple.TCC/TCC.db
