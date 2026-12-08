@@ -91,10 +91,17 @@ def engine_work_reads():
     reads = iter(range(1, 1 << 20))
 
     def read(_app):
-        index = next(reads)
-        return {'sequence': index, 'goroutines': 20, **dict.fromkeys(performance.ENGINE_WORK_COUNTS, 0),
-                'store_statements': 10 * index}
+        return engine_work_read(next(reads))
     return read
+
+
+def engine_work_read(index):
+    """One snapshot read: the reference loop wakes once per read and runs its ten declared store statements."""
+    reference = performance.PERIODIC_REFERENCE
+    return {'sequence': 10 * index, 'goroutines': 20, 'counters': {'store_statements_by_loop': {reference: 10 * index}},
+            'periodic_wakes': {reference: index}, 'periodic_period_ms': {reference: 1000},
+            'periodic_peak_instances': {reference: 1}, 'periodic_statements_per_wake': {reference: 10},
+            **dict.fromkeys(performance.ENGINE_WORK_COUNTS, 0), 'store_statements': 10 * index}
 
 
 def window_wakeups(*bounds, samples=31):
@@ -111,7 +118,7 @@ class ResourceSampleTests(unittest.TestCase):
         return [{'at_monotonic': (offset + index) * elapsed, 'rss_bytes': rss(offset + index), 'cpu_ticks': 10 * (offset + index),
                  'context_switches': 3 * (offset + index), 'identity': IDENTITY} for index in range(count)]
 
-    def probe(self, rows, app=None, recovery=None, wakeups=(0, 300, 1000, 1300), soak=None):
+    def probe(self, rows, app=None, recovery=None, wakeups=(0, 300, 1000, 1300), soak=None, work=None):
         app = installed_app() if app is None else app
         recovery = self.rows(offset=100) if recovery is None else recovery
         soak = {'samples': [dict(rows[-1], desktop_tree_rss_bytes=rows[-1]['rss_bytes'])], 'turns': 3,
@@ -121,7 +128,7 @@ class ResourceSampleTests(unittest.TestCase):
                 patch.object(performance, 'InstalledApp', return_value=app), \
                 patch.object(performance, 'resources', side_effect=rows + recovery) as observe, \
                 patch.object(performance, 'thread_wakeups', side_effect=window_wakeups(*wakeups)), \
-                patch.object(performance, 'engine_work', side_effect=engine_work_reads()), \
+                patch.object(performance, 'engine_work', side_effect=work or engine_work_reads()), \
                 patch.object(performance.work_snapshot, 'enable_snapshot', return_value=None), \
                 patch.object(performance, 'tree_wakeups', side_effect=[value * 2 for value in wakeups]), \
                 patch.object(performance, '_mixed_soak', return_value=soak) as mixed, \
@@ -161,12 +168,20 @@ class ResourceSampleTests(unittest.TestCase):
         facts = self.probe(self.rows(), recovery=self.rows(rss=lambda index: 140 << 20, offset=100))[0]
         self.assertEqual(facts['failures'], [{'metric': 'rss_growth_bytes', 'measured': 40 << 20, 'absolute_limit': 16 << 20}])
 
-    def test_idle_cpu_and_wakeups_beyond_the_declared_ceilings_are_failures(self):
-        facts = self.probe(self.rows(), wakeups=(0, 3000, 3000, 3300))[0]
-        self.assertEqual(facts['failures'], [{'metric': 'idle.engine_wakeups_per_second', 'measured': 100.0, 'absolute_limit': 50.0}])
+    def test_idle_rates_are_evidence_and_idle_counted_work_is_the_failure(self):
         busy = [dict(row, cpu_ticks=30 * index) for index, row in enumerate(self.rows())]
-        facts = self.probe(busy)[0]
-        self.assertEqual(facts['failures'], [{'metric': 'idle.engine_cpu_percent', 'measured': 30.0, 'absolute_limit': 20.0}])
+        facts = self.probe(busy, wakeups=(0, 3000, 3000, 3300))[0]
+        self.assertEqual(facts['failures'], [])
+        self.assertEqual((facts['idle']['engine_wakeups_per_second'], facts['idle_cpu_percent']), (100.0, 30.0))
+
+        def working(reads=iter(range(1, 1 << 20))):
+            # The idle window's second read carries one unit of work beyond its store statements.
+            def read(_app):
+                index = next(reads)
+                return {**engine_work_read(index), 'sequence': 10 * index + (index >= 2)}
+            return read
+        facts = self.probe(self.rows(), work=working())[0]
+        self.assertEqual([failure['metric'] for failure in facts['failures']], ['idle.counted_work'])
 
     def test_per_turn_work_growth_and_busy_recovery_are_failures_in_counts(self):
         rows = self.rows()

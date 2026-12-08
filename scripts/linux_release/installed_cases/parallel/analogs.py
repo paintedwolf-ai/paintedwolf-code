@@ -23,7 +23,7 @@ CAUSE_ANALOGS = {
                        'blocking-waits-before-publication': 'engine_work'},
     'search_result_ms': {'repeated-queries-per-entry': 'engine_work',
                          'polling-instead-of-a-result-event': 'engine_work'},
-    'scan_complete_ms': {'queueing-or-lease-waits-between-scanners': 'engine_work'},
+    'scan_complete_ms': {'queueing-or-lease-waits-between-scanners': 'lease_bounds'},
 }
 # Causes no host fact can show yet.
 OPEN_CAUSES = {
@@ -71,7 +71,8 @@ def engine_work(opened: dict, finished: dict, searches: list, root_id: str) -> d
     """Counted engine work: from project open to scan finished, per search, and since engine start."""
     return {'root_id': root_id, 'workload': work_snapshot.between(opened, finished),
             'searches': [work_snapshot.between(before, after) for before, after in searches],
-            'since_start': finished['counters']}
+            'since_start': finished['counters'], 'finished': {'counters': finished['counters'],
+                                                              'gauges': finished['gauges']}}
 
 
 def judge(result: dict) -> list[dict]:
@@ -101,7 +102,9 @@ def judge(result: dict) -> list[dict]:
         failures.extend(work_snapshot.judge_index(work['workload'], work['root_id']))
         for index, searched in enumerate(work['searches']):
             failures.extend(work_snapshot.judge_search(searched, index))
-        failures.extend(work_snapshot.judge_scan(work['workload']))
+        failures.extend(work_snapshot.judge_claims(work['workload']))
+        if work_snapshot.lease_bounds_read(work['finished']):
+            failures.extend(work_snapshot.judge_scan(work['workload'], work['finished']))
         failures.extend(work_snapshot.judge_startup(work['since_start']))
     ledger = result.get('scan_ledger')
     if ledger is not None:
@@ -130,6 +133,8 @@ def covered(result: dict) -> dict:
         'scan_ledger': result.get('scan_ledger') is not None,
         'engine_work': result.get('engine_work') is not None
                        and len(result['engine_work']['searches']) == len(workload.SEARCH_TARGETS),
+        'lease_bounds': result.get('engine_work') is not None
+                        and work_snapshot.lease_bounds_read(result['engine_work']['finished']),
     }
 
 

@@ -19,12 +19,13 @@ CEILINGS = {'index_ready_ms': 2000.0, 'search_result_ms': 1000.0, 'scan_complete
 ONE_SEARCH = {'api_requests': {'search': 1}, 'search': {'queries': 1}}
 COUNTED = {**SETTLED, 'engine_work': {
     'root_id': 'root-1', 'searches': [ONE_SEARCH] * 5, 'since_start': {'startup_tasks': {'boot-recovery': 1}},
+    'finished': {'counters': {'broker_released': {}}, 'gauges': {'broker_capacity': {'cpu': 2}}},
     'workload': {'catalog_walks_started': {'root-1': 1}, 'catalog_walks_completed': {'root-1': 1},
                  'catalog_walks_full': {'root-1': 1}, 'api_requests': {'getProjectSourceIndex': 3}}}}
 
 
 def snapshot(sequence, **counters):
-    return {'sequence': sequence, 'goroutines': 9, 'counters': {'runtime': {}, **counters}}
+    return {'sequence': sequence, 'goroutines': 9, 'counters': {'runtime': {}, **counters}, 'gauges': {}}
 
 
 class Clock:
