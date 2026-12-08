@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginework"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -30,8 +31,8 @@ func TestEngineWorkCountsWorkBetweenReads(t *testing.T) {
 	go close(done)
 	<-done
 	after := read()
-	if before.Format != engineWorkFormat || after.Format != engineWorkFormat {
-		t.Fatalf("format %d then %d, want %d", before.Format, after.Format, engineWorkFormat)
+	if before.Format != enginework.Format || after.Format != enginework.Format {
+		t.Fatalf("format %d then %d, want %d", before.Format, after.Format, enginework.Format)
 	}
 	if before.Gauges["runtime"]["goroutines"] <= 0 {
 		t.Fatalf("goroutines gauge %d", before.Gauges["runtime"]["goroutines"])

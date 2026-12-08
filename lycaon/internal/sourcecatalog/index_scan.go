@@ -29,7 +29,7 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 	if err := s.policy.scope.Err(); err != nil {
 		return err
 	}
-	catalogWalksStarted.Inc(s.root.Path)
+	catalogWalksStarted.Inc(s.root.ID)
 	full, changed := s.takeWork()
 	db, root, releaseResources, err := s.acquireIndex(ctx)
 	if err != nil {
@@ -59,7 +59,7 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 	return w.finish(ctx, epoch)
 }
 
-// Index walks per canonical root: passes started, passes that covered the
+// Index walks per root ID: passes started, passes that covered the
 // whole tree, and passes that published a complete generation.
 var (
 	catalogWalksStarted   = workcount.For("catalog_walks_started")
@@ -208,7 +208,7 @@ func (w *indexWalk) prepare(ctx context.Context, full bool, changed []string) er
 	wholeTree := full || !valid || (!resumed && len(paths) == 0)
 	if wholeTree {
 		paths = []string{"."}
-		catalogWalksFull.Inc(w.store.root.Path)
+		catalogWalksFull.Inc(w.store.root.ID)
 	}
 	w.covering = !wholeTree && !resumed
 	if !resumed {
@@ -406,7 +406,7 @@ func (w *indexWalk) finish(ctx context.Context, epoch repochange.Epoch) error {
 	}
 	// Checkpoint once per completed walk: a partial index publishes many times.
 	truncateTreeWAL(ctx, w.store.file)
-	catalogWalksCompleted.Inc(w.store.root.Path)
+	catalogWalksCompleted.Inc(w.store.root.ID)
 	return nil
 }
 

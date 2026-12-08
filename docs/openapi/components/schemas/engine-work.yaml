@@ -4,7 +4,11 @@ components:
       x-go-generate: true
       description: >-
         Named counts of work the engine started since it began, grouped by
-        family. A caller compares two reads to count the work between them;
+        family. The engine serves it over the API and, when the profile's
+        `settings.yaml` sets `diagnostics.work_snapshot: true`, keeps the same
+        document in the owner-only runtime file `engine-work.json` in the
+        profile directory, rewritten once per batch of counted changes. A
+        caller compares two reads to count the work between them;
         the counts do not depend on how long that took. New names may appear
         in any subsystem without a format change; `format` advances only when
         an existing name changes meaning or a name is removed.
@@ -12,6 +16,7 @@ components:
       additionalProperties: false
       required:
       - format
+      - sequence
       - counters
       - gauges
       properties:
@@ -20,6 +25,15 @@ components:
           type: integer
           format: int64
           minimum: 1
+        sequence:
+          description: >-
+            Increments counted across every family since the engine started.
+            A document with a higher sequence reflects more counted work;
+            runtime and store values are read with the document and do not
+            advance it.
+          type: integer
+          format: int64
+          minimum: 0
         counters:
           description: >-
             Monotonic counts by family, then by counter name or label value. A
@@ -32,7 +46,7 @@ components:
             `catalog_write_admissions` (acquired, waited). Families keyed by
             label value: `api_requests` by operation ID;
             `catalog_walks_started`, `catalog_walks_full` and
-            `catalog_walks_completed` by canonical root path; `broker_acquired`
+            `catalog_walks_completed` by source root ID; `broker_acquired`
             and `broker_waited` by background resource; `startup_tasks`,
             `background_runner_starts` and `background_runner_attempts` by
             task name; and `model_discovery_fetches`,

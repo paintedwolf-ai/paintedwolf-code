@@ -62,6 +62,7 @@ var serveRunnerOrder = []string{
 	"history-retention",
 	"debug-retention",
 	"worker-branch-retention",
+	"work-snapshot",
 }
 
 func (a *ServeApp) registerRunner(name string, run func(context.Context) error) {
