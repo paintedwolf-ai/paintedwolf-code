@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import type { MessageRole } from "../api/types.ts";
 
-// Reads wire values from their owners, the OpenAPI vocabulary and schema files;
+// Reads wire values from their defining files, the OpenAPI vocabulary and schema;
 // it defines none of its own.
 const OPENAPI = join(import.meta.dirname, "../../../docs/openapi");
 
