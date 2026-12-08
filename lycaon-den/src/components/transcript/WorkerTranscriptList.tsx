@@ -7,7 +7,6 @@ import type { TranscriptSeam } from "../../chat/transcript/layout/transcript-spa
 import {
   createTranscriptDisclosureStore,
   TranscriptDisclosureProvider,
-  type TranscriptDisclosureStore,
 } from "../../chat/transcript/presentation/disclosure-state.tsx";
 import type { reviewTurnsByAssistant } from "../../chat/transcript/presentation/review-turns.ts";
 import type { DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
@@ -50,23 +49,25 @@ export type WorkerTranscriptListProps = {
 };
 
 export function WorkerTranscriptList(props: WorkerTranscriptListProps) {
-  const workerDisclosures = createMemo(() => {
-    void props.sessionId;
-    void props.branchJobId;
-    return createTranscriptDisclosureStore();
-  });
+  // Disclosure state belongs to the worker's child session (its transcript key), so a
+  // round's job or a refreshed row keeps it; another session gets its own.
+  const workerSession = createMemo(
+    () => ({ id: props.sessionId?.trim() ?? "" }),
+    { equals: (a, b) => a.id === b.id },
+  );
 
   return (
-    <Show when={workerDisclosures()} keyed>
-      {(disclosures) => <WorkerTranscriptListScope {...props} disclosures={disclosures} />}
+    <Show when={workerSession()} keyed>
+      {(_session) => <WorkerTranscriptListScope {...props} />}
     </Show>
   );
 }
 
-function WorkerTranscriptListScope(props: WorkerTranscriptListProps & { disclosures: TranscriptDisclosureStore }) {
+function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
+  const disclosures = createTranscriptDisclosureStore();
   onCleanup(() => props.workerListRef?.(undefined));
   return (
-    <TranscriptDisclosureProvider value={props.disclosures}>
+    <TranscriptDisclosureProvider value={disclosures}>
       <ArtifactDedupProvider placements={props.artifactPlacements}>
         <div
           role="list"
