@@ -8,8 +8,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// PhaseEntryPrompt identifies the revision whose manifest requests a coordinator turn on entry.
+type PhaseEntryPrompt struct {
+	RunID    string
+	PhaseID  string
+	Revision int64
+}
+
 // Envelope carries emit-time kick data.
 type Envelope struct {
+	PhaseEntryPrompt *PhaseEntryPrompt
 	// Subject names the job, leg, scan, or process the fact is about.
 	Subject                 string
 	CompletedAt             *time.Time
