@@ -25,7 +25,7 @@ export type ResolvedWorkerBufferFacts = {
   workerChangeKnown?: boolean;
 };
 
-export type WorkerRestoreReport = {
+type WorkerRestoreReport = {
   unavailableFiles: string[];
   substitutedFiles: string[];
 };
