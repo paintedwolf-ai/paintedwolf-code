@@ -125,6 +125,20 @@ export function workerWorkspacesForProject(projectId: string): WorkerWorkspaceDe
     .filter((ws): ws is WorkerWorkspaceDescriptor => ws != null);
 }
 
+export type WorkerWorkspaceOwner = { recordId?: string; jobId: string };
+
+/** The workspace bound to a worker, once a Files view has listed it. */
+export function workerWorkspaceForWorker(
+  projectId: string,
+  owner: WorkerWorkspaceOwner,
+): WorkerWorkspaceDescriptor | undefined {
+  const recordId = owner.recordId?.trim();
+  const jobId = owner.jobId.trim();
+  return workerWorkspacesForProject(projectId).find(
+    (ws) => (recordId && ws.worker_record_id === recordId) || ws.binding_job_id === jobId,
+  );
+}
+
 export function workerWorkspaceDescriptor(
   projectId: string,
   workspaceKey: string | undefined,

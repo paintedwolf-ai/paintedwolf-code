@@ -29,6 +29,7 @@ import { pushProjectJump } from "../components/project-files-jump-bridge.ts";
 import { type DirtyGuardResult } from "../commands/project-files-lifecycle.ts";
 import { fileDisplayName, type FileBufferKey } from "../components/project-files-model.ts";
 import { onProjectFilesRevealRequest, takeProjectFilesRevealRequest } from "../tree/project-files-reveal.ts";
+import { workerWorkspacesForProject } from "../source/worker-workspaces.ts";
 import { setFilesStagePaneMode } from "../review/review-pane.ts";
 import { deletedPathsInScope } from "../tree/scope-resolution.ts";
 
@@ -85,6 +86,7 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     if (req) revealInTree(req.rootId, req.path, req.isDir, req.workspaceKey);
   };
   onCleanup(onProjectFilesRevealRequest(applyPendingTreeReveal));
+  createEffect(() => workerWorkspacesForProject(props.projectId), () => applyPendingTreeReveal());
   const browse = async (rootId: string, dir: string) => {
     const c = client();
     if (!c) throw new Error("Sidecar is not connected.");
