@@ -32,8 +32,11 @@ counters, detectors, and delivery.
 The [engine declaration](../lycaon/config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml)
 carries the published anchor profile map (`profile_map`, validated against
 `oar-profile.schema.json`) together with everything the engine declares before a
-rule compiles: the profiles it claims, its host anchors, every `paintedwolf.*`
-host fact with its type, the detectors it resolves, and its limits.
+rule compiles: the profiles it claims, its host anchors and the lifecycle stage
+of each, every `paintedwolf.*` host fact with its type, the detectors it
+resolves, and its limits. Detectors publish only the content-safety profile's
+facts; a finding naming any other fact is refused. A fact provider is
+registered under the fact's published name, and an undeclared name is refused.
 
 ## Why rules are separate from host code
 

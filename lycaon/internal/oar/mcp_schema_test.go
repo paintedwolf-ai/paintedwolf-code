@@ -2,9 +2,12 @@ package oar
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/mcp/bindings"
+	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 )
@@ -191,6 +194,29 @@ func TestMCPResultMembersReadByType(t *testing.T) {
 	for _, condition := range []string{`mcp_field_int("ratio") == 3`, `mcp_field_int("label") == 3`, `mcp_field_bool("count")`} {
 		if _, err := EvaluateCondition(condition, gc); err == nil {
 			t.Errorf("%s read a member of another type", condition)
+		}
+	}
+}
+
+// A rule needs the schema step exactly when it reads a value the step
+// produces: an MCP profile fact whose published value follows the schema
+// result, or an MCP profile function.
+func TestMCPSchemaNeedFollowsSchemaOutputs(t *testing.T) {
+	without := activation(NewGuardContext())
+	schemaGC := NewGuardContext()
+	schemaGC.MCP.MCPSchemaMatched = true
+	schemaGC.MCP.MCPFields = map[string]any{"k": true}
+	with := activation(schemaGC)
+	mcp := oarcore.StandardProfiles()[oarcopy.ProfileMCP]
+	for name := range mcp.Facts {
+		reads := !reflect.DeepEqual(without[name], with[name])
+		if got := rulesNeedMCPSchema([]*Rule{{When: name + " == " + name}}); got != reads {
+			t.Errorf("rule reading %s needs schema = %v, its value follows the schema = %v", name, got, reads)
+		}
+	}
+	for name := range mcp.Functions {
+		if !rulesNeedMCPSchema([]*Rule{{When: name + `("k") == ` + name + `("k")`}}) {
+			t.Errorf("rule calling %s does not apply the schema it reads", name)
 		}
 	}
 }
