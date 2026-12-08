@@ -20,11 +20,12 @@ import (
 type RepoSetCache struct {
 	ttl      time.Duration
 	now      func() time.Time
-	discover func(context.Context, []projectroot.RootRef) []RepoRef
+	probe    toplevelProbe
 
 	mu         sync.Mutex
 	entries    map[repoSetKey]*repoSetCacheEntry
 	refreshing map[string]struct{}
+	toplevels  map[rootKey]rootToplevel
 	group      singleflight.Group
 }
 
@@ -62,9 +63,10 @@ func NewRepoSetCache(ttl time.Duration, opts ...RepoSetCacheOption) *RepoSetCach
 	c := &RepoSetCache{
 		ttl:        ttl,
 		now:        time.Now,
-		discover:   DiscoverRepos,
+		probe:      probeToplevel,
 		entries:    make(map[repoSetKey]*repoSetCacheEntry),
 		refreshing: make(map[string]struct{}),
+		toplevels:  make(map[rootKey]rootToplevel),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -128,17 +130,14 @@ func (c *RepoSetCache) revalidate(
 }
 
 // GetOrLoad shares discovery when the generation or TTL invalidates the cache.
+// Regrouping reuses each root's settled repository, so it does not run git.
 func (c *RepoSetCache) GetOrLoad(ctx context.Context, projectID string, rootsGeneration int, roots []projectroot.RootRef) []RepoRef {
 	if c == nil {
 		return DiscoverRepos(ctx, roots)
 	}
-	discover := c.discover
-	if discover == nil {
-		discover = DiscoverRepos
-	}
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return discover(ctx, roots)
+		return DiscoverRepos(ctx, roots)
 	}
 
 	key := repositorySetKey(projectID, roots)
@@ -151,7 +150,7 @@ func (c *RepoSetCache) GetOrLoad(ctx context.Context, projectID string, rootsGen
 		if hit, ok := c.lookup(key, rootsGeneration); ok {
 			return hit, nil
 		}
-		repos := discover(ctx, roots)
+		repos := c.discover(ctx, projectID, roots)
 		built := c.now()
 		c.mu.Lock()
 		c.entries[key] = &repoSetCacheEntry{
