@@ -13,7 +13,11 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
-type documentedKey struct{ section, subsection, variable string }
+type documentedKey struct {
+	section, subsection, variable string
+	// anyVariable marks a documented section.* or section.<name>.* family.
+	anyVariable bool
+}
 
 // documentedGitConfigKeys reads the bundled Git's own list of config keys, with a sample name in
 // place of each documented placeholder.
@@ -31,6 +35,7 @@ func documentedGitConfigKeys(t *testing.T) []documentedKey {
 			key.subsection = line[first+1 : last]
 		}
 		if strings.HasPrefix(key.variable, "<") || key.variable == "*" {
+			key.anyVariable = key.variable == "*"
 			key.variable = "sampleVariable"
 		}
 		if strings.HasPrefix(key.subsection, "<") {
@@ -159,20 +164,27 @@ func TestPrivateGitConfigAllowlistNamesDocumentedKeys(t *testing.T) {
 	testutil.FailErr(t, "load allowlist", err)
 	documented := map[string]bool{}
 	for _, k := range documentedGitConfigKeys(t) {
-		flat := strings.ToLower(k.section + "." + k.variable)
-		if k.subsection != "" {
-			documented["sub:"+flat] = true
-		} else {
-			documented[flat] = true
+		variable := k.variable
+		if k.anyVariable {
+			variable = "*"
 		}
+		flat := strings.ToLower(k.section + "." + variable)
+		if k.subsection != "" {
+			flat = "sub:" + flat
+		}
+		documented[flat] = true
+	}
+	isDocumented := func(prefix, key string) bool {
+		section, _, _ := strings.Cut(key, ".")
+		return documented[prefix+key] || documented[prefix+section+".*"]
 	}
 	for key := range allowed.plain {
-		if !documented[key] {
+		if !isDocumented("", key) {
 			t.Errorf("allowlisted key %s is not documented by the bundled Git", key)
 		}
 	}
 	for key := range allowed.subsections {
-		if !documented["sub:"+key] {
+		if !isDocumented("sub:", key) {
 			t.Errorf("allowlisted key %s with a subsection is not documented by the bundled Git", key)
 		}
 	}
