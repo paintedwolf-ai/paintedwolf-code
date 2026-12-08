@@ -235,16 +235,20 @@ type ua06Harness struct {
 	readDenyPaths []string
 }
 
-// catalogOperationRegistry offers every cataloged command operation, as the app does, so
-// a program stage runs under its catalog identity.
-func catalogOperationRegistry(t *testing.T) *tools.DefaultRegistry {
+// ua06HandlerTools are the entries the UA06 harness registers as handlers.
+var ua06HandlerTools = []string{"command", "http_request"}
+
+// catalogOperationRegistry offers every cataloged command operation, as the
+// app does, so a program stage runs under its catalog identity. Tools the
+// caller registers as handlers are left for it.
+func catalogOperationRegistry(t *testing.T, handlers ...string) *tools.DefaultRegistry {
 	t.Helper()
 	registry := tools.NewDefaultRegistry()
 	programs, err := commandprogram.CatalogNativePrograms()
 	testutil.FailErr(t, "catalog native programs", err)
 	offered := map[string]bool{}
 	for _, p := range programs {
-		if p.Tool == "" || offered[p.Tool] || !toolcontract.IsCommandOperation(p.Tool) {
+		if p.Tool == "" || offered[p.Tool] || slices.Contains(handlers, p.Tool) || !toolcontract.IsCommandOperation(p.Tool) {
 			continue
 		}
 		offered[p.Tool] = true
@@ -287,7 +291,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 		CommandEffects: allEffects,
 	})
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), profiles)
-	registry := catalogOperationRegistry(t)
+	registry := catalogOperationRegistry(t, ua06HandlerTools...)
 	executor := toolexecution.NewExecutor(
 		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate),
 		registry,
@@ -542,7 +546,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 					args["command"] = fmt.Sprintf("f() { %s; }; f", inner)
 				}
 				// The stage runs as the identity the harness registry admits.
-				loweredTool = catalogOperationRegistry(t).ProgramStageTool(prog.Tool, prog.Command)
+				loweredTool = catalogOperationRegistry(t, ua06HandlerTools...).ProgramStageTool(prog.Tool, prog.Command)
 				if loweredTool != "" && loweredTool != toolName {
 					policyIdentities = append(policyIdentities, loweredTool)
 				}
