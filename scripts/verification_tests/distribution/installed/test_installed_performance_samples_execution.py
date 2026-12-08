@@ -29,8 +29,9 @@ def installed_app(complete=True, limit=False, streams=None):
 
 
 class StartSampleTests(unittest.TestCase):
-    def measure(self, app, step=0.5):
+    def measure(self, app, step=0.5, serving=lambda pid: IDENTITY):
         with patch.object(performance, 'InstalledApp', return_value=app) as launches, \
+                patch.object(performance, 'process_identity', side_effect=serving), \
                 patch.object(performance, 'launch_limits', return_value=LAUNCH_LIMITS), \
                 patch('linux_release.installed_cases.desktop_ui.interactive_window', return_value={'window': 'main'}) as window, \
                 patch.object(performance.time, 'monotonic', Clock(step)):
@@ -53,6 +54,16 @@ class StartSampleTests(unittest.TestCase):
         self.assertEqual(facts['cache_state'], 'uncontrolled')
         self.assertEqual(facts['remaining_requirements'], ['boot-bound-cold-launch'])
         self.assertEqual(streams, {'app-stdout': b'out' * 20, 'app-stderr': b'err' * 20})
+
+    def test_an_engine_replaced_or_gone_before_the_window_is_interactive_is_a_respawn(self):
+        replaced = {**IDENTITY, 'start_time_ticks': 10}
+        for serving in (lambda pid: replaced, FileNotFoundError):
+            with self.subTest(serving=serving):
+                facts, _, _, _ = self.measure(installed_app(), serving=serving)
+                self.assertEqual(facts['failures'][:2], [{'analog': 'restart.engine-respawned', 'sample_index': 0},
+                                                         {'analog': 'restart.engine-respawned', 'sample_index': 1}])
+                self.assertEqual(len(facts['failures']), 20)
+                self.assertEqual(facts['open_causes'], performance.START_OPEN_CAUSES)
 
     def test_every_restart_beyond_the_warm_ceiling_is_a_failure(self):
         facts, _, _, _ = self.measure(installed_app(), step=60.0)

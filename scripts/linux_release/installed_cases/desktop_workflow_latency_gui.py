@@ -29,8 +29,15 @@ from .ui_adapter import GuiToolTurn
 from .workflow import ToolTurn
 
 WORKFLOW_LATENCY_SAMPLES = 3
+# Wall-clock ceilings stay in force while the causes in OPEN_CAUSES have no analog (decision 271).
 MAX_SESSION_PREPARE_MS = 30_000.0
 MAX_PROMPT_SETTLE_MS = 60_000.0
+# A one-tool turn costs one model request that emits the call and one that completes after its result.
+MODEL_REQUESTS_PER_TURN = 2
+OPEN_CAUSES = {
+    "session.prepare": ("redundant-provider-discovery", "polling-instead-of-events", "blocking-waits"),
+    "prompt.settle": ("polling-instead-of-events", "extra-transcript-renders", "blocking-waits"),
+}
 
 
 def _distribution(values: list[float]) -> dict:
@@ -68,6 +75,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
     app = InstalledApp(binding)
     samples: dict[str, list[float]] = {"session.prepare": [], "prompt.settle": []}
     witnesses: list[dict] = []
+    turn_work: list[dict] = []
     failures: list[dict] = []
     window: dict | None = None
     via_gui = True
@@ -121,6 +129,15 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
                                     })
                                     break
                                 witnesses.append(dict(turn.observations))
+                            work = {"model_requests": len(provider.observations),
+                                    "completed_requests": sum(1 for row in provider.observations if row["completed"]),
+                                    "discovery_requests": len(provider.discovery_observations),
+                                    "provider_errors": list(provider.errors)}
+                            turn_work.append(work)
+                            if (work["model_requests"] != MODEL_REQUESTS_PER_TURN or work["completed_requests"] != 1
+                                    or work["provider_errors"]):
+                                failures.append({"analog": "prompt.settle.redundant-model-requests",
+                                                 "sample_index": index, **work})
 
                     if not failures:
                         post_health = app.request("GET", "/health")
@@ -162,6 +179,8 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
         "workload": "deterministic-local-provider-command",
         "measurements_ms": measurements,
         "samples_ms": samples,
+        "turn_work": turn_work,
+        "open_causes": OPEN_CAUSES,
         "witnesses": witnesses,
         "failures": failures,
         "sub_assertions": sub_assertions,

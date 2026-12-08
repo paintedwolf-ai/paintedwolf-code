@@ -66,8 +66,13 @@ class _FakeApp:
 
 
 class _FakeProvider:
+    # Model requests the next fixture records: the call emission, then the completion after its result.
+    requests = ({"completed": False}, {"completed": True})
+
     def __init__(self, *args, **kwargs):
-        pass
+        self.observations = [dict(row) for row in self.requests]
+        self.discovery_observations = [{"path": "/v1/model/info"}]
+        self.errors = []
 
     def __enter__(self):
         return self
@@ -169,6 +174,9 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             self.assertNotIn("GUI-responsiveness", obs["remaining_requirements"])
             self.assertEqual(obs["measurements_ms"]["session.prepare"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
             self.assertEqual(obs["measurements_ms"]["prompt.settle"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
+            self.assertEqual(obs["turn_work"], [{"model_requests": 2, "completed_requests": 1,
+                                                 "discovery_requests": 1, "provider_errors": []}] * 3)
+            self.assertEqual(obs["open_causes"], {key: list(value) for key, value in wlg.OPEN_CAUSES.items()})
 
             # Standalone private API fallback selects ToolTurn
             res_api, doc_api, _ = self._execute(
@@ -181,6 +189,15 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
                 "unverified", doc_api["observations"]["sub_assertions"]["protected_gui_workflow_turn_latency"]
             )
             self.assertIn("GUI-responsiveness", doc_api["observations"]["remaining_requirements"])
+
+    def test_a_repeated_model_request_fails_the_turn_inside_its_ceiling(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(_FakeProvider, "requests", ({"completed": False},) * 2 + ({"completed": True},)):
+            res, doc, _ = self._execute(Path(tmp), step_sec=0.05)
+        self.assertEqual(res["status"], "failed")
+        self.assertEqual(doc["observations"]["failures"][0], {
+            "analog": "prompt.settle.redundant-model-requests", "sample_index": 0, "model_requests": 3,
+            "completed_requests": 1, "discovery_requests": 1, "provider_errors": []})
 
     def test_broken_app_negative_controls_fail_closed_through_performance_execute_with_streams(self):
         with tempfile.TemporaryDirectory() as tmp:
