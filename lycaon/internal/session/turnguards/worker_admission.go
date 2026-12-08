@@ -97,9 +97,10 @@ func (m *Service) resolveTaskIdentity(ctx context.Context, sess *api.Session, ar
 	if reject == nil {
 		return identity, err
 	}
-	ctx = curationctx.WithSession(ctx, curationctx.Session{SessionID: sess.ID, ProjectID: sess.ProjectID, OwnerPersonID: sess.OwnerPersonID, Posture: string(sess.Posture), Agent: "coordinator"})
+	// The prompt loop has already placed the caller's own tool profile on ctx.
+	profile := curationctx.SessionFrom(ctx).Agent
 	plane := &toolfeedback.BlockPlane{Pipeline: m.ToolPolicy.Pipeline, Renderer: m.Feedback.Renderer()}
-	if rendered := plane.RejectObservation(ctx, "task", "coordinator", args, reject); rendered != nil {
+	if rendered := plane.RejectObservation(ctx, "task", profile, args, reject); rendered != nil {
 		return identity, rendered
 	}
 	return identity, toolrejection.RenderReject(reject, m.Rejects)
