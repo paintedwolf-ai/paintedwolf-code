@@ -53,11 +53,7 @@ export function WorklogPanel(props: WorklogPanelProps) {
   let paneEl: HTMLDivElement | undefined;
 
   const selectSection = (key: WorklogSectionKey) => {
-    void pinDrawerTranscriptSection({
-      pane: paneEl,
-      sectionKey: key,
-      sectionIndex: WORKLOG_SECTIONS.indexOf(key),
-    });
+    void pinDrawerTranscriptSection(paneEl, key);
   };
 
   return (

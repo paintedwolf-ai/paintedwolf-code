@@ -1,5 +1,6 @@
 import type {
   CitationGrounding,
+  WorkerHistoryRound,
   WorkerSummaryMeta,
   WorkerTask,
 } from "../../api/types.ts";
@@ -116,4 +117,25 @@ export function buildWorkerEvidenceFallbackView(
   return pendingView(jobId, "Verification audit unavailable", [
     "This worker run has no grounding audit on the wire.",
   ]);
+}
+
+/** The result a reviewer round reviewed; the live worker row speaks only for its own job. */
+export function workerRoundReviewedHandle(
+  round: WorkerHistoryRound,
+  worker: WorkerTask,
+): string | undefined {
+  const liveJob = round.worker_id.trim() === worker.id.trim() ? worker : undefined;
+  return round.review_of?.trim() || workerReviewedResultHandle(round.worker_summary, liveJob);
+}
+
+/** Whether the Evidence section has an entry for a round, or for the live job before any round loads. */
+export function workerEvidencePresent(
+  worker: WorkerTask,
+  round: WorkerHistoryRound | undefined,
+): boolean {
+  const meta = round?.worker_summary;
+  const reviewed = round ? workerRoundReviewedHandle(round, worker) : workerReviewedResultHandle(meta, worker);
+  if (reviewed) return true;
+  if (citationGroundingPresent(resolveCitationGrounding(meta, worker))) return true;
+  return Boolean(buildWorkerEvidenceFallbackView(meta, worker, round?.worker_id.trim() || worker.id));
 }

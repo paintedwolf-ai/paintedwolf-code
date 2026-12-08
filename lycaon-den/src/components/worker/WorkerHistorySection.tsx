@@ -7,6 +7,7 @@ import {
   onCleanup,
   type Accessor,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type {
   BoardView,
   WorkerHistoryMessage,
@@ -41,8 +42,8 @@ export function WorkerHistorySection(props: {
   onSelect: () => void;
   onRoundsChange?: (rounds: readonly WorkerHistoryRound[]) => void;
   onMessagesChange?: (messages: readonly WorkerHistoryMessage[]) => void;
-  selectedRoundOrdinal?: Accessor<number | undefined>;
-  onSelectRound?: (ordinal: number) => void;
+  /** Each round entry's actions, drawn inside the entry. */
+  roundActions?: (round: WorkerHistoryRound) => JSX.Element;
 }) {
   const [rounds, setRounds] = createSignal<WorkerHistoryRound[]>([]);
   const [messages, setMessages] = createSignal<WorkerHistoryMessage[]>([]);
@@ -333,6 +334,7 @@ export function WorkerHistorySection(props: {
                           projectId={() => projectId() || undefined}
                         />
                       </Show>
+                      {props.roundActions?.(round)}
                     </li>
                   );
                 }}
