@@ -158,7 +158,7 @@ def parallel_samples_gui(binding: dict) -> dict:
                 with DesktopUI(app) as ui:
                     onboarding = dismiss_first_run_gate(ui)
                 try:
-                    opened_work, work = engine_work.read(), engine_work.read
+                    opened_work, work = engine_work.quiescent_read(), engine_work.quiescent_read
                 except CaseUnavailable as error:
                     unread = str(error)
                 opened = run(app.binding, 'pw', ['open', str(fixture)], timeout=60)

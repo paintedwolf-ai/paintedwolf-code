@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import time
 
 from .records import CaseUnavailable
 
@@ -69,6 +70,30 @@ def read() -> dict:
            for family in gauges.values()):
         raise CaseUnavailable('installed engine reported invalid work gauges')
     return {'sequence': body['sequence'], 'counters': counters, 'gauges': gauges, 'goroutines': goroutines}
+
+
+# A hang backstop for a request that never returns; quiescence itself is a counted fact.
+QUIESCENT_READS = 240
+
+
+def requests_answered(counters: dict) -> bool:
+    """Every request the engine started has returned; event streams are counted apart."""
+    started, completed = counters.get('api_requests') or {}, counters.get('api_requests_completed') or {}
+    return all(completed.get(operation, 0) == count for operation, count in started.items())
+
+
+def quiescent(read, sleep=time.sleep) -> dict:
+    """The first read with every started request answered, so a window never opens or closes on one in flight."""
+    for _ in range(QUIESCENT_READS):
+        snapshot = read()
+        if requests_answered(snapshot['counters']):
+            return snapshot
+        sleep(0.25)
+    raise ValueError('engine requests did not all complete before the window edge')
+
+
+def quiescent_read() -> dict:
+    return quiescent(read)
 
 
 def between(before: dict, after: dict) -> dict:
