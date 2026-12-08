@@ -1,16 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  RENDER_NEUTRAL_MESSAGE_KEYS,
   latestMessageSnapshot,
+  messageLiveFieldsEqual,
   messagesEqual,
 } from "./messages-equal.ts";
 import type { Message } from "../../../api/types.ts";
-
-const user = (id: string, content: string): Message => ({
-  id,
-  role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const,
-  content,
-  created_at: "t",
-});
+import { readHostCorpus } from "../../../test/host-corpus.ts";
 
 const assistant = (
   id: string,
@@ -116,202 +112,138 @@ describe("latestMessageSnapshot", () => {
   });
 });
 
+/** Every message row the host answered or published in its conformance sweep. */
+function corpusMessages(): Message[] {
+  const corpus = readHostCorpus();
+  const rows: Message[] = [];
+  for (const exchange of corpus.exchanges) {
+    const transcript = (exchange.body as { transcript?: { messages?: Message[] } } | undefined)?.transcript;
+    rows.push(...(transcript?.messages ?? []));
+  }
+  for (const envelope of corpus.events) {
+    if (envelope.topic === "message") rows.push(envelope.data.message);
+  }
+  return rows;
+}
+
+type Path = readonly (string | number)[];
+
+/** Every position inside a value, the value itself first. */
+function pathsWithin(value: unknown, path: Path = []): Path[] {
+  const paths: Path[] = [path];
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => paths.push(...pathsWithin(item, [...path, index])));
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) paths.push(...pathsWithin(item, [...path, key]));
+  }
+  return paths;
+}
+
+/** A value of the same shape that differs from the given one. */
+function changed(value: unknown): unknown {
+  if (typeof value === "string") return `${value}+`;
+  if (typeof value === "number") return value + 1;
+  if (typeof value === "boolean") return !value;
+  if (Array.isArray(value)) return [...value, null];
+  if (value !== null && typeof value === "object") return { ...value, changed: true };
+  return "changed";
+}
+
+function withoutKey(message: Message, key: string): Message {
+  const { [key]: _removed, ...rest } = message as Record<string, unknown>;
+  return rest as Message;
+}
+
+function withChange(message: Message, path: Path): Message {
+  const copy = structuredClone(message) as Record<string | number, unknown>;
+  let parent: Record<string | number, unknown> = copy;
+  for (const step of path.slice(0, -1)) parent = parent[step] as Record<string | number, unknown>;
+  const last = path[path.length - 1]!;
+  parent[last] = changed(parent[last]);
+  return copy as unknown as Message;
+}
+
+const renderNeutral = new Set<string>(Object.keys(RENDER_NEUTRAL_MESSAGE_KEYS));
+const messages = corpusMessages();
+
+describe("messageLiveFieldsEqual", () => {
+  it("keeps a deep copy of every message equal", () => {
+    expect(messages.length).toBeGreaterThan(0);
+    for (const message of messages) {
+      expect(messageLiveFieldsEqual(message, structuredClone(message))).toBe(true);
+    }
+  });
+
+  it("detects a change anywhere inside every compared key", () => {
+    for (const message of messages) {
+      for (const [key, value] of Object.entries(message)) {
+        if (renderNeutral.has(key)) continue;
+        for (const inner of pathsWithin(value)) {
+          const path = [key, ...inner];
+          const patched = withChange(message, path);
+          expect(messageLiveFieldsEqual(message, patched), path.join(".")).toBe(false);
+          expect(messageLiveFieldsEqual(patched, message), path.join(".")).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("detects every compared key leaving or arriving", () => {
+    for (const message of messages) {
+      for (const key of Object.keys(message)) {
+        if (renderNeutral.has(key)) continue;
+        const without = withoutKey(message, key);
+        expect(messageLiveFieldsEqual(message, without), key).toBe(false);
+        expect(messageLiveFieldsEqual(without, message), key).toBe(false);
+      }
+    }
+  });
+
+  it("compares a key the wire has not declared yet", () => {
+    for (const message of messages) {
+      const extended = { ...message, ["undeclared_field"]: {} } as Message;
+      expect(messageLiveFieldsEqual(message, extended)).toBe(false);
+    }
+  });
+
+  it("ignores every declared render-neutral key", () => {
+    for (const message of messages) {
+      for (const key of renderNeutral) {
+        const patched = { ...message, [key]: changed((message as Record<string, unknown>)[key] ?? 0) };
+        expect(messageLiveFieldsEqual(message, patched as Message), key).toBe(true);
+      }
+    }
+  });
+
+  it("treats undefined and null as an absent key", () => {
+    for (const message of messages) {
+      for (const key of Object.keys(message)) {
+        const without = withoutKey(message, key);
+        for (const omitted of [undefined, null]) {
+          const spelled = { ...without, [key]: omitted } as Message;
+          expect(messageLiveFieldsEqual(without, spelled), key).toBe(true);
+        }
+      }
+    }
+  });
+});
+
 describe("messagesEqual", () => {
-  it("detects a count-only composing update", () => {
-    const draft = { ...assistant("draft", ""), composing_tokens: 128 };
-    expect(messagesEqual([draft], [{ ...draft, composing_tokens: 144 }])).toBe(false);
+  const rows = messages.filter((message, index) =>
+    messages.findIndex(other => other.id === message.id) === index);
+
+  it("keeps a deep copy of the rows equal", () => {
+    expect(messagesEqual(rows, structuredClone(rows))).toBe(true);
   });
 
-  it("detects progress summary changes", () => {
-    const progressMessage = (done: number): Message => ({
-      id: "progress-summary",
-      role: "system", origin: "host" as const, authority: "system" as const, trust_tier: "trusted" as const,
-      content: "",
-      kind: "progress_update",
-      created_at: "t",
-      progress_update: {
-        initial: false,
-        summary: {
-          change_count: 13,
-          total_steps: 20,
-          pending: 20 - done,
-          done,
-          na: 0,
-        },
-      },
-    });
-    expect(messagesEqual([progressMessage(0)], [progressMessage(13)])).toBe(false);
-  });
-
-  it("detects worker_summary grounding patches", () => {
-    const base: Message = {
-      id: "ws1",
-      role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-      content: "summary",
-      created_at: "t",
-      worker_summary: {
-        worker_id: "job-1",
-        child_session_id: "child-1",
-        agent_type: "implementer",
-        status: "complete",
-        envelope: '<task job_id="job-1" child_session_id="child-1" agent_type="implementer" state="complete"></task>',
-      },
-    };
-    const withGrounding: Message = {
-      ...base,
-      worker_summary: {
-        worker_id: "job-1",
-        child_session_id: "child-1",
-        agent_type: "implementer",
-        status: "complete",
-        envelope: '<task job_id="job-1" child_session_id="child-1" agent_type="implementer" state="complete"></task>',
-        grounding: {
-          traced: true,
-          checks: [{ id: "path_citations", label: "Path citations", status: "passed" as const }],
-        },
-      },
-    };
-    expect(messagesEqual([base], [withGrounding])).toBe(false);
-  });
-
-  it("detects server append-only tail so worker and coordinator rows apply", () => {
-    const client = [user("u1", "Hi"), assistant("a1", "Hello")];
-    const server = [
-      ...client,
-      assistant("ws1", "x".repeat(50_000), [{ id: "tc1", name: "task", args: {} }]),
-      assistant("a2", "Your game is ready."),
-    ];
-    expect(messagesEqual(client, server)).toBe(false);
-  });
-
-  it("detects streaming updates on the last message", () => {
-    const a = [user("u1", "Hi"), assistant("a1", "Hel")];
-    const b = [user("u1", "Hi"), assistant("a1", "Hello")];
-    expect(messagesEqual(a, b)).toBe(false);
-  });
-
-  it("detects mid-transcript assistant tool_calls when the tail is unchanged", () => {
-    const client = [
-      user("u1", "Hi"),
-      assistant("a1", "I'll read the file."),
-      assistant("a2", "Done."),
-    ];
-    const server = [
-      user("u1", "Hi"),
-      assistant("a1", "I'll read the file.", [
-        { id: "tc1", name: "read", args: { path: "src/x.go" } },
-      ]),
-      assistant("a2", "Done."),
-    ];
-    expect(messagesEqual(client, server)).toBe(false);
-  });
-
-  it("detects tool_result patches on non-tail rows", () => {
-    const base = [
-      user("u1", "Hi"),
-      assistant("a1", "", [{ id: "tc1", name: "read", args: { path: "x.go" } }]),
-      {
-        id: "tr1",
-        role: "tool" as const, origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
-        content: "partial",
-        tool_result: { content: "partial" },
-        created_at: "t",
-      },
-      assistant("a2", "Done."),
-    ];
-    const client = [...base];
-    const server = [
-      ...base.slice(0, 2),
-      {
-        ...base[2]!,
-        content: "package main",
-        tool_result: { content: "package main", outcome: "completed" as const },
-      },
-      base[3]!,
-    ];
-    expect(messagesEqual(client, server)).toBe(false);
-  });
-
-  it("detects structured tool result patches", () => {
-    const base: Message = {
-      id: "tr1",
-      role: "tool",
-      origin: "tool",
-      authority: "none",
-      trust_tier: "untrusted",
-      content: "queued",
-      tool_result: {
-        content: "queued",
-        dispatch: { worker_id: "job-1" },
-      },
-      created_at: "t",
-    };
-    const patched: Message = {
-      ...base,
-      tool_result: {
-        ...base.tool_result!,
-        dispatch: { worker_id: "job-1", child_session_id: "child-1" },
-      },
-    };
-
-    expect(messagesEqual([base], [patched])).toBe(false);
-  });
-
-  it("detects prefix id mismatch", () => {
-    const a = [user("u1", "Hi")];
-    const b = [user("u2", "Hi"), assistant("a1", "x")];
-    expect(messagesEqual(a, b)).toBe(false);
-  });
-
-  it("treats identical snapshots as equal", () => {
-    const msgs = [user("u1", "Hi"), assistant("a1", "Hello")];
-    expect(messagesEqual(msgs, msgs)).toBe(true);
-    expect(messagesEqual(msgs, [...msgs])).toBe(true);
-  });
-
-  it("detects a resident tail row the baseline has not caught up to", () => {
-    // An SSE append can land before a slower baseline fetch returns.
-    const server = [user("u1", "Hi")];
-    const client = [...server, user("u2", "follow-up")];
-    expect(messagesEqual(client, server)).toBe(false);
-  });
-
-  it("detects the stream-done status flip so settled rows leave streaming", () => {
-    // A terminal chunk may carry only the status transition.
-    const streaming = [{ ...assistant("a1", "Hello"), status: "streaming" as const }];
-    const settled = [{ ...assistant("a1", "Hello"), status: "complete" as const }];
-    expect(messagesEqual(streaming, settled)).toBe(false);
-    expect(messagesEqual(settled, [{ ...assistant("a1", "Hello") }])).toBe(false);
-  });
-
-  it("detects a generating_tokens change on an otherwise identical row", () => {
-    const before = [{ ...assistant("a1", "Hello"), generating_tokens: 10 }];
-    const after = [{ ...assistant("a1", "Hello"), generating_tokens: undefined }];
-    expect(messagesEqual(before, after)).toBe(false);
-  });
-
-  it("detects navigation_refs and content_parts patches", () => {
-    const bare = assistant("a1", "Hello");
-    const withRefs: Message = {
-      ...bare,
-      navigation_refs: [{
-        id: "ref-1", syntax: "code", status: "resolved", explicit: true, mention: "src/a.ts",
-        project_id: "p1",
-        root_id: "root-1",
-        path: "src/a.ts",
-        entry_kind: "file",
-      }],
-    };
-    expect(messagesEqual([bare], [withRefs])).toBe(false);
-    const withParts: Message = {
-      ...bare,
-      content_parts: [{
-        content: "Hello",
-        origin: "model",
-        authority: "none",
-        trust_tier: "trusted",
-      }],
-    };
-    expect(messagesEqual([bare], [withParts])).toBe(false);
+  it("detects a changed, missing, added or reordered row", () => {
+    for (let index = 0; index < rows.length; index++) {
+      const changedRow = rows.slice();
+      changedRow[index] = withChange(rows[index]!, ["content"]);
+      expect(messagesEqual(rows, changedRow)).toBe(false);
+      expect(messagesEqual(rows, rows.filter((_, other) => other !== index))).toBe(false);
+    }
+    expect(messagesEqual(rows, [...rows, rows[0]!])).toBe(false);
+    expect(messagesEqual(rows, rows.slice().reverse())).toBe(rows.length < 2);
   });
 });
