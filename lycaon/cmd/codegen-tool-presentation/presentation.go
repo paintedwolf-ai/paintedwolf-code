@@ -69,7 +69,8 @@ var validPathEntry = map[PathEntry]bool{
 }
 
 // ChatItem is how a coordination tool's call reads in the chat: a note keeps
-// the sender working, a question stops it until it is answered.
+// the sender working, a question stops it until it is answered. An entry's
+// chat_item is the only definition of which tools reach the coordinator.
 type ChatItem string
 
 const (
