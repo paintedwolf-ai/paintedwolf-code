@@ -1,6 +1,7 @@
 package searchadmin
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -208,6 +209,26 @@ func TestWireSearchResponseCarriesInterpretationAndAggregates(t *testing.T) {
 	}
 	if f := response.Interpreted.Filters; len(f) != 1 || f[0].Field != "kind" || !f[0].Negated {
 		t.Fatalf("filters = %+v", f)
+	}
+}
+
+func TestWireSearchHitOmitsCreatedAtWithoutARealTimestamp(t *testing.T) {
+	zero := time.Time{}.Format(time.RFC3339Nano)
+	response := toWireSearchResponse(&search.Result{Hits: []search.Hit{
+		{ID: "missing"}, {ID: "unparseable", TS: "not a time"}, {ID: "zero", TS: zero},
+	}})
+	for _, hit := range response.Hits {
+		encoded, err := json.Marshal(hit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(encoded, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if value, ok := fields["created_at"]; ok {
+			t.Fatalf("hit %s created_at = %v, want omitted", hit.HitID, value)
+		}
 	}
 }
 
