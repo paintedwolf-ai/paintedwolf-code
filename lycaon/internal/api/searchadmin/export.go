@@ -3,6 +3,7 @@ package searchadmin
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,16 +86,10 @@ func searchHitsToSecurityFindings(hits []search.Hit) []wire.SecurityFinding {
 		if uri == "" {
 			uri = strings.TrimSpace(hit.SourceRef)
 		}
+		// Only finding rows carry a level; other rows' trust is a fidelity label.
 		level := wire.FindingLevelInfo
-		switch strings.ToLower(strings.TrimSpace(hit.Trust)) {
-		case "critical":
-			level = wire.FindingLevelCritical
-		case "error", "high":
-			level = wire.FindingLevelHigh
-		case "warning", "medium":
-			level = wire.FindingLevelMedium
-		case "low":
-			level = wire.FindingLevelLow
+		if recorded := wire.FindingLevel(hit.Trust); hit.HitKind == search.HitKindFinding && slices.Contains(wire.AllFindingLevelValues(), recorded) {
+			level = recorded
 		}
 		out = append(out, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
 			DriverID: "search-export",

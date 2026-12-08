@@ -19,13 +19,22 @@ const NextStepsKindRoot = "host/next-steps"
 // NextStepsUnitID returns the catalog unit for a rule code.
 func NextStepsUnitID(code string) string { return NextStepsKindRoot + "/" + code }
 
+// Kind roots that other packages name directly.
+const (
+	WorkflowsKindRoot   = "workflows"
+	AgentsKindRoot      = "agents"
+	CommandsKindRoot    = ContributionRootPrefix + "commands"
+	KeybindingsKindRoot = ContributionRootPrefix + "keybindings"
+	ThemesKindRoot      = ContributionRootPrefix + "themes"
+)
+
 // inventoryKindRoots contains content resolved through pack composition.
 var inventoryKindRoots = []string{
 	"policy",
 	"guidance",
-	"workflows",
+	WorkflowsKindRoot,
 	ArchiveKindRoot,
-	"agents",
+	AgentsKindRoot,
 	"tools",
 	"approvals",
 	"playbooks",
@@ -37,11 +46,11 @@ var inventoryKindRoots = []string{
 	NextStepsKindRoot,
 	"shared",
 	"mcp_bindings",
-	"contributions/commands",
+	CommandsKindRoot,
 	"contributions/menus",
-	"contributions/keybindings",
+	KeybindingsKindRoot,
 	"contributions/editor-actions",
-	"contributions/themes",
+	ThemesKindRoot,
 	"contributions/configuration",
 	"contributions/mcp-requirements",
 	"contributions/search-sources",
@@ -76,23 +85,23 @@ const (
 
 // Every inventory root has one project-scope class.
 var projectScopeByKind = map[string]ProjectScopeClass{
-	"workflows": ScopeShared,
+	WorkflowsKindRoot: ScopeShared,
 	// Sealed copies serve existing runs; projects cannot replace them.
 	ArchiveKindRoot: ScopeDeviceOnly,
-	"agents":        ScopeShared,
+	AgentsKindRoot:  ScopeShared,
 	"guidance":      ScopeShared,
 	"shared":        ScopeShared,
 	"policy":        ScopeAdditive,
 	"approvals":     ScopeAdditive,
 	"playbooks":     ScopeAdditive,
 	// Contributions require device installation.
-	"contributions/commands":         ScopeDeviceOnly,
+	CommandsKindRoot:                 ScopeDeviceOnly,
 	"contributions/menus":            ScopeDeviceOnly,
-	"contributions/keybindings":      ScopeDeviceOnly,
+	KeybindingsKindRoot:              ScopeDeviceOnly,
 	"contributions/editor-actions":   ScopeDeviceOnly,
 	"contributions/configuration":    ScopeDeviceOnly,
 	"contributions/mcp-requirements": ScopeDeviceOnly,
-	"contributions/themes":           ScopeDeviceOnly,
+	ThemesKindRoot:                   ScopeDeviceOnly,
 	"contributions/search-sources":   ScopeDeviceOnly,
 	"contributions/operations":       ScopeDeviceOnly,
 	"tools":                          ScopeDeviceOnly,

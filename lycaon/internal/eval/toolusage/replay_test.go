@@ -5,6 +5,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -226,5 +227,28 @@ func TestBaselineMatchesFixtureCapture(t *testing.T) {
 	live.CaptureDir = baseline.CaptureDir
 	if !toolusage.CompareProfiles(baseline, live) {
 		t.Fatalf("baseline drift: %s", toolusage.DiffSummary(baseline, live))
+	}
+}
+
+// Search cardinality is the number of entries each result object lists.
+func TestProfileSearchCardinalityReadsResultObjects(t *testing.T) {
+	dir := t.TempDir()
+	call := func(tool, id, content string) string {
+		raw, err := json.Marshal(content)
+		testutil.FailErr(t, "marshal content", err)
+		return `{"session_id":"s","agent_type":"coordinator","iteration":1,"messages":[{"role":"assistant","tool_calls":[{"name":"` + tool + `","id":"` + id + `"}]},{"role":"tool","tool_call_id":"` + id + `","content":` + string(raw) + `}]}`
+	}
+	llm := strings.Join([]string{
+		call("grep", "g1", `{"matches":[{"path":"a"},{"path":"b"}],"distribution":[{"dir":"a","count":9}]}`+"\n\nCode: X"),
+		call("grep", "g2", "no json here"),
+		call("find", "f1", `{"results":[{"path":"a"}],"total_results":7}`),
+	}, "\n") + "\n"
+	testutil.FailErr(t, "write sessions", os.WriteFile(filepath.Join(dir, "sessions.jsonl"), []byte(`{"session_id":"s","agent_type":"coordinator"}`+"\n"), 0o600))
+	testutil.FailErr(t, "write llm", os.WriteFile(filepath.Join(dir, "llm-requests.jsonl"), []byte(llm), 0o600))
+	p, err := toolusage.ProfileFromCaptureDir(dir)
+	testutil.FailErr(t, "profile", err)
+	if p.Search.GrepCalls != 2 || p.Search.FindCalls != 1 ||
+		!slices.Equal(p.Search.GrepMatchCardinality, []int{2}) || !slices.Equal(p.Search.FindResultCardinality, []int{1}) {
+		t.Fatalf("search = %+v", p.Search)
 	}
 }

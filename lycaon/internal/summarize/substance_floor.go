@@ -1,9 +1,6 @@
 package summarize
 
-import (
-	"context"
-	"strings"
-)
+import "context"
 
 // applySubstanceFloor adds one citable directory window.
 func (e *Engine) applySubstanceFloor(ctx context.Context, task string, caps Caps, subtree *SubtreeNode, importance SubtreeImportance, pack *ContextPack, stats *CuratorStats) {

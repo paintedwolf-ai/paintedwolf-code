@@ -30,6 +30,8 @@ type EventDetail struct {
 	GrantIDs            []string               `json:"grant_ids,omitempty"`
 	SubjectKind         string                 `json:"subject_kind,omitempty"`
 	SubjectTitle        string                 `json:"subject_title,omitempty"`
+	// HostPattern is the host grant pattern a network decision would widen to.
+	HostPattern         string                 `json:"host_pattern,omitempty"`
 	Gate                string                 `json:"gate,omitempty"`
 	Reasons             []string               `json:"reasons,omitempty"`
 	ExternalAccess      *api.ExternalAccess    `json:"external_access,omitempty"`
@@ -76,6 +78,7 @@ type DetailInput struct {
 	GrantIDs            []string
 	SubjectKind         string
 	SubjectTitle        string
+	HostPattern         string
 	Gate                string
 	Reasons             []string
 	ExternalAccess      *api.ExternalAccess
@@ -103,6 +106,7 @@ func BuildEventDetail(in DetailInput) EventDetail {
 		GrantIDs:            append([]string(nil), in.GrantIDs...),
 		SubjectKind:         strings.TrimSpace(in.SubjectKind),
 		SubjectTitle:        strings.TrimSpace(in.SubjectTitle),
+		HostPattern:         strings.TrimSpace(in.HostPattern),
 		Gate:                strings.TrimSpace(in.Gate),
 		Reasons:             append([]string(nil), in.Reasons...),
 	}

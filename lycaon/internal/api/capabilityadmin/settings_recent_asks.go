@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/authzcontext"
-	"github.com/lycaon/lycaon/internal/hostscope"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -66,9 +65,9 @@ func (s *Inventory) HandleListApprovalAsks(w http.ResponseWriter, r *http.Reques
 
 type recentAskAccumulator struct {
 	row      wire.ApprovalRecentAskRow
-	subjects []string
-	hosts    []string
-	hostOnly bool
+	subjects    []string
+	hostPattern string
+	hostOnly    bool
 }
 
 // aggregateRecentAsks groups decisions by primary gate, newest first.
@@ -102,11 +101,12 @@ func aggregateRecentAsks(events []authzcontext.Event, include func(sessionID str
 		if subject := strings.TrimSpace(detail.SubjectTitle); subject != "" {
 			acc.subjects = append(acc.subjects, subject)
 		}
-		host := recentAskHost(detail)
-		if host == "" {
+		// The row suggests a pattern only when every decision recorded the same one.
+		switch pattern := strings.TrimSpace(detail.HostPattern); {
+		case pattern == "" || (acc.hostPattern != "" && acc.hostPattern != pattern):
 			acc.hostOnly = false
-		} else {
-			acc.hosts = append(acc.hosts, host)
+		default:
+			acc.hostPattern = pattern
 		}
 	}
 	out := make([]wire.ApprovalRecentAskRow, 0, len(byGate))
@@ -116,8 +116,8 @@ func aggregateRecentAsks(events []authzcontext.Event, include func(sessionID str
 		for i := len(acc.subjects) - 1; i >= 0 && len(row.Subjects) < recentAsksSubjectCap; i-- {
 			row.Subjects = append(row.Subjects, acc.subjects[i])
 		}
-		if acc.hostOnly && len(acc.hosts) > 0 {
-			row.HostPattern = sharedHostPattern(acc.hosts)
+		if acc.hostOnly {
+			row.HostPattern = acc.hostPattern
 		}
 		out = append(out, row)
 	}
@@ -137,51 +137,4 @@ func decodeEventDetail(raw string) authzcontext.EventDetail {
 	}
 	_ = json.Unmarshal([]byte(raw), &detail)
 	return detail
-}
-
-// recentAskHost is the host a network decision was about, with its tunnel port
-// when the subject named one. Empty for every other kind of subject.
-func recentAskHost(detail authzcontext.EventDetail) string {
-	if detail.ToolName != "network" {
-		return ""
-	}
-	subject := strings.TrimSpace(detail.SubjectTitle)
-	const prefix = "Allow network: "
-	if !strings.HasPrefix(subject, prefix) {
-		return ""
-	}
-	host := strings.TrimSpace(strings.TrimPrefix(subject, prefix))
-	if host == "" || strings.Contains(host, " ") {
-		return ""
-	}
-	return host
-}
-
-// sharedHostPattern is the one family pattern every host in the row falls
-// under, or empty when they do not share a registrable site and port.
-func sharedHostPattern(hosts []string) string {
-	pattern := ""
-	for _, hostport := range hosts {
-		host, port := splitHostPort(hostport)
-		candidate := hostscope.Pattern(host)
-		if port != 0 {
-			candidate = hostscope.TunnelPattern(host, port)
-		}
-		if candidate == "" {
-			return ""
-		}
-		if pattern == "" {
-			pattern = candidate
-			continue
-		}
-		if pattern != candidate {
-			return ""
-		}
-	}
-	return pattern
-}
-
-func splitHostPort(hostport string) (string, uint16) {
-	site, port := hostscope.SplitTunnelPattern(hostport)
-	return site, port
 }

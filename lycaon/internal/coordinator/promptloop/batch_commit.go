@@ -270,7 +270,11 @@ func stampDietFieldsOnCommit(toolName string, msg *api.Message) {
 	if !tooloutput.IsOverlayPromoteTool(toolName) {
 		return
 	}
-	if compaction.IsOverlayPromoteConflictProtected(content) {
+	var codes []string
+	if msg.ToolResult != nil {
+		codes = msg.ToolResult.Codes
+	}
+	if compaction.IsOverlayPromoteConflictProtected(content, codes) {
 		msg.DietStamp = compaction.DietStampPreserveStructure
 		msg.DietStampSource = compaction.DietStampSourceOverlayMerge
 	}

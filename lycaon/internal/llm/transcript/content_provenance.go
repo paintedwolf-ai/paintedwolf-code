@@ -3,6 +3,7 @@ package transcript
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -40,15 +41,6 @@ func ContentAuthorityNotice(audience ContentAudience) string {
 	default:
 		panic(fmt.Errorf("unknown content audience %q", audience))
 	}
-}
-
-func isContentAuthorityNotice(content string) bool {
-	for _, audience := range []ContentAudience{AudienceUtility, AudiencePublisher, AudiencePrivate} {
-		if content == ContentAuthorityNotice(audience) {
-			return true
-		}
-	}
-	return false
 }
 
 // CheckpointRejectionNotice frames a human denial even without free-text guidance.
@@ -195,35 +187,34 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 }
 
 func contentAuthorityNoticeMessage(audience ContentAudience) api.Message {
+	part := contentAuthorityNoticePart(audience)
 	return api.Message{
-		Role:      api.MessageRoleSystem,
-		Content:   ContentAuthorityNotice(audience),
-		Origin:    api.MessageOriginHost,
-		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		Role:         api.MessageRoleSystem,
+		Content:      part.Content,
+		ContentParts: []api.MessageContentPart{part},
+		Origin:       api.MessageOriginHost,
+		Authority:    api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		ModelProjected: true,
 	}
 }
 
+func contentAuthorityNoticePart(audience ContentAudience) api.MessageContentPart {
+	return api.MessageContentPart{
+		Content: ContentAuthorityNotice(audience), Origin: api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: ContentAuthorityNoticeSource,
+	}
+}
+
+// HasAuthorityNotice reports whether msg carries the host's notice part.
 func HasAuthorityNotice(msg api.Message) bool {
-	if msg.Role == api.MessageRoleSystem && msg.Origin == api.MessageOriginHost &&
-		msg.Authority == api.ContentAuthoritySystem && isContentAuthorityNotice(msg.Content) {
-		return true
-	}
-	for _, part := range msg.ContentParts {
-		if part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthoritySystem &&
-			part.Source == ContentAuthorityNoticeSource && isContentAuthorityNotice(part.Content) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(msg.ContentParts, func(part api.MessageContentPart) bool {
+		return part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthoritySystem &&
+			part.Source == ContentAuthorityNoticeSource
+	})
 }
 
 func mergeContentAuthorityNotice(audience ContentAudience, msg api.Message) api.Message {
-	parts := []api.MessageContentPart{{
-		Content: ContentAuthorityNotice(audience), Origin: api.MessageOriginHost,
-		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: ContentAuthorityNoticeSource,
-	}}
-	parts = append(parts, api.MessageTextParts(msg)...)
+	parts := append([]api.MessageContentPart{contentAuthorityNoticePart(audience)}, api.MessageTextParts(msg)...)
 	msg.ContentParts = parts
 	msg.Content = ProjectContentParts(msg.Role, parts)
 	msg.ModelProjected = true

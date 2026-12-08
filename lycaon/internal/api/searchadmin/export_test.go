@@ -3,6 +3,7 @@ package searchadmin
 import (
 	"bufio"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,32 +110,32 @@ func TestExportSearchResultsRefusals(t *testing.T) {
 
 func TestSearchHitsToSecurityFindingsMapsTrustAndLocation(t *testing.T) {
 	findings := searchHitsToSecurityFindings([]search.Hit{
-		{Handle: "rule-a", Path: "a.go", Line: 3, Trust: "critical", Snippet: "a"},
-		{HintCode: "hint-b", SourceRef: "ref-b", Trust: "Error"},
-		{Handle: "rule-c", Path: "c.go", Trust: "medium"},
-		{Handle: "rule-d", Path: "d.go", Trust: "low"},
-		{Handle: "rule-e", Path: "e.go", Trust: "unknown"},
+		{Handle: "rule-a", Path: "a.go", Line: 3},
+		{HintCode: "hint-b", SourceRef: "ref-b"},
 	})
-	want := []struct {
-		rule, uri string
-		level     wire.FindingLevel
-	}{
-		{"rule-a", "a.go", wire.FindingLevelCritical},
-		{"hint-b", "ref-b", wire.FindingLevelHigh},
-		{"rule-c", "c.go", wire.FindingLevelMedium},
-		{"rule-d", "d.go", wire.FindingLevelLow},
-		{"rule-e", "e.go", wire.FindingLevelInfo},
+	if len(findings) != 2 || findings[0].RuleID != "rule-a" || findings[0].Locations[0].URI != "a.go" || findings[0].Locations[0].StartLine != 3 ||
+		findings[1].RuleID != "hint-b" || findings[1].Locations[0].URI != "ref-b" {
+		t.Fatalf("findings = %+v", findings)
 	}
-	if len(findings) != len(want) {
-		t.Fatalf("findings = %d, want %d", len(findings), len(want))
+}
+
+// A finding row exports the level it recorded; every other row, and any
+// value outside the level vocabulary, exports as info.
+func TestSearchHitsToSecurityFindingsLevelFollowsRecordedLevel(t *testing.T) {
+	trusts := []string{"", "structured", "Critical", "error", "warning"}
+	for _, level := range wire.AllFindingLevelValues() {
+		trusts = append(trusts, string(level))
 	}
-	for i, w := range want {
-		got := findings[i]
-		if got.RuleID != w.rule || got.Level != w.level || len(got.Locations) != 1 || got.Locations[0].URI != w.uri {
-			t.Fatalf("finding %d = %+v, want %+v", i, got, w)
+	for _, kind := range []string{search.HitKindFinding, search.HitKindMessage, search.HitKindCode} {
+		for _, trust := range trusts {
+			got := searchHitsToSecurityFindings([]search.Hit{{HitKind: kind, Handle: "r", Path: "p", Trust: trust}})[0].Level
+			want := wire.FindingLevelInfo
+			if kind == search.HitKindFinding && slices.Contains(wire.AllFindingLevelValues(), wire.FindingLevel(trust)) {
+				want = wire.FindingLevel(trust)
+			}
+			if got != want {
+				t.Errorf("%s row with trust %q: level %q, want %q", kind, trust, got, want)
+			}
 		}
-	}
-	if findings[0].Locations[0].StartLine != 3 {
-		t.Fatalf("start line = %d", findings[0].Locations[0].StartLine)
 	}
 }
