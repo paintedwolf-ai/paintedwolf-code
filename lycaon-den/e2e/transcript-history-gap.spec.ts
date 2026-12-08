@@ -319,8 +319,16 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
     console.log(`[hg-trace] +${Date.now() - t0}ms route ready=${readyToScroll} released=${released} ${route.request().url().replace(/^.*\/v1\//, "")}`);
     await route.fallback();
   });
-  page.on("request", (req) => { if (req.url().includes("/messages")) console.log(`[hg-trace] +${Date.now() - t0}ms request ${req.url().replace(/^.*\/v1\//, "")}`); });
+  page.on("request", (req) => { if (req.url().includes("/v1/") && !req.url().includes("/events")) console.log(`[hg-trace] +${Date.now() - t0}ms request ${req.url().replace(/^.*\/v1\//, "")}`); });
   page.on("worker", (w) => console.log(`[hg-trace] worker ${w.url()}`));
+  page.on("response", async (res) => {
+    if (!res.url().includes(`/v1/sessions/${sessionId}`) || res.request().method() !== "GET") return;
+    try {
+      const body = await res.json() as { messages?: unknown[]; transcript?: { messages?: unknown[]; before_cursor?: string } };
+      const n = body.messages?.length ?? body.transcript?.messages?.length;
+      console.log(`[hg-trace] +${Date.now() - t0}ms response ${res.url().replace(/^.*\/v1\//, "")} messages=${n} before=${Boolean(body.transcript?.before_cursor)}`);
+    } catch { /* not json */ }
+  });
   page.on("console", (m) => { if (m.text().includes("paging")) console.log(`[hg-trace] console ${m.text().slice(0, 300)}`); });
   await apiSeedSessionTranscript(page.request, sessionId, rows);
   await page.reload();
