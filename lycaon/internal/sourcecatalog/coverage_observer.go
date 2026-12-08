@@ -26,19 +26,11 @@ func (s *storeCore) coverageLocked() CoverageChange {
 	return CoverageChange{ProjectID: s.projectID, RootID: s.root.ID, Status: status}
 }
 
-func (s *indexStore) notifyCoverage(change CoverageChange) {
-	if s.stores == nil {
+func (c *TreeStores) notifyCoverage(change CoverageChange) {
+	if c == nil {
 		return
 	}
-	if observe := s.stores.coverage.Load(); observe != nil {
+	if observe := c.coverage.Load(); observe != nil {
 		(*observe)(change)
 	}
-}
-
-// notifyCurrentCoverage reports the store's coverage as it stands now.
-func (s *indexStore) notifyCurrentCoverage() {
-	s.mu.Lock()
-	change := s.coverageLocked()
-	s.mu.Unlock()
-	s.notifyCoverage(change)
 }

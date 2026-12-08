@@ -130,7 +130,7 @@ func (w *indexWalk) publish(ctx context.Context) error {
 	change := w.store.coverageLocked()
 	w.store.mu.Unlock()
 	if first {
-		w.store.notifyCoverage(change)
+		w.store.stores.notifyCoverage(change)
 	}
 	// Partial search results remain available while initial structure finishes.
 	if !status.Complete {
@@ -151,7 +151,7 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 	change := w.store.coverageLocked()
 	beforeAdmit := w.store.diagBeforeAdmit
 	w.store.mu.Unlock()
-	w.store.notifyCoverage(change)
+	w.store.stores.notifyCoverage(change)
 	if beforeAdmit != nil {
 		beforeAdmit()
 	}

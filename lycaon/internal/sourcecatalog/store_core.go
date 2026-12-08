@@ -366,7 +366,10 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 	for {
 		if err == nil {
 			if indexed {
-				index.notifyCurrentCoverage()
+				core.mu.Lock()
+				start := core.coverageLocked()
+				core.mu.Unlock()
+				index.stores.notifyCoverage(start)
 			}
 			err = s.reconcile(ctx, epoch)
 		}
@@ -396,7 +399,7 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 		core.mu.Unlock()
 		// A canceled pass is drained or suspended, not failed.
 		if failed && indexed {
-			index.notifyCoverage(change)
+			index.stores.notifyCoverage(change)
 		}
 		return
 	}
