@@ -6,7 +6,10 @@
 # profiles this engine provides whole, its host anchors, every host-tier fact
 # with its type, the detectors it resolves, and its limits.
 #
-# host_facts must match internal/oar/catalogue.go and occurrence_facts.go.
+# host_facts is the single definition of the host facts and observation
+# functions this engine provides: internal/oar derives its fact catalogue from
+# this file's environment (with the core and standard profile facts the OAR
+# vocabulary defines), and a declared function needs a host binding there.
 #
 # Retired fact names are never reused:
 # paintedwolf.relocated_field, paintedwolf.nested_under (successors

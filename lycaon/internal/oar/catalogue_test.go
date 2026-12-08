@@ -185,28 +185,13 @@ func TestFactCatalogue_TypesRendered(t *testing.T) {
 	}
 }
 
-// TestFactCatalogue_LazyAssemblyRecognizesEnvFacts asserts the lazy-assembly
-// name set (facts.go catalogueFacts) covers every fact a rule can reference,
-// so FactsReferenced cannot silently drop an env-declared fact.
-func TestFactCatalogue_LazyAssemblyRecognizesEnvFacts(t *testing.T) {
-	var missing []string
-	for _, d := range factDecls {
-		if _, ok := catalogueFacts[publishedName(d.name, d.tier)]; !ok {
-			missing = append(missing, d.name)
-		}
-	}
-	if len(missing) > 0 {
-		t.Fatalf("env facts missing from facts.go catalogueFacts: %v", missing)
-	}
-}
-
 func TestFactCatalogue_PortableFactsMatchOARCopy(t *testing.T) {
-	eachDeclaredFact(func(d factDecl) {
+	for _, d := range factDecls {
 		wantPortable := d.tier != FactTierHost
 		if got := oarcopy.IsPortableFact(d.name); got != wantPortable {
 			t.Errorf("fact %q (tier %q): oarcopy.IsPortableFact = %v, want %v", d.name, d.tier, got, wantPortable)
 		}
-	})
+	}
 }
 
 // Facts are observations; the verdict belongs to the rule that reads them.

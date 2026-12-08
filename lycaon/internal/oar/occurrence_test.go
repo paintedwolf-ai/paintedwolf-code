@@ -42,7 +42,10 @@ func TestNewGuardPipelineWiresLoaderDetectors(t *testing.T) {
 }
 
 func TestCapabilityFactsAreAvailableToEveryConsumer(t *testing.T) {
-	for _, fact := range occurrenceFactDecls {
+	for _, fact := range factDecls {
+		if fact.tier != FactTierHost {
+			continue
+		}
 		name := publishedName(fact.name, fact.tier)
 		t.Run(name, func(t *testing.T) {
 			expr := name + " == " + name

@@ -57,12 +57,6 @@ func TestCopyDoesNotChangeDecisionCode(t *testing.T) {
 }
 
 func TestOccurrenceFactDeclsPublishedInActivation(t *testing.T) {
-	tiers := bareFactTiers
-	for _, d := range occurrenceFactDecls {
-		if got := tiers[d.name]; got != d.tier {
-			t.Fatalf("bareFactTiers[%q] = %q, want %q", d.name, got, d.tier)
-		}
-	}
 	gc := NewGuardContext()
 	gc.Invocation.Tool = "command"
 	gc.Session.WorkerLeg = true

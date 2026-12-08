@@ -273,14 +273,7 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 	}
 	names := RuleFactsReferenced(r)
 	if r.Kind == KindDetector {
-		names = append([]string(nil), names...)
-		kept := names[:0]
-		for _, name := range names {
-			if !isDetectorFact(name) {
-				kept = append(kept, name)
-			}
-		}
-		names = kept
+		names = withoutDetectorFacts(names)
 	}
 	if err := AssembleFacts(gc, names); err != nil {
 		return TraceErrored, err
@@ -301,7 +294,9 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 			return TraceErrored, derr
 		}
 		// Observation facts only — rule when defines thresholds / fire decision.
-		ApplyFindings(gc, findings)
+		if err := ApplyFindings(gc, findings); err != nil {
+			return TraceErrored, err
+		}
 	}
 	ok, err := evalRuleWhen(ctx, holder, r, gc)
 	if err != nil {
@@ -385,10 +380,14 @@ func (p *GuardPipeline) registerFactProviders(gc *GuardContext) {
 	}
 }
 
-func isDetectorFact(name string) bool {
-	switch name {
-	case "secret_matches", "pii_entities", "prompt_injection_score", "jailbreak_score", "moderation_category", "moderation_score":
-		return true
+// withoutDetectorFacts drops the facts a detector rule's own detector publishes,
+// so assembly never runs their providers before the detector does.
+func withoutDetectorFacts(names []string) []string {
+	kept := make([]string, 0, len(names))
+	for _, name := range names {
+		if !isDetectorFact(name) {
+			kept = append(kept, name)
+		}
 	}
-	return false
+	return kept
 }

@@ -144,7 +144,7 @@ published stable baseline. The structured retirement catalog is
 
 Internal occurrence facts are grouped into typed domains for invocation, session, progress, workflow, workers, execution, refusals, source, access, content, grounding, MCP, and counters. These Go domains are not standard profiles. The activation projection uses the declared flat fact names and types; lazy provider state and the pre-occurrence counter snapshot keep their own lifetimes ([OAR-FIRE-5]).
 
-The fact environment is closed and declared before any rule compiles ([OAR-FACT-1]), in three tiers ([`catalogue.go`](../lycaon/internal/oar/catalogue.go)):
+The fact environment is closed and declared before any rule compiles ([OAR-FACT-1]), in three tiers. The OAR vocabulary ([`vocab.go`](../lycaon/internal/oarcore/vocab.go)) defines the core and standard profile facts; the engine declaration ([`oar-profile.yaml`](../lycaon/config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml)) defines every host fact and function, and the engine's fact catalogue derives from both:
 
 | Tier | Names | Provided |
 |---|---|---|

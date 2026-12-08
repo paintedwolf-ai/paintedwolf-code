@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -182,4 +184,33 @@ func anySlice(values []string) []any {
 		out[i] = v
 	}
 	return out
+}
+
+// Every declared fact takes the detector paths exactly when the content-safety
+// profile, which the OAR vocabulary defines as detector observations, holds it:
+// a raised detector rule restores it, detector-rule assembly skips it, and a
+// detector may publish it.
+func TestDetectorPathsFollowContentSafetyProfile(t *testing.T) {
+	contentSafety := oarcore.StandardProfiles()[oarcopy.ProfileContentSafety].Facts
+	for _, d := range factDecls {
+		name := publishedName(d.name, d.tier)
+		_, want := contentSafety[name]
+		t.Run(name, func(t *testing.T) {
+			gc := NewGuardContext()
+			gc.Published = map[string]any{name: "before"}
+			state := captureDetectorFacts(gc)
+			gc.Published[name] = "after"
+			restoreDetectorFacts(gc, state)
+			if restored := gc.Published[name] == "before"; restored != want {
+				t.Errorf("restored after a raised detector rule = %v, want %v", restored, want)
+			}
+			if skipped := len(withoutDetectorFacts([]string{name})) == 0; skipped != want {
+				t.Errorf("skipped by detector-rule assembly = %v, want %v", skipped, want)
+			}
+			err := ApplyFindings(NewGuardContext(), []Finding{{Fact: name}})
+			if published := err == nil; published != want {
+				t.Errorf("detector may publish = %v (err %v), want %v", published, err, want)
+			}
+		})
+	}
 }

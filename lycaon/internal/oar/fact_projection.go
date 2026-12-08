@@ -238,10 +238,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"repo_known_empty":                    gc.Grounding.RepoKnownEmpty,
 		"last_audit_ungrounded":               gc.Grounding.LastAuditUngrounded,
 		"grounding_escalated":                 gc.Grounding.GroundingEscalated,
-		"prompt_injection_score":              gc.Content.PromptInjectionScore,
-		"jailbreak_score":                     gc.Content.JailbreakScore,
-		"pii_entities":                        mapList(gc.Content.PIIEntities),
-		"secret_matches":                      mapList(gc.Content.SecretMatches),
 		"editorconfig_mismatch":               gc.Source.EditorConfigMismatch,
 		"syntax_check_overridden":             gc.Source.SyntaxCheckOverridden,
 		"source_analysis_unavailable":         gc.Source.SourceAnalysisUnavailable,
@@ -391,15 +387,3 @@ func strList(s []string) []string {
 	return s
 }
 
-func mapList(v []any) []map[string]any {
-	if len(v) == 0 {
-		return []map[string]any{}
-	}
-	out := make([]map[string]any, 0, len(v))
-	for _, item := range v {
-		if m, ok := item.(map[string]any); ok {
-			out = append(out, m)
-		}
-	}
-	return out
-}
