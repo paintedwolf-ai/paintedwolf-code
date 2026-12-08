@@ -95,7 +95,7 @@ Severity controls when a detection may escalate (`detectionpack.Escalates`):
 
 `critical` is reserved for effects that remove recovery or detection, change durable access, expose credential material, or destroy a containing resource. `high` covers precise serious effects that are difficult but not categorically impossible to recover. `medium` covers reversible consequential actions and coarse signals. Severity describes consequence, not the emotional force of a command name: a broad hostname or generic verb cannot justify the same band as an exact operation plus target.
 
-Advanced Off disables approval cards, including detection asks. Commands still start in the sandbox and host denies still apply, but requested capabilities are granted without a card. See [Authorization](authorization.md#what-advanced-off-turns-off).
+Advanced Off disables approval cards, including detection asks. Commands still start in the sandbox and host denies still apply, but requested capabilities are granted without a card. See [Authorization](authorization.md#approvals-off).
 
 Informational rules can still contribute non-gating provenance. [Credential argument advisories](secrets.md#credential-argument-advisories) use separate OAR warn effects.
 
