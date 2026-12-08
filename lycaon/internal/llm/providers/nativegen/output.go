@@ -154,15 +154,13 @@ func (d *outputDecoder) describeTruncatedTool(err *failure.ProviderOutputTruncat
 	if !d.inCall {
 		return ""
 	}
-	err.ToolCallTruncated = true
-	err.NoCallsReleased = true
 	header, _, complete := strings.Cut(d.body.String(), "{")
 	name, ok := strings.CutPrefix(header, "call:")
 	if !complete || !ok || !d.allowed[name] {
+		err.RecordCutCall("", 0)
 		return "header"
 	}
-	err.ToolName = name
-	err.ToolArgsBytes = d.bytes - d.callStartBytes - len(header)
+	err.RecordCutCall(name, d.bytes-d.callStartBytes-len(header))
 	if d.quoted {
 		return "quoted_argument"
 	}

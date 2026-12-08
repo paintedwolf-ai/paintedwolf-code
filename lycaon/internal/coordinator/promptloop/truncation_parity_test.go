@@ -6,8 +6,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -16,8 +16,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A cut-off reply takes one path, whatever the provider. These shapes are the
-// typed facts adapters report at an output limit.
+// A cut-off reply takes one path, whatever the provider. These shapes are what
+// an adapter sees on the wire when output stops at the limit.
 type truncationShape int
 
 const (
@@ -29,7 +29,13 @@ const (
 
 var truncationShapes = []truncationShape{cutMidArguments, cutInHeader, providerClosedCall, proseOnly}
 
+func (s truncationShape) cutCall() bool { return s == cutMidArguments || s == cutInHeader }
+
+func (s truncationShape) carriesCall() bool { return s != proseOnly }
+
 // truncationClient cuts the first cuts replies off in shape and then answers.
+// Like the hosted adapters, it reports a cut through modelcall's constructor
+// from the calls the wire carried.
 type truncationClient struct {
 	sequentialLLMClient
 	provider string
@@ -45,20 +51,23 @@ func (c *truncationClient) Stream(_ context.Context, req modelcall.CompletionReq
 		ch <- modelcall.StreamChunk{ProviderID: c.provider, Model: "fixture", Content: "Done.", FinishReason: "stop", Done: true}
 		return ch, nil
 	}
-	fault := &failure.ProviderOutputTruncatedError{ProviderID: c.provider, Model: "fixture", FinishReason: "length", MaxTokens: 64}
+	terminal := modelcall.StreamChunk{ProviderID: c.provider, Model: "fixture", FinishReason: "length", Done: true}
 	switch c.shape {
 	case cutMidArguments:
-		fault.ToolCallTruncated, fault.NoCallsReleased, fault.ToolName, fault.ToolArgsBytes = true, true, "read", 12
+		call := api.ToolCall{ID: "cut-" + c.provider, Name: "read", ArgsTruncated: true}
+		call.SetTruncatedArgsBytes(12)
+		terminal.ToolCalls = []api.ToolCall{call}
 	case cutInHeader:
-		fault.ToolCallTruncated, fault.NoCallsReleased = true, true
+		terminal.ToolCalls = []api.ToolCall{{ID: "header-" + c.provider, ArgsTruncated: true}}
 	case providerClosedCall:
-		ch <- modelcall.StreamChunk{ProviderID: c.provider, Model: "fixture", FinishReason: "length", Done: true,
-			ToolCalls: []api.ToolCall{{ID: "closed", Name: "read", Args: map[string]any{"path": "notes.txt"}}}}
+		terminal.ToolCalls = []api.ToolCall{{ID: "closed", Name: "read", Args: map[string]any{"path": "notes.txt"}}}
+		ch <- terminal
 		return ch, nil
 	case proseOnly:
 		ch <- modelcall.StreamChunk{ProviderID: c.provider, Model: "fixture", Content: "An unfinished sentence"}
 	}
-	ch <- modelcall.StreamChunk{ProviderID: c.provider, Model: "fixture", FinishReason: "length", Done: true, Err: fault}
+	terminal.Err = modelcall.NewOutputTruncatedError(c.provider, "fixture", "length", modelcall.TokenUsage{}, 64, modelinfo.Entry{}, terminal.ToolCalls)
+	ch <- terminal
 	return ch, nil
 }
 
@@ -93,6 +102,17 @@ func runTruncation(t *testing.T, st *store.Repositories, provider string, shape 
 	return out
 }
 
+// factsMatch reports whether the stored outcome says what the wire carried: a
+// cut call is named when known, and a reply with any call ran none of them.
+func factsMatch(shape truncationShape, got promptresult.OutputTruncatedOutcome) bool {
+	wantTool := ""
+	if shape == cutMidArguments {
+		wantTool = "read"
+	}
+	return got.ToolCallTruncated == shape.cutCall() && got.NoCallsReleased == shape.carriesCall() &&
+		got.ToolName == wantTool && got.NoAutomaticRetry == (shape == providerClosedCall)
+}
+
 func TestTruncationOutcomeDependsOnlyOnTypedFacts(t *testing.T) {
 	kinds := llm.ProviderKinds()
 	st := storetest.New(t, testdbseed.DefaultProjectID)
@@ -107,7 +127,7 @@ func TestTruncationOutcomeDependsOnlyOnTypedFacts(t *testing.T) {
 			ended := !retryAllowed || cuts > 1
 			if reference.requests != wantRequests || reference.retried != retryAllowed ||
 				(reference.outcome == promptresult.OutcomeOutputTruncated) != ended ||
-				ended && reference.truncated.NoAutomaticRetry == retryAllowed {
+				ended && !factsMatch(shape, reference.truncated) {
 				t.Fatalf("shape %d after %d cuts: %+v", shape, cuts, reference)
 			}
 			for _, kind := range kinds[1:] {

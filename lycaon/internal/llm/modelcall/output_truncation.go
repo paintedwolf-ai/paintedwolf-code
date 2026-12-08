@@ -113,12 +113,20 @@ func NewOutputTruncatedError(
 		out.ConfiguredMaxTokens = entry.MaxTokens
 		out.ProviderMaxTokens = entry.ProviderMaxTokens
 	}
-	if tc, ok := FirstTruncatedToolCall(calls); ok {
-		out.ToolCallTruncated = true
-		out.ToolName = strings.TrimSpace(tc.Name)
-		out.ToolArgsBytes = tc.TruncatedArgsBytes()
-	}
+	RecordToolCalls(out, calls)
 	return out
+}
+
+// RecordToolCalls reports the tool calls of a truncated reply on err: the cut
+// call when one is marked, otherwise that closed calls were withheld.
+func RecordToolCalls(err *failure.ProviderOutputTruncatedError, calls []api.ToolCall) {
+	if tc, ok := FirstTruncatedToolCall(calls); ok && !err.ToolCallTruncated {
+		err.RecordCutCall(strings.TrimSpace(tc.Name), tc.TruncatedArgsBytes())
+		return
+	}
+	if len(calls) > 0 {
+		err.WithholdCalls()
+	}
 }
 
 // EnrichOutputTruncatedError fills missing ceiling and truncated tool-call facts onto err.
@@ -164,13 +172,7 @@ func EnrichOutputTruncatedError(
 		if cloned.CompletionTokens == 0 && completion.Usage.CompletionTokens > 0 {
 			cloned.CompletionTokens = completion.Usage.CompletionTokens
 		}
-		if !cloned.ToolCallTruncated {
-			if tc, ok := FirstTruncatedToolCall(completion.ToolCalls); ok {
-				cloned.ToolCallTruncated = true
-				cloned.ToolName = strings.TrimSpace(tc.Name)
-				cloned.ToolArgsBytes = tc.TruncatedArgsBytes()
-			}
-		}
+		RecordToolCalls(&cloned, completion.ToolCalls)
 	}
 	return &cloned
 }
