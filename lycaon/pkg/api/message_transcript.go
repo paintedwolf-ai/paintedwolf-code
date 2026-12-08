@@ -8,7 +8,7 @@ import (
 
 // IsWorkflowBoundaryMessage reports span bookkeeping rows — never chat, never LLM history.
 func IsWorkflowBoundaryMessage(msg Message) bool {
-	return msg.Kind == MessageKindWorkflowBoundary || msg.WorkflowBoundary != nil
+	return msg.Kind == MessageKindWorkflowBoundary
 }
 
 // IsInternalTranscriptMessage reports host rows hidden from Den chat (kicks, ambient boundaries).
@@ -19,33 +19,31 @@ func IsInternalTranscriptMessage(msg Message) bool {
 // IsProgressCompleteMessage reports a completed-run progress snapshot — shown in Den chat as a
 // read-only progress bar, never sent to the model as history.
 func IsProgressCompleteMessage(msg Message) bool {
-	return msg.Kind == MessageKindProgressComplete || msg.ProgressComplete != nil
+	return msg.Kind == MessageKindProgressComplete
 }
 
 // IsProgressUpdateMessage reports a mid-run progress delta — shown in Den chat as a strip of plan
 // changes, never sent to the model as history.
 func IsProgressUpdateMessage(msg Message) bool {
-	return msg.Kind == MessageKindProgressUpdate || msg.ProgressUpdate != nil
+	return msg.Kind == MessageKindProgressUpdate
 }
 
 // IsWorkflowFeedbackMessage reports a phase's open-ended question — shown in Den chat as a
 // persistent question card, never sent to the model as history (it is host-authored UI copy).
-// A worker's decision answer carries the same object but is the worker's model input.
 func IsWorkflowFeedbackMessage(msg Message) bool {
-	return msg.Kind == MessageKindWorkflowFeedback ||
-		(msg.WorkflowFeedback != nil && msg.Kind != MessageKindWorkerDecisionAnswer)
+	return msg.Kind == MessageKindWorkflowFeedback
 }
 
 // IsWorkflowExplainMessage reports the host's note for a phase it holds. The
 // note is written for the person; the coordinator reads the same facts itself.
 func IsWorkflowExplainMessage(msg Message) bool {
-	return msg.Kind == MessageKindWorkflowExplain || msg.WorkflowExplain != nil
+	return msg.Kind == MessageKindWorkflowExplain
 }
 
 // IsBlueprintMessage reports a blueprint proposal card row — shown in Den chat inline by ord, never
 // sent to the model as history (the blueprint body is host-authored UI copy).
 func IsBlueprintMessage(msg Message) bool {
-	return msg.Kind == MessageKindBlueprint || msg.Blueprint != nil
+	return msg.Kind == MessageKindBlueprint
 }
 
 // IsUserIntentMessage reports a message the user themselves sent — the rows that
@@ -89,24 +87,18 @@ func LastUserIntentMessage(history []Message) (Message, bool) {
 	return Message{}, false
 }
 
-// IsTranscriptChromeMessage reports UI transcript rows that do not enter
-// model-facing history. Classification is structural rather than content shape.
+// IsTranscriptChromeMessage reports rows whose kind declares model_history
+// excluded in docs/openapi/vocab/MessageKind.yaml. A row's kind decides; payload
+// objects describe a row and never classify it.
 func IsTranscriptChromeMessage(msg Message) bool {
-	return IsWorkflowBoundaryMessage(msg) ||
-		IsProgressCompleteMessage(msg) ||
-		IsProgressUpdateMessage(msg) ||
-		IsWorkflowFeedbackMessage(msg) ||
-		IsWorkflowExplainMessage(msg) ||
-		IsIndexWarmingMessage(msg) ||
-		IsBlueprintMessage(msg)
+	return msg.Kind.ExcludedFromModelHistory()
 }
 
 // IsRetractedAttemptMessage reports an assistant attempt retracted before becoming
-// canonical, including withdrawn proposals, superseded reports, and rejected coordinator attempts.
+// canonical: a withdrawn proposal or a rejected coordinator attempt.
 func IsRetractedAttemptMessage(msg Message) bool {
 	return msg.DraftStatus == DraftStatusWithdrawn ||
-		msg.DraftStatus == DraftStatusRejected ||
-		msg.Kind == MessageKindSuperseded
+		msg.DraftStatus == DraftStatusRejected
 }
 
 // IsPromptHistoryMessage reports whether a stored row belongs in LLM completion history.
@@ -114,11 +106,6 @@ func IsRetractedAttemptMessage(msg Message) bool {
 // attempts do not.
 func IsPromptHistoryMessage(msg Message) bool {
 	return !IsTranscriptChromeMessage(msg) && !IsRetractedAttemptMessage(msg)
-}
-
-// IsIndexWarmingMessage identifies transcript-only index warming.
-func IsIndexWarmingMessage(msg Message) bool {
-	return msg.Kind == MessageKindIndexWarming || msg.IndexWarming != nil
 }
 
 // SpanScrollAnchor returns the message id history should scroll to for a workflow span start.
