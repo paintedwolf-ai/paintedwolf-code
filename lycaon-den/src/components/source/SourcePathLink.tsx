@@ -1,6 +1,6 @@
 import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
 import { Show, createMemo, createSignal, onCleanup } from "solid-js";
-import { openSourceLocation, sourceEntryKind, WORKER_PATH_KIND_UNRESOLVED, type OpenSourceLocationArgs } from "../../platform/navigation/open-source.ts";
+import { openSourceLocation, sourceEntryKind, WORKER_PATH_KIND_UNRESOLVED, type OpenSourceLocationArgs, type SourceEntryKind } from "../../platform/navigation/open-source.ts";
 import { isAbsolutePath } from "../../platform/files/reveal-in-file-manager.ts";
 import { resolveLegacyLiveCandidates } from "../../files/source/file-open-target.ts";
 import { NavigationChooser } from "../transcript/NavigationChooser.tsx";
@@ -39,7 +39,7 @@ export type SourcePathLinkProps = SourcePathVariant & {
   rootId?: string;
   /** Absolute, root-relative, or root-qualified path; absent paths render as labels. */
   path?: string;
-  entryKind?: "file" | "folder" | "unknown";
+  entryKind?: SourceEntryKind;
   line?: number;
   /** Inclusive end line when opening a selection range. */
   endLine?: number;

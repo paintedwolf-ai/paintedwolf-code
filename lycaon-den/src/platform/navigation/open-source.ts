@@ -9,14 +9,17 @@ import {
 } from "../../api/project-path.ts";
 import { beginSourceNavigation } from "./source-navigation-intent.ts";
 import type { LycaonClient } from "../../api/client.ts";
+import type { NavigationEntryKind } from "../../api/types.ts";
 
 export type SourceNavigationAction = "open" | "reveal";
 export type OpenSourceBufferIntent = "transient" | "permanent";
+/** A navigation entry kind, or unknown until the host listing is asked. */
+export type SourceEntryKind = NavigationEntryKind | "unknown";
 
 export type OpenSourceLocationArgs = {
   projectId: string;
   action?: SourceNavigationAction;
-  entryKind?: "file" | "folder" | "unknown";
+  entryKind?: SourceEntryKind;
   /** Pinned source root. */
   rootId?: string;
   /** Session's active root; bare paths resolve against it when rootId is absent. */
@@ -69,7 +72,7 @@ export type OpenSourceRequest = {
 
 export type RevealSourceRequest = Pick<OpenSourceRequest, "projectId" | "rootId" | "path" | "absolutePath" | "repoId" | "worktreeId" | "selectCheckout"> & {
   action: "reveal";
-  entryKind: "file" | "folder";
+  entryKind: NavigationEntryKind;
 };
 export type SourceNavigationRequest = OpenSourceRequest | RevealSourceRequest;
 export type OpenSourceSink = (req: SourceNavigationRequest) => void;
@@ -207,7 +210,7 @@ export function resolveSourceRequest(
 }
 
 /** What the host listing holds at a project path; absent from the listing is missing. */
-export type HostEntryKind = "file" | "folder" | "missing";
+export type HostEntryKind = NavigationEntryKind | "missing";
 
 /** Worker paths have no host listing, so their kind cannot be resolved here. */
 export const WORKER_PATH_KIND_UNRESOLVED = "Painted Wolf Code can't tell whether this worker path is a file or a folder.";
@@ -243,7 +246,7 @@ export async function openSourceLocation(
   }
   const req = resolved.request;
   // Resolution normalizes every root path to "."; an absent kind addresses a file.
-  let entryKind: "file" | "folder" | "unknown" = req.path === "." ? "folder" : args.entryKind ?? "file";
+  let entryKind: SourceEntryKind = req.path === "." ? "folder" : args.entryKind ?? "file";
   if (req.jobId && (args.action === "reveal" || entryKind === "folder")) {
     return { status: "rejected", reason: "This location belongs to a worker workspace, outside the project tree." };
   }
