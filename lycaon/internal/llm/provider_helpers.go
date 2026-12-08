@@ -204,7 +204,7 @@ func azureV1Base(raw string) string {
 	return base + "/openai/v1"
 }
 
-// providerKindSpecs owns the set of provider kinds; ProviderKinds and
+// providerKindSpecs defines the set of provider kinds; ProviderKinds and
 // protocol resolution read it.
 var providerKindSpecs = map[string]ProviderKindSpec{
 	"nativegen":             {Kind: "nativegen", Protocol: ProtocolNativeGeneration, ChatBaseURL: func(string) string { return "" }},
