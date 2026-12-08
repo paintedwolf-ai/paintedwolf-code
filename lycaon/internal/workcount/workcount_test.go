@@ -85,3 +85,19 @@ func TestPeriodicWakesCountWithoutAdvancingSequence(t *testing.T) {
 		t.Fatalf("period %d ms and peak %d instances, want 1000 and 2", periods["workcount_periodic_test"], peaks["workcount_periodic_test"])
 	}
 }
+
+// A wake armed for the full period is periodic; one armed sooner is counted
+// work that advances the sequence.
+func TestWakeAfterSeparatesScheduledWakes(t *testing.T) {
+	loop := StartPeriodic("workcount_wake_after_test", time.Minute)
+	defer loop.Stop()
+	before, periodic, scheduled := Sequence(), periodicWakes.Count("workcount_wake_after_test"), scheduledWakes.Count("workcount_wake_after_test")
+	loop.WakeAfter(time.Minute, time.Minute)
+	loop.WakeAfter(time.Second, time.Minute)
+	if periodicWakes.Count("workcount_wake_after_test")-periodic != 1 || scheduledWakes.Count("workcount_wake_after_test")-scheduled != 1 {
+		t.Fatal("wakes were not split into one periodic and one scheduled")
+	}
+	if got := Sequence() - before; got != 1 {
+		t.Fatalf("one scheduled wake advanced the sequence by %d", got)
+	}
+}

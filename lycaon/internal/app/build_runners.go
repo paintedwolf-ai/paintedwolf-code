@@ -233,7 +233,8 @@ func runWatchScheduler(ctx context.Context, ws *watch.Store, maxIdle time.Durati
 	if maxIdle <= 0 {
 		maxIdle = time.Second
 	}
-	timer := time.NewTimer(ws.NextDueWait(maxIdle))
+	wait := ws.NextDueWait(maxIdle)
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	tick := workcount.StartPeriodic("app.runWatchScheduler", maxIdle)
 	defer tick.Stop()
@@ -242,9 +243,10 @@ func runWatchScheduler(ctx context.Context, ws *watch.Store, maxIdle time.Durati
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
-			tick.Wake()
+			tick.WakeAfter(wait, maxIdle)
 			_ = ws.AdvanceDue(ctx)
-			timer.Reset(ws.NextDueWait(maxIdle))
+			wait = ws.NextDueWait(maxIdle)
+			timer.Reset(wait)
 		}
 	}
 }

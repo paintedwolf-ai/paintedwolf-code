@@ -45,6 +45,20 @@ func StartPeriodic(name string, period time.Duration) Periodic {
 // Wake counts one wake of the loop.
 func (p Periodic) Wake() { periodicWakes.counter(p.name).Add(1) }
 
+// scheduledWakes counts wakes a periodic loop armed earlier than its period
+// for due work; they are counted work and advance Sequence.
+var scheduledWakes = For("scheduled_wakes")
+
+// WakeAfter counts a wake of a timer armed for delay: a periodic wake when the
+// delay is the loop's period or longer, otherwise a scheduled wake.
+func (p Periodic) WakeAfter(delay, period time.Duration) {
+	if delay >= period {
+		p.Wake()
+		return
+	}
+	scheduledWakes.Inc(p.name)
+}
+
 // Stop ends this instance.
 func (p Periodic) Stop() {
 	periodicMu.Lock()

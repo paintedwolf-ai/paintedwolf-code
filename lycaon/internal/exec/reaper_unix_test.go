@@ -552,3 +552,19 @@ func TestProcessLaunchesCountEachRegisteredChild(t *testing.T) {
 		t.Fatalf("three registered children counted %d launches", got)
 	}
 }
+
+// A guarded launch counts once under its program's base name.
+func TestGuardedLaunchCountsItsProgram(t *testing.T) {
+	guard, err := newRunGuard(ProcessPriorityNormal)
+	testutil.FailErr(t, "newRunGuard", err)
+	defer guard.release()
+	cmd := exec.Command("true")
+	before := programLaunches.Count("true")
+	guard.configure(cmd)
+	testutil.FailErr(t, "start true", cmd.Start())
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	_ = guard.wait(cmd)
+	if got := programLaunches.Count("true") - before; got != 1 {
+		t.Fatalf("one launch of true counted %d", got)
+	}
+}

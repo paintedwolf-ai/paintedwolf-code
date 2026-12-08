@@ -333,3 +333,12 @@ func startSupervisorTarget(cmd *exec.Cmd, priority ProcessPriority) error {
 	}
 	return cmd.Start()
 }
+
+// launchTarget names the program a started command runs; a supervised
+// command records its target before the supervisor replaces cmd.Path.
+func launchTarget(cmd *exec.Cmd) string {
+	if value, ok := supervisorStarts.Load(cmd); ok {
+		return value.(supervisorStart).target
+	}
+	return cmd.Path
+}

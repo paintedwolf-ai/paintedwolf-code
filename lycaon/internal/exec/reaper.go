@@ -66,6 +66,11 @@ func trackPID(kind byte, id int) func() {
 // registers its process or group as it starts.
 var processLaunches = workcount.For("process")
 
+// programLaunches counts launched programs by executable base name.
+var programLaunches = workcount.For("process_launches_by_program")
+
+func countProgramLaunch(path string) { programLaunches.Inc(filepath.Base(path)) }
+
 func trackIncarnation(kind byte, inc osprocess.Incarnation) func() {
 	if inc.PID <= 0 {
 		return func() {}

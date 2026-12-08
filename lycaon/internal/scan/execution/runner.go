@@ -167,7 +167,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	if interval <= 0 {
 		interval = scancfg.DefaultRunnerConfig().ReconcileInterval()
 	}
-	tick := workcount.StartPeriodic("scan/execution.Runner.Run", min(interval, r.retryDelay()))
+	tick := workcount.StartPeriodic("scan/execution.Runner.Run", interval)
 	defer tick.Stop()
 	for ctx.Err() == nil {
 		changed := r.Settings.Changed()
@@ -181,7 +181,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			delay = r.retryDelay()
 		}
 		if waitForWork(ctx, r.runs.Changed.Wake(), changed, delay) {
-			tick.Wake()
+			tick.WakeAfter(delay, interval)
 		}
 	}
 	return ctx.Err()
