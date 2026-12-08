@@ -76,10 +76,10 @@ class Host:
 
     def __init__(self, *, revision=CONTROLLER, cloned=CONTROLLER, marker_present=False, account_exists=False,
                  session_entry='gnome-xorg', gdm_uid=0, session=SESSION, authority_mode=0o600,
-                 overview_active=b'(<false>,)\n', overview_set_error=None):
+                 overview_states=(b'(<false>,)\n',), overview_set_error=None):
         self.revision, self.cloned, self.marker_present, self.account_exists = revision, cloned, marker_present, account_exists
         self.session_entry, self.gdm_uid, self.session, self.authority_mode = session_entry, gdm_uid, session, authority_mode
-        self.overview_active, self.overview_set_error = overview_active, overview_set_error
+        self.overview_states, self.overview_set_error = iter(overview_states), overview_set_error
         self.calls, self.fresh = [], []
 
     def run(self, arguments, *, input=None, timeout=1200, cwd=None):
@@ -95,7 +95,10 @@ class Host:
                     raise self.overview_set_error
                 return b'()\n'
             if 'gdbus' in arguments and 'org.freedesktop.DBus.Properties.Get' in arguments and 'OverviewActive' in arguments:
-                return self.overview_active
+                state = next(self.overview_states)
+                if isinstance(state, Exception):
+                    raise state
+                return state
             return json.dumps(self.session).encode()
         if arguments[:2] == ['loginctl', 'show-session']:
             return b'no\n'
@@ -122,6 +125,8 @@ class Host:
         native = desktop.Path
         present, absent = Node('/usr/share/applications'), Node('/usr/share/icons', present=False)
         accounts = [KeyError(USER)] if not self.account_exists else [self.account]
+        active_x11 = self.session.get('Type') == 'x11' and self.session.get('User') == '1001'
+        clock = [0, 1, 2, *range(3, 32), 500, 500] if active_x11 else [0, 1, 2, 500]
         self.patches = [patch.object(desktop, 'validate_host'), patch.object(desktop, 'release', return_value={'ID': 'ubuntu'}),
                         patch.dict(desktop.os.environ, {'GITHUB_SHA': CONTROLLER, 'GITHUB_RUN_ID': '77'}),
                         patch.object(desktop, 'run', side_effect=self.run),
@@ -151,7 +156,7 @@ class PrepareTests(unittest.TestCase):
     def test_the_disposable_account_desktop_session_and_record_come_from_the_selected_controller(self):
         with Host() as host:
             result = host.prepare()
-            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
+            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
             self.assertEqual(host.calls[1][0], ['apt-get', 'update'])
             self.assertEqual(host.calls[2][0][:4], ['apt-get', 'install', '-y', '--no-install-recommends'])
             self.assertEqual(host.calls[3][0], ['useradd', '--create-home', '--shell', '/bin/bash', USER])
@@ -172,10 +177,8 @@ class PrepareTests(unittest.TestCase):
             self.assertIn('org.gnome.ScreenSaver.SetActive', host.calls[15][0])
             self.assertIn('org.gnome.Shell', host.calls[16][0])
             self.assertIn('OverviewActive', host.calls[16][0])
-            self.assertIn('<false>', host.calls[16][0])
-            self.assertIn('org.freedesktop.DBus.Properties.Get', host.calls[17][0])
-            self.assertIn('OverviewActive', host.calls[17][0])
-            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[18][0])
+            self.assertIn('org.freedesktop.DBus.Properties.Get', host.calls[16][0])
+            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[17][0])
             self.assertTrue((host.home / '.ssh').is_dir())
             self.assertEqual(stat.S_IMODE((host.home / '.ssh').stat().st_mode), 0o700)
             self.assertTrue((host.home / '.Xauthority').is_symlink())
