@@ -1,70 +1,130 @@
 import contextlib
 import pathlib
-import signal
+import secrets
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import Mock
-from capture_storage import PRIVATE_CONFIG_FILES, checkpoint_closed_store, cleanup_private_config, clone_file, closed_ledger, share_file, stage_runtime
+import capture_storage
+from capture_storage import (PRIVATE_INPUTS, RETAINED_CONFIG_FILES, checkpoint_closed_store, cleanup_private_config,
+                             clone_file, closed_ledger, scrub_config, share_file, stage_private_config, stage_runtime,
+                             verify_retained_config)
 
 
 class CaptureStorageTests(unittest.TestCase):
-    def test_forced_launcher_exit_does_not_retain_copied_credentials(self):
+    def populate(self, root, config):
+        """Fill a configuration directory with every staged input, every retained file and unlisted entries."""
+        outside = root / 'outside'
+        outside.mkdir()
+        (outside / 'secret').write_text('outside value')
+        config.mkdir(parents=True)
+        for name in (*PRIVATE_INPUTS, *RETAINED_CONFIG_FILES, secrets.token_hex(8), '.' + secrets.token_hex(8)):
+            (config / name).write_text('copied value')
+        nested = config / secrets.token_hex(8)
+        nested.mkdir()
+        (nested / secrets.token_hex(8)).write_text('nested value')
+        (config / secrets.token_hex(8)).symlink_to(outside / 'secret')
+        (config / secrets.token_hex(8)).symlink_to(outside, target_is_directory=True)
+        (config / secrets.token_hex(8)).symlink_to(root / 'missing')
+        return outside
+
+    def test_confirmed_exit_keeps_only_retained_regular_files(self):
+        for kind in ['exited', 'interrupted', 'worker_failed']:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                config = root / 'capture/config'
+                outside = self.populate(root, config)
+                cleanup_private_config(config, {'kind': kind})
+                cleanup_private_config(config, {'kind': kind})
+                self.assertEqual(sorted(entry.name for entry in config.iterdir()), sorted(RETAINED_CONFIG_FILES))
+                verify_retained_config(config)
+                self.assertEqual((outside / 'secret').read_text(), 'outside value')
+
+    def test_retained_names_that_are_not_regular_files_are_removed(self):
+        for name in RETAINED_CONFIG_FILES:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                outside = self.populate(root, root / 'linked')
+                directory = root / 'directory'
+                directory.mkdir()
+                (directory / name).mkdir()
+                ((directory / name) / 'entry').write_text('nested value')
+                (root / 'linked' / name).unlink()
+                (root / 'linked' / name).symlink_to(outside / 'secret')
+                for config in [root / 'linked', directory]:
+                    with self.assertRaisesRegex(ValueError, 'lacks retained configuration files') as refused:
+                        verify_retained_config(config)
+                    self.assertIn(name, str(refused.exception))
+                    scrub_config(config)
+                    self.assertFalse((config / name).exists() or (config / name).is_symlink())
+                self.assertEqual((outside / 'secret').read_text(), 'outside value')
+
+    def test_unconfirmed_execution_preserves_configuration(self):
+        for kind in ['execution_unknown', 'running', None]:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                config = root / 'config'
+                self.populate(root, config)
+                before = sorted(entry.name for entry in config.iterdir())
+                cleanup_private_config(config, {'kind': kind})
+                self.assertEqual(sorted(entry.name for entry in config.iterdir()), before)
+
+    def test_scrub_refuses_linked_or_irregular_configuration_and_accepts_absence(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            for name in ('pw-logs', 'pw-document-core', 'bialy'):
-                (root / name).write_bytes(name.encode())
-                (root / name).chmod(0o755)
-            source, captured = root / 'source', root / 'capture/config'
-            source.mkdir()
-            captured.mkdir(parents=True)
-            for name in PRIVATE_CONFIG_FILES:
-                (source / name).write_text('source value')
-                (captured / name).write_text('copied value')
-            evidence = captured / 'retained-settings.json'
-            evidence.write_text('evidence')
-            result = subprocess.run(['bash', '-c',
-                'trap \'rm -f "$1/config/providers.local.yaml"\' EXIT; kill -KILL $$',
-                'launcher', str(captured.parent)])
-            self.assertEqual(result.returncode, -signal.SIGKILL)
-            self.assertTrue((captured / 'providers.local.yaml').exists())
-            cleanup_private_config(captured, {'kind': 'exited', 'returncode': result.returncode})
-            cleanup_private_config(captured, {'kind': 'exited', 'returncode': result.returncode})
-            self.assertTrue(all(not (captured / name).exists() for name in PRIVATE_CONFIG_FILES))
-            self.assertTrue(all((source / name).read_text() == 'source value' for name in PRIVATE_CONFIG_FILES))
-            self.assertEqual(evidence.read_text(), 'evidence')
-
-    def test_unknown_execution_preserves_configuration(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            config = pathlib.Path(tmp)
-            path = config / 'providers.local.yaml'
-            path.write_text('active configuration')
-            for state in ['execution_unknown', 'running', None]:
-                cleanup_private_config(config, {'kind': state})
-                self.assertEqual(path.read_text(), 'active configuration')
-
-    def test_private_cleanup_never_follows_configuration_links(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            for name in ('pw-logs', 'pw-document-core', 'bialy'):
-                (root / name).write_bytes(name.encode())
-                (root / name).chmod(0o755)
             source = root / 'source'
-            source.mkdir()
-            key = source / 'providers.local.yaml'
-            key.write_text('source value')
+            self.populate(root, source)
             linked = root / 'linked-config'
             linked.symlink_to(source, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, 'directory is a symlink'):
                 cleanup_private_config(linked, {'kind': 'exited'})
-            config = root / 'config'
-            config.mkdir()
-            (config / key.name).symlink_to(key)
-            cleanup_private_config(config, {'kind': 'exited'})
-            self.assertFalse((config / key.name).is_symlink())
-            self.assertEqual(key.read_text(), 'source value')
+            (root / 'file').write_text('not a directory')
+            with self.assertRaisesRegex(ValueError, 'not a directory'):
+                scrub_config(root / 'file')
+            scrub_config(root / 'absent')
+            self.assertTrue(all((source / name).exists() for name in PRIVATE_INPUTS))
+
+    def test_staged_inputs_are_private_and_never_survive_a_scrub(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            source, config = root / 'source', root / 'capture/config'
+            source.mkdir()
+            config.parent.mkdir()
+            present = PRIVATE_INPUTS[::2]
+            for name in (*present, secrets.token_hex(8)):
+                (source / name).write_text('source value')
+            stage_private_config(source, config)
+            self.assertEqual(sorted(entry.name for entry in config.iterdir()), sorted(present))
+            self.assertEqual(config.stat().st_mode & 0o777, 0o700)
+            self.assertTrue(all((config / name).stat().st_mode & 0o777 == 0o600 for name in present))
+            scrub_config(config)
+            self.assertFalse(any((config / name).exists() for name in PRIVATE_INPUTS))
+            self.assertTrue(all((source / name).read_text() == 'source value' for name in present))
+
+    def test_command_line_stages_scrubs_and_verifies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for name in ('pw-logs', 'pw-document-core', 'bialy'):
+                (root / name).write_bytes(name.encode())
+                (root / name).chmod(0o755)
+            engine, catalog, source, capture = root / 'binary', root / 'catalog', root / 'source', root / 'capture'
+            engine.write_bytes(b'engine')
+            engine.chmod(0o755)
+            catalog.mkdir()
+            source.mkdir()
+            for name in PRIVATE_INPUTS:
+                (source / name).write_text('source value')
+            (capture / 'module').mkdir(parents=True)
+            capture_storage.main(['stage', '--engine', str(engine), '--catalog', str(catalog),
+                                  '--source-config', str(source), '--capture', str(capture)])
+            self.assertTrue((capture / 'engine').is_file())
+            for name in RETAINED_CONFIG_FILES:
+                (capture / 'config' / name).write_text('evidence')
+            capture_storage.main(['scrub', '--config', str(capture / 'config')])
+            capture_storage.main(['verify', '--config', str(capture / 'config')])
+            self.assertEqual(sorted(entry.name for entry in (capture / 'config').iterdir()), sorted(RETAINED_CONFIG_FILES))
 
     def test_active_runtime_copies_cannot_mutate_the_frozen_source(self):
         with tempfile.TemporaryDirectory() as tmp:

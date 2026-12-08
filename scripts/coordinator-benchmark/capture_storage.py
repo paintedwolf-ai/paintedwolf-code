@@ -1,4 +1,4 @@
-"""Isolate active runtime copies, checkpoint closed stores, and share identical files after shutdown."""
+"""Isolate active runtime copies, scrub exited configuration, checkpoint closed stores, and share identical files."""
 import argparse
 from contextlib import closing, contextmanager
 import ctypes
@@ -14,8 +14,14 @@ from snapshot import RUNTIME_METADATA
 
 RUNTIME_EXECUTABLES = ('pw-logs', 'pw-document-core', 'bialy')
 
-PRIVATE_CONFIG_FILES = ('credential-vault.age', '.credential-vault-development-identity',
-                        'providers.local.yaml', 'model-policy.yaml', 'api.token')
+# Operator configuration files an isolated application needs, staged from the private source configuration.
+PRIVATE_INPUTS = ('providers.local.yaml', 'model-policy.yaml', 'credential-vault.age',
+                  '.credential-vault-development-identity')
+
+# The only entries a capture keeps from an exited application's configuration directory. Every other
+# entry, including the staged inputs and anything the application writes there, is removed. Each name
+# must exist in a capture produced by the launcher (`verify_retained_config`).
+RETAINED_CONFIG_FILES = ('store.db',)
 
 
 @contextmanager
@@ -44,17 +50,44 @@ def checkpoint_closed_store(database, process, timeout=30):
     return {'busy': busy, 'log_frames': frames, 'checkpointed_frames': copied}
 
 
-def cleanup_private_config(config, exit_record):
-    if exit_record.get('kind') not in {'exited', 'interrupted', 'worker_failed'}:
-        return
+def stage_private_config(source, config):
+    config.mkdir(mode=0o700, exist_ok=True)
+    config.chmod(0o700)
+    for name in PRIVATE_INPUTS:
+        if (source / name).is_file():
+            shutil.copyfile(source / name, config / name)
+            (config / name).chmod(0o600)
+
+
+def retained(entry):
+    return entry.name in RETAINED_CONFIG_FILES and not entry.is_symlink() and entry.is_file()
+
+
+def scrub_config(config):
     if config.is_symlink():
         raise ValueError('private configuration directory is a symlink')
     if not config.exists():
         return
     if not config.is_dir():
         raise ValueError('private configuration path is not a directory')
-    for name in PRIVATE_CONFIG_FILES:
-        (config / name).unlink(missing_ok=True)
+    for entry in config.iterdir():
+        if retained(entry):
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+
+
+def verify_retained_config(config):
+    missing = sorted(name for name in RETAINED_CONFIG_FILES if not retained(config / name))
+    if missing:
+        raise ValueError('capture lacks retained configuration files: ' + ', '.join(missing))
+
+
+def cleanup_private_config(config, exit_record):
+    if exit_record.get('kind') in {'exited', 'interrupted', 'worker_failed'}:
+        scrub_config(config)
 
 
 def clone_file(source, destination):
@@ -127,10 +160,27 @@ def deduplicate_runtime(capture, source):
             share_file(original, capture / 'module/config' / original.relative_to(catalog))
 
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--engine', required=True, type=pathlib.Path)
-    parser.add_argument('--catalog', required=True, type=pathlib.Path)
-    parser.add_argument('--capture', required=True, type=pathlib.Path)
-    args = parser.parse_args()
-    stage_runtime(args.engine, args.catalog, args.capture)
+    commands = parser.add_subparsers(dest='command', required=True)
+    stage = commands.add_parser('stage')
+    stage.add_argument('--engine', required=True, type=pathlib.Path)
+    stage.add_argument('--catalog', required=True, type=pathlib.Path)
+    stage.add_argument('--source-config', required=True, type=pathlib.Path)
+    stage.add_argument('--capture', required=True, type=pathlib.Path)
+    scrub = commands.add_parser('scrub')
+    scrub.add_argument('--config', required=True, type=pathlib.Path)
+    verify = commands.add_parser('verify')
+    verify.add_argument('--config', required=True, type=pathlib.Path)
+    args = parser.parse_args(argv)
+    if args.command == 'stage':
+        stage_private_config(args.source_config, args.capture / 'config')
+        stage_runtime(args.engine, args.catalog, args.capture)
+    elif args.command == 'scrub':
+        scrub_config(args.config)
+    else:
+        verify_retained_config(args.config)
+
+
+if __name__ == '__main__':
+    main()

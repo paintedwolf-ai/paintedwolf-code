@@ -96,18 +96,12 @@ main() {
       kill "$EVAL_PID" 2>/dev/null || true
       wait "$EVAL_PID" 2>/dev/null || true
     fi
-    rm -f "$EVAL_RUN_DIR/config/credential-vault.age" "$EVAL_RUN_DIR/config/.credential-vault-development-identity" \
-      "$EVAL_RUN_DIR/config/providers.local.yaml" "$EVAL_RUN_DIR/config/model-policy.yaml" "$EVAL_RUN_DIR/config/api.token"
+    python3 scripts/coordinator-benchmark/capture_storage.py scrub --config "$EVAL_RUN_DIR/config"
   }
   trap eval_cleanup EXIT
   trap 'exit 130' INT TERM
-  for eval_config_file in providers.local.yaml model-policy.yaml credential-vault.age .credential-vault-development-identity; do
-    if [[ -f "$EVAL_SOURCE_CONFIG/$eval_config_file" ]]; then
-      cp "$EVAL_SOURCE_CONFIG/$eval_config_file" "$EVAL_RUN_DIR/config/$eval_config_file"
-    fi
-  done
-  python3 scripts/coordinator-benchmark/capture_storage.py --engine "$EVAL_ENGINE" \
-    --catalog "${EVAL_MODULE:-$PWD/lycaon}/config" --capture "$EVAL_RUN_DIR"
+  python3 scripts/coordinator-benchmark/capture_storage.py stage --engine "$EVAL_ENGINE" \
+    --catalog "${EVAL_MODULE:-$PWD/lycaon}/config" --source-config "$EVAL_SOURCE_CONFIG" --capture "$EVAL_RUN_DIR"
   sha256 "$EVAL_RUN_DIR/engine" >"$EVAL_RUN_DIR/engine.sha256"
   # Recall pressure belongs only to its isolated stress run.
   if [[ "$EVAL_RECALL_STRESS" == true ]]; then

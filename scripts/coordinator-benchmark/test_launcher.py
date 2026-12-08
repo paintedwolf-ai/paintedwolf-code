@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from snapshot import ROOT
 from application_environment import isolated_command
+from capture_storage import RETAINED_CONFIG_FILES
 
 
 ENGINE = '''
@@ -89,7 +90,7 @@ class LauncherTests(unittest.TestCase):
                     failure = json.loads((capture / 'setup-failure.json').read_text())
                     self.assertEqual(failure['failure'], {'kind': 'harness', 'code': 'configuration_mismatch', 'retryable': False})
                     self.assertIn('catalog_sha256', failure['diagnostic'])
-                    self.assertFalse((capture / 'config/credential-vault.age').exists())
+                    self.assertEqual({entry.name for entry in (capture / 'config').iterdir()} - set(RETAINED_CONFIG_FILES), set())
                     return
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertTrue((capture / 'decision-provisioned').exists())
@@ -110,9 +111,7 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(controls['LYCAON_ENGINE_ROOT'], str(root.resolve() / 'lycaon-den/src-tauri/engine-root'))
                 for name in ('LYCAON_OPENGREP_CANDIDATE', 'LYCAON_BYPASS_APPROVALS', 'LYCAON_CONFIG_STAGED'):
                     self.assertNotIn(name, controls)
-                self.assertFalse((capture / 'config/providers.local.yaml').exists())
-                self.assertFalse((capture / 'config/credential-vault.age').exists())
-                self.assertFalse((capture / 'config/api.token').exists())
+                self.assertEqual({entry.name for entry in (capture / 'config').iterdir()} - set(RETAINED_CONFIG_FILES), set())
                 self.assertFalse((capture / 'engine').samefile(root / 'engine'))
                 return calls[0]['address']
 
