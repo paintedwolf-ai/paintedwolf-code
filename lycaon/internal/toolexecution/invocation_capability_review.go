@@ -440,7 +440,8 @@ func collectPreInvokeApprovals(
 				captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
 				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
 				if lowered && policyErr != nil {
-					if reject, ok := toolrejection.As(policyErr); ok &&
+					var reject *toolrejection.ToolReject
+					if errors.As(policyErr, &reject) &&
 						(reject.Code == "COMMAND_EFFECT_NOT_ALLOWED" || reject.Code == "COMMAND_OPERATION_NOT_ALLOWED") {
 						// Stage-level profile effect/operation refusals belong to
 						// InvokeNative so earlier stages can complete and stage
