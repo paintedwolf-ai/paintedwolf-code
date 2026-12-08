@@ -74,7 +74,7 @@ type ReconcileGroupRename = (
 ) => void;
 
 /** Carries open state when activity groups grow, shrink, or merge across page changes. */
-export function reconcileRegroupedActivityGroups(
+function reconcileRegroupedActivityGroups(
   items: readonly TranscriptItem[],
   previous: TranscriptSpanState,
   renameGroup: ReconcileGroupRename,
