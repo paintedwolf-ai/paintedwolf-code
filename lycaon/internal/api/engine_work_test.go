@@ -2,10 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/enginework"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -36,6 +38,9 @@ func TestEngineWorkCountsWorkBetweenReads(t *testing.T) {
 	}
 	if before.Gauges["runtime"]["goroutines"] <= 0 {
 		t.Fatalf("goroutines gauge %d", before.Gauges["runtime"]["goroutines"])
+	}
+	if !maps.Equal(before.Gauges["broker_capacity"], backgroundwork.Process().Capacity()) {
+		t.Fatalf("broker capacity gauge %v, want the process broker's %v", before.Gauges["broker_capacity"], backgroundwork.Process().Capacity())
 	}
 	if after.Counters["runtime"]["goroutines_created"] <= before.Counters["runtime"]["goroutines_created"] {
 		t.Fatalf("goroutines created %d then %d", before.Counters["runtime"]["goroutines_created"], after.Counters["runtime"]["goroutines_created"])
