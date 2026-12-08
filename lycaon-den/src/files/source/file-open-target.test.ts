@@ -10,7 +10,6 @@ import {
   isWorkerFileBuffer,
   openVerifiedFileTarget,
   resolveLegacyLiveCandidates,
-  workerFileTargetFromBuffer,
 } from "./file-open-target.ts";
 const roots = [{ id: "main", path: "/repo" }, { id: "other", path: "/other" }];
 const file = { kind: "text" as const, rootId: "other", path: "src/a.ts", sourcePresent: true };
@@ -56,48 +55,6 @@ describe("file destination targets", () => {
     expect(isWorkerFileBuffer({ jobId: "trust:abc" })).toBe(false);
     expect(isWorkerFileBuffer({ jobId: "job-1" })).toBe(true);
     expect(isWorkerFileBuffer({ workspaceKey: "ws-1" })).toBe(true);
-  });
-
-  it("builds typed WorkerFileTarget from a worker buffer and returns null without workspaceKey", () => {
-    expect(
-      workerFileTargetFromBuffer("p1", { rootId: "r1", path: "src/a.ts" }),
-    ).toBeNull();
-    expect(
-      workerFileTargetFromBuffer("p1", {
-        workspaceKey: "ws-1",
-        incarnation: "inc-1",
-        rootId: "r1",
-        path: "src/config.ts",
-        workerLabel: "worker-a",
-        workerDisplayPrefix: "@R2/",
-        jobId: "job-1",
-      }, "sess-1"),
-    ).toEqual({
-      kind: "worker",
-      projectId: "p1",
-      sessionId: "sess-1",
-      workspaceKey: "ws-1",
-      incarnation: "inc-1",
-      capturedRootId: "r1",
-      path: "src/config.ts",
-      label: "worker-a",
-      displayPrefix: "@R2/",
-      workerId: "job-1",
-    });
-    expect(
-      workerFileTargetFromBuffer("p1", {
-        workspaceKey: "ws-2",
-        rootId: "r1",
-        path: "src/b.ts",
-      }),
-    ).toEqual({
-      kind: "worker",
-      projectId: "p1",
-      workspaceKey: "ws-2",
-      capturedRootId: "r1",
-      path: "src/b.ts",
-      label: "Worker",
-    });
   });
 
   it("forwards workspaceKey and expectedIncarnation when opening a live worker target", async () => {
