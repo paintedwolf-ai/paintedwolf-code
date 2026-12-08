@@ -167,7 +167,9 @@ func TestToolResultPathUpgradeRepairsPagedProjectionAndFTS(t *testing.T) {
 		result := &api.ToolResult{Tool: "read", ToolCallID: id, Content: "original observation", ToolArgs: map[string]any{"path": target}}
 		raw, err := json.Marshal(result)
 		testutil.FailErr(t, "encode original result", err)
-		testdbseed.InsertSessionEntry(t, tx, id, session, int64(i+1))
+		// The released shape still carries the entry resource columns.
+		_, err = tx.ExecContext(t.Context(), `INSERT INTO session_entries(id,session_id,ord,resource_kind,resource_id,created_at) VALUES(?,?,?,'tool_receipt',?,'2026-10-15T00:00:00Z')`, id, session, i+1, id)
+		testutil.FailErr(t, "insert released session entry", err)
 		_, err = tx.ExecContext(t.Context(), `INSERT INTO messages(id,entry_id,session_id,role,content,tool_result_json,origin,authority,trust_tier,ord,seq,ts) VALUES(?,?,?,'tool','original observation',?,'tool','none','untrusted',?,?,'2026-10-15T00:00:00Z')`, id, id, session, string(raw), i+1, i+1)
 		testutil.FailErr(t, "insert retained observation", err)
 		testutil.FailErr(t, "index original result", search.SyncMessageWriteThrough(t.Context(), tx, projectID, session, api.Message{ID: id, Role: api.MessageRoleTool, Content: "original observation", ToolResult: result}))
