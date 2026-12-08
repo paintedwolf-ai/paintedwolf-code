@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // ErrSimulatedCrash aborts UpdateFile immediately at the persistent-prefix
@@ -249,6 +250,8 @@ func acquireCatalogFileLock(ctx context.Context, lockRoot, target string) (func(
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("catalogruntime.acquireCatalogFileLock", 10*time.Millisecond)
+	defer tick.Stop()
 	for {
 		held, lockErr := filelock.TryExclusive(file)
 		if lockErr != nil {
@@ -266,6 +269,7 @@ func acquireCatalogFileLock(ctx context.Context, lockRoot, target string) (func(
 			_ = file.Close()
 			return nil, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

@@ -961,6 +961,28 @@ requires a seeded fault the release once shipped to be refused, so a check that
 stops refusing fails like one that breaks. Notarization, stapling and production
 signatures stay in the release.
 
+### Engine work counts
+
+Performance cases judge countable work, not elapsed time or rates. The engine
+counts the work it starts in named monotonic families: process launches, store
+statements, source change batches, scan dispatches, catalog walks per root,
+API requests per operation, admissions that waited, startup tasks and model
+discovery. Bearer-authenticated callers read them from
+`GET /v1/diagnostics/work`. A profile whose `settings.yaml` sets
+`diagnostics.work_snapshot: true` also gets the same document in
+`engine-work.json`, which is owner-only and rewritten once per batch of counted
+changes, with no timer. Installed desktop cases enable it in their scratch
+profile because they hold no engine bearer. Its `sequence` rises with every
+counted change, including each store statement and commit. Loops that wake on
+a fixed period count each wake in `periodic_wakes` and declare their period
+and instances as gauges, without advancing `sequence`; each loop's wakes are
+bounded by the always-running WAL checkpointer's wakes scaled by the two
+declared periods. A loop that reads the store when it finds no work runs under
+its own context, so `store_statements_by_loop` attributes those statements, and
+declares its fixed statements per wake. At idle the store work equals the
+declared loops' wakes times their declared statements, and nothing else counts.
+Runtime and periodic values in the file are as of the last counted change.
+
 ### Hosted admission and qualification
 
 A ready pull request runs the `fast` profile; the merge queue runs the

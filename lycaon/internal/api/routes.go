@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 func (s *Server) setupRoutes() {
@@ -21,6 +22,7 @@ func (s *Server) setupRoutes() {
 		s.registerV1Operation(r, operationGetHost, s.Routes.Activity.handleGetHost)
 		s.registerV1Operation(r, operationGetPreflight, s.Routes.Activity.handlePreflight)
 		s.registerV1Operation(r, operationExportDiagnostics, s.Routes.Activity.handleExportDiagnostics)
+		s.registerV1Operation(r, operationGetEngineWork, s.handleGetEngineWork)
 		s.registerV1Operation(r, operationPrepareHomeStart, s.Admin.HomeStart.HandlePrepare)
 		s.registerV1Operation(r, operationGetHomeStartCapabilities, s.Admin.HomeStart.HandleGetCapabilities)
 		s.registerV1Operation(r, operationReserveHomeStart, s.Admin.HomeStart.HandlePut)
@@ -209,9 +211,15 @@ func (s *Server) registerV1Operation(r chi.Router, operation generatedOperation,
 	if !strings.HasPrefix(operation.Path, "/v1/") {
 		panic("v1 operation path must start with /v1/")
 	}
-	r.Method(operation.Method, strings.TrimPrefix(operation.Path, "/v1"),
-		s.authorizeOperation(operation, s.rateLimitOperation(operation, s.recordPersonAction(operation, handler)).ServeHTTP))
+	served := s.authorizeOperation(operation, s.rateLimitOperation(operation, s.recordPersonAction(operation, handler)).ServeHTTP)
+	r.Method(operation.Method, strings.TrimPrefix(operation.Path, "/v1"), http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		apiRequests.Inc(operation.ID)
+		served(w, req)
+	}))
 }
+
+// apiRequests counts requests each v1 operation's route matched.
+var apiRequests = workcount.For("api_requests")
 
 func (s *Server) registerProjectRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationGetSourceOperation, s.Sources.Mutations.HandleGetSourceOperation)

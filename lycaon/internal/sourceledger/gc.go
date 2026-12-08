@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/storageusage"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // ErrBlobMaintenanceDeferred reports that a capture held the object store when
@@ -88,12 +89,15 @@ func (s *Retention) SweepBlobs(ctx context.Context) error {
 func (s *Retention) RunBlobGC(ctx context.Context, interval, retry time.Duration) error {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	tick := workcount.StartPeriodic("sourceledger.Retention.RunBlobGC", min(interval, retry))
+	defer tick.Stop()
 	var blobsDue time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
+			tick.Wake()
 		}
 		// Generations age out on the same cadence, so an idle engine still
 		// releases the snapshots nothing references.

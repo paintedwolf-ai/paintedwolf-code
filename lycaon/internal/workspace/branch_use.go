@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // branchLastUsedFile lives in the .meta sibling so the stamp outlives the tree.
@@ -98,6 +99,8 @@ func AcquireBranchUse(ctx context.Context, branchRoot string) (release func(), e
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("workspace.AcquireBranchUse", 10*time.Millisecond)
+	defer tick.Stop()
 	for {
 		held, lockErr := filelock.TryShared(file)
 		if lockErr != nil {
@@ -118,6 +121,7 @@ func AcquireBranchUse(ctx context.Context, branchRoot string) (release func(), e
 			inProcess.RUnlock()
 			return nil, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

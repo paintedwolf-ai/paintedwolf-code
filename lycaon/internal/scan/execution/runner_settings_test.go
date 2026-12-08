@@ -108,7 +108,11 @@ func TestRunnerClaimsOnlyAvailableCapacity(t *testing.T) {
 	runner.Snapshots = snapshots
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
+	deferred := scanWork.Count("claims_deferred")
 	testutil.FailErr(t, "service scan work", runner.serviceWork(ctx))
+	if got := scanWork.Count("claims_deferred") - deferred; got != 1 {
+		t.Fatalf("a pass that filled MaxRunning counted %d deferred claims", got)
+	}
 	select {
 	case <-probe.started:
 	case <-t.Context().Done():
