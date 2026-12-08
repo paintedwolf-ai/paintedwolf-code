@@ -219,12 +219,10 @@ func TestWireSearchHitOmitsCreatedAtWithoutARealTimestamp(t *testing.T) {
 	}})
 	for _, hit := range response.Hits {
 		encoded, err := json.Marshal(hit)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "json.Marshal failed", err)
 		var fields map[string]any
 		if err := json.Unmarshal(encoded, &fields); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "unmarshal JSON document", err)
 		}
 		if value, ok := fields["created_at"]; ok {
 			t.Fatalf("hit %s created_at = %v, want omitted", hit.HitID, value)
