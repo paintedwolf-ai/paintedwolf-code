@@ -43,7 +43,7 @@ const PAYLOADS: { [K in keyof ChromePayloads]-?: { owners: MessageKind[]; value:
   blueprint: {
     owners: ["blueprint"],
     value: {
-      blueprint_path: ".paintedwolf/blueprints/a.md", revision: 1, revision_key: "r1", status: "draft", phase: "plan",
+      blueprint_path: ".paintedwolf/blueprints/a.md", revision: 1, revision_key: "r1", status: "proposed", phase: "drafting",
       phase_label: "Plan", blueprint_title: "A plan", can_approve: false, collapsed: false, show_actions: false,
     },
   },
