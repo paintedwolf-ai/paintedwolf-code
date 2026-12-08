@@ -23,9 +23,9 @@ type providerBuild struct {
 	discoveryClient *http.Client
 	entry           CatalogEntry
 	apiKey          string
-	resolved        ResolvedProvider
 }
 
+// driverConstructors registers each declared provider kind's adapter.
 var driverConstructors = map[string]catalogruntime.Factory[providerBuild, modelcall.Provider]{
 	"nativegen": func(_ context.Context, build providerBuild) (modelcall.Provider, error) {
 		return nativegenprovider.New(build.entry.ID, nativegenprovider.Options{
@@ -50,7 +50,7 @@ var driverConstructors = map[string]catalogruntime.Factory[providerBuild, modelc
 			WithProfile(providerprofile.LocalInference(providerprofile.OpenAI())), nil
 	},
 	"azure": func(_ context.Context, build providerBuild) (modelcall.Provider, error) {
-		return openaicompat.New(build.entry.ID, build.resolved.ChatBaseURL, build.apiKey, build.entry.Models).
+		return openaicompat.New(build.entry.ID, chatBaseURL(build.entry), build.apiKey, build.entry.Models).
 			WithProfile(providerprofile.Azure()).
 			WithHTTPProfile(openaicompat.AzureHTTPProfile()), nil
 	},
@@ -121,15 +121,12 @@ var driverConstructors = map[string]catalogruntime.Factory[providerBuild, modelc
 	},
 }
 
-var driverFactories = catalogruntime.NewFactorySet(driverConstructors,
-	func(_ context.Context, build providerBuild) (modelcall.Provider, error) {
-		return openaicompat.New(build.entry.ID, build.entry.BaseURL, build.apiKey, build.entry.Models), nil
-	},
-)
+// driverFactories builds a kind's adapter. A kind with no adapter is refused,
+// never served by another kind's.
+var driverFactories = catalogruntime.NewFactorySet(driverConstructors, nil)
 
 func newProviderForEntry(ctx context.Context, entry CatalogEntry, apiKey string, retry providerretry.ProviderHTTPRetry, usage *openaicompat.CloudflareUsageCache, discoveryClient *http.Client, localRuntime *nativegenprovider.Runtime) (modelcall.Provider, error) {
-	resolved := ResolveProvider(entry, apiKey)
-	p, err := driverFactories.Build(ctx, entry.Kind, providerBuild{localRuntime: localRuntime, cloudflareUsage: usage, discoveryClient: discoveryClient, entry: entry, apiKey: apiKey, resolved: resolved})
+	p, err := driverFactories.Build(ctx, entry.Kind, providerBuild{localRuntime: localRuntime, cloudflareUsage: usage, discoveryClient: discoveryClient, entry: entry, apiKey: apiKey})
 	if err != nil {
 		return nil, err
 	}

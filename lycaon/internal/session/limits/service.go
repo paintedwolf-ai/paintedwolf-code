@@ -152,7 +152,7 @@ func fallbackBudget(source ConfigSource) (compaction.CompactionConfig, llm.Sessi
 	if source != nil {
 		cfg = source.Config()
 	}
-	derived := llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow)
+	derived := llm.ScaleLimitsFromTrueWindow(modelinfo.NominalTrueWindow)
 	if cfg.MaxWorkerSummaryChars <= 0 {
 		cfg.MaxWorkerSummaryChars = derived.MaxWorkerSummaryChars
 	}

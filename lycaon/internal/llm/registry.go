@@ -337,7 +337,7 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 	if !ok {
 		return "", nil, fmt.Errorf("render request: provider %q is not configured", providerID)
 	}
-	driver, err := driverFactories.Build(ctx, entry.Kind, providerBuild{localRuntime: r.localRuntime, entry: entry, resolved: ResolveProvider(entry, "")})
+	driver, err := driverFactories.Build(ctx, entry.Kind, providerBuild{localRuntime: r.localRuntime, entry: entry})
 	if err != nil {
 		return entry.Kind, nil, fmt.Errorf("render request for %s: %w", entry.ID, err)
 	}

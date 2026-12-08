@@ -5,19 +5,21 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A session's route never changes the tools its coordinator surface offers.
 func TestEveryProviderKindCompilesTheSameToolPlan(t *testing.T) {
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
 	catalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load surface catalog", err)
 	for _, surfaceID := range catalog.SurfaceIDs() {
 		for _, mode := range api.AllSessionModeValues() {
 			unrouted := compiledSurfaceTools(t, surfaceID, &api.Session{Mode: mode})
-			for _, kind := range llm.ProviderKinds() {
+			for _, kind := range kinds.Names() {
 				routed := compiledSurfaceTools(t, surfaceID, &api.Session{Mode: mode, ProviderID: kind, Model: kind + "-model"})
 				if !slices.Equal(routed.immediate, unrouted.immediate) || !slices.Equal(routed.deferred, unrouted.deferred) {
 					t.Errorf("surface %s, mode %s, provider kind %s: plan %+v, unrouted %+v", surfaceID, mode, kind, routed, unrouted)

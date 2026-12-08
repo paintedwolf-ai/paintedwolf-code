@@ -8,12 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/tokenest"
 )
 
-// DefaultFallbackTrueWindow is used when YAML omits fallback_true_window.
-const DefaultFallbackTrueWindow = 262144
-
-// DefaultLocalFallbackTrueWindow is the conservative true-window fallback for
-// local endpoints when no serving window can be discovered or declared.
-const DefaultLocalFallbackTrueWindow = 32768
+// NominalTrueWindow is the window session-limit defaults are derived from
+// before a session resolves its model. A model whose window is unknown uses
+// the table's fallback_true_window instead.
+const NominalTrueWindow = 262144
 
 // ModelContextWindowRule maps model-id substrings to a true context window.
 type ModelContextWindowRule struct {
@@ -24,9 +22,8 @@ type ModelContextWindowRule struct {
 
 // ModelContextWindows is the on-disk model-context-windows.yaml shape.
 type ModelContextWindows struct {
-	FallbackTrueWindow      int                      `yaml:"fallback_true_window"`
-	LocalFallbackTrueWindow int                      `yaml:"local_fallback_true_window"`
-	Windows                 []ModelContextWindowRule `yaml:"windows"`
+	FallbackTrueWindow int                      `yaml:"fallback_true_window"`
+	Windows            []ModelContextWindowRule `yaml:"windows"`
 }
 
 var (
@@ -58,10 +55,7 @@ func LoadModelContextWindows() (ModelContextWindows, error) {
 		return ModelContextWindows{}, fmt.Errorf("parse model context windows: %w", err)
 	}
 	if doc.FallbackTrueWindow <= 0 {
-		doc.FallbackTrueWindow = DefaultFallbackTrueWindow
-	}
-	if doc.LocalFallbackTrueWindow <= 0 {
-		doc.LocalFallbackTrueWindow = DefaultLocalFallbackTrueWindow
+		return ModelContextWindows{}, fmt.Errorf("model context windows: fallback_true_window must be positive")
 	}
 	for i, rule := range doc.Windows {
 		if _, err := tokenest.NewCounter(rule.TextEncoding); err != nil {

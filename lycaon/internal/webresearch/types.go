@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Date-only output preserves the source calendar date.
@@ -12,7 +13,7 @@ const webHitDateLayout = "2006-01-02"
 
 // directWireProviderID is the built-in direct-search pipeline's provider id.
 // It lives in the enabled set beside catalog providers but has no catalog row.
-const directWireProviderID = "direct"
+const directWireProviderID = string(api.WebSearchProviderDirect)
 
 // WebHit is one deduped search result.
 type WebHit struct {

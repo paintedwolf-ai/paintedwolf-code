@@ -7,7 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -26,6 +26,8 @@ func (b fixedBoardBuilder) BuildBoardSnapshot(context.Context, string, string, s
 
 // A session's route never changes the board its coordinator reads.
 func TestEveryProviderKindRendersTheSameBoard(t *testing.T) {
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
 	renderer := promptstest.InjectRenderer(t)
 	catalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load surface catalog", err)
@@ -51,7 +53,7 @@ func TestEveryProviderKindRendersTheSameBoard(t *testing.T) {
 			for _, legend := range []bool{true, false} {
 				base := api.Session{ID: "s1", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: workspace, AgentType: "coordinator"}
 				unrouted := render(reader, board, legend, &base)
-				for _, kind := range llm.ProviderKinds() {
+				for _, kind := range kinds.Names() {
 					routed := base
 					routed.ProviderID, routed.Model = kind, kind+"-model"
 					if got := render(reader, board, legend, &routed); got != unrouted {

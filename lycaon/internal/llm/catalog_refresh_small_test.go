@@ -277,11 +277,8 @@ func TestApplyLiveBudgetExplicit(t *testing.T) {
 
 func TestLoadBundledModelContextWindows(t *testing.T) {
 	w := testWindows(t)
-	if w.FallbackTrueWindow != 262144 {
+	if w.FallbackTrueWindow != 32768 {
 		t.Fatalf("fallback = %d", w.FallbackTrueWindow)
-	}
-	if w.LocalFallbackTrueWindow != 32768 {
-		t.Fatalf("local fallback = %d", w.LocalFallbackTrueWindow)
 	}
 	n, ok := w.Lookup("accounts/fireworks/models/kimi-k2p7-code")
 	if !ok || n != 262144 {

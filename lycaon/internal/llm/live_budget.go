@@ -14,28 +14,6 @@ type ContextLengthLookup interface {
 	ContextLength(provider, model string) int
 }
 
-// LocalProviderLookup optionally reports whether a provider ID represents a
-// local inference endpoint.
-type LocalProviderLookup interface {
-	IsLocalProvider(provider string) bool
-}
-
-func isLocalProvider(provider string, lookup ContextLengthLookup) bool {
-	provider = strings.TrimSpace(provider)
-	if provider == "" {
-		return false
-	}
-	if lookup != nil {
-		if r, ok := lookup.(*Registry); ok {
-			return isLocalRegistryProvider(r, provider)
-		}
-		if lp, ok := lookup.(LocalProviderLookup); ok {
-			return lp.IsLocalProvider(provider)
-		}
-	}
-	return false
-}
-
 // Resolve source labels for ResolveTrueWindow.
 const (
 	WindowResolveExplicit   = "explicit"
@@ -73,21 +51,10 @@ func ResolveTrueWindow(policy ModelPolicy, lookup ContextLengthLookup, windows m
 			return n, WindowResolveModelEntry
 		}
 	}
-	if isLocalProvider(provider, lookup) {
-		fb := windows.LocalFallbackTrueWindow
-		if fb < 1 {
-			fb = modelinfo.DefaultLocalFallbackTrueWindow
-		}
-		return fb, WindowResolveFallback
-	}
 	if n, ok := windows.Lookup(model); ok && n > 0 {
 		return n, WindowResolveMatchTable
 	}
-	fb := windows.FallbackTrueWindow
-	if fb < 1 {
-		fb = modelinfo.DefaultFallbackTrueWindow
-	}
-	return fb, WindowResolveFallback
+	return windows.FallbackTrueWindow, WindowResolveFallback
 }
 
 // ApplyLiveBudget sets CompactionConfig.ModelContextWindow to the live budget

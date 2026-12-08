@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	bedrockprovider "github.com/lycaon/lycaon/internal/llm/providers/bedrock"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
@@ -221,7 +222,7 @@ func buildConformanceProvider(t *testing.T, kind, baseURL, apiKey string) modelc
 			WithProfile(providerprofile.Vertex()), policy)
 	default:
 		provider, err := driverFactories.Build(context.Background(), kind, providerBuild{
-			entry: entry, apiKey: apiKey, resolved: ResolveProvider(entry, apiKey),
+			entry: entry, apiKey: apiKey,
 		})
 		if err != nil {
 			t.Fatalf("build conformance provider: %v", err)
@@ -284,7 +285,7 @@ func TestHTTPDriversInterruptedAndEmptyConformance(t *testing.T) {
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "ping"}},
 	}
 	for kind := range driverConstructors {
-		if providerKindSpecs[kind].Protocol == ProtocolNativeGeneration {
+		if spec, _ := providerkind.Lookup(kind); spec.BundledRuntime() {
 			continue
 		}
 		t.Run(kind, func(t *testing.T) {

@@ -160,9 +160,6 @@ func TestDeclaredContextLengthWinsOverDiscoveredProps(t *testing.T) {
 	if !ok || entryAfterOverflow.ContextLength != 8192 {
 		t.Fatalf("ContextEntry after lower overflow = %+v, ok=%v; want 8192", entryAfterOverflow, ok)
 	}
-	if !isLocalRegistryProvider(reg, "openai-compatible") || isLocalRegistryProvider(nil, "ollama") || isLocalRegistryProvider(reg, "") {
-		t.Fatal("provider locality did not require configured profile facts")
-	}
 }
 
 func TestServingWindowRefreshesWhenEndpointIdentityChanges(t *testing.T) {
@@ -240,8 +237,8 @@ func TestResolveTrueWindowLocalFallbackNotHosted262K(t *testing.T) {
 	policy := ModelPolicy{Coordinator: ModelRef{ProviderID: "openai-compatible", Model: "custom-local-model"}}
 
 	got, source := ResolveTrueWindow(policy, reg, windows, cfg)
-	if got != modelinfo.DefaultLocalFallbackTrueWindow {
-		t.Fatalf("local fallback true_window = %d want %d (not 262144)", got, modelinfo.DefaultLocalFallbackTrueWindow)
+	if got != windows.FallbackTrueWindow {
+		t.Fatalf("fallback true_window = %d want %d", got, windows.FallbackTrueWindow)
 	}
 	if source != WindowResolveFallback {
 		t.Fatalf("source = %q want %q", source, WindowResolveFallback)

@@ -244,7 +244,7 @@ func ApplyDerivedSessionLimits(lim SessionLimits, derived llm.SessionLimitFields
 // EffectiveMaxCoordinatorLoopCycles returns the per-run loop wake budget.
 func (l SessionLimits) EffectiveMaxCoordinatorLoopCycles() int {
 	if l.MaxCoordinatorLoopCycles <= 0 {
-		return llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow).MaxCoordinatorLoopCycles
+		return llm.ScaleLimitsFromTrueWindow(modelinfo.NominalTrueWindow).MaxCoordinatorLoopCycles
 	}
 	return l.MaxCoordinatorLoopCycles
 }

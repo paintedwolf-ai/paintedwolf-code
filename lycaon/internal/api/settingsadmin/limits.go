@@ -21,7 +21,7 @@ func (s *Handler) HandleGetLimits(w http.ResponseWriter, r *http.Request) {
 	}
 	lim := s.Service.Limits.Get(scope, projectDir)
 	// Fill unset display fields from the default model window.
-	lim = settings.ApplyDerivedSessionLimits(lim, llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow))
+	lim = settings.ApplyDerivedSessionLimits(lim, llm.ScaleLimitsFromTrueWindow(modelinfo.NominalTrueWindow))
 	httpio.WriteJSON(w, http.StatusOK, settings.LimitsToDTO(
 		wire.SettingsScope(string(scope)),
 		lim,
