@@ -120,7 +120,7 @@ func allocate(
 		if c == nil {
 			continue
 		}
-		if strings.HasPrefix(c.Path, "+") && c.RollupOnly {
+		if c.Rollup {
 			synthTail = append(synthTail, c)
 			continue
 		}
@@ -191,7 +191,7 @@ func splitFanoutChildren(children []*SubtreeNode, fanoutMax int) (kept, tail []*
 		if c == nil {
 			continue
 		}
-		if strings.HasPrefix(c.Path, "+") && c.RollupOnly {
+		if c.Rollup {
 			tail = append(tail, c)
 			continue
 		}
@@ -233,8 +233,8 @@ func emitFanoutTail(
 		if c == nil {
 			continue
 		}
-		if strings.HasPrefix(c.Path, "+") {
-			n += parsePlusMoreCount(c.Path)
+		if c.Rollup {
+			n += max(c.RollupChildren, 1)
 			sum.Defs += c.Material.Defs
 			sum.SourceFiles += c.Material.SourceFiles
 			sum.Bytes += c.Material.Bytes
@@ -250,7 +250,7 @@ func emitFanoutTail(
 	}
 	tailNode := &SubtreeNode{
 		Path: fmt.Sprintf("+%d more", n), Kind: SubtreeKindDir,
-		RollupOnly: true, Material: sum,
+		RollupOnly: true, Rollup: true, RollupChildren: n, Material: sum,
 	}
 	row := rollupRow(tailNode)
 	cost := caps.EstimateTokens(rollupSkeletonLine(row))
@@ -273,7 +273,7 @@ func emitFanoutTail(
 		revision = parent.Revision
 	}
 	for _, child := range tail {
-		if child != nil && !strings.HasPrefix(child.Path, "+") {
+		if child != nil && !child.Rollup {
 			action.Cursor = encodeCursor(revision, parent.CursorScope, child.Path)
 			break
 		}
@@ -281,22 +281,6 @@ func emitFanoutTail(
 	next = append(next, action)
 	stats.ChildrenRolledUp++
 	return spent, next
-}
-
-func parsePlusMoreCount(path string) int {
-	// "+6 more" → 6; unknown → 1
-	path = strings.TrimPrefix(path, "+")
-	var n int
-	for _, r := range path {
-		if r < '0' || r > '9' {
-			break
-		}
-		n = n*10 + int(r-'0')
-	}
-	if n <= 0 {
-		return 1
-	}
-	return n
 }
 
 func admitDirIdentity(pack *ContextPack, node *SubtreeNode, caps Caps, budget int) int {
@@ -802,12 +786,12 @@ func (idx structureIndex) forNode(node *SubtreeNode) []StructureCandidate {
 	if node == nil {
 		return nil
 	}
+	if node.Rollup {
+		return nil
+	}
 	prefix := strings.TrimSuffix(node.Path, "/")
 	if prefix == "" || prefix == "." {
 		return idx.all
-	}
-	if strings.HasPrefix(prefix, "+") {
-		return nil
 	}
 	sorted := idx.sorted
 	if len(sorted) == 0 {
@@ -841,10 +825,11 @@ func rollupRow(child *SubtreeNode) PackSymbol {
 		detail = fmt.Sprintf("%s · %d defs", detail, child.Material.Defs)
 	}
 	return PackSymbol{
-		Path: child.Path,
-		Kind: KindDirectoryRollup,
-		Name: detail,
-		Line: 1,
+		Path:   child.Path,
+		Kind:   KindDirectoryRollup,
+		Name:   detail,
+		Line:   1,
+		Rollup: child.Rollup,
 	}
 }
 
@@ -858,7 +843,7 @@ func drillNextAction(child *SubtreeNode, parentPath string) NextAction {
 		path = child.Path
 	}
 	why := "Explore this area"
-	if child != nil && strings.HasPrefix(child.Path, "+") {
+	if child != nil && child.Rollup {
 		path = parentPath
 		why = "Explore more children"
 	} else if child != nil && child.Material.SourceFiles > 0 {

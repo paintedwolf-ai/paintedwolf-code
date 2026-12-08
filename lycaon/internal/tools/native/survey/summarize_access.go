@@ -58,7 +58,7 @@ func (a *summaryAccess) qualify(root projectroot.RootRef, abs string) string {
 // as read. Internal gathering and partial summaries cannot advance it.
 func rememberSummaryReads(ctx context.Context, tctx tools.ToolContext, windows []summarize.PackWindow) {
 	for _, window := range windows {
-		if window.StartLine != 1 || window.Body == "" || window.Path == "inline" {
+		if window.Inline || window.StartLine != 1 || window.Body == "" {
 			continue
 		}
 		resolved, ok := resolveSummaryWindow(tctx, window)

@@ -47,7 +47,7 @@ func (e *Engine) applySubstanceFloor(ctx context.Context, task string, caps Caps
 // floorRepresentativeFile selects a leaf from the highest-ranked child.
 func floorRepresentativeFile(task string, subtree *SubtreeNode, importance SubtreeImportance) string {
 	for _, c := range rankChildrenImportance(subtree, importance, task) {
-		if c == nil || strings.HasPrefix(c.Path, "+") {
+		if c == nil || c.Rollup {
 			continue
 		}
 		if f := RepresentativeFilePath(c); f != "" {

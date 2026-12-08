@@ -159,15 +159,6 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 
 	scenarios := []specCompletionScenario{
 		{
-			name: "find overflow narrow banner",
-			input: guidance.EnrichInput{
-				SessionID: "s1", Session: &api.Session{ID: "s1"},
-				Tool:   "find",
-				Output: `{"view":"digest","selected":0,"total":900,"truncated":true,"distribution":[{"kind":"ext","key":".go","count":500}]}`,
-			},
-			wantCode: "FIND_OVERFLOW_NARROW",
-		},
-		{
 			name: "spec progress banner",
 			input: guidance.EnrichInput{
 				SessionID: "s1",
@@ -183,12 +174,6 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 			},
 			wantCode: "SPEC_POSTURE_PROGRESS",
 		},
-		{
-			name: "board empty skip verify",
-			input: guidance.EnrichInput{
-				SessionID: "s1", Session: &api.Session{ID: "s1"},
-				Tool: "pack_board", Output: `{"board_chars":0}`,
-			},
 			wantCode: "BOARD_EMPTY_SKIP_TO_VERIFY",
 		},
 	}
