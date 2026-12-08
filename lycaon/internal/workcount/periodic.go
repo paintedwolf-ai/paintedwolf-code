@@ -1,6 +1,7 @@
 package workcount
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -14,6 +15,8 @@ type periodicLoop struct {
 	periodMS int64 // shortest period any instance declared
 	running  int64
 	peak     int64
+	// statements is the most store statements one wake of the loop declared.
+	statements int64
 }
 
 var (
@@ -42,6 +45,37 @@ func StartPeriodic(name string, period time.Duration) Periodic {
 	return Periodic{name: name}
 }
 
+// DeclareStatements records the fixed number of store statements one wake of
+// the loop runs when it finds no work.
+func (p Periodic) DeclareStatements(n int64) {
+	periodicMu.Lock()
+	defer periodicMu.Unlock()
+	loop := periodicLoops[p.name]
+	loop.statements = max(loop.statements, n)
+}
+
+type loopKey struct{}
+
+// Context labels ctx with the loop, so store statements run under it count
+// toward the loop.
+func (p Periodic) Context(ctx context.Context) context.Context {
+	return context.WithValue(ctx, loopKey{}, p.name)
+}
+
+// loopStatements counts store statements by the loop labelling their context.
+// The store advances Sequence once per statement, so this count does not.
+var loopStatements = For("store_statements_by_loop")
+
+// CountStatement attributes one store statement to the loop labelling ctx.
+func CountStatement(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if name, ok := ctx.Value(loopKey{}).(string); ok {
+		loopStatements.counter(name).Add(1)
+	}
+}
+
 // Wake counts one wake of the loop.
 func (p Periodic) Wake() { periodicWakes.counter(p.name).Add(1) }
 
@@ -66,14 +100,16 @@ func (p Periodic) Stop() {
 	periodicLoops[p.name].running--
 }
 
-// PeriodicGauges reports each declared loop's shortest period in milliseconds
-// and its peak number of concurrent instances.
-func PeriodicGauges() (periodMS, peakInstances map[string]int64) {
+// PeriodicGauges reports each declared loop's shortest period in milliseconds,
+// its peak number of concurrent instances, and the store statements one wake
+// declares (zero when undeclared).
+func PeriodicGauges() (periodMS, peakInstances, statementsPerWake map[string]int64) {
 	periodicMu.Lock()
 	defer periodicMu.Unlock()
 	periodMS, peakInstances = make(map[string]int64, len(periodicLoops)), make(map[string]int64, len(periodicLoops))
+	statementsPerWake = make(map[string]int64, len(periodicLoops))
 	for name, loop := range periodicLoops {
-		periodMS[name], peakInstances[name] = loop.periodMS, loop.peak
+		periodMS[name], peakInstances[name], statementsPerWake[name] = loop.periodMS, loop.peak, loop.statements
 	}
-	return periodMS, peakInstances
+	return periodMS, peakInstances, statementsPerWake
 }

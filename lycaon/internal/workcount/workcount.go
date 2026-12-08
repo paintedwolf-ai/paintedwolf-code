@@ -49,6 +49,28 @@ func (f *Family) Add(key string, n int64) {
 		return
 	}
 	f.counter(key).Add(n)
+	Advance()
+}
+
+// Raise lifts key to value when value exceeds it, so the count records a
+// high-water mark that never falls.
+func (f *Family) Raise(key string, value int64) {
+	c := f.counter(key)
+	for {
+		current := c.Load()
+		if value <= current {
+			return
+		}
+		if c.CompareAndSwap(current, value) {
+			break
+		}
+	}
+	Advance()
+}
+
+// Advance records counted work held outside the families, such as store
+// statements, so the sequence and change signal cover it.
+func Advance() {
 	increments.Add(1)
 	select {
 	case changed <- struct{}{}:

@@ -229,6 +229,9 @@ func (o *Outbox) run(ctx context.Context, stopped chan struct{}) {
 	defer ticker.Stop()
 	tick := workcount.StartPeriodic("eventoutbox.Outbox.run", idle)
 	defer tick.Stop()
+	ctx = tick.Context(ctx)
+	// An idle sweep reads the empty outbox once.
+	tick.DeclareStatements(1)
 	for {
 		var reply chan error
 		select {

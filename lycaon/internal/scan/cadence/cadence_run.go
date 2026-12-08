@@ -24,6 +24,10 @@ func (c *Service) Run(ctx context.Context) error {
 	active := make(map[string]bool)
 	tick := workcount.StartPeriodic("scan/cadence.Service.Run", cadenceCfg(c).ReconcileInterval())
 	defer tick.Stop()
+	ctx = tick.Context(ctx)
+	// An idle reconcile reads active and due series, the next due time and the
+	// oldest dispatch heartbeat.
+	tick.DeclareStatements(4)
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	planner := seriesPlanner{c: c}

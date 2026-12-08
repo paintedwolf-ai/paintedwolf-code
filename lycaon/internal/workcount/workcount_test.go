@@ -54,6 +54,26 @@ func TestIncrementsRaiseSequenceAndSignalChange(t *testing.T) {
 	}
 }
 
+// A high-water count rises only to a larger value, and only a rise advances
+// the sequence.
+func TestRaiseKeepsTheHighWaterMark(t *testing.T) {
+	f := For("workcount_raise_test")
+	before := Sequence()
+	f.Raise("peak", 3)
+	f.Raise("peak", 2)
+	f.Raise("peak", 3)
+	if got := f.Count("peak"); got != 3 {
+		t.Fatalf("peak = %d, want 3", got)
+	}
+	if got := Sequence() - before; got != 1 {
+		t.Fatalf("one rise advanced the sequence by %d", got)
+	}
+	f.Raise("peak", 5)
+	if got := f.Count("peak"); got != 5 {
+		t.Fatalf("peak = %d, want 5", got)
+	}
+}
+
 // Periodic wakes are counted by loop but leave the sequence and change signal
 // alone; the gauges keep the shortest period and the peak instance count.
 func TestPeriodicWakesCountWithoutAdvancingSequence(t *testing.T) {
@@ -80,9 +100,30 @@ func TestPeriodicWakesCountWithoutAdvancingSequence(t *testing.T) {
 		t.Fatal("periodic wakes signalled a change")
 	default:
 	}
-	periods, peaks := PeriodicGauges()
+	periods, peaks, _ := PeriodicGauges()
 	if periods["workcount_periodic_test"] != 1000 || peaks["workcount_periodic_test"] != 2 {
 		t.Fatalf("period %d ms and peak %d instances, want 1000 and 2", periods["workcount_periodic_test"], peaks["workcount_periodic_test"])
+	}
+}
+
+// A loop declares its statements per wake, and only statements run under its
+// context count toward it, without advancing the sequence.
+func TestLoopStatementsCountUnderItsContext(t *testing.T) {
+	loop := StartPeriodic("workcount_loop_statements_test", time.Second)
+	defer loop.Stop()
+	loop.DeclareStatements(3)
+	loop.DeclareStatements(2)
+	before, counted := Sequence(), loopStatements.Count("workcount_loop_statements_test")
+	CountStatement(loop.Context(t.Context()))
+	CountStatement(t.Context())
+	if got := loopStatements.Count("workcount_loop_statements_test") - counted; got != 1 {
+		t.Fatalf("one labelled statement counted %d", got)
+	}
+	if Sequence() != before {
+		t.Fatal("loop statement attribution advanced the sequence")
+	}
+	if _, _, declared := PeriodicGauges(); declared["workcount_loop_statements_test"] != 3 {
+		t.Fatalf("declared statements per wake %d, want 3", declared["workcount_loop_statements_test"])
 	}
 }
 

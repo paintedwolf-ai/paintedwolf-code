@@ -176,6 +176,10 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	defer ticker.Stop()
 	tick := workcount.StartPeriodic("worker.LocalWorkerPoller.Run", interval)
 	defer tick.Stop()
+	ctx = tick.Context(ctx)
+	// An idle round runs queue maintenance and one claim attempt: nine reads
+	// and the wait-lease expiry.
+	tick.DeclareStatements(9)
 	var runnable <-chan struct{}
 	if source, ok := p.Queue.(RunnableWakeSource); ok {
 		runnable = source.RunnableWake()
