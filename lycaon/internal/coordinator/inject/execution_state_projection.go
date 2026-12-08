@@ -3,6 +3,8 @@ package inject
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -137,13 +139,13 @@ func newExecutionStateRow(result *api.ToolResult, age int, declared string) exec
 		row.Command = quotedExecutionValue(commandProgramSubject(result.CommandProgram))
 	}
 	requested, _ := result.ToolArgs["verification"].(bool)
-	row.check = receipt.Tool == "verify" || requested
-	if receipt.Tool == "verify" && row.rawCommand == "" && result.ToolArgs["pipeline"] == nil {
+	row.check = receipt.Tool == toolcontract.ToolVerify || requested
+	if receipt.Tool == toolcontract.ToolVerify && row.rawCommand == "" && result.ToolArgs["pipeline"] == nil {
 		// An empty verify command runs the declared project check.
 		row.rawCommand = declared
 	}
 	for _, feedback := range result.Feedback {
-		if feedback.Code == "COMMAND_NOT_FOUND" {
+		if feedback.Code == toolrejection.CommandNotFoundCode {
 			value, _ := feedback.Details["resolvable"].(string)
 			row.Resolvable = quotedExecutionValue(value)
 		}
@@ -153,11 +155,7 @@ func newExecutionStateRow(result *api.ToolResult, age int, declared string) exec
 }
 
 func isExecutionTool(tool string) bool {
-	switch tool {
-	case "command", "verify", "terminal_open", "terminal_write", "command_output", "terminal_read":
-		return true
-	}
-	return false
+	return toolcontract.IsClass(tool, toolcontract.ClassExecutionReceipt)
 }
 
 // failedExecution reads one receipt. A poll without a verdict says nothing about
@@ -176,12 +174,16 @@ func failedExecution(result *api.ToolResult) bool {
 	return !receipt.Invoked || receipt.Status != api.InvocationStatusCompleted || receipt.Failure != nil || receipt.SourceVerdict == api.SourceVerdictFailed
 }
 
+// notePrerequisite marks rows whose code names tool as the call that clears it.
 func notePrerequisite(operations []executionStateRow, tool string) {
 	for i := range operations {
-		switch {
-		case tool == "update_progress" && (operations[i].Code == "PROGRESS_MISSING" || operations[i].Code == "PROGRESS_ITEM_NOT_CLOSED" || operations[i].Code == "PROGRESS_RECONCILIATION_REQUIRED"):
+		if prerequisiteTool(operations[i].Code) != tool {
+			continue
+		}
+		switch tool {
+		case toolcontract.ToolUpdateProgress:
 			operations[i].ChecklistAfter = true
-		case tool == "request_tools" && operations[i].Code == "TOOL_NOT_OFFERED":
+		case toolcontract.ToolRequestTools:
 			operations[i].ToolRequestAfter = true
 		}
 	}
@@ -208,7 +210,7 @@ func withoutRetiredOperations(operations []executionStateRow, completed executio
 	for _, row := range operations {
 		samePath := isChangeTool(completed.Tool) && isChangeTool(row.Tool) && row.rawPath != "" && row.rawPath == completed.rawPath
 		sameOperation := completed.ArgsDigest != "" && row.Tool == completed.Tool && row.ArgsDigest == completed.ArgsDigest
-		sameCommand := row.Tool == "command" && completed.Tool == "command" && row.rawCwd == completed.rawCwd &&
+		sameCommand := row.Tool == toolcontract.ToolCommand && completed.Tool == toolcontract.ToolCommand && row.rawCwd == completed.rawCwd &&
 			(row.Command != "" && row.Command == completed.Command || resolvesExecution(row, completed))
 		if samePath || sameOperation || sameCommand {
 			row.State = reminderResolved
@@ -302,11 +304,7 @@ func boundedExecutionRows(rows []executionStateRow) []executionStateRow {
 
 // isPollTool identifies calls that wait on or read back work already started.
 func isPollTool(tool string) bool {
-	switch tool {
-	case "command_output", "terminal_read", "terminal_snapshot", "held_result", "wait":
-		return true
-	}
-	return false
+	return toolcontract.IsClass(tool, toolcontract.ClassPollsWork)
 }
 
 func executionBatchID(result *api.ToolResult) string {

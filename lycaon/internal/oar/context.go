@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
-	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -269,19 +268,13 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 	if gc == nil {
 		return
 	}
-	t := gc.Invocation.Tool
-	gc.Invocation.ToolIsTask = t == "task"
-	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = oarcopy.ToolExecutionClasses(t)
-	gc.Invocation.ToolIsDelegation = t == "plan_from_blueprint" || t == "instruct_worker"
-	if contract, ok := toolcontract.Lookup(t); ok {
-		gc.Invocation.ToolIsState = contract.Owner == "workflow_state"
-		gc.Invocation.ToolIsHandoff = contract.Owner == "handoff"
-		gc.Invocation.ToolPayloadChunkable = contract.ChunkablePayload
-	} else {
-		gc.Invocation.ToolIsState = strings.HasPrefix(t, "state_")
-		gc.Invocation.ToolIsHandoff = strings.HasPrefix(t, "handoff_")
-		gc.Invocation.ToolPayloadChunkable = false
-	}
+	classes := toolcontract.InvocationClassesOf(gc.Invocation.Tool)
+	gc.Invocation.ToolIsTask = classes.Task
+	gc.Invocation.ToolIsDelegation = classes.Delegation
+	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = classes.Python, classes.Program
+	gc.Invocation.ToolIsState = classes.State
+	gc.Invocation.ToolIsHandoff = classes.Handoff
+	gc.Invocation.ToolPayloadChunkable = classes.PayloadChunkable
 	if gc.Session.PermissionProfile == "" {
 		gc.Session.PermissionProfile = gc.Session.Role
 	}

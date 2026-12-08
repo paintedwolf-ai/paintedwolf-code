@@ -1,0 +1,75 @@
+package main
+
+import (
+	"bytes"
+	"strconv"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/nativemanifest"
+)
+
+// renderToolNames emits one name constant per contract row, so code keyed on
+// one tool's own behaviour names it from the catalog.
+func renderToolNames(b *bytes.Buffer, rows []nativemanifest.ToolContractRow) {
+	b.WriteString("// Tool names with a compiled contract.\n")
+	b.WriteString("const (\n")
+	for _, row := range rows {
+		b.WriteString("\tTool")
+		b.WriteString(camelIdent(row.Tool))
+		b.WriteString(" = ")
+		b.WriteString(strconv.Quote(row.Tool))
+		b.WriteString("\n")
+	}
+	b.WriteString(")\n\n")
+}
+
+// renderToolClasses emits one Class bit per tool_classes entry and each
+// contract row's class set.
+func renderToolClasses(b *bytes.Buffer, cfg nativemanifest.Config, rows []nativemanifest.ToolContractRow) {
+	classes := cfg.ToolClassNames()
+	b.WriteString("// Tool classes declared under tool_classes.\n")
+	b.WriteString("const (\n")
+	for i, class := range classes {
+		b.WriteString("\t")
+		b.WriteString(classIdent(class))
+		if i == 0 {
+			b.WriteString(" Class = 1 << iota")
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString(")\n\n")
+	b.WriteString("var compiledClasses = map[string]Class{\n")
+	for _, row := range rows {
+		members := cfg.ToolClassesOf(row.Tool)
+		if len(members) == 0 {
+			continue
+		}
+		idents := make([]string, 0, len(members))
+		for _, class := range members {
+			idents = append(idents, classIdent(class))
+		}
+		b.WriteString("\t")
+		b.WriteString(strconv.Quote(row.Tool))
+		b.WriteString(": ")
+		b.WriteString(strings.Join(idents, " | "))
+		b.WriteString(",\n")
+	}
+	b.WriteString("}\n\n")
+}
+
+func classIdent(class string) string {
+	return "Class" + camelIdent(class)
+}
+
+// camelIdent turns a snake_case catalog name into a Go identifier suffix.
+func camelIdent(name string) string {
+	var out strings.Builder
+	for _, part := range strings.Split(name, "_") {
+		if part == "" {
+			continue
+		}
+		out.WriteString(strings.ToUpper(part[:1]))
+		out.WriteString(part[1:])
+	}
+	return out.String()
+}

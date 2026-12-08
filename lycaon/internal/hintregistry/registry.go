@@ -23,6 +23,8 @@ type Entry struct {
 	Body []byte
 	// NextSteps is the host catalog entry paired with this rule by code.
 	NextSteps []byte
+	// Properties is the host behaviour the code declares.
+	Properties Properties
 }
 
 // ListEffective loads policy units from every contributing pack — stock and
@@ -149,7 +151,11 @@ func parseEffectiveEntries(catalog *extpacks.EffectiveCatalog) ([]Entry, error) 
 			return nil, fmt.Errorf("%s: duplicate policy code %q", at, code)
 		}
 		seen[code] = true
-		entry := Entry{Code: code, Path: at, Body: flat}
+		props, err := decodeProperties(flat)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", at, err)
+		}
+		entry := Entry{Code: code, Path: at, Body: flat, Properties: props}
 		if steps, _, ok := catalog.UnitContent(extpacks.NextStepsUnitID(code)); ok {
 			entry.NextSteps = steps
 		}
@@ -214,7 +220,11 @@ func entriesFromFiles(files []extpacks.PackFile) ([]Entry, error) {
 			return nil, fmt.Errorf("%s: duplicate policy code %q", f.Path, code)
 		}
 		seen[code] = true
-		out = append(out, Entry{Code: code, Path: f.Path, Body: flat})
+		props, err := decodeProperties(flat)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f.Path, err)
+		}
+		out = append(out, Entry{Code: code, Path: f.Path, Body: flat, Properties: props})
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("policy registry: no policy entries found")

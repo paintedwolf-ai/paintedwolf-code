@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ObservedCitation is one ledger token used for citation membership.
@@ -407,12 +409,7 @@ func ReplacesWholeFileCustody(rec Record) bool {
 	case "delete":
 		return true
 	case "write":
-		switch strings.ToLower(strings.TrimSpace(rec.SourceTool)) {
-		case "edit", "replace_lines", "jq_edit", "code_rewrite":
-			return false
-		default:
-			return len(rec.LineRanges) == 0
-		}
+		return !toolcontract.IsClass(rec.SourceTool, toolcontract.ClassPartialFileChange) && len(rec.LineRanges) == 0
 	case "http_response", "web":
 		return rec.Custody.External
 	default:

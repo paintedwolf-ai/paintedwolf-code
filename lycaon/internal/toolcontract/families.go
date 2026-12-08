@@ -135,3 +135,55 @@ func AppendImplied(names []string, presence ResourcePresence) []string {
 	}
 	return out
 }
+
+// Class is a set of tool classes. tool_classes in native-tools.yaml declares
+// every class and its members; codegen emits one Class bit per class.
+type Class uint32
+
+// Has reports whether c includes every class in want.
+func (c Class) Has(want Class) bool {
+	return want != 0 && c&want == want
+}
+
+// ClassesOf returns the classes the catalog declares for name. A tool outside
+// the catalog is in no class.
+func ClassesOf(name string) Class {
+	return compiledClasses[strings.TrimSpace(strings.ToLower(name))]
+}
+
+// IsClass reports whether the catalog declares name in class.
+func IsClass(name string, class Class) bool {
+	return ClassesOf(name).Has(class)
+}
+
+// Catalog owner values the class facts read.
+const (
+	OwnerWorkflowState = "workflow_state"
+	OwnerHandoff       = "handoff"
+)
+
+// InvocationClasses are the class facts published for one invoked tool. OAR
+// facts and workflow conditions both read them, so the two always agree.
+type InvocationClasses struct {
+	Task, Delegation, State, Handoff bool
+	Python, Program                  bool
+	PayloadChunkable                 bool
+}
+
+// InvocationClassesOf derives the class facts of name from its contract and
+// declared classes. A tool outside the catalog gets none.
+func InvocationClassesOf(name string) InvocationClasses {
+	classes := ClassesOf(name)
+	out := InvocationClasses{
+		Task:       classes.Has(ClassTaskDispatch),
+		Delegation: classes.Has(ClassDelegation),
+		Python:     classes.Has(ClassPythonExecution),
+		Program:    classes.Has(ClassProgramExecution),
+	}
+	if contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name))); ok {
+		out.State = contract.Owner == OwnerWorkflowState
+		out.Handoff = contract.Owner == OwnerHandoff
+		out.PayloadChunkable = contract.ChunkablePayload
+	}
+	return out
+}

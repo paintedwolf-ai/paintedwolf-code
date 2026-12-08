@@ -234,3 +234,53 @@ type ToolContractRow struct {
 	// SecretReferenceArgs names the value slots resolved when SecretReferenceSurface is SecretSurfaceFile.
 	SecretReferenceArgs []string
 }
+
+// ValidateToolClasses checks each tool_classes list: a snake_case class name
+// and unique, known members.
+func (c Config) ValidateToolClasses(known func(string) bool) error {
+	for _, class := range c.ToolClassNames() {
+		if !snakeCaseName(class) {
+			return fmt.Errorf("tool_classes: class name %q is not snake_case", class)
+		}
+		if len(c.ToolClasses[class]) == 0 {
+			return fmt.Errorf("tool_classes: class %s lists no tools", class)
+		}
+		if err := validateToolList("tool_classes."+class, c.ToolClasses[class], known); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ToolClassNames returns the declared tool classes, sorted.
+func (c Config) ToolClassNames() []string {
+	out := make([]string, 0, len(c.ToolClasses))
+	for class := range c.ToolClasses {
+		out = append(out, class)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ToolClassesOf returns the sorted classes that list tool.
+func (c Config) ToolClassesOf(tool string) []string {
+	var out []string
+	for _, class := range c.ToolClassNames() {
+		if slices.ContainsFunc(c.ToolClasses[class], func(member string) bool { return strings.TrimSpace(member) == tool }) {
+			out = append(out, class)
+		}
+	}
+	return out
+}
+
+func snakeCaseName(name string) bool {
+	if name == "" || name[0] == '_' || name[len(name)-1] == '_' {
+		return false
+	}
+	for _, r := range name {
+		if (r < 'a' || r > 'z') && r != '_' {
+			return false
+		}
+	}
+	return true
+}

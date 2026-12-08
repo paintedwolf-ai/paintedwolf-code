@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,11 +43,7 @@ func feedbackForFacts(facts ToolResultFacts) []api.ToolFeedback {
 // task dispatch, or an instruction that admits a new round. That result is
 // where the round's completion lands.
 func StartsWorkerRound(toolName string) bool {
-	switch strings.TrimSpace(strings.ToLower(toolName)) {
-	case "task", "delegate_dispatch", "instruct_worker":
-		return true
-	}
-	return false
+	return toolcontract.IsClass(toolName, toolcontract.ClassStartsWorkerRound)
 }
 
 // ApplyTaskDispatchMetadata stamps producer-stated worker identity.
@@ -76,8 +73,9 @@ func UiVisibilityForCode(hints *HintConfig, code string) api.ToolResultUiVisibil
 			return uiVisibilityForEntry(entry)
 		}
 	}
-	// A structured code with no registry row defaults to benign.
-	return api.ToolResultUiVisibilityBenign
+	// A code with no registry row stays visible; the registry load check
+	// requires a row for every code a rule can raise.
+	return api.ToolResultUiVisibilityNormal
 }
 
 func uiVisibilityForEntry(entry HintEntry) api.ToolResultUiVisibility {

@@ -330,6 +330,56 @@ survey_neutral:
   - request_tools
   - update_progress
 
+# Tool classes. Each list is the only definition of its class: codegen
+# compiles it into the tool contracts, and OAR facts, workflow conditions,
+# guards and prompt facts read it through toolcontract. A tool outside the
+# catalog is in no class. A tool is in at most one execution class.
+# Codegen: ./task codegen:native-tool-contracts
+tool_classes:
+  # Starts a worker on a named agent (OAR tool_is_task).
+  task_dispatch:
+    - task
+  # Hands planned work to workers (OAR tool_is_delegation).
+  delegation:
+    - plan_from_blueprint
+    - instruct_worker
+  # The call's result is where a worker round it admits completes; its
+  # agent_type argument names the worker's agent.
+  starts_worker_round:
+    - task
+    - instruct_worker
+  # Continues a parked worker without starting a round.
+  resumes_worker:
+    - answer_decision
+  # Runs project code in the bundled Python runtime (OAR tool_is_python).
+  python_execution:
+    - python
+  # Runs project code as a host program (OAR tool_is_program).
+  program_execution:
+    - command
+    - verify
+  # A call the coordinator's execution state lists as an execution row.
+  execution_receipt:
+    - command
+    - verify
+    - terminal_open
+    - command_output
+    - terminal_read
+  # Waits on or reads back work an earlier call started.
+  polls_work:
+    - command_output
+    - terminal_read
+    - terminal_snapshot
+    - held_result
+    - wait
+  # Changes part of a file and keeps the rest, so the file's earlier custody
+  # stays.
+  partial_file_change:
+    - edit
+    - replace_lines
+    - jq_edit
+    - code_rewrite
+
 # In-process tools execute synchronously within the caller's context deadline.
 # Codegen: ./task codegen:native-tool-contracts
 bounded_in_process:

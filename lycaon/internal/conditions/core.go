@@ -5,7 +5,9 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/inspector"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -177,16 +179,16 @@ func registerCoreTools(reg *ConditionRegistry) error {
 			return isHighRiskTool(ec.ToolName, ec.ToolArgs), nil
 		}},
 		{"tool_is_state", func(ec EvalContext) (bool, error) {
-			return strings.HasPrefix(ec.ToolName, "state_"), nil
+			return toolcontract.InvocationClassesOf(ec.ToolName).State, nil
 		}},
 		{"tool_is_delegation", func(ec EvalContext) (bool, error) {
-			return ec.ToolName == "plan_from_blueprint" || ec.ToolName == "instruct_worker", nil
+			return toolcontract.InvocationClassesOf(ec.ToolName).Delegation, nil
 		}},
 		{"tool_is_handoff", func(ec EvalContext) (bool, error) {
-			return strings.HasPrefix(ec.ToolName, "handoff_"), nil
+			return toolcontract.InvocationClassesOf(ec.ToolName).Handoff, nil
 		}},
 		{"tool_is_task", func(ec EvalContext) (bool, error) {
-			return ec.ToolName == "task", nil
+			return toolcontract.InvocationClassesOf(ec.ToolName).Task, nil
 		}},
 		{"tool_names_agent", func(ec EvalContext) (bool, error) {
 			_, ok := namedAgent(ec.ToolName, ec.ToolArgs)
@@ -197,10 +199,10 @@ func registerCoreTools(reg *ConditionRegistry) error {
 			return toolcontract.MutatesContent(ec.ToolName), nil
 		}},
 		{"tool_is_command", func(ec EvalContext) (bool, error) {
-			return ec.ToolName == "command", nil
+			return ec.ToolName == toolcontract.ToolCommand, nil
 		}},
 		{"tool_is_scan_pack", func(ec EvalContext) (bool, error) {
-			return ec.ToolName == "scan_pack", nil
+			return ec.ToolName == toolcontract.ToolScanPack, nil
 		}},
 	}
 	for _, e := range entries {
@@ -210,7 +212,7 @@ func registerCoreTools(reg *ConditionRegistry) error {
 	}
 	return reg.RegisterParameterized("agent_is:", func(ec EvalContext) (bool, error) {
 		want := suffixAfter(ec.ConditionID, "agent_is:")
-		if want == "" || ec.ToolName != "task" {
+		if want == "" || !toolcontract.InvocationClassesOf(ec.ToolName).Task {
 			return false, nil
 		}
 		agent, _ := ec.ToolArgs["agent_type"].(string)
@@ -456,27 +458,52 @@ func registerCoreRuleFacts(reg *ConditionRegistry) error {
 	return nil
 }
 
-// namedAgent is the agent a worker-starting call names: task always, and
-// instruct_worker when it changes the worker's agent.
+// namedAgent is the agent a worker-round call names: a task dispatch always,
+// and another round-starting call when it changes the worker's agent.
 func namedAgent(name string, args map[string]any) (string, bool) {
+	classes := toolcontract.ClassesOf(name)
+	if !classes.Has(toolcontract.ClassStartsWorkerRound) {
+		return "", false
+	}
 	agent, _ := args["agent_type"].(string)
 	agent = strings.TrimSpace(agent)
-	switch name {
-	case "task":
-		return agent, true
-	case "instruct_worker":
-		return agent, agent != ""
-	}
-	return "", false
+	return agent, classes.Has(toolcontract.ClassTaskDispatch) || agent != ""
 }
 
-// isHighRiskTool classifies state transitions, handoffs, blueprint planning, and implementation workers.
+// isHighRiskTool classifies workflow state, handoffs, delegation, and worker
+// rounds on an agent whose profile can change files.
 func isHighRiskTool(name string, args map[string]any) bool {
-	if strings.HasPrefix(name, "state_") || strings.HasPrefix(name, "handoff_") || name == "plan_from_blueprint" {
+	classes := toolcontract.InvocationClassesOf(name)
+	if classes.State || classes.Handoff || classes.Delegation {
 		return true
 	}
 	agent, ok := namedAgent(name, args)
-	return ok && strings.EqualFold(agent, "implementer")
+	return ok && agentProfileChangesFiles(agent)
+}
+
+// agentProfileChangesFiles reports whether agent's tool profile grants a tool
+// whose contract declares the file-change capability.
+func agentProfileChangesFiles(agent string) bool {
+	profileID, ok := agentdef.ToolProfileFor(agent)
+	if !ok {
+		return false
+	}
+	profiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return false
+	}
+	for _, profile := range profiles {
+		if profile.ID != profileID {
+			continue
+		}
+		for tool, granted := range profile.Tools {
+			contract, known := toolcontract.Lookup(tool)
+			if granted && known && contract.Supports(toolcontract.CapabilityFileChange) && profile.ToolAllowed(tool) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // matchDisallowedAgent treats a nil roster as unrestricted and an empty roster as closed.
