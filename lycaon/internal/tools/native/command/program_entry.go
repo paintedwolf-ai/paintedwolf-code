@@ -153,9 +153,9 @@ type programRun struct {
 	envelope            map[string]any
 	requestedWriteRoots []string
 	progressOutcome     *ProgramProgressOutcome
-	window          *programWindow
-	custody         programCustodyReader
-	provenance      programProvenanceState
+	window              *programWindow
+	custody             programCustodyReader
+	provenance          programProvenanceState
 }
 
 // Run parses and validates the whole submitted program before any effect,

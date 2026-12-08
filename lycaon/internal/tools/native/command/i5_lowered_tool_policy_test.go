@@ -81,39 +81,56 @@ func TestI5LoweredToolPolicyOneCardProperty(t *testing.T) {
 		for _, p := range patterns {
 			rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: p, Effect: effect})
 		}
-		withDirectIP := rng.Intn(2) == 0
-		if withDirectIP {
-			t.Setenv("LYCAON_SANDBOX_NETWORK", "")
-		} else {
-			t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
-		}
+		d := loweredPolicyDraw{index: i, seed: seed, prog: prog, form: form, effect: effect,
+			patterns: patterns, rules: rules, identities: identities, directIP: rng.Intn(2) == 0}
+		// Each draw is a subtest so its fixture and database close with it.
+		t.Run(fmt.Sprintf("%d-%s", i, prog.Command), d.run)
+	}
+}
 
-		af, mgr := newPipelineApprovalFixtureWith(t, rules, identities)
-		reached := stubNativeOwners(af)
-		// Operands stay inside the project: a path reached only when a stage
-		// runs is decided by the frame that resolves it, on its own path card.
-		operand := filepath.Join(af.Dir, fmt.Sprintf("operand-%d", i))
-		line := fmt.Sprintf(form, prog.Command+" "+operand)
-		args := map[string]any{"command": line}
-		if withDirectIP {
-			args["capability_request"] = map[string]any{"direct_ip": map[string]any{}}
-		}
-		_, invokeErr := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
-			return af.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
-		})
+type loweredPolicyDraw struct {
+	index      int
+	seed       int64
+	prog       commandprogram.CatalogNativeProgram
+	form       string
+	effect     settings.ApprovalEffect
+	patterns   []string
+	rules      []settings.ApprovalRule
+	identities []string
+	directIP   bool
+}
 
-		draw := fmt.Sprintf("seed=%d program=%q tool=%s line=%q rules=%v effect=%s directIP=%v", seed, prog.Command, prog.Tool, line, patterns, effect, withDirectIP)
-		cards := mgr.cardCount()
-		if cards > 1 {
-			t.Errorf("I5 VIOLATION %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
-		}
-		if effect == settings.ApprovalEffectDeny && reached.count(prog.Tool) > 0 && containsPattern(patterns, prog.Tool) {
-			t.Fatalf("%s: denied identity %s ran", draw, prog.Tool)
-		}
-		if effect == settings.ApprovalEffectDeny && containsPattern(patterns, "command") {
-			if invokeErr == nil || cards != 0 {
-				t.Fatalf("%s: denied entry: err=%v cards=%d, want refusal with no card", draw, invokeErr, cards)
-			}
+func (d loweredPolicyDraw) run(t *testing.T) {
+	if d.directIP {
+		t.Setenv("LYCAON_SANDBOX_NETWORK", "")
+	} else {
+		t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+	}
+	af, mgr := newPipelineApprovalFixtureWith(t, d.rules, d.identities)
+	reached := stubNativeOwners(af)
+	// Operands stay inside the project: a path reached only when a stage
+	// runs is decided by the frame that resolves it, on its own path card.
+	operand := filepath.Join(af.Dir, fmt.Sprintf("operand-%d", d.index))
+	line := fmt.Sprintf(d.form, d.prog.Command+" "+operand)
+	args := map[string]any{"command": line}
+	if d.directIP {
+		args["capability_request"] = map[string]any{"direct_ip": map[string]any{}}
+	}
+	_, invokeErr := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+		return af.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
+	})
+
+	draw := fmt.Sprintf("seed=%d program=%q tool=%s line=%q rules=%v effect=%s directIP=%v", d.seed, d.prog.Command, d.prog.Tool, line, d.patterns, d.effect, d.directIP)
+	cards := mgr.cardCount()
+	if cards > 1 {
+		t.Errorf("I5 VIOLATION %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
+	}
+	if d.effect == settings.ApprovalEffectDeny && reached.count(d.prog.Tool) > 0 && containsPattern(d.patterns, d.prog.Tool) {
+		t.Fatalf("%s: denied identity %s ran", draw, d.prog.Tool)
+	}
+	if d.effect == settings.ApprovalEffectDeny && containsPattern(d.patterns, "command") {
+		if invokeErr == nil || cards != 0 {
+			t.Fatalf("%s: denied entry: err=%v cards=%d, want refusal with no card", draw, invokeErr, cards)
 		}
 	}
 }
