@@ -81,9 +81,11 @@ func driverConformanceCoverage() map[string]string {
 
 func TestDriverFactoriesConformanceCoverage(t *testing.T) {
 	covered := driverConformanceCoverage()
-	for kind := range driverConstructors {
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
+	for _, kind := range kinds.Names() {
 		if _, ok := covered[kind]; !ok {
-			t.Errorf("driverFactories[%q] has no conformance entry — add httptest matrix or explicit skip reason", kind)
+			t.Errorf("provider kind %q has no conformance entry — add httptest matrix or explicit skip reason", kind)
 		}
 	}
 }
@@ -284,8 +286,10 @@ func TestHTTPDriversInterruptedAndEmptyConformance(t *testing.T) {
 		Model:    "m",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "ping"}},
 	}
-	for kind := range driverConstructors {
-		if spec, _ := providerkind.Lookup(kind); spec.BundledRuntime() {
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
+	for _, kind := range kinds.Names() {
+		if spec, _ := kinds.Lookup(kind); spec.BundledRuntime() {
 			continue
 		}
 		t.Run(kind, func(t *testing.T) {
