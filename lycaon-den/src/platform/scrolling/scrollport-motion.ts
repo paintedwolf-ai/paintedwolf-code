@@ -303,8 +303,9 @@ class ScrollportMotion {
         this.pendingCorrectionFloor = floor;
         this.pendingCorrectionLease.raise(floor, caller);
       } else if (floor < this.pendingCorrectionFloor) {
+        // The layout behind a lower correction may land after this write, so the
+        // held floor keeps the current offset reachable until the reconcile.
         this.pendingCorrectionFloor = floor;
-        this.pendingCorrectionLease.lower(floor, caller);
       } else if (floor > this.extent.nativeMaxOffsetY()) {
         this.extent.publishRetainedExtent(caller);
       }
@@ -337,6 +338,7 @@ class ScrollportMotion {
         this.releasePendingCorrection("pending_correction:covered");
         return;
       }
+      this.pendingCorrectionLease?.lower(this.pendingCorrectionFloor, "pending_correction:reconcile");
       this.tail.scheduleTailBoundReconcile(TAIL_BOUND_CONFIRM_FRAMES);
     });
   };
