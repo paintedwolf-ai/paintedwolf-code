@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import type {
+  CitationGrounding,
   WorkerHistoryResponse,
   WorkerHistoryRound,
   WorkerStatus,
@@ -8,7 +9,7 @@ import type {
   WorkerTask,
 } from "../../api/types.ts";
 import { allWorkerStatuses, allWorkerSummaryStatuses } from "../../api/enum-registries.ts";
-import { workerEvidencePresent, workerEvidenceSectionId } from "../../chat/worker/worker-evidence-model.ts";
+import { workerEvidenceSectionId } from "../../chat/worker/worker-evidence-model.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import {
@@ -47,6 +48,11 @@ vi.mock("../../shell/drawer-transcript-scroll.ts", async (importOriginal) => {
 /** Model-facing completion text the host keeps on a round; nothing in the drawer draws it. */
 const ENVELOPE_SENTINEL = "envelope-sentinel-7f3a";
 
+const audited = (handle: string): CitationGrounding => ({
+  traced: true,
+  cited_evidence: [{ handle, tool_call_id: `${handle}-call`, verdict: "traced" }],
+});
+
 function round(ordinal: number, fields: Partial<WorkerHistoryRound> = {}): WorkerHistoryRound {
   const jobId = `00000000-0000-4000-8000-00000000000${ordinal}`;
   return {
@@ -66,7 +72,7 @@ function round(ordinal: number, fields: Partial<WorkerHistoryRound> = {}): Worke
 }
 
 function history(rounds: WorkerHistoryRound[], agentType = "implementer"): WorkerHistoryResponse {
-  return { worker_id: "rec-1", name: "audit", agent_type: agentType, state: "idle", rounds, messages: [] };
+  return { worker_id: "rec-1", name: "audit", agent_type: agentType, state: "idle", brief: "Goal:\nAudit imports", rounds, messages: [] };
 }
 
 function liveWorker(job: WorkerHistoryRound, fields: Partial<WorkerTask> = {}): WorkerTask {
@@ -112,7 +118,10 @@ describe("History round entry actions", () => {
   });
 
   it("copies each round's own job ID and reveals that round's Evidence entry, in any round order", async () => {
-    const rounds = [round(1), round(2), round(3)];
+    const rounds = [1, 2, 3].map((ordinal) => {
+      const plain = round(ordinal);
+      return round(ordinal, { worker_summary: { ...plain.worker_summary!, grounding: audited(`r${ordinal}`) } });
+    });
     const worker = liveWorker(rounds[2]!);
     for (const order of [rounds, [...rounds].reverse()]) {
       const view = renderDrawer(worker, history(order));
@@ -132,6 +141,16 @@ describe("History round entry actions", () => {
       }
       view.unmount();
     }
+  });
+
+  it("offers Open evidence only on a round the host audited", async () => {
+    const plain = round(1);
+    const checked = round(1, { worker_summary: { ...plain.worker_summary!, grounding: audited("r1") } });
+    const unchecked = round(2);
+    renderDrawer(liveWorker(unchecked), history([checked, unchecked]));
+    await waitFor(() => expect(screen.getAllByTestId("worker-round-actions")).toHaveLength(2));
+    expect(within(roundEntry(checked.worker_id)).queryByTestId("worker-detail-open-evidence")).not.toBeNull();
+    expect(within(roundEntry(unchecked.worker_id)).queryByTestId("worker-detail-open-evidence")).toBeNull();
   });
 
   it("draws the actions inside each round entry of the History section's body", async () => {
@@ -212,7 +231,7 @@ describe("Worker drawer sections across worker states", () => {
           "history",
           "activity",
           "coordination",
-          ...(workerEvidencePresent(worker, job) ? ["evidence"] : []),
+          "evidence",
         ]);
         expect(view.container.textContent, label).not.toContain(ENVELOPE_SENTINEL);
         view.unmount();

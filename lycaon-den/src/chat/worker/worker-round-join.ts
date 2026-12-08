@@ -4,7 +4,6 @@ import type {
   WorkerHistoryRound,
   WorkerTask,
 } from "../../api/types.ts";
-import { workerDispatchBrief } from "./workers-model.ts";
 
 /**
  * A worker's rounds joined to the rows of its child session by job ID
@@ -12,7 +11,9 @@ import { workerDispatchBrief } from "./workers-model.ts";
  * Row order, round order and message order never decide a join.
  */
 export type WorkerRoundJoin = {
-  /** What the coordinator wrote for the round the job ran: its instruction, or the brief when the round names none. */
+  /** The coordinator's charter the first round started from. */
+  taskText: () => string | undefined;
+  /** What the coordinator wrote for the round the job ran: its instruction, or the charter for the first round. */
   assignmentText: (jobId: string | undefined) => string | undefined;
   /** The round's audited evidence, for an answer row that carries none of its own. */
   roundGrounding: (jobId: string | undefined) => CitationGrounding | undefined;
@@ -22,8 +23,8 @@ export function workerRoundJoin(input: {
   rounds: readonly WorkerHistoryRound[];
   messages: readonly WorkerHistoryMessage[];
   jobs: readonly WorkerTask[];
-  /** The worker every round belongs to; its brief stands in for a round whose job row is not loaded. */
-  worker: WorkerTask;
+  /** The worker record's charter from its history, without the host's preamble. */
+  brief: string | undefined;
 }): WorkerRoundJoin {
   const roundByJob = new Map<string, WorkerHistoryRound>();
   for (const round of input.rounds) {
@@ -49,18 +50,19 @@ export function workerRoundJoin(input: {
     return parts.join("\n\n");
   };
 
+  const charter = input.brief?.trim() || undefined;
+
   return {
+    taskText: () => charter,
     assignmentText(jobId) {
       const id = jobId?.trim();
       if (!id) return undefined;
       const round = roundByJob.get(id);
-      const job = jobById.get(id);
       if (round?.instruction_first_seq != null) return instruction(round);
-      // Without its round, only a first round is known to start from the brief.
-      if (!round && (job?.round ?? 1) > 1) return undefined;
-      const source = job ?? (round ? input.worker : undefined);
-      const brief = source ? workerDispatchBrief(source) : "";
-      return brief || undefined;
+      // Only a first round starts from the charter; a later one waits for its own instruction.
+      const job = jobById.get(id);
+      const ordinal = round?.ordinal ?? (job ? (job.round ?? 1) : undefined);
+      return ordinal === 1 ? charter : undefined;
     },
     roundGrounding(jobId) {
       const id = jobId?.trim();

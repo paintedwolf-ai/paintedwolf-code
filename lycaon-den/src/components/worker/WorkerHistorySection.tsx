@@ -43,6 +43,8 @@ export function WorkerHistorySection(props: {
   onSelect: () => void;
   onRoundsChange?: (rounds: readonly WorkerHistoryRound[]) => void;
   onMessagesChange?: (messages: readonly WorkerHistoryMessage[]) => void;
+  /** The worker record's charter, as the history reports it. */
+  onBriefChange?: (brief: string | undefined) => void;
   /** Each round entry's actions, drawn inside the entry. */
   roundActions?: (round: WorkerHistoryRound) => JSX.Element;
 }) {
@@ -94,6 +96,7 @@ export function WorkerHistorySection(props: {
     if (switchedWorker) {
       setRounds([]);
       props.onRoundsChange?.([]);
+      props.onBriefChange?.(undefined);
       setMessages([]);
       setBefore(undefined);
       setBeforeRound(undefined);
@@ -109,6 +112,7 @@ export function WorkerHistorySection(props: {
       )
       .then((page) => {
         if (controller.signal.aborted) return;
+        props.onBriefChange?.(page.brief);
         setRounds((prev) => {
           const next = mergeWorkerHistoryRounds(switchedWorker ? [] : prev, page.rounds ?? []);
           props.onRoundsChange?.(next);

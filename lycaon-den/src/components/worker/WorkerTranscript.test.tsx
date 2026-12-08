@@ -1,9 +1,10 @@
 import { disclosureToggle, isDisclosureOpen } from "../../test/transcript-disclosure-fixture.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import type { WorkerTask } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
+import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { WorkerTranscript } from "./WorkerTranscript.tsx";
 import { assertNamedControl } from "../../test/controls.ts";
 import { startElapsableClock, stopElapsableClock } from "../../test/elapse.ts";
@@ -32,6 +33,17 @@ function completeWorker(id = "job-1"): WorkerTask {
     brief: "Fix the handler",
     created_at: "2026-01-01T00:00:00Z",
   };
+}
+
+/** The worker in a session whose history reports `charter` as the coordinator's brief. */
+function withCharter(worker: WorkerTask, charter: string): WorkerTask {
+  setLycaonClientForTest({
+    getWorkerHistory: vi.fn().mockResolvedValue({
+      worker_id: "rec-1", name: "implement", agent_type: worker.agent_type, state: "idle", brief: charter, rounds: [], messages: [],
+    }),
+  } as never);
+  onTestFinished(() => setLycaonClientForTest(null));
+  return { ...worker, worker_record_id: "rec-1", project_id: "proj-1", parent_session_id: "sess-1" };
 }
 
 function dragWorkerToolOutput(worker: WorkerTask): unknown {
@@ -88,24 +100,18 @@ describe("WorkerTranscript", () => {
     expect(card.querySelector("pre")).toBeNull();
   });
 
-  it("shows authored HTML literally in the task brief", () => {
-    const appStore = createAppStore();
+  it("shows authored HTML literally in the task brief", async () => {
     const { container } = render(() => (
       <WorkerTranscript
         workerId="job-1"
-        workers={[
-          {
-            ...runningWorker(),
-            brief: "Use snippet() with <mark> tags.",
-          },
-        ]}
-        appStore={appStore}
+        workers={[withCharter(runningWorker(), "Goal:\nUse snippet() with <mark> tags.")]}
+        appStore={createAppStore()}
         projectDir="/tmp/p"
       />
     ));
 
+    await waitFor(() => expect(container.textContent).toContain("Use snippet() with <mark> tags."));
     expect(container.querySelector("mark")).toBeNull();
-    expect(container.textContent).toContain("Use snippet() with <mark> tags.");
   });
 
   it("shows a settled approval chicklet only in its owning worker", () => {
@@ -327,19 +333,19 @@ describe("WorkerTranscript", () => {
     ).toBe("working");
   });
 
-  it("settles the Task and Activity section cues when the worker is complete", () => {
+  it("settles the Task and Activity section cues when the worker is complete", async () => {
     const appStore = createAppStore();
 
     render(() => (
       <WorkerTranscript
         workerId="job-1"
-        workers={[completeWorker()]}
+        workers={[withCharter(completeWorker(), "Goal:\nFix the handler")]}
         appStore={appStore}
         projectDir="/tmp/p"
       />
     ));
 
-    const task = screen.getByTestId("worker-dispatch");
+    const task = await screen.findByTestId("worker-dispatch");
     const activity = screen.getByTestId("worker-activity");
     expect(
       within(task).getByTestId("worker-section-status").dataset.status,

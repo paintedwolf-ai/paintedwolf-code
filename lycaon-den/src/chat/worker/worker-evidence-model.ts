@@ -129,14 +129,7 @@ export function workerRoundReviewedHandle(
   return round.review_of?.trim() || workerReviewedResultHandle(round.worker_summary, liveJob);
 }
 
-/** Whether the Evidence section has an entry for a round, or for the live job before any round loads. */
-export function workerEvidencePresent(
-  worker: WorkerTask,
-  round: WorkerHistoryRound | undefined,
-): boolean {
-  const meta = round?.worker_summary;
-  const reviewed = round ? workerRoundReviewedHandle(round, worker) : workerReviewedResultHandle(meta, worker);
-  if (reviewed) return true;
-  if (citationGroundingPresent(resolveCitationGrounding(meta, worker))) return true;
-  return Boolean(buildWorkerEvidenceFallbackView(meta, worker, round?.worker_id.trim() || worker.id));
+/** Whether the host audited this round's citations, so the Evidence section has its audit to open. */
+export function workerRoundHasEvidence(worker: WorkerTask, round: WorkerHistoryRound): boolean {
+  return citationGroundingPresent(resolveCitationGrounding(round.worker_summary, worker, round.worker_id));
 }

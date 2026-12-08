@@ -3,7 +3,7 @@ import type { FindingsDigest, Message, WorkerHistoryMessage, WorkerHistoryRound,
 import { workerRoundJoin, type WorkerRoundJoin } from "../../chat/worker/worker-round-join.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import {
-  workerEvidencePresent,
+  workerRoundHasEvidence,
   workerEvidenceSectionId,
 } from "../../chat/worker/worker-evidence-model.ts";
 import {
@@ -72,6 +72,7 @@ type WorkerTranscriptPaneProps = {
   selectedJobId: Accessor<string>;
   onRoundsChange: (rounds: readonly WorkerHistoryRound[]) => void;
   onHistoryMessagesChange: (messages: readonly WorkerHistoryMessage[]) => void;
+  onBriefChange: (brief: string | undefined) => void;
   roundJoin: Accessor<WorkerRoundJoin | undefined>;
   summaryMeta: Accessor<WorkerSummaryMeta | undefined>;
   onOpenEvidence: (round: WorkerHistoryRound) => void;
@@ -177,11 +178,12 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
         onSelect={() => props.selectSection("history")}
         onRoundsChange={props.onRoundsChange}
         onMessagesChange={props.onHistoryMessagesChange}
+        onBriefChange={props.onBriefChange}
         roundActions={(round) => (
           <WorkerRoundEntryActions
             worker={props.worker()}
             round={round}
-            hasEvidence={workerEvidencePresent(props.worker(), round)}
+            hasEvidence={workerRoundHasEvidence(props.worker(), round)}
             onOpenEvidence={props.onOpenEvidence}
             rootRefs={props.rootRefs}
             chatDestination={chatDestinationOf(props.worker().project_id, props.worker().parent_session_id)}
@@ -269,6 +271,7 @@ export function WorkerTranscript(props: Props) {
   const [rounds, setRounds] = createSignal<readonly WorkerHistoryRound[]>([]);
   const [selectedRoundOrdinal, setSelectedRoundOrdinal] = createSignal<number | undefined>();
   const [historyMessages, setHistoryMessages] = createSignal<readonly WorkerHistoryMessage[]>([]);
+  const [brief, setBrief] = createSignal<string | undefined>();
 
   const worker = createMemo(() => {
     const id = props.workerId?.trim();
@@ -279,15 +282,15 @@ export function WorkerTranscript(props: Props) {
   createEffect(() => worker()?.id, () => {
     setRounds([]);
     setHistoryMessages([]);
+    setBrief(undefined);
     setSelectedRoundOrdinal(undefined);
   });
 
-  const roundJoin = createMemo(() => {
-    const row = worker();
-    return row
-      ? workerRoundJoin({ rounds: rounds(), messages: historyMessages(), jobs: [...props.workers, ...props.appStore.state.workers], worker: row })
-      : undefined;
-  });
+  const roundJoin = createMemo(() =>
+    worker()
+      ? workerRoundJoin({ rounds: rounds(), messages: historyMessages(), jobs: [...props.workers, ...props.appStore.state.workers], brief: brief() })
+      : undefined,
+  );
 
   const selectedRound = createMemo<WorkerHistoryRound | undefined>(() => {
     const list = rounds();
@@ -331,13 +334,7 @@ export function WorkerTranscript(props: Props) {
     liveGeneratingTokensFromMessages(displayMessages()),
   );
 
-  // The task is what the coordinator assigned the first round.
-  const dispatchPrompt = createMemo(() => {
-    const row = worker();
-    if (!row) return "";
-    const firstJob = rounds().find((round) => round.ordinal === 1)?.worker_id ?? row.id;
-    return roundJoin()?.assignmentText(firstJob) ?? "";
-  });
+  const dispatchPrompt = createMemo(() => roundJoin()?.taskText() ?? "");
 
   const dispatchParams = createMemo(() => {
     const row = worker();
@@ -458,6 +455,7 @@ export function WorkerTranscript(props: Props) {
               selectedJobId={selectedJobId}
               onRoundsChange={setRounds}
               onHistoryMessagesChange={setHistoryMessages}
+              onBriefChange={setBrief}
               roundJoin={roundJoin}
               summaryMeta={summaryMeta}
               onOpenEvidence={openRoundEvidence}

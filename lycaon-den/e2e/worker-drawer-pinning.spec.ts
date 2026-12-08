@@ -47,6 +47,7 @@ async function installDrawerRoutes(page: Page): Promise<{ useProject: (id: strin
     name: "audit",
     agent_type: "implementer",
     state: "idle",
+    brief: "Goal:\nAudit the request handler\n\nDone when:\n- The bounds check holds",
     messages: [],
     rounds: JOB_IDS.map((jobId, index) => ({
       ordinal: index + 1,
