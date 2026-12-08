@@ -12,6 +12,7 @@ import {
 import type { ChatDestination } from "../../chat/composer/shared-composer-document.ts";
 import { workerShowsAcceptedBranchEdits } from "../../chat/worker/worker-branch-model.ts";
 import { workerRoundReviewedHandle } from "../../chat/worker/worker-evidence-model.ts";
+import { matchesWorkerIdentity, workerJobRef } from "../../chat/worker/worker-identity.ts";
 import { copyTextToClipboard } from "../../utils/clipboard.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
@@ -74,7 +75,7 @@ export function WorkerRoundEntryActions(props: Props) {
   const jobId = () => props.round.worker_id.trim();
 
   // The live worker row describes one job; its round is found by job ID.
-  const isDrawerJob = () => jobId() === props.worker.id.trim();
+  const isDrawerJob = () => matchesWorkerIdentity(props.worker, workerJobRef(jobId()));
 
   const projectId = () => props.worker.project_id?.trim() || "";
 

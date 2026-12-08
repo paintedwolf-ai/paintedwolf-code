@@ -6,6 +6,7 @@ import type {
 } from "../../api/types.ts";
 import { citationGroundingPresent } from "../grounding/citation-grounding-model.ts";
 import { matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
+import { matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
 import {
   workerFailureDisplay,
   workerFailureStatusLines,
@@ -125,7 +126,7 @@ export function workerRoundReviewedHandle(
   round: WorkerHistoryRound,
   worker: WorkerTask,
 ): string | undefined {
-  const liveJob = round.worker_id.trim() === worker.id.trim() ? worker : undefined;
+  const liveJob = matchesWorkerIdentity(worker, workerJobRef(round.worker_id)) ? worker : undefined;
   return round.review_of?.trim() || workerReviewedResultHandle(round.worker_summary, liveJob);
 }
 
