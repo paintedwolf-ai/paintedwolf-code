@@ -76,6 +76,7 @@ class _FakeProvider:
         self.observations = [dict(row) for row in self.prepare_requests]
         self.discovery_observations = [{"path": "/v1/model/info"}]
         self.errors = list(self.prepare_errors)
+        self.refusals = [None] * len(self.prepare_errors)
 
     def answer(self):
         self.observations.extend(dict(row) for row in self.requests)
@@ -182,9 +183,9 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             self.assertEqual(obs["measurements_ms"]["session.prepare"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
             self.assertEqual(obs["measurements_ms"]["prompt.settle"]["count"], wlg.WORKFLOW_LATENCY_SAMPLES)
             self.assertEqual(obs["turn_work"], [{"model_requests": 2, "completed_requests": 1,
-                                                 "discovery_requests": 0, "provider_errors": []}] * 3)
+                                                 "discovery_requests": 0, "provider_errors": [], "refused_requests": []}] * 3)
             self.assertEqual(obs["prepare_work"], [{"model_requests": 0, "completed_requests": 0,
-                                                    "discovery_requests": 1, "provider_errors": []}] * 3)
+                                                    "discovery_requests": 1, "provider_errors": [], "refused_requests": []}] * 3)
             self.assertEqual(obs["open_causes"], {key: list(value) for key, value in wlg.OPEN_CAUSES.items()})
 
             # Standalone private API fallback selects ToolTurn
@@ -206,7 +207,7 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
         self.assertEqual(res["status"], "failed")
         self.assertEqual(doc["observations"]["failures"][0], {
             "analog": "prompt.settle.redundant-model-requests", "sample_index": 0, "model_requests": 3,
-            "completed_requests": 1, "discovery_requests": 0, "provider_errors": []})
+            "completed_requests": 1, "discovery_requests": 0, "provider_errors": [], "refused_requests": []})
 
     def test_requests_while_the_session_is_prepared_are_recorded_apart_from_the_turn(self):
         with tempfile.TemporaryDirectory() as tmp, \
@@ -217,18 +218,21 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
         obs = doc["observations"]
         self.assertEqual(obs["failures"], [])
         self.assertEqual(obs["prepare_work"][0], {"model_requests": 1, "completed_requests": 0,
-                                                  "discovery_requests": 1, "provider_errors": ["ValueError"]})
+                                                  "discovery_requests": 1, "provider_errors": ["ValueError"],
+                                                  "refused_requests": [None]})
         self.assertEqual(obs["turn_work"][0]["model_requests"], 2)
 
     def test_a_refused_request_during_the_turn_fails_it(self):
         def refuse(provider):
             provider.observations.extend(dict(row) for row in provider.requests)
             provider.errors.append("ValueError")
+            provider.refusals.append({"model_matches": True, "stream": True, "roles": ["system", "user"], "tools": []})
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(_FakeProvider, "answer", refuse):
             res, doc, _ = self._execute(Path(tmp), step_sec=0.05)
         self.assertEqual(res["status"], "failed")
         self.assertEqual(doc["observations"]["failures"][0]["provider_errors"], ["ValueError"])
+        self.assertEqual(doc["observations"]["failures"][0]["refused_requests"][0]["tools"], [])
 
     def test_broken_app_negative_controls_fail_closed_through_performance_execute_with_streams(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -42,12 +42,13 @@ OPEN_CAUSES = {
 
 def _provider_work(provider, since: dict | None = None) -> dict:
     """Provider requests recorded so far, or since an earlier record of the same fixture."""
-    since = since or {"model_requests": 0, "discovery_requests": 0, "provider_errors": []}
+    since = since or {"model_requests": 0, "discovery_requests": 0, "provider_errors": [], "refused_requests": []}
     requests = provider.observations[since["model_requests"]:]
     return {"model_requests": len(requests),
             "completed_requests": sum(1 for row in requests if row["completed"]),
             "discovery_requests": len(provider.discovery_observations) - since["discovery_requests"],
-            "provider_errors": list(provider.errors[len(since["provider_errors"]):])}
+            "provider_errors": list(provider.errors[len(since["provider_errors"]):]),
+            "refused_requests": list(provider.refusals[len(since["refused_requests"]):])}
 
 
 def _distribution(values: list[float]) -> dict:
