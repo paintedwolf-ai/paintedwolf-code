@@ -2,11 +2,8 @@ package turnguards
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/agentdef"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -100,20 +97,10 @@ func (m *Service) resolveTaskIdentity(ctx context.Context, sess *api.Session, ar
 	if reject == nil {
 		return identity, err
 	}
-	profile := callerToolProfile(sess)
-	ctx = curationctx.WithSession(ctx, curationctx.Session{SessionID: sess.ID, ProjectID: sess.ProjectID, OwnerPersonID: sess.OwnerPersonID, Posture: string(sess.Posture), Agent: profile})
+	ctx = curationctx.WithSession(ctx, curationctx.Session{SessionID: sess.ID, ProjectID: sess.ProjectID, OwnerPersonID: sess.OwnerPersonID, Posture: string(sess.Posture), Agent: "coordinator"})
 	plane := &toolfeedback.BlockPlane{Pipeline: m.ToolPolicy.Pipeline, Renderer: m.Feedback.Renderer()}
-	if rendered := plane.RejectObservation(ctx, "task", profile, args, reject); rendered != nil {
+	if rendered := plane.RejectObservation(ctx, "task", "coordinator", args, reject); rendered != nil {
 		return identity, rendered
 	}
 	return identity, toolrejection.RenderReject(reject, m.Rejects)
-}
-
-// callerToolProfile is the tool profile of the session that calls task.
-func callerToolProfile(sess *api.Session) string {
-	if surface.IsCoordinatorParent(sess) {
-		return toolcontract.CoordinatorProfileID
-	}
-	profile, _ := agentdef.ToolProfileFor(sess.AgentType)
-	return profile
 }
