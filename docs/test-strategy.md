@@ -976,7 +976,14 @@ whole-program dead-code analysis needs the whole tree and runs nightly.
 `ready-tests` splits repository contracts, affected short Go tests, and the
 integration-tagged tests of directly edited packages across four shards,
 balanced by measured package durations. `ready` checks size budgets and changed
-Go coverage, builds the host, and cross-compiles it when Go inputs change.
+Go coverage, builds the host, and cross-compiles it when Go inputs change. It
+also runs each `ready_drift` check in
+[`verification-plan.json`](../scripts/verification-plan.json) the change reaches,
+so stale generated output or a stale release-candidate upgrade corpus fails before
+batching. A path matching one of the check's input globs reaches it, as does a
+change to a Go package its generator imports, including files those packages
+embed. A scope without a base, or a Go graph that cannot be resolved, runs them
+all. Every generator check of `check:drift` must have an entry.
 `runner` independently runs the script suites and measures changed Python lines
 when a path under `scripts/`, `.github/`, or `packaging/` changes, or when
 `Taskfile.yml` or `task` changes. An unscoped fast plan includes `runner`.
