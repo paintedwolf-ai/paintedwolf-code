@@ -234,11 +234,9 @@ person roles, and per-operation/event authorization in `internal/people`.
 Before changing persisted state, wire shapes, overlays, or agent-public vocabulary,
 classify the artifact using [compatibility](docs/compatibility.md).
 
-- **Database:** if a published build holds the current revision, record that baseline in
-  `lycaon/internal/db/released-baselines.json`, advance `SchemaVersion` once, and register
-  a migration under `lycaon/internal/db/migrations`; otherwise extend the current revision's
-  step. Keep `schema.sql` the complete fresh target. No dual reads. Refuse unknown
-  shapes without mutation. Capture a verified recovery snapshot before live upgrades.
+- **Database:** follow the one [schema change rule](docs/compatibility.md#schema-changes).
+  Keep `schema.sql` the complete fresh target. No dual reads. Refuse unknown shapes
+  without mutation. Capture a verified recovery snapshot before live upgrades.
 - **Wire:** change `docs/openapi/**` → `./task openapi:bundle` →
   `./task codegen:den-types` → Go behavior and Den consumers together. Never edit
   generated OpenAPI, Den types, or Go DTOs. Breaking diffs need no acknowledgement;

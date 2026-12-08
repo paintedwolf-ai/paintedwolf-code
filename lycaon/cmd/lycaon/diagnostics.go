@@ -35,6 +35,13 @@ func runDiagnostics(ctx context.Context, args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(baseline)
 	}
+	if len(args) == 1 && args[0] == "schema-publication" {
+		publication, err := db.CurrentPublication(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(publication)
+	}
 	if len(args) == 2 && args[0] == "store-baseline" {
 		return writeStoreBaseline(ctx, args[1], os.Stdout)
 	}
@@ -58,7 +65,7 @@ func runDiagnostics(ctx context.Context, args []string) error {
 		return verifyOCREngine(ctx, os.Stderr)
 	}
 	if len(args) != 1 || args[0] != "startup-diagnostics" {
-		return fmt.Errorf("usage: pw diagnostics startup-diagnostics | document-core | ocr-engine | system-proxy <url> | power-inhibit <duration> | git-remote <url> | schema-baseline | store-baseline <store.db> | upgrade-fixture-verify <config-dir> <manifest.json>")
+		return fmt.Errorf("usage: pw diagnostics startup-diagnostics | document-core | ocr-engine | system-proxy <url> | power-inhibit <duration> | git-remote <url> | schema-baseline | schema-publication | store-baseline <store.db> | upgrade-fixture-verify <config-dir> <manifest.json>")
 	}
 	dir, err := configdir.UserConfigDir()
 	if err != nil {

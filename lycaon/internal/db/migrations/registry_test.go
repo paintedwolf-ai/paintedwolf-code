@@ -2,9 +2,7 @@ package migrations
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	_ "modernc.org/sqlite"
 	"strings"
@@ -17,26 +15,24 @@ func TestRegistryRejectsAmbiguousOrIncompleteRoutes(t *testing.T) {
 	first := Baseline{Revision: 1, Shape: strings.Repeat("a", 64)}
 	second := Baseline{Revision: 2, Shape: strings.Repeat("b", 64)}
 	source := []byte("SELECT 1")
-	sum := sha256.Sum256(source)
-	step := Step{Source: source, ID: "history-label", Checksum: hex.EncodeToString(sum[:]), From: first, To: second, Apply: func(context.Context, *sql.Tx) error { return nil }}
+	step := Step{Source: source, ID: "history-label", From: first, To: second, Apply: func(context.Context, *sql.Tx) error { return nil }}
 	for name, steps := range map[string][]Step{
-		"mutated definition": {{ID: step.ID, Checksum: step.Checksum, Source: []byte("SELECT 2"), From: first, To: second, Apply: step.Apply}},
-		"missing definition": {{ID: step.ID, Checksum: step.Checksum, From: first, To: second, Apply: step.Apply}},
+		"missing definition": {{ID: step.ID, From: first, To: second, Apply: step.Apply}},
 		"missing step":       nil,
 		"duplicate source":   {step, step},
-		"reverse step":       {{ID: step.ID, Checksum: step.Checksum, Source: source, From: second, To: first, Apply: step.Apply}},
-		"invalid checksum":   {{ID: step.ID, Checksum: "changed", Source: source, From: first, To: second, Apply: step.Apply}},
+		"reverse step":       {{ID: step.ID, Source: source, From: second, To: first, Apply: step.Apply}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := New(second, []Baseline{first}, steps); err == nil {
+			if _, err := New(second, []Published{{Baseline: first}}, steps); err == nil {
 				t.Fatal("invalid registry accepted")
 			}
 		})
 	}
-	registry, err := New(second, []Baseline{first}, []Step{step})
+	registry, err := New(second, []Published{{Baseline: first}}, []Step{step})
 	testutil.FailErr(t, "register valid route", err)
 	for _, unsupported := range []Baseline{
 		{Revision: 1, Shape: second.Shape},
+		{Revision: 2, Shape: first.Shape},
 		{Revision: 3, Shape: first.Shape},
 		{Revision: 0, Shape: first.Shape},
 	} {
@@ -44,8 +40,37 @@ func TestRegistryRejectsAmbiguousOrIncompleteRoutes(t *testing.T) {
 			t.Fatalf("unsupported schema accepted: %v", unsupported)
 		}
 	}
-	if _, err := New(second, []Baseline{{Revision: 2, Shape: first.Shape}}, nil); err == nil {
-		t.Fatal("released baseline redefinition accepted")
+	if _, err := New(second, []Published{{Baseline: Baseline{Revision: 2, Shape: first.Shape}}}, nil); err == nil {
+		t.Fatal("published baseline redefinition accepted")
+	}
+}
+
+// A step is sealed exactly when its destination revision is published.
+func TestRegistrySealsOnlyStepsToPublishedRevisions(t *testing.T) {
+	first := Baseline{Revision: 1, Shape: strings.Repeat("a", 64)}
+	second := Baseline{Revision: 2, Shape: strings.Repeat("b", 64)}
+	apply := func(context.Context, *sql.Tx) error { return nil }
+	step := func(source string) Step {
+		return Step{ID: "history-label", Source: []byte(source), From: first, To: second, Apply: apply}
+	}
+	unpublished, err := New(second, []Published{{Baseline: first}}, []Step{step("SELECT 1")})
+	testutil.FailErr(t, "register unpublished step", err)
+	record := unpublished.Publication()
+	if record.Baseline != second || record.Step != "history-label" || record.Checksum == "" {
+		t.Fatalf("publication record = %+v", record)
+	}
+	_, err = New(second, []Published{{Baseline: first}}, []Step{step("SELECT 2")})
+	testutil.FailErr(t, "edit unpublished step", err)
+	published := []Published{{Baseline: first}, record}
+	_, err = New(second, published, []Step{step("SELECT 1")})
+	testutil.FailErr(t, "register published step", err)
+	if _, err := New(second, published, []Step{step("SELECT 2")}); err == nil {
+		t.Fatal("published step accepted a changed source")
+	}
+	renamed := step("SELECT 1")
+	renamed.ID = "renamed"
+	if _, err := New(second, published, []Step{renamed}); err == nil {
+		t.Fatal("published step accepted a changed identity")
 	}
 }
 
@@ -55,12 +80,11 @@ func TestPlanBudgetsEverySkippedMigrationWithoutOverflow(t *testing.T) {
 	third := Baseline{Revision: 3, Shape: strings.Repeat("c", 64)}
 	apply := func(context.Context, *sql.Tx) error { return nil }
 	source := []byte("SELECT 1")
-	sum := sha256.Sum256(source)
 	steps := []Step{
-		{ID: "one", Checksum: hex.EncodeToString(sum[:]), Source: source, From: first, To: second, Apply: apply, ScratchBytes: 128},
-		{ID: "two", Checksum: hex.EncodeToString(sum[:]), Source: source, From: second, To: third, Apply: apply, ScratchBytes: 256},
+		{ID: "one", Source: source, From: first, To: second, Apply: apply, ScratchBytes: 128},
+		{ID: "two", Source: source, From: second, To: third, Apply: apply, ScratchBytes: 256},
 	}
-	registry, err := New(third, []Baseline{first, second}, steps)
+	registry, err := New(third, []Published{{Baseline: first}, {Baseline: second}}, steps)
 	testutil.FailErr(t, "register budgeted route", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan skipped route", err)
@@ -73,7 +97,7 @@ func TestPlanBudgetsEverySkippedMigrationWithoutOverflow(t *testing.T) {
 		t.Fatal("current store has migration scratch budget")
 	}
 	steps[1].ScratchBytes = ^uint64(0)
-	if _, err := New(third, []Baseline{first, second}, steps); err == nil {
+	if _, err := New(third, []Published{{Baseline: first}, {Baseline: second}}, steps); err == nil {
 		t.Fatal("overflowed working-space budget accepted")
 	}
 }
@@ -86,13 +110,12 @@ func TestPlanWriteBytesCountsUndeclaredStepsAsTheWholeStore(t *testing.T) {
 	third := Baseline{Revision: 3, Shape: strings.Repeat("c", 64)}
 	apply := func(context.Context, *sql.Tx) error { return nil }
 	source := []byte("SELECT 1")
-	sum := sha256.Sum256(source)
 	bounded := func(context.Context, DBTX, uint64) (uint64, error) { return 4096, nil }
 	steps := []Step{
-		{ID: "undeclared", Checksum: hex.EncodeToString(sum[:]), Source: source, From: first, To: second, Apply: apply},
-		{ID: "bounded", Checksum: hex.EncodeToString(sum[:]), Source: source, From: second, To: third, Apply: apply, Writes: bounded},
+		{ID: "undeclared", Source: source, From: first, To: second, Apply: apply},
+		{ID: "bounded", Source: source, From: second, To: third, Apply: apply, Writes: bounded},
 	}
-	registry, err := New(third, []Baseline{first, second}, steps)
+	registry, err := New(third, []Published{{Baseline: first}, {Baseline: second}}, steps)
 	testutil.FailErr(t, "register route", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan route", err)
@@ -122,13 +145,12 @@ func TestExecuteChecksIntegrityBeforeCommit(t *testing.T) {
 	first := Baseline{Revision: 1, Shape: strings.Repeat("a", 64)}
 	second := Baseline{Revision: 2, Shape: strings.Repeat("b", 64)}
 	source := []byte("insert a constraint violation")
-	sum := sha256.Sum256(source)
-	step := Step{ID: "invalid-data", Source: source, Checksum: hex.EncodeToString(sum[:]), From: first, To: second,
+	step := Step{ID: "invalid-data", Source: source, From: first, To: second,
 		Apply: func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `PRAGMA ignore_check_constraints=ON; INSERT INTO history VALUES('invalid'); PRAGMA ignore_check_constraints=OFF`)
 			return err
 		}}
-	registry, err := New(second, []Baseline{first}, []Step{step})
+	registry, err := New(second, []Published{{Baseline: first}}, []Step{step})
 	testutil.FailErr(t, "register migration fixture", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan migration fixture", err)

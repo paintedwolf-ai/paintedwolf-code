@@ -5,14 +5,20 @@
   },
   {
     "revision": 2,
-    "shape": "791037b30c3fdfe92ef3d233d330204d406a958af7502166e0f99667bd7a396d"
+    "shape": "791037b30c3fdfe92ef3d233d330204d406a958af7502166e0f99667bd7a396d",
+    "step": "source-directory-identity",
+    "checksum": "e2b9a30bc36dccd2f04850ca32eae658526e928d94c207f2f437f251ed6d30e9"
   },
   {
     "revision": 3,
-    "shape": "c0280798481d97c01e3ddf30812db8b6c28db69520cd8b33b88642ddb03d18a2"
+    "shape": "c0280798481d97c01e3ddf30812db8b6c28db69520cd8b33b88642ddb03d18a2",
+    "step": "linux-presence-authenticators",
+    "checksum": "f001792bcbcdff35dbd392d0934adafb9b493554cd59cbae00f70013b09a763d"
   },
   {
     "revision": 4,
-    "shape": "c0280798481d97c01e3ddf30812db8b6c28db69520cd8b33b88642ddb03d18a2"
+    "shape": "c0280798481d97c01e3ddf30812db8b6c28db69520cd8b33b88642ddb03d18a2",
+    "step": "recorded-tool-result-paths",
+    "checksum": "7d6a151e39425186d68ebc7677aec8a15c1458136317ce508a7509a81d376c28"
   }
 ]
