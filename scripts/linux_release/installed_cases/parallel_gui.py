@@ -1,7 +1,9 @@
 """The shared parallel index, search and scan workload, driven through the installed app's AT-SPI tree."""
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
+import shlex
 import tempfile
 import time
 
@@ -136,8 +138,35 @@ def parallel_samples_gui(binding: dict) -> dict:
                         raise CaseUnavailable('installed GUI did not register the parallel workload project')
                     time.sleep(0.1)
                 with DesktopUI(app) as ui:
+                    started_wall = time.time()
                     result = parallel_workload.measure(AtspiSurface(ui))
         finally:
             app.stop()
+    walks = engine_root_walks(Path.home() / '.config/paintedwolf', fixture, started_wall)
     return {**result, 'summary': parallel_workload.summary(result), 'fixture_sha256': digest,
-            'interactive_window': window, 'onboarding': onboarding, 'app': app.observations}
+            'engine_root_walks': walks, 'interactive_window': window, 'onboarding': onboarding,
+            'app': app.observations}
+
+
+def engine_root_walks(config: Path, root: Path, started_wall: float) -> list[dict]:
+    """The engine's completed walks of the fixture root, in ms from the workload start, from its log."""
+    walks = []
+    for name in ('engine.log.1', 'engine.log'):
+        try:
+            lines = (config / name).read_text(errors='replace').splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if 'msg="source catalog root walked"' not in line:
+                continue
+            try:
+                fields = dict(token.split('=', 1) for token in shlex.split(line) if '=' in token)
+                at = datetime.fromisoformat(fields['time']).timestamp()
+            except (ValueError, KeyError):
+                continue
+            if fields.get('root') != str(root):
+                continue
+            walks.append({'completed_ms': round((at - started_wall) * 1000, 1),
+                          'duration_ms': int(fields['duration_ms']) if fields.get('duration_ms', '').isdigit() else None,
+                          'entries': int(fields['entries']) if fields.get('entries', '').isdigit() else None})
+    return walks
