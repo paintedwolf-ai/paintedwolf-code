@@ -15,6 +15,9 @@ type CloseoutEvidence struct {
 	// LegObservations marks citable worker evidence from legs dispatched in the
 	// current intent window.
 	LegObservations bool
+	// WatchObservations marks citable watch_match receipts delivered in the
+	// current intent window.
+	WatchObservations bool
 	// currentHandles contains host-minted tool observations since the triggering user message.
 	currentHandles map[string]bool
 	// handleToolCalls maps each session-local handle listed on a tool result in
@@ -45,6 +48,9 @@ type CloseoutEvidenceReader interface {
 	// WorkerLegs lists the legs a session dispatched at or after since; a zero
 	// since lists every leg the session dispatched.
 	WorkerLegs(ctx context.Context, parentSessionID string, since time.Time) ([]EvidenceLeg, error)
+	// WatchMatches lists watch_match receipt handles whose delivery committed
+	// for sessionID at or after since; a zero since lists every committed delivery.
+	WatchMatches(ctx context.Context, sessionID string, since time.Time) ([]string, error)
 }
 
 // UnionCloseoutEvidence merges the coordinator ledger with the ledgers of the
@@ -55,7 +61,8 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 	if reader == nil || parentSessionID == "" {
 		return out, nil
 	}
-	legs, err := reader.WorkerLegs(ctx, parentSessionID, userIntentTime(history))
+	intentTime := userIntentTime(history)
+	legs, err := reader.WorkerLegs(ctx, parentSessionID, intentTime)
 	if err != nil {
 		return CloseoutEvidence{}, err
 	}
@@ -76,14 +83,38 @@ func UnionCloseoutEvidence(ctx context.Context, reader CloseoutEvidenceReader, p
 		}
 	}
 	out.handleToolCalls = handleToolCallMap(history)
+	watchMatches, err := reader.WatchMatches(ctx, parentSessionID, intentTime)
+	if err != nil {
+		return CloseoutEvidence{}, err
+	}
+	for _, handle := range watchMatches {
+		if h := strings.TrimSpace(handle); h != "" {
+			out.currentHandles[h] = true
+		}
+	}
 	coordEv, err := reader.LoadLedger(ctx, parentSessionID)
 	if err != nil {
 		return CloseoutEvidence{}, err
 	}
 	if len(coordEv.Handles) > 0 {
 		evidence.MergeLedger(&out.Ledger, coordEv)
+		for _, handle := range watchMatches {
+			if h := strings.TrimSpace(handle); h != "" {
+				if rec, ok := coordEv.Handles[h]; ok && !rec.IsGate() {
+					out.WatchObservations = true
+					break
+				}
+			}
+		}
 	}
 	return out, nil
+}
+
+// IntentWindowHasObservations reports whether the current intent window holds
+// any citable observation from tools, dispatched worker legs, or watch matches.
+// Both mid-turn notes and closeouts use this rule.
+func IntentWindowHasObservations(history []api.Message, ev CloseoutEvidence) bool {
+	return IntentWindowHasCitableObservations(history) || ev.LegObservations || ev.WatchObservations
 }
 
 // userIntentTime is when the current user intent arrived, or zero when the

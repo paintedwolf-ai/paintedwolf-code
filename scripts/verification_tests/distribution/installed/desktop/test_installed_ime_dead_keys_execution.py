@@ -162,9 +162,16 @@ class ImeDeadKeysDriverTests(unittest.TestCase):
                         target_entry.text += "\u00f1"
                     elif compose_mode == "raw":
                         target_entry.text += "~n"
+                elif key_buffer[-5:] == ["ctrl+shift+u", "0", "0", "e", "8"]:
+                    if preedit_mode == "premature_commit":
+                        target_entry.text += "\u00e8"
+                    elif preedit_mode == "preedit_visible":
+                        target_entry.text += "u00e8"
                 elif key_buffer[-6:] == ["ctrl+shift+u", "0", "0", "e", "8", "Return"]:
                     if preedit_mode == "composed":
                         target_entry.text += "\u00e8"
+                    elif preedit_mode == "preedit_visible":
+                        target_entry.text = target_entry.text[: -len("u00e8")] + "\u00e8"
                     elif preedit_mode == "raw":
                         target_entry.text += "u00e8"
                 return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
@@ -201,6 +208,22 @@ class ImeDeadKeysDriverTests(unittest.TestCase):
         self.assertEqual(out["observations"]["sub_assertions"]["ime_preedit_and_commit"], "passed")
         self.assertEqual(len(out["observations"]["dead_key_probes"]), 2)
         self.assertTrue(out["observations"]["ime_preedit"]["committed"])
+        self.assertTrue(out["observations"]["ime_preedit"]["preedit_distinct_from_committed"])
+        self.assertEqual(out["observations"]["ime_preedit"]["during_preedit"], "")
+        self.assertEqual(out["observations"]["ime_preedit"]["after_commit"], "\u00e8")
+
+    def test_preedit_must_be_distinct_from_committed_text(self):
+        # Uncommitted preedit text (e.g. "u00e8") replaced by committed "\u00e8" on Return passes.
+        distinct = self._run_case(preedit_mode="preedit_visible")
+        self.assertEqual(distinct["status"], "passed")
+        self.assertEqual(distinct["observations"]["ime_preedit"]["during_preedit"], "u00e8")
+        self.assertEqual(distinct["observations"]["ime_preedit"]["after_commit"], "\u00e8")
+        self.assertTrue(distinct["observations"]["ime_preedit"]["preedit_distinct_from_committed"])
+
+        # If text is already committed during preedit before Return (during_preedit == after_commit), fail closed.
+        premature = self._run_case(preedit_mode="premature_commit")
+        self.assertEqual(premature["status"], "failed")
+        self.assertIn("not distinct from committed text", premature["observations"]["reason"])
 
     def test_honest_unverified_when_ime_daemon_or_compose_unavailable(self):
         # Bare runner: no IBus/Fcitx5 running -> unverified
@@ -305,6 +328,19 @@ class ImeDeadKeysDriverTests(unittest.TestCase):
         bad_entry = _FakeEntry(_FakeUI.ROLE_ENTRY, text_error=True)
         with self.assertRaises(CaseFailed):
             desktop_ime_dead_keys._read_entry_text(bad_entry)
+
+    def test_find_editable_entry_skips_document_web_ancestor_and_selects_entry(self):
+        doc_web = _FakeEntry(_FakeUI.ROLE_DOCUMENT_WEB, text_error=True)
+        broken_entry = _FakeEntry(_FakeUI.ROLE_ENTRY, text_error=True)
+        real_text = _FakeEntry(_FakeUI.ROLE_TEXT)
+        fake_ui = _FakeUI(_FakeApp(), [doc_web, broken_entry, real_text])
+        selected = desktop_ime_dead_keys._find_editable_entry(fake_ui)
+        self.assertIs(selected, real_text)
+
+        # Document-web or non-queryText entries fail closed rather than returning a non-editable container
+        doc_only_ui = _FakeUI(_FakeApp(), [doc_web, broken_entry])
+        with self.assertRaises(CaseFailed):
+            desktop_ime_dead_keys._find_editable_entry(doc_only_ui)
 
     def test_unknown_case_and_desktop_dispatcher_routing(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -10838,10 +10838,10 @@ export interface components {
         WorkerMergeStatus: "pending" | "applying" | "merged" | "rebasing" | "orphaned" | "rejected" | "aborted";
         /**
          * @description Per-path merge status within one overlay promote. Every declared path
-         *     ends in one of clean, applied, or conflict — no skipped category.
+         *     ends in one of clean, applied, conflict, or dropped.
          * @enum {string}
          */
-        WorkerPromotePathOutcome: "clean" | "conflict" | "applied";
+        WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
         /**
          * @description How a clean overlay path relates to pending sibling overlays on shared
          *     files. independent — 3-way clean; sibling order does not change outcome.
@@ -10991,6 +10991,8 @@ export interface components {
             worker_record_id?: string;
             /** @description Canonical worker name on the session roster. */
             worker_name?: string;
+            /** @description Canonical name of the parent worker when another worker started this job. */
+            parent_worker_name?: string;
             /** @description 1-based round ordinal within the worker record. */
             round?: number;
             /**
@@ -11104,6 +11106,7 @@ export interface components {
             review_of?: string;
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
+            worker_summary?: components["schemas"]["WorkerSummaryMeta"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -12802,6 +12805,8 @@ export interface components {
         /** @description Project file snapshots recorded by the host at the merge event. */
         OverlayPromotion: {
             files: components["schemas"]["FileEditSnapshot"][];
+            /** @description Further promoted text changes that files does not hold because the result reached its bound. Source history holds them. */
+            files_omitted?: number;
         };
         /**
          * @description Producer face: render (host-rasterized markup), capture (observed running surface), fetch (image retrieved from the web), user (prompt attachment), or workspace (a project image file read as is).
@@ -21176,7 +21181,7 @@ export interface operations {
             query?: {
                 kind?: components["schemas"]["CheckpointKind"];
                 status?: components["schemas"]["CheckpointStatus"];
-                /** @description Include pending checkpoints belonging to worker children of this session. */
+                /** @description Include pending checkpoints across this session's worker family. */
                 include_children?: boolean;
             };
             header?: never;
@@ -27578,6 +27583,8 @@ export interface operations {
                 /** @description Coordinator session whose worker tasks are returned. */
                 session_id: string;
                 status?: components["schemas"]["WorkerStatus"];
+                /** @description Direct returns jobs whose parent_session_id equals session_id; family resolves the session's root coordinator and returns every descendant worker job. */
+                scope?: "direct" | "family";
             };
             header?: never;
             path?: never;
