@@ -83,7 +83,9 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
         wanted = f'file_{file}.py'
         surface.fill_search(f'kind:file module_{directory}/file_{file}.py')
         filled = clock()
-        shown = until(lambda: wanted in surface.labels_within('Search results'), STEP_SECONDS)
+        # macOS exposes the file name as its own label; AT-SPI names the whole row ("File file_23.py 2d ago").
+        shown = until(lambda: any(wanted in label.split() for label in surface.labels_within('Search results')),
+                      STEP_SECONDS)
         if shown is None:
             result['errors'].append(f'search-result-not-shown:module_{directory}/file_{file}.py')
             result['outline'] = surface.outline()
