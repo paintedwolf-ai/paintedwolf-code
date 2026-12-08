@@ -204,6 +204,8 @@ func azureV1Base(raw string) string {
 	return base + "/openai/v1"
 }
 
+// providerKindSpecs owns the set of provider kinds; ProviderKinds and
+// protocol resolution read it.
 var providerKindSpecs = map[string]ProviderKindSpec{
 	"nativegen":             {Kind: "nativegen", Protocol: ProtocolNativeGeneration, ChatBaseURL: func(string) string { return "" }},
 	"cerebras":              {Kind: "cerebras", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
@@ -229,7 +231,7 @@ var providerKindSpecs = map[string]ProviderKindSpec{
 	"cloudflare-workers-ai": {Kind: "cloudflare-workers-ai", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
 }
 
-// ProviderKinds lists every provider kind the host can build, sorted.
+// ProviderKinds lists every provider kind in providerKindSpecs, sorted.
 func ProviderKinds() []string {
 	return slices.Sorted(maps.Keys(providerKindSpecs))
 }
