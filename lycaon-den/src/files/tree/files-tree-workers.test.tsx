@@ -356,8 +356,9 @@ describe("FilesTree Workers section UI", () => {
       "permanent",
     );
 
-    // Non-button states render compact visible copy with full state copy in data-tip;
-    // action-button states (cleared, volume_unavailable) drop the redundant state word and keep full copy in aria-label + data-tip.
+    // States without a button show a short word with the full phrase in data-tip. States with a
+    // button (cleared, volume_unavailable) show only the button; the full phrase stays in the
+    // accessible name and data-tip.
     const recoveringMeta = screen.getByText("Recovering");
     expect(recoveringMeta.getAttribute("data-tip")).toBe("Recovering workspace");
     expect(screen.queryByText("Cleared")).toBeNull();
