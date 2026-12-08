@@ -102,7 +102,7 @@ func (g *unixGuard) onStarted(cmd *exec.Cmd) error {
 	if cmd == nil || cmd.Process == nil {
 		return nil
 	}
-	countProgramLaunch(launchTarget(cmd))
+	countLaunch(cmd)
 	g.mu.Lock()
 	g.supervised = commandSupervisor(cmd)
 	g.recordProcessGroupLocked(cmd.Process.Pid)

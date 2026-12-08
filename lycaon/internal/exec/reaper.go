@@ -3,6 +3,7 @@ package exec
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -69,7 +70,23 @@ var processLaunches = workcount.For("process")
 // programLaunches counts launched programs by executable base name.
 var programLaunches = workcount.For("process_launches_by_program")
 
+// kindLaunches counts prepared launches by their plan's launch kind.
+var kindLaunches = workcount.For("process_launches_by_kind")
+
 func countProgramLaunch(path string) { programLaunches.Inc(filepath.Base(path)) }
+
+// countLaunch attributes a started command: a prepared command runs its
+// recorded executable through the launch helper, so the helper path names
+// nothing about it.
+func countLaunch(cmd *exec.Cmd) {
+	if value, ok := preparedLifecycles.Load(cmd); ok {
+		state := value.(*preparedLifecycle)
+		kindLaunches.Inc(string(state.kind))
+		countProgramLaunch(state.executablePath)
+		return
+	}
+	countProgramLaunch(launchTarget(cmd))
+}
 
 func trackIncarnation(kind byte, inc osprocess.Incarnation) func() {
 	if inc.PID <= 0 {
