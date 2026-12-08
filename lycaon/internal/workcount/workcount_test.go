@@ -1,6 +1,9 @@
 package workcount
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestFamiliesCountByKeyAndSnapshot(t *testing.T) {
 	f := For("workcount_test")
@@ -48,5 +51,37 @@ func TestIncrementsRaiseSequenceAndSignalChange(t *testing.T) {
 	case <-Changed():
 		t.Fatal("two increments left more than one change signal")
 	default:
+	}
+}
+
+// Periodic wakes are counted by loop but leave the sequence and change signal
+// alone; the gauges keep the shortest period and the peak instance count.
+func TestPeriodicWakesCountWithoutAdvancingSequence(t *testing.T) {
+	select {
+	case <-Changed():
+	default:
+	}
+	before, wakes := Sequence(), periodicWakes.Count("workcount_periodic_test")
+	first := StartPeriodic("workcount_periodic_test", 2*time.Second)
+	second := StartPeriodic("workcount_periodic_test", time.Second)
+	first.Wake()
+	second.Wake()
+	second.Wake()
+	second.Stop()
+	first.Stop()
+	if got := periodicWakes.Count("workcount_periodic_test") - wakes; got != 3 {
+		t.Fatalf("three wakes counted %d", got)
+	}
+	if Sequence() != before {
+		t.Fatal("periodic wakes advanced the sequence")
+	}
+	select {
+	case <-Changed():
+		t.Fatal("periodic wakes signalled a change")
+	default:
+	}
+	periods, peaks := PeriodicGauges()
+	if periods["workcount_periodic_test"] != 1000 || peaks["workcount_periodic_test"] != 2 {
+		t.Fatalf("period %d ms and peak %d instances, want 1000 and 2", periods["workcount_periodic_test"], peaks["workcount_periodic_test"])
 	}
 }

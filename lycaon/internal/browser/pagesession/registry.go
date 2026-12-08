@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/browser"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const (
@@ -301,11 +302,14 @@ func (r *Registry) reapLoop() {
 	defer close(r.done)
 	ticker := time.NewTicker(reapInterval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("browser/pagesession.Registry.reapLoop", reapInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-r.stop:
 			return
 		case <-ticker.C:
+			tick.Wake()
 			r.reapIdle()
 		}
 	}

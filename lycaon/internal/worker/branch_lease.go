@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -256,11 +257,14 @@ func (s *MergeService) startMergeHeartbeat(ctx context.Context, claim *mergeAppl
 		defer close(done)
 		ticker := time.NewTicker(mergeApplyHeartbeatInterval)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("worker.MergeService.startMergeHeartbeat", mergeApplyHeartbeatInterval)
+		defer tick.Stop()
 		for {
 			select {
 			case <-hbCtx.Done():
 				return
 			case <-ticker.C:
+				tick.Wake()
 				renewed, err := s.Store.RenewMergeApply(hbCtx, claim.jobID, claim.token)
 				if err != nil || !renewed {
 					slog.WarnContext(hbCtx, "merge apply lease renewal lost", "job_id", claim.jobID, "err", err)

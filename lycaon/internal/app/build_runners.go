@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
@@ -35,11 +36,14 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 			}
 			ticker := time.NewTicker(24 * time.Hour)
 			defer ticker.Stop()
+			tick := workcount.StartPeriodic("app.storeCoupledReconcile", 24*time.Hour)
+			defer tick.Stop()
 			for {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
 				case <-ticker.C:
+					tick.Wake()
 					if err := reconcileStoreCoupledStorage(b, ctx); err != nil {
 						return err
 					}
@@ -231,11 +235,14 @@ func runWatchScheduler(ctx context.Context, ws *watch.Store, maxIdle time.Durati
 	}
 	timer := time.NewTimer(ws.NextDueWait(maxIdle))
 	defer timer.Stop()
+	tick := workcount.StartPeriodic("app.runWatchScheduler", maxIdle)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
+			tick.Wake()
 			_ = ws.AdvanceDue(ctx)
 			timer.Reset(ws.NextDueWait(maxIdle))
 		}

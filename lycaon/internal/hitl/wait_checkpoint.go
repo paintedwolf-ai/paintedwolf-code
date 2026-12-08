@@ -3,6 +3,8 @@ package hitl
 import (
 	"context"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const checkpointPollInterval = 200 * time.Millisecond
@@ -38,11 +40,14 @@ func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointI
 	ctx = WaitContext(ctx)
 	ticker := time.NewTicker(checkpointPollInterval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("hitl.WaitForCheckpoint", checkpointPollInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 			resp, err := poller.PollCheckpoint(ctx, checkpointID)
 			if err != nil {
 				return nil, err

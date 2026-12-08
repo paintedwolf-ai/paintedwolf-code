@@ -20,8 +20,8 @@ var runtimeMetrics = []string{
 	"/gc/cycles/total:gc-cycles",
 }
 
-// Read returns the current counts. Runtime and store counts are read now;
-// they do not advance Sequence.
+// Read returns the current counts. Runtime, store and periodic loop counts
+// are read now; they do not advance Sequence.
 func Read() wire.EngineWork {
 	sequence := workcount.Sequence()
 	samples := make([]metrics.Sample, len(runtimeMetrics))
@@ -35,12 +35,15 @@ func Read() wire.EngineWork {
 		"gc_cycles":          int64(samples[2].Value.Uint64()),
 	}
 	counters["store"] = db.ProcessWork().Counters()
+	periods, peaks := workcount.PeriodicGauges()
 	return wire.EngineWork{
 		Format:   Format,
 		Sequence: sequence,
 		Counters: counters,
 		Gauges: map[string]map[string]int64{
-			"runtime": {"goroutines": int64(samples[0].Value.Uint64())},
+			"runtime":                 {"goroutines": int64(samples[0].Value.Uint64())},
+			"periodic_period_ms":      periods,
+			"periodic_peak_instances": peaks,
 		},
 	}
 }
