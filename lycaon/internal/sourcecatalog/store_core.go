@@ -80,6 +80,9 @@ type storeCore struct {
 	full     bool
 	epoch    repochange.Epoch
 	observed repochange.Epoch
+	// swept is the epoch a whole-tree pass began at. That pass, running or
+	// published, reflects every change accepted by then.
+	swept    repochange.Epoch
 	lastUsed time.Time
 	// touched records the last retention timestamp written to the file.
 	touched time.Time
@@ -169,11 +172,15 @@ func (s *storeCore) releaseReadableLocked() {
 	}
 }
 
-// takeWork separates pending reconciliation from changes arriving during the pass.
-func (s *storeCore) takeWork() (bool, []string) {
+// takeWork separates pending reconciliation from changes arriving during the
+// pass that began at epoch.
+func (s *storeCore) takeWork(epoch repochange.Epoch) (bool, []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	full := s.full
+	if full {
+		s.swept = epoch
+	}
 	changed := make([]string, 0, len(s.dirty))
 	for p := range s.dirty {
 		changed = append(changed, p)
@@ -383,6 +390,7 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 		failed := err != nil && ctx.Err() == nil
 		if err != nil {
 			core.full = true
+			core.swept = repochange.Epoch{}
 			core.status.Error = err.Error()
 			if core.status.State != StateReady {
 				core.status.State = StateFailed
@@ -419,7 +427,17 @@ func (s *storeCore) settleEpoch(epoch repochange.Epoch) {
 	s.full = true
 }
 
-func (c *TreeStores) invalidateTrees(rootPath string, paths []string) {
+// sweptThrough reports whether a whole-tree pass of rootPath began at or after
+// the change accepted at through.
+func (s *storeCore) sweptThrough(rootPath string, through repochange.Epoch) bool {
+	if through.Value == 0 || through.BootID != s.swept.BootID || through.Value > s.swept.Value {
+		return false
+	}
+	return canonicalCatalogDir(rootPath) == canonicalCatalogDir(s.root.Path)
+}
+
+// invalidateTrees records changes accepted at through; zero means unknown.
+func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through repochange.Epoch) {
 	if c == nil {
 		return
 	}
@@ -446,11 +464,12 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string) {
 		}
 		core.mu.Lock()
 		core.observed = repochange.CurrentEpoch(core.root.Path)
-		if index, ok := s.(*indexStore); ok {
+		swept := len(changed) == 0 && core.sweptThrough(rootPath, through)
+		if index, ok := s.(*indexStore); ok && !swept {
 			index.invalidateObservationsLocked(changed)
 		}
 		changed, relevant = s.scopeChanges(changed)
-		if !relevant {
+		if !relevant || swept {
 			if !core.publishingLocked() && !core.full && len(core.dirty) == 0 {
 				core.epoch = core.observed
 			}
