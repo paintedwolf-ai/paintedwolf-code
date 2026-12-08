@@ -186,9 +186,25 @@ func (c *changeConverger) fire(ctx context.Context, generation uint64) {
 	changes := c.takeLocked()
 	c.mu.Unlock()
 	defer c.finish()
-	if (len(changes.changes) > 0 || changes.resync || changes.headMoved) && c.flush != nil {
-		c.flush(ctx, changes)
+	c.publish(ctx, changes)
+}
+
+// Flushes and the paths they carried since the process started.
+var convergedFlushes, convergedPaths atomic.Int64
+
+// ConvergedWork reports how many batched flushes external changes produced
+// and how many paths those flushes carried.
+func ConvergedWork() (flushes, paths int64) {
+	return convergedFlushes.Load(), convergedPaths.Load()
+}
+
+func (c *changeConverger) publish(ctx context.Context, changes pendingExternalBatch) {
+	if (len(changes.changes) == 0 && !changes.resync && !changes.headMoved) || c.flush == nil {
+		return
 	}
+	convergedFlushes.Add(1)
+	convergedPaths.Add(int64(len(changes.changes)))
+	c.flush(ctx, changes)
 }
 
 func (c *changeConverger) close(ctx context.Context) {
@@ -204,9 +220,7 @@ func (c *changeConverger) close(ctx context.Context) {
 	if pending {
 		defer c.finish()
 	}
-	if (len(changes.changes) > 0 || changes.resync || changes.headMoved) && c.flush != nil {
-		c.flush(ctx, changes)
-	}
+	c.publish(ctx, changes)
 }
 
 // wait joins admitted batches through their synchronous publication.

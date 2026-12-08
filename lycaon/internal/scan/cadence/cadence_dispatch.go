@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -38,6 +39,12 @@ type rootDispatcher struct {
 	c *Service
 }
 
+var rootDispatches atomic.Int64
+
+// RootDispatches counts the root dispatches that claimed due scan series since
+// the process started.
+func RootDispatches() int64 { return rootDispatches.Load() }
+
 // dispatchRoot gives due scanners one source generation and requeues failed claims.
 func (d rootDispatcher) dispatchRoot(ctx context.Context, canonical string) ([]*api.CodeScan, []dispatchFailure) {
 	claims := claimBook(d)
@@ -55,6 +62,7 @@ func (d rootDispatcher) dispatchRoot(ctx context.Context, canonical string) ([]*
 		return nil, nil
 	}
 	defer release()
+	rootDispatches.Add(1)
 	d.logDispatch(ctx, "claimed", canonical, claimed, nil,
 		"claim_token", claimed[0].DispatchToken, "series_count", len(claimed))
 

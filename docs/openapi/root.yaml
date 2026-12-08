@@ -95,6 +95,8 @@ paths:
     $ref: paths/preflight.yaml#/paths/~1v1~1preflight
   /v1/diagnostics/export:
     $ref: paths/diagnostics.yaml#/paths/~1v1~1diagnostics~1export
+  /v1/diagnostics/work:
+    $ref: paths/diagnostics.yaml#/paths/~1v1~1diagnostics~1work
   /v1/home-starts/preparation:
     $ref: paths/home-starts.yaml#/paths/~1v1~1home-starts~1preparation
   /v1/home-starts/capabilities:
@@ -719,6 +721,8 @@ components:
       $ref: components/schemas/host.yaml#/components/schemas/HostCapability
     HealthResponse:
       $ref: components/schemas/health.yaml#/components/schemas/HealthResponse
+    EngineWork:
+      $ref: components/schemas/engine-work.yaml#/components/schemas/EngineWork
     HostResourceStatus:
       $ref: components/schemas/host-resources.yaml#/components/schemas/HostResourceStatus
     HostResourceHostSupport:

@@ -2,6 +2,7 @@ package sourcefeed
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -186,6 +187,27 @@ func TestChangeConvergerFlushesPathlessResync(t *testing.T) {
 			}
 		case <-t.Context().Done():
 			t.Fatal("pathless resync was not flushed")
+		}
+	})
+}
+
+// One batch of many changed paths is one flush, however many paths it carries.
+func TestConvergedWorkCountsOneFlushPerBatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		flushed := make(chan pendingExternalBatch, 1)
+		c := newChangeConverger(10*time.Millisecond, 50*time.Millisecond, func(_ context.Context, changes pendingExternalBatch) {
+			flushed <- changes
+		})
+		t.Cleanup(func() { c.close(t.Context()) })
+		root := RootSpec{ID: "root", WorkspaceID: "ws", Path: t.TempDir()}
+		flushes, paths := ConvergedWork()
+		for i := range 32 {
+			c.queue(t.Context(), root, fmt.Sprintf("churn-%d.txt", i))
+		}
+		<-flushed
+		afterFlushes, afterPaths := ConvergedWork()
+		if afterFlushes-flushes != 1 || afterPaths-paths != 32 {
+			t.Fatalf("32 changed paths counted %d flushes and %d paths, want 1 and 32", afterFlushes-flushes, afterPaths-paths)
 		}
 	})
 }
