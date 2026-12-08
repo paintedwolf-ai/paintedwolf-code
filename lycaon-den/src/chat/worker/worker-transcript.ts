@@ -7,7 +7,7 @@ import {
   workerShowsAcceptedBranchEdits,
 } from "./worker-branch-model.ts";
 import { taskJobIdFromToolMessage } from "../task/task-result-model.ts";
-import { findSessionWorker } from "./worker-identity.ts";
+import { findSessionWorker, matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
 
 /** One worker's resident transcript: a live tail plus older pages, rows materialized in Ord order. */
 export type WorkerTranscript = {
@@ -119,7 +119,7 @@ export function workersColdCacheRevision(
     .join(",");
   const selected = selectedWorkerId?.trim();
   if (!selected) return cold;
-  const row = findSessionWorker(workers, selected);
+  const row = findSessionWorker(workers, workerJobRef(selected));
   const progress =
     row && !cache[row.id]?.rows.length
       ? `${row.status}\0${row.tool_loops_used ?? 0}\0${row.child_session_id ?? ""}`
@@ -145,11 +145,9 @@ function workersReferencedInParentMessages(
   parentMessages: readonly Message[],
   workers: readonly WorkerTask[],
 ): WorkerTask[] {
-  // Each identity is compared only with the same field: a job ID first, then a worker
-  // record, then a dispatched child session. Display names never identify a worker.
   const jobIds = new Set<string>();
   const recordIds = new Set<string>();
-  const childIds = new Set<string>();
+  const childSessionIds = new Set<string>();
   for (const msg of parentMessages) {
     const summaryJob = msg.worker_summary?.worker_id?.trim();
     if (summaryJob) jobIds.add(summaryJob);
@@ -159,17 +157,11 @@ function workersReferencedInParentMessages(
       const jobId = taskJobIdFromToolMessage(msg);
       if (jobId) jobIds.add(jobId);
       const childId = msg.tool_result?.dispatch?.child_session_id?.trim();
-      if (childId) childIds.add(childId);
+      if (childId) childSessionIds.add(childId);
     }
   }
-  if (jobIds.size === 0 && recordIds.size === 0 && childIds.size === 0) return [];
-  return workers.filter((w) => {
-    if (jobIds.has(w.id.trim())) return true;
-    const recordId = w.worker_record_id?.trim();
-    if (recordId && recordIds.has(recordId)) return true;
-    const childId = w.child_session_id?.trim();
-    return childId !== undefined && childIds.has(childId);
-  });
+  const refs = { jobIds, recordIds, childSessionIds };
+  return workers.filter((w) => matchesWorkerIdentity(w, refs));
 }
 
 export function inflightWorkerPrefetchTargets(
@@ -216,7 +208,7 @@ export function workersNeedingTranscriptHydrate(
   const selected = opts?.selectedWorkerId?.trim();
 
   if (selected) {
-    const row = findSessionWorker(workers, selected);
+    const row = findSessionWorker(workers, workerJobRef(selected));
     if (row && workerNeedsChildTranscriptHydrate(row, cache)) {
       byId.set(row.id, row);
     }
@@ -237,7 +229,7 @@ export function workersNeedingTranscriptHydrate(
   }
 
   if (selected) {
-    const row = findSessionWorker(workers, selected);
+    const row = findSessionWorker(workers, workerJobRef(selected));
     const first = row ? byId.get(row.id) : byId.get(selected);
     if (first) {
       byId.delete(first.id);

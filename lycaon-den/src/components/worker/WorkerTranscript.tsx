@@ -11,6 +11,7 @@ import {
 } from "../../chat/worker/worker-evidence-model.ts";
 import {
   findSessionWorker,
+  workerJobRef,
   workerDispatchParamRows,
   workerDispatchBrief,
   workerRowStatus,
@@ -284,7 +285,7 @@ export function WorkerTranscript(props: Props) {
   const worker = createMemo(() => {
     const id = props.workerId?.trim();
     if (!id) return null;
-    return findSessionWorker(props.workers, id, props.appStore.state.workers) ?? null;
+    return findSessionWorker(props.workers, workerJobRef(id), props.appStore.state.workers) ?? null;
   });
 
   createEffect(() => worker()?.id, () => {

@@ -3,6 +3,11 @@ import type { WorkerTask } from "../../api/types.ts";
 import {
   collapseWorkersByIdentity,
   findSessionWorker,
+  findWorkerByIdentity,
+  matchesWorkerIdentity,
+  workerHistorySubject,
+  workerJobRef,
+  type WorkerIdentityRefs,
 } from "./worker-identity.ts";
 
 function taskRow(overrides: Partial<WorkerTask> & Pick<WorkerTask, "id">): WorkerTask {
@@ -105,11 +110,77 @@ describe("worker-identity", () => {
     });
     const sessionList = collapseWorkersByIdentity([round1, round2]);
 
-    expect(findSessionWorker(sessionList, "")).toBeUndefined();
-    expect(findSessionWorker(sessionList, "rec-9")?.id).toBe("job-2");
-    expect(findSessionWorker(sessionList, "reviewer")?.id).toBe("job-2");
-    expect(findSessionWorker(sessionList, "child-9")?.id).toBe("job-2");
-    expect(findSessionWorker(sessionList, "job-1", [round1, round2])?.id).toBe("job-2");
-    expect(findSessionWorker(sessionList, "unknown", [round1, round2])).toBeUndefined();
+    expect(findSessionWorker(sessionList, workerJobRef(""))).toBeUndefined();
+    expect(findSessionWorker(sessionList, workerJobRef("job-2"))?.id).toBe("job-2");
+    expect(findSessionWorker(sessionList, workerJobRef("job-1"), [round1, round2])?.id).toBe("job-2");
+    expect(findSessionWorker(sessionList, workerJobRef("unknown"), [round1, round2])).toBeUndefined();
+  });
+
+  type RefKind = keyof WorkerIdentityRefs;
+  type WorkerField = "id" | "worker_record_id" | "child_session_id" | "worker_name";
+  const refKinds: RefKind[] = ["jobIds", "recordIds", "childSessionIds"];
+  const fieldOfKind: Record<RefKind, WorkerField> = {
+    jobIds: "id",
+    recordIds: "worker_record_id",
+    childSessionIds: "child_session_id",
+  };
+  const workerFields: WorkerField[] = ["id", "worker_record_id", "child_session_id", "worker_name"];
+
+  function workerWith(field: WorkerField, value: string): WorkerTask {
+    const row = taskRow({
+      id: "own-job",
+      worker_record_id: "own-record",
+      child_session_id: "own-child",
+      worker_name: "own-name",
+    });
+    return { ...row, [field]: value };
+  }
+
+  it("compares each reference kind only with the worker field of the same kind", () => {
+    for (const kind of refKinds) {
+      for (const field of workerFields) {
+        const refs: WorkerIdentityRefs = { [kind]: new Set(["target"]) };
+        expect(matchesWorkerIdentity(workerWith(field, "target"), refs), `${kind} vs ${field}`).toBe(
+          fieldOfKind[kind] === field,
+        );
+      }
+    }
+  });
+
+  it("prefers a job match over a record match over a child-session match in any list order", () => {
+    const refs: WorkerIdentityRefs = {
+      jobIds: new Set(["shared"]),
+      recordIds: new Set(["shared"]),
+      childSessionIds: new Set(["shared"]),
+    };
+    const byField = workerFields
+      .filter((field) => field !== "worker_name")
+      .map((field) => ({ field, row: { ...workerWith(field, "shared"), id: field === "id" ? "shared" : `job-${field}` } }));
+    const orders = [
+      [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+    ];
+    for (const order of orders) {
+      const list = order.map((i) => byField[i]!.row);
+      expect(findWorkerByIdentity(list, refs)?.id).toBe("shared");
+      const withoutJob = list.filter((row) => row.id !== "shared");
+      expect(findWorkerByIdentity(withoutJob, refs)?.id).toBe("job-worker_record_id");
+    }
+  });
+
+  it("never resolves a worker whose name equals another worker's ID", () => {
+    for (const kind of refKinds) {
+      const target = `${kind}-value`;
+      const named = taskRow({ id: "named-job", worker_record_id: "named-rec", worker_name: target });
+      const owner = { ...taskRow({ id: "owner-job", worker_record_id: "owner-rec" }), [fieldOfKind[kind]]: target };
+      const refs: WorkerIdentityRefs = { [kind]: new Set([target]) };
+      expect(findWorkerByIdentity([named, owner], refs)?.id).toBe(owner.id);
+      expect(findWorkerByIdentity([named], refs)).toBeUndefined();
+      expect(findSessionWorker([named], refs, [named])).toBeUndefined();
+    }
+  });
+
+  it("requests History by the worker record, else by the job", () => {
+    expect(workerHistorySubject(taskRow({ id: "job-1", worker_record_id: "rec-1", worker_name: "job-2" }))).toBe("rec-1");
+    expect(workerHistorySubject(taskRow({ id: "job-1", worker_name: "rec-1" }))).toBe("job-1");
   });
 });

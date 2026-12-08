@@ -10,6 +10,7 @@ import {
 } from "../../chat/worker/worker-transcript.ts";
 import {
   findSessionWorker,
+  workerJobRef,
   type WorkerDrawerFocus,
 } from "../../chat/worker/workers-model.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -75,7 +76,7 @@ export function SessionWorkersDrawer(props: Props) {
     if (!id || !open()) return false;
     const list = workers();
     const resolvedId =
-      findSessionWorker(list, id, props.appStore.state.workers)?.id ?? id;
+      findSessionWorker(list, workerJobRef(id), props.appStore.state.workers)?.id ?? id;
     return workersNeedingTranscriptHydrate(
       props.appStore.state.messages,
       list,

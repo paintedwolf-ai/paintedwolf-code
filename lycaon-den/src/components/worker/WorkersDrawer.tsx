@@ -2,6 +2,7 @@ import type { WorkerTask } from "../../api/types.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import {
   findSessionWorker,
+  workerJobRef,
   workerAgentLabel,
   type WorkerDrawerFocus,
 } from "../../chat/worker/workers-model.ts";
@@ -26,7 +27,7 @@ export function WorkersDrawer(props: Props) {
   const selected = () =>
     findSessionWorker(
       props.workers,
-      props.selectedId,
+      workerJobRef(props.selectedId),
       props.appStore.state.workers,
     ) ?? null;
 
