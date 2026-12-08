@@ -262,7 +262,12 @@ var chatItems = map[string]string{
 	"request_decision":    "question",
 }
 
-// ChatItems is tool → chat item (note or question) for coordination tools that declare one.
+// ChatItemValues lists every chat item a catalog entry may declare.
+func ChatItemValues() []string {
+	return []string{"note", "question"}
+}
+
+// ChatItems is tool → chat item for coordination tools that declare one.
 func ChatItems() map[string]string {
 	return maps.Clone(chatItems)
 }
