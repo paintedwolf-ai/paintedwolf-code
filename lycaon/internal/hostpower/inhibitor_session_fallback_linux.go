@@ -96,7 +96,7 @@ func shouldFallbackSession(ctx context.Context, primary provider, err error, por
 	case ReasonNotServed, ReasonUnsupportedOperation, ReasonNoApplicationID:
 		return true
 	case ReasonPermissionDenied:
-		return portalCannotAttribute && callErrorName(err) == "org.freedesktop.DBus.Error.AccessDenied"
+		return portalCannotAttribute && callErrorName(err) == dbusAccessDenied
 	case ReasonCanceled, ReasonQueryFailed,
 		ReasonBusUnreachable, ReasonNoDescriptorPassing, ReasonOwnUserOverride, ReasonPlatform:
 		return false
