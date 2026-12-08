@@ -3,8 +3,8 @@ id: SURVEY_INVENTORY_WARMING
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.timeout_ms]
-when: paintedwolf.operation in ["grep", "find", "wc"] && paintedwolf.rejection_code == "SURVEY_INVENTORY_WARMING"
+requires_facts: [paintedwolf.rejection_code, paintedwolf.timeout_ms]
+when: paintedwolf.rejection_code == "SURVEY_INVENTORY_WARMING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grep

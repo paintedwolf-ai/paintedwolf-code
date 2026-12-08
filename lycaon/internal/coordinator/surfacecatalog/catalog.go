@@ -16,6 +16,16 @@ import (
 // NoFolderAllowlistID identifies the reserved rootless floor row.
 const NoFolderAllowlistID = "no_folder_allowlist"
 
+// Execution modes a surface can declare: the steady execution-mode family a
+// turn on it runs in.
+const (
+	ExecutionModeInvestigate = "investigate"
+	ExecutionModeOrchestrate = "orchestrate"
+	ExecutionModeWrapup      = "wrapup"
+)
+
+var executionModes = map[string]bool{ExecutionModeInvestigate: true, ExecutionModeOrchestrate: true, ExecutionModeWrapup: true}
+
 // Card is surface banner copy.
 type Card struct {
 	Label string `yaml:"label"`
@@ -30,6 +40,14 @@ type Surface struct {
 	Card           Card                              `yaml:"card"`
 	Exit           string                            `yaml:"exit"`
 	RequiresAgent  bool                              `yaml:"requires_agent"`
+	// ExecutionMode is the steady execution-mode family of a turn on this
+	// surface; empty when it has none.
+	ExecutionMode string `yaml:"execution_mode"`
+	// Template is the surface's coordinator prompt template; empty uses the
+	// session posture's template. A workflow phase's bound template wins.
+	Template string `yaml:"template"`
+	// AskTemplate is the template a turn on this surface uses in an ask session.
+	AskTemplate string `yaml:"ask_template"`
 	// ProseFinish lets a turn on this surface end with grounded prose to the person.
 	ProseFinish bool `yaml:"prose_finish"`
 	// PublishesMidTurnText publishes valid text accompanying tool calls as a note.
@@ -123,6 +141,9 @@ func validate(rows map[string]Surface) (Catalog, error) {
 			out.rows[id] = row
 			continue
 		}
+		if row.ExecutionMode != "" && !executionModes[row.ExecutionMode] {
+			return Catalog{}, fmt.Errorf("coordinator surface %q: execution_mode %q is not investigate, orchestrate or wrapup", id, row.ExecutionMode)
+		}
 		if strings.TrimSpace(row.ModeRef) == "" {
 			return Catalog{}, fmt.Errorf("coordinator surface %q: mode_ref is required", id)
 		}
@@ -187,6 +208,20 @@ func (c Catalog) Surface(id string) (Surface, error) {
 	row.Floor = append([]string(nil), row.Floor...)
 	row.Loadable = append([]string(nil), row.Loadable...)
 	return row, nil
+}
+
+// ExecutionMode returns the execution mode surfaceID declares, or "" for an
+// unknown surface or one that declares none.
+func ExecutionMode(surfaceID string) string {
+	catalog, err := Load()
+	if err != nil {
+		return ""
+	}
+	row, err := catalog.Surface(surfaceID)
+	if err != nil {
+		return ""
+	}
+	return row.ExecutionMode
 }
 
 // CommandEffects resolves the command effects declared for surfaceID.

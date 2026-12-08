@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -129,6 +130,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"session_mode":                        gc.Session.SessionMode,
 		"ask_worker_writes":                   gc.Workers.AskWorkerWrites,
 		"surface":                             gc.Session.Surface,
+		"surface_execution_mode":              surfacecatalog.ExecutionMode(gc.Session.Surface),
 		"session_role":                        gc.Session.Role,
 		"scratch_available":                   gc.Session.ScratchAvailable,
 		"workers_idle":                        gc.Workers.WorkersIdle,

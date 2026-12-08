@@ -469,7 +469,7 @@ func (l *turnCloseout) maybeNotifyGroundedSynthesisAccepted(
 	if l == nil || l.Deps.OnGroundedSynthesisAccepted == nil || !workersIdle {
 		return
 	}
-	if strings.TrimSpace(surfaceID) != "implement_synthesis" {
+	if surface.ExecutionModeFamily(surfaceID) != surface.ExecutionModeFamilyWrapup {
 		return
 	}
 	if l.Context.Deps.ImplementSessionState != nil {

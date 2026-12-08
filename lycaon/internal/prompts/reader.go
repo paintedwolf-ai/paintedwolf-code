@@ -128,7 +128,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
 	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
-	mode := defaultExecutionModeForSurface(surfaceID)
+	mode := surfacecatalog.ExecutionMode(surfaceID)
 	facts, effectiveSchemas, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
 	if err != nil {
 		return Reader{}, err
@@ -247,19 +247,6 @@ func projectReach(plan toolsurface.Plan, names []string, host HostFacts, profile
 	sort.Strings(offered)
 	sort.Strings(requestable)
 	return offered, requestable
-}
-
-func defaultExecutionModeForSurface(surfaceID string) string {
-	switch strings.TrimSpace(surfaceID) {
-	case "implement_investigate":
-		return "investigate"
-	case "implement_synthesis":
-		return "wrapup"
-	case "implement_routing", "implement_dispatch", "implement_overlay_promote", "implement_overlay_review", "implement_park":
-		return "orchestrate"
-	default:
-		return ""
-	}
 }
 
 func normalizeSessionMode(mode string) string {

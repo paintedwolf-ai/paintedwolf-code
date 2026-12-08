@@ -1,10 +1,7 @@
 package oar
 
 import (
-	"fmt"
 	"sort"
-
-	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // portabilityReport lists the non-portable references in a rule.

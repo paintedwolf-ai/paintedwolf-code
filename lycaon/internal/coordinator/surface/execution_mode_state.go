@@ -3,13 +3,13 @@ package surface
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 )
 
 const (
-	ExecutionModeFamilyInvestigate = "investigate"
-	ExecutionModeFamilyOrchestrate = "orchestrate"
-	ExecutionModeFamilyWrapup      = "wrapup"
+	ExecutionModeFamilyInvestigate = surfacecatalog.ExecutionModeInvestigate
+	ExecutionModeFamilyOrchestrate = surfacecatalog.ExecutionModeOrchestrate
+	ExecutionModeFamilyWrapup      = surfacecatalog.ExecutionModeWrapup
 )
 
 // ModeTransitionCauseKind identifies who pushed an explicit mode entry cause.
@@ -39,22 +39,10 @@ type ExecutionModeState struct {
 	LastFamily string // "", investigate, orchestrate
 }
 
-// ExecutionModeFamily maps a coordinator surface id to a steady execution-mode family.
+// ExecutionModeFamily is the steady execution-mode family the coordinator
+// surface declares (coordinator-surfaces.yaml execution_mode).
 func ExecutionModeFamily(surfaceID string) string {
-	id := strings.TrimSpace(surfaceID)
-	if IsOverlayAdjudication(id) {
-		return ExecutionModeFamilyOrchestrate
-	}
-	switch id {
-	case "implement_investigate":
-		return ExecutionModeFamilyInvestigate
-	case spawn.SurfaceImplementSynthesis:
-		return ExecutionModeFamilyWrapup
-	case spawn.SurfaceImplementRouting, spawn.SurfaceImplementDispatch, SurfaceImplementPark:
-		return ExecutionModeFamilyOrchestrate
-	default:
-		return ""
-	}
+	return surfacecatalog.ExecutionMode(surfaceID)
 }
 
 // ComputeModeTransition derives transition variables from mode families and causes.

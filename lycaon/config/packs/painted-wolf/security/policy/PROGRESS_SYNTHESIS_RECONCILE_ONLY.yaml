@@ -4,8 +4,8 @@ kind: invariant
 on: coordinator.pre_invoke
 selector:
   tools: [update_progress]
-requires_facts: [paintedwolf.progress_reconcile_needed, paintedwolf.surface]
-when: paintedwolf.surface == "implement_synthesis" && paintedwolf.progress_reconcile_needed
+requires_facts: [paintedwolf.progress_reconcile_needed, paintedwolf.surface_execution_mode]
+when: paintedwolf.surface_execution_mode == "wrapup" && paintedwolf.progress_reconcile_needed
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator

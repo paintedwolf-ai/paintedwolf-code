@@ -141,6 +141,9 @@ host_facts:
    type: list<string>
  - name: paintedwolf.surface
    type: string
+ - name: paintedwolf.surface_execution_mode
+   type: string
+   observation: The execution_mode the current coordinator surface declares in coordinator-surfaces.yaml (investigate, orchestrate or wrapup); empty when it declares none.
  - name: paintedwolf.session_role
    type: string
    observation: coordinator or worker, for the session the occurrence belongs to; empty when unknown.
