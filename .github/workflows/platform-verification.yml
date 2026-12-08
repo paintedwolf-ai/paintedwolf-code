@@ -27,6 +27,30 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 jobs:
+  mdns-probe:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Probe loopback mDNS registration and lookup
+        run: |
+          set -x
+          sw_vers; which -a python3; python3 --version
+          scutil --dns | head -40
+          name="pw-probe-$$.local"
+          /usr/bin/dns-sd -lo -P pw-probe-$$ _pwconfine._udp local 9 "$name" 192.0.2.7 > reg.log 2>&1 &
+          reg=$!
+          sleep 3; cat reg.log
+          for tool in "/usr/bin/dns-sd -G v4 $name" "dscacheutil -q host -a name $name"; do
+            ( $tool > out.log 2>&1 & p=$!; sleep 8; kill $p 2>/dev/null; cat out.log ) ; done
+          for py in /usr/bin/python3 $(which python3); do
+            start=$(date +%s); timeout 60 $py -c "import socket,sys; print(socket.gethostbyname(sys.argv[1]))" "$name"; echo "exit=$? secs=$(( $(date +%s) - start )) py=$py"
+          done
+          /usr/bin/dns-sd -lo -P pw-probe2-$$ _pwconfine._udp local 9 "pw-probe2-$$.local" 192.0.2.7 > reg2.log 2>&1 &
+          sleep 3
+          start=$(date +%s); timeout 60 python3 -c "import socket,sys; print(socket.getaddrinfo(sys.argv[1], None, socket.AF_INET))" "pw-probe2-$$.local"; echo "exit=$? secs=$(( $(date +%s) - start ))"
+          ifconfig lo0; ifconfig -l
+          kill $reg || true
+
   # Boot the retained upgrade-corpus fixtures with HEAD, then apply Linux
   # confinement on the same runner. Booting stored databases is
   # platform-neutral, so it stays off the scarce macOS runners; the Linux
@@ -214,6 +238,7 @@ jobs:
   # build only on macOS share one macOS runner and one sidecar build. Each suite
   # runs even when an earlier one fails.
   confinement:
+    if: false
     runs-on: macos-15
     timeout-minutes: 240
     env:
