@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
@@ -13,7 +14,7 @@ vi.mock("../../platform/navigation/open-source.ts", async (importOriginal) => ({
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => null }));
 
 type CatalogTool = { path_entry?: "file" | "folder" };
-const catalog = parse(readFileSync(new URL("../../../../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml", import.meta.url), "utf8")) as { tools: Record<string, CatalogTool> };
+const catalog = parse(readFileSync(join(import.meta.dirname, "../../../../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml"), "utf8")) as { tools: Record<string, CatalogTool> };
 
 const action: ActionDescriptor = { label: "Action", status: "done", ran: { text: "docs.v2", noun: "path" }, facts: [], row: [], links: [], opener: { kind: "file", path: "@r/docs.v2" } };
 const rootRefs = [{ id: "r", path: "/repo", label: "r" }];
