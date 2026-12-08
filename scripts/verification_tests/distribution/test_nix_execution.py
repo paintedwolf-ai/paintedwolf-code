@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.build_environment import ALLOWED
+from scripts.linux_release.build_environment import ALLOWED
 from scripts.linux_release import nix
 from verification_tests.ci.workflows import credential_variables
 

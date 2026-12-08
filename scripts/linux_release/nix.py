@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from ..artifact_paths import artifact_root
-from ..build_environment import allowlisted
+from .build_environment import allowlisted
 from . import nix_closure_notices as nix_scanner_tools, nix_runner, release_source as factory_source
 from .nix_runner import NIX, SYSTEMS
 

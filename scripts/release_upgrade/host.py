@@ -13,7 +13,7 @@ import sys
 import time
 import uuid
 
-from build_environment import allowlisted
+from linux_release.build_environment import allowlisted
 
 HOST = "downloads.paintedwolf.dev"
 KEYCHAIN = "/Library/Keychains/System.keychain"

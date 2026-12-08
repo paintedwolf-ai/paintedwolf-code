@@ -1,7 +1,7 @@
 """The environment variables release builds and rehearsals pass to their children.
 
 This module is the one definition of that environment. Nix evaluation and
-builds (`linux_release/nix.py`, `linux_release/nix_runner.py`) and the desktop
+builds (`nix.py`, `nix_runner.py`) and the desktop
 upgrade rehearsal (`release_upgrade/host.py`) derive their child environment
 from ``allowlisted``. A variable not named in ``ALLOWED`` is dropped, so a
 credential reaches a build only if it is added here.

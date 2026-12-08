@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from build_environment import ALLOWED, allowlisted
+from linux_release.build_environment import ALLOWED, allowlisted
 import release_upgrade.host as host
 from verification_tests.ci.workflows import credential_variables
 
