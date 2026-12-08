@@ -28,8 +28,8 @@
 #   note     — the sender keeps working.
 #   question — the sender stops until it is answered.
 # This field is the only definition of which tools reach the coordinator.
-# Codegen carries it to toolpresentation.ChatItems (Go) and TOOL_CHAT_ITEMS
-# (Den); the coordinator's spawn roster (SpawnAgentView.CheckIns, rendered by
+# Codegen carries it to toolpresentation.ChatItems (Go); the coordinator's
+# spawn roster (SpawnAgentView.CheckIns, rendered by
 # implement-spawn) and the worker's worker_check_ins reader fact (rendered by
 # worker-task-assignment) look it up against each agent's resolved tools.
 # A new tool of this kind needs only its entry here.

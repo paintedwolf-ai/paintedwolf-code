@@ -34,7 +34,7 @@ func renderedGoChatItems(t *testing.T, cfg Config) map[string]ChatItem {
 	return out
 }
 
-// A catalog entry alone puts a coordination tool's chat item in both outputs.
+// A catalog entry alone puts a coordination tool's chat item in the Go output.
 func TestRenderedOutputsCarryEveryChatItem(t *testing.T) {
 	bundled, _ := loadBundled(t)
 	withAdded := bundled
@@ -56,12 +56,6 @@ func TestRenderedOutputsCarryEveryChatItem(t *testing.T) {
 		}
 		if got := renderedGoChatItems(t, cfg); !maps.Equal(got, want) {
 			t.Fatalf("rendered Go chat items %v, catalog %v", got, want)
-		}
-		ts := string(renderTS(cfg))
-		for name, item := range want {
-			if entry := tsKey(name) + ": " + strconv.Quote(string(item)) + ","; !strings.Contains(ts, entry) {
-				t.Fatalf("rendered TS missing chat item entry %q", entry)
-			}
 		}
 	}
 }
