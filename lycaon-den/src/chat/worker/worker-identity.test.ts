@@ -3,7 +3,6 @@ import type { WorkerTask } from "../../api/types.ts";
 import {
   collapseWorkersByIdentity,
   findSessionWorker,
-  findWorkerByIdentity,
   matchesWorkerIdentity,
   workerHistorySubject,
   workerJobRef,
@@ -161,9 +160,9 @@ describe("worker-identity", () => {
     ];
     for (const order of orders) {
       const list = order.map((i) => byField[i]!.row);
-      expect(findWorkerByIdentity(list, refs)?.id).toBe("shared");
+      expect(findSessionWorker(list, refs)?.id).toBe("shared");
       const withoutJob = list.filter((row) => row.id !== "shared");
-      expect(findWorkerByIdentity(withoutJob, refs)?.id).toBe("job-worker_record_id");
+      expect(findSessionWorker(withoutJob, refs)?.id).toBe("job-worker_record_id");
     }
   });
 
@@ -173,8 +172,8 @@ describe("worker-identity", () => {
       const named = taskRow({ id: "named-job", worker_record_id: "named-rec", worker_name: target });
       const owner = { ...taskRow({ id: "owner-job", worker_record_id: "owner-rec" }), [fieldOfKind[kind]]: target };
       const refs: WorkerIdentityRefs = { [kind]: new Set([target]) };
-      expect(findWorkerByIdentity([named, owner], refs)?.id).toBe(owner.id);
-      expect(findWorkerByIdentity([named], refs)).toBeUndefined();
+      expect(findSessionWorker([named, owner], refs)?.id).toBe(owner.id);
+      expect(findSessionWorker([named], refs)).toBeUndefined();
       expect(findSessionWorker([named], refs, [named])).toBeUndefined();
     }
   });

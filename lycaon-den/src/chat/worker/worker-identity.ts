@@ -121,7 +121,7 @@ export function matchesWorkerIdentity(worker: WorkerTask, refs: WorkerIdentityRe
 }
 
 /** The worker matched by the highest-precedence field; list order breaks ties. */
-export function findWorkerByIdentity(
+function findWorkerByIdentity(
   workers: readonly WorkerTask[],
   refs: WorkerIdentityRefs,
 ): WorkerTask | undefined {
