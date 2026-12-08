@@ -52,8 +52,11 @@ components:
             launch runs; `process_launches_by_kind` by the launch kind of a
             prepared launch; `api_requests` by operation ID;
             `catalog_walks_started`, `catalog_walks_full` and
-            `catalog_walks_completed` by source root ID; `broker_acquired`
-            and `broker_waited` by background resource; `startup_tasks`,
+            `catalog_walks_completed` by source root ID; `broker_acquired`,
+            `broker_waited` and `broker_delayed_with_free_slot` (a grant that
+            waited although its request fit when made) by background resource;
+            `broker_peak_requesters` by background resource, the most requests
+            ever holding or awaiting it at once, which never falls; `startup_tasks`,
             `background_runner_starts` and `background_runner_attempts` by
             task name; and `model_discovery_fetches`,
             `model_discovery_cache_hits`, `model_discovery_joins` and

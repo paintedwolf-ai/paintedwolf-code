@@ -54,6 +54,26 @@ func TestIncrementsRaiseSequenceAndSignalChange(t *testing.T) {
 	}
 }
 
+// A high-water count rises only to a larger value, and only a rise advances
+// the sequence.
+func TestRaiseKeepsTheHighWaterMark(t *testing.T) {
+	f := For("workcount_raise_test")
+	before := Sequence()
+	f.Raise("peak", 3)
+	f.Raise("peak", 2)
+	f.Raise("peak", 3)
+	if got := f.Count("peak"); got != 3 {
+		t.Fatalf("peak = %d, want 3", got)
+	}
+	if got := Sequence() - before; got != 1 {
+		t.Fatalf("one rise advanced the sequence by %d", got)
+	}
+	f.Raise("peak", 5)
+	if got := f.Count("peak"); got != 5 {
+		t.Fatalf("peak = %d, want 5", got)
+	}
+}
+
 // Periodic wakes are counted by loop but leave the sequence and change signal
 // alone; the gauges keep the shortest period and the peak instance count.
 func TestPeriodicWakesCountWithoutAdvancingSequence(t *testing.T) {
