@@ -108,6 +108,9 @@ func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, ar
 		return nil
 	}
 	eval := e.Boundary.preInvokePolicyContext(tool, profileID, args, tc, confReq)
+	// A deny on the entry that reaches the stage refuses it too, whether or
+	// not the stage binds a native operation.
+	eval.EntryTool = tc.Invocation.EntryTool
 	approval, err := e.Approvals.approvalGate.Evaluate(ctx, proposedActionFromPolicy(eval))
 	if err != nil || !approval.Denied {
 		return err
