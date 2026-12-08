@@ -158,6 +158,31 @@ class InstalledProviderTests(unittest.TestCase):
             self.assertEqual(fixture.errors, ['ValueError'])
         self.assertFalse(fixture.thread.is_alive())
 
+    def test_http_refusal_records_only_the_known_reason(self):
+        with ProviderFixture([{'name': 'command', 'arguments': {}}]) as fixture:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            for raw in [json.dumps(dict(self.request(), model="private-fixture-text")).encode(), b"invalid JSON"]:
+                request = urllib.request.Request(fixture.base_url + '/chat/completions', data=raw,
+                                                 headers={'Content-Type':'application/json'})
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    opener.open(request, timeout=5)
+                self.assertEqual(error.exception.code, 400)
+                error.exception.close()
+            self.assertEqual(fixture.errors, ['fixture received a foreign model request', 'JSONDecodeError'])
+
+    def test_gui_text_only_naming_request_never_settles_a_tool_action(self):
+        fixture = ProviderFixture.gui([{'name':'command','arguments':{}}])
+        request = {'model':MODEL, 'messages':[{'role':'system','content':'Name the project.'},
+                                               {'role':'user','content':'A public test.'}]}
+        choice = fixture.completion(request)['choices'][0]
+        self.assertEqual(choice['finish_reason'], 'stop')
+        self.assertNotIn('tool_calls', choice['message'])
+        self.assertEqual(fixture.observations[-1]['matched_tool_call_ids'], [])
+        self.assertTrue(fixture.observations[-1]['text_only'])
+        self.assertFalse(fixture.observations[-1]['completed'])
+        with self.assertRaises(ValueError):
+            fixture.completion(dict(request, tools=[{'type':'function','function':{'name':'other'}}]))
+
     def test_foreign_model_shapes_and_request_flood_are_refused(self):
         fixture = ProviderFixture([{'name': 'command', 'arguments': {}}])
         for request in [{}, {'model': MODEL, 'messages': ['invalid']}, dict(self.request(), model='foreign')]:
