@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -120,7 +121,7 @@ func latestProgress(history []api.Message) string {
 	for i := len(history) - 1; i >= 0; i-- {
 		for j := len(history[i].ToolCalls) - 1; j >= 0; j-- {
 			call := history[i].ToolCalls[j]
-			if call.Name != "update_progress" {
+			if call.Name != toolcontract.ToolUpdateProgress {
 				continue
 			}
 			if content, ok := call.Args["content"].(string); ok && strings.TrimSpace(content) != "" {

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -58,7 +59,7 @@ func (l *toolBatch) publishMidTurnText(
 	if audit.Outcome == guidance.MidTurnWithhold && guidance.MidTurnNoteChargesFriction(audit.Code) && l.Closeout.Deps.RecordGroundingFriction != nil {
 		l.Closeout.Deps.RecordGroundingFriction(ctx, sessionID)
 	}
-	if slices.ContainsFunc(toolCalls, func(call api.ToolCall) bool { return call.Name == "wait" }) && guard.DeriveWaitVisibility(history).NeedsFallback() {
+	if slices.ContainsFunc(toolCalls, func(call api.ToolCall) bool { return call.Name == toolcontract.ToolWait }) && guard.DeriveWaitVisibility(history).NeedsFallback() {
 		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st)
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {

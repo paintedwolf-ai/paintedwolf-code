@@ -23,7 +23,7 @@ func ObserveTaskWhilePendingUserInput(
 	}
 	gc.Invocation.Tool = strings.TrimSpace(strings.ToLower(toolName))
 	gc.DeriveToolClassFacts()
-	if gc.Invocation.Tool != "task" || strings.TrimSpace(sess.ParentSessionID) != "" {
+	if !gc.Invocation.ToolIsTask || strings.TrimSpace(sess.ParentSessionID) != "" {
 		return
 	}
 	gc.Session.PendingUserInput = implState.PendingUserInput

@@ -557,7 +557,7 @@ func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID, t
 	if l == nil || l.Projection.Deps.AnnouncePendingToolAsk == nil {
 		return
 	}
-	if strings.TrimSpace(strings.ToLower(toolName)) != "ask_user" {
+	if strings.TrimSpace(strings.ToLower(toolName)) != toolcontract.ToolAskUser {
 		return
 	}
 	l.Projection.Deps.AnnouncePendingToolAsk(ctx, sessionID)

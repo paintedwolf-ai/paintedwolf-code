@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -11,7 +12,7 @@ import (
 // instruct_worker to the turn spawn roster.
 // A nil roster leaves the schema unchanged; an empty roster allows no agents.
 func ApplySpawnAllowlistSchema(meta tools.ToolMeta, allowedAgents []string) tools.ToolMeta {
-	if name := strings.TrimSpace(meta.Name); (name != "task" && name != "instruct_worker") || allowedAgents == nil {
+	if !toolcontract.IsClass(meta.Name, toolcontract.ClassStartsWorkerRound) || allowedAgents == nil {
 		return meta
 	}
 	out := meta

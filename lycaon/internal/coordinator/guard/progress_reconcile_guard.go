@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const ProgressSynthesisReconcileOnlyCode = "PROGRESS_SYNTHESIS_RECONCILE_ONLY"
@@ -17,7 +18,7 @@ func ObserveProgressReconcileOnSynthesis(
 	args map[string]any,
 	gc *oar.GuardContext,
 ) {
-	if gc == nil || gc.Invocation.Tool != "update_progress" {
+	if gc == nil || gc.Invocation.Tool != toolcontract.ToolUpdateProgress {
 		return
 	}
 	gc.Session.Surface = strings.TrimSpace(surfaceID)

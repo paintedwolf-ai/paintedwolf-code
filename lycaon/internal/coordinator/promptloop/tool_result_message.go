@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/google/uuid"
@@ -142,7 +143,7 @@ func applyToolResultSidecars(
 
 func isCoverProducerTool(toolName string) bool {
 	switch strings.TrimSpace(toolName) {
-	case "capture_page", "render_view":
+	case toolcontract.ToolCapturePage, toolcontract.ToolRenderView:
 		return true
 	default:
 		return false
@@ -169,7 +170,7 @@ func (l *toolInvocations) truncateToolResultForSession(
 	}
 	durableContent := projection.content
 	limit := agentpresence.OutputLimit{}
-	if tool == "git_diff" {
+	if tool == toolcontract.ToolGitDiff {
 		fitted, reject := projectGitDiff(ctx, hostDataDir, tooloutput.Screened(durableContent), maxSpillBytes)
 		if reject != nil {
 			return toolResultProjection{reject: reject}

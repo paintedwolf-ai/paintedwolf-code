@@ -335,7 +335,7 @@ func (l *toolInvocations) toolResultMessage(toolName, toolCallID, assistantMessa
 }
 
 func isTaskToolName(tool string) bool {
-	return strings.TrimSpace(strings.ToLower(tool)) == "task"
+	return toolcontract.IsClass(tool, toolcontract.ClassTaskDispatch)
 }
 
 // taskSpawnCommitted is a successful task() enqueue.
