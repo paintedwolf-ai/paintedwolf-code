@@ -595,11 +595,11 @@ class PortalFileDriverTests(unittest.TestCase):
             self.assertFalse(desktop_portal_files._dismiss_portal_dialog({"DISPLAY": ":99"}))
         run_mock.assert_not_called()
 
-    def test_default_unimplemented_hooks_and_unknown_case_fail_honestly(self):
-        with mock.patch.object(desktop_portal_files.shutil, "which", return_value=None):
-            with self.assertRaises(CaseUnavailable):
-                desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+    def test_missing_native_fixture_and_unknown_case_remain_unverified(self):
         with self.assertRaises(CaseUnavailable):
+            desktop_portal_files._verify_small_screen_geometry_and_folder_return(BINDING)
+        with mock.patch("linux_release.installed_cases.portal.unavailable.shutil.which", return_value=None), \
+                self.assertRaises(CaseUnavailable):
             desktop_portal_files._verify_portal_loss_fail_closed(BINDING)
         with tempfile.TemporaryDirectory() as tmp:
             out = desktop_portal_files.execute_portal_file_case(BINDING, "external-files", "unknown-case", Path(tmp))
