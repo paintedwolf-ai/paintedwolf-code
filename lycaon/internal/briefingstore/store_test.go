@@ -2,6 +2,7 @@ package briefingstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -257,6 +258,24 @@ func count(t *testing.T, f fixture, table string) int {
 	var n int
 	testutil.FailErr(t, "count "+table, f.database.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&n))
 	return n
+}
+
+func TestSnapshotResultWithoutStoredSectionsEncodesAnEmptySummary(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	settle(t, f, f.epoch(t), "a", "evidence")
+	_, err := f.database.ExecContext(ctx, `DELETE FROM briefing_results WHERE project_id = ?`, project)
+	testutil.FailErr(t, "delete results", err)
+	snap, err := f.store.Snapshot(ctx, SnapshotQuery{ProjectID: project, ProfileID: "tool_activity", Version: "1", Policy: briefing.QueuedPolicy, TargetKey: "a"})
+	testutil.FailErr(t, "snapshot", err)
+	if snap.Result == nil {
+		t.Fatal("a settled target has a result")
+	}
+	encoded, err := json.Marshal(snap.Result)
+	testutil.FailErr(t, "marshal", err)
+	if !strings.Contains(string(encoded), `"summary":[]`) {
+		t.Fatalf("summary must encode as an array: %s", encoded)
+	}
 }
 
 func TestReplacedRecordsAreReleasedUnlessPinned(t *testing.T) {
