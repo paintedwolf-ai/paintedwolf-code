@@ -32,15 +32,10 @@ export function latestMessageSnapshot(
 }
 
 /**
- * Message keys that do not change what a row renders. Every other key, including any
- * the wire adds later, is compared.
+ * Compare every field of two message rows, including any the wire adds later. `seq` is
+ * compared too: a caller that keeps its row on "equal" must still hold the newest seq,
+ * or latestMessageSnapshot would later accept an older snapshot over it.
  */
-export const RENDER_NEUTRAL_MESSAGE_KEYS = {
-  seq: "mutation clock; latestMessageSnapshot orders snapshots by it",
-  ord: "creation ordinal stamped once at append; it places the row and is not its content",
-} as const satisfies Partial<Record<keyof Message, string>>;
-
-/** Compare fields rendered from a persisted message row. */
 export function messageLiveFieldsEqual(left: Message, right: Message): boolean {
   if (left === right) return true;
   const leftFields = left as Record<string, unknown>;
@@ -61,7 +56,6 @@ function messageFieldEqual(
   left: Record<string, unknown>,
   right: Record<string, unknown>,
 ): boolean {
-  if (Object.hasOwn(RENDER_NEUTRAL_MESSAGE_KEYS, key)) return true;
   const a = left[key];
   const b = right[key];
   if (a == null || b == null) return a == null && b == null;

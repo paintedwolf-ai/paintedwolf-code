@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  RENDER_NEUTRAL_MESSAGE_KEYS,
   latestMessageSnapshot,
   messageLiveFieldsEqual,
   messagesEqual,
 } from "./messages-equal.ts";
 import type { Message } from "../../../api/types.ts";
-import { readHostCorpus } from "../../../test/host-corpus.ts";
+import { readHostCorpusMessages } from "../../../test/host-corpus.ts";
 
 const assistant = (
   id: string,
@@ -112,20 +111,6 @@ describe("latestMessageSnapshot", () => {
   });
 });
 
-/** Every message row the host answered or published in its conformance sweep. */
-function corpusMessages(): Message[] {
-  const corpus = readHostCorpus();
-  const rows: Message[] = [];
-  for (const exchange of corpus.exchanges) {
-    const transcript = (exchange.body as { transcript?: { messages?: Message[] } } | undefined)?.transcript;
-    rows.push(...(transcript?.messages ?? []));
-  }
-  for (const envelope of corpus.events) {
-    if (envelope.topic === "message") rows.push(envelope.data.message);
-  }
-  return rows;
-}
-
 type Path = readonly (string | number)[];
 
 /** Every position inside a value, the value itself first. */
@@ -163,8 +148,7 @@ function withChange(message: Message, path: Path): Message {
   return copy as unknown as Message;
 }
 
-const renderNeutral = new Set<string>(Object.keys(RENDER_NEUTRAL_MESSAGE_KEYS));
-const messages = corpusMessages();
+const messages = readHostCorpusMessages();
 
 describe("messageLiveFieldsEqual", () => {
   it("keeps a deep copy of every message equal", () => {
@@ -174,10 +158,9 @@ describe("messageLiveFieldsEqual", () => {
     }
   });
 
-  it("detects a change anywhere inside every compared key", () => {
+  it("detects a change anywhere inside every key", () => {
     for (const message of messages) {
       for (const [key, value] of Object.entries(message)) {
-        if (renderNeutral.has(key)) continue;
         for (const inner of pathsWithin(value)) {
           const path = [key, ...inner];
           const patched = withChange(message, path);
@@ -188,10 +171,9 @@ describe("messageLiveFieldsEqual", () => {
     }
   });
 
-  it("detects every compared key leaving or arriving", () => {
+  it("detects every key leaving or arriving", () => {
     for (const message of messages) {
       for (const key of Object.keys(message)) {
-        if (renderNeutral.has(key)) continue;
         const without = withoutKey(message, key);
         expect(messageLiveFieldsEqual(message, without), key).toBe(false);
         expect(messageLiveFieldsEqual(without, message), key).toBe(false);
@@ -203,15 +185,6 @@ describe("messageLiveFieldsEqual", () => {
     for (const message of messages) {
       const extended = { ...message, ["undeclared_field"]: {} } as Message;
       expect(messageLiveFieldsEqual(message, extended)).toBe(false);
-    }
-  });
-
-  it("ignores every declared render-neutral key", () => {
-    for (const message of messages) {
-      for (const key of renderNeutral) {
-        const patched = { ...message, [key]: changed((message as Record<string, unknown>)[key] ?? 0) };
-        expect(messageLiveFieldsEqual(message, patched as Message), key).toBe(true);
-      }
     }
   });
 
