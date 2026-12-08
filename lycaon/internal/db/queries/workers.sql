@@ -1,44 +1,44 @@
 -- name: InsertWorker :exec
 INSERT INTO workers (
-    id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+    id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
     delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
     blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-    operation_id, created_at, updated_at
+    operation_id, created_at, updated_at, charter
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetWorker :one
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE id = ?;
 
 -- name: GetWorkerByName :one
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE session_id = ? AND name = ?;
 
 -- name: ListSessionWorkers :many
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE session_id = ? ORDER BY created_at, id;
 
 -- name: ListWorkflowRunWorkers :many
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id;
 
 -- name: ListSessionBlueprintWorkers :many
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id;
 
 -- name: UpdatePlannedWorker :execrows
@@ -286,10 +286,10 @@ FROM worker_jobs WHERE id = ?;
 SELECT worker_job_id FROM landed_changes WHERE id = ?;
 
 -- name: GetWorkerByChildSession :one
-SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, charter, child_session_id,
+SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at, charter
 FROM workers WHERE child_session_id = ?;
 
 -- name: ListWorkerAncestorPendingJobs :many

@@ -1,0 +1,1 @@
+ALTER TABLE workers ADD COLUMN charter TEXT NOT NULL DEFAULT '';
