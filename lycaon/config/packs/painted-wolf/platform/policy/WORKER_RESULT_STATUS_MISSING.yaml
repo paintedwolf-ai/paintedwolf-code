@@ -1,7 +1,7 @@
 spec_version: "1.0"
 id: WORKER_RESULT_STATUS_MISSING
 kind: hint
-# This document owns the code's copy and properties. The worker queue raises
+# This document defines the code's copy and properties. The worker queue raises
 # it by ID (worker.WorkerResultStatusMissingCode) when a result names no
 # WorkerSummaryStatus value; the parent card looks the copy up from the policy
 # registry. The reader is the dispatching coordinator, whose tools the fix names.
