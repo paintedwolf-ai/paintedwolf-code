@@ -10,7 +10,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import type { ProjectRoot, SourceIndexRootCoverage } from "../../api/types.ts";
+import type { EventScope, ProjectRoot, SourceIndexRootCoverage } from "../../api/types.ts";
+import { connectionSourceEvents } from "../../platform/connection/connection-source-events.ts";
 import { resetFileInventoryForTests } from "../../files/tree/file-inventory.ts";
 import { ProjectRootSummary } from "./ProjectRootSummary.tsx";
 import { invalidateSourceQueries } from "../../files/source/source-invalidation.ts";
@@ -212,6 +213,34 @@ describe("ProjectRootSummary", () => {
     const calls = request.mock.calls.length;
     await elapse(600);
     expect(request).toHaveBeenCalledTimes(calls);
+    view.unmount();
+  });
+
+  it("reads a warming index once and again only when its coverage changes", async () => {
+    const client = summaryClient();
+    const complete = await client.getProjectSourceIndex("p1");
+    const request = vi.mocked(client.getProjectSourceIndex);
+    request.mockClear().mockResolvedValue({ ...complete, state: "warming", refreshing: true,
+      coverage: [{ ...rootCoverage(true)[0]!, state: "warming", discovery_complete: false }] });
+    const view = render(() => (
+      <ProjectRootSummary projectId="p1" root={ROOT} roots={[ROOT]} client={client}
+        onOpenFile={vi.fn()} onOpenChanges={vi.fn()} />
+    ));
+    await waitFor(() => expect(screen.getByTestId("files-root-summary-file-count").textContent).toBe("Indexing…"));
+    await elapse(10_000);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    request.mockResolvedValue(complete);
+    const coverage = { state: "ready", discovery_complete: true, refreshing: false, revision: 2 } as const;
+    const deliver = (event: object) => (connectionSourceEvents as Record<string, ((ev: object, scope: EventScope) => void) | undefined>)
+      .source_index?.(event, { kind: "project", project_id: "p1" });
+    deliver({ ...coverage, project_id: "other", root_id: "r1" });
+    deliver({ ...coverage, project_id: "p1", root_id: "r2" });
+    deliver({ ...coverage, project_id: "p1", root_id: "r1" });
+    await waitFor(() => expect(screen.getByTestId("files-root-summary-file-count").textContent).toBe("3 indexed"));
+    expect(request).toHaveBeenCalledTimes(2);
+    await elapse(10_000);
+    expect(request).toHaveBeenCalledTimes(2);
     view.unmount();
   });
 
