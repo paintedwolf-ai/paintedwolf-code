@@ -9,6 +9,14 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
+	// The worker charter column has a constant default and rewrites no rows.
+	if len(p.steps) == 8 && p.Target == workerCharterStep.To {
+		last := p.steps[7]
+		if last.ID != workerCharterStep.ID || last.Checksum != workerCharterStep.Checksum || last.To != p.Target || last.From != workerCharterStep.From {
+			return false
+		}
+		p.Target, p.steps = last.From, p.steps[:7]
+	}
 	// Session delete reclamation decouples source_chat_files and adds an empty tracking table.
 	if len(p.steps) == 7 && p.Target == sessionDeleteReclamationsStep.To {
 		last := p.steps[6]
