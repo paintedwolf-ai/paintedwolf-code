@@ -517,8 +517,10 @@ def idle_limits() -> dict:
 # Structural:
 #   - Idle work is zero. Counted work advances the engine's sequence, and
 #     periodic loop wakes do not, so an idle window advances it by nothing.
+#     Store statements and transactions are work too, judged separately
+#     because they do not advance the sequence; no heartbeat is declared.
 #   - One burst of deletions is one batch.
-#   - Each periodic loop wakes at most its peak instances times (the reference
+#   - A structural bound, not a rate limit: each periodic loop wakes at most its peak instances times (the reference
 #     loop's wakes plus one, scaled by the two declared periods, plus one). The
 #     reference is the WAL checkpointer, which runs for the engine's lifetime.
 #     Both counts are read in the same snapshot.
@@ -528,7 +530,8 @@ def idle_limits() -> dict:
 #     while repeated identical turns stay within it.
 # CPU percent and wakeup rates are evidence only.
 SOAK_WORK_LIMITS = {
-    'idle.counted_work': 0, 'recovery.second_half.counted_work': 0,
+    'idle.counted_work': 0, 'idle.store_statements': 0, 'idle.store_transactions': 0,
+    'recovery.second_half.counted_work': 0,
     'run.periodic_wakes_over_declared': 1.0,
     'soak.process_launches_turn_growth': 2.0, 'soak.store_statements_turn_growth': 2.0,
     'soak.engine_wakeups_turn_growth': 2.0, 'soak.engine_cpu_ticks_turn_growth': 2.0,
@@ -572,6 +575,8 @@ def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
 
     periodic, _ = periodic_wakes_over_declared(idle['engine_work_reads'][0], recovery['engine_work_reads'][-1])
     analogs = {'idle.counted_work': idle['engine_work']['counted_work'],
+               'idle.store_statements': idle['engine_work']['store_statements'],
+               'idle.store_transactions': idle['engine_work']['store_transactions'],
                'recovery.second_half.counted_work': recovery['engine_work_second_half']['counted_work'],
                'run.periodic_wakes_over_declared': periodic}
     analogs.update({
