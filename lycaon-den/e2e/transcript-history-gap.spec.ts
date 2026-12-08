@@ -324,8 +324,10 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
   page.on("response", async (res) => {
     if (!res.url().includes(`/v1/sessions/${sessionId}`) || res.request().method() !== "GET") return;
     try {
-      const body = await res.json() as { messages?: unknown[]; transcript?: { messages?: unknown[]; before_cursor?: string } };
-      const n = body.messages?.length ?? body.transcript?.messages?.length;
+      const body = await res.json() as { messages?: { id: string; ord?: number }[]; transcript?: { messages?: { id: string; ord?: number }[]; before_cursor?: string } };
+      const list = body.messages ?? body.transcript?.messages;
+      const n = list?.length;
+      if (list?.length) console.log(`[hg-trace] first=${list[0]!.id}@${list[0]!.ord} idx=${base.findIndex((b) => b.id === list[0]!.id)} b56=${base[56]!.id} b60=${base[60]!.id} keys=${Object.keys(body).join(",")}`);
       console.log(`[hg-trace] +${Date.now() - t0}ms response ${res.url().replace(/^.*\/v1\//, "")} messages=${n} before=${Boolean(body.transcript?.before_cursor)}`);
     } catch { /* not json */ }
   });
