@@ -13,6 +13,8 @@ type InputPorts = {
   measureGeometry<T>(run: () => T): T;
   nativeMaxOffsetY(): number;
   reconcilePinnedTail(): void;
+  measuredTail(refresh: boolean): { height: number; offset: number } | undefined;
+  commitTailBound(offset: number): void;
   scheduleTailBoundReconcile(attempts: number): void;
   handOffHeldRange(offset: number, caller: string): void;
   directInputFloor(): number;
@@ -38,6 +40,7 @@ export class ScrollportInput {
   private nativeInputQuietAt = 0;
   private pointerReseatArmed = false;
   private directInputLease: ExtentLease | undefined;
+  private lastViewportTail: { height: number; offset: number } | undefined;
   private disposed = false;
   constructor(readonly host: HTMLElement, readonly viewport: HTMLElement, private readonly ports: InputPorts) {}
 
@@ -223,6 +226,22 @@ export class ScrollportInput {
     }
   }
 
+  reconcileGrowingViewportTail(): void {
+    if (!this.directInputLease || this.thumbGestureActive) return;
+    const previous = this.lastViewportTail;
+    const current = this.ports.measuredTail(true);
+    this.lastViewportTail = current;
+    if (!previous || !current || current.height <= previous.height) return;
+    const { height, offset: tail } = current;
+    // Native layout can clamp scrollTop before the resize observer sees the wheel's old floor.
+    const floor = this.ports.directInputFloor();
+    if (floor <= tail || floor > previous.offset + SCROLL_EPSILON_PX) return;
+    // Growing into an unchanged content end must not turn a wheel's old offset into blank range.
+    if (Math.abs(height + tail - previous.height - previous.offset) > SCROLL_EPSILON_PX) return;
+    this.directInputLease.lower(tail, "direct_input:viewport_grew_at_tail");
+    this.ports.commitTailBound(tail);
+  }
+
   private dispatchDirectInput(): void {
     this.host.dispatchEvent(
       new CustomEvent(DEN_SCROLLPORT_INPUT_EVENT, { bubbles: false }),
@@ -236,6 +255,7 @@ export class ScrollportInput {
         caller,
         publish: false,
       });
+      this.lastViewportTail = this.thumbGestureActive ? undefined : this.ports.measuredTail(false);
       return;
     }
     if (this.ports.extentHeld() === 0) {
