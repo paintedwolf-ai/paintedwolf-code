@@ -34,7 +34,7 @@ class SnapshotFileTests(unittest.TestCase):
         self.write({'format': 1, 'sequence': 3, 'counters': {'runtime': {'gc_cycles': 2}, 'api_requests': {'search': 1}},
                     'gauges': {'runtime': {'goroutines': 40}}})
         self.assertEqual(engine_work.read(), {'sequence': 3, 'goroutines': 40, 'counters': {
-            'runtime': {'gc_cycles': 2}, 'api_requests': {'search': 1}}})
+            'runtime': {'gc_cycles': 2}, 'api_requests': {'search': 1}}, 'gauges': {'runtime': {'goroutines': 40}}})
         engine_work.disable_snapshot(settings)
         self.assertEqual(list(engine_work.profile_dir().iterdir()), [])
 
@@ -49,7 +49,8 @@ class SnapshotFileTests(unittest.TestCase):
         self.write(good, mode=0o644)
         with self.assertRaises(ValueError):
             engine_work.read()
-        for body in ({**good, 'format': 2}, {**good, 'counters': {'runtime': {'gc_cycles': -1}}}):
+        for body in ({**good, 'format': 2}, {**good, 'counters': {'runtime': {'gc_cycles': -1}}},
+                     {**good, 'gauges': {'runtime': {'goroutines': 1}, 'broker_capacity': {'cpu': -1}}}):
             self.write(body)
             with self.assertRaises(CaseUnavailable):
                 engine_work.read()
@@ -70,16 +71,27 @@ class BetweenTests(unittest.TestCase):
             engine_work.between(snapshot(4, search={'queries': 2}), snapshot(9, search={'queries': 1}))
 
 
+# Three requesters at a peak against two cpu slots: one wait is the broker working at capacity.
+AT_CAPACITY = {'broker_acquired': {'cpu': 3, 'io': 4}, 'broker_released': {'cpu': 3, 'io': 4},
+               'broker_waited': {'cpu': 1}}
+FINISHED = {'counters': {'broker_peak_requesters': {'cpu': 3, 'io': 1}},
+            'gauges': {'broker_capacity': {'cpu': 2, 'io': 1}}}
 ONE_WALK = {'catalog_walks_started': {'root-1': 1}, 'catalog_walks_completed': {'root-1': 1},
             'catalog_walks_full': {'root-1': 1}}
 
 
 class JudgeTests(unittest.TestCase):
+    def test_the_lease_bar_is_read_only_when_capacity_and_releases_are_reported(self):
+        self.assertTrue(engine_work.lease_bounds_read({**FINISHED, 'counters': {'broker_released': {}}}))
+        self.assertFalse(engine_work.lease_bounds_read(FINISHED))
+        self.assertFalse(engine_work.lease_bounds_read({'counters': {'broker_released': {}}, 'gauges': {}}))
+
     def test_one_walk_reads_on_coverage_changes_and_no_waits_is_clean(self):
         self.assertEqual(engine_work.judge_index({**ONE_WALK, 'api_requests': {'getProjectSourceIndex': 4},
                                                   'catalog_write_admissions': {'acquired': 3, 'waited': 0}}, 'root-1'), [])
         self.assertEqual(engine_work.judge_search({'api_requests': {'search': 1}, 'search': {'queries': 1}}, 0), [])
-        self.assertEqual(engine_work.judge_scan({'broker_waited': {'cpu': 0}, 'scan': {'claims_deferred': 0}}), [])
+        self.assertEqual(engine_work.judge_scan(AT_CAPACITY, FINISHED), [])
+        self.assertEqual(engine_work.judge_claims({'scan': {'claims_deferred': 0}}), [])
         self.assertEqual(engine_work.judge_startup({'startup_tasks': {'boot-recovery': 1}}), [])
         self.assertEqual(engine_work.judge_session({'model_discovery_fetches': {'provider-1': 1}}, 0), [])
 
@@ -93,8 +105,13 @@ class JudgeTests(unittest.TestCase):
              'index.blocking-waits'),
             (engine_work.judge_search({'api_requests': {'search': 3}, 'search': {'queries': 3}}, 2),
              'search.repeated-queries-or-polls'),
-            (engine_work.judge_scan({'broker_waited': {'cpu': 2}}), 'scan.queue-or-lease-waits'),
-            (engine_work.judge_scan({'scan': {'claims_deferred': 1}}), 'scan.queue-or-lease-waits'),
+            (engine_work.judge_scan({**AT_CAPACITY, 'broker_waited': {'cpu': 2}}, FINISHED),
+             'scan.lease-waits-beyond-capacity'),
+            (engine_work.judge_scan({**AT_CAPACITY, 'broker_delayed_with_free_slot': {'cpu': 1}}, FINISHED),
+             'scan.lease-waits-beyond-capacity'),
+            (engine_work.judge_scan({**AT_CAPACITY, 'broker_released': {'cpu': 2, 'io': 4}}, FINISHED),
+             'scan.lease-waits-beyond-capacity'),
+            (engine_work.judge_claims({'scan': {'claims_deferred': 1}}), 'scan.claims-deferred'),
             (engine_work.judge_startup({'startup_tasks': {'boot-recovery': 2}}), 'startup.repeated-task'),
             (engine_work.judge_session({'model_discovery_fetches': {'provider-1': 2}}, 1),
              'session.prepare.redundant-discovery'),
