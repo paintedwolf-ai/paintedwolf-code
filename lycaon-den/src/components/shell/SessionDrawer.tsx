@@ -3,7 +3,7 @@ import type { Project } from "../../api/types.ts";
 import { sessionWorkers } from "../../chat/actions/chat-actions.ts";
 import { bindPaintInterestLiveStreams } from "../../chat/stream/paint-interest-live.ts";
 import { boardWithWorkerApprovalState } from "../../chat/worker/worker-approval-model.ts";
-import { findSessionWorker, type OpenWorkerOptions, type WorkerDrawerFocus } from "../../chat/worker/workers-model.ts";
+import { findSessionWorker, workerJobRef, type OpenWorkerOptions, type WorkerDrawerFocus } from "../../chat/worker/workers-model.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { isBackendReachable } from "../../platform/connection/sidecar-status.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -56,7 +56,7 @@ export function SessionDrawer(props: SessionDrawerProps) {
       if (!workerOpen()) return null;
       const workerId = props.selectedWorkerId?.trim();
       if (!workerId) return null;
-      const row = findSessionWorker(workers(), workerId, props.appStore.state.workers);
+      const row = findSessionWorker(workers(), workerJobRef(workerId), props.appStore.state.workers);
       const childSessionId = row?.child_session_id?.trim();
       return row && childSessionId ? { workerId: row.id, childSessionId } : null;
     },

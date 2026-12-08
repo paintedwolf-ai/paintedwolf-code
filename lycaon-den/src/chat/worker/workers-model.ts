@@ -13,11 +13,13 @@ import { workerOverlayOpen } from "./worker-branch-model.ts";
 import {
   collapseWorkersByIdentity,
   findSessionWorker,
+  workerJobRef,
 } from "./worker-identity.ts";
 
 export {
   collapseWorkersByIdentity,
   findSessionWorker,
+  workerJobRef,
 };
 
 export type WorkerRowStatus =

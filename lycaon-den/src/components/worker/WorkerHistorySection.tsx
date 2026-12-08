@@ -25,6 +25,7 @@ import {
   workerRoundDisposition,
   type WorkerHistoryFocusTarget,
 } from "../../chat/worker/worker-history-model.ts";
+import { workerHistorySubject } from "../../chat/worker/worker-identity.ts";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { revealDrawerTranscriptEntry } from "../../shell/drawer-transcript-scroll.ts";
@@ -59,10 +60,7 @@ export function WorkerHistorySection(props: {
 
   const projectId = () => props.worker().project_id?.trim() || "";
   const sessionId = () => props.worker().parent_session_id?.trim() || "";
-  const workerTarget = () =>
-    props.worker().worker_record_id?.trim() ||
-    props.worker().worker_name?.trim() ||
-    props.worker().id.trim();
+  const workerTarget = () => workerHistorySubject(props.worker());
   const unreadCount = () =>
     boardWorkerForTask(props.board?.(), props.worker())?.unread_message_count ?? 0;
 

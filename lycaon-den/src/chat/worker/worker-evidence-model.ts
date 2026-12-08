@@ -5,6 +5,7 @@ import type {
   WorkerTask,
 } from "../../api/types.ts";
 import { citationGroundingPresent } from "../grounding/citation-grounding-model.ts";
+import { matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
 import {
   workerFailureDisplay,
   workerFailureStatusLines,
@@ -69,7 +70,7 @@ export function resolveCitationGrounding(
   const jobId = workerEvidenceJobId(meta, worker, selectedJobId);
   if (!jobId) return undefined;
   if (meta?.grounding && meta.worker_id.trim() === jobId) return meta.grounding;
-  return worker?.id.trim() === jobId ? worker.result?.grounding : undefined;
+  return worker && matchesWorkerIdentity(worker, workerJobRef(jobId)) ? worker.result?.grounding : undefined;
 }
 
 function pendingView(

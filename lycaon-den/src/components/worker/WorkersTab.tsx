@@ -5,6 +5,7 @@ import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.t
 import {
   canCancelWorker,
   findSessionWorker,
+  workerJobRef,
   sessionWorkerRows,
   workerAgentLabel,
   workerDependencyLabel,
@@ -42,7 +43,7 @@ export function WorkersTab(props: Props) {
     pendingWorkerApprovalByJob(props.workers, props.pendingCheckpoints ?? []);
   const busyWorkerId = () => props.busyWorkerId?.() ?? null;
   const resolvedSelectedId = () =>
-    findSessionWorker(props.workers, props.selectedId)?.id ?? props.selectedId;
+    findSessionWorker(props.workers, workerJobRef(props.selectedId))?.id ?? props.selectedId;
   const [ackId, setAckId] = createSignal<string | null>(null);
   let ackTimer: ReturnType<typeof setTimeout> | undefined;
 
