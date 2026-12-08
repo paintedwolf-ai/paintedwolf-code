@@ -156,6 +156,7 @@ class InstalledProviderTests(unittest.TestCase):
                 opener.open(bad_req, timeout=5)
             self.assertEqual(bad_err.exception.code, 400)
             self.assertEqual(fixture.errors, ['ValueError'])
+            self.assertEqual(fixture.refusals, [{'model_matches': False, 'stream': False, 'roles': None, 'tools': None}])
         self.assertFalse(fixture.thread.is_alive())
 
     def test_foreign_model_shapes_and_request_flood_are_refused(self):
