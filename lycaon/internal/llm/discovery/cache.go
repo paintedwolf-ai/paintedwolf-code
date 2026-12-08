@@ -10,8 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
-// CacheTTL bounds reuse of a completed provider listing.
-const CacheTTL = 30 * time.Second
+// ErrorRetryDelay spaces retries of a failed listing. A successful listing
+// stays valid until Invalidate, because only a provider configuration change
+// or an explicit refresh can change it. A failure has no event that announces
+// recovery, so elapsed time is the one signal for retrying it.
+const ErrorRetryDelay = 30 * time.Second
 
 // Discovery work by provider: listings fetched, fresh cached listings reused,
 // callers joined to a fetch in flight, and fetches that failed.
@@ -53,24 +56,29 @@ func NewCache(now func() time.Time) *Cache {
 	return &Cache{now: now, entries: make(map[string]discoveryCacheEntry), flights: make(map[string]*discoveryFlight)}
 }
 
-// Snapshot retains the last usable catalog while a stale entry is refreshed.
-func (c *Cache) Snapshot(key string) (models []modelinfo.Entry, present, fresh bool, lastErr error) {
+// Snapshot retains the last usable catalog while a failed entry is retried.
+// valid reports that the entry needs no fetch.
+func (c *Cache) Snapshot(key string) (models []modelinfo.Entry, present, valid bool, lastErr error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.entries[key]
 	if !ok {
 		return nil, false, false, nil
 	}
-	return modelinfo.CloneEntries(entry.models), true, c.now().Sub(entry.fetched) <= CacheTTL, entry.err
+	return modelinfo.CloneEntries(entry.models), true, c.validLocked(entry), entry.err
 }
 
-// Get returns the fresh catalog for key, or the error its last fetch recorded.
-func (c *Cache) Get(key string) (models []modelinfo.Entry, fresh bool, lastErr error) {
-	models, _, fresh, lastErr = c.Snapshot(key)
+// Get returns the valid catalog for key, or the error its last fetch recorded.
+func (c *Cache) Get(key string) (models []modelinfo.Entry, valid bool, lastErr error) {
+	models, _, valid, lastErr = c.Snapshot(key)
 	if lastErr != nil {
 		models = nil
 	}
-	return models, fresh, lastErr
+	return models, valid, lastErr
+}
+
+func (c *Cache) validLocked(entry discoveryCacheEntry) bool {
+	return entry.err == nil || c.now().Sub(entry.fetched) < ErrorRetryDelay
 }
 
 func (c *Cache) Put(key string, models []modelinfo.Entry, err error) {
@@ -117,7 +125,7 @@ func (c *Cache) start(ctx context.Context, key string, fetch func(context.Contex
 		return completedDiscovery(nil, context.Canceled)
 	}
 	provider, _, _ := strings.Cut(key, "\x00")
-	if entry, ok := c.entries[key]; ok && c.now().Sub(entry.fetched) <= CacheTTL {
+	if entry, ok := c.entries[key]; ok && c.validLocked(entry) {
 		discoveryCacheHits.Inc(provider)
 		if entry.err != nil {
 			return completedDiscovery(nil, entry.err)
