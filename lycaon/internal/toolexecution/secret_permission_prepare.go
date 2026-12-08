@@ -41,12 +41,14 @@ func (e *Secrets) prepareSecretPermission(ctx context.Context, tool string, args
 	var local bool
 	switch {
 	case declared.ProcessArguments():
-		destination, label = argvSecretDestination(tc)
+		predicted := tc
 		if request, _ := capabilityrequest.ParseCapabilityRequest(args); request != nil && request.DirectIP != nil {
-			predicted := tc
 			predicted.Direct.DirectIPAuthorized = true
-			destination, label = argvSecretDestination(predicted)
 		}
+		if !e.argvSecretsScreened(ctx, predicted) {
+			return nil, nil
+		}
+		destination, label = argvSecretDestination(predicted)
 		local = argvSecretRecipientsLocal(ctx)
 	case declared == toolcontract.SecretSurfaceHTTPRequest:
 		included = func(path string) bool { return secretmatch.HTTPArgumentConsumed(args, path) }

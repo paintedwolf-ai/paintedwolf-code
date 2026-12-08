@@ -44,9 +44,7 @@ func (e *Secrets) screenArgvSecrets(
 	if !screened {
 		return nil
 	}
-	// A value a person holds is screened wherever it goes, since the handoff
-	// refuses it without a reviewed release.
-	if !e.actionCanEgress(ctx, tc) && len(secretUseFrom(ctx)) == 0 && !tc.Effects.Secrets.HoldsPersonValues() {
+	if !e.argvSecretsScreened(ctx, tc) {
 		return nil
 	}
 	known, err := tc.Effects.Secrets.Matches(e.secretMatcher, func(string) bool { return true })
@@ -160,6 +158,13 @@ func visitArgvStrings(ctx context.Context, value any, label string, visit func(l
 }
 
 // actionCanEgress uses the executor's confinement request.
+// argvSecretsScreened reports whether process arguments need a secret screen:
+// they can leave the host, they name recipients, or they carry a value a person
+// holds, which the handoff refuses without a reviewed release.
+func (e *Secrets) argvSecretsScreened(ctx context.Context, tc tools.ToolContext) bool {
+	return e.actionCanEgress(ctx, tc) || len(secretUseFrom(ctx)) > 0 || tc.Effects.Secrets.HoldsPersonValues()
+}
+
 func (e *Secrets) actionCanEgress(ctx context.Context, tc tools.ToolContext) bool {
 	req := e.Boundary.actionConfineRequest(ctx, tc)
 	if tc.Direct.DirectIPAuthorized && req.Egress != confine.EgressDirectIP {
