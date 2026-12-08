@@ -55,6 +55,7 @@ def verify_requests(path: Path, case: dict, start: int):
 def rehearse(root: Path, evidence: Path, case_id: str):
     evidence.mkdir(parents=True, exist_ok=False)
     receipt = {"format_version": 1, "result": "failed", "case_id": case_id, "cases": []}
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
     config = None
     try:
         plan = verify_inventory(root)
@@ -103,11 +104,10 @@ def rehearse(root: Path, evidence: Path, case_id: str):
         raise
     finally:
         (evidence / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-        summarize(receipt)
+        summarize(receipt, summary)
 
 
-def summarize(receipt: dict):
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
+def summarize(receipt: dict, path: str | None):
     if not path or receipt.get("candidate_source") != "published":
         return
     case = receipt["case_id"]
