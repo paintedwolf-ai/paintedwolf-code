@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const registryFormat = 1
@@ -164,6 +165,8 @@ func mutate(ctx context.Context, stateRoot string, fn func(*Registry) error) err
 	defer func() { _ = lock.Close() }()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("workerplacement.mutate", 10*time.Millisecond)
+	defer tick.Stop()
 	for {
 		held, lockErr := filelock.TryExclusive(lock)
 		if lockErr != nil {
@@ -176,6 +179,7 @@ func mutate(ctx context.Context, stateRoot string, fn func(*Registry) error) err
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 	defer func() { _ = filelock.Unlock(lock) }()

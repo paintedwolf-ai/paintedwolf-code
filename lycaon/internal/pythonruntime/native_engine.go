@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pythonnative"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 type nativeActiveExec struct {
@@ -318,11 +319,14 @@ func watchNativeCancellation(execCtx context.Context, inst *pythonnative.Instanc
 			inst.Cancel()
 			ticker := time.NewTicker(1 * time.Millisecond)
 			defer ticker.Stop()
+			tick := workcount.StartPeriodic("pythonruntime.watchNativeCancellation", 1*time.Millisecond)
+			defer tick.Stop()
 			for {
 				select {
 				case <-doneCh:
 					return
 				case <-ticker.C:
+					tick.Wake()
 					inst.Cancel()
 				}
 			}

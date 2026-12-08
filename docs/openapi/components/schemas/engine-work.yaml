@@ -27,10 +27,11 @@ components:
           minimum: 1
         sequence:
           description: >-
-            Increments counted across every family since the engine started.
-            A document with a higher sequence reflects more counted work;
-            runtime and store values are read with the document and do not
-            advance it.
+            Increments counted across every family except `periodic_wakes`
+            since the engine started. A document with a higher sequence
+            reflects more counted work; periodic loop wakes and the runtime
+            and store values are read with the document and do not advance it,
+            so an idle engine keeps its sequence.
           type: integer
           format: int64
           minimum: 0
@@ -44,7 +45,8 @@ components:
             `source_feed` (change_flushes, changes_flushed), `scan`
             (root_dispatches, claims_deferred), `search` (queries, pages) and
             `catalog_write_admissions` (acquired, waited). Families keyed by
-            label value: `api_requests` by operation ID;
+            label value: `periodic_wakes` by loop name, counting each wake of
+            a loop that runs on a fixed period; `api_requests` by operation ID;
             `catalog_walks_started`, `catalog_walks_full` and
             `catalog_walks_completed` by source root ID; `broker_acquired`
             and `broker_waited` by background resource; `startup_tasks`,
@@ -61,7 +63,10 @@ components:
               minimum: 0
         gauges:
           description: >-
-            Current amounts by family, then by name: `runtime` (goroutines).
+            Current amounts by family, then by name: `runtime` (goroutines),
+            `periodic_period_ms` (each periodic loop's shortest declared
+            period) and `periodic_peak_instances` (each periodic loop's peak
+            number of concurrent instances).
           type: object
           additionalProperties:
             type: object

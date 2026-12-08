@@ -163,6 +163,12 @@ func (r *Runner) Run(ctx context.Context) error {
 		return errors.New("scan runner: store and registry required")
 	}
 	defer r.inflight.Wait()
+	interval := r.ReconcileInterval
+	if interval <= 0 {
+		interval = scancfg.DefaultRunnerConfig().ReconcileInterval()
+	}
+	tick := workcount.StartPeriodic("scan/execution.Runner.Run", min(interval, r.retryDelay()))
+	defer tick.Stop()
 	for ctx.Err() == nil {
 		changed := r.Settings.Changed()
 		err := r.serviceWork(ctx)
@@ -174,7 +180,9 @@ func (r *Runner) Run(ctx context.Context) error {
 			slog.WarnContext(ctx, "service scan work", "error", err)
 			delay = r.retryDelay()
 		}
-		waitForWork(ctx, r.runs.Changed.Wake(), changed, delay)
+		if waitForWork(ctx, r.runs.Changed.Wake(), changed, delay) {
+			tick.Wake()
+		}
 	}
 	return ctx.Err()
 }

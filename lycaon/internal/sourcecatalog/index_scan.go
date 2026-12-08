@@ -150,6 +150,8 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 		return err
 	}
 	w.store.mu.Lock()
+	// Counted before the complete generation becomes visible to readers.
+	catalogWalksCompleted.Inc(w.store.root.ID)
 	w.store.publishFinalLocked(status, epoch)
 	beforeAdmit := w.store.diagBeforeAdmit
 	w.store.mu.Unlock()
@@ -406,7 +408,6 @@ func (w *indexWalk) finish(ctx context.Context, epoch repochange.Epoch) error {
 	}
 	// Checkpoint once per completed walk: a partial index publishes many times.
 	truncateTreeWAL(ctx, w.store.file)
-	catalogWalksCompleted.Inc(w.store.root.ID)
 	return nil
 }
 
