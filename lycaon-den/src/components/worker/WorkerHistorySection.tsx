@@ -81,14 +81,15 @@ export function WorkerHistorySection(props: {
   });
 
   let previousTarget = "";
-  createEffect(() => {
-    refreshKey();
+  // Fetch when the request's facts change, not when the roster delivers a new row object.
+  const historyRequest = createMemo(() => {
     const pid = projectId();
     const sid = sessionId();
     const target = workerTarget();
     const client = getLycaonClient();
-    if (pid && sid && target && client) return { pid, sid, target, client };
-  }, (request) => {
+    return pid && sid && target && client ? { key: refreshKey(), pid, sid, target, client } : undefined;
+  }, { equals: (a, b) => a?.key === b?.key && a?.client === b?.client });
+  createEffect(historyRequest, (request) => {
     if (!request) return;
     const { pid, sid, target, client } = request;
     const switchedWorker = `${pid}|${sid}|${target}` !== previousTarget;
