@@ -1,6 +1,6 @@
-import type { CheckpointDecisionMeta, Message, ToolCall, ToolResult, WorkerReportAcceptance } from "../../../../api/types.ts";
-import { fileEditPreviewFixture } from "../../../../test/file-edit-fixture.ts";
-import { TOOL_CHAT_ITEMS, TOOL_CHICKLET_TITLE_KEYS, type ToolChatItem } from "../../../tool/tool-presentation.generated.ts";
+import type { CheckpointDecisionMeta, Message, ToolCall, ToolResult, WorkerReportAcceptance } from "../../../api/types.ts";
+import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
+import { TOOL_CHAT_ITEMS, TOOL_CHICKLET_TITLE_KEYS, type ToolChatItem } from "../../tool/tool-presentation.generated.ts";
 
 /** Transcripts whose rows every session kind can hold, for checks that one projection serves them all. */
 export type CatalogTranscript = { name: string; messages: Message[] };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "../../../api/types.ts";
-import { asWorkerChildSession, checkInTools, checkInTranscript, questionTranscript, transcriptCatalog } from "../testdata/catalog/transcript-catalog.ts";
+import { asWorkerChildSession, checkInTools, checkInTranscript, questionTranscript, transcriptCatalog } from "../test/transcript-catalog.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 import type { DisplayTranscriptItem } from "./transcript-item-model.ts";
 
