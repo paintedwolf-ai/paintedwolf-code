@@ -1,5 +1,7 @@
 -- A worker ties a child session's jobs together under one name in its
 -- coordinator's session. Roster states derive from these records and the jobs.
+-- brief is the worker's goal; charter is the standing brief rendered from a
+-- task charter, empty when the goal alone is the standing brief.
 CREATE TABLE workers (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -26,6 +28,7 @@ CREATE TABLE workers (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    charter TEXT NOT NULL DEFAULT '',
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),
