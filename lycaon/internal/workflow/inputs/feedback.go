@@ -212,22 +212,9 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	if fb == nil || !fb.ResolvedResponseType().IsChoice() {
 		return nil, fmt.Errorf("%w: %q", runstate.ErrNotChoicePhase, phaseID)
 	}
-	cleaned := make([]string, 0, len(choices))
-	for _, c := range choices {
-		if c = strings.TrimSpace(c); c != "" {
-			cleaned = append(cleaned, c)
-		}
-	}
-	if len(cleaned) == 0 {
-		return nil, fmt.Errorf("%w: no choice provided for %q", runstate.ErrDecisionChoiceInvalid, phaseID)
-	}
-	if fb.ResolvedResponseType() == workflowdef.FeedbackResponseSingleChoice && len(cleaned) != 1 {
-		return nil, fmt.Errorf("%w: single_choice phase %q expects exactly one choice", runstate.ErrDecisionChoiceInvalid, phaseID)
-	}
-	for _, c := range cleaned {
-		if !workflowdef.OptionDeclared(fb.Options, c) && !fb.AllowOther {
-			return nil, fmt.Errorf("%w: %q not in phase options", runstate.ErrDecisionChoiceInvalid, c)
-		}
+	cleaned, err := cleanDecisionChoices(phaseID, fb.ResolvedResponseType(), fb.Options, fb.AllowOther, choices)
+	if err != nil {
+		return nil, err
 	}
 	stamped, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		if !runstate.DecisionPending(vars, phaseID) {
@@ -290,24 +277,9 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 		if !rt.IsChoice() {
 			return nil, false, fmt.Errorf("%w: %q", runstate.ErrNotChoicePhase, phaseID)
 		}
-		options := pending.Options
-		allowOther := pending.AllowOther
-		cleaned = make([]string, 0, len(choices))
-		for _, c := range choices {
-			if c = strings.TrimSpace(c); c != "" {
-				cleaned = append(cleaned, c)
-			}
-		}
-		if len(cleaned) == 0 {
-			return nil, false, fmt.Errorf("%w: no choice provided for %q", runstate.ErrDecisionChoiceInvalid, phaseID)
-		}
-		if rt == workflowdef.FeedbackResponseSingleChoice && len(cleaned) != 1 {
-			return nil, false, fmt.Errorf("%w: single_choice phase %q expects exactly one choice", runstate.ErrDecisionChoiceInvalid, phaseID)
-		}
-		for _, c := range cleaned {
-			if !workflowdef.OptionDeclared(options, c) && !allowOther {
-				return nil, false, fmt.Errorf("%w: %q not in phase options", runstate.ErrDecisionChoiceInvalid, c)
-			}
+		var err error
+		if cleaned, err = cleanDecisionChoices(phaseID, rt, pending.Options, pending.AllowOther, choices); err != nil {
+			return nil, false, err
 		}
 		if rt == workflowdef.FeedbackResponseMultiChoice {
 			vars = runstate.SetDecisionChoices(vars, phaseID, cleaned, comment)
@@ -443,4 +415,27 @@ func (m *Feedback) NotifyPhasePending(ctx context.Context, sessionID, phaseID st
 	if m != nil && m.OnFeedbackPending != nil {
 		m.OnFeedbackPending(ctx, sessionID, phaseID)
 	}
+}
+
+// cleanDecisionChoices drops blank choices and checks the rest against the
+// response type and declared options.
+func cleanDecisionChoices(phaseID string, rt workflowdef.FeedbackResponseType, options []string, allowOther bool, choices []string) ([]string, error) {
+	cleaned := make([]string, 0, len(choices))
+	for _, c := range choices {
+		if c = strings.TrimSpace(c); c != "" {
+			cleaned = append(cleaned, c)
+		}
+	}
+	if len(cleaned) == 0 {
+		return nil, fmt.Errorf("%w: no choice provided for %q", runstate.ErrDecisionChoiceInvalid, phaseID)
+	}
+	if rt == workflowdef.FeedbackResponseSingleChoice && len(cleaned) != 1 {
+		return nil, fmt.Errorf("%w: single_choice phase %q expects exactly one choice", runstate.ErrDecisionChoiceInvalid, phaseID)
+	}
+	for _, c := range cleaned {
+		if !workflowdef.OptionDeclared(options, c) && !allowOther {
+			return nil, fmt.Errorf("%w: %q not in phase options", runstate.ErrDecisionChoiceInvalid, c)
+		}
+	}
+	return cleaned, nil
 }

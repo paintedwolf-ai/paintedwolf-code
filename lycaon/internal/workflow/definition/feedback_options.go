@@ -2,8 +2,9 @@ package definition
 
 import "strings"
 
-// OptionDeclared reports whether choice names one of the declared options.
-// Option identity ignores case and surrounding space.
+// OptionDeclared is the one option equality for workflow choice prompts:
+// answer validation, reject matching and reject_options load validation all
+// call it. Option identity ignores case and surrounding space.
 func OptionDeclared(options []string, choice string) bool {
 	choice = strings.TrimSpace(choice)
 	for _, o := range options {
@@ -14,8 +15,8 @@ func OptionDeclared(options []string, choice string) bool {
 	return false
 }
 
-// RejectsAnswer reports whether an answer of the given choices declines the
-// phase: exactly one choice, naming a declared reject option.
+// RejectsAnswer is the one rule for a declined decision: exactly one choice,
+// naming a declared reject option. The answer's words carry no meaning.
 func (p UserFeedbackPrompt) RejectsAnswer(choices []string) bool {
 	return len(choices) == 1 && OptionDeclared(p.RejectOptions, choices[0])
 }

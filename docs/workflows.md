@@ -256,7 +256,7 @@ A phase that creates or revises the document declares `blueprint_write: true`, a
 
 Workflow feedback is a durable run variable and transcript boundary. `ask_user` uses the same explicit-answer principle: a parked request resumes with a structured tool result, not by interpreting later prose.
 
-A choice prompt (`request_user_feedback` with `response_type: single_choice` or `multi_choice`) may declare `reject_options`, each one of its `options`. An answer that is exactly one choice naming a reject option declines the phase: the host does not advance on it, and `controls.on_decision_reject` pauses or cancels the run when declared. No other answer declines, whatever its words, including free text under `allow_other` and an answer with several choices.
+A choice prompt may declare `reject_options`, each one of its `options` (grammar: `userFeedbackYAML` in [`manifest_yaml_types.go`](../lycaon/internal/workflow/definition/manifest_yaml_types.go)). Whether an answer declines the phase is decided only by `RejectsAnswer` in [`feedback_options.go`](../lycaon/internal/workflow/definition/feedback_options.go), never by the answer's words; a declined phase does not advance, and `controls.on_decision_reject` pauses or cancels the run when declared.
 
 `human_approval` is always bound to the run's Blueprint and the exact reviewed digest. It becomes ready only when the phase's prerequisite work is complete and the Blueprint contains material authored content. The document remains `status: draft` while awaiting review; approval, implementation, and completion are host-set lifecycle state, not claims the model may grant itself.
 
