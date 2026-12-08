@@ -83,7 +83,6 @@ func pairedExecutionReceipt(result *api.ToolResult) bool {
 		result.ToolCallID != "" && len(result.ToolCallID) <= 128 && result.Invocation.ToolCallID == result.ToolCallID && result.Invocation.Tool == result.Tool
 }
 
-// isChangeTool reports a tool whose contract declares the file-change capability.
 // prerequisiteTool is the tool whose completed call clears code's rejection.
 func prerequisiteTool(code string) string {
 	return hintregistry.PropertiesOf(code).PrerequisiteTool

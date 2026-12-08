@@ -208,7 +208,7 @@ func refreshedOperations(operations []executionStateRow, repeated executionState
 func withoutRetiredOperations(operations []executionStateRow, completed executionStateRow) (kept, resolved []executionStateRow) {
 	kept = operations[:0]
 	for _, row := range operations {
-		samePath := isChangeTool(completed.Tool) && isChangeTool(row.Tool) && row.rawPath != "" && row.rawPath == completed.rawPath
+		samePath := toolcontract.ChangesFiles(completed.Tool) && toolcontract.ChangesFiles(row.Tool) && row.rawPath != "" && row.rawPath == completed.rawPath
 		sameOperation := completed.ArgsDigest != "" && row.Tool == completed.Tool && row.ArgsDigest == completed.ArgsDigest
 		sameCommand := row.Tool == toolcontract.ToolCommand && completed.Tool == toolcontract.ToolCommand && row.rawCwd == completed.rawCwd &&
 			(row.Command != "" && row.Command == completed.Command || resolvesExecution(row, completed))

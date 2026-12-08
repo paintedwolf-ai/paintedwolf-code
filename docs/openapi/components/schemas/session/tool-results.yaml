@@ -135,8 +135,8 @@ components:
           description: >
             Quiet-chrome for Den verbose prefs. Host stamps from the policy
             registry (`guard:` emit, advisory/informational/expected_behavior
-            categories, info|warning severity) or a structured reject `code` with
-            no registry row. `benign` hides unless verbose; `normal` stays
+            categories, info|warning severity). A code with no registry row
+            stays `normal`. `benign` hides unless verbose; `normal` stays
             visible (worker_dispatch, SPEC_POSTURE, …).
         dispatch:
           x-go-pointer: true
