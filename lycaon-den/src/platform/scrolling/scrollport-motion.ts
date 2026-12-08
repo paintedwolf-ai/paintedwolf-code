@@ -470,7 +470,7 @@ class ScrollportMotion {
       void this.viewport.offsetHeight;
       // Native layout can clamp or reject an absolute write without emitting a scroll event.
       let landedY = this.viewport.scrollTop;
-      if (holdsTarget && !relative && axis === "y" && this.pendingCorrectionLease && landedY < nextY - SCROLL_EPSILON_PX) {
+      if (holdsTarget && axis === "y" && this.pendingCorrectionLease && landedY < nextY - SCROLL_EPSILON_PX) {
         // The write's reflow landed a contraction the held extent was not sized for, so it
         // is sized again against the laid-out content and the target placed once more.
         this.extent.invalidateGeometry();
