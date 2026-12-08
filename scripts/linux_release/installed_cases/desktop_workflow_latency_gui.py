@@ -21,7 +21,7 @@ import tempfile
 import time
 
 from .app import InstalledApp
-from .desktop_ui import interactive_window
+from .desktop_ui import DesktopUI, interactive_window
 from .provider import ProviderFixture
 from .records import CaseFailed
 from .security_boundary import successful_invocation
@@ -38,8 +38,35 @@ MODEL_REQUESTS_PER_TURN = 2
 UTILITY_REQUESTS_PER_TURN = 1
 OPEN_CAUSES = {
     "session.prepare": ("redundant-provider-discovery", "polling-instead-of-events", "blocking-waits"),
-    "prompt.settle": ("polling-instead-of-events", "extra-transcript-renders", "blocking-waits"),
+    "prompt.settle": ("polling-instead-of-events", "transcript-renders-before-settle", "blocking-waits"),
 }
+
+
+TRANSCRIPT = "Conversation"
+SETTLE_POLLS = 3
+POLL_SECONDS = 0.25
+
+
+def _transcript_identities(app) -> list[set] | None:
+    """Accessible objects of the conversation log over settled polls; None when identity is unknown."""
+    from .parallel.gui import AtspiSurface
+
+    polls = []
+    with DesktopUI(app) as ui:
+        surface = AtspiSurface(ui)
+        for index in range(SETTLE_POLLS):
+            current = surface.identities(TRANSCRIPT, bool)
+            if current is None:
+                return None
+            polls.append(current)
+            if index < SETTLE_POLLS - 1:
+                time.sleep(POLL_SECONDS)
+    return polls if any(polls) else None
+
+
+def _rerendered(polls: list[set]) -> int:
+    """Objects a later poll no longer holds: a settled transcript only adds objects."""
+    return sum(len(earlier - later) for index, earlier in enumerate(polls) for later in polls[index + 1:])
 
 
 def _provider_work(provider, since: dict | None = None) -> dict:
@@ -93,6 +120,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
     witnesses: list[dict] = []
     turn_work: list[dict] = []
     prepare_work: list[dict] = []
+    transcript_objects: list[int | None] = []
     failures: list[dict] = []
     window: dict | None = None
     via_gui = True
@@ -149,6 +177,12 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
                                     })
                                     break
                                 witnesses.append(dict(turn.observations))
+                                if via_gui:
+                                    polls = _transcript_identities(app)
+                                    transcript_objects.append(None if polls is None else len(set().union(*polls)))
+                                    if polls is not None and _rerendered(polls):
+                                        failures.append({"analog": "prompt.settle.transcript-rerendered",
+                                                         "sample_index": index, "dropped": _rerendered(polls)})
                             work = _provider_work(provider, since=prepared)
                             turn_work.append(work)
                             if (work["model_requests"] != MODEL_REQUESTS_PER_TURN or work["completed_requests"] != 1
@@ -199,6 +233,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
         "samples_ms": samples,
         "turn_work": turn_work,
         "prepare_work": prepare_work,
+        "transcript_objects": transcript_objects,
         "open_causes": OPEN_CAUSES,
         "witnesses": witnesses,
         "failures": failures,

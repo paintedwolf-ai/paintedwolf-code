@@ -111,6 +111,9 @@ class _FakeTurn:
 
 
 class WorkflowLatencyGuiTests(unittest.TestCase):
+    # The conversation log's objects over settled polls: the reply may still be added.
+    transcript = (("/m/1", "/m/2"), ("/m/1", "/m/2", "/m/3"), ("/m/1", "/m/2", "/m/3"))
+
     def _execute(
         self,
         root: Path,
@@ -143,6 +146,7 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             mock.patch.object(performance.platform, "machine", return_value="x86_64"),
             mock.patch.object(wlg, "InstalledApp", return_value=app),
             mock.patch.object(wlg, "ProviderFixture", _FakeProvider),
+            mock.patch.object(wlg, "_transcript_identities", side_effect=lambda _app: [set(p) for p in self.transcript]),
             window_mock,
             mock.patch.object(
                 wlg,
@@ -222,6 +226,17 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             res, doc, _ = self._execute(Path(tmp), step_sec=0.05)
         self.assertEqual(res["status"], "failed")
         self.assertEqual(doc["observations"]["failures"][0]["utility_requests"], 2)
+
+    def test_a_transcript_object_replaced_after_settle_fails_the_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, doc, _ = self._execute(Path(tmp) / "kept", step_sec=0.05)
+            self.assertEqual(doc["observations"]["failures"], [])
+            self.assertEqual(doc["observations"]["transcript_objects"], [3, 3, 3])
+            with mock.patch.object(self, "transcript", (("/m/1", "/m/2"), ("/m/1", "/m/9"), ("/m/1", "/m/9"))):
+                res, doc, _ = self._execute(Path(tmp) / "remounted", step_sec=0.05)
+        self.assertEqual(res["status"], "failed")
+        self.assertEqual(doc["observations"]["failures"][0],
+                         {"analog": "prompt.settle.transcript-rerendered", "sample_index": 0, "dropped": 2})
 
     def test_requests_while_the_session_is_prepared_are_recorded_apart_from_the_turn(self):
         with tempfile.TemporaryDirectory() as tmp, \
