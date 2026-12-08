@@ -134,3 +134,32 @@ func TestDiscoveryCacheReturnsCachedFailure(t *testing.T) {
 		t.Fatalf("get = (%v, %v, %v), want cached failure", models, gotErr, ok)
 	}
 }
+
+func TestDiscoverySuccessStaysValidUntilInvalidated(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	c := NewCache(func() time.Time { return now })
+	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
+	var calls atomic.Int32
+	fetch := func(context.Context) ([]modelinfo.Entry, error) {
+		calls.Add(1)
+		return []modelinfo.Entry{{ID: "model"}}, nil
+	}
+	const key = "provider\x00generation"
+	_, err := c.Load(t.Context(), key, fetch)
+	testutil.FailErr(t, "initial discovery", err)
+	now = now.Add(24 * time.Hour)
+	if _, present, valid, _ := c.Snapshot(key); !present || !valid {
+		t.Fatalf("successful catalog present=%v valid=%v after time passed", present, valid)
+	}
+	_, err = c.Load(t.Context(), key, fetch)
+	testutil.FailErr(t, "read valid catalog", err)
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("fetches = %d after time passed, want 1", got)
+	}
+	c.Invalidate("provider")
+	_, err = c.Load(t.Context(), key, fetch)
+	testutil.FailErr(t, "discovery after invalidation", err)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("fetches = %d after invalidation, want 2", got)
+	}
+}
