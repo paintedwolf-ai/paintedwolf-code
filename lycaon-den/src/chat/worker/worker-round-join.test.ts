@@ -12,6 +12,7 @@ const job = (id: string, round: number): WorkerTask => ({
   id, round, worker_record_id: "rec-1", agent_type: "implement", status: "complete", brief: "Standing brief", created_at: AT,
 });
 const jobs = [job("job-1", 1), job("job-2", 2), job("job-3", 3)];
+const worker = { ...jobs[2]!, brief: "Worker brief" };
 const rounds: WorkerHistoryRound[] = [
   { ordinal: 1, worker_id: "job-1", created_at: AT, worker_summary: { worker_id: "job-1", agent_type: "implement", status: "complete", envelope: "", grounding: grounding("r1") } },
   { ordinal: 2, worker_id: "job-2", instruction_first_seq: 2, instruction_last_seq: 3, created_at: AT,
@@ -38,7 +39,7 @@ function joined(input: Parameters<typeof workerRoundJoin>[0]) {
 
 describe("workerRoundJoin", () => {
   it("joins each job to its own round whatever order rounds, messages and jobs arrive in", () => {
-    const expected = joined({ rounds, messages, jobs });
+    const expected = joined({ rounds, messages, jobs, worker });
     expect(expected).toEqual([
       { text: "Standing brief", grounding: rounds[0]!.worker_summary!.grounding },
       { text: "Second round\n\nand its follow-up", grounding: rounds[1]!.worker_summary!.grounding },
@@ -47,21 +48,29 @@ describe("workerRoundJoin", () => {
     ]);
     for (const roundOrder of permutations(rounds)) {
       for (const messageOrder of [messages, [...messages].reverse()]) {
-        expect(joined({ rounds: roundOrder, messages: messageOrder, jobs: [...jobs].reverse() })).toEqual(expected);
+        expect(joined({ rounds: roundOrder, messages: messageOrder, jobs: [...jobs].reverse(), worker })).toEqual(expected);
       }
     }
   });
 
   it("knows a first round starts from the brief before its round loads, and a later one does not", () => {
-    const join = workerRoundJoin({ rounds: [], messages: [], jobs });
+    const join = workerRoundJoin({ rounds: [], messages: [], jobs, worker });
     expect(join.assignmentText("job-1")).toBe("Standing brief");
     expect(join.assignmentText("job-2")).toBeUndefined();
     expect(join.assignmentText(undefined)).toBeUndefined();
     expect(join.roundGrounding("job-1")).toBeUndefined();
   });
 
+  it("takes a known round's brief from its worker when the round's job row is not loaded", () => {
+    const join = workerRoundJoin({ rounds, messages, jobs: [], worker });
+    expect(join.assignmentText("job-1")).toBe("Worker brief");
+    // Rounds with an instruction never fall back to the brief.
+    expect(join.assignmentText("job-2")).toBe("Second round\n\nand its follow-up");
+    expect(join.assignmentText("job-unknown")).toBeUndefined();
+  });
+
   it("never joins by worker record or name", () => {
-    const join = workerRoundJoin({ rounds, messages, jobs });
+    const join = workerRoundJoin({ rounds, messages, jobs, worker });
     expect(join.assignmentText("rec-1")).toBeUndefined();
     expect(join.roundGrounding("rec-1")).toBeUndefined();
   });

@@ -22,6 +22,8 @@ export function workerRoundJoin(input: {
   rounds: readonly WorkerHistoryRound[];
   messages: readonly WorkerHistoryMessage[];
   jobs: readonly WorkerTask[];
+  /** The worker every round belongs to; its brief stands in for a round whose job row is not loaded. */
+  worker: WorkerTask;
 }): WorkerRoundJoin {
   const roundByJob = new Map<string, WorkerHistoryRound>();
   for (const round of input.rounds) {
@@ -56,7 +58,8 @@ export function workerRoundJoin(input: {
       if (round?.instruction_first_seq != null) return instruction(round);
       // Without its round, only a first round is known to start from the brief.
       if (!round && (job?.round ?? 1) > 1) return undefined;
-      const brief = job ? workerDispatchBrief(job) : "";
+      const source = job ?? (round ? input.worker : undefined);
+      const brief = source ? workerDispatchBrief(source) : "";
       return brief || undefined;
     },
     roundGrounding(jobId) {

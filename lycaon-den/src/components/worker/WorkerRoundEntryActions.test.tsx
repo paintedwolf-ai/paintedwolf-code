@@ -195,15 +195,16 @@ describe("Worker drawer sections across worker states", () => {
   it("keeps the sections in order with no envelope text for every job status, round status and reviewer", async () => {
     for (const { status, summaryStatus } of states) {
       for (const { agentType, reviewOf } of agents) {
-        const base = round(1);
-        const job = round(1, {
+        // The drawer shows a later round; the first round's job row is not loaded.
+        const base = round(2);
+        const job = round(2, {
           status,
           review_of: reviewOf,
           worker_summary: { ...base.worker_summary!, agent_type: agentType, status: summaryStatus, review_of: reviewOf },
         });
         const worker = liveWorker(job, { status, agent_type: agentType, review_of: reviewOf });
-        const view = renderDrawer(worker, history([job], agentType));
-        await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(1));
+        const view = renderDrawer(worker, history([round(1), job], agentType));
+        await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(2));
         const label = `${agentType} ${status} ${summaryStatus}`;
         const pane = view.container.querySelector(".den-worker-transcript-pane")!;
         expect([...pane.children].map((child) => (child as HTMLElement).dataset.section), label).toEqual([

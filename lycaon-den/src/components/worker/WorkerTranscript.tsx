@@ -72,7 +72,7 @@ type WorkerTranscriptPaneProps = {
   selectedJobId: Accessor<string>;
   onRoundsChange: (rounds: readonly WorkerHistoryRound[]) => void;
   onHistoryMessagesChange: (messages: readonly WorkerHistoryMessage[]) => void;
-  roundJoin: Accessor<WorkerRoundJoin>;
+  roundJoin: Accessor<WorkerRoundJoin | undefined>;
   summaryMeta: Accessor<WorkerSummaryMeta | undefined>;
   onOpenEvidence: (round: WorkerHistoryRound) => void;
   evidenceHighlight: Accessor<boolean>;
@@ -282,9 +282,12 @@ export function WorkerTranscript(props: Props) {
     setSelectedRoundOrdinal(undefined);
   });
 
-  const roundJoin = createMemo(() =>
-    workerRoundJoin({ rounds: rounds(), messages: historyMessages(), jobs: [...props.workers, ...props.appStore.state.workers] }),
-  );
+  const roundJoin = createMemo(() => {
+    const row = worker();
+    return row
+      ? workerRoundJoin({ rounds: rounds(), messages: historyMessages(), jobs: [...props.workers, ...props.appStore.state.workers], worker: row })
+      : undefined;
+  });
 
   const selectedRound = createMemo<WorkerHistoryRound | undefined>(() => {
     const list = rounds();
@@ -333,7 +336,7 @@ export function WorkerTranscript(props: Props) {
     const row = worker();
     if (!row) return "";
     const firstJob = rounds().find((round) => round.ordinal === 1)?.worker_id ?? row.id;
-    return roundJoin().assignmentText(firstJob) ?? "";
+    return roundJoin()?.assignmentText(firstJob) ?? "";
   });
 
   const dispatchParams = createMemo(() => {

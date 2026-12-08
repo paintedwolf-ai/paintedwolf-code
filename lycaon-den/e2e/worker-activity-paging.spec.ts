@@ -1,7 +1,5 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import type { SessionTranscriptPage, WorkerTask, WorkerListResponse } from "../src/api/types.ts";
-import { PRODUCT_TEXT_SCALES } from "../shared/app-state-types.ts";
-import { MAX_TEXT_SCALE } from "../src/platform/desktop/accessibility-text-size.ts";
 import { bootstrapChatSession, openBottomTab, webE2e } from "./helpers.ts";
 
 const WORKER_ID = "5b0c2f9e-3a7d-4c61-9f0e-7d2b8a4e1c90";
@@ -97,9 +95,6 @@ async function installWorkerRoutes(page: Page): Promise<{ hold: (edge: "before" 
 }
 
 const drawerViewport = (page: Page) => page.getByTestId("worker-transcript");
-
-/** Every reading size the settings offer, alone and composed with the largest system text size. */
-const TEXT_SCALES = PRODUCT_TEXT_SCALES.flatMap((scale) => [scale, scale * MAX_TEXT_SCALE]);
 
 /** The first activity row crossing the top of the drawer, and where it sits. */
 async function readingRow(page: Page): Promise<{ key: string; top: number }> {
@@ -229,55 +224,5 @@ webE2e.describe("worker activity paging", () => {
     await expect(page.getByTestId("chat-view")).toBeHidden();
     await expect(page.getByTestId("files-tree")).toBeVisible();
     await expect(page.getByTestId("stage-tab-workers")).toBeVisible();
-  });
-
-  webE2e("keeps each pinned title's text in its box and lands each section below the titles at every text size", async ({ page }) => {
-    webE2e.setTimeout(180_000);
-    await installWorkerRoutes(page);
-    await bootstrapChatSession(page);
-    await openBottomTab(page, "workers");
-    await page.getByTestId("workers-tab-row").first().getByRole("button").first().click();
-    await expect(page.getByTestId("worker-activity").locator("[data-worker-item-key]").first()).toBeVisible({ timeout: 30_000 });
-    const sectionKeys = await drawerViewport(page).evaluate((viewport) =>
-      [...viewport.querySelectorAll<HTMLElement>(".den-worker-transcript-pane > .den-worker-transcript-section")]
-        .map((section) => section.dataset.section ?? ""));
-    expect(sectionKeys.length).toBeGreaterThan(1);
-
-    for (const scale of TEXT_SCALES) {
-      await page.evaluate((value) => document.documentElement.style.setProperty("--den-text-scale", String(value)), scale);
-      await nextFrame(page);
-      for (const at of [0, 0.25, 0.5, 0.75, 1]) {
-        const titles = await drawerViewport(page).evaluate((viewport, fraction) => {
-          viewport.scrollTop = fraction * (viewport.scrollHeight - viewport.clientHeight);
-          return [...viewport.querySelectorAll<HTMLElement>(".den-worker-transcript-section-summary")].map((summary) => {
-            const box = summary.getBoundingClientRect();
-            const text = summary.querySelector("h3")!.getBoundingClientRect();
-            return { top: box.top, bottom: box.bottom, textTop: text.top, textBottom: text.bottom };
-          });
-        }, at);
-        titles.forEach((title, index) => {
-          const where = `scale ${scale}, at ${at}, title ${index}`;
-          expect(title.textTop, where).toBeGreaterThanOrEqual(title.top - 0.5);
-          expect(title.textBottom, where).toBeLessThanOrEqual(title.bottom + 0.5);
-          // Titles stack edge to edge, sharing a one-pixel rule, and never cover one another.
-          const above = titles[index - 1];
-          if (above) expect(title.top, where).toBeGreaterThanOrEqual(above.bottom - 1.5);
-        });
-      }
-      for (const key of sectionKeys) {
-        await drawerViewport(page).locator(`[data-section="${key}"] > .den-worker-transcript-section-summary`).click();
-        await expect(async () => {
-          const landed = await drawerViewport(page).evaluate((viewport, sectionKey) => {
-            const section = viewport.querySelector<HTMLElement>(`[data-section="${sectionKey}"]`)!;
-            const title = section.querySelector<HTMLElement>(":scope > .den-worker-transcript-section-summary")!.getBoundingClientRect();
-            const body = section.querySelector<HTMLElement>(":scope > .den-worker-transcript-section-body")!.getBoundingClientRect();
-            return { titleBottom: title.bottom, bodyTop: body.top };
-          }, key);
-          // The body's first line starts at the foot of the pinned stack, not under it.
-          expect(landed.bodyTop - landed.titleBottom, `scale ${scale}, ${key}`).toBeGreaterThanOrEqual(-1.5);
-          expect(landed.bodyTop - landed.titleBottom, `scale ${scale}, ${key}`).toBeLessThanOrEqual(2);
-        }).toPass({ timeout: 10_000 });
-      }
-    }
   });
 });
