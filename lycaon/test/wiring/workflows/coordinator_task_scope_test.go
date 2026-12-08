@@ -92,7 +92,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	testutil.FailErr(t, "enqueue write worker", err)
 
 	gc = oar.NewGuardContext()
-	testutil.FailErr(t, "Observe overlapping write", workeradmission.ObserveCoordinatorTaskInFlight(ctx, deps, sess, "task", resolveObservedTask(t, map[string]any{
+	testutil.FailErr(t, "Observe overlapping write", workeradmission.ObserveTaskDispatch(ctx, deps, sess, "task", resolveObservedTask(t, map[string]any{
 		"agent_type": "implementer",
 		"brief":      map[string]any{"goal": "parallel write same area", "done_when": []any{"Return grounded results."}},
 		"scope": map[string]any{

@@ -23,8 +23,9 @@ type WorkerCycleGuardDeps struct {
 	RepoKnownEmpty func(ctx context.Context, workspacePath string) bool
 }
 
-// ObserveCoordinatorTaskInFlight publishes coordinator task guard facts.
-func ObserveCoordinatorTaskInFlight(
+// ObserveTaskDispatch publishes the requested worker's guard facts for any
+// session that calls task, so the policy never judges the caller's own profile.
+func ObserveTaskDispatch(
 	ctx context.Context,
 	deps WorkerCycleGuardDeps,
 	sess *api.Session,
@@ -32,12 +33,12 @@ func ObserveCoordinatorTaskInFlight(
 	identity TaskIdentity,
 	gc *oar.GuardContext,
 ) error {
-	if gc == nil || strings.TrimSpace(strings.ToLower(toolName)) != "task" || sess == nil || !surface.IsCoordinatorParent(sess) {
+	if gc == nil || strings.TrimSpace(strings.ToLower(toolName)) != "task" || sess == nil {
 		return nil
 	}
 	gc.Invocation.Tool = "task"
 	gc.DeriveToolClassFacts()
-	if deps.PhaseGuardState != nil {
+	if deps.PhaseGuardState != nil && surface.IsCoordinatorParent(sess) {
 		state := deps.PhaseGuardState(ctx, sess.ID)
 		if state.PhaseObligationPending {
 			gc.Session.Phase = state.Phase
