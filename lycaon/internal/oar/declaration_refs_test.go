@@ -27,6 +27,13 @@ profile_map:
     agent.finalize: worker.finalize
     model.input: content.input
   unsupported: [model.output, model.tool_result]
+anchor_stages:
+  tool.pre_invoke: pre_invoke
+  tool.handler: tool_handler
+  tool.post_invoke: post_tool
+  coordinator.post_turn: post_turn
+  worker.finalize: finalize
+  content.input: pre_invoke
 activity_window: 16
 detectors: []
 expression_nodes_max: 256
