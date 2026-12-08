@@ -19,10 +19,10 @@ describe("session-live-stream", () => {
     } as Message));
     const patches: Message[][] = [];
     const store = {
-      state: { workerTranscripts: { worker: { rows } } },
+      state: { workerTranscripts: { child: { rows } } },
       actions: { applyWorkerTranscriptRows: (_id: string, patch: Message[]) => patches.push(patch) },
     } as unknown as AppStore;
-    applyPaintedLiveChunk(store, { sessionId: "child", messageId: "row-999", kind: "worker", workerId: "worker" }, { token: " after" });
+    applyPaintedLiveChunk(store, { sessionId: "child", messageId: "row-999", kind: "worker" }, { token: " after" });
     expect(patches).toHaveLength(1);
     expect(patches[0]).toHaveLength(1);
     expect(patches[0]?.[0]?.content).toBe("before after");
@@ -118,7 +118,7 @@ describe("session-live-stream", () => {
 
   it("applyPaintedLiveChunk ignores a chunk once a worker row has settled", () => {
     const store = createAppStore();
-    store.actions.applyWorkerTranscriptRows("w1", [
+    store.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "a1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
@@ -137,11 +137,10 @@ describe("session-live-stream", () => {
         sessionId: "child-1",
         messageId: "a1",
         kind: "worker",
-        workerId: "w1",
       },
       { token: "stale", tool_calls: [{ id: "tc2", name: "command", args: {} }] },
     );
-    const row = store.state.workerTranscripts["w1"]?.rows?.[0];
+    const row = store.state.workerTranscripts["child-1"]?.rows?.[0];
     expect(row?.content).toBe("final answer");
     expect(row?.tool_calls).toHaveLength(2);
   });
