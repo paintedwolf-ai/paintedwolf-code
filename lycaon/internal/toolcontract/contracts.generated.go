@@ -114,6 +114,152 @@ var compiledContracts = map[string]Contract{
 	"write":                          {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"content"}},
 }
 
+// Tool names with a compiled contract.
+const (
+	ToolAnswerDecision              = "answer_decision"
+	ToolAskUser                     = "ask_user"
+	ToolCapturePage                 = "capture_page"
+	ToolChmod                       = "chmod"
+	ToolChown                       = "chown"
+	ToolCodeRewrite                 = "code_rewrite"
+	ToolCommand                     = "command"
+	ToolCommandOutput               = "command_output"
+	ToolCommandStop                 = "command_stop"
+	ToolCompleteLeg                 = "complete_leg"
+	ToolCopy                        = "copy"
+	ToolDelete                      = "delete"
+	ToolDiff                        = "diff"
+	ToolEdit                        = "edit"
+	ToolExtractArchive              = "extract_archive"
+	ToolFanoutPlan                  = "fanout_plan"
+	ToolFetchUrl                    = "fetch_url"
+	ToolFind                        = "find"
+	ToolGitBlame                    = "git_blame"
+	ToolGitBranches                 = "git_branches"
+	ToolGitCheckout                 = "git_checkout"
+	ToolGitCommit                   = "git_commit"
+	ToolGitCompare                  = "git_compare"
+	ToolGitDiff                     = "git_diff"
+	ToolGitLog                      = "git_log"
+	ToolGitMerge                    = "git_merge"
+	ToolGitRef                      = "git_ref"
+	ToolGitRestore                  = "git_restore"
+	ToolGitShow                     = "git_show"
+	ToolGitStash                    = "git_stash"
+	ToolGitStashList                = "git_stash_list"
+	ToolGitStatus                   = "git_status"
+	ToolGrep                        = "grep"
+	ToolHandoffRelease              = "handoff_release"
+	ToolHandoffReleaseAll           = "handoff_release_all"
+	ToolHandoffReserve              = "handoff_reserve"
+	ToolHeldResult                  = "held_result"
+	ToolHeldStop                    = "held_stop"
+	ToolHttpRequest                 = "http_request"
+	ToolInstructWorker              = "instruct_worker"
+	ToolJq                          = "jq"
+	ToolJqEdit                      = "jq_edit"
+	ToolListDir                     = "list_dir"
+	ToolMeasurePage                 = "measure_page"
+	ToolMessageCoordinator          = "message_coordinator"
+	ToolMkdir                       = "mkdir"
+	ToolMove                        = "move"
+	ToolPackBoard                   = "pack_board"
+	ToolPageAct                     = "page_act"
+	ToolPageClose                   = "page_close"
+	ToolPageOpen                    = "page_open"
+	ToolPageSnapshot                = "page_snapshot"
+	ToolPlanFromBlueprint           = "plan_from_blueprint"
+	ToolPreviewOverlay              = "preview_overlay"
+	ToolProcessList                 = "process_list"
+	ToolProcessSignal               = "process_signal"
+	ToolPromoteOverlay              = "promote_overlay"
+	ToolPython                      = "python"
+	ToolRead                        = "read"
+	ToolReadFindings                = "read_findings"
+	ToolReadReview                  = "read_review"
+	ToolRecall                      = "recall"
+	ToolRecordFinding               = "record_finding"
+	ToolRejectOverlay               = "reject_overlay"
+	ToolRenderView                  = "render_view"
+	ToolReplaceLines                = "replace_lines"
+	ToolRequestDecision             = "request_decision"
+	ToolRequestTools                = "request_tools"
+	ToolRestoreVersion              = "restore_version"
+	ToolScanCompare                 = "scan_compare"
+	ToolScanList                    = "scan_list"
+	ToolScanPack                    = "scan_pack"
+	ToolScanQuery                   = "scan_query"
+	ToolScanSummary                 = "scan_summary"
+	ToolSecretGenerate              = "secret_generate"
+	ToolSecretList                  = "secret_list"
+	ToolSecretRevoke                = "secret_revoke"
+	ToolShelveOverlay               = "shelve_overlay"
+	ToolSkillsRead                  = "skills_read"
+	ToolSourceHistory               = "source_history"
+	ToolStat                        = "stat"
+	ToolStateStart                  = "state_start"
+	ToolSubmitVerdict               = "submit_verdict"
+	ToolSummarize                   = "summarize"
+	ToolSurveyRepo                  = "survey_repo"
+	ToolTask                        = "task"
+	ToolTerminalClose               = "terminal_close"
+	ToolTerminalOpen                = "terminal_open"
+	ToolTerminalRead                = "terminal_read"
+	ToolTerminalSend                = "terminal_send"
+	ToolTerminalSnapshot            = "terminal_snapshot"
+	ToolUpdateProgress              = "update_progress"
+	ToolVerify                      = "verify"
+	ToolViewImage                   = "view_image"
+	ToolViewVideo                   = "view_video"
+	ToolWait                        = "wait"
+	ToolWatch                       = "watch"
+	ToolWatchControl                = "watch_control"
+	ToolWc                          = "wc"
+	ToolWebSearch                   = "web_search"
+	ToolWorkerCancel                = "worker_cancel"
+	ToolWorkerHistory               = "worker_history"
+	ToolWorkflowAdvance             = "workflow_advance"
+	ToolWorkflowCatalogSummaries    = "workflow_catalog_summaries"
+	ToolWorkflowCompose             = "workflow_compose"
+	ToolWorkflowComposeFromTemplate = "workflow_compose_from_template"
+	ToolWorkflowPersist             = "workflow_persist"
+	ToolWorkflowTransition          = "workflow_transition"
+	ToolWrite                       = "write"
+)
+
+// Tool classes declared under tool_classes.
+const (
+	ClassDelegation Class = 1 << iota
+	ClassExecutionReceipt
+	ClassPartialFileChange
+	ClassPollsWork
+	ClassProgramExecution
+	ClassPythonExecution
+	ClassResumesWorker
+	ClassStartsWorkerRound
+	ClassTaskDispatch
+)
+
+var compiledClasses = map[string]Class{
+	"answer_decision":     ClassResumesWorker,
+	"code_rewrite":        ClassPartialFileChange,
+	"command":             ClassExecutionReceipt | ClassProgramExecution,
+	"command_output":      ClassExecutionReceipt | ClassPollsWork,
+	"edit":                ClassPartialFileChange,
+	"held_result":         ClassPollsWork,
+	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
+	"jq_edit":             ClassPartialFileChange,
+	"plan_from_blueprint": ClassDelegation,
+	"python":              ClassPythonExecution,
+	"replace_lines":       ClassPartialFileChange,
+	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
+	"terminal_open":       ClassExecutionReceipt,
+	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
+	"terminal_snapshot":   ClassPollsWork,
+	"verify":              ClassExecutionReceipt | ClassProgramExecution,
+	"wait":                ClassPollsWork,
+}
+
 var compiledFamilies = map[string][]string{
 	"command_job": {
 		"command_output",
