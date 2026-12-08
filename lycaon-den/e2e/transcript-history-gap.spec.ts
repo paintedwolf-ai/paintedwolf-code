@@ -314,41 +314,17 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
     await route.continue().catch(() => {});
   });
 
-  const t0 = Date.now();
-  await page.addInitScript(() => {
-    const original = window.fetch.bind(window);
-    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes("/messages")) console.log(`[hg] fetch ${url.replace(/^.*\/v1\//, "")}`);
-      return original(input, init);
-    };
-  });
-  await page.route((url) => url.pathname.includes("/messages"), async (route) => {
-    console.log(`[hg-trace] +${Date.now() - t0}ms route ready=${readyToScroll} released=${released} ${route.request().url().replace(/^.*\/v1\//, "")}`);
-    await route.fallback();
-  });
-  page.on("request", (req) => { if (req.url().includes("/v1/") && !req.url().includes("/events")) console.log(`[hg-trace] +${Date.now() - t0}ms request ${req.url().replace(/^.*\/v1\//, "")}`); });
-  page.on("worker", (w) => console.log(`[hg-trace] worker ${w.url()}`));
-  page.on("response", async (res) => {
-    if (!res.url().includes(`/v1/sessions/${sessionId}`) || res.request().method() !== "GET") return;
-    try {
-      const body = await res.json() as { messages?: { id: string; ord?: number }[]; transcript?: { messages?: { id: string; ord?: number }[]; before_cursor?: string } };
-      const list = body.messages ?? body.transcript?.messages;
-      const n = list?.length;
-      const tr = (body as { transcript?: Record<string, unknown> }).transcript;
-      if (tr) console.log(`[hg-trace] transcript keys=${Object.keys(tr).join(",")} watermark=${String(tr.watermark)} bounds=${JSON.stringify(tr.ord_bounds)} turn_loads=${JSON.stringify(tr.turn_loads).slice(0, 600)} turn_clocks=${JSON.stringify(tr.turn_clocks).slice(0, 300)} lastseq=${String((list ?? []).at(-1) && (list!.at(-1) as { seq?: number }).seq)}`);
-      if (list?.length) console.log(`[hg-trace] first=${list[0]!.id}@${list[0]!.ord} idx=${base.findIndex((b) => b.id === list[0]!.id)} b56=${base[56]!.id} b60=${base[60]!.id} keys=${Object.keys(body).join(",")}`);
-      console.log(`[hg-trace] +${Date.now() - t0}ms response ${res.url().replace(/^.*\/v1\//, "")} messages=${n} before=${Boolean(body.transcript?.before_cursor)}`);
-    } catch { /* not json */ }
-  });
-  page.on("console", (m) => { if (m.text().includes("[hg]") || m.text().includes("paging")) console.log(`[hg-trace] console ${m.text().slice(0, 300)}`); });
+  // An open page streams the seeded rows into its persisted session snapshot, which the
+  // next load restores ahead of the host's tail. Seeding while no page is open makes the
+  // host's hundred-row tail the only resident history.
+  const sessionUrl = page.url();
+  await page.goto("about:blank");
   await apiSeedSessionTranscript(page.request, sessionId, rows);
-  await page.reload();
+  await page.goto(sessionUrl);
   await expect(liveChatStage(page).getByText("Step 160.", { exact: true })).toBeVisible({ timeout: 30_000 });
   // The transcript lays out under the opening veil, which takes the wheel until the workspace reveals.
   await expect(page.getByTestId("shell-workspace-veil")).toHaveAttribute("aria-hidden", "true", { timeout: 30_000 });
   readyToScroll = true;
-  console.log(`[hg-trace] dom rows=${await scroller(page).evaluate((el) => el.querySelectorAll(".transcript-viewport-row[data-msg-id]").length)} scrollHeight=${await scroller(page).evaluate((el) => el.scrollHeight)}`);
 
   const spanRow = scroller(page).locator(`.transcript-viewport-row[data-msg-id="${leadKeyBefore}"]`);
   // Step inside viewport height so the top row enters view without a runway seek.
@@ -359,8 +335,6 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
     const before = await scroller(page).evaluate((el) => el.scrollTop);
     await wheelTranscript(page, -400);
     const after = await scroller(page).evaluate((el) => el.scrollTop);
-    const top = await scroller(page).evaluate((el) => [...el.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]")].slice(0, 2).map((r) => `${r.dataset.msgId}~${(r.textContent ?? "").slice(0, 24)}`).join(","));
-    console.log(`[hg-trace] +${Date.now() - t0}ms wheel ${before}->${after} rows=${top}`);
     if (after <= 0) break;
     stalledSteps = after < before ? 0 : stalledSteps + 1;
     if (stalledSteps >= 3) break;
