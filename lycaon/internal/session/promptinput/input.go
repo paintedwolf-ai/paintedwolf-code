@@ -3,6 +3,7 @@ package promptinput
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -94,16 +95,32 @@ func Coalesce(inputs []Input) Input {
 		Continuation: continuation, AuthorPersonID: author,
 	}
 }
+
+// draftFields are the Input fields a text-only submission may carry and still
+// ride the next-turn draft; any other field the input sets keeps it off.
+var draftFields = api.DeclareFields[Input](api.FieldSet{
+	"Text":           "the draft itself",
+	"SubmissionID":   "the receipt the draft settles",
+	"SubmissionIDs":  "the receipts the draft settles",
+	"AuthorPersonID": "read from the receipt row",
+	"WorkerJobID":    "binds retries of one worker turn",
+	"ModeIntent":     "applies only when the submission is admitted",
+	"Continuation":   "coalesced drafts keep it",
+	"SourceContext":  "a view without locations is ambient; locations are checked first",
+})
+
+// RidesQueue reports a text-only input that can ride the next-turn draft.
 func (in Input) RidesQueue() bool {
-	return strings.TrimSpace(in.Text) != "" &&
-		len(in.ArtifactIDs) == 0 &&
-		len(in.ContentParts) == 0 &&
-		(in.SourceContext == nil || len(in.SourceContext.Locations) == 0) &&
-		strings.TrimSpace(in.ToolProfile) == "" &&
-		strings.TrimSpace(in.WritePinRootID) == "" &&
-		len(in.WritePinGlobs) == 0 &&
-		in.RecoveryContinuationID == "" && in.HostSignal == nil &&
-		!in.ProseFinish && in.Recovery == nil
+	if strings.TrimSpace(in.Text) == "" || in.SourceContext != nil && len(in.SourceContext.Locations) > 0 {
+		return false
+	}
+	v := reflect.ValueOf(in)
+	for i := range v.NumField() {
+		if !draftFields.Has(v.Type().Field(i).Name) && !v.Field(i).IsZero() {
+			return false
+		}
+	}
+	return true
 }
 
 // FromSubmission rejects fields the text draft cannot preserve.

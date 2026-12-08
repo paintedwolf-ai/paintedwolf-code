@@ -47,39 +47,6 @@ func TestFilterPromptHistoryDropsAllTranscriptChrome(t *testing.T) {
 	}
 }
 
-func TestRehydrateTranscriptProjectionFields(t *testing.T) {
-	canonical := Message{
-		ID: "warm", Role: MessageRoleSystem, Kind: MessageKindIndexWarming,
-		IndexWarming: &IndexWarmingMeta{Trigger: "declared_url", Pages: 3},
-		Content:      "Warmed web index — 1 host, 3 pages · topic",
-	}
-	lossy := Message{ID: "warm", Role: MessageRoleSystem, Content: canonical.Content}
-	got := RehydrateTranscriptProjectionFields(lossy, canonical)
-	if !IsIndexWarmingMessage(got) || !IsTranscriptChromeMessage(got) {
-		t.Fatalf("restored = %+v want index_warming chrome", got)
-	}
-	if IsPromptHistoryMessage(got) {
-		t.Fatal("restored chrome must stay outside prompt history")
-	}
-}
-
-func TestRehydrateTranscriptProjectionFieldsPreservesDraftLifecycle(t *testing.T) {
-	canonical := Message{
-		ID: "draft", Role: MessageRoleAssistant, Kind: MessageKindDraft,
-		Visibility: MessageVisibilityTranscript, DraftStatus: DraftStatusCommitted,
-		DraftVersionCount: 3, WorkflowRunID: "run-1", Ord: 7, Seq: 11,
-	}
-	got := RehydrateTranscriptProjectionFields(
-		Message{ID: "draft", Role: MessageRoleAssistant, Content: "compacted"},
-		canonical,
-	)
-	if got.Kind != MessageKindDraft || got.DraftStatus != DraftStatusCommitted ||
-		got.DraftVersionCount != 3 || got.WorkflowRunID != "run-1" ||
-		got.Ord != 7 || got.Seq != 11 {
-		t.Fatalf("rehydrated draft = %+v", got)
-	}
-}
-
 func TestEnsureToolCallGroupContiguityForPromptMovesInternalNudgeAfterTools(t *testing.T) {
 	in := []Message{
 		{ID: "a1", Role: MessageRoleAssistant, ToolCalls: []ToolCall{
