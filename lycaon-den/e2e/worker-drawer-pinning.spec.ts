@@ -95,22 +95,25 @@ webE2e.describe("worker drawer pinned titles", () => {
     for (const scale of TEXT_SCALES) {
       await page.evaluate((value) => document.documentElement.style.setProperty("--den-text-scale", String(value)), scale);
       for (const at of [0, 0.25, 0.5, 0.75, 1]) {
-        const titles = await drawerViewport(page).evaluate((viewport, fraction) => {
-          viewport.scrollTop = fraction * (viewport.scrollHeight - viewport.clientHeight);
-          return [...viewport.querySelectorAll<HTMLElement>(".den-worker-transcript-section-summary")].map((summary) => {
-            const box = summary.getBoundingClientRect();
-            const text = summary.querySelector("h3")!.getBoundingClientRect();
-            return { top: box.top, bottom: box.bottom, textTop: text.top, textBottom: text.bottom };
+        // A section glide still landing from the previous scale moves the titles, so read once it settles.
+        await expect(async () => {
+          const titles = await drawerViewport(page).evaluate((viewport, fraction) => {
+            viewport.scrollTop = fraction * (viewport.scrollHeight - viewport.clientHeight);
+            return [...viewport.querySelectorAll<HTMLElement>(".den-worker-transcript-section-summary")].map((summary) => {
+              const box = summary.getBoundingClientRect();
+              const text = summary.querySelector("h3")!.getBoundingClientRect();
+              return { top: box.top, bottom: box.bottom, textTop: text.top, textBottom: text.bottom };
+            });
+          }, at);
+          titles.forEach((title, index) => {
+            const where = `scale ${scale}, at ${at}, title ${index}`;
+            expect(title.textTop, where).toBeGreaterThanOrEqual(title.top - 0.5);
+            expect(title.textBottom, where).toBeLessThanOrEqual(title.bottom + 0.5);
+            // Titles stack edge to edge, sharing a one-pixel rule, and never cover one another.
+            const above = titles[index - 1];
+            if (above) expect(title.top, where).toBeGreaterThanOrEqual(above.bottom - 1.5);
           });
-        }, at);
-        titles.forEach((title, index) => {
-          const where = `scale ${scale}, at ${at}, title ${index}`;
-          expect(title.textTop, where).toBeGreaterThanOrEqual(title.top - 0.5);
-          expect(title.textBottom, where).toBeLessThanOrEqual(title.bottom + 0.5);
-          // Titles stack edge to edge, sharing a one-pixel rule, and never cover one another.
-          const above = titles[index - 1];
-          if (above) expect(title.top, where).toBeGreaterThanOrEqual(above.bottom - 1.5);
-        });
+        }).toPass({ timeout: 10_000 });
       }
       for (const key of sectionKeys) {
         await drawerViewport(page).locator(`[data-section="${key}"] > .den-worker-transcript-section-summary`).click();
