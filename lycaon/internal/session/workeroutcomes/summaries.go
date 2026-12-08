@@ -54,16 +54,9 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		summary = strings.TrimSpace(in.Summary)
 	}
 	hintCode := strings.TrimSpace(in.HintCode)
-	status := strings.TrimSpace(in.Status)
-	if status == "" && report.LegStatus != "" {
-		status = workercloseout.StateFromLegStatus(report.LegStatus)
-	}
-	if status == "" {
-		if summary != "" {
-			status = string(api.WorkerSummaryStatusComplete)
-		} else {
-			status = string(api.WorkerSummaryStatusPartial)
-		}
+	status, err := declaredSummaryStatus(in.Status, report.LegStatus)
+	if err != nil {
+		return "", err
 	}
 	parent, err := m.sessionStore.Get(ctx, parentID)
 	if err != nil {
@@ -116,6 +109,22 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		input: in, task: task, childMessages: childMessages, report: report, proof: proof,
 		summary: summary, hintCode: hintCode, status: status, body: body,
 	})
+}
+
+// declaredSummaryStatus reads the settlement status from the declared status,
+// else from the report's leg status. Summary text never decides it.
+func declaredSummaryStatus(declared, legStatus string) (string, error) {
+	declared = strings.TrimSpace(declared)
+	if declared != "" {
+		if _, ok := api.ParseWorkerSummaryStatus(declared); !ok {
+			return "", fmt.Errorf("worker summary status %q is not a settlement status", declared)
+		}
+		return declared, nil
+	}
+	if status := workercloseout.StateFromLegStatus(legStatus); status != "" {
+		return status, nil
+	}
+	return "", fmt.Errorf("worker summary declares no status")
 }
 
 func (m *Summaries) completeWorkerSummary(

@@ -124,6 +124,8 @@ Three closed vocabularies describe one worker. The worker's own verdict on its a
 | A decision is required before the assignment can continue | `needs_decision` / `held` | suspension, not settlement: the job and workspace are preserved |
 | The run could not settle, or was stopped | `failed` / `canceled` | preserve the trace; the coordinator decides retry, replace, or discard |
 
+A result must declare one of these statuses when it settles. The queue records a result without one as `failed` with `WORKER_RESULT_STATUS_MISSING`, keeping only host-observed changes; neither the queue nor the parent card derives a status from the summary text.
+
 `ResolveWorkerSummaryStatus` (`internal/session/overlay_promote.go`) rewrites a `complete` report to `open` whenever the overlay is still open or awaiting promote, so a worker that did everything right reads as `open` until integration. `api.WorkerSummaryLegSucceeded` treats `complete` and `open` as the two success states, which keeps an unpromoted overlay out of the failure bucket.
 
 ## Bounded summary
