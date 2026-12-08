@@ -408,7 +408,7 @@ func (h *ua06Harness) toolContext(callID string) tools.ToolContext {
 
 // TestI5OneCardPerCallRandomizedProperty verifies systemic invariant I5
 // ("One tool call raises at most one card before it runs") across the fixed
-// dev-store curl call (iter == 0, evidence.md §1.2) and randomized
+// dev-store curl call (iter == 0) and randomized
 // combinations of write roots, read paths, direct network, known hosts,
 // package installs, host execution, and tool policy asks — checking approve
 // (grant installation and zero in-run cards on pre-approved hops), decline
@@ -448,7 +448,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		)
 
 		if iter == 0 {
-			// Fixed first draw: dev-store curl call (evidence.md §1.2).
+			// Fixed first draw: the dev-store curl call.
 			withToolPolicy = true
 			isHTTP = true
 			withDirectIP = true
