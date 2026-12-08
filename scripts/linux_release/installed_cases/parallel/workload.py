@@ -25,6 +25,8 @@ STEP_SECONDS = 120.0
 SCAN_SECONDS = 600.0
 POLL_SECONDS = 0.1
 OUTLINE_ROWS = 1500
+# Polls after a settled state is first seen; a remount during them shows as a new accessible object.
+SETTLE_POLLS = 3
 
 
 class Surface(Protocol):
@@ -67,6 +69,23 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
             sleep(POLL_SECONDS)
         return None
 
+    def mounts(name: str, match: Callable[[str], bool]) -> int | None:
+        """Distinct accessible objects that carried a settled label; one means it was not remounted.
+
+        Surfaces without object identities (the macOS reference) report None.
+        """
+        sample = getattr(surface, 'identities', None)
+        if sample is None:
+            return None
+        seen: set = set()
+        for _ in range(SETTLE_POLLS):
+            current = sample(name, match)
+            if current is None:
+                return None
+            seen |= current
+            sleep(POLL_SECONDS)
+        return len(seen)
+
     surface.press('Security scanners')
     surface.press('Run full scan')
     scan_requested = clock()
@@ -78,19 +97,26 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
         result['outline'] = surface.outline()
         return result
     result['index_ready_ms'] = (ready - started) * 1000
+    result['index_count_mounts'] = mounts('Project root details', lambda label: bool(INDEXED.match(label)))
+    result['search_rows'], result['search_row_mounts'] = [], []
     surface.press('Search')
     for directory, file in SEARCH_TARGETS:
         wanted = f'file_{file}.py'
         surface.fill_search(f'kind:file module_{directory}/file_{file}.py')
         filled = clock()
         # macOS exposes the file name as its own label; AT-SPI names the whole row ("File file_23.py 2d ago").
-        shown = until(lambda: any(wanted in label.split() for label in surface.labels_within('Search results')),
+        def names_file(label: str, wanted: str = wanted) -> bool:
+            return wanted in label.split()
+        shown = until(lambda: any(names_file(label) for label in surface.labels_within('Search results')),
                       STEP_SECONDS)
         if shown is None:
             result['errors'].append(f'search-result-not-shown:module_{directory}/file_{file}.py')
             result['outline'] = surface.outline()
             return result
         result['search_result_ms'].append((shown - filled) * 1000)
+        rows = getattr(surface, 'rows_within', None)
+        result['search_rows'].append(rows('Search results') if rows else None)
+        result['search_row_mounts'].append(mounts('Search results', names_file))
     surface.press('Security scanners')
     finished = until(lambda: any(scan_finished(label) for label in surface.labels() + surface.labels_within('Stage')),
                      SCAN_SECONDS)

@@ -4,9 +4,17 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from linux_release.installed_cases import parallel_gui, parallel_workload, performance
+from linux_release.installed_cases import performance
+from linux_release.installed_cases.parallel import gui as parallel_gui, workload as parallel_workload
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
+SETTLED = {
+    'index_stores': [{'complete': True, 'files': 2000, 'faults': 0, 'frontier': 0}],
+    'index_count_mounts': 1, 'search_rows': [1] * 5, 'search_row_mounts': [1] * 5,
+    'scan_ledger': {'assessments': [{'target_kind': 'full', 'complete': True, 'required_scanners': ['a', 'b']}],
+                    'scans': [{'scanner_id': 'a', 'status': 'complete', 'attempt': 1, 'replaced': False},
+                              {'scanner_id': 'b', 'status': 'complete', 'attempt': 1, 'replaced': False}]},
+}
 CEILINGS = {'index_ready_ms': 2000.0, 'search_result_ms': 1000.0, 'scan_complete_ms': 24000.0}
 
 
@@ -46,6 +54,15 @@ class FakeDesktop:
     def outline(self):
         return [['AXWindow', self.view or '']]
 
+    def identities(self, name, match):
+        self.samples = getattr(self, 'samples', 0) + 1
+        labels = [label for label in self.labels_within(name) if match(label)]
+        # A remounting surface hands out a new accessible object on every sample.
+        return {f'{name}/{label}/{self.samples if "remount" in self.never else 0}' for label in labels}
+
+    def rows_within(self, name):
+        return sum(1 for label in self.labels_within(name) if label.startswith('File '))
+
     def labels_within(self, name):
         if name == 'Stage' and self.view == 'Security scanners' and 'scan' not in self.never:
             if self.clock() - self.scan_requested >= self.scan_at + 5:
@@ -77,6 +94,22 @@ class WorkloadTests(unittest.TestCase):
         self.assertAlmostEqual(result['scan_complete_ms'], 20000.0)
         self.assertEqual(parallel_workload.summary(result),
                          {'index_ready_ms': 1000.0, 'search_result_ms': 500.0, 'scan_complete_ms': 20000.0})
+
+    def test_settled_states_are_sampled_for_remounts_and_rows(self):
+        result, _ = self.run_workload()
+        self.assertEqual(result['index_count_mounts'], 1)
+        self.assertEqual(result['search_rows'], [2] * 5)
+        self.assertEqual(result['search_row_mounts'], [1] * 5)
+        remounting, _ = self.run_workload(never=('remount',))
+        self.assertEqual(remounting['search_row_mounts'], [parallel_workload.SETTLE_POLLS] * 5)
+
+    def test_a_surface_without_identities_reports_no_mount_counts(self):
+        clock = Clock()
+        desktop = FakeDesktop(clock)
+        plain = MagicMock(wraps=desktop, spec=['press', 'fill_search', 'labels', 'labels_within', 'outline'])
+        result = parallel_workload.measure(plain, clock=clock, sleep=clock.sleep)
+        self.assertEqual((result['index_count_mounts'], result['search_rows'], result['search_row_mounts']),
+                         (None, [None] * 5, [None] * 5))
 
     def test_a_pass_seen_only_after_it_settled_is_timed_when_observed(self):
         clock = Clock()
@@ -273,8 +306,11 @@ class InstalledParallelTests(unittest.TestCase):
                 patch.object(parallel_gui, 'project_for_owned_root', return_value={'project_id': 'p'} if registered else None), \
                 patch.object(parallel_gui.time, 'monotonic', side_effect=[0.0] + [100.0] * 10), \
                 patch.object(parallel_gui.time, 'sleep'), \
-                patch.object(parallel_workload, 'measure', return_value=result):
+                patch.object(parallel_workload, 'measure', return_value=result), \
+                patch.object(parallel_gui, 'scan_ledger', return_value={'assessments': [], 'scans': []}) as ledger, \
+                patch.object(parallel_gui.analogs, 'index_stores', return_value=[]):
             facts = parallel_gui.parallel_samples_gui({'artifact': {}})
+        self.ledger = ledger
         return facts, app, cli
 
     def test_the_installed_cli_opens_the_fixture_and_the_app_is_stopped(self):
@@ -283,6 +319,8 @@ class InstalledParallelTests(unittest.TestCase):
         self.assertTrue(cli.call_args.args[2][1].endswith('/fixture'))
         self.assertEqual(facts['summary'], {'index_ready_ms': 900.0, 'search_result_ms': 400.0, 'scan_complete_ms': 21000.0})
         self.assertEqual(facts['onboarding'], ['Continue'])
+        self.assertEqual((facts['scan_ledger'], facts['index_stores']), ({'assessments': [], 'scans': []}, []))
+        self.assertTrue(str(self.ledger.call_args.args[1]).endswith('/fixture'))
         app.stop.assert_called_once_with()
 
     def test_a_refused_open_fails_and_an_unregistered_project_is_unavailable(self):
@@ -306,13 +344,21 @@ class WorkflowCaseTests(unittest.TestCase):
         self.assertEqual(streams, {'s': b''})
         self.assertEqual([item['metric'] for item in facts['failures']],
                          ['parallel.index_ready_ms', 'parallel.scan_complete_ms', 'parallel.completion'])
-        self.assertEqual(facts['remaining_requirements'], ['Bialy-quality-parity'])
+        self.assertEqual(facts['remaining_requirements'][0], 'Bialy-quality-parity')
+        self.assertNotIn('parallel-index-search-scan', facts['remaining_requirements'])
+        self.assertIn('parallel-analog-unread:scan_ledger', facts['remaining_requirements'])
         self.assertEqual(facts['parallel_index_search_scan']['parallel_limits'], CEILINGS)
 
-    def test_within_ceilings_adds_no_failure(self):
+    def test_within_ceilings_and_analogs_adds_no_failure_and_reads_every_analog(self):
         summary = {'index_ready_ms': 1500.0, 'search_result_ms': 900.0, 'scan_complete_ms': 23000.0}
-        facts, _ = self.compose({'summary': summary, 'errors': []})
+        facts, _ = self.compose({'summary': summary, 'errors': [], **SETTLED})
         self.assertEqual(facts['failures'], [])
+        self.assertEqual(facts['remaining_requirements'], ['Bialy-quality-parity'])
+
+    def test_an_analog_fails_the_case_inside_the_ceilings(self):
+        summary = {'index_ready_ms': 1500.0, 'search_result_ms': 900.0, 'scan_complete_ms': 23000.0}
+        facts, _ = self.compose({'summary': summary, 'errors': [], **SETTLED, 'search_row_mounts': [1, 2, 1, 1, 1]})
+        self.assertEqual(facts['failures'], [{'analog': 'search.result-remounted', 'query': 1, 'mounts': 2}])
 
     def test_an_unavailable_desktop_keeps_the_workflow_results_and_the_requirement(self):
         facts, _ = self.compose(CaseUnavailable('normal-native-control-is-missing-or-ambiguous'))

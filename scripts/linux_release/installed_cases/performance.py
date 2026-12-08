@@ -14,7 +14,8 @@ import time
 
 from .app import InstalledApp, process_identity, session_environment
 from .desktop_workflow_latency_gui import _invocation_succeeded, _open_turn, workflow_samples_gui
-from .parallel_gui import parallel_samples_gui
+from .parallel import analogs as parallel_analogs
+from .parallel.gui import parallel_samples_gui
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
 from .workflow import wait_settled
@@ -454,9 +455,13 @@ def _evaluate_status(observations: dict) -> str:
     return 'passed'
 
 
+# Causes of a slow start with no structured fact yet; the warm ceiling stays in force for them.
+START_OPEN_CAUSES = ('redundant-startup-work', 'polling-instead-of-events', 'blocking-waits')
+
+
 def start_samples(binding: dict) -> tuple[dict, dict]:
     from .desktop_ui import interactive_window
-    timings, windows, engine_ids = [], [], []
+    timings, windows, engine_ids, respawned = [], [], [], []
     streams = {'app-stdout': bytearray(), 'app-stderr': bytearray()}
     for _ in range(SAMPLES):
         app = InstalledApp(binding, timeout=60)
@@ -466,7 +471,15 @@ def start_samples(binding: dict) -> tuple[dict, dict]:
                 window = interactive_window(app)
                 timings.append((time.monotonic() - started) * 1000)
                 windows.append(window)
-                engine_ids.append(app.observations['engine_identity'])
+                engine = app.observations['engine_identity']
+                engine_ids.append(engine)
+                # One engine per launch: the ready engine still serves once the window is interactive.
+                try:
+                    serving = process_identity(engine['pid']) == engine
+                except (OSError, ValueError):
+                    serving = False
+                if not serving:
+                    respawned.append(len(timings) - 1)
         finally:
             app.stop()
             if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
@@ -478,9 +491,11 @@ def start_samples(binding: dict) -> tuple[dict, dict]:
     ceiling = launch_limits()['warm_interactive_ms']
     failures = [{'metric': 'restart.ready', 'sample_index': index, 'measured': value, 'absolute_limit': ceiling}
                 for index, value in enumerate(timings) if value > ceiling]
+    failures.extend({'analog': 'restart.engine-respawned', 'sample_index': index} for index in respawned)
     # A hosted runner cannot reboot; the boot-bound cold launch is judged on a disposable guest.
     return {'measurements_ms': {'restart.ready': distribution(timings)}, 'samples_ms': timings, 'windows': windows,
             'engine_identities': engine_ids, 'cache_state': 'uncontrolled', 'failures': failures,
+            'open_causes': START_OPEN_CAUSES,
             'launch_limits': launch_limits(), 'remaining_requirements': ['boot-bound-cold-launch']}, \
            {key: bytes(value) for key, value in streams.items()}
 
@@ -656,14 +671,20 @@ def workflow_and_parallel_samples(binding: dict) -> tuple[dict, dict]:
             'unavailable': str(error), 'observations': getattr(error, 'observations', None)}
         return observations, streams
     measured = parallel['summary']
+    # A ceiling stays in force while any cause it catches has no analog (decision 271).
     failures = [{'metric': f'parallel.{key}', 'measured': value, 'absolute_limit': ceilings[key]}
                 for key, value in measured.items() if value is None or value > ceilings[key]]
     if parallel['errors']:
         failures.append({'metric': 'parallel.completion', 'errors': parallel['errors']})
-    observations['parallel_index_search_scan'] = {**parallel, 'parallel_limits': ceilings, 'failures': failures}
+    failures.extend(parallel_analogs.judge(parallel))
+    coverage = parallel_analogs.covered(parallel)
+    observations['parallel_index_search_scan'] = {
+        **parallel, 'parallel_limits': ceilings, 'analog_coverage': coverage,
+        'open_causes': parallel_analogs.OPEN_CAUSES, 'failures': failures}
     observations['failures'] = [*(observations.get('failures') or []), *failures]
-    observations['remaining_requirements'] = [item for item in observations['remaining_requirements']
-                                              if item != 'parallel-index-search-scan']
+    remaining = [item for item in observations['remaining_requirements'] if item != 'parallel-index-search-scan']
+    remaining.extend(f'parallel-analog-unread:{name}' for name, read in coverage.items() if not read)
+    observations['remaining_requirements'] = remaining
     return observations, streams
 
 

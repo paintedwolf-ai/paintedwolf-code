@@ -5,13 +5,13 @@ from pathlib import Path
 import tempfile
 import time
 
-from . import parallel_workload
-from .app import InstalledApp
-from .desktop_ui import DesktopUI, interactive_window, retry_inventory
-from .process import run
-from .profile_observer import project_for_owned_root
-from .records import CaseFailed, CaseUnavailable
-from .ui_adapter import dismiss_first_run_gate
+from . import analogs, workload
+from ..app import InstalledApp
+from ..desktop_ui import DesktopUI, interactive_window, retry_inventory
+from ..process import run
+from ..profile_observer import project_for_owned_root, scan_ledger
+from ..records import CaseFailed, CaseUnavailable
+from ..ui_adapter import dismiss_first_run_gate
 
 MAX_NODES = 4096
 
@@ -34,7 +34,7 @@ class AtspiSurface:
         self.ui = ui
 
     def press(self, name: str) -> None:
-        deadline = time.monotonic() + parallel_workload.STEP_SECONDS
+        deadline = time.monotonic() + workload.STEP_SECONDS
         while True:
             try:
                 self.ui.click(name)
@@ -93,7 +93,7 @@ class AtspiSurface:
         rows = []
         for _, window in self.ui.windows():
             pending = [window]
-            while pending and len(rows) < parallel_workload.OUTLINE_ROWS:
+            while pending and len(rows) < workload.OUTLINE_ROWS:
                 node = pending.pop()
                 if node is None:
                     continue
@@ -107,13 +107,40 @@ class AtspiSurface:
                         raise
         return rows
 
-    def labels_within(self, name: str) -> list[str]:
+    def _container(self, name: str):
         for _, window in self.ui.windows():
             for node in self._showing(window):
                 if (node.name or '').strip() == name:
-                    return [label for child in self._showing(node) if child is not node
-                            and (label := self._label(child, True))]
-        return []
+                    return node
+        return None
+
+    def labels_within(self, name: str) -> list[str]:
+        container = self._container(name)
+        if container is None:
+            return []
+        return [label for child in self._showing(container) if child is not container
+                and (label := self._label(child, True))]
+
+    def identities(self, name: str, match) -> set | None:
+        """Accessible object paths under a container whose label matches; None when a path is unknown."""
+        container = self._container(name)
+        if container is None:
+            return set()
+        found = set()
+        for child in self._showing(container):
+            if child is container or not match(self._label(child, True)):
+                continue
+            path = getattr(child, 'path', None)
+            if not isinstance(path, str) or not path:
+                return None
+            found.add(path)
+        return found
+
+    def rows_within(self, name: str) -> int | None:
+        container = self._container(name)
+        if container is None:
+            return None
+        return sum(1 for child in self._showing(container) if str(child.getRoleName()) == 'list item')
 
 
 def parallel_samples_gui(binding: dict) -> dict:
@@ -121,7 +148,7 @@ def parallel_samples_gui(binding: dict) -> dict:
     app = InstalledApp(binding)
     with tempfile.TemporaryDirectory(prefix='pw-perf-parallel-gui-') as directory:
         fixture = Path(directory).resolve() / 'fixture'
-        digest = parallel_workload.write_fixture(fixture)
+        digest = workload.write_fixture(fixture)
         try:
             with app:
                 window = interactive_window(app)
@@ -136,8 +163,11 @@ def parallel_samples_gui(binding: dict) -> dict:
                         raise CaseUnavailable('installed GUI did not register the parallel workload project')
                     time.sleep(0.1)
                 with DesktopUI(app) as ui:
-                    result = parallel_workload.measure(AtspiSurface(ui))
+                    result = workload.measure(AtspiSurface(ui))
+                if not result['errors']:
+                    result['scan_ledger'] = scan_ledger(app, fixture)
+                    result['index_stores'] = analogs.index_stores(Path.home() / '.config/paintedwolf')
         finally:
             app.stop()
-    return {**result, 'summary': parallel_workload.summary(result), 'fixture_sha256': digest,
+    return {**result, 'summary': workload.summary(result), 'fixture_sha256': digest,
             'interactive_window': window, 'onboarding': onboarding, 'app': app.observations}
