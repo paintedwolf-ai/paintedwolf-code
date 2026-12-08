@@ -12,38 +12,36 @@ import { WorkerTranscript } from "./WorkerTranscript.tsx";
 /** Which row component drew which item, and what it was handed. */
 const drawn = vi.hoisted(() => [] as { component: string; key: string; props: Record<string, unknown> }[]);
 
+/** A row stand-in that records what it was handed, outside tracking, and draws nothing. */
+async function recorder<P extends Record<string, unknown>>(component: string, key: (props: P) => string | undefined) {
+  const { untrack } = await import("solid-js");
+  return (props: P) => {
+    untrack(() => drawn.push({ component, key: key(props) ?? "", props }));
+    return null;
+  };
+}
+
 vi.mock("../transcript/AssistantChatTurn.tsx", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../transcript/AssistantChatTurn.tsx")>();
+  const { untrack } = await import("solid-js");
   return {
     AssistantChatTurn: (props: Parameters<typeof actual.AssistantChatTurn>[0]) => {
-      drawn.push({ component: "AssistantChatTurn", key: props.item.key, props });
+      untrack(() => drawn.push({ component: "AssistantChatTurn", key: props.item.key, props }));
       return actual.AssistantChatTurn(props);
     },
   };
 });
-vi.mock("../transcript/UserBubble.tsx", () => ({
-  UserBubble: (props: { entryKey?: string }) => {
-    drawn.push({ component: "UserBubble", key: props.entryKey ?? "", props });
-    return null;
-  },
+vi.mock("../transcript/UserBubble.tsx", async () => ({
+  UserBubble: await recorder<{ entryKey?: string }>("UserBubble", (props) => props.entryKey),
 }));
-vi.mock("../transcript/activity-group/ActivityGroupCard.tsx", () => ({
-  ActivityGroupCard: (props: { item: { key: string } }) => {
-    drawn.push({ component: "ActivityGroupCard", key: props.item.key, props });
-    return null;
-  },
+vi.mock("../transcript/activity-group/ActivityGroupCard.tsx", async () => ({
+  ActivityGroupCard: await recorder<{ item: { key: string } }>("ActivityGroupCard", (props) => props.item.key),
 }));
-vi.mock("../workflow/WorkflowFeedbackCard.tsx", () => ({
-  WorkflowFeedbackCard: (props: { entryKey?: string }) => {
-    drawn.push({ component: "WorkflowFeedbackCard", key: props.entryKey ?? "", props });
-    return null;
-  },
+vi.mock("../workflow/WorkflowFeedbackCard.tsx", async () => ({
+  WorkflowFeedbackCard: await recorder<{ entryKey?: string }>("WorkflowFeedbackCard", (props) => props.entryKey),
 }));
-vi.mock("../citation/CitationEvidenceChicklet.tsx", () => ({
-  CitationEvidenceChicklet: (props: { rowKey?: string }) => {
-    drawn.push({ component: "CitationEvidenceChicklet", key: props.rowKey ?? "", props });
-    return null;
-  },
+vi.mock("../citation/CitationEvidenceChicklet.tsx", async () => ({
+  CitationEvidenceChicklet: await recorder<{ rowKey?: string }>("CitationEvidenceChicklet", (props) => props.rowKey),
 }));
 
 afterEach(() => {
