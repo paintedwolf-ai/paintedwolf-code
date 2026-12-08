@@ -92,13 +92,22 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
             return result
         result['search_result_ms'].append((shown - filled) * 1000)
     surface.press('Security scanners')
-    finished = until(lambda: 'Full scan finished' in surface.labels(), SCAN_SECONDS)
+    finished = until(lambda: any(scan_finished(label) for label in surface.labels() + surface.labels_within('Stage')),
+                     SCAN_SECONDS)
     if finished is None:
         result['errors'].append('full-scan-not-finished')
         result['outline'] = surface.outline()
         return result
     result['scan_complete_ms'] = (finished - scan_requested) * 1000
     return result
+
+
+def scan_finished(label: str) -> bool:
+    """The pass just finished, or it settled into the clean state before the view was observed.
+
+    A pass that finished while the searches ran is timed when first observed, an upper bound.
+    """
+    return label == 'Full scan finished' or label.startswith('The last full scan finished')
 
 
 def summary(result: dict) -> dict:
