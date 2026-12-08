@@ -21,6 +21,7 @@ type CatalogNativeProgram struct {
 // command plan using the same parser, ResolveCommand lookup, and CatalogBinder
 // that ProgramDispatcher uses at run time.
 type ResolvedNativeOperation struct {
+	// Tool is the identity the stage runs as; empty means the program entry.
 	Tool    string
 	Command string
 	Args    map[string]any
@@ -124,13 +125,11 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 			return
 		}
 		spec, ok, resolveErr := ResolveCommand(fields)
-		if resolveErr != nil || !ok || spec.Name == "" || spec.Name == "external" {
+		if resolveErr != nil || !ok || spec.Name == "" {
 			return
 		}
+		// A form with no catalog identity runs as the program entry itself.
 		tool := idx.byForm[spec.Name]
-		if tool == "" {
-			return
-		}
 		if dynamicArg {
 			out.DynamicCommand = true
 		}
