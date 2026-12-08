@@ -2,6 +2,8 @@ package workers
 
 import (
 	"slices"
+
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -83,9 +85,28 @@ func TestReadOnlyWorkerNestedDispatchRefusedByItsProfile(t *testing.T) {
 	if result.Outcome != api.ToolResultOutcomeRejected || len(result.Codes) == 0 {
 		t.Fatalf("nested task = %s %v, want a typed refusal", result.Outcome, result.Codes)
 	}
-	t.Logf("codes=%v feedback=%+v", result.Codes, result.Feedback)
-	if profile, _ := feedbackFor(result, result.Codes[0])["profile"].(string); profile == "" {
-		t.Fatalf("%s names no profile: %+v", result.Codes[0], result.Feedback)
+	want, _ := agentdef.ToolProfileFor("repo-researcher")
+	if profile := feedbackFor(result, result.Codes[0])["profile"]; want == "" || profile != want {
+		t.Fatalf("%s profile = %v, want the worker's %q", result.Codes[0], profile, want)
+	}
+	if jobs := nestedJobs(t, f, child); len(jobs) != 0 {
+		t.Fatalf("refused nested dispatch enqueued %+v", jobs)
+	}
+}
+
+func TestNestedDispatchOfUnknownAgentNamesTheCallerProfile(t *testing.T) {
+	f := newWorkerFlow(t, "nested-unknown")
+	f.seed("parser.go", "package parser\n")
+	args := map[string]any{"agent_type": "no-such-agent", "brief": map[string]any{"goal": "Fix the helper.", "done_when": []any{"The helper is fixed."}}}
+	result, child := nestedResult(t, f, "implementer", args, "parser.go")
+	const code = "WORKER_TYPE_UNAVAILABLE"
+	if result.Outcome != api.ToolResultOutcomeRejected || !slices.Equal(result.Codes, []string{code}) {
+		t.Fatalf("nested task = %s %v, want rejected with %s", result.Outcome, result.Codes, code)
+	}
+	details := feedbackFor(result, code)
+	want, _ := agentdef.ToolProfileFor("implementer")
+	if details["agent_type"] != "no-such-agent" || want == "" || details["profile"] != want {
+		t.Fatalf("%s details = %+v, want agent_type no-such-agent and profile %q", code, details, want)
 	}
 	if jobs := nestedJobs(t, f, child); len(jobs) != 0 {
 		t.Fatalf("refused nested dispatch enqueued %+v", jobs)
