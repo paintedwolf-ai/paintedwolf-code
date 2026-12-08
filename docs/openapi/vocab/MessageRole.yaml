@@ -1,0 +1,7 @@
+name: MessageRole
+go_const_prefix: MessageRole
+values:
+  - id: user
+  - id: assistant
+  - id: tool
+  - id: system

@@ -14,15 +14,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Every value the messages table admits for role and origin.
-var (
-	rewindRoles   = []api.MessageRole{api.MessageRoleUser, api.MessageRoleAssistant, api.MessageRoleTool, api.MessageRoleSystem}
-	rewindOrigins = []api.MessageOrigin{
-		api.MessageOriginHost, api.MessageOriginUser, api.MessageOriginModel, api.MessageOriginTool, api.MessageOriginPeerAgent,
-		api.MessageOriginProject, api.MessageOriginAttachment, api.MessageOriginRetrieval, api.MessageOriginUnknown,
-	}
-)
-
 type rewindRow struct {
 	messageID, turnID string
 }
@@ -65,8 +56,8 @@ func appendRewindRows(t *testing.T, st *Repositories, sessionID, runID string, k
 	t.Helper()
 	ctx := t.Context()
 	var rows []rewindRow
-	for _, role := range rewindRoles {
-		for _, origin := range rewindOrigins {
+	for _, role := range api.AllMessageRoleValues() {
+		for _, origin := range api.AllMessageOriginValues() {
 			for _, stamp := range []string{"", runID} {
 				for payload := range 3 {
 					msg := api.Message{

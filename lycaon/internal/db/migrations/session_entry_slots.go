@@ -16,14 +16,15 @@ var sessionEntrySlotsSQL []byte
 //go:embed session_entry_slots_publish.sql
 var sessionEntrySlotsPublishSQL []byte
 
+// sessionEntrySlotRows reads each entry's slot and the message filling it,
+// before and after the rebuild.
+const sessionEntrySlotRows = `SELECT e.id, e.session_id, e.ord, e.created_at, COALESCE(m.id, '')
+	FROM session_entries e LEFT JOIN messages m ON m.entry_id = e.id ORDER BY e.id`
+
 // The released resource_kind and resource_id columns had no reader that could
 // match them, so the rebuild keeps each entry's slot and drops the pair.
 var sessionEntryResourceRetirement = Retirement{
-	Table: "session_entries",
-	Capture: `SELECT e.id, e.session_id, e.ord, e.created_at, COALESCE(m.id, '')
-		FROM session_entries e LEFT JOIN messages m ON m.entry_id = e.id ORDER BY e.id`,
-	Rebuild: `SELECT e.id, e.session_id, e.ord, e.created_at, COALESCE(m.id, '')
-		FROM session_entries e LEFT JOIN messages m ON m.entry_id = e.id ORDER BY e.id`,
+	Table: "session_entries", Capture: sessionEntrySlotRows, Rebuild: sessionEntrySlotRows,
 }
 
 func sessionEntrySlotsPart() Part {

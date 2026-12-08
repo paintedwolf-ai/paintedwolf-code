@@ -11,7 +11,7 @@ var sessionEntrySlotsStep = Step{
 	ID:       "session-entry-slots",
 	From:     Baseline{Revision: 5, Shape: sessionDeleteReclamationsShape},
 	To:       Baseline{Revision: 5, Shape: sessionEntrySlotsShape},
-	Checksum: "8f8247ccdffe9603fefdb9c5972ef2bb13dd77a179e3c0003dc5cbad343bbbf2",
+	Checksum: "97f05098a0d70e78fd1aca0e6f049ac80ccabe32b472ed185f51d3d3cef4e24f",
 }
 
 // WithSessionEntrySlots extends every registered format through session
