@@ -99,6 +99,9 @@ func checkClaimsOnce(
 	split := splitRosterClaims(text, stockAgentIDs(s))
 	viols := checkClaimBlock(s, label, split.own, auth, mode, posture, subject, followup, nextTurn, resolveNamed, checkBackticks)
 	for _, row := range split.rows {
+		if row.under == "" {
+			continue
+		}
 		viols = append(viols, checkClaimBlock(s, label+" row "+row.agentID, row.under, auth, mode, posture,
 			toolvocabtest.SubjectNamedAgent(row.agentID), followup, nextTurn, resolveNamed, checkBackticks)...)
 	}
