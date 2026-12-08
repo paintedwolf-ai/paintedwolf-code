@@ -147,14 +147,35 @@ func processCPUCapacity() int {
 }
 
 // Grants per resource, those not given when first requested, and those not
-// given even though the request fit when made; plus the most requests ever
+// given even though the request fit when made; grants released; plus the most
+// requests ever
 // holding or awaiting each resource at once.
 var (
 	brokerAcquired       = workcount.For("broker_acquired")
 	brokerWaited         = workcount.For("broker_waited")
 	brokerDelayedFree    = workcount.For("broker_delayed_with_free_slot")
 	brokerPeakRequesters = workcount.For("broker_peak_requesters")
+	brokerReleased       = workcount.For("broker_released")
 )
+
+// Capacity reports each enabled resource's configured capacity: the total
+// under the resource's name, the share background requests compete for under
+// "<resource>.background" where an interactive reserve holds some back, and
+// each lane's bound under "<resource>.per_lane" where lanes are bounded.
+func (b *Broker) Capacity() map[string]int64 {
+	capacity := make(map[string]int64, len(b.limits))
+	for resource, limit := range b.limits {
+		name := string(resource)
+		capacity[name] = int64(limit.Total)
+		if limit.InteractiveReserve > 0 {
+			capacity[name+".background"] = int64(limit.Total - limit.InteractiveReserve)
+		}
+		if limit.PerLane > 0 {
+			capacity[name+".per_lane"] = int64(limit.PerLane)
+		}
+	}
+	return capacity
+}
 
 // Process returns the host-wide admission broker.
 func Process() *Broker { return process }
@@ -230,6 +251,7 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 		once.Do(func() {
 			b.mu.Lock()
 			for _, resource := range req.Resources {
+				brokerReleased.Inc(string(resource))
 				units := b.requestUnits(req, resource)
 				b.used[resource] -= units
 				if w.background {

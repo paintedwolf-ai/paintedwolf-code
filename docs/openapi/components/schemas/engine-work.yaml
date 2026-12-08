@@ -51,12 +51,18 @@ components:
             counting wakes such a loop armed sooner for due work;
             `process_launches_by_program` by the executable base name a
             launch runs; `process_launches_by_kind` by the launch kind of a
-            prepared launch; `api_requests` by operation ID;
+            prepared launch; `api_requests` and `api_requests_completed` by operation ID, counting
+            requests to non-streaming operations as their route matches and as
+            their handler returns; `api_streams_opened` and
+            `api_streams_closed` by operation ID for event streams, which stay
+            open until the client leaves;
             `catalog_walks_started`, `catalog_walks_full` and
             `catalog_walks_completed` by source root ID; `broker_acquired`,
             `broker_waited` and `broker_delayed_with_free_slot` (a grant that
             waited although its request fit when made) by background resource;
-            `broker_peak_requesters` by background resource, the most requests
+            `broker_released` by background resource, counting each granted
+            request's release once; `broker_peak_requesters` by background
+            resource, the most requests
             ever holding or awaiting it at once, which never falls; `startup_tasks`,
             `background_runner_starts` and `background_runner_attempts` by
             task name; and `model_discovery_fetches`,
@@ -78,7 +84,12 @@ components:
             period), `periodic_peak_instances` (each periodic loop's peak
             number of concurrent instances) and `periodic_statements_per_wake`
             (the fixed store statements each periodic loop declares one wake
-            runs when it finds no work, zero when it declares none).
+            runs when it finds no work, zero when it declares none) and
+            `broker_capacity` (the host admission broker's configured capacity:
+            each resource's total under its name, the share background
+            requests compete for under `<resource>.background` where an
+            interactive reserve holds some back, and each lane's bound under
+            `<resource>.per_lane` where lanes are bounded).
           type: object
           additionalProperties:
             type: object

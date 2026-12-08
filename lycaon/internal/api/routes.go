@@ -212,14 +212,31 @@ func (s *Server) registerV1Operation(r chi.Router, operation generatedOperation,
 		panic("v1 operation path must start with /v1/")
 	}
 	served := s.authorizeOperation(operation, s.rateLimitOperation(operation, s.recordPersonAction(operation, handler)).ServeHTTP)
-	r.Method(operation.Method, strings.TrimPrefix(operation.Path, "/v1"), http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		apiRequests.Inc(operation.ID)
-		served(w, req)
-	}))
+	r.Method(operation.Method, strings.TrimPrefix(operation.Path, "/v1"), countOperation(operation, served))
 }
 
-// apiRequests counts requests each v1 operation's route matched.
-var apiRequests = workcount.For("api_requests")
+// Requests each non-streaming v1 operation's route matched and answered, and
+// event streams each streaming operation opened and closed. A request is
+// answered when its handler returns; a stream stays open until its client
+// leaves, so it is counted apart.
+var (
+	apiRequests          = workcount.For("api_requests")
+	apiRequestsCompleted = workcount.For("api_requests_completed")
+	apiStreamsOpened     = workcount.For("api_streams_opened")
+	apiStreamsClosed     = workcount.For("api_streams_closed")
+)
+
+func countOperation(operation generatedOperation, served http.HandlerFunc) http.HandlerFunc {
+	started, finished := apiRequests, apiRequestsCompleted
+	if operation.Streams {
+		started, finished = apiStreamsOpened, apiStreamsClosed
+	}
+	return func(w http.ResponseWriter, req *http.Request) {
+		started.Inc(operation.ID)
+		defer finished.Inc(operation.ID)
+		served(w, req)
+	}
+}
 
 func (s *Server) registerProjectRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationGetSourceOperation, s.Sources.Mutations.HandleGetSourceOperation)

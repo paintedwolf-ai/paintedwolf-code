@@ -1,6 +1,7 @@
 package backgroundwork
 
 import (
+	"maps"
 	"testing"
 	"testing/synctest"
 
@@ -85,4 +86,24 @@ func TestBrokerCountsDelayedFreeGrantsAndPeakRequesters(t *testing.T) {
 			t.Fatalf("peak moved to %d after requesters left", got)
 		}
 	})
+}
+
+// Every released grant counts once per resource it held, however often its
+// release runs, and capacity reports the broker's own limits.
+func TestBrokerCountsReleasesAndReportsCapacity(t *testing.T) {
+	resource := Resource("released-test")
+	b := New(map[Resource]Limits{resource: {Total: 3, PerLane: 2, InteractiveReserve: 1}})
+	for range 2 {
+		release, err := b.Acquire(t.Context(), Request{Resources: []Resource{resource}, Lane: "lane"})
+		testutil.FailErr(t, "acquire", err)
+		release()
+		release()
+	}
+	if acquired, released := brokerAcquired.Count(string(resource)), brokerReleased.Count(string(resource)); acquired != 2 || released != 2 {
+		t.Fatalf("two grants counted %d acquired and %d released", acquired, released)
+	}
+	want := map[string]int64{"released-test": 3, "released-test.background": 2, "released-test.per_lane": 2}
+	if got := b.Capacity(); !maps.Equal(got, want) {
+		t.Fatalf("capacity %v, want %v", got, want)
+	}
 }

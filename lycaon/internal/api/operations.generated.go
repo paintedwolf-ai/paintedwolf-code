@@ -13,6 +13,8 @@ type generatedOperation struct {
 	Params []string
 	// RecordsPersonAction records each completed call as a person action.
 	RecordsPersonAction bool
+	// Streams marks an event-stream response that stays open until the client leaves.
+	Streams bool
 }
 
 var (
@@ -342,9 +344,9 @@ var (
 	operationStopBackgroundProcess              = generatedOperation{ID: "stopBackgroundProcess", Method: "POST", Path: "/v1/sessions/{id}/background/{process_id}/stop", Params: []string{"id", "process_id"}, RecordsPersonAction: true}
 	operationStopHomeStart                      = generatedOperation{ID: "stopHomeStart", Method: "POST", Path: "/v1/home-starts/{launch_id}/stop", Params: []string{"launch_id"}, RecordsPersonAction: true}
 	operationStopProjectBackgroundProcess       = generatedOperation{ID: "stopProjectBackgroundProcess", Method: "POST", Path: "/v1/projects/{id}/background/{process_id}/stop", Params: []string{"id", "process_id"}, RecordsPersonAction: true}
-	operationStreamSession                      = generatedOperation{ID: "streamSession", Method: "GET", Path: "/v1/sessions/{id}/stream", Params: []string{"id"}}
+	operationStreamSession                      = generatedOperation{ID: "streamSession", Method: "GET", Path: "/v1/sessions/{id}/stream", Params: []string{"id"}, Streams: true}
 	operationSubmitEditorDocumentUpdate         = generatedOperation{ID: "submitEditorDocumentUpdate", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/updates", Params: []string{"id", "document_id"}}
-	operationSubscribeEvents                    = generatedOperation{ID: "subscribeEvents", Method: "GET", Path: "/v1/events"}
+	operationSubscribeEvents                    = generatedOperation{ID: "subscribeEvents", Method: "GET", Path: "/v1/events", Streams: true}
 	operationSyncEditorDocument                 = generatedOperation{ID: "syncEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/sync", Params: []string{"id", "document_id"}}
 	operationTestProvider                       = generatedOperation{ID: "testProvider", Method: "POST", Path: "/v1/providers/{provider_id}/test", Params: []string{"provider_id"}}
 	operationTestWebResearchProvider            = generatedOperation{ID: "testWebResearchProvider", Method: "POST", Path: "/v1/web-research/providers/{provider_id}/test", Params: []string{"provider_id"}}
