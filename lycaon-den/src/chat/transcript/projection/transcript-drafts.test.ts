@@ -13,6 +13,7 @@ describe("transcript-items", () => {
         role: "assistant" as const, origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
         content: "I'll research the coordination plane.",
         visibility: "internal" as const,
+        draft_status: "live" as const,
         status: "streaming" as const,
         created_at: "t",
       },
@@ -117,6 +118,7 @@ describe("transcript-items", () => {
         id: "a1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
         visibility: "internal",
+        draft_status: "live",
         content: "",
         created_at: "t",
         ...assistant,
@@ -459,6 +461,7 @@ describe("transcript-items", () => {
         role: "assistant" as const, origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
         kind: "draft" as const,
         content: "The fix landed in `engine.py`.",
+        draft_status: "committed" as const,
         created_at: "t",
         grounding: {
           traced: true,

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Message } from "../../../api/types.ts";
+import type { DraftStatus, Message } from "../../../api/types.ts";
+import { wireVocabIds } from "../../../test/wire-vocab.ts";
+import { isCoordinatorDraftWire } from "./draft-model.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 
@@ -20,6 +22,22 @@ describe("transcript-items", () => {
       });
       expect(messagesToTranscriptItems([row("internal")]), name).toHaveLength(0);
       expect(messagesToTranscriptItems([row("transcript")]), name).toHaveLength(1);
+    }
+  });
+
+  it("lets an internal assistant row into chat only as an open draft, whatever its tool calls", () => {
+    for (const draft_status of [undefined, ...wireVocabIds<DraftStatus>("DraftStatus")]) {
+      for (const kind of [undefined, "draft" as const]) {
+        for (const tool_calls of [[], [{ id: "tc1", name: "read", args: {} }]]) {
+          const row: Message = {
+            id: "a1", role: "assistant", origin: "model", authority: "none", trust_tier: "trusted",
+            content: "row body", visibility: "internal", draft_status, kind, tool_calls, created_at: "t",
+          };
+          const items = messagesToTranscriptItems([row], { verboseMode: true });
+          expect(items.some((item) => item.key === "a1"), JSON.stringify(row))
+            .toBe(isCoordinatorDraftWire(row));
+        }
+      }
     }
   });
 

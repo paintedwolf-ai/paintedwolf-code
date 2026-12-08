@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { DraftStatus, MessageKind, MessageVisibility } from "../../../api/types.ts";
+import { wireMessageRoles, wireVocabIds } from "../../../test/wire-vocab.ts";
 import {
   coordinatorDraftPriorCount,
   isCoordinatorDraftMessage,
@@ -15,72 +17,31 @@ describe("draft-model", () => {
     expect(isCoordinatorDraftMessage({ kind: "progress_update" })).toBe(false);
   });
 
-  it("classifies uncommitted coordinator slots from wire machine state", () => {
-    expect(
-      isCoordinatorDraftWire({
-        role: "assistant",
-        draft_status: "live",
-        visibility: "transcript",
-      }),
-    ).toBe(true);
-    expect(
-      isCoordinatorDraftWire({
-        role: "assistant",
-        visibility: "internal",
-      }),
-    ).toBe(true);
-    expect(
-      isCoordinatorDraftWire({
-        role: "assistant",
-        kind: "draft",
-        draft_status: "committed",
-        visibility: "transcript",
-      }),
-    ).toBe(false);
-    expect(
-      isCoordinatorDraftWire({
-        role: "assistant",
-        draft_status: "rejected",
-        visibility: "internal",
-      }),
-    ).toBe(false);
-    expect(
-      isCoordinatorDraftWire({
-        role: "assistant",
-        visibility: "transcript",
-      }),
-    ).toBe(false);
+  const statuses = [undefined, ...wireVocabIds<DraftStatus>("DraftStatus")];
+  const kinds = [undefined, ...wireVocabIds<MessageKind>("MessageKind")];
+  const visibilities = [undefined, ...wireVocabIds<MessageVisibility>("MessageVisibility")];
+  const toolCalls = [[], [{ id: "tc1", name: "read", args: {} }]];
+  const rows = wireMessageRoles().flatMap((role) =>
+    statuses.flatMap((draft_status) =>
+      kinds.flatMap((kind) =>
+        visibilities.flatMap((visibility) =>
+          toolCalls.map((tool_calls) => ({ role, draft_status, kind, visibility, tool_calls }))))));
+
+  it("classifies drafts from role, kind and draft status for every wire value", () => {
+    for (const row of rows) {
+      const open = row.draft_status === undefined || row.draft_status === "live";
+      const expected = row.role === "assistant" &&
+        (row.draft_status === "live" || (row.kind === "draft" && open));
+      expect(isCoordinatorDraftWire(row), JSON.stringify(row)).toBe(expected);
+    }
   });
 
-  it("flags committed orchestration steps by host-stamped kind=draft", () => {
-    expect(
-      isCoordinatorIntermediateStep({
-        kind: "draft",
-        draft_status: "committed",
-        tool_calls: [{ id: "tc1", name: "read", args: {} }],
-      }),
-    ).toBe(true);
-    // Tool-call-only rows lack kind=draft — tools render as chips only.
-    expect(
-      isCoordinatorIntermediateStep({
-        draft_status: "committed",
-        tool_calls: [{ id: "tc1", name: "read", args: {} }],
-      }),
-    ).toBe(false);
-    expect(
-      isCoordinatorIntermediateStep({
-        kind: "draft",
-        draft_status: "committed",
-        tool_calls: [],
-      }),
-    ).toBe(false);
-    expect(
-      isCoordinatorIntermediateStep({
-        kind: "draft",
-        draft_status: "live",
-        tool_calls: [{ id: "tc1", name: "read", args: {} }],
-      }),
-    ).toBe(false);
+  it("classifies committed draft rows that call tools as intermediate steps", () => {
+    for (const row of rows) {
+      const expected = row.kind === "draft" && row.draft_status === "committed" &&
+        row.tool_calls.length > 0;
+      expect(isCoordinatorIntermediateStep(row), JSON.stringify(row)).toBe(expected);
+    }
   });
 
   it("never infers draft-ness from content shape", () => {
