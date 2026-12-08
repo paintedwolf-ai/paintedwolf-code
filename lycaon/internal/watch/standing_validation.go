@@ -441,8 +441,8 @@ func applyReplacesKeepTx(
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE watch_runs SET status = 'canceled', ended_at = ?
-		 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE 'timer:%'`,
-		nowStr, replacesID); err != nil {
+		 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE ?`,
+		nowStr, replacesID, runKeyLikePattern(RunTriggerTimer)); err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations

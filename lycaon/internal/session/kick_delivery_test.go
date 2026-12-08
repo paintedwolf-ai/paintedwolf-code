@@ -108,7 +108,7 @@ func TestWorkerParentDeliveryPreservesFrozenDecision(t *testing.T) {
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorWorkerReportCheck)
 	mgr.SetOARPipeline(pipeline, oar.NewRenderer(nil, nil))
-	frozen := api.WorkerResult{Status: "partial", HintCode: "ORIGINAL_POLICY", Summary: "Retained work", PolicyFeedback: &api.WorkerPolicyFeedback{Code: "ORIGINAL_POLICY", Effect: "block", Copy: map[string]string{"what": "Original {{ literal }}", "cause": "Original measured facts", "why": "Preserve observation", "fix": "Inspect retained result", "instead": "Report uncertainty"}}, Grounding: &api.CitationGrounding{Traced: false}}
+	frozen := api.WorkerResult{Status: "partial", HintCode: "ORIGINAL_POLICY", Summary: "Retained work", PolicyFeedback: &api.WorkerPolicyFeedback{Code: "ORIGINAL_POLICY", Effect: "block", Copy: map[string]string{"what": "Original {{ literal }}", "cause": "Original measured facts", "why": "Preserve observation", "fix": "Inspect retained result", "instead": "Report uncertainty"}}, Grounding: &api.CitationGrounding{Traced: false}, ReportEvaluated: true}
 	data, err := json.Marshal(frozen)
 	testutil.FailErr(t, "persist result", err)
 	var result api.WorkerResult

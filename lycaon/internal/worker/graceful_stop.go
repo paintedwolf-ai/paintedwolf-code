@@ -48,6 +48,7 @@ func (e *LocalWorkerExecutor) completeGracefulStop(
 		HintCode:       outcome.HintCode,
 		PolicyFeedback: outcome.PolicyFeedback,
 		Grounding:      outcome.Grounding,
+		ReportEvaluated: outcome.ReportEvaluated,
 		Response:       "canceled",
 		Summary:        summary,
 		ChangeReport:   &report,

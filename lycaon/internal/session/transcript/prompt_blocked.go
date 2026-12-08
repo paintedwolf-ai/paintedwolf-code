@@ -15,7 +15,7 @@ import (
 // PreserveAcceptedPrompt retains user input when execution stops before
 // appending a turn. It does not resolve feedback or advance workflow state.
 func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, in promptinput.Input) error {
-	if in.HostSignal != nil || (strings.TrimSpace(in.SubmissionID) == "" && len(in.SubmissionIDs) == 0) {
+	if in.IsHostTurn() || (strings.TrimSpace(in.SubmissionID) == "" && len(in.SubmissionIDs) == 0) {
 		return nil
 	}
 	author, err := m.PromptAuthor(ctx, in)

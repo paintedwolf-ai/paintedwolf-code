@@ -27,7 +27,11 @@ type CoordinatorAsk struct {
 	RunID          string                           `json:"run_id"`
 	IssuedRevision int64                            `json:"issued_revision"`
 	Prompt         string                           `json:"prompt"`
-	ResponseType   workflowdef.FeedbackResponseType `json:"response_type"`
+	// ResponseType is the question's requested answer form; it never changes.
+	ResponseType workflowdef.FeedbackResponseType `json:"response_type"`
+	// AnswerType is the form the person answered in, set at resolution: a
+	// secure question may receive an ordinary text answer.
+	AnswerType     workflowdef.FeedbackResponseType `json:"answer_type,omitempty"`
 	Options        []string                         `json:"options,omitempty"`
 	AllowOther     bool                             `json:"allow_other"`
 	ArtifactID     string                           `json:"artifact_id,omitempty"`
@@ -63,6 +67,12 @@ func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
 		Response: strings.TrimSpace(StringValue(raw["response"])), SecretVariable: strings.TrimSpace(StringValue(raw["secret_variable"])), Choices: CleanAskOptions(StringSlice(raw["choices"])),
 		ResolvedBy: strings.TrimSpace(StringValue(raw["resolved_by"])), ResolvedByPersonID: strings.TrimSpace(StringValue(raw["resolved_by_person_id"])),
 		ClosedReason: strings.TrimSpace(StringValue(raw["closed_reason"])),
+		AnswerType:   workflowdef.FeedbackResponseType(strings.TrimSpace(StringValue(raw["answer_type"]))),
+	}
+	// Released builds answered every question in its requested form and stored
+	// no separate answer form.
+	if ask.State == CoordinatorAskAnswered && ask.AnswerType == "" {
+		ask.AnswerType = ask.ResponseType
 	}
 	if secret, ok := raw["secret"].(map[string]any); ok {
 		ask.Secret = &workflowdef.SecretInputSpec{
@@ -106,6 +116,9 @@ func SetCoordinatorAsk(vars map[string]any, ask CoordinatorAsk) map[string]any {
 		"state": string(ask.State), "response": ask.Response, "secret_variable": ask.SecretVariable, "choices": append([]string(nil), ask.Choices...),
 		"resolved_by": ask.ResolvedBy, "resolved_by_person_id": ask.ResolvedByPersonID, "closed_reason": ask.ClosedReason,
 		"created_at": ask.CreatedAt.UTC().Format(time.RFC3339Nano),
+	}
+	if ask.AnswerType != "" {
+		record["answer_type"] = string(ask.AnswerType)
 	}
 	if ask.Secret != nil {
 		record["secret"] = map[string]any{

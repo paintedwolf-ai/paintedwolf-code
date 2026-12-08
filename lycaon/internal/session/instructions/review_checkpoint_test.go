@@ -28,8 +28,8 @@ func TestEmptyPromptCheckpointsOnlyAWorkerRound(t *testing.T) {
 		input promptinput.Input
 		want  int
 	}{
-		{name: "worker first round", input: promptinput.Input{WorkerJobID: "job-1"}, want: 1},
-		{name: "empty prompt", input: promptinput.Input{}, want: 0},
+		{name: "worker first round", input: promptinput.Input{TurnKind: promptinput.TurnUser, WorkerJobID: "job-1"}, want: 1},
+		{name: "empty prompt", input: promptinput.Input{TurnKind: promptinput.TurnUser}, want: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			review := &recordingCheckpointer{}

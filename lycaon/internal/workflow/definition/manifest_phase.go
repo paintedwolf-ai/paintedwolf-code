@@ -24,6 +24,11 @@ const (
 	FeedbackResponseSecret FeedbackResponseType = "secret"
 )
 
+// AllFeedbackResponseTypes lists every response type.
+func AllFeedbackResponseTypes() []FeedbackResponseType {
+	return []FeedbackResponseType{FeedbackResponseText, FeedbackResponseSingleChoice, FeedbackResponseMultiChoice, FeedbackResponseSecret}
+}
+
 // IsChoice reports whether the response is one of the structured-option types.
 func (t FeedbackResponseType) IsChoice() bool {
 	return t == FeedbackResponseSingleChoice || t == FeedbackResponseMultiChoice

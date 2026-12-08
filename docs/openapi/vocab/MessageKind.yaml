@@ -33,3 +33,5 @@ values:
     comment: "tags the transient model instruction projected from durable host-secret-redaction provenance."
   - id: user_continuation
     comment: "keeps mid-turn direction in the visible turn."
+  - id: worker_decision_answer
+    comment: "tags the host's resume row that carries a resolved worker decision."

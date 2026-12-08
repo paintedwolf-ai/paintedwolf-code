@@ -66,7 +66,7 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 	gc := oar.NewGuardContext()
 	m.facts.FillSessionFacts(ctx, gc, nil, "", nil)
 	gc.Session.SessionID = env.ChildSessionID
-	gc.Session.Role = "worker"
+	gc.Session.Role = oar.SessionRoleWorker
 	gc.Session.WorkerLeg = true
 	m.registerWorkerSessionFacts(ctx, gc, env.ChildSessionID)
 	gc.Grounding.WorkerSummaryPresent = strings.TrimSpace(env.Summary) != ""

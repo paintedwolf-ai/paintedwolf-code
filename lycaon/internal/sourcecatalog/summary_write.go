@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -108,7 +109,7 @@ func newSummaryWriter(ctx context.Context, tx *sql.Tx, s *summaryStore) (*summar
 		sql string
 	}{
 		{&w.get, "SELECT " + treeColumns + " FROM nodes WHERE path=?"},
-		{&w.put, `INSERT OR REPLACE INTO nodes(path,parent,name,depth,is_dir,symlink,vcs,size,mode,modified,files,bytes,children,representative,rank,boundary,pruned) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`},
+		{&w.put, "INSERT OR REPLACE INTO nodes(" + treeColumns + ",rank) VALUES(?" + strings.Repeat(",?", len(treeValues(TreeNode{}))) + ")"},
 		{&w.term, "INSERT OR IGNORE INTO terms(term,path) VALUES(?,?)"},
 		{&w.seen, "INSERT OR IGNORE INTO temp.seen(path) VALUES(?)"},
 	}
@@ -145,8 +146,7 @@ func (w *summaryWriter) write(ctx context.Context, n TreeNode) error {
 	if stored && sameTreeNode(old, n) {
 		return nil
 	}
-	_, err = w.put.ExecContext(ctx, n.Path, n.Parent, n.Name, n.Depth, n.IsDir, n.IsSymlink, n.IsVCSRoot,
-		n.Size, n.Mode, n.Modified.UnixNano(), n.Files, n.Bytes, n.Children, n.Representative, treeRank(n), n.Boundary, n.Pruned)
+	_, err = w.put.ExecContext(ctx, append(treeValues(n), treeRank(n))...)
 	if err != nil {
 		return err
 	}
@@ -162,13 +162,9 @@ func (w *summaryWriter) write(ctx context.Context, n TreeNode) error {
 	return nil
 }
 
-// Rank is derived from the compared fields.
+// sameTreeNode compares every stored column; rank derives from them.
 func sameTreeNode(a, b TreeNode) bool {
-	return a.Parent == b.Parent && a.Name == b.Name && a.Depth == b.Depth &&
-		a.IsDir == b.IsDir && a.IsSymlink == b.IsSymlink && a.IsVCSRoot == b.IsVCSRoot &&
-		a.Size == b.Size && a.Mode == b.Mode && a.Modified.Equal(b.Modified) &&
-		a.Files == b.Files && a.Bytes == b.Bytes && a.Children == b.Children &&
-		a.Representative == b.Representative && a.Boundary == b.Boundary && a.Pruned == b.Pruned
+	return slices.Equal(treeValues(a), treeValues(b))
 }
 
 // sweep removes the stored rows below rel that this walk did not visit. The

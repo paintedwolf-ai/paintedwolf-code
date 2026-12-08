@@ -1,6 +1,7 @@
 package inputs
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -37,7 +38,7 @@ func replayUserInputFromVars(
 	if ask.InputDigest == "" || ask.InputDigest != inputDigest {
 		return UserInputHandle{}, false, askUserReject("ASK_USER_OPERATION_CONFLICT", map[string]any{"tool_call_id": toolCallID})
 	}
-	return UserInputHandle{PhaseID: ask.ID, Prompt: ask.Prompt, ResponseType: requestedResponseType(ask), Purpose: ask.Purpose, RunID: runID, IssuedRevision: ask.IssuedRevision, Secret: ask.Secret}, true, nil
+	return UserInputHandle{PhaseID: ask.ID, Prompt: ask.Prompt, ResponseType: ask.ResponseType, Purpose: ask.Purpose, RunID: runID, IssuedRevision: ask.IssuedRevision, Secret: ask.Secret}, true, nil
 }
 func pendingCoordinatorAskFromVars(vars map[string]any) (string, *workflowdef.UserFeedbackPrompt, bool) {
 	if ask, ok := runstate.CoordinatorAskPendingFromVars(vars); ok {
@@ -69,9 +70,7 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 	}
 
 	rawRT := req.ResponseType
-	switch rawRT {
-	case "", workflowdef.FeedbackResponseText, workflowdef.FeedbackResponseSingleChoice, workflowdef.FeedbackResponseMultiChoice, workflowdef.FeedbackResponseSecret:
-	default:
+	if rawRT != "" && !slices.Contains(workflowdef.AllFeedbackResponseTypes(), rawRT) {
 		return normalizedAskUser{}, askUserReject("ASK_USER_RESPONSE_TYPE_INVALID", map[string]any{"response_type": string(rawRT)})
 	}
 	if rawRT == workflowdef.FeedbackResponseSecret && n > 0 {

@@ -149,7 +149,7 @@ func TestValidationRejectionsAndRestrictedEvidence(t *testing.T) {
 	}
 
 	// Worker job cannot request delivery: wake.
-	workerOwner := Owner{ProjectID: owner.ProjectID, SessionID: owner.SessionID, WorkerJobID: "job-missing"}
+	workerOwner := Owner{Kind: OwnerJob, ProjectID: owner.ProjectID, SessionID: owner.SessionID, WorkerJobID: "job-missing"}
 	_, err = store.Register(t.Context(), RegisterRequest{
 		Owner:      workerOwner,
 		Delivery:   DeliveryWake,

@@ -154,14 +154,14 @@ func runInvariant1Case1B(t *testing.T, service *secretcap.Service, m *secretmatc
 				if mgr.req.Kind != api.CheckpointKindToolApproval {
 					t.Fatalf("checkpoint kind = %v, want ToolApproval", mgr.req.Kind)
 				}
-				if mgr.req.SecretScreen == nil {
+				if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) == nil {
 					t.Fatalf("checkpoint missing SecretScreen: %+v", mgr.req)
 				}
-				if mgr.req.SecretScreen.DestinationKind != secretmatch.DestinationFile {
-					t.Fatalf("destination kind = %v, want file", mgr.req.SecretScreen.DestinationKind)
+				if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).DestinationKind != secretmatch.DestinationFile {
+					t.Fatalf("destination kind = %v, want file", hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).DestinationKind)
 				}
-				if mgr.req.SecretScreen.DestinationID != "file:.env" {
-					t.Fatalf("destination id = %v, want file:.env", mgr.req.SecretScreen.DestinationID)
+				if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).DestinationID != "file:.env" {
+					t.Fatalf("destination id = %v, want file:.env", hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).DestinationID)
 				}
 				if handledArgs["content"] != "TOKEN="+tcCase.val+"\n" {
 					t.Fatalf("handler got content %v, want resolved bytes", handledArgs["content"])

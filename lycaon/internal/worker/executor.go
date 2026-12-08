@@ -217,6 +217,7 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		HintCode:         outcome.HintCode,
 		PolicyFeedback:   outcome.PolicyFeedback,
 		Grounding:        outcome.Grounding,
+		ReportEvaluated:  outcome.ReportEvaluated,
 	}, nil
 }
 

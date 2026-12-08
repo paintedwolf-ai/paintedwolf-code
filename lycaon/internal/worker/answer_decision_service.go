@@ -146,13 +146,15 @@ func DecisionAnswerMessage(chosen, resolvedBy string) api.Message {
 	}
 	return api.Message{
 		Role:    api.MessageRoleUser,
+		Kind:    api.MessageKindWorkerDecisionAnswer,
 		Content: provenance + ": " + chosen + "\n" + decisionAnswerContinue,
 	}
 }
 
-// DecisionAnswerFromMessage parses the host-authored decision prefix.
+// DecisionAnswerFromMessage reads a decision answer row back through the
+// grammar DecisionAnswerMessage writes; the row's kind declares it.
 func DecisionAnswerFromMessage(message api.Message) (option, resolvedBy string, ok bool) {
-	if message.Role != api.MessageRoleUser {
+	if message.Kind != api.MessageKindWorkerDecisionAnswer {
 		return "", "", false
 	}
 	first, _, _ := strings.Cut(message.Content, "\n")

@@ -34,7 +34,7 @@ func (m *Cards) PersistCoordinatorAskAnswer(ctx context.Context, sessionID strin
 	}
 	body := AskUserAnswerBody{
 		Status: "answered", PhaseID: ask.ID, Response: ask.Response, Variable: ask.SecretVariable,
-		Choices: append([]string(nil), ask.Choices...), ResponseType: string(ask.ResponseType),
+		Choices: append([]string(nil), ask.Choices...), ResponseType: string(ask.AnswerType),
 		Purpose: ask.Purpose, ResolvedBy: ask.ResolvedBy,
 	}
 	if ask.SecretVariable != "" {

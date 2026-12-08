@@ -112,7 +112,7 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 			}
 			isToolAsk = true
 			pending.State = runstate.CoordinatorAskAnswered
-			pending.ResponseType = workflowdef.FeedbackResponseText
+			pending.AnswerType = workflowdef.FeedbackResponseText
 			pending.Response = response
 			pending.ResolvedBy, pending.ResolvedByPersonID = "user", answererID
 			now := time.Now().UTC()
@@ -315,6 +315,7 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 			vars = runstate.SetDecisionChoice(vars, phaseID, cleaned[0], comment)
 		}
 		pending.State = runstate.CoordinatorAskAnswered
+		pending.AnswerType = rt
 		pending.Choices = append([]string(nil), cleaned...)
 		pending.Response = strings.Join(cleaned, ", ")
 		pending.ResolvedBy, pending.ResolvedByPersonID = "user", answererID

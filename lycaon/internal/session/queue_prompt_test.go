@@ -112,7 +112,7 @@ func TestRunPromptSubmissionEnqueuesWhileBusy(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	operationID := uuid.NewString()
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, operationID, map[string]string{"text": "do this next"}, promptinput.Input{Text: "do this next"})
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, operationID, map[string]string{"text": "do this next"}, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "do this next"})
 	testutil.FailErr(t, "admit prompt", err)
 
 	dispatch := mgr.Submissions.DispatchLock(sess.ID)
@@ -162,7 +162,7 @@ func TestRunPromptSubmissionRoutesConcurrentReceiptsInAdmissionOrder(t *testing.
 		{id: uuid.NewString(), text: "accepted second", at: base.Add(time.Second)},
 	}
 	for _, item := range inputs {
-		raw, marshalErr := json.Marshal(promptinput.Input{Text: item.text})
+		raw, marshalErr := json.Marshal(promptinput.Input{TurnKind: promptinput.TurnUser, Text: item.text})
 		testutil.FailErr(t, "encode input", marshalErr)
 		_, _, putErr := st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
 			ID: item.id, SessionID: sess.ID, ProjectID: sess.ProjectID,
@@ -196,13 +196,13 @@ func TestNextReceiptClaimsOnlyAfterPriorReceiptIsTerminal(t *testing.T) {
 	mgr.SetDataDir(t.TempDir())
 	sess, err := repositories.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	firstInput := promptinput.Input{ContentParts: []api.MessageContentPart{{
+	firstInput := promptinput.Input{TurnKind: promptinput.TurnUser, ContentParts: []api.MessageContentPart{{
 		Content: "first", Origin: api.MessageOriginUser,
 		Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted,
 	}}}
 	first, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "first", firstInput)
 	testutil.FailErr(t, "admit first", err)
-	second, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{Text: "second"})
+	second, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "second"})
 	testutil.FailErr(t, "admit second", err)
 
 	_, err = mgr.Submissions.RunPromptSubmission(ctx, first.ID)
@@ -240,7 +240,7 @@ func TestMalformedReceiptFailsThenDispatcherRunsNextReceipt(t *testing.T) {
 		InputDigest: firstID, InputJSON: `"invalid prompt input"`, Origin: store.PromptSubmissionOriginUser, SubmittedBy: sess.OwnerPersonID,
 	})
 	testutil.FailErr(t, "put malformed receipt", err)
-	second, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{Text: "second"})
+	second, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "second"})
 	testutil.FailErr(t, "admit second", err)
 
 	if _, runErr := mgr.Submissions.RunPromptSubmission(ctx, first.ID); runErr == nil {
@@ -266,7 +266,7 @@ func TestQueueDrainRunsSubmissionReceiptLifecycle(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	operationID := uuid.NewString()
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, operationID, map[string]string{"text": "queued work"}, promptinput.Input{Text: "queued work"})
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, operationID, map[string]string{"text": "queued work"}, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "queued work"})
 	testutil.FailErr(t, "admit prompt", err)
 
 	func() {
@@ -309,7 +309,7 @@ func TestTakeQueuedSendPersistsContinuationWithoutOpeningNewTurn(t *testing.T) {
 	testutil.FailErr(t, "mark session busy", st.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
 		current.Status = api.SessionStatusBusy
 	}))
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "send", promptinput.Input{Text: "Use new.go instead"})
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "send", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Use new.go instead"})
 	testutil.FailErr(t, "admit queued prompt", err)
 	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "Use new.go instead", row.AdmissionSeq, row.CreatedAt)
 	draft, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
@@ -358,7 +358,7 @@ func TestQueueSendWithoutActivePromptLoopStartsContinuationCycle(t *testing.T) {
 	testutil.FailErr(t, "mark session busy", st.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
 		current.Status = api.SessionStatusBusy
 	}))
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "send", promptinput.Input{Text: "Change the approach"})
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "send", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Change the approach"})
 	testutil.FailErr(t, "admit queued prompt", err)
 	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "Change the approach", row.AdmissionSeq, row.CreatedAt)
 	_, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
@@ -405,7 +405,7 @@ func TestQueueRemoveCancelsSubmissionReceipt(t *testing.T) {
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), map[string]string{"text": "drop me"}, promptinput.Input{Text: "drop me"})
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), map[string]string{"text": "drop me"}, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "drop me"})
 	testutil.FailErr(t, "admit prompt", err)
 	func() {
 		lock := mgr.Runner.Execution.Prompt.Acquire(sess.ID)
@@ -438,7 +438,7 @@ func TestMixedContentReceiptWaitsForPriorWorkerCycle(t *testing.T) {
 		ID: "job-1", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: dir, Status: api.WorkerStatusRunning,
 	}}}, nil)
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "mixed", promptinput.Input{
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "mixed", promptinput.Input{TurnKind: promptinput.TurnUser, 
 		Text: "inspect image", ArtifactIDs: []string{"artifact-1"},
 	})
 	testutil.FailErr(t, "admit mixed prompt", err)
@@ -467,7 +467,7 @@ func TestQueueableReceiptJoinsDraftWhilePriorWorkerCycleRuns(t *testing.T) {
 		ID: "job-1", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: dir, Status: api.WorkerStatusRunning,
 	}}}, nil)
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "next", promptinput.Input{Text: "run next"})
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "next", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "run next"})
 	testutil.FailErr(t, "admit prompt", err)
 
 	resp, err := mgr.Submissions.RunPromptSubmission(ctx, row.ID)
@@ -537,7 +537,7 @@ func TestDrainQueueRunsQueuedTurn(t *testing.T) {
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
 
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "queued work", promptinput.Input{Text: "queued work"})
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "queued work", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "queued work"})
 	testutil.FailErr(t, "admit queued prompt", err)
 	mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued work", 0, time.Time{})
 	mgr.Submissions.DrainQueue(ctx, sess.ID)
@@ -590,7 +590,7 @@ func TestDrainQueueRetainsDraftWhenReceiptClaimFails(t *testing.T) {
 	mgr := NewHost(repositories, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	sess, err := repositories.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "queued work", promptinput.Input{Text: "queued work"})
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "queued work", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "queued work"})
 	testutil.FailErr(t, "admit prompt", err)
 	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued work", row.AdmissionSeq, row.CreatedAt)
 
@@ -625,8 +625,8 @@ func TestQueueHeadWaitsForEarlierMixedContentReceipt(t *testing.T) {
 		testutil.FailErr(t, "put prompt submission", putErr)
 		return row
 	}
-	mixed := put(uuid.NewString(), promptinput.Input{Text: "inspect image", ArtifactIDs: []string{"artifact-1"}}, base)
-	text := put(uuid.NewString(), promptinput.Input{Text: "run second"}, base.Add(time.Second))
+	mixed := put(uuid.NewString(), promptinput.Input{TurnKind: promptinput.TurnUser, Text: "inspect image", ArtifactIDs: []string{"artifact-1"}}, base)
+	text := put(uuid.NewString(), promptinput.Input{TurnKind: promptinput.TurnUser, Text: "run second"}, base.Add(time.Second))
 	mgr.Resources.Queue.AppendOrdered(sess.ID, text.ID, text.SubmittedBy, "run second", text.AdmissionSeq, text.CreatedAt)
 
 	dispatchable, err := mgr.Submissions.HeadDispatchable(ctx, sess.ID)
@@ -656,7 +656,7 @@ func TestDrainQueueReplaysStoredInput(t *testing.T) {
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
 
-	stored := promptinput.Input{Text: "stored prose"}
+	stored := promptinput.Input{TurnKind: promptinput.TurnUser, Text: "stored prose"}
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), stored, stored)
 	testutil.FailErr(t, "admit queued prompt", err)
 	// The receipt records executable input.
@@ -678,7 +678,7 @@ func TestQueueUpdateTextRewritesStoredInput(t *testing.T) {
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
 
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "first draft", promptinput.Input{Text: "first draft"})
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "first draft", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "first draft"})
 	testutil.FailErr(t, "admit queued prompt", err)
 	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "first draft", 0, time.Time{})
 
@@ -702,7 +702,7 @@ func TestQueueUpdateTextRewritesStoredInput(t *testing.T) {
 }
 
 func TestCoalescePromptInputs(t *testing.T) {
-	got := promptinput.Coalesce([]promptinput.Input{
+	got := promptinput.Coalesce([]promptinput.Input{TurnKind: promptinput.TurnUser, 
 		{Text: "a"}, {Text: "b"}, {Text: "  "}, {Text: "c"},
 	})
 	want := "a\n\nb\n\nc"
@@ -717,15 +717,15 @@ func TestPromptRidesQueueAcceptsOnlyEditableText(t *testing.T) {
 		in   promptinput.Input
 		want bool
 	}{
-		{name: "text", in: promptinput.Input{Text: "next"}, want: true},
-		{name: "blank", in: promptinput.Input{Text: "  "}},
-		{name: "artifact", in: promptinput.Input{Text: "next", ArtifactIDs: []string{"artifact"}}},
-		{name: "content part", in: promptinput.Input{Text: "next", ContentParts: []api.MessageContentPart{{Content: "part"}}}},
-		{name: "tool profile", in: promptinput.Input{Text: "next", ToolProfile: "editor"}},
-		{name: "write root", in: promptinput.Input{Text: "next", WritePinRootID: "root"}},
-		{name: "write glob", in: promptinput.Input{Text: "next", WritePinGlobs: []string{"file.go"}}},
-		{name: "host signal", in: promptinput.Input{Text: "next", HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostKick}}},
-		{name: "closeout", in: promptinput.Input{Text: "next", ProseFinish: true}},
+		{name: "text", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next"}, want: true},
+		{name: "blank", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "  "}},
+		{name: "artifact", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", ArtifactIDs: []string{"artifact"}}},
+		{name: "content part", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", ContentParts: []api.MessageContentPart{{Content: "part"}}}},
+		{name: "tool profile", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", ToolProfile: "editor"}},
+		{name: "write root", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", WritePinRootID: "root"}},
+		{name: "write glob", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", WritePinGlobs: []string{"file.go"}}},
+		{name: "host signal", in: promptinput.Input{TurnKind: promptinput.TurnHostSignal, Text: "next", HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostKick}}},
+		{name: "closeout", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", ProseFinish: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

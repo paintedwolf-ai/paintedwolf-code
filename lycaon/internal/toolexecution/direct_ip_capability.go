@@ -362,7 +362,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 		ProjectID:              tc.Identity.ProjectID,
 		Explanation:            explanation,
 		CoalesceKey:            permission.Key(directIPCoalesceKey(actionDigest, requestDigest)),
-		DirectIPCapability:     payload,
+		Payload:                payload,
 		SkipGrantOfferAutofill: true,
 		ApprovalMatches:        approvalRuleMatches(approval),
 		Decision:               approvalDecision(approval),

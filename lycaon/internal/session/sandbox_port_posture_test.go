@@ -516,7 +516,7 @@ func TestFailedExecutionsReportOnceAndRetainTypedErrors(t *testing.T) {
 			case "prompt":
 				_, err = mgr.Submissions.Prompt(ctx, sess.ID, "Continue.")
 			case "submission":
-				in := promptinput.Input{Text: "Continue."}
+				in := promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Continue."}
 				row, _, admitErr := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), in, in)
 				testutil.FailErr(t, "admit failure submission", admitErr)
 				_, err = mgr.Submissions.RunPromptSubmission(ctx, row.ID)
@@ -567,7 +567,7 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 			}
 		}
 		admitted := false
-		_, err = mgr.Submissions.HostTurnWithAdmission(t.Context(), sess.ID, store.PromptSubmissionOriginLoopWake, promptinput.Input{}, func() error { admitted = true; return nil })
+		_, err = mgr.Submissions.HostTurnWithAdmission(t.Context(), sess.ID, store.PromptSubmissionOriginLoopWake, promptinput.Input{TurnKind: promptinput.TurnUser}, func() error { admitted = true; return nil })
 		testutil.FailErr(t, "held automatic turn", err)
 		if admitted || failures != attempt {
 			t.Fatalf("automatic retry: admitted=%v failures=%d", admitted, failures)

@@ -27,6 +27,7 @@ func failedAttemptResult(ctx context.Context, q *db.Queries, jobID string) (api.
 		if acceptance.WorkerID == jobID && acceptance.Report != nil && acceptance.Grounding != nil {
 			report = acceptance.Report
 			result.Grounding = acceptance.Grounding
+			result.ReportEvaluated = true
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return result, err

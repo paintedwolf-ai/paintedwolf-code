@@ -25,11 +25,11 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 		woke = append(woke, winner)
 	})
 
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1"}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1"}
 	if owner.Destination() != "session" {
 		t.Fatalf("session destination = %q, want session", owner.Destination())
 	}
-	jobOwner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1", WorkerJobID: "job-1"}
+	jobOwner := watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1", WorkerJobID: "job-1"}
 	if jobOwner.Destination() != "job" {
 		t.Fatalf("job destination = %q, want job", jobOwner.Destination())
 	}

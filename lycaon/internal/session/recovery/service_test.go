@@ -10,7 +10,7 @@ import (
 
 func TestMalformedRecoveryIsNotStale(t *testing.T) {
 	service := New(nil, nil, nil)
-	for _, input := range []promptinput.Input{
+	for _, input := range []promptinput.Input{TurnKind: promptinput.TurnRecovery, 
 		{},
 		{Recovery: &api.PromptRecovery{Action: "unknown"}},
 		{Recovery: &api.PromptRecovery{Action: "continue"}, ArtifactIDs: []string{"artifact"}},

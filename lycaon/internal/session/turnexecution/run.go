@@ -30,6 +30,9 @@ import (
 var RunTurnBusyWindowFaultForTest func()
 
 func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (resp *promptresult.Result, runErr error) {
+	if err := in.Validate(); err != nil {
+		return nil, err
+	}
 	ctx = m.Execution.Attach(ctx, id)
 	defer m.Execution.Cancel(id)
 	sess, err := m.sessionStore.Get(ctx, id)
@@ -54,13 +57,13 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}
 
 	text := in.UserInstruction()
-	hostTurn := in.HostSignal != nil
-	if !hostTurn && in.Recovery == nil && m.slash != nil {
+	hostTurn := in.IsHostTurn()
+	if in.IsUserTurn() && m.slash != nil {
 		if resp, handled, err := m.slash.TrySlashPrompt(ctx, id, text, in.SubmissionID); handled {
 			return resp, err
 		}
 	}
-	if !hostTurn && in.Recovery == nil && m.requests != nil {
+	if in.IsUserTurn() && m.requests != nil {
 		prepared, workflowResp, handled, err := m.requests.PrepareUserRequest(ctx, id, text)
 		if err != nil {
 			return nil, err
@@ -265,7 +268,7 @@ func (m *Service) executePromptRun(
 	finishPreparing()
 
 	var openingUserMessageID string
-	if !hostTurn && in.Recovery == nil && openingMessageID != "" && userPrompt != "" {
+	if in.IsUserTurn() && openingMessageID != "" && userPrompt != "" {
 		openingUserMessageID = openingMessageID
 		ctx = llm.WithOpeningUserScreen(ctx, sessionID, sess.ProjectID, api.Message{
 			ID: openingMessageID, Content: strings.TrimSpace(in.Text), ContentParts: in.ContentParts,

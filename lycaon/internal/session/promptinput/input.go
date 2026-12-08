@@ -1,7 +1,6 @@
 package promptinput
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -19,6 +18,8 @@ type HostSignal struct {
 
 // Input is one user-facing or host-authored turn.
 type Input struct {
+	// TurnKind says who opened the turn; Validate keeps the payloads consistent with it.
+	TurnKind               TurnKind `json:"turn_kind"`
 	RecoveryContinuationID string `json:"recovery_continuation_id,omitempty"`
 	// ModeIntent applies only when the user submission is admitted.
 	ModeIntent    *api.SessionMode   `json:"-"`
@@ -51,7 +52,7 @@ func (in *Input) ReadJournal(data string) error {
 	if data == store.RecoveryReentryJSON {
 		return store.ErrRecoveryInputUnavailable
 	}
-	return json.Unmarshal([]byte(data), in)
+	return decodeJournal(data, in)
 }
 
 func (in Input) HostSignalID() string {
@@ -90,7 +91,8 @@ func Coalesce(inputs []Input) Input {
 		continuation = continuation || in.Continuation
 	}
 	return Input{
-		Text: strings.Join(texts, "\n\n"), SubmissionIDs: submissionIDs,
+		TurnKind: TurnUser,
+		Text:     strings.Join(texts, "\n\n"), SubmissionIDs: submissionIDs,
 		Continuation: continuation, AuthorPersonID: author,
 	}
 }
@@ -102,8 +104,8 @@ func (in Input) RidesQueue() bool {
 		strings.TrimSpace(in.ToolProfile) == "" &&
 		strings.TrimSpace(in.WritePinRootID) == "" &&
 		len(in.WritePinGlobs) == 0 &&
-		in.RecoveryContinuationID == "" && in.HostSignal == nil &&
-		!in.ProseFinish && in.Recovery == nil
+		in.RecoveryContinuationID == "" && in.IsUserTurn() &&
+		!in.ProseFinish
 }
 
 // FromSubmission rejects fields the text draft cannot preserve.

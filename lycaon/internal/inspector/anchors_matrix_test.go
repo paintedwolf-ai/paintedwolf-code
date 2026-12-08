@@ -219,3 +219,34 @@ func TestEvidenceAnchoredReviewFamily(t *testing.T) {
 		})
 	}
 }
+
+// Every declared gate type and verdict, plus unknown ones: a record is
+// anchored only for a known non-advisory type with a passing verdict and the
+// artifacts its anchor names.
+func TestEvidenceAnchoredFollowsTheDeclaredGateFacts(t *testing.T) {
+	t.Parallel()
+	full := map[string]any{
+		"exit_code": 0, "command": "go test ./...",
+		"source_snapshot_id": "snap", "sarif_statistics": map[string]any{}, "coverage_status": "complete",
+		"execution_fingerprint": "fp", "fingerprint_scheme": "scheme",
+		evidence.CitedEvidenceArtifactKey: []any{map[string]any{"path": "a.go"}},
+	}
+	types := append(evidence.AllGateTypes(), "unknown_gate")
+	verdicts := append(evidence.AllGateVerdicts(), "unknown_verdict")
+	for _, gate := range types {
+		anchor, known := gate.Anchor()
+		for _, verdict := range verdicts {
+			for _, artifacts := range []map[string]any{nil, full} {
+				rec := evidence.Record{GateType: string(gate), GateVerdict: string(verdict), Artifacts: artifacts}
+				want := known && anchor != evidence.GateAnchorAdvisory && verdict.Passes() &&
+					(anchor == evidence.GateAnchorVerdict || artifacts != nil)
+				if got, reason := EvidenceAnchored(rec); got != want {
+					t.Errorf("gate %q verdict %q artifacts %v: anchored %v (%s), want %v", gate, verdict, artifacts != nil, got, reason, want)
+				}
+			}
+		}
+		if _, hasAgent := evidence.GateRecommendedAgent(gate); hasAgent != known {
+			t.Errorf("gate %q: recommended agent declared %v, anchor declared %v", gate, hasAgent, known)
+		}
+	}
+}

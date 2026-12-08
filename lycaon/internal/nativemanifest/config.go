@@ -74,6 +74,9 @@ type Config struct {
 	ResourceImplied       map[string][]string `yaml:"resource_implied"`
 	// GrantIdentityNeutralArgs names arguments a grant identity ignores.
 	GrantIdentityNeutralArgs map[string][]string `yaml:"grant_identity_neutral_args"`
+	// RootlessCallArgs names, for a tool callable with no folder attached, the
+	// arguments a call may carry and still read no project root.
+	RootlessCallArgs map[string][]string `yaml:"rootless_call_args"`
 	// ChunkablePayload names tools whose arguments can be split across calls.
 	ChunkablePayload []string `yaml:"chunkable_payload"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
@@ -699,8 +702,17 @@ func validateToolList(field string, tools []string, known func(string) bool) err
 
 // ValidateGrantIdentityNeutralArgs validates ignored grant-identity arguments.
 func (c Config) ValidateGrantIdentityNeutralArgs(known func(string) bool) error {
+	return validateToolArgMap("grant_identity_neutral_args", c.GrantIdentityNeutralArgs, known)
+}
+
+// ValidateRootlessCallArgs validates the arguments a rootless call may carry.
+func (c Config) ValidateRootlessCallArgs(known func(string) bool) error {
+	return validateToolArgMap("rootless_call_args", c.RootlessCallArgs, known)
+}
+
+func validateToolArgMap(field string, table map[string][]string, known func(string) bool) error {
 	var bad []string
-	for tool, args := range c.GrantIdentityNeutralArgs {
+	for tool, args := range table {
 		tool = strings.TrimSpace(tool)
 		if tool == "" {
 			bad = append(bad, "(empty tool)")
@@ -728,25 +740,32 @@ func (c Config) ValidateGrantIdentityNeutralArgs(known func(string) bool) error 
 	}
 	if len(bad) > 0 {
 		sort.Strings(bad)
-		return fmt.Errorf("invalid grant_identity_neutral_args entries: %s", strings.Join(bad, ", "))
+		return fmt.Errorf("invalid %s entries: %s", field, strings.Join(bad, ", "))
 	}
 	return nil
 }
 
 // GrantIdentityNeutralArgRows returns the sorted tool → sorted-argument table.
-func (c Config) GrantIdentityNeutralArgRows() []GrantIdentityNeutralArgRow {
-	rows := make([]GrantIdentityNeutralArgRow, 0, len(c.GrantIdentityNeutralArgs))
-	for tool, args := range c.GrantIdentityNeutralArgs {
+func (c Config) GrantIdentityNeutralArgRows() []ToolArgRow {
+	return toolArgRows(c.GrantIdentityNeutralArgs)
+}
+
+// RootlessCallArgRows returns the sorted tool → sorted-argument table.
+func (c Config) RootlessCallArgRows() []ToolArgRow { return toolArgRows(c.RootlessCallArgs) }
+
+func toolArgRows(table map[string][]string) []ToolArgRow {
+	rows := make([]ToolArgRow, 0, len(table))
+	for tool, args := range table {
 		sorted := append([]string(nil), args...)
 		sort.Strings(sorted)
-		rows = append(rows, GrantIdentityNeutralArgRow{Tool: tool, Args: sorted})
+		rows = append(rows, ToolArgRow{Tool: tool, Args: sorted})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Tool < rows[j].Tool })
 	return rows
 }
 
-// GrantIdentityNeutralArgRow is one tool's authority-neutral argument set.
-type GrantIdentityNeutralArgRow struct {
+// ToolArgRow is one tool's argument set in a per-tool argument table.
+type ToolArgRow struct {
 	Tool string
 	Args []string
 }

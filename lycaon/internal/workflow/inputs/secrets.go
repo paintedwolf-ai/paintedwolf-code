@@ -127,6 +127,7 @@ func (m *Asks) ResolveUserSecret(
 		}
 		now := time.Now().UTC()
 		pending.State = runstate.CoordinatorAskAnswered
+		pending.AnswerType = workflowdef.FeedbackResponseSecret
 		pending.Response = result.Reference
 		pending.SecretVariable = result.Variable
 		pending.ResolvedBy, pending.ResolvedByPersonID = "user", answerer.ID
