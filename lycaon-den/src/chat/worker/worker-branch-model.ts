@@ -36,37 +36,3 @@ export function workerShowsAcceptedBranchEdits(worker: WorkerTask): boolean {
   );
 }
 
-/** Short branch line for task cards and activity rows (no git-merge wording). */
-export function workerBranchActivityLine(worker: WorkerTask): string | null {
-  if (worker.result_disposition === "shelved") {
-    const reason = worker.shelve_reason?.trim();
-    return reason ? `Shelved — ${reason}` : "Shelved";
-  }
-  switch (worker.merge_status) {
-    case "applying":
-      return "Landing changes on primary…";
-    case "merged":
-      return "Landed on primary";
-    case "rejected":
-      return "Branch closed — changes not applied";
-    case "orphaned":
-      return "Branch disconnected — parent was closed";
-    case "rebasing":
-      return "Updating branch after parent landed";
-    case "aborted":
-      return "Branch discarded";
-    case "pending": {
-      const paths = worker.result?.change_report?.changed_paths ?? [];
-      if (paths.length > 0) {
-        const head = paths[0]!;
-        const more = paths.length > 1 ? ` (+${paths.length - 1} more)` : "";
-        return `Open on branch · ${head}${more}`;
-      }
-      return "Open on branch — awaiting promote";
-    }
-  }
-  if (workerOverlayOpen(worker)) {
-    return "Open on branch — awaiting promote";
-  }
-  return null;
-}
