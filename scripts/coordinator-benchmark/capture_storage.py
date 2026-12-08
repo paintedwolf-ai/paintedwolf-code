@@ -18,16 +18,22 @@ RUNTIME_EXECUTABLES = ('pw-logs', 'pw-document-core', 'bialy')
 PRIVATE_INPUTS = ('providers.local.yaml', 'model-policy.yaml', 'credential-vault.age',
                   '.credential-vault-development-identity')
 
-# The only entries a capture keeps from an exited application's configuration directory. Every other
-# entry, including the staged inputs and anything the application writes there, is removed. Each name
-# must exist in a capture produced by the launcher (`verify_retained_config`).
-RETAINED_CONFIG_FILES = ('store.db',)
+# The application's ledger; the application writes its other evidence in the ledger's directory.
+LEDGER = 'store.db'
+# SQLite's write-ahead log and shared-memory index beside a database.
+SQLITE_WAL, SQLITE_SHM = '-wal', '-shm'
+
+# The only paths a capture keeps from an exited application's configuration directory, relative to it.
+# Every other entry, including the staged inputs and anything the application adds, is removed; the
+# ledger keeps its SQLite companions when present. Every path must exist in a launcher capture
+# (`verify_retained_config`).
+RETAINED_CONFIG_PATHS = (LEDGER, 'conversation-preparation', 'worker-scripts/outcomes', 'projects')
 
 
 @contextmanager
 def closed_ledger(capture):
-    database = capture / 'store.db'
-    wal = database.with_name(database.name + '-wal')
+    database = capture / LEDGER
+    wal = database.with_name(database.name + SQLITE_WAL)
     if wal.exists() and wal.stat().st_size:
         raise ValueError('worker ledger has uncheckpointed writes; wait for application shutdown')
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
@@ -44,7 +50,7 @@ def checkpoint_closed_store(database, process, timeout=30):
         busy, frames, copied = db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
         if busy or frames != copied:
             raise ValueError('application ledger checkpoint remains blocked')
-    wal = database.with_name(database.name + '-wal')
+    wal = database.with_name(database.name + SQLITE_WAL)
     if wal.exists() and wal.stat().st_size:
         raise ValueError('application ledger changed after checkpointing')
     return {'busy': busy, 'log_frames': frames, 'checkpointed_frames': copied}
@@ -59,8 +65,21 @@ def stage_private_config(source, config):
             (config / name).chmod(0o600)
 
 
-def retained(entry):
-    return entry.name in RETAINED_CONFIG_FILES and not entry.is_symlink() and entry.is_file()
+def kept(entry):
+    return not entry.is_symlink() and (entry.is_file() or entry.is_dir())
+
+
+def scrub_tree(directory, relative, keep):
+    for entry in directory.iterdir():
+        path = relative / entry.name
+        if path in keep and kept(entry):
+            continue
+        if any(path in retained.parents for retained in keep) and kept(entry) and entry.is_dir():
+            scrub_tree(entry, path, keep)
+        elif entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
 
 
 def scrub_config(config):
@@ -70,19 +89,21 @@ def scrub_config(config):
         return
     if not config.is_dir():
         raise ValueError('private configuration path is not a directory')
-    for entry in config.iterdir():
-        if retained(entry):
-            continue
-        if entry.is_dir() and not entry.is_symlink():
-            shutil.rmtree(entry)
-        else:
-            entry.unlink()
+    keep = {pathlib.PurePath(path) for path in (*RETAINED_CONFIG_PATHS, LEDGER + SQLITE_WAL, LEDGER + SQLITE_SHM)}
+    scrub_tree(config, pathlib.PurePath(), keep)
 
 
 def verify_retained_config(config):
-    missing = sorted(name for name in RETAINED_CONFIG_FILES if not retained(config / name))
+    def present(path):
+        entry = config
+        for part in pathlib.PurePath(path).parts:
+            entry = entry / part
+            if not kept(entry):
+                return False
+        return True
+    missing = sorted(path for path in RETAINED_CONFIG_PATHS if not present(path))
     if missing:
-        raise ValueError('capture lacks retained configuration files: ' + ', '.join(missing))
+        raise ValueError('capture lacks retained configuration paths: ' + ', '.join(missing))
 
 
 def cleanup_private_config(config, exit_record):

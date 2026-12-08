@@ -9,7 +9,7 @@ import episode
 from progress import save
 from recovery import infrastructure_recovery
 from episode_runtime import RetainedProcessingExhausted
-from capture_storage import PRIVATE_INPUTS, RETAINED_CONFIG_FILES
+from capture_storage import PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, verify_retained_config
 from progress import Progress
 from scheduler import dispatch, execution_policy
 
@@ -27,7 +27,8 @@ class ProviderRecoveryTests(unittest.TestCase):
 
                 def execute(attempt, *unused):
                     config.mkdir(parents=True)
-                    for name in (*PRIVATE_INPUTS, UNLISTED, *RETAINED_CONFIG_FILES):
+                    for name in (*PRIVATE_INPUTS, UNLISTED, *RETAINED_CONFIG_PATHS):
+                        (config / name).parent.mkdir(parents=True, exist_ok=True)
                         (config / name).write_text('copied value')
                     return {'kind': state, 'returncode': -9}
 
@@ -38,8 +39,9 @@ class ProviderRecoveryTests(unittest.TestCase):
                 self.assertIn('blocked', result)
                 finalize.assert_not_called()
                 kept = {entry.name for entry in config.iterdir()}
-                self.assertEqual(kept, {*PRIVATE_INPUTS, UNLISTED, *RETAINED_CONFIG_FILES} if state == 'execution_unknown'
-                                 else set(RETAINED_CONFIG_FILES))
+                retained = {pathlib.PurePath(path).parts[0] for path in RETAINED_CONFIG_PATHS}
+                self.assertEqual(kept, {*PRIVATE_INPUTS, UNLISTED, *retained} if state == 'execution_unknown' else retained)
+                verify_retained_config(config)
 
     def test_finalization_exhaustion_blocks_one_slot_without_replaying_candidates(self):
         with tempfile.TemporaryDirectory() as temporary:

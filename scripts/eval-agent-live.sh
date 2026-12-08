@@ -176,6 +176,7 @@ NODE
   wait "$EVAL_PID" || true
   EVAL_PID=''
   "$EVAL_DRIVER" eval tool-usage --refresh "$EVAL_RUN_DIR/report.json"
+  python3 scripts/coordinator-benchmark/capture_storage.py verify --config "$LYCAON_CONFIG_DIR"
   return "$EVAL_STATUS"
 }
 main "$@"

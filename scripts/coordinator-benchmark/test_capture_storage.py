@@ -1,6 +1,8 @@
 import contextlib
+import os
 import pathlib
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -8,19 +10,45 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 import capture_storage
-from capture_storage import (PRIVATE_INPUTS, RETAINED_CONFIG_FILES, checkpoint_closed_store, cleanup_private_config,
+from capture_storage import (LEDGER, PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, SQLITE_SHM, SQLITE_WAL, checkpoint_closed_store, cleanup_private_config,
                              clone_file, closed_ledger, scrub_config, share_file, stage_private_config, stage_runtime,
                              verify_retained_config)
 
 
+def tree(root):
+    entries = set()
+    for directory, names, files in os.walk(root):
+        entries.update(str(pathlib.Path(directory, name).relative_to(root)) for name in (*names, *files))
+    return entries
+
+
+def ancestors(path):
+    return [str(parent) for parent in pathlib.PurePath(path).parents if str(parent) != '.']
+
+
 class CaptureStorageTests(unittest.TestCase):
-    def populate(self, root, config):
-        """Fill a configuration directory with every staged input, every retained file and unlisted entries."""
+    def populate(self, root, config, retained_files=False):
+        """Fill a configuration directory with every staged input, every retained path and unlisted entries.
+
+        Returns the paths a scrub must keep."""
         outside = root / 'outside'
-        outside.mkdir()
+        outside.mkdir(exist_ok=True)
         (outside / 'secret').write_text('outside value')
         config.mkdir(parents=True)
-        for name in (*PRIVATE_INPUTS, *RETAINED_CONFIG_FILES, secrets.token_hex(8), '.' + secrets.token_hex(8)):
+        expected = {LEDGER + SQLITE_WAL, LEDGER + SQLITE_SHM}
+        for path in RETAINED_CONFIG_PATHS:
+            for parent in ancestors(path):
+                (config / parent).mkdir(exist_ok=True)
+                (config / parent / secrets.token_hex(8)).write_text('unlisted value')
+                expected.add(parent)
+            if retained_files:
+                (config / path).write_text('evidence')
+            else:
+                (config / path).mkdir()
+                (config / path / 'evidence').write_text('evidence')
+                expected.add(path + '/evidence')
+            expected.add(path)
+        for name in (*PRIVATE_INPUTS, LEDGER + SQLITE_WAL, LEDGER + SQLITE_SHM, secrets.token_hex(8), '.' + secrets.token_hex(8)):
             (config / name).write_text('copied value')
         nested = config / secrets.token_hex(8)
         nested.mkdir()
@@ -28,38 +56,38 @@ class CaptureStorageTests(unittest.TestCase):
         (config / secrets.token_hex(8)).symlink_to(outside / 'secret')
         (config / secrets.token_hex(8)).symlink_to(outside, target_is_directory=True)
         (config / secrets.token_hex(8)).symlink_to(root / 'missing')
-        return outside
+        return expected
 
-    def test_confirmed_exit_keeps_only_retained_regular_files(self):
+    def test_confirmed_exit_keeps_only_retained_paths(self):
         for kind in ['exited', 'interrupted', 'worker_failed']:
-            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
-                root = pathlib.Path(tmp)
-                config = root / 'capture/config'
-                outside = self.populate(root, config)
-                cleanup_private_config(config, {'kind': kind})
-                cleanup_private_config(config, {'kind': kind})
-                self.assertEqual(sorted(entry.name for entry in config.iterdir()), sorted(RETAINED_CONFIG_FILES))
-                verify_retained_config(config)
-                self.assertEqual((outside / 'secret').read_text(), 'outside value')
+            for retained_files in [False, True]:
+                with self.subTest(kind=kind, retained_files=retained_files), tempfile.TemporaryDirectory() as tmp:
+                    root = pathlib.Path(tmp)
+                    config = root / 'capture/config'
+                    expected = self.populate(root, config, retained_files)
+                    cleanup_private_config(config, {'kind': kind})
+                    cleanup_private_config(config, {'kind': kind})
+                    self.assertEqual(tree(config), expected)
+                    verify_retained_config(config)
+                    self.assertEqual((root / 'outside/secret').read_text(), 'outside value')
 
-    def test_retained_names_that_are_not_regular_files_are_removed(self):
-        for name in RETAINED_CONFIG_FILES:
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
-                root = pathlib.Path(tmp)
-                outside = self.populate(root, root / 'linked')
-                directory = root / 'directory'
-                directory.mkdir()
-                (directory / name).mkdir()
-                ((directory / name) / 'entry').write_text('nested value')
-                (root / 'linked' / name).unlink()
-                (root / 'linked' / name).symlink_to(outside / 'secret')
-                for config in [root / 'linked', directory]:
-                    with self.assertRaisesRegex(ValueError, 'lacks retained configuration files') as refused:
+    def test_linked_or_missing_retained_paths_are_refused_and_removed(self):
+        for path in RETAINED_CONFIG_PATHS:
+            for link in [path, *ancestors(path)]:
+                with self.subTest(path=path, link=link), tempfile.TemporaryDirectory() as tmp:
+                    root = pathlib.Path(tmp)
+                    config = root / 'config'
+                    self.populate(root, config)
+                    shutil.rmtree(config / link)
+                    (config / link).symlink_to(root / 'outside', target_is_directory=True)
+                    with self.assertRaisesRegex(ValueError, 'lacks retained configuration paths') as refused:
                         verify_retained_config(config)
-                    self.assertIn(name, str(refused.exception))
+                    self.assertIn(path, str(refused.exception))
                     scrub_config(config)
-                    self.assertFalse((config / name).exists() or (config / name).is_symlink())
-                self.assertEqual((outside / 'secret').read_text(), 'outside value')
+                    self.assertFalse((config / link).exists() or (config / link).is_symlink())
+                    self.assertEqual((root / 'outside/secret').read_text(), 'outside value')
+                    with self.assertRaisesRegex(ValueError, 'lacks retained configuration paths'):
+                        verify_retained_config(config)
 
     def test_unconfirmed_execution_preserves_configuration(self):
         for kind in ['execution_unknown', 'running', None]:
@@ -120,11 +148,13 @@ class CaptureStorageTests(unittest.TestCase):
             capture_storage.main(['stage', '--engine', str(engine), '--catalog', str(catalog),
                                   '--source-config', str(source), '--capture', str(capture)])
             self.assertTrue((capture / 'engine').is_file())
-            for name in RETAINED_CONFIG_FILES:
-                (capture / 'config' / name).write_text('evidence')
+            for path in RETAINED_CONFIG_PATHS:
+                (capture / 'config' / path).parent.mkdir(parents=True, exist_ok=True)
+                (capture / 'config' / path).write_text('evidence')
             capture_storage.main(['scrub', '--config', str(capture / 'config')])
             capture_storage.main(['verify', '--config', str(capture / 'config')])
-            self.assertEqual(sorted(entry.name for entry in (capture / 'config').iterdir()), sorted(RETAINED_CONFIG_FILES))
+            self.assertEqual(tree(capture / 'config'), {*RETAINED_CONFIG_PATHS,
+                             *(parent for path in RETAINED_CONFIG_PATHS for parent in ancestors(path))})
 
     def test_active_runtime_copies_cannot_mutate_the_frozen_source(self):
         with tempfile.TemporaryDirectory() as tmp:
