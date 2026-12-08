@@ -422,7 +422,7 @@ func collectPreInvokeApprovals(
 				prepTC.HasExecutionApproval() ||
 				executionPrepared
 
-			evalPolicy := func(evalTool, opCommand string, evalArgs map[string]any, lowered bool) error {
+			evalPolicy := func(evalTool, opCommand string, evalArgs map[string]any, lowered, stage bool) error {
 				evalTC := prepTC
 				if lowered {
 					if def, ok := e.definitionFor(evalTool); ok {
@@ -439,13 +439,12 @@ func collectPreInvokeApprovals(
 				var capturedApproval *hitl.ApprovalResult
 				captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
 				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
-				if lowered && policyErr != nil {
+				// Before the run, a stage is refused only by a deny rule; every
+				// other refusal is the stage's own, made when it is reached, so
+				// earlier stages still run and the refusal keeps its attribution.
+				if stage && policyErr != nil {
 					var reject *toolrejection.ToolReject
-					if errors.As(policyErr, &reject) &&
-						(reject.Code == "COMMAND_EFFECT_NOT_ALLOWED" || reject.Code == "COMMAND_OPERATION_NOT_ALLOWED") {
-						// Stage-level profile effect/operation refusals belong to
-						// InvokeNative so earlier stages can complete and stage
-						// attribution + recovery alternatives stay intact.
+					if errors.As(policyErr, &reject) && reject.Code != hitl.CodeApprovalRuleDenied {
 						return nil
 					}
 				}
@@ -480,12 +479,12 @@ func collectPreInvokeApprovals(
 				// A stage with no identity of its own runs as the entry, under
 				// the entry's execution facts.
 				lowered := stageTool != tool
-				if err := evalPolicy(stageTool, op.Command, op.Args, lowered); err != nil {
+				if err := evalPolicy(stageTool, op.Command, op.Args, lowered, true); err != nil {
 					return out, err
 				}
 			}
 			if len(out.reviews) > 0 {
-				if err := evalPolicy(tool, "", inspectArgs, false); err != nil {
+				if err := evalPolicy(tool, "", inspectArgs, false, false); err != nil {
 					return out, err
 				}
 			}
