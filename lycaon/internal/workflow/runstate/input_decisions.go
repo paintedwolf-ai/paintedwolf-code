@@ -92,24 +92,6 @@ func SetDecisionChoices(vars map[string]any, phaseID string, choices []string, c
 	return vars
 }
 
-func DecisionOptionAllowed(options []string, choice string) bool {
-	for _, o := range options {
-		if strings.EqualFold(strings.TrimSpace(o), choice) {
-			return true
-		}
-	}
-	return false
-}
-
-func IsRejectChoice(choice string) bool {
-	switch strings.ToLower(strings.TrimSpace(choice)) {
-	case "no", "reject", "cancel":
-		return true
-	default:
-		return false
-	}
-}
-
 func ComposeChoiceAnswer(choices []string, comment string) string {
 	answer := strings.Join(choices, ", ")
 	if c := strings.TrimSpace(comment); c != "" {

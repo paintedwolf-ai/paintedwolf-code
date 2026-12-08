@@ -255,6 +255,7 @@ func clonePhaseDefs(in []PhaseDef) []PhaseDef {
 		if in[i].OnEnter.RequestUserFeedback != nil {
 			value := *in[i].OnEnter.RequestUserFeedback
 			value.Options = append([]string(nil), value.Options...)
+			value.RejectOptions = append([]string(nil), value.RejectOptions...)
 			value.ArtifactIDs = append([]string(nil), value.ArtifactIDs...)
 			if value.Secret != nil {
 				secret := *value.Secret
