@@ -202,8 +202,10 @@ func (w *fsnotifyPlatformWatcher) Close() error {
 	if w.closed {
 		return nil
 	}
-	w.closed = true
+	// Flush and HasWatch read closed under mu alone; Add, Remove and
+	// ensureSentinel read it under ops. Writing under both serves each.
 	m.mu.Lock()
+	w.closed = true
 	var released []string
 	for path, stream := range w.streamPaths {
 		if m.unrouteLocked(w, path, stream) {
