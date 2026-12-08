@@ -10,6 +10,7 @@ import shutil
 import statistics
 import subprocess
 import tempfile
+import threading
 import time
 
 from .app import InstalledApp, process_identity, session_environment
@@ -518,6 +519,25 @@ def tree_wakeups(root_pid: int, engine_pid: int) -> int:
     return sum(thread_wakeups(pid) for pid in pids)
 
 
+def _diagnostic_spawn_watch(root_pid: int, spawns: list, stop) -> None:
+    """Rehearsal-only diagnostic: record each new desktop-tree process with its full argv."""
+    started = time.monotonic()
+    known = set(_descendant_pids(root_pid))
+    while not stop.wait(0.05):
+        for pid in _descendant_pids(root_pid):
+            if pid in known:
+                continue
+            known.add(pid)
+            try:
+                stat = Path(f'/proc/{pid}/stat').read_text()
+                argv = Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')
+            except OSError:
+                continue
+            spawns.append({'at': round(time.monotonic() - started, 2), 'pid': pid,
+                           'ppid': int(stat.rpartition(') ')[2].split()[1]),
+                           'argv': ' '.join(a.decode(errors='replace') for a in argv if a)[:600]})
+
+
 def _diagnostic_census(root_pid: int, engine_pid: int) -> list:
     """Rehearsal-only diagnostic: every desktop-tree process with its parent and argv head."""
     pids = _descendant_pids(root_pid)
@@ -542,6 +562,9 @@ def _diagnostic_census(root_pid: int, engine_pid: int) -> list:
 def _idle_window(root_pid: int, identity: dict) -> dict:
     """One identity-bound idle window: RSS/CPU rows plus thread-summed wakeups at both ends."""
     rows = []
+    spawns, stop_spawns = [], threading.Event()
+    spawn_thread = threading.Thread(target=_diagnostic_spawn_watch, args=(root_pid, spawns, stop_spawns), daemon=True)
+    spawn_thread.start()
     wakeups = [(thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid']))]
     for index in range(IDLE_SAMPLES):
         rows.append(tree_resources(root_pid, identity))
@@ -553,11 +576,13 @@ def _idle_window(root_pid: int, identity: dict) -> dict:
     if any(after[key] < before[key] for before, after in zip(rows, rows[1:])
            for key in ('at_monotonic', 'cpu_ticks', 'context_switches')):
         raise ValueError('engine resource counter regressed within its captured lifetime')
+    stop_spawns.set()
+    spawn_thread.join(timeout=5)
     elapsed = rows[-1]['at_monotonic'] - rows[0]['at_monotonic']
     if elapsed <= 0:
         raise ValueError('performance resource sample interval is empty')
     ticks = os.sysconf('SC_CLK_TCK')
-    return {'samples': rows, 'elapsed_seconds': elapsed,
+    return {'samples': rows, 'elapsed_seconds': elapsed, 'diagnostic_spawns': spawns[:400],
             'engine_cpu_percent': 100 * (rows[-1]['cpu_ticks'] - rows[0]['cpu_ticks']) / ticks / elapsed,
             'desktop_tree_cpu_percent': 100 * (rows[-1]['desktop_tree_cpu_ticks'] - rows[0]['desktop_tree_cpu_ticks']) / ticks / elapsed
             if 'desktop_tree_cpu_ticks' in rows[0] else None,
