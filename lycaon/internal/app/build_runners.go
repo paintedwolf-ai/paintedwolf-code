@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bootrecovery"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/debugretention"
+	"github.com/lycaon/lycaon/internal/enginework"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
@@ -117,6 +119,11 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 		byName["worker-branch-retention"] = registration{run: func(ctx context.Context) error {
 			return branchretention.Run(ctx, b.workerRuntime.BranchRetentionDeps(), branchretention.DefaultConfig())
 		}}
+	}
+	if b.storage.Directory != "" {
+		if run, ok := workSnapshotRunner(b.storage.Directory); ok {
+			byName["work-snapshot"] = registration{run: run}
+		}
 	}
 	for _, name := range serveRunnerOrder {
 		entry, ok := byName[name]
@@ -233,4 +240,19 @@ func runWatchScheduler(ctx context.Context, ws *watch.Store, maxIdle time.Durati
 			timer.Reset(ws.NextDueWait(maxIdle))
 		}
 	}
+}
+
+// workSnapshotRunner keeps the profile's engine work snapshot current when its
+// diagnostics.work_snapshot setting is on.
+func workSnapshotRunner(profileDir string) (func(context.Context) error, bool) {
+	on, err := enginework.SnapshotEnabled(profileDir)
+	if err != nil {
+		slog.Warn("engine work snapshot setting unreadable; snapshot off", "error", err)
+		return nil, false
+	}
+	if !on {
+		return nil, false
+	}
+	path := filepath.Join(profileDir, enginework.SnapshotName)
+	return func(ctx context.Context) error { return enginework.WriteSnapshots(ctx, path) }, true
 }

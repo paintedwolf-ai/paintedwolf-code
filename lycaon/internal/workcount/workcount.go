@@ -13,7 +13,20 @@ type Family struct {
 	counts sync.Map // string -> *atomic.Int64
 }
 
-var families sync.Map // string -> *Family
+var (
+	families sync.Map // string -> *Family
+	// increments counts every Add; changed holds at most one pending signal,
+	// so a burst of increments wakes a watcher once.
+	increments atomic.Int64
+	changed    = make(chan struct{}, 1)
+)
+
+// Sequence counts increments to every family; it rises whenever a count does.
+func Sequence() int64 { return increments.Load() }
+
+// Changed signals after counts change. One pending signal covers every change
+// since the watcher last received, so the channel has a single consumer.
+func Changed() <-chan struct{} { return changed }
 
 // For returns the process-wide family with this name.
 func For(name string) *Family {
@@ -32,7 +45,15 @@ func (f *Family) Add(key string, n int64) {
 	if n < 0 {
 		panic("workcount: negative increment")
 	}
+	if n == 0 {
+		return
+	}
 	f.counter(key).Add(n)
+	increments.Add(1)
+	select {
+	case changed <- struct{}{}:
+	default:
+	}
 }
 
 // Count reads key; an unused key counts zero.

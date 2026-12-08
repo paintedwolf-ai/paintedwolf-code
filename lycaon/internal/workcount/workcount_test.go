@@ -25,3 +25,28 @@ func TestFamiliesCountByKeyAndSnapshot(t *testing.T) {
 		t.Fatal("an empty family appeared in the snapshot")
 	}
 }
+
+// Increments raise the sequence once each and leave one pending change signal.
+func TestIncrementsRaiseSequenceAndSignalChange(t *testing.T) {
+	select {
+	case <-Changed():
+	default:
+	}
+	before := Sequence()
+	f := For("workcount_sequence_test")
+	f.Inc("a")
+	f.Add("b", 5)
+	if got := Sequence() - before; got != 2 {
+		t.Fatalf("two increments raised the sequence by %d", got)
+	}
+	select {
+	case <-Changed():
+	default:
+		t.Fatal("increments left no change signal")
+	}
+	select {
+	case <-Changed():
+		t.Fatal("two increments left more than one change signal")
+	default:
+	}
+}

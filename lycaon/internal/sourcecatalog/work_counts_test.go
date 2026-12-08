@@ -12,10 +12,11 @@ import (
 // that covers only that change. Each started pass completes.
 func TestIndexWalksCountPassesPerRoot(t *testing.T) {
 	c, root := indexFixture(t)
+	root.ID = "work-count-root"
 	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
 	waitIndex(t, c, root)
 	walks := func() (started, full, completed int64) {
-		return catalogWalksStarted.Count(root.Path), catalogWalksFull.Count(root.Path), catalogWalksCompleted.Count(root.Path)
+		return catalogWalksStarted.Count(root.ID), catalogWalksFull.Count(root.ID), catalogWalksCompleted.Count(root.ID)
 	}
 	if started, full, completed := walks(); started != 1 || full != 1 || completed != 1 {
 		t.Fatalf("first pass counted started %d, full %d, completed %d; want 1 each", started, full, completed)
