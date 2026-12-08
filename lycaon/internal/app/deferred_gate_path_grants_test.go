@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -81,17 +82,13 @@ func TestBuildWiresDeferredGatePathGrantsToEnforcingRuntimes(t *testing.T) {
 		t.Fatal("expected built DeferredGate to be sealed")
 	}
 
-	writeRootRT := built.Sessions.SandboxWriteRoot
-	readPathRT := built.Sessions.SandboxReadPath
-	grantedRT := built.Sessions.GrantedPath
-
-	type spec struct {
-		name   string
-		access pathgrant.Access
-		tree   bool
-		scope  hitl.ApprovalGrantScope
+	runtimes := deferredGateRuntimes{
+		gate:      gateHandle,
+		writeRoot: built.Sessions.SandboxWriteRoot,
+		readPath:  built.Sessions.SandboxReadPath,
+		granted:   built.Sessions.GrantedPath,
 	}
-	cases := []spec{
+	cases := []deferredGateGrantCase{
 		{name: "chat_write_tree", access: pathgrant.AccessWrite, tree: true, scope: hitl.ApprovalGrantScopeChat},
 		{name: "chat_read_tree", access: pathgrant.AccessRead, tree: true, scope: hitl.ApprovalGrantScopeChat},
 		{name: "chat_read_exact", access: pathgrant.AccessRead, tree: false, scope: hitl.ApprovalGrantScopeChat},
@@ -99,114 +96,133 @@ func TestBuildWiresDeferredGatePathGrantsToEnforcingRuntimes(t *testing.T) {
 		{name: "project_write_tree", access: pathgrant.AccessWrite, tree: true, scope: hitl.ApprovalGrantScopeProject},
 		{name: "project_read_tree", access: pathgrant.AccessRead, tree: true, scope: hitl.ApprovalGrantScopeProject},
 	}
-
 	for i, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			sessionID := fmt.Sprintf("chat-%d", i)
-			projectID := fmt.Sprintf("proj-%d", i)
-			otherSession := fmt.Sprintf("chat-other-%d", i)
-			otherProject := fmt.Sprintf("proj-other-%d", i)
+		t.Run(tc.name, func(t *testing.T) { runtimes.checkGrantLifecycle(t, root, i, tc) })
+	}
+}
 
-			dir := filepath.Join(root, tc.name)
-			testutil.FailErr(t, "mkdir case dir", os.MkdirAll(dir, 0o755))
-			childFile := filepath.Join(dir, "child.txt")
-			testutil.FailErr(t, "write child", os.WriteFile(childFile, []byte("ok"), 0o600))
-			siblingFile := filepath.Join(root, tc.name+"-sibling.txt")
-			testutil.FailErr(t, "write sibling", os.WriteFile(siblingFile, []byte("no"), 0o600))
+// deferredGateRuntimes are the approval gate and the path runtimes Build wires to it.
+type deferredGateRuntimes struct {
+	gate      hitl.ApprovalGate
+	writeRoot *approvalstate.SandboxPathGrantRuntime
+	readPath  *approvalstate.SandboxPathGrantRuntime
+	granted   *grantedpath.Runtime
+}
 
-			target := dir
-			if !tc.tree {
-				target = childFile
-			}
-			canonTarget := pathgrant.Canonical(target)
-			canonChild := pathgrant.Canonical(childFile)
-			canonSibling := pathgrant.Canonical(siblingFile)
+type deferredGateGrantCase struct {
+	name   string
+	access pathgrant.Access
+	tree   bool
+	scope  hitl.ApprovalGrantScope
+}
 
-			grantID := fmt.Sprintf("deferred-grant-%d", i)
-			grant := hitl.ApprovalGrant{
-				ID:    grantID,
-				Title: tc.name,
-				Scope: tc.scope,
-				Predicate: hitl.ApprovalGrantPredicate{
-					Category: hitl.ApprovalGrantCategoryPath,
-					Pattern:  canonTarget,
-					Path: &pathgrant.Path{
-						Path:   canonTarget,
-						Access: tc.access,
-						Tree:   tc.tree,
-					},
-				},
-			}
-			if tc.scope == hitl.ApprovalGrantScopeChat {
-				grant.ChatSessionID = sessionID
-			} else {
-				grant.ProjectID = projectID
-				grant.GrantedByPersonID = "person-1"
-			}
+// checkGrantLifecycle applies one grant through the built gate, checks every
+// consumer sees exactly that grant in its own scope, then revokes it.
+func (r deferredGateRuntimes) checkGrantLifecycle(t *testing.T, root string, i int, tc deferredGateGrantCase) {
+	t.Helper()
+	sessionID := fmt.Sprintf("chat-%d", i)
+	projectID := fmt.Sprintf("proj-%d", i)
+	otherSession := fmt.Sprintf("chat-other-%d", i)
+	otherProject := fmt.Sprintf("proj-other-%d", i)
 
-			created, err := gateHandle.ApplyGrant(grant)
-			testutil.FailErr(t, "ApplyGrant", err)
-			if !created {
-				t.Fatalf("ApplyGrant(%s) created=false, want true", grantID)
-			}
+	dir := filepath.Join(root, tc.name)
+	testutil.FailErr(t, "mkdir case dir", os.MkdirAll(dir, 0o755))
+	childFile := filepath.Join(dir, "child.txt")
+	testutil.FailErr(t, "write child", os.WriteFile(childFile, []byte("ok"), 0o600))
+	siblingFile := filepath.Join(root, tc.name+"-sibling.txt")
+	testutil.FailErr(t, "write sibling", os.WriteFile(siblingFile, []byte("no"), 0o600))
 
-			writeRoots := writeRootRT.SessionWriteRoots(sessionID, projectID)
-			readRoots := readPathRT.SessionWriteRoots(sessionID, projectID)
-			// Exact write grants keep file scope and never become subtree write roots.
-			wantWriteRoot := tc.access == pathgrant.AccessWrite && tc.tree
-			wantExactWrite := tc.access == pathgrant.AccessWrite && !tc.tree
-			wantReadRoot := tc.access == pathgrant.AccessRead
+	target := dir
+	if !tc.tree {
+		target = childFile
+	}
+	canonTarget := pathgrant.Canonical(target)
+	canonChild := pathgrant.Canonical(childFile)
+	canonSibling := pathgrant.Canonical(siblingFile)
 
-			if got := slices.Contains(writeRoots, canonTarget); got != wantWriteRoot {
-				t.Fatalf("writeRootRT.SessionWriteRoots(%s,%s) contains %q = %v, want %v (roots=%v)",
-					sessionID, projectID, canonTarget, got, wantWriteRoot, writeRoots)
-			}
-			if got := hasExactWriteGrant(writeRootRT.SessionExactWriteGrants(sessionID, projectID), canonTarget); got != wantExactWrite {
-				t.Fatalf("writeRootRT.SessionExactWriteGrants(%s,%s) has %q = %v, want %v", sessionID, projectID, canonTarget, got, wantExactWrite)
-			}
-			if got := slices.Contains(readRoots, canonTarget); got != wantReadRoot {
-				t.Fatalf("readPathRT.SessionWriteRoots(%s,%s) contains %q = %v, want %v (roots=%v)",
-					sessionID, projectID, canonTarget, got, wantReadRoot, readRoots)
-			}
+	grantID := fmt.Sprintf("deferred-grant-%d", i)
+	grant := hitl.ApprovalGrant{
+		ID:    grantID,
+		Title: tc.name,
+		Scope: tc.scope,
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath,
+			Pattern:  canonTarget,
+			Path: &pathgrant.Path{
+				Path:   canonTarget,
+				Access: tc.access,
+				Tree:   tc.tree,
+			},
+		},
+	}
+	if tc.scope == hitl.ApprovalGrantScopeChat {
+		grant.ChatSessionID = sessionID
+	} else {
+		grant.ProjectID = projectID
+		grant.GrantedByPersonID = "person-1"
+	}
 
-			// Other session/project must not see the grant.
-			if slices.Contains(writeRootRT.SessionWriteRoots(otherSession, otherProject), canonTarget) {
-				t.Fatalf("other scope unexpectedly saw write root %q", canonTarget)
-			}
-			if slices.Contains(readPathRT.SessionWriteRoots(otherSession, otherProject), canonTarget) {
-				t.Fatalf("other scope unexpectedly saw read root %q", canonTarget)
-			}
+	created, err := r.gate.ApplyGrant(grant)
+	testutil.FailErr(t, "ApplyGrant", err)
+	if !created {
+		t.Fatalf("ApplyGrant(%s) created=false, want true", grantID)
+	}
 
-			// grantedpath.Runtime must cover child for read (and write iff AccessWrite) and deny sibling.
-			if _, ok := grantedRT.Covers(sessionID, projectID, canonChild, grantedpath.ModeRead); !ok {
-				t.Fatalf("grantedRT.Covers(read, %q) = false, want true", canonChild)
-			}
-			if _, ok := grantedRT.Covers(sessionID, projectID, canonChild, grantedpath.ModeWrite); ok != (tc.access == pathgrant.AccessWrite) {
-				t.Fatalf("grantedRT.Covers(write, %q) = %v, want %v", canonChild, ok, tc.access == pathgrant.AccessWrite)
-			}
-			if _, ok := grantedRT.Covers(sessionID, projectID, canonSibling, grantedpath.ModeRead); ok {
-				t.Fatalf("grantedRT.Covers(read, sibling %q) = true, want false", canonSibling)
-			}
+	writeRoots := r.writeRoot.SessionWriteRoots(sessionID, projectID)
+	readRoots := r.readPath.SessionWriteRoots(sessionID, projectID)
+	// Exact write grants keep file scope and never become subtree write roots.
+	wantWriteRoot := tc.access == pathgrant.AccessWrite && tc.tree
+	wantExactWrite := tc.access == pathgrant.AccessWrite && !tc.tree
+	wantReadRoot := tc.access == pathgrant.AccessRead
 
-			// Revoking through the built app's approval gate removes access from all consumers.
-			found, err := gateHandle.RevokeGrant(grantID)
-			testutil.FailErr(t, "RevokeGrant", err)
-			if !found {
-				t.Fatalf("RevokeGrant(%s) found=false, want true", grantID)
-			}
-			if slices.Contains(writeRootRT.SessionWriteRoots(sessionID, projectID), canonTarget) {
-				t.Fatalf("writeRootRT still contains %q after RevokeGrant", canonTarget)
-			}
-			if slices.Contains(readPathRT.SessionWriteRoots(sessionID, projectID), canonTarget) {
-				t.Fatalf("readPathRT still contains %q after RevokeGrant", canonTarget)
-			}
-			if hasExactWriteGrant(writeRootRT.SessionExactWriteGrants(sessionID, projectID), canonTarget) {
-				t.Fatalf("writeRootRT still has exact write grant %q after RevokeGrant", canonTarget)
-			}
-			if _, ok := grantedRT.Covers(sessionID, projectID, canonChild, grantedpath.ModeRead); ok {
-				t.Fatalf("grantedRT still covers %q after RevokeGrant", canonChild)
-			}
-		})
+	if got := slices.Contains(writeRoots, canonTarget); got != wantWriteRoot {
+		t.Fatalf("r.writeRoot.SessionWriteRoots(%s,%s) contains %q = %v, want %v (roots=%v)",
+			sessionID, projectID, canonTarget, got, wantWriteRoot, writeRoots)
+	}
+	if got := hasExactWriteGrant(r.writeRoot.SessionExactWriteGrants(sessionID, projectID), canonTarget); got != wantExactWrite {
+		t.Fatalf("r.writeRoot.SessionExactWriteGrants(%s,%s) has %q = %v, want %v", sessionID, projectID, canonTarget, got, wantExactWrite)
+	}
+	if got := slices.Contains(readRoots, canonTarget); got != wantReadRoot {
+		t.Fatalf("r.readPath.SessionWriteRoots(%s,%s) contains %q = %v, want %v (roots=%v)",
+			sessionID, projectID, canonTarget, got, wantReadRoot, readRoots)
+	}
+
+	// Other session/project must not see the grant.
+	if slices.Contains(r.writeRoot.SessionWriteRoots(otherSession, otherProject), canonTarget) {
+		t.Fatalf("other scope unexpectedly saw write root %q", canonTarget)
+	}
+	if slices.Contains(r.readPath.SessionWriteRoots(otherSession, otherProject), canonTarget) {
+		t.Fatalf("other scope unexpectedly saw read root %q", canonTarget)
+	}
+
+	// grantedpath.Runtime must cover child for read (and write iff AccessWrite) and deny sibling.
+	if _, ok := r.granted.Covers(sessionID, projectID, canonChild, grantedpath.ModeRead); !ok {
+		t.Fatalf("r.granted.Covers(read, %q) = false, want true", canonChild)
+	}
+	if _, ok := r.granted.Covers(sessionID, projectID, canonChild, grantedpath.ModeWrite); ok != (tc.access == pathgrant.AccessWrite) {
+		t.Fatalf("r.granted.Covers(write, %q) = %v, want %v", canonChild, ok, tc.access == pathgrant.AccessWrite)
+	}
+	if _, ok := r.granted.Covers(sessionID, projectID, canonSibling, grantedpath.ModeRead); ok {
+		t.Fatalf("r.granted.Covers(read, sibling %q) = true, want false", canonSibling)
+	}
+
+	// Revoking through the built app's approval gate removes access from all consumers.
+	found, err := r.gate.RevokeGrant(grantID)
+	testutil.FailErr(t, "RevokeGrant", err)
+	if !found {
+		t.Fatalf("RevokeGrant(%s) found=false, want true", grantID)
+	}
+	if slices.Contains(r.writeRoot.SessionWriteRoots(sessionID, projectID), canonTarget) {
+		t.Fatalf("writeRootRT still contains %q after RevokeGrant", canonTarget)
+	}
+	if slices.Contains(r.readPath.SessionWriteRoots(sessionID, projectID), canonTarget) {
+		t.Fatalf("readPathRT still contains %q after RevokeGrant", canonTarget)
+	}
+	if hasExactWriteGrant(r.writeRoot.SessionExactWriteGrants(sessionID, projectID), canonTarget) {
+		t.Fatalf("writeRootRT still has exact write grant %q after RevokeGrant", canonTarget)
+	}
+	if _, ok := r.granted.Covers(sessionID, projectID, canonChild, grantedpath.ModeRead); ok {
+		t.Fatalf("grantedRT still covers %q after RevokeGrant", canonChild)
 	}
 }
 
