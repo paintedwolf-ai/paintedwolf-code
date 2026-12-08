@@ -37,8 +37,8 @@ var loweredPolicyForms = []string{
 
 // TestI5LoweredToolPolicyOneCardProperty drives real command calls through the
 // dispatcher for every cataloged native program. Tool policy on the identity a
-// program runs as, on the command entry, or on both, with or without another
-// pre-run gate, raises at most one card for the call; a deny on a reached
+// program runs as, on the command entry, or on both, with or without a declared
+// capability, raises at most one card for the call; a deny on a reached
 // identity refuses before any card and before that operation runs.
 func TestI5LoweredToolPolicyOneCardProperty(t *testing.T) {
 	seed := int64(20261207)
@@ -90,7 +90,9 @@ func TestI5LoweredToolPolicyOneCardProperty(t *testing.T) {
 
 		af, mgr := newPipelineApprovalFixtureWith(t, rules, identities)
 		reached := stubNativeOwners(af)
-		operand := filepath.Join(t.TempDir(), fmt.Sprintf("operand-%d", i))
+		// Operands stay inside the project: a path reached only when a stage
+		// runs is decided by the frame that resolves it, on its own path card.
+		operand := filepath.Join(af.Dir, fmt.Sprintf("operand-%d", i))
 		line := fmt.Sprintf(form, prog.Command+" "+operand)
 		args := map[string]any{"command": line}
 		if withDirectIP {
