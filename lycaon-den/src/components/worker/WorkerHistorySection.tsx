@@ -135,7 +135,9 @@ export function WorkerHistorySection(props: {
     return () => controller.abort();
   });
 
-  createEffect(messages, (rows) => props.onMessagesChange?.(rows));
+  createEffect(messages, (rows) => {
+    props.onMessagesChange?.(rows);
+  });
 
   const hasMoreEarlier = () => (before() ?? 0) > 0 || (beforeRound() ?? 0) > 0;
 
