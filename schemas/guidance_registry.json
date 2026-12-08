@@ -1780,6 +1780,12 @@
       "emit": "guard:edit",
       "summary": "{{ tool }} on {{ paintedwolf.path }} was not applied because the file already has syntax errors and the proposed edit does not reduce them."
     },
+    "OPERATION_ADDRESSED_SESSION_ONLY": {
+      "branch_instruction": "Branch on Code OPERATION_ADDRESSED_SESSION_ONLY; report the needed operation, do not retry here",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "This operation runs only in a session the user addresses directly, not in a worker."
+    },
     "OPTIONAL_PROTECTED_READ_WITHHELD": {
       "category": "informational",
       "emit": "guard:optional_protected_read",
@@ -2074,7 +2080,7 @@
       "branch_instruction": "Reconcile existing rows in place with `update` (`state` set to `\"done\"` or `\"na\"` only), then deliver the final report",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "You called **`update_progress`** on **`implement_synthesis`**, but the call attempted `replace`, `add`, `remove`, row relabeling, or reopening a finished row."
+      "summary": "You called **`update_progress`** on **`{{ paintedwolf.surface }}`**, but the call attempted `replace`, `add`, `remove`, row relabeling, or reopening a finished row."
     },
     "PROGRESS_TOO_MANY_ROWS": {
       "branch_instruction": "Branch on Code; group related sub-steps within {{ paintedwolf.max_rows }} rows and retry update_progress",
