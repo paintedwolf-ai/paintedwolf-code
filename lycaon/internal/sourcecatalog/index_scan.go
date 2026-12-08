@@ -124,7 +124,14 @@ func (w *indexWalk) publish(ctx context.Context) error {
 	if err != nil || !published {
 		return err
 	}
-	w.store.setStatus(status)
+	w.store.mu.Lock()
+	first := w.store.status.State != StateReady
+	w.store.setStatusLocked(status)
+	change := w.store.coverageLocked()
+	w.store.mu.Unlock()
+	if first {
+		w.store.stores.notifyCoverage(change)
+	}
 	// Partial search results remain available while initial structure finishes.
 	if !status.Complete {
 		return w.store.awaitInitialInventory(ctx)
@@ -141,8 +148,10 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 	}
 	w.store.mu.Lock()
 	w.store.publishFinalLocked(status, epoch)
+	change := w.store.coverageLocked()
 	beforeAdmit := w.store.diagBeforeAdmit
 	w.store.mu.Unlock()
+	w.store.stores.notifyCoverage(change)
 	if beforeAdmit != nil {
 		beforeAdmit()
 	}
