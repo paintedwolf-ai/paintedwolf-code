@@ -314,6 +314,14 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
     await route.continue().catch(() => {});
   });
 
+  const t0 = Date.now();
+  await page.route((url) => url.pathname.includes("/messages"), async (route) => {
+    console.log(`[hg-trace] +${Date.now() - t0}ms route ready=${readyToScroll} released=${released} ${route.request().url().replace(/^.*\/v1\//, "")}`);
+    await route.fallback();
+  });
+  page.on("request", (req) => { if (req.url().includes("/messages")) console.log(`[hg-trace] +${Date.now() - t0}ms request ${req.url().replace(/^.*\/v1\//, "")}`); });
+  page.on("worker", (w) => console.log(`[hg-trace] worker ${w.url()}`));
+  page.on("console", (m) => { if (m.text().includes("paging")) console.log(`[hg-trace] console ${m.text().slice(0, 300)}`); });
   await apiSeedSessionTranscript(page.request, sessionId, rows);
   await page.reload();
   await expect(liveChatStage(page).getByText("Step 160.", { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -330,6 +338,8 @@ modelIndependentWebE2e("prepending an older page into an expanded activity span 
     const before = await scroller(page).evaluate((el) => el.scrollTop);
     await wheelTranscript(page, -400);
     const after = await scroller(page).evaluate((el) => el.scrollTop);
+    const top = await scroller(page).evaluate((el) => [...el.querySelectorAll<HTMLElement>(".transcript-viewport-row[data-msg-id]")].slice(0, 2).map((r) => r.dataset.msgId).join(","));
+    console.log(`[hg-trace] +${Date.now() - t0}ms wheel ${before}->${after} rows=${top}`);
     if (after <= 0) break;
     stalledSteps = after < before ? 0 : stalledSteps + 1;
     if (stalledSteps >= 3) break;
