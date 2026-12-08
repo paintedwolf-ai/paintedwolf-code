@@ -13,14 +13,13 @@ import (
 )
 
 func TestDiscoveryRefreshSharesWorkAndKeepsUsableSnapshot(t *testing.T) {
-	c := NewCache(nil)
+	now := time.Unix(1_700_000_000, 0)
+	c := NewCache(func() time.Time { return now })
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
+	failed := errors.New("catalog unavailable")
 	c.Put("provider", []modelinfo.Entry{{ID: "old"}}, nil)
-	c.mu.Lock()
-	entry := c.entries["provider"]
-	entry.fetched = time.Now().Add(-2 * CacheTTL)
-	c.entries["provider"] = entry
-	c.mu.Unlock()
+	c.Put("provider", nil, failed)
+	now = now.Add(ErrorRetryDelay)
 	started, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
 	fetch := func(ctx context.Context) ([]modelinfo.Entry, error) {
@@ -38,10 +37,9 @@ func TestDiscoveryRefreshSharesWorkAndKeepsUsableSnapshot(t *testing.T) {
 		c.Refresh(t.Context(), "provider", fetch)
 	}
 	<-started
-	models, present, fresh, err := c.Snapshot("provider")
-	testutil.FailErr(t, "read stale catalog", err)
-	if !present || fresh || len(models) != 1 || models[0].ID != "old" {
-		t.Fatalf("stale catalog=%+v present=%v fresh=%v", models, present, fresh)
+	models, present, valid, err := c.Snapshot("provider")
+	if !errors.Is(err, failed) || !present || valid || len(models) != 1 || models[0].ID != "old" {
+		t.Fatalf("retried catalog=%+v present=%v valid=%v err=%v", models, present, valid, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -161,5 +159,38 @@ func TestDiscoverySuccessStaysValidUntilInvalidated(t *testing.T) {
 	testutil.FailErr(t, "discovery after invalidation", err)
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("fetches = %d after invalidation, want 2", got)
+	}
+}
+
+func TestDiscoveryFailureRetriesAfterDelayNotOnEveryRead(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	c := NewCache(func() time.Time { return now })
+	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
+	var calls atomic.Int32
+	failed := errors.New("catalog unavailable")
+	fetch := func(context.Context) ([]modelinfo.Entry, error) {
+		if calls.Add(1) == 1 {
+			return nil, failed
+		}
+		return []modelinfo.Entry{{ID: "model"}}, nil
+	}
+	for range 5 {
+		if _, err := c.Load(t.Context(), "provider", fetch); !errors.Is(err, failed) {
+			t.Fatalf("read within retry delay: %v", err)
+		}
+		now = now.Add(ErrorRetryDelay / 10)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("fetches within retry delay = %d, want 1", got)
+	}
+	now = now.Add(ErrorRetryDelay)
+	models, err := c.Load(t.Context(), "provider", fetch)
+	testutil.FailErr(t, "retry after delay", err)
+	if got := calls.Load(); got != 2 || len(models) != 1 {
+		t.Fatalf("fetches after retry delay = %d, models=%+v", got, models)
+	}
+	now = now.Add(time.Hour)
+	if _, err := c.Load(t.Context(), "provider", fetch); err != nil || calls.Load() != 2 {
+		t.Fatalf("recovered catalog refetched: calls=%d err=%v", calls.Load(), err)
 	}
 }
