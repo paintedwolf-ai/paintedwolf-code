@@ -122,19 +122,29 @@ def lease_bounds_read(finished: dict) -> bool:
     return 'broker_capacity' in finished['gauges'] and 'broker_released' in finished['counters']
 
 
+def lane_capacity(capacity: dict, resource: str) -> int:
+    """The capacity one root's requests compete for: a bounded lane, else the share left after the
+    interactive reserve (scanner work is background), else the total."""
+    for key in (f'{resource}.per_lane', f'{resource}.background', resource):
+        if key in capacity:
+            return capacity[key]
+    return 0
+
+
 def judge_scan(work: dict, finished: dict) -> list[dict]:
     """Broker leases over the window, per resource: waits at most the peak requesters over capacity, no grant
     delayed while it fitted, and every acquisition released by the end."""
     failures = []
     peaks, capacity = finished['counters'].get('broker_peak_requesters', {}), finished['gauges']['broker_capacity']
     for resource in sorted(set(work.get('broker_acquired', {})) | set(work.get('broker_waited', {}))):
-        waited, allowed = _count(work, 'broker_waited', resource), max(0, peaks.get(resource, 0) - capacity.get(resource, 0))
+        slots = lane_capacity(capacity, resource)
+        waited, allowed = _count(work, 'broker_waited', resource), max(0, peaks.get(resource, 0) - slots)
         delayed = _count(work, 'broker_delayed_with_free_slot', resource)
         acquired, released = _count(work, 'broker_acquired', resource), _count(work, 'broker_released', resource)
         if waited > allowed or delayed or released != acquired:
             failures.append({'analog': 'scan.lease-waits-beyond-capacity', 'resource': resource, 'waited': waited,
                              'allowed': allowed, 'peak_requesters': peaks.get(resource, 0),
-                             'capacity': capacity.get(resource, 0), 'delayed_with_free_slot': delayed,
+                             'capacity': slots, 'delayed_with_free_slot': delayed,
                              'acquired': acquired, 'released': released})
     return failures
 
