@@ -20,7 +20,6 @@ import { copyTextToClipboard } from "../../utils/clipboard.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
 import { setProjectFilesRevealRequest } from "../../files/tree/project-files-reveal.ts";
-import { workerWorkspacesForProject } from "../../files/source/worker-workspaces.ts";
 import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
 
 type ChangedPathEntry = {
@@ -95,17 +94,30 @@ export function WorkerRoundActions(props: Props) {
 
   const projectId = () => props.worker.project_id?.trim() || "";
 
-  const workerWorkspace = createMemo(() => {
+  // Write-scope workers get a private workspace; the rest read project files.
+  const hasPrivateWorkspace = () => props.worker.scope?.mode === "write";
+
+  const primaryRoot = () =>
+    props.rootRefs?.find((root) => root.is_primary) ?? props.rootRefs?.[0];
+
+  const showInFiles = () => {
     const pid = projectId();
-    if (!pid) return undefined;
-    const recordId = props.worker.worker_record_id?.trim();
-    const jobId = props.worker.id.trim();
-    return workerWorkspacesForProject(pid).find(
-      (ws) =>
-        (recordId && ws.worker_record_id === recordId) ||
-        ws.binding_job_id === jobId,
-    );
-  });
+    if (!pid) return;
+    if (hasPrivateWorkspace()) {
+      setProjectFilesRevealRequest({
+        projectId: pid,
+        worker: { recordId: props.worker.worker_record_id, jobId: props.worker.id },
+      });
+    } else {
+      const root = primaryRoot();
+      if (!root) return;
+      setProjectFilesRevealRequest({ projectId: pid, rootId: root.id, path: ".", isDir: true });
+    }
+    openFilesSurface({ kind: "stage", projectId: pid });
+  };
+
+  const canShowInFiles = () =>
+    Boolean(projectId()) && (hasPrivateWorkspace() || (!reviewedHandle() && primaryRoot()));
 
   const isPromoted = () => {
     if (props.selectedRound?.result_disposition === "landed") return true;
@@ -149,28 +161,20 @@ export function WorkerRoundActions(props: Props) {
       </Show>
 
       <div class="den-worker-detail-toolbar">
-        <Show when={workerWorkspace()}>
-          {(ws) => (
-            <button
-              type="button"
-              class="den-worker-history-action"
-              data-testid="worker-detail-show-in-files"
-              onClick={() => {
-                const pid = projectId();
-                if (!pid) return;
-                setProjectFilesRevealRequest({
-                  projectId: pid,
-                  rootId: ws().workspace_key,
-                  path: ".",
-                  isDir: true,
-                  workspaceKey: ws().workspace_key,
-                });
-                openFilesSurface({ kind: "stage", projectId: pid });
-              }}
-            >
-              Show in Files
-            </button>
-          )}
+        <Show when={canShowInFiles()}>
+          <Show when={!hasPrivateWorkspace()}>
+            <span class="den-worker-detail-scope" data-testid="worker-detail-uses-project-files">
+              Uses project files
+            </span>
+          </Show>
+          <button
+            type="button"
+            class="den-worker-history-action"
+            data-testid="worker-detail-show-in-files"
+            onClick={showInFiles}
+          >
+            Show in Files
+          </button>
         </Show>
         <Show when={selectedJobId()}>
           {(jobId) => (

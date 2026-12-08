@@ -56,7 +56,7 @@ export type WorkerFileTarget = {
   workerId?: string;
 };
 
-/** True when a buffer represents a private worker workspace file (distinct from trust pseudo-ID, outside, and project files). */
+/** True for a file from a worker's own workspace, as opposed to a project, outside or trust file. */
 export function isWorkerFileBuffer(
   buffer: Pick<FileBuffer, "workspaceKey" | "jobId"> | null | undefined,
 ): boolean {

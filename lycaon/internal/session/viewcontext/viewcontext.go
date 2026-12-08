@@ -165,7 +165,7 @@ func (m *Service) build(ctx context.Context, projectID, person string, scope Sco
 		return strings.TrimSpace(w.descriptor.WorkerName), projectroot.DisplayPath(w.descriptor.Roots, w.activeRootID, rootID, relPath), true
 	}
 	pathOf := func(p api.ViewReportPath) api.ViewPath {
-		return api.ViewPath{RootID: p.RootID, Path: p.Path, DisplayPath: projectroot.DisplayPath(roots, scope.ActiveRootID, p.RootID, p.Path)}
+		return api.ViewPath{RootID: p.RootID, Path: p.Path, WorkspaceKey: p.WorkspaceKey, DisplayPath: projectroot.DisplayPath(roots, scope.ActiveRootID, p.RootID, p.Path)}
 	}
 	locationOf := func(l *api.ViewReportLocation) *api.ViewLocation {
 		if l == nil || !in(l.RootID) {

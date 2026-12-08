@@ -34,7 +34,7 @@ import { messagesEqual } from "../chat/transcript/projection/messages-equal.ts";
 import { mergeTurnClocks } from "../chat/session/turn-clock.ts";
 import { mergeTurnLoads } from "../chat/session/turn-load.ts";
 import { latestMessageSnapshot, messageLiveFieldsEqual } from "../chat/transcript/projection/messages-equal.ts";
-import { familySessionIds, mergedWorkerProgressFromEvent, reconcileSessionWorkersFromList, workerStoreFingerprint, workerTasksSliceEqual } from "../chat/worker/workers-model.ts";
+import { mergedWorkerProgressFromEvent, reconcileSessionWorkersFromList, workerStoreFingerprint, workerTasksSliceEqual, workersForSession } from "../chat/worker/workers-model.ts";
 import { createSessionActivityActions, mutateSessionActivity } from "./session-activity-actions.ts";
 import { createSessionCoordinationActions } from "./session-coordination-actions.ts";
 import { createGitCacheActions } from "./git-cache-actions.ts";
@@ -250,16 +250,11 @@ export function createAppStore(
         }
         draft.workerEventEpochs[sid] = expectedEventEpoch + 1;
         applied = true;
-        const existingFamily = familySessionIds(draft.workers, sid);
-        const existingSlice = draft.workers.filter((w) =>
-          existingFamily.has(w.parent_session_id?.trim() ?? ""),
-        );
+        const existingSlice = workersForSession(draft.workers, sid);
         const merged = reconcileSessionWorkersFromList(existingSlice, workers);
         if (workerTasksSliceEqual(existingSlice, merged)) return;
         const dropped = existingSlice.map((w) => w.id);
-        const rest = draft.workers.filter(
-          (w) => !existingFamily.has(w.parent_session_id?.trim() ?? ""),
-        );
+        const rest = draft.workers.filter((w) => !dropped.includes(w.id));
         draft.workers = [...rest, ...merged];
         const kept = new Set(workers.map((w) => w.id));
         for (const id of dropped) {

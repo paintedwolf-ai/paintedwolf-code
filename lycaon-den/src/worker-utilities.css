@@ -341,7 +341,13 @@ margin-left: 8px;
 @utility den-worker-detail-toolbar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+}
+
+@utility den-worker-detail-scope {
+  font-size: var(--text-den-body);
+  color: var(--den-text-muted);
 }
 
 @utility den-worker-changed-paths {
