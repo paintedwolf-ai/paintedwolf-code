@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -514,4 +515,5 @@ type TreeStores struct {
 	diagMu          sync.Mutex
 	diagSampler     *DiagnosticSampler
 	diagActive      bool
+	coverage        atomic.Pointer[func(CoverageChange)]
 }

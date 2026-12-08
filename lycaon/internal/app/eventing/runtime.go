@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostpower"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -129,6 +130,7 @@ func Build(ctx context.Context, database *db.Store, sessions *store.Repositories
 	b.Outbox.Start(ctx)
 
 	unbind := sourcefeed.Bind(outboxSourceFeed{outbox: b.Outbox, lookup: eventLookup})
-	resources.Track("source-feeds", 80, func(context.Context) error { unbind(); return nil })
+	unobserve := sourcecatalog.Process().Trees.ObserveCoverage(sourceIndexCoverageObserver(b.Hub))
+	resources.Track("source-feeds", 80, func(context.Context) error { unbind(); unobserve(); return nil })
 	return b, nil
 }
