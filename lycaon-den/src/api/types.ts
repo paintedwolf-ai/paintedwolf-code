@@ -10324,6 +10324,7 @@ export interface components {
              */
             catalog_status?: "ok" | "stale" | "unavailable";
             local_runtime?: components["schemas"]["LocalGenerationStatus"];
+            picker_group?: components["schemas"]["ProviderPickerGroup"];
             /**
              * @description Live /models discovery outcome for this list projection.
              * @enum {string}
@@ -10652,8 +10653,8 @@ export interface components {
         CreateProviderRequest: {
             /** @description Instance id the caller chooses; unique among provider instances. */
             id: string;
-            /** @description Provider type for this instance, immutable afterward. Defaults to the instance id. */
-            kind?: string;
+            /** @description Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward. */
+            kind: string;
             /** @description Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived. */
             base_url?: string;
             /** @description Human-facing display name. Empty displays the instance id. */
@@ -17060,6 +17061,11 @@ export interface components {
             seed_available?: boolean;
             available_models?: components["schemas"]["LocalModelTier"][];
         };
+        /**
+         * @description Where instances of a provider kind sit in provider and model pickers. Each kind in provider-kinds.yaml declares one.
+         * @enum {string}
+         */
+        ProviderPickerGroup: "local" | "cloud" | "custom";
         ProviderListResponse: {
             providers: components["schemas"]["ProviderMeta"][];
         };
@@ -17084,6 +17090,13 @@ export interface components {
             ambient_auth?: string;
             /** @description Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT. */
             platforms?: ("macos" | "windows" | "linux")[];
+            picker_group?: components["schemas"]["ProviderPickerGroup"];
+            /** @description True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false. */
+            requires_deployments?: boolean;
+            /** @description True when this kind's endpoint names the person's account. Omitted means false. */
+            requires_account_id?: boolean;
+            /** @description True when the person chooses whether this kind's endpoint needs an API key. Omitted means false. */
+            api_key_optional?: boolean;
         };
         ProviderKindListResponse: {
             kinds: components["schemas"]["ProviderKindTemplate"][];
@@ -34447,6 +34460,7 @@ export type ModelRoleEligibilitySet = components["schemas"]["ModelRoleEligibilit
 export type ProviderUsageQuota = components["schemas"]["ProviderUsageQuota"];
 export type LocalModelTier = components["schemas"]["LocalModelTier"];
 export type LocalGenerationStatus = components["schemas"]["LocalGenerationStatus"];
+export type ProviderPickerGroup = components["schemas"]["ProviderPickerGroup"];
 export type ProviderListResponse = components["schemas"]["ProviderListResponse"];
 export type ProviderModelConfig = components["schemas"]["ProviderModelConfig"];
 export type ProviderKindTemplate = components["schemas"]["ProviderKindTemplate"];

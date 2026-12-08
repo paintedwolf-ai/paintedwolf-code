@@ -2845,8 +2845,8 @@ type CreateProjectSourceEntryRequest struct {
 type CreateProviderRequest struct {
 	// Instance id the caller chooses; unique among provider instances.
 	ID string `json:"id"`
-	// Provider type for this instance, immutable afterward. Defaults to the instance id.
-	Kind string `json:"kind,omitempty"`
+	// Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward.
+	Kind string `json:"kind"`
 	// Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived.
 	BaseURL string `json:"base_url,omitempty"`
 	// Human-facing display name. Empty displays the instance id.
@@ -6095,7 +6095,14 @@ type ProviderKindTemplate struct {
 	// This kind's ambient credential chain when it has one (aws-sdk-chain, google-adc). Present with requires_api_key true means the user may choose between a stored key (default) and the ambient chain; present with requires_api_key false means the kind is ambient-only.
 	AmbientAuth string `json:"ambient_auth,omitempty"`
 	// Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT.
-	Platforms []string `json:"platforms,omitempty"`
+	Platforms   []string            `json:"platforms,omitempty"`
+	PickerGroup ProviderPickerGroup `json:"picker_group,omitempty"`
+	// True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false.
+	RequiresDeployments bool `json:"requires_deployments,omitempty"`
+	// True when this kind's endpoint names the person's account. Omitted means false.
+	RequiresAccountID bool `json:"requires_account_id,omitempty"`
+	// True when the person chooses whether this kind's endpoint needs an API key. Omitted means false.
+	APIKeyOptional bool `json:"api_key_optional,omitempty"`
 }
 
 // ProviderListResponse
@@ -6145,6 +6152,7 @@ type ProviderMeta struct {
 	// models.dev document freshness for catalog merge.
 	CatalogStatus string                 `json:"catalog_status,omitempty"`
 	LocalRuntime  *LocalGenerationStatus `json:"local_runtime,omitempty"`
+	PickerGroup   ProviderPickerGroup    `json:"picker_group,omitempty"`
 	// Live /models discovery outcome for this list projection.
 	DiscoveryStatus string `json:"discovery_status,omitempty"`
 }
