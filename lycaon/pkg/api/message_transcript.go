@@ -282,60 +282,68 @@ func FilterProviderPromptHistory(messages []Message) []Message {
 	return DropDerivedMidTurnNotes(FilterPromptHistory(messages))
 }
 
-// RehydrateTranscriptProjectionFields restores transcript projection fields that
-// compaction/diet IRs do not model. Identity, ordering, visibility, and typed
-// lifecycle classifiers remain canonical across a lossy content round trip.
+// rehydrateCanonical always come from the canonical row.
+var rehydrateCanonical = DeclareFields[Message](FieldSet{
+	"Kind":              "a row's kind classifies it",
+	"HostSignalID":      "identity of the host signal the row records",
+	"WorkflowRunID":     "identity of the workflow run the row belongs to",
+	"Visibility":        "visibility is a stored decision",
+	"Ord":               "the creation ordinal orders the transcript",
+	"Seq":               "the mutation clock orders patches",
+	"DraftVersionCount": "the draft lifecycle is stored, not projected",
+	"DraftStatus":       "the draft lifecycle is stored, not projected",
+})
+
+// rehydrateKeeps are decided by the projection, even when it leaves them empty.
+var rehydrateKeeps = DeclareFields[Message](FieldSet{
+	"Content":               "the projection's content is the compacted text",
+	"ContentParts":          "parts are compacted with the content",
+	"ToolCalls":             "the projection decides which calls stay paired with results",
+	"ToolResult":            "compaction rewrites the result; callers restore it with the compacted text",
+	"EvidenceHandles":       "handles follow the projected content",
+	"CompactedChunk":        "compaction state belongs to the projection",
+	"CompactionCheckpoint":  "compaction state belongs to the projection",
+	"DietStamp":             "compaction state belongs to the projection",
+	"DietStampSource":       "compaction state belongs to the projection",
+	"ContextPinned":         "prompt assembly marks the projection",
+	"PromptCacheBreakpoint": "prompt assembly marks the projection",
+	"ModelProjected":        "prompt assembly marks the projection",
+	"ModelReasoning":        "restored below only for an unchanged assistant turn",
+})
+
+// RehydrateTranscriptProjectionFields restores what a lossy projection of a
+// row (a compaction or diet IR) left empty from the canonical row. Identity,
+// ordering, visibility and lifecycle fields always come from the canonical row.
 func RehydrateTranscriptProjectionFields(projected, canonical Message) Message {
 	if projected.ID == "" || canonical.ID == "" || projected.ID != canonical.ID {
 		return projected
 	}
+	unchangedTurn := projected.Role == MessageRoleAssistant && canonical.Role == MessageRoleAssistant && projected.CompactedChunk == nil && projected.Content == canonical.Content && reflect.DeepEqual(projected.ToolCalls, canonical.ToolCalls)
+	out := reflect.ValueOf(&projected).Elem()
+	from := reflect.ValueOf(canonical)
+	for i := range out.NumField() {
+		name := out.Type().Field(i).Name
+		if rehydrateKeeps.Has(name) {
+			continue
+		}
+		if rehydrateCanonical.Has(name) || emptyProjectionField(out.Field(i)) {
+			out.Field(i).Set(from.Field(i))
+		}
+	}
 	projected.ModelReasoning = nil
-	if projected.Role == MessageRoleAssistant && canonical.Role == MessageRoleAssistant && projected.CompactedChunk == nil && projected.Content == canonical.Content && reflect.DeepEqual(projected.ToolCalls, canonical.ToolCalls) {
+	if unchangedTurn {
 		projected.ModelReasoning = canonical.ModelReasoning
 	}
-	projected.Kind = canonical.Kind
-	projected.HostSignalID = canonical.HostSignalID
-	projected.WorkflowRunID = canonical.WorkflowRunID
-	projected.Visibility = canonical.Visibility
-	projected.Ord = canonical.Ord
-	projected.Seq = canonical.Seq
-	projected.DraftVersionCount = canonical.DraftVersionCount
-	projected.DraftStatus = canonical.DraftStatus
-	if projected.HostSecretRedaction == nil {
-		projected.HostSecretRedaction = canonical.HostSecretRedaction
-	}
-	if projected.WorkflowBoundary == nil {
-		projected.WorkflowBoundary = canonical.WorkflowBoundary
-	}
-	if projected.ProgressComplete == nil {
-		projected.ProgressComplete = canonical.ProgressComplete
-	}
-	if projected.ProgressUpdate == nil {
-		projected.ProgressUpdate = canonical.ProgressUpdate
-	}
-	if projected.WorkflowFeedback == nil {
-		projected.WorkflowFeedback = canonical.WorkflowFeedback
-	}
-	if projected.WorkflowExplain == nil {
-		projected.WorkflowExplain = canonical.WorkflowExplain
-	}
-	if projected.IndexWarming == nil {
-		projected.IndexWarming = canonical.IndexWarming
-	}
-	if projected.Blueprint == nil {
-		projected.Blueprint = canonical.Blueprint
-	}
-	if projected.WorkerSummary == nil {
-		projected.WorkerSummary = canonical.WorkerSummary
-	}
-	if projected.Grounding == nil {
-		projected.Grounding = canonical.Grounding
-	}
-	if len(projected.NavigationRefs) == 0 {
-		projected.NavigationRefs = canonical.NavigationRefs
-	}
-	if len(projected.ArtifactIDs) == 0 {
-		projected.ArtifactIDs = canonical.ArtifactIDs
-	}
 	return projected
+}
+
+// emptyProjectionField reports a field a projection dropped; an empty list
+// carries nothing either.
+func emptyProjectionField(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Slice, reflect.Map:
+		return v.Len() == 0
+	default:
+		return v.IsZero()
+	}
 }
