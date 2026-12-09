@@ -329,7 +329,7 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 			cause = isolation.PathDenialNonHumanRejected
 		}
 	}
-	return command.SandboxWriteRootResult{
+	out := command.SandboxWriteRootResult{
 		Raised:             resolved.Raised,
 		Authorized:         resolved.Authorized,
 		Denied:             resolved.Denied,
@@ -337,7 +337,11 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 		ApprovalResolvedBy: resolved.ResolvedBy,
 		ProposedWriteRoot:  proposed,
 		UserGuidance:       resolved.UserGuidance,
-	}, nil
+	}
+	if resolved.Authorized {
+		out.Access = &pathgrant.Path{Path: proposed, Access: pathgrant.AccessWrite, Tree: pathSubject.Folder || in.CreateDirectory}
+	}
+	return out, nil
 }
 
 func (b *WriteRootCheckpointBroker) buildWriteRootCard(

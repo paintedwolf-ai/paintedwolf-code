@@ -54,6 +54,9 @@ type SandboxWriteRootResult struct {
 	DeniedRules []hitl.ApprovalRuleMatch
 	// ProposedWriteRoot is the approved root.
 	ProposedWriteRoot string
+	// Access is the exact authority an answered card approved for this call;
+	// a single-use answer installs no grant, so the call carries it.
+	Access *pathgrant.Path
 	// UserGuidance is explicit composer direction attached to a denial.
 	UserGuidance       string
 	ControlPlanePermit *confine.ControlPlanePermit
