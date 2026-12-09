@@ -1,0 +1,13 @@
+# ProgramPublicationState: stored in invocation_program_publications.state.
+name: ProgramPublicationState
+go_package: lycaon/internal/db
+go_const_prefix: ProgramPublicationState
+description: How far a program publication reached.
+groups:
+  written: The publication wrote its staged output.
+values:
+  - id: preparing
+  - id: staged
+    groups: [written]
+  - id: committed
+    groups: [written]

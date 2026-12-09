@@ -1,0 +1,22 @@
+# SourceFileRequestState: stored in source_file_requests.state.
+name: SourceFileRequestState
+go_package: lycaon/internal/db
+go_const_prefix: SourceFileRequestState
+description: The state of one source file request.
+groups:
+  recoverable: Startup recovery reads the request again.
+  active: The request waits or runs.
+  terminal: The request finished and records when.
+values:
+  - id: queued
+    groups: [active, recoverable]
+  - id: running
+    groups: [active, recoverable]
+  - id: completed
+    groups: [terminal]
+  - id: failed
+    groups: [terminal, recoverable]
+  - id: canceled
+    groups: [terminal]
+  - id: interrupted
+    groups: [terminal, recoverable]

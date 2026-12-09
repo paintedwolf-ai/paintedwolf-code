@@ -32,3 +32,33 @@ var allWorkflowRunStatusValues = []WorkflowRunStatus{
 func AllWorkflowRunStatusValues() []WorkflowRunStatus {
 	return append([]WorkflowRunStatus(nil), allWorkflowRunStatusValues...)
 }
+
+// IsActive reports whether the value is in the active group: The run holds its
+// session's one active-run slot and keeps its project busy.
+func (v WorkflowRunStatus) IsActive() bool {
+	switch v {
+	case WorkflowRunStatusRunning, WorkflowRunStatusPaused, WorkflowRunStatusPausedOnChild:
+		return true
+	}
+	return false
+}
+
+// WorkflowRunStatusActiveValues returns the active group in vocab order.
+func WorkflowRunStatusActiveValues() []WorkflowRunStatus {
+	return []WorkflowRunStatus{WorkflowRunStatusRunning, WorkflowRunStatusPaused, WorkflowRunStatusPausedOnChild}
+}
+
+// IsTerminal reports whether the value is in the terminal group: The run has
+// ended and carries completed_at.
+func (v WorkflowRunStatus) IsTerminal() bool {
+	switch v {
+	case WorkflowRunStatusComplete, WorkflowRunStatusFailed, WorkflowRunStatusCanceled, WorkflowRunStatusInterrupted:
+		return true
+	}
+	return false
+}
+
+// WorkflowRunStatusTerminalValues returns the terminal group in vocab order.
+func WorkflowRunStatusTerminalValues() []WorkflowRunStatus {
+	return []WorkflowRunStatus{WorkflowRunStatusComplete, WorkflowRunStatusFailed, WorkflowRunStatusCanceled, WorkflowRunStatusInterrupted}
+}

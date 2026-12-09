@@ -84,7 +84,7 @@ func TestStoreFlagsRecheckFullMessageContent(t *testing.T) {
 	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, projectID, dir)
 	content := strings.Repeat("preview ", 100) + "NeedleAfterPreview"
 	ts := time.Now().UTC().Format(time.RFC3339)
-	testdbseed.InsertSessionEntry(t, sqlDB, "entry-"+messageID, sessionID, "model_output", messageID, 1)
+	testdbseed.InsertSessionEntry(t, sqlDB, "entry-"+messageID, sessionID, 1)
 	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO messages
 		(id, entry_id, session_id, role, content, origin, authority, trust_tier, ts)
 		VALUES (?, ?, ?, 'assistant', ?, 'model', 'none', 'trusted', ?)`, messageID, "entry-"+messageID, sessionID, content, ts)

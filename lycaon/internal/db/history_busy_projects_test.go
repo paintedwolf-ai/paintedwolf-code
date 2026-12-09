@@ -1,0 +1,85 @@
+package db
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// Retention keeps every project whose sessions, workers or workflow runs hold
+// a state their vocabulary declares busy, and only those.
+func TestHistoryBusyProjectsFollowDeclaredGroups(t *testing.T) {
+	database := openTestDB(t)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	project := func(t *testing.T) (projectID, sessionID string) {
+		t.Helper()
+		projectID, sessionID = uuid.NewString(), uuid.NewString()
+		testdbseed.InsertSession(t, database, sessionID, projectID)
+		return projectID, sessionID
+	}
+	assertBusy := func(t *testing.T, projectID string, want bool) {
+		t.Helper()
+		var busy bool
+		err := database.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM history_busy_projects WHERE project_id = ?)`, projectID).Scan(&busy)
+		testutil.FailErr(t, "read history_busy_projects", err)
+		if busy != want {
+			t.Fatalf("busy = %v, want %v", busy, want)
+		}
+	}
+	insertWorker := func(t *testing.T, projectID string, status api.WorkerStatus, merge *api.WorkerMergeStatus) {
+		t.Helper()
+		child := uuid.NewString()
+		testdbseed.InsertSession(t, database, child, projectID)
+		_, err := database.ExecContext(t.Context(), `
+			INSERT INTO worker_jobs (id, project_id, child_session_id, agent_type, prompt, brief, created_at, status, merge_status)
+			VALUES (?, ?, ?, 'implementer', '', '', ?, ?, ?)`,
+			uuid.NewString(), projectID, child, now, string(status), merge)
+		testutil.FailErr(t, "insert worker job", err)
+	}
+
+	for _, status := range api.AllSessionStatusValues() {
+		t.Run("session "+string(status), func(t *testing.T) {
+			projectID, sessionID := project(t)
+			_, err := database.ExecContext(t.Context(), `UPDATE sessions SET status = ? WHERE id = ?`, string(status), sessionID)
+			testutil.FailErr(t, "set session status", err)
+			assertBusy(t, projectID, status.IsWorking())
+		})
+	}
+	for _, status := range api.AllWorkerStatusValues() {
+		t.Run("worker "+string(status), func(t *testing.T) {
+			projectID, _ := project(t)
+			insertWorker(t, projectID, status, nil)
+			assertBusy(t, projectID, !status.IsTerminal())
+		})
+	}
+	for _, merge := range api.AllWorkerMergeStatusValues() {
+		t.Run("merge "+string(merge), func(t *testing.T) {
+			projectID, _ := project(t)
+			insertWorker(t, projectID, api.WorkerStatusComplete, &merge)
+			assertBusy(t, projectID, merge.IsInFlight())
+		})
+	}
+	for _, status := range api.AllWorkflowRunStatusValues() {
+		t.Run("workflow run "+string(status), func(t *testing.T) {
+			projectID, sessionID := project(t)
+			var completedAt, failure *string
+			if status.IsTerminal() {
+				completedAt = &now
+			}
+			if status == api.WorkflowRunStatusFailed {
+				reason := `{"code":"test_failure","message":"test failure","retryable":false}`
+				failure = &reason
+			}
+			_, err := database.ExecContext(t.Context(), `
+				INSERT INTO workflow_runs (id, session_id, project_id, workflow_id, workflow_version, status, revision, current_phase, created_at, updated_at, completed_at, failure_json)
+				VALUES (?, ?, ?, 'test-workflow', '1.0.0', ?, 1, 'test-phase', ?, ?, ?, ?)`,
+				uuid.NewString(), sessionID, projectID, string(status), now, now, completedAt, failure)
+			testutil.FailErr(t, "insert workflow run", err)
+			assertBusy(t, projectID, status.IsActive())
+		})
+	}
+}

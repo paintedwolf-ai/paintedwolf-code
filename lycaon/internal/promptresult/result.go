@@ -1,7 +1,11 @@
 // Package promptresult names the outcome of running one prompt turn.
 package promptresult
 
-import "github.com/lycaon/lycaon/internal/toolreach"
+import (
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/toolreach"
+)
 
 // Outcome classifies how a prompt turn finished.
 type Outcome string
@@ -24,6 +28,15 @@ type RecoveryStageOutcome struct {
 	FinishReason     string `json:"finish_reason,omitempty"`
 	CompletionTokens int    `json:"completion_tokens,omitempty"`
 }
+
+// portableTools are the tools a portable replacement may call.
+var portableTools = []string{"command", "python"}
+
+// PortableTools returns the tools a portable replacement may call.
+func PortableTools() []string { return slices.Clone(portableTools) }
+
+// IsPortableTool reports whether a portable replacement may call the tool.
+func IsPortableTool(name string) bool { return slices.Contains(portableTools, name) }
 
 // PortableReplacement links a completed model call with its original failed
 // attempt. The ordinary invocation receipt records whether the tool ran.
@@ -67,7 +80,8 @@ type CloseoutBlocked struct {
 	Code           string   `json:"code"`
 	Phase          string   `json:"phase,omitempty"`
 	OpenGateLeaves []string `json:"open_gate_leaves,omitempty"`
-	Notice         string   `json:"notice,omitempty"`
+	// Notice is the person-facing message the code's catalog entry rendered.
+	Notice string `json:"notice,omitempty"`
 }
 
 // Result identifies the assistant message a prompt turn produced.

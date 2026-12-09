@@ -19,24 +19,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Progress is how far creation has committed.
-type Progress string
-
-const (
-	ProgressReserved       Progress = "reserved"
-	ProgressProjectCreated Progress = "project_created"
-	ProgressSessionBound   Progress = "session_bound"
-)
-
-// Disposition is whether the start still admits work.
-type Disposition string
-
-const (
-	DispositionActive  Disposition = "active"
-	DispositionStopped Disposition = "stopped"
-	DispositionRetired Disposition = "retired"
-)
-
 // Failure codes recorded on a step that could not complete.
 const (
 	FailureProjectCreate          = "project_create_failed"

@@ -30,3 +30,78 @@ var allWorkerStatusValues = []WorkerStatus{
 func AllWorkerStatusValues() []WorkerStatus {
 	return append([]WorkerStatus(nil), allWorkerStatusValues...)
 }
+
+// IsContends reports whether the value is in the contends group: The job runs
+// or waits for a lease, so it contends for its provider route.
+func (v WorkerStatus) IsContends() bool {
+	switch v {
+	case WorkerStatusPending, WorkerStatusRunning:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusContendsValues returns the contends group in vocab order.
+func WorkerStatusContendsValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusPending, WorkerStatusRunning}
+}
+
+// IsExecuting reports whether the value is in the executing group: The worker
+// has started and not settled, so stopping its workflow asks it to cancel.
+func (v WorkerStatus) IsExecuting() bool {
+	switch v {
+	case WorkerStatusRunning, WorkerStatusWaiting:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusExecutingValues returns the executing group in vocab order.
+func WorkerStatusExecutingValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusRunning, WorkerStatusWaiting}
+}
+
+// IsTerminal reports whether the value is in the terminal group: The worker
+// has settled; nothing more runs for it.
+func (v WorkerStatus) IsTerminal() bool {
+	switch v {
+	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusTerminalValues returns the terminal group in vocab order.
+func WorkerStatusTerminalValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled}
+}
+
+// IsUnleased reports whether the value is in the unleased group: No process
+// holds the worker, so a cancellation settles it at once.
+func (v WorkerStatus) IsUnleased() bool {
+	switch v {
+	case WorkerStatusPending, WorkerStatusWaiting, WorkerStatusHeld:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusUnleasedValues returns the unleased group in vocab order.
+func WorkerStatusUnleasedValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusPending, WorkerStatusWaiting, WorkerStatusHeld}
+}
+
+// IsUnsuccessful reports whether the value is in the unsuccessful group: The
+// worker ended without a result, so work waiting on it cannot proceed.
+func (v WorkerStatus) IsUnsuccessful() bool {
+	switch v {
+	case WorkerStatusFailed, WorkerStatusCanceled:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusUnsuccessfulValues returns the unsuccessful group in vocab order.
+func WorkerStatusUnsuccessfulValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusFailed, WorkerStatusCanceled}
+}

@@ -238,12 +238,6 @@ type expectedRevisionContextKey struct{}
 
 type approvalChannelContextKey struct{}
 
-// Approval channels name how a person's blueprint approval arrived.
-const (
-	ApprovalChannelAPI  = "api"
-	ApprovalChannelChat = "chat"
-)
-
 // WithExpectedRevision binds a human-reviewed run revision to one command.
 func WithExpectedRevision(ctx context.Context, revision int64) context.Context {
 	return context.WithValue(ctx, expectedRevisionContextKey{}, revision)

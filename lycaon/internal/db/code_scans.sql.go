@@ -305,7 +305,11 @@ SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token,
 FROM code_scans
 WHERE delegation_id = ?1
   AND categories_json = ?2
-  AND status IN ('pending', 'running')
+  AND status IN (
+      -- codegen:CodeScanStatus.active:start
+      'pending', 'running'
+      -- codegen:CodeScanStatus.active:end
+  )
   AND source_snapshot_id = ?3
   AND paths_json = ?4
 ORDER BY created_at DESC, rowid DESC
@@ -369,7 +373,11 @@ FROM code_scans AS scan
 JOIN session_scan_bindings AS binding ON binding.scan_id = scan.id
 WHERE binding.session_id = ?1
   AND scan.categories_json = ?2
-  AND scan.status IN ('pending', 'running')
+  AND scan.status IN (
+      -- codegen:CodeScanStatus.active:start
+      'pending', 'running'
+      -- codegen:CodeScanStatus.active:end
+  )
   AND scan.source_snapshot_id = ?3
   AND scan.paths_json = ?4
 ORDER BY scan.created_at DESC, scan.rowid DESC
@@ -432,7 +440,11 @@ FROM code_scans
 WHERE delegation_id = ''
   AND canonical_path = ?1
   AND scanner_id = ?2
-  AND status IN ('pending', 'running', 'complete')
+  AND status IN (
+      -- codegen:CodeScanStatus.answers_request:start
+      'pending', 'running', 'complete'
+      -- codegen:CodeScanStatus.answers_request:end
+  )
   AND source_snapshot_id = ?3
   AND reuse_key = ?4
   -- A later observation of another generation or execution moved the ledger.
@@ -1012,7 +1024,11 @@ WHERE fs.canonical_path = ?1
   AND fs.scanner_id = ?2
   AND fs.execution_fingerprint = ?3
   AND fs.fingerprint_scheme = ?4
-  AND fs.coverage_status IN ('complete', 'bounded')
+  AND fs.coverage_status IN (
+      -- codegen:ScanCoverageStatus.establishes_absence:start
+      'complete', 'bounded'
+      -- codegen:ScanCoverageStatus.establishes_absence:end
+  )
   AND fs.source_snapshot_id = (SELECT rf.base_snapshot_id FROM scan_run_facts rf WHERE rf.scan_id = ?5 AND rf.base_snapshot_id != '')
 ORDER BY fs.created_at DESC, fs.rowid DESC
 LIMIT 1
@@ -1147,7 +1163,11 @@ SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token,
        delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, paths_json, reuse_key, error,
        guidance_json, ingest_json, runtime_json, progress_json, delta_json, started_at, long_running_at
 FROM code_scans
-WHERE status IN ('pending', 'running')
+WHERE status IN (
+    -- codegen:CodeScanStatus.active:start
+    'pending', 'running'
+    -- codegen:CodeScanStatus.active:end
+)
 ORDER BY created_at, rowid
 `
 
@@ -1208,7 +1228,11 @@ SELECT binding.workflow_run_id, scan.id AS scan_id
 FROM workflow_scan_bindings AS binding
 JOIN code_scans AS scan ON scan.id = binding.scan_id
 WHERE binding.terminal_notified_at IS NULL
-  AND scan.status IN ('complete', 'failed', 'timed_out', 'canceled')
+  AND scan.status IN (
+      -- codegen:CodeScanStatus.terminal:start
+      'complete', 'failed', 'timed_out', 'canceled', 'superseded'
+      -- codegen:CodeScanStatus.terminal:end
+  )
   AND (CAST(?1 AS TEXT) = '' OR scan.id = CAST(?1 AS TEXT))
 ORDER BY scan.completed_at, scan.id, binding.workflow_run_id
 LIMIT ?2
@@ -1615,7 +1639,11 @@ SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token,
        delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, paths_json, reuse_key, error,
        guidance_json, ingest_json, runtime_json, progress_json, delta_json, started_at, long_running_at
 FROM code_scans
-WHERE canonical_path = ? AND status IN ('pending', 'running')
+WHERE canonical_path = ? AND status IN (
+    -- codegen:CodeScanStatus.active:start
+    'pending', 'running'
+    -- codegen:CodeScanStatus.active:end
+)
 ORDER BY created_at
 `
 

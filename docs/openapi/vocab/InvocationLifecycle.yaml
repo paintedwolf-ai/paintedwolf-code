@@ -1,0 +1,18 @@
+# InvocationLifecycle: stored in invocation_receipts.lifecycle.
+name: InvocationLifecycle
+go_package: lycaon/internal/nativemanifest
+go_untyped: true
+go_const_prefix: Lifecycle
+description: The kind of effect a tool call has, which decides how it recovers.
+groups:
+  no_effect: The call changes nothing that recovery must settle.
+values:
+  - id: read_only
+    groups: [no_effect]
+  - id: db_transaction
+    go: DBTransaction
+  - id: journaled_mutation
+  - id: durable_job
+  - id: effect_attempt
+  - id: ephemeral_control
+    groups: [no_effect]

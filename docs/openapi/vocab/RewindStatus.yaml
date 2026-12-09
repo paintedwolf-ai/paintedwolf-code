@@ -1,0 +1,20 @@
+# RewindStatus: the phase of one rewind, in its journal and in
+# rewind_operations.status.
+name: RewindStatus
+go_package: lycaon/internal/session/checkpoint
+go_const_prefix: Phase
+description: The phase a rewind reached; its journal and its stored operation record the same phase.
+groups:
+  holds_project: The rewind has not committed or rolled back, so its project stays busy.
+  recoverable: The rewind stopped partway, so startup recovery finishes or rolls it back.
+values:
+  - id: prepared
+    groups: [recoverable, holds_project]
+  - id: applying
+    groups: [recoverable, holds_project]
+  - id: files_applied
+    groups: [recoverable, holds_project]
+  - id: committed
+  - id: rolled_back
+  - id: diverged
+    groups: [holds_project]

@@ -35,7 +35,11 @@ FROM code_scans
 WHERE delegation_id = ''
   AND canonical_path = sqlc.arg(canonical_path)
   AND scanner_id = sqlc.arg(scanner_id)
-  AND status IN ('pending', 'running', 'complete')
+  AND status IN (
+      -- codegen:CodeScanStatus.answers_request:start
+      'pending', 'running', 'complete'
+      -- codegen:CodeScanStatus.answers_request:end
+  )
   AND source_snapshot_id = sqlc.arg(source_snapshot_id)
   AND reuse_key = sqlc.arg(reuse_key)
   -- A later observation of another generation or execution moved the ledger.
@@ -58,7 +62,11 @@ SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token,
        delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, paths_json, reuse_key, error,
        guidance_json, ingest_json, runtime_json, progress_json, delta_json, started_at, long_running_at
 FROM code_scans
-WHERE canonical_path = ? AND status IN ('pending', 'running')
+WHERE canonical_path = ? AND status IN (
+    -- codegen:CodeScanStatus.active:start
+    'pending', 'running'
+    -- codegen:CodeScanStatus.active:end
+)
 ORDER BY created_at;
 
 -- name: ListOpenScans :many
@@ -66,7 +74,11 @@ SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token,
        delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, paths_json, reuse_key, error,
        guidance_json, ingest_json, runtime_json, progress_json, delta_json, started_at, long_running_at
 FROM code_scans
-WHERE status IN ('pending', 'running')
+WHERE status IN (
+    -- codegen:CodeScanStatus.active:start
+    'pending', 'running'
+    -- codegen:CodeScanStatus.active:end
+)
 ORDER BY created_at, rowid;
 
 -- name: ListScansByCanonicalPath :many
@@ -126,7 +138,11 @@ FROM code_scans AS scan
 JOIN session_scan_bindings AS binding ON binding.scan_id = scan.id
 WHERE binding.session_id = sqlc.arg(session_id)
   AND scan.categories_json = sqlc.arg(categories_json)
-  AND scan.status IN ('pending', 'running')
+  AND scan.status IN (
+      -- codegen:CodeScanStatus.active:start
+      'pending', 'running'
+      -- codegen:CodeScanStatus.active:end
+  )
   AND scan.source_snapshot_id = sqlc.arg(source_snapshot_id)
   AND scan.paths_json = sqlc.arg(paths_json)
 ORDER BY scan.created_at DESC, scan.rowid DESC
@@ -152,7 +168,11 @@ SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token,
 FROM code_scans
 WHERE delegation_id = sqlc.arg(delegation_id)
   AND categories_json = sqlc.arg(categories_json)
-  AND status IN ('pending', 'running')
+  AND status IN (
+      -- codegen:CodeScanStatus.active:start
+      'pending', 'running'
+      -- codegen:CodeScanStatus.active:end
+  )
   AND source_snapshot_id = sqlc.arg(source_snapshot_id)
   AND paths_json = sqlc.arg(paths_json)
 ORDER BY created_at DESC, rowid DESC
@@ -325,7 +345,11 @@ SELECT binding.workflow_run_id, scan.id AS scan_id
 FROM workflow_scan_bindings AS binding
 JOIN code_scans AS scan ON scan.id = binding.scan_id
 WHERE binding.terminal_notified_at IS NULL
-  AND scan.status IN ('complete', 'failed', 'timed_out', 'canceled')
+  AND scan.status IN (
+      -- codegen:CodeScanStatus.terminal:start
+      'complete', 'failed', 'timed_out', 'canceled', 'superseded'
+      -- codegen:CodeScanStatus.terminal:end
+  )
   AND (CAST(sqlc.arg(scan_id) AS TEXT) = '' OR scan.id = CAST(sqlc.arg(scan_id) AS TEXT))
 ORDER BY scan.completed_at, scan.id, binding.workflow_run_id
 LIMIT sqlc.arg(binding_limit);
@@ -422,7 +446,11 @@ WHERE fs.canonical_path = sqlc.arg(canonical_path)
   AND fs.scanner_id = sqlc.arg(scanner_id)
   AND fs.execution_fingerprint = sqlc.arg(execution_fingerprint)
   AND fs.fingerprint_scheme = sqlc.arg(fingerprint_scheme)
-  AND fs.coverage_status IN ('complete', 'bounded')
+  AND fs.coverage_status IN (
+      -- codegen:ScanCoverageStatus.establishes_absence:start
+      'complete', 'bounded'
+      -- codegen:ScanCoverageStatus.establishes_absence:end
+  )
   AND fs.source_snapshot_id = (SELECT rf.base_snapshot_id FROM scan_run_facts rf WHERE rf.scan_id = sqlc.arg(scan_id) AND rf.base_snapshot_id != '')
 ORDER BY fs.created_at DESC, fs.rowid DESC
 LIMIT 1;

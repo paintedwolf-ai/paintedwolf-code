@@ -379,7 +379,7 @@ func insertSession(t *testing.T, sqlDB db.Handle, sessionID string) {
 func insertUserIntentMessage(t *testing.T, sqlDB db.Handle, sessionID, messageID string, at time.Time) {
 	t.Helper()
 	entryID := messageID + "-entry"
-	testdbseed.InsertSessionEntry(t, sqlDB, entryID, sessionID, "utterance", messageID, 1)
+	testdbseed.InsertSessionEntry(t, sqlDB, entryID, sessionID, 1)
 	_, err := sqlDB.ExecContext(context.Background(), `
 INSERT INTO messages(id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts)
 VALUES(?, ?, ?, 'user', 'carry on', 'user', 'user', 'trusted', 1, 1, ?)`,

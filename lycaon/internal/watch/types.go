@@ -43,17 +43,6 @@ const (
 	DeliveryRun     DeliveryMode = "run"
 )
 
-type State string
-
-const (
-	StateLive      State = "live"
-	StateTerminal  State = "terminal"
-	StateEnabled   State = "enabled"
-	StatePaused    State = "paused"
-	StateDisabled  State = "disabled"
-	StateCompleted State = "completed"
-)
-
 type TerminalOutcome string
 
 const (

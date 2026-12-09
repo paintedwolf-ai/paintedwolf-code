@@ -7667,7 +7667,10 @@ export interface components {
             long_running_at?: string;
             long_running: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description Lifecycle of one code scan run.
+         * @enum {string}
+         */
         CodeScanStatus: "pending" | "running" | "complete" | "failed" | "timed_out" | "canceled" | "superseded";
         /** @enum {string} */
         ScanCategory: "security" | "sast" | "sca" | "container" | "secret" | "lint" | "types" | "style" | "license" | "custom";
@@ -8401,7 +8404,7 @@ export interface components {
             diet_stamp_source?: "overlay_merge" | "worker_envelope";
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer" | "closeout_blocked";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -10786,8 +10789,7 @@ export interface components {
          */
         WorkerResultDisposition: "unaccounted" | "accounted" | "open" | "landed" | "rejected" | "shelved";
         /**
-         * @description Lifecycle of a write overlay. Every transition is an explicit event
-         *     the coordinator can observe — there is no silent "skipped" state.
+         * @description Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
          * @enum {string}
          */
         WorkerMergeStatus: "pending" | "applying" | "merged" | "rebasing" | "orphaned" | "rejected" | "aborted";
@@ -12310,15 +12312,19 @@ export interface components {
         /** @enum {string} */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
         WorkflowFeedbackMeta: {
-            phase_id: string;
+            /** @description The workflow phase that asked; absent for a worker's decision */
+            phase_id?: string;
             /** @description Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling. */
             prompt: string;
             response_type: components["schemas"]["FeedbackResponseType"];
             options?: string[];
             allow_other?: boolean;
             answer?: string;
-            /** @description user when a person closes the card */
-            resolved_by?: string;
+            /**
+             * @description user when a person closes the card; coordinator when the coordinator answers a worker's decision
+             * @enum {string}
+             */
+            resolved_by?: "user" | "coordinator";
             /**
              * Format: uuid
              * @description The person who closed the card; present when resolved_by is user
@@ -12501,7 +12507,10 @@ export interface components {
             duration_ms?: number;
             skip_reason?: string;
         };
-        /** @enum {string} */
+        /**
+         * @description The durable state of one registered tool call.
+         * @enum {string}
+         */
         InvocationStatus: "running" | "completed" | "rejected" | "error" | "interrupted";
         InvocationEvidence: {
             kind: string;
@@ -13091,7 +13100,10 @@ export interface components {
             unreadable_entries?: number;
             not_clonable_reason?: components["schemas"]["WorkspaceNotClonableReason"];
         };
-        /** @enum {string} */
+        /**
+         * @description Selects read-only or write-overlay worker behavior.
+         * @enum {string}
+         */
         TaskScopeMode: "read" | "write";
         /**
          * @description Job metadata describing one worker dispatch. Paths are optional focus
@@ -13838,10 +13850,10 @@ export interface components {
             checkpoints: components["schemas"]["CheckpointEvent"][];
         };
         /**
-         * @description User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
+         * @description User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation. A retired authenticator is refused.
          * @enum {string}
          */
-        PresenceAuthenticator: "macos_user_presence" | "windows_user_presence" | "linux_user_presence";
+        PresenceAuthenticator: "macos_user_presence" | "windows_user_presence" | "linux_user_presence" | "linux_app_password";
         /** @description Challenge-bound native user-presence proof. The signature covers the challenge payload plus the authenticator identifier. */
         PresenceProof: {
             /** Format: uuid */
@@ -15976,6 +15988,11 @@ export interface components {
             commit_available: boolean;
         };
         /**
+         * @description What a retained file state holds. A link state is a symbolic link; its content is the link target.
+         * @enum {string}
+         */
+        SourceVersionState: "content" | "directory" | "link" | "absent" | "unresolved";
+        /**
          * @description One retained state of a logical file. States a recorded effect produced
          *     carry operation_id, effect_id, op, origin, and cause; states the ledger
          *     kept without a causing action — a tracked baseline, a preserved
@@ -16007,8 +16024,7 @@ export interface components {
             /** Format: uuid */
             root_id: string;
             path: string;
-            /** @enum {string} */
-            state: "content" | "directory" | "absent" | "unresolved";
+            state: components["schemas"]["SourceVersionState"];
             content_sha256?: string;
             /** Format: int64 */
             size_bytes: number;
@@ -34356,6 +34372,7 @@ export type SourceCommandWindowState = components["schemas"]["SourceCommandWindo
 export type SourceWindowFolderCoverage = components["schemas"]["SourceWindowFolderCoverage"];
 export type SourceCommandWindow = components["schemas"]["SourceCommandWindow"];
 export type SourceWalkResponse = components["schemas"]["SourceWalkResponse"];
+export type SourceVersionState = components["schemas"]["SourceVersionState"];
 export type SourceFileVersion = components["schemas"]["SourceFileVersion"];
 export type SourceFileCommit = components["schemas"]["SourceFileCommit"];
 export type SourceGitHistoryState = components["schemas"]["SourceGitHistoryState"];

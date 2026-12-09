@@ -124,16 +124,6 @@ func fileModeFromDB(mode int64) (uint32, error) {
 	return uint32(mode), nil
 }
 
-// CaptureQuality reports how an observation was gathered.
-type CaptureQuality string
-
-const (
-	// CaptureExact means a confirming pass found no changes.
-	CaptureExact CaptureQuality = "exact"
-	// CaptureObserved means the tree did not settle between passes.
-	CaptureObserved CaptureQuality = "observed"
-)
-
 // Normalized defaults to CaptureObserved, the weaker claim.
 func (q CaptureQuality) Normalized() CaptureQuality {
 	if q == CaptureExact {

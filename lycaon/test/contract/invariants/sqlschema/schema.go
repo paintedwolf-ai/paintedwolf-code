@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 )
@@ -28,6 +26,7 @@ var schemaRules = []invariants.Invariant{
 	{Name: "person-actor-vocabulary-names-the-person", Anchors: []invariants.Anchor{schema}, Exempt: derivedPersonTables, Check: personActorVocabularyNamesThePerson},
 	{Name: "every-table-declares-its-lifetime", Anchors: []invariants.Anchor{schema}, Check: everyTableDeclaresItsLifetime},
 	{Name: "enum-columns-match-go", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
+	{Name: "vocabulary-lists-have-declared-sources", Anchors: []invariants.Anchor{schema}, Check: vocabularyListsHaveDeclaredSources},
 }
 
 // Session deletion spans rows without shared foreign keys, so one function
@@ -162,54 +161,6 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 			return true
 		})
 	}
-}
-
-// enumColumns pair a CHECK-constrained column with the Go values it stores.
-var enumColumns = []struct {
-	table, column string
-	values        []string
-}{
-	{"people", "role", wirespec.GoEnumValues(api.PersonRoleOwner)},
-	{"sessions", "posture", wirespec.GoEnumValues(api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureOrchestrate, api.SessionPostureBuild)},
-	{"sessions", "status", wirespec.GoEnumValues(api.SessionStatusPreparing, api.SessionStatusIdle, api.SessionStatusBusy, api.SessionStatusError)},
-	{"messages", "role", wirespec.GoEnumValues(api.MessageRoleUser, api.MessageRoleAssistant, api.MessageRoleTool, api.MessageRoleSystem)},
-	{"worker_jobs", "status", wirespec.GoEnumValues(api.AllWorkerStatusValues()...)},
-	{"worker_jobs", "spawn_reason", wirespec.GoEnumValues(api.SpawnReasonInitial, api.SpawnReasonRetry, api.SpawnReasonHumanRequest, api.SpawnReasonCloseout)},
-	{"worker_jobs", "execution_target", wirespec.GoEnumValues(api.ExecutionTargetLocal, api.ExecutionTargetRunner)},
-	{"code_scans", "status", wirespec.GoEnumValues(api.CodeScanStatusPending, api.CodeScanStatusRunning, api.CodeScanStatusComplete, api.CodeScanStatusFailed, api.CodeScanStatusTimedOut, api.CodeScanStatusCanceled, api.CodeScanStatusSuperseded)},
-	// The ledger stores only recorded states; not_observed, unverified and
-	// ignored are derived from absence facts at read time.
-	{"scan_finding_ledger", "state", wirespec.GoEnumValues(api.FindingLedgerOpen, api.FindingLedgerReopened, api.FindingLedgerFixed)},
-}
-
-// Each enum column's CHECK lists exactly the Go values it stores.
-func enumColumnsMatchGo(r *invariants.Run) {
-	for _, c := range enumColumns {
-		values, ok := checkValues(tableSQL(r, c.table), c.column)
-		if !ok {
-			r.Report("%s.%s has no CHECK listing its values", c.table, c.column)
-			continue
-		}
-		r.Diff(c.table+"."+c.column, c.values, values)
-	}
-}
-
-// checkValues returns the values a CHECK (column IN (…)) admits.
-func checkValues(sql, column string) ([]string, bool) {
-	for _, clause := range checkClauses(sql) {
-		m := regexp.MustCompile(`(?is)\b` + regexp.QuoteMeta(column) + `\s+IN\s*\(([^)]*)\)`).FindStringSubmatch(clause)
-		if m == nil {
-			continue
-		}
-		var out []string
-		for _, raw := range strings.Split(m[1], ",") {
-			if value := strings.Trim(strings.TrimSpace(raw), "'"); value != "" {
-				out = append(out, value)
-			}
-		}
-		return out, true
-	}
-	return nil, false
 }
 
 // Every table declares its lifetime: owned through a cascading foreign key

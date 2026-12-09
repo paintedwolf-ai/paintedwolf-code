@@ -52,6 +52,8 @@ function rowFacts(item: TranscriptItem): string {
     case "assistant":
     case "fallback":
       return item.text;
+    case "host_notice":
+      return `${item.code}\u0001${item.text}`;
     case "draft":
       return `${item.text}\u0001${item.draftStatus ?? ""}\u0001${item.draftVersionCount ?? 0}`;
     case "tool":

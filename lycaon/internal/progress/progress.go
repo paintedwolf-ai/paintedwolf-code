@@ -24,10 +24,6 @@ const (
 	// MaxLabelRunes bounds each projected ProgressStep label.
 	MaxLabelRunes = 60
 
-	ProgressStatePending  = "pending"
-	ProgressStateDone     = "done"
-	ProgressStateNA       = "na"
-	ProgressStateOptional = "optional"
 )
 
 // Row is one persisted progress deliverable keyed by short session-monotonic ID.

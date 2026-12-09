@@ -12,16 +12,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type sourceMutationStatus string
-
-const (
-	sourceMutationPrepared    sourceMutationStatus = "prepared"
-	sourceMutationFileApplied sourceMutationStatus = "file_applied"
-	sourceMutationCommitted   sourceMutationStatus = "committed"
-	sourceMutationDiverged    sourceMutationStatus = "diverged"
-	sourceMutationFailed      sourceMutationStatus = "failed"
-)
-
 // Disposal selects the filesystem effect; recovery is described by the plan.
 type sourceDisposal string
 
@@ -119,7 +109,7 @@ type sourceMutationRow struct {
 	freshOperation                   bool
 	ID, ProjectID, Kind, InputDigest string
 	Plan                             sourceMutationPlan
-	Status                           sourceMutationStatus
+	Status                           SourceMutationStatus
 	Response                         json.RawMessage
 	Error                            string
 	CreatedAt, UpdatedAt             time.Time

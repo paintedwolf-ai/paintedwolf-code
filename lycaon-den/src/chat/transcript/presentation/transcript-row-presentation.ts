@@ -126,6 +126,7 @@ export function transcriptRowPresentation(
     case "progress_complete":
     case "progress_update":
     case "workflow_boundary":
+    case "host_notice":
     case "fallback":
     case "time_marker":
     case "unread_marker":

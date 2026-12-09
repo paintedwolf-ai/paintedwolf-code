@@ -51,11 +51,17 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 
 	var outputs []outputFile
 	for _, e := range enums {
-		openapiPath := filepath.Join(absRoot, "docs", "openapi", "components", "schemas", e.openAPIFileName())
-		openapiBody := renderOpenAPI(e)
-		outputs = append(outputs, outputFile{path: openapiPath, body: openapiBody, hint: "OpenAPI " + e.Name})
+		if e.GoPackage == "" {
+			openapiPath := filepath.Join(absRoot, "docs", "openapi", "components", "schemas", e.openAPIFileName())
+			openapiBody := renderOpenAPI(e)
+			outputs = append(outputs, outputFile{path: openapiPath, body: openapiBody, hint: "OpenAPI " + e.Name})
+		}
 
-		goPath := filepath.Join(absRoot, "lycaon", "pkg", "api", e.goFileName())
+		goDir := filepath.Join(absRoot, filepath.FromSlash(e.goDir()))
+		if err := e.resolvePackage(goDir); err != nil {
+			return nil, err
+		}
+		goPath := filepath.Join(goDir, e.goFileName())
 		goBody, err := renderGo(e)
 		if err != nil {
 			return nil, err
@@ -72,18 +78,16 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		}
 
 		if e.StateMachine != nil {
-			sqlPath := filepath.Join(absRoot, filepath.FromSlash(e.StateMachine.SQLCheck.Path))
-			source, err := os.ReadFile(sqlPath) // #nosec G304 -- repository policy path
-			if err != nil {
-				return nil, err
-			}
-			sqlBody, err := renderSQLCheck(e, source)
-			if err != nil {
-				return nil, err
-			}
-			outputs = append(outputs, outputFile{path: sqlPath, body: sqlBody, hint: "SQL " + e.Name})
 			tsPath := filepath.Join(absRoot, filepath.FromSlash(e.StateMachine.TSFile))
 			outputs = append(outputs, outputFile{path: tsPath, body: renderTSStateMachine(e), hint: "Den " + e.Name + " state machine"})
+		}
+
+		if e.TSGroups != nil {
+			body, err := renderTSGroups(e)
+			if err != nil {
+				return nil, err
+			}
+			outputs = append(outputs, outputFile{path: filepath.Join(absRoot, filepath.FromSlash(e.TSGroups.Path)), body: body, hint: "Den " + e.Name + " groups"})
 		}
 
 		if e.TSLabels != nil {
@@ -93,9 +97,32 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		}
 	}
 
+	predicates, err := loadPredicates(filepath.Join(vocabDir, "predicates"), enums)
+	if err != nil {
+		return nil, err
+	}
+	if len(predicates) > 0 {
+		body, err := renderGoPredicates(predicates, enums)
+		if err != nil {
+			return nil, err
+		}
+		outputs = append(outputs, outputFile{path: filepath.Join(absRoot, "lycaon", "pkg", "api", "predicates.generated.go"), body: body, hint: "pkg/api predicates"})
+	}
+
+	sqlOutputs, err := planSQLOutputs(absRoot, enums, predicates)
+	if err != nil {
+		return nil, err
+	}
+	outputs = append(outputs, sqlOutputs...)
+
 	if e, ok := findEnum(enums, "ApiErrorCode"); ok {
 		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "api-error-recovery.generated.ts")
 		outputs = append(outputs, outputFile{path: path, body: renderErrorRecoveryTS(e), hint: "Den API error recovery"})
+	}
+
+	if e, ok := findEnum(enums, "MessageKind"); ok {
+		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "message-kinds.generated.ts")
+		outputs = append(outputs, outputFile{path: path, body: renderMessageKindsTS(e), hint: "Den MessageKind model history and presentation"})
 	}
 
 	if et, ok := findEnum(enums, "EventTopic"); ok {
@@ -133,6 +160,37 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		outputs = append(outputs, outputFile{path: envelopeJSONPath, body: envelopeJSONBody, hint: "JSON Schema event envelope"})
 	}
 
+	return outputs, nil
+}
+
+// planSQLOutputs renders the codegen regions of every SQL source that has any.
+func planSQLOutputs(absRoot string, enums []EnumDef, predicates []PredicateDef) ([]outputFile, error) {
+	byName := make(map[string]EnumDef, len(enums))
+	for _, e := range enums {
+		byName[e.Name] = e
+	}
+	byPredicate := make(map[string]PredicateDef, len(predicates))
+	for _, p := range predicates {
+		byPredicate[p.Name] = p
+	}
+	paths, err := sqlRegionFiles(absRoot)
+	if err != nil {
+		return nil, err
+	}
+	var outputs []outputFile
+	for _, path := range paths {
+		source, err := os.ReadFile(path) // #nosec G304 -- repository SQL source
+		if err != nil {
+			return nil, err
+		}
+		body, regions, err := renderSQLRegions(byName, byPredicate, source)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if regions > 0 {
+			outputs = append(outputs, outputFile{path: path, body: body, hint: "SQL vocabulary regions"})
+		}
+	}
 	return outputs, nil
 }
 
