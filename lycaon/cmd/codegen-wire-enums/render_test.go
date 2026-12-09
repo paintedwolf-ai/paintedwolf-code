@@ -117,24 +117,40 @@ func TestValidateStatusRequiresDeclaration(t *testing.T) {
 	}
 }
 
-// Every MessageKind value declares model_history, and no other vocabulary may.
-func TestValidateModelHistoryRequiresDeclaration(t *testing.T) {
-	cases := []struct {
-		name  string
-		def   EnumDef
-		valid bool
+// Every MessageKind value declares each per-kind property, and no other
+// vocabulary may declare one.
+func TestValidateMessageKindPropertiesRequireDeclaration(t *testing.T) {
+	declared := EnumValue{ID: "a", ModelHistory: modelHistoryIncluded, DenPresentation: "user"}
+	properties := []struct {
+		name      string
+		set       func(*EnumValue, string)
+		malformed string
 	}{
-		{"declared", EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "a", ModelHistory: "included"}, {ID: "b", ModelHistory: "excluded"}}}, true},
-		{"missing", EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "a", ModelHistory: "included"}, {ID: "b"}}}, false},
-		{"unknown value", EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "a", ModelHistory: "hidden"}}}, false},
-		{"other vocabulary", EnumDef{Name: "FindingKind", Values: []EnumValue{{ID: "a", ModelHistory: "included"}}}, false},
+		{"model_history", func(v *EnumValue, s string) { v.ModelHistory = s }, "hidden"},
+		{"den_presentation", func(v *EnumValue, s string) { v.DenPresentation = s }, "Host notice"},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.def.validate(tc.def.Name + ".yaml"); (err == nil) != tc.valid {
-				t.Fatalf("validate() = %v, valid = %t", err, tc.valid)
-			}
-		})
+	for _, property := range properties {
+		with := func(base EnumValue, s string) EnumValue {
+			property.set(&base, s)
+			return base
+		}
+		cases := []struct {
+			name  string
+			def   EnumDef
+			valid bool
+		}{
+			{"declared", EnumDef{Name: "MessageKind", Values: []EnumValue{declared}}, true},
+			{"missing", EnumDef{Name: "MessageKind", Values: []EnumValue{with(declared, "")}}, false},
+			{"malformed", EnumDef{Name: "MessageKind", Values: []EnumValue{with(declared, property.malformed)}}, false},
+			{"other vocabulary", EnumDef{Name: "FindingKind", Values: []EnumValue{with(EnumValue{ID: "a"}, "user")}}, false},
+		}
+		for _, tc := range cases {
+			t.Run(property.name+"/"+tc.name, func(t *testing.T) {
+				if err := tc.def.validate(tc.def.Name + ".yaml"); (err == nil) != tc.valid {
+					t.Fatalf("validate() = %v, valid = %t", err, tc.valid)
+				}
+			})
+		}
 	}
 }
 

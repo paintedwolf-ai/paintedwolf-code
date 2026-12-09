@@ -100,7 +100,7 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 
 	if e, ok := findEnum(enums, "MessageKind"); ok {
 		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "message-kinds.generated.ts")
-		outputs = append(outputs, outputFile{path: path, body: renderMessageKindsTS(e), hint: "Den MessageKind model history"})
+		outputs = append(outputs, outputFile{path: path, body: renderMessageKindsTS(e), hint: "Den MessageKind model history and presentation"})
 	}
 
 	if et, ok := findEnum(enums, "EventTopic"); ok {

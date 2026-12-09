@@ -46,7 +46,7 @@ Source paths and visual artifacts keep their own identities inside the item. The
 
 ## Item taxonomy
 
-Canonical message kind, role, visibility, and typed result fields determine the item family. The families and the `TranscriptItem` kinds each projects into:
+Each message kind declares the item it draws, or `hidden`, as `den_presentation` in [`MessageKind.yaml`](openapi/vocab/MessageKind.yaml); Den reads the generated `MESSAGE_KIND_DEN_PRESENTATION`, and a row without a kind draws by its role. Visibility and typed result fields then shape the item. The families and the `TranscriptItem` kinds each projects into:
 
 | Family | Kinds |
 |---|---|
@@ -66,7 +66,7 @@ Canonical message kind, role, visibility, and typed result fields determine the 
 
 A "gate" is not a kind. A decision gate reaches the transcript as a `checkpoint` attached to its backing row. Evidence, findings, and artifacts are likewise fields and references carried by the rows that name them (such as `artifactIds` on a `user` item and grounding on an `assistant` item), so a single fact never exists twice with two identities.
 
-The enum inventory belongs to OpenAPI and the generated registries. A visible host row whose kind Den has no card for renders as `fallback`, an attributed row carrying the role, the wire kind string, and the content, rather than disappearing.
+The enum inventory belongs to OpenAPI and the generated registries. Every known kind declares its item, so only a row whose kind this Den build does not know renders as `fallback`, an attributed row carrying the role, the wire kind string, and the content, rather than disappearing. A `host_notice` item is a host notice for the person: its row carries the catalog code as `host_signal_id` and that code's catalog message as content.
 
 ## Deterministic projection
 
