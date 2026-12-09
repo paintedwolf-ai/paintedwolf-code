@@ -4,6 +4,7 @@ import type {
   WorkerTask,
 } from "../../api/types.ts";
 import { citationGroundingPresent } from "../grounding/citation-grounding-model.ts";
+import { matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
 import {
   workerFailureDisplay,
   workerFailureStatusLines,
@@ -55,17 +56,20 @@ function workerStillRunning(worker?: WorkerTask): boolean {
   );
 }
 
+/**
+ * The audit for one job: the round summary's when it names that job, else the
+ * worker row's when the row is that job. The job is the one selected, else the
+ * summary's own, else the row's.
+ */
 export function resolveCitationGrounding(
   meta?: WorkerSummaryMeta,
   worker?: WorkerTask,
   selectedJobId?: string,
 ): CitationGrounding | undefined {
-  if (meta?.grounding) return meta.grounding;
-  const targetId = selectedJobId?.trim() || meta?.worker_id?.trim();
-  if (targetId && worker?.id?.trim() && targetId !== worker.id.trim()) {
-    return undefined;
-  }
-  return worker?.result?.grounding;
+  const jobId = workerEvidenceJobId(meta, worker, selectedJobId);
+  if (!jobId) return undefined;
+  if (meta?.grounding && meta.worker_id.trim() === jobId) return meta.grounding;
+  return worker && matchesWorkerIdentity(worker, workerJobRef(jobId)) ? worker.result?.grounding : undefined;
 }
 
 function pendingView(

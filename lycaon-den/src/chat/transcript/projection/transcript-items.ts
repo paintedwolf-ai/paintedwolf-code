@@ -38,10 +38,8 @@ function toolChatItem(toolName: string) {
 }
 
 /** The check-in's own words: the argument its catalog entry titles the call with. */
-function checkInText(toolName: string, args: Record<string, unknown>): string {
-  const key = TOOL_CHICKLET_TITLE_KEYS[toolName.trim().toLowerCase()]?.[0];
-  const value = key ? args[key] : undefined;
-  return typeof value === "string" ? value.trim() : "";
+function checkInTextKey(toolName: string): string | undefined {
+  return TOOL_CHICKLET_TITLE_KEYS[toolName.trim().toLowerCase()]?.[0];
 }
 
 type ToolMessageIndex = {
@@ -138,13 +136,22 @@ function appendToolResultRow(
   const decision = msg.tool_result?.checkpoint_decision;
   // A refused check-in reached no one; it stays the call it was.
   if (toolChatItem(toolName) === "note" && msg.tool_result?.outcome === "completed") {
-    const args = assistant && callIndex >= 0 ? assistant.tool_calls![callIndex]!.args : call.args;
+    const recorded = assistant && callIndex >= 0 ? assistant.tool_calls![callIndex] : undefined;
+    const args = recorded?.args ?? call.args;
+    const textKey = checkInTextKey(toolName);
+    const text = textKey ? args[textKey] : undefined;
+    const reference = recorded?.args_ref ?? msg.tool_result?.tool_args_ref;
     renderedToolKeys.add(stableId);
     items.push({
       kind: "assistant",
       key: msg.id,
-      text: checkInText(toolName, args),
-      note: { needsReply: args.needs_reply === true },
+      text: typeof text === "string" ? text.trim() : "",
+      note: {
+        needsReply: args.needs_reply === true,
+        ...(reference && textKey
+          ? { retainedArgs: { reference, messageId: recorded?.args_ref ? assistantMessageId : msg.id, textKey } }
+          : {}),
+      },
     });
     return;
   }

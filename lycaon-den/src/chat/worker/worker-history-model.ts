@@ -13,7 +13,7 @@ export const WORKER_HISTORY_PAGE_LIMIT = 20;
 
 export type WorkerHistoryFocusTarget = {
   messageSeq?: number;
-  roundOrdinal?: number;
+  roundJobId?: string;
 };
 
 export function workerHistorySectionId(workerId: string): string {
@@ -88,10 +88,11 @@ export function resolveHistoryFocusElement(
     const el = root?.querySelector<HTMLElement>(`[data-message-seq="${target.messageSeq}"]`) ?? null;
     if (el) return { element: el, key: `msg:${target.messageSeq}` };
   }
-  if (target.roundOrdinal != null) {
+  const jobId = target.roundJobId?.trim();
+  if (jobId) {
     const el =
-      root?.querySelector<HTMLElement>(`[data-round-ordinal="${target.roundOrdinal}"]`) ?? null;
-    if (el) return { element: el, key: `round:${target.roundOrdinal}` };
+      root?.querySelector<HTMLElement>(`[data-round-job-id="${CSS.escape(jobId)}"]`) ?? null;
+    if (el) return { element: el, key: `round:${jobId}` };
   }
   const replyEl = root?.querySelector<HTMLElement>('[data-needs-reply="true"]') ?? null;
   const seq = replyEl?.getAttribute("data-message-seq");

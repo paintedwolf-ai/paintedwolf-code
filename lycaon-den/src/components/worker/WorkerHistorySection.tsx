@@ -24,9 +24,10 @@ import {
   workerRoundDisposition,
   type WorkerHistoryFocusTarget,
 } from "../../chat/worker/worker-history-model.ts";
+import { workerHistorySubject } from "../../chat/worker/worker-identity.ts";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
-import { scrollportMotionContaining } from "../../platform/scrolling/scrollport-motion.ts";
+import { revealDrawerTranscriptEntry } from "../../shell/drawer-transcript-scroll.ts";
 import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
 import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
 import { WorkerTranscriptSection } from "./WorkerTranscriptSection.tsx";
@@ -40,6 +41,7 @@ export function WorkerHistorySection(props: {
   onFocusHandled?: () => void;
   onSelect: () => void;
   onRoundsChange?: (rounds: readonly WorkerHistoryRound[]) => void;
+  onMessagesChange?: (messages: readonly WorkerHistoryMessage[]) => void;
   selectedRoundOrdinal?: Accessor<number | undefined>;
   onSelectRound?: (ordinal: number) => void;
 }) {
@@ -57,10 +59,7 @@ export function WorkerHistorySection(props: {
 
   const projectId = () => props.worker().project_id?.trim() || "";
   const sessionId = () => props.worker().parent_session_id?.trim() || "";
-  const workerTarget = () =>
-    props.worker().worker_record_id?.trim() ||
-    props.worker().worker_name?.trim() ||
-    props.worker().id.trim();
+  const workerTarget = () => workerHistorySubject(props.worker());
   const unreadCount = () =>
     boardWorkerForTask(props.board?.(), props.worker())?.unread_message_count ?? 0;
 
@@ -79,14 +78,15 @@ export function WorkerHistorySection(props: {
   });
 
   let previousTarget = "";
-  createEffect(() => {
-    refreshKey();
+  // Fetch when the request's facts change, not when the roster delivers a new row object.
+  const historyRequest = createMemo(() => {
     const pid = projectId();
     const sid = sessionId();
     const target = workerTarget();
     const client = getLycaonClient();
-    if (pid && sid && target && client) return { pid, sid, target, client };
-  }, (request) => {
+    return pid && sid && target && client ? { key: refreshKey(), pid, sid, target, client } : undefined;
+  }, { equals: (a, b) => a?.key === b?.key && a?.client === b?.client });
+  createEffect(historyRequest, (request) => {
     if (!request) return;
     const { pid, sid, target, client } = request;
     const switchedWorker = `${pid}|${sid}|${target}` !== previousTarget;
@@ -134,6 +134,10 @@ export function WorkerHistorySection(props: {
     return () => controller.abort();
   });
 
+  createEffect(messages, (rows) => {
+    props.onMessagesChange?.(rows);
+  });
+
   const hasMoreEarlier = () => (before() ?? 0) > 0 || (beforeRound() ?? 0) > 0;
 
   const loadEarlier = async () => {
@@ -179,9 +183,9 @@ export function WorkerHistorySection(props: {
       const { element: matchEl, key } = resolveHistoryFocusElement(sectionBodyEl, target);
       const revealEl = matchEl ?? document.getElementById(workerHistorySectionId(workerId));
       if (revealEl) {
-        const motion = scrollportMotionContaining(revealEl);
-        if (motion) motion.revealElement(revealEl, { glide: true, block: "start" });
-        else if (typeof revealEl.scrollIntoView === "function") revealEl.scrollIntoView({ block: "nearest" });
+        if (revealDrawerTranscriptEntry(revealEl) === undefined && typeof revealEl.scrollIntoView === "function") {
+          revealEl.scrollIntoView({ block: "nearest" });
+        }
       }
       if (key) {
         setHighlightedKey(key);
@@ -279,9 +283,9 @@ export function WorkerHistorySection(props: {
                     round.result?.summary?.trim() || round.failure?.message?.trim() || "";
                   return (
                     <li
-                      class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `round:${round.ordinal}` }]}
+                      class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `round:${round.worker_id}` }]}
                       data-testid="worker-history-round"
-                      data-round-ordinal={round.ordinal}
+                      data-round-job-id={round.worker_id}
                     >
                       <div class="den-worker-history-meta">
                         <span class="den-worker-history-sender">Round {round.ordinal}</span>

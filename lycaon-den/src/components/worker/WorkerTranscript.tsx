@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
-import type { FindingsDigest, Message, WorkerHistoryRound, WorkerSummaryMeta, WorkerTask } from "../../api/types.ts";
+import type { FindingsDigest, Message, WorkerHistoryMessage, WorkerHistoryRound, WorkerSummaryMeta, WorkerTask } from "../../api/types.ts";
+import { workerRoundJoin, type WorkerRoundJoin } from "../../chat/worker/worker-round-join.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { citationGroundingPresent } from "../../chat/grounding/citation-grounding-model.ts";
 import {
@@ -10,6 +11,7 @@ import {
 } from "../../chat/worker/worker-evidence-model.ts";
 import {
   findSessionWorker,
+  workerJobRef,
   workerDispatchParamRows,
   workerDispatchBrief,
   workerRowStatus,
@@ -18,6 +20,7 @@ import {
 import { liveGeneratingTokensFromMessages } from "../../chat/transcript/projection/generating-tokens.ts";
 import { workerTranscriptRowsForDisplay } from "../../chat/worker/worker-transcript-coalesce.ts";
 import { loadWorkerTranscriptPage, watchWorkerTranscriptLoadMore } from "../../chat/worker/worker-transcript-load-more.ts";
+import { workerTranscriptKey } from "../../chat/worker/worker-transcript.ts";
 import type { TranscriptPageEdge } from "../../chat/transcript/layout/transcript-window.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { scrollportMotionContaining } from "../../platform/scrolling/scrollport-motion.ts";
@@ -45,6 +48,7 @@ import { WorkerRoundActions } from "./WorkerRoundActions.tsx";
 import { WorkerWorkingIndicator } from "./WorkerWorkingIndicator.tsx";
 import {
   pinDrawerTranscriptSection,
+  revealDrawerTranscriptEntry,
 } from "../../shell/drawer-transcript-scroll.ts";
 
 type Props = {
@@ -74,6 +78,8 @@ type WorkerTranscriptPaneProps = {
   selectedRound: Accessor<WorkerHistoryRound | undefined>;
   selectedJobId: Accessor<string>;
   onRoundsChange: (rounds: readonly WorkerHistoryRound[]) => void;
+  onHistoryMessagesChange: (messages: readonly WorkerHistoryMessage[]) => void;
+  roundJoin: Accessor<WorkerRoundJoin>;
   onSelectRound: (ordinal: number) => void;
   summaryMeta: Accessor<WorkerSummaryMeta | undefined>;
   hasEvidence: Accessor<boolean>;
@@ -87,8 +93,8 @@ type WorkerTranscriptPaneProps = {
 };
 
 function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
-  const workerId = untrack(() => props.worker().id);
-  onCleanup(props.appStore.actions.retainWorkerTranscript(workerId));
+  const transcriptKey = () => workerTranscriptKey(props.worker());
+  createEffect(transcriptKey, (key) => (key ? props.appStore.actions.retainWorkerTranscript(key) : undefined));
   const [paneRoot, setPaneRoot] = createSignal<HTMLDivElement | null>(null);
   const [activityBody, setActivityBody] = createSignal<HTMLElement>();
   const [loadingEdge, setLoadingEdge] = createSignal<TranscriptPageEdge>();
@@ -96,7 +102,10 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
     id: "worker-transcript",
     root: paneRoot,
   });
-  const resident = () => props.appStore.state.workerTranscripts[workerId]?.window;
+  const resident = () => {
+    const key = transcriptKey();
+    return key ? props.appStore.state.workerTranscripts[key]?.window : undefined;
+  };
   // Rows wait for the first page when the reader meets the activity from above.
   const activityRows = () => (loadingEdge() === "start" ? [] : props.displayMessages());
   // Across a tail gap the rows end before the live tail, so nothing below them is current.
@@ -191,6 +200,7 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
         onFocusHandled={props.onHistoryFocusHandled}
         onSelect={() => props.selectSection("history")}
         onRoundsChange={props.onRoundsChange}
+        onMessagesChange={props.onHistoryMessagesChange}
         selectedRoundOrdinal={() => props.selectedRound()?.ordinal}
         onSelectRound={props.onSelectRound}
       />
@@ -215,6 +225,7 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
             checkpointAppStore={props.appStore}
             projectDir={props.projectDir}
             activeRootId={props.worker().workspace_root_id?.trim() || undefined}
+            workerRounds={props.roundJoin()}
           />
         </Show>
         <Show
@@ -273,17 +284,25 @@ export function WorkerTranscript(props: Props) {
 
   const [rounds, setRounds] = createSignal<readonly WorkerHistoryRound[]>([]);
   const [selectedRoundOrdinal, setSelectedRoundOrdinal] = createSignal<number | undefined>();
+  const [historyMessages, setHistoryMessages] = createSignal<readonly WorkerHistoryMessage[]>([]);
 
   const worker = createMemo(() => {
     const id = props.workerId?.trim();
     if (!id) return null;
-    return findSessionWorker(props.workers, id, props.appStore.state.workers) ?? null;
+    return findSessionWorker(props.workers, workerJobRef(id), props.appStore.state.workers) ?? null;
   });
 
-  createEffect(() => worker()?.id, () => {
+  // A refreshed roster row is the same job; only another job starts History over.
+  const workerJobId = createMemo(() => worker()?.id);
+  createEffect(workerJobId, () => {
     setRounds([]);
+    setHistoryMessages([]);
     setSelectedRoundOrdinal(undefined);
   });
+
+  const roundJoin = createMemo(() =>
+    workerRoundJoin({ rounds: rounds(), messages: historyMessages(), jobs: [...props.workers, ...props.appStore.state.workers] }),
+  );
 
   const selectedRound = createMemo<WorkerHistoryRound | undefined>(() => {
     const list = rounds();
@@ -304,8 +323,9 @@ export function WorkerTranscript(props: Props) {
 
   const displayMessages = createMemo(() => {
     const row = worker();
-    if (!row) return [];
-    const cached = workerTranscriptRowsForDisplay(props.appStore, row.id);
+    const key = row ? workerTranscriptKey(row) : undefined;
+    if (!key) return [];
+    const cached = workerTranscriptRowsForDisplay(props.appStore, key);
     return cached ? [...cached] : [];
   });
 
@@ -357,7 +377,7 @@ export function WorkerTranscript(props: Props) {
   const historyFocus = createMemo<WorkerHistoryFocusTarget | null>(() => {
     const focus = props.scrollToFocus;
     if (focus && typeof focus === "object" && focus.section === "history") {
-      return { messageSeq: focus.messageSeq, roundOrdinal: focus.roundOrdinal };
+      return { messageSeq: focus.messageSeq, roundJobId: focus.roundJobId };
     }
     return null;
   });
@@ -390,10 +410,7 @@ export function WorkerTranscript(props: Props) {
     if (!id) return;
     const el = document.getElementById(workerEvidenceSectionId(id));
     if (el) {
-      scrollportMotionContaining(el)?.revealElement(el, {
-        glide: true,
-        block: "start",
-      });
+      void revealDrawerTranscriptEntry(el);
       setHighlightedWorkerId(id);
       window.clearTimeout(evidenceHighlightTimer);
       evidenceHighlightTimer = window.setTimeout(() => setHighlightedWorkerId(undefined), 1200);
@@ -408,10 +425,7 @@ export function WorkerTranscript(props: Props) {
       if (disposed) return;
       const el = document.getElementById(workerEvidenceSectionId(id));
       if (el) {
-        scrollportMotionContaining(el)?.revealElement(el, {
-          glide: true,
-          block: "start",
-        });
+        void revealDrawerTranscriptEntry(el);
         setHighlightedWorkerId(id);
         window.clearTimeout(evidenceHighlightTimer);
         evidenceHighlightTimer = window.setTimeout(() => setHighlightedWorkerId(undefined), 1200);
@@ -484,6 +498,8 @@ export function WorkerTranscript(props: Props) {
               selectedRound={selectedRound}
               selectedJobId={selectedJobId}
               onRoundsChange={setRounds}
+              onHistoryMessagesChange={setHistoryMessages}
+              roundJoin={roundJoin}
               onSelectRound={setSelectedRoundOrdinal}
               summaryMeta={summaryMeta}
               hasEvidence={hasEvidenceSection}

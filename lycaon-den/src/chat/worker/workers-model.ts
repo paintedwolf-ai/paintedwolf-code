@@ -13,11 +13,13 @@ import { workerOverlayOpen } from "./worker-branch-model.ts";
 import {
   collapseWorkersByIdentity,
   findSessionWorker,
+  workerJobRef,
 } from "./worker-identity.ts";
 
 export {
   collapseWorkersByIdentity,
   findSessionWorker,
+  workerJobRef,
 };
 
 export type WorkerRowStatus =
@@ -33,12 +35,13 @@ export type WorkerRowStatus =
 export type OpenWorkerOptions = {
   scrollTo?: "evidence" | "history";
   messageSeq?: number;
-  roundOrdinal?: number;
+  /** The round's job ID. */
+  roundJobId?: string;
 };
 
 export type WorkerDrawerFocus =
   | "evidence"
-  | { section: "history"; messageSeq?: number; roundOrdinal?: number }
+  | { section: "history"; messageSeq?: number; roundJobId?: string }
   | null;
 
 function workerResultSummaryStatus(worker: WorkerTask): string | undefined {
