@@ -229,6 +229,10 @@
       "version": 1,
       "summary": "response_path could not land the response body in the project; curl writes bodies with -o through the write door."
     },
+    "paintedwolf.survey_inventory_warming": {
+      "version": 1,
+      "summary": "Discovery with no complete source-catalog generation refused; find, grep, wc and summarize now walk the live tree once the catalog wait ends."
+    },
     "paintedwolf.workflow_run_context": {
       "version": 1,
       "summary": "Active workflow run state the host injects into coordinator context, including the current phase and any pending feedback or decision."
@@ -782,7 +786,11 @@
       ],
       "PROGRESS_TOO_MANY_LINES": [
         "PROGRESS_TOO_MANY_ROWS"
-      ]
+      ],
+      "SURVEY_INVENTORY_WARMING": {
+        "content_contract": "paintedwolf.survey_inventory_warming",
+        "version": 1
+      }
     },
     "tools": {
       "chmod": [

@@ -136,8 +136,6 @@ def parse_captured_tool_call(
     embedded = _extract_json_object(stdout) or envelope or _extract_json_object(model_facing_message) or {}
     if rejection_code is None and embedded.get("code"):
         rejection_code = str(embedded["code"])
-    if rejection_code is None and "SURVEY_INVENTORY_WARMING" in model_facing_message:
-        rejection_code = "SURVEY_INVENTORY_WARMING"
     if rejection_code is None and "GREP_MATCH_BUDGET" in model_facing_message:
         rejection_code = "GREP_MATCH_BUDGET"
     if rejection_code is None and "GREP_REGEX_UNSUPPORTED" in model_facing_message:
@@ -182,7 +180,7 @@ def parse_captured_tool_call(
     if embedded.get("truncated") is True:
         gaps.append("catalog_bounded")
 
-    if rejection_code in ("SURVEY_INVENTORY_WARMING", "GREP_MATCH_BUDGET", "GREP_REGEX_UNSUPPORTED"):
+    if rejection_code in ("GREP_MATCH_BUDGET", "GREP_REGEX_UNSUPPORTED"):
         gaps.append(rejection_code)
 
     return CapturedToolCall(

@@ -102,37 +102,13 @@ def evaluate_g01_observation(
     expected_wc_lines: set[int] | None = None,
 ) -> dict[str, object]:
     """Evaluate one G01 call against route-appropriate reference projection and freshness contract."""
-    emitted_warming_code = call.rejection_code == "SURVEY_INVENTORY_WARMING"
     emitted_stale_mark = call.fresh is False or "stale_inventory" in call.declared_gaps
     emitted_refreshing = "catalog_refreshing" in call.declared_gaps or "catalog_warming" in call.declared_gaps
     issues: list[str] = []
     answer_matches_after = True
 
-    if cold_no_complete_gen:
-        verdict = "PASS" if emitted_warming_code else "DEFECT"
-        reason = (
-            "emitted documented SURVEY_INVENTORY_WARMING refusal"
-            if emitted_warming_code
-            else f"F-CF01-01: cold {route} at completed_generation=0 did not emit SURVEY_INVENTORY_WARMING "
-            f"(outcome={call.outcome}, rejection_code={call.rejection_code}, gaps={list(call.declared_gaps)})"
-        )
-        return {
-            "route": route,
-            "verdict": verdict,
-            "reason": reason,
-            "cold_no_complete_gen": True,
-            "tree_mutated_during_call": tree_mutated_during_call,
-            "emitted_warming_code": emitted_warming_code,
-            "emitted_stale_mark": emitted_stale_mark,
-            "emitted_refreshing": emitted_refreshing,
-            "declared_gaps": list(call.declared_gaps),
-            "outcome": call.outcome,
-            "rejection_code": call.rejection_code,
-            "generation_id": call.generation_id,
-            "fresh": call.fresh,
-            "issues": [] if verdict == "PASS" else [reason],
-        }
-
+    # With no complete generation the route walks the live tree, so a cold call is
+    # held to the same reference projection as a settled one.
     if call.outcome != "completed":
         issues.append(f"{route} failed unexpectedly: outcome={call.outcome}, code={call.rejection_code}")
     else:
@@ -189,9 +165,8 @@ def evaluate_g01_observation(
         "route": route,
         "verdict": verdict,
         "reason": reason,
-        "cold_no_complete_gen": False,
+        "cold_no_complete_gen": cold_no_complete_gen,
         "tree_mutated_during_call": tree_mutated_during_call,
-        "emitted_warming_code": emitted_warming_code,
         "emitted_stale_mark": emitted_stale_mark,
         "emitted_refreshing": emitted_refreshing,
         "declared_gaps": list(call.declared_gaps),

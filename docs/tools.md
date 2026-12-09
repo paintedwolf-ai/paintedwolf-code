@@ -912,7 +912,7 @@ Native search reports measured file and match counts on its running activity lea
 
 ### Search in artifact-heavy repositories
 
-`find`, `grep`, `wc`, and `summarize` read their file list from the source catalog and never wait for it to settle. A call waits at most two seconds for a generation newer than the tree, then answers from the last complete one and says so: the result carries `inventory: {"fresh": false, "revision": …}`, and files created or removed since may be missing or present. With no complete generation yet (cold indexing), the call is rejected with `SURVEY_INVENTORY_WARMING`. Warming is not an empty result: nothing in it says the tree holds no matches.
+`find`, `grep`, `wc`, and `summarize` read their file list from the source catalog and never wait for it to settle. A call waits at most two seconds for a generation newer than the tree, then answers from the last complete one and says so: the result carries `inventory: {"fresh": false, "revision": …}`, and files created or removed since may be missing or present. With no complete generation yet (cold indexing), the call walks the live tree once that wait ends.
 
 Each call walks the catalog generation top-down and skips a pruned directory whole: one the read profile denies, a nested repository, a hidden directory `grep` was not asked to include, or anything past `max_depth`. A walk therefore costs what it admits, however large the tree behind a pruned directory. A `find` with `name_glob` searches every depth unless `max_depth` is set; a listing without one stops at depth 8 and says so in `depth_notice`.
 
