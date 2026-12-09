@@ -150,10 +150,12 @@ export function createWorktreeChoiceScope(options: {
       const pid = projectId.trim();
       let memo = pickedByProject.get(pid);
       if (!memo) {
-        memo = runWithOwner(owner, () => createMemo((): readonly string[] | undefined => {
+        const created = runWithOwner(owner, () => createMemo((): readonly string[] | undefined => {
           const ids = chatWorktreePicks(appStore.state, pid, currentChatId(appStore.state, pid));
           return ids.length > 0 ? ids : undefined;
-        }, { equals: sameIds }))!;
+        }, { equals: sameIds }));
+        if (!created) return undefined;
+        memo = created;
         pickedByProject.set(pid, memo);
       }
       return memo();
