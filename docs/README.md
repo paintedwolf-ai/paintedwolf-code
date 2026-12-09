@@ -66,10 +66,12 @@ The pages below are a map, not a linear book. Read the path that matches the cha
 
 1. [Dev tasks](dev-tasks.md) — setup, local stacks, debug capture, and `./task` commands.
 2. [Test strategy](test-strategy.md) — test layers and release proof.
-3. [Coordinator benchmark](coordinator-benchmark.md) — the graded operation bank, runbook, and calibration.
-4. [Compatibility](compatibility.md) — durable-surface classes and the v1 evolution contract.
-5. [Dependencies](dependencies.md) — dependency and bundled-toolchain policy.
-6. [Dependency inventory](operations/dependency-inventory.md) — update priorities, upgrade constraints, and links to complete inventory sources.
+3. [Release](operations/release.md) — versions, signing, publication, halts, and Linux and Nix delivery.
+4. [Updates](operations/updates.md) — update trust, install sources, and update qualification.
+5. [Coordinator benchmark](coordinator-benchmark.md) — the graded operation bank and calibration.
+6. [Compatibility](compatibility.md) — durable-surface classes and the v1 evolution contract.
+7. [Dependencies](dependencies.md) — dependency and bundled-toolchain policy.
+8. [Dependency inventory](operations/dependency-inventory.md) — update priorities, upgrade constraints, and links to complete inventory sources.
 
 ---
 
@@ -86,7 +88,7 @@ The pages below are a map, not a linear book. Read the path that matches the cha
 | Models and external tools | [Providers](providers.md) · [MCP](mcp.md) · [HTTP actions](tools.md#http-actions) · [Web research](tools.md#web-research-sources) · [Cost](cost.md) |
 | Visual output | [Visual surface](visual-surface.md) · [Theme tokens](theme-tokens.md) |
 | Extensions | [Extend](extend.md) · [Adding a tool](adding-tools.md) · [Licensing](licensing.md) · [Trademarks](trademarks.md) |
-| Operations | [Dev tasks](dev-tasks.md) · [Test strategy](test-strategy.md) · [Coordinator benchmark](coordinator-benchmark.md) · [SQL persistence](sql-persistence.md) · [Package layering](package-layering.md) · [Dependencies](dependencies.md) · [Dependency inventory](operations/dependency-inventory.md) |
+| Operations | [Dev tasks](dev-tasks.md) · [Test strategy](test-strategy.md) · [Release](operations/release.md) · [Updates](operations/updates.md) · [Coordinator benchmark](coordinator-benchmark.md) · [SQL persistence](sql-persistence.md) · [Package layering](package-layering.md) · [Dependencies](dependencies.md) · [Dependency inventory](operations/dependency-inventory.md) |
 
 ## Machine contracts
 

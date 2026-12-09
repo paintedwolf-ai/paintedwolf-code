@@ -196,7 +196,7 @@ before local verification.
   Use `gocache:trim` only for requested maintenance. Lower `PW_TEST_WORKERS` if
   needed; never raise it to clear the queue.
 
-Before changing verification infrastructure, read [test strategy](docs/test-strategy.md#concurrency-and-type-floors)
+Before changing verification infrastructure, read [test strategy](docs/test-strategy.md#verification-scheduling)
 and [capture/locking](docs/dev-tasks.md#digest-captures-and-locking). Gate composition
 and Go recipes belong in `scripts/verification-plan.json`. Use `./task test:runner`
 for scheduler changes and `./task test:stress` for scale-sensitive changes.
