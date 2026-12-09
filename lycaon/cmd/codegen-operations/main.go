@@ -20,6 +20,22 @@ type operationSpec struct {
 	OperationID  string      `yaml:"operationId"`
 	PersonAction string      `yaml:"x-person-action"`
 	Parameters   []yaml.Node `yaml:"parameters"`
+	Responses    map[string]struct {
+		Content map[string]yaml.Node `yaml:"content"`
+	} `yaml:"responses"`
+}
+
+// streams reports an operation whose success response is an event stream; it
+// stays open until the client leaves.
+func (o operationSpec) streams() bool {
+	for code, response := range o.Responses {
+		if strings.HasPrefix(code, "2") {
+			if _, ok := response.Content["text/event-stream"]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type document struct {
@@ -38,6 +54,8 @@ type operation struct {
 	Query  []queryParameter
 	// RecordsPersonAction is the operation's x-person-action declaration.
 	RecordsPersonAction bool
+	// Streams marks an event-stream response.
+	Streams bool
 }
 
 var operationIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
@@ -147,7 +165,7 @@ func loadOperations(spec document) ([]operation, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s %s (%s): %w", method, path, id, err)
 			}
-			out = append(out, operation{ID: id, Method: method, Path: path, Params: params, Query: query, RecordsPersonAction: records})
+			out = append(out, operation{ID: id, Method: method, Path: path, Params: params, Query: query, RecordsPersonAction: records, Streams: candidate.streams()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -182,7 +200,8 @@ func renderGo(operations []operation, contractVersion string) ([]byte, error) {
 	fmt.Fprintf(&b, "const contractVersion = %q\n\n", contractVersion)
 	b.WriteString("type generatedOperation struct {\n\tID string\n\tMethod string\n\tPath string\n")
 	b.WriteString("\t// Params are the path parameter names in template order.\n\tParams []string\n")
-	b.WriteString("\t// RecordsPersonAction records each completed call as a person action.\n\tRecordsPersonAction bool\n}\n\n")
+	b.WriteString("\t// RecordsPersonAction records each completed call as a person action.\n\tRecordsPersonAction bool\n")
+	b.WriteString("\t// Streams marks an event-stream response that stays open until the client leaves.\n\tStreams bool\n}\n\n")
 	b.WriteString("var (\n")
 	for _, op := range operations {
 		fmt.Fprintf(&b, "\toperation%s = generatedOperation{ID: %q, Method: %q, Path: %q", exported(op.ID), op.ID, op.Method, op.Path)
@@ -191,6 +210,9 @@ func renderGo(operations []operation, contractVersion string) ([]byte, error) {
 		}
 		if op.RecordsPersonAction {
 			b.WriteString(", RecordsPersonAction: true")
+		}
+		if op.Streams {
+			b.WriteString(", Streams: true")
 		}
 		b.WriteString("}\n")
 	}

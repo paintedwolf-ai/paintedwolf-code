@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // presenceAvailable reports whether this device can verify presence.
@@ -159,6 +160,8 @@ func (e *Secrets) awaitPendingUnlock(ctx context.Context, chatSessionID string) 
 	_, refusalsBefore := e.heldAsks.state(chatSessionID)
 	ticker := time.NewTicker(heldAskPoll)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("toolexecution.Secrets.awaitPendingUnlock", heldAskPoll)
+	defer tick.Stop()
 	for {
 		if _, open := e.vaultUnlocks.Active(chatSessionID); open {
 			return unlockWaitUnlocked
@@ -174,6 +177,7 @@ func (e *Secrets) awaitPendingUnlock(ctx context.Context, chatSessionID string) 
 		case <-ctx.Done():
 			return unlockWaitLocked
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

@@ -7,10 +7,20 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // CacheTTL bounds reuse of a completed provider listing.
 const CacheTTL = 30 * time.Second
+
+// Discovery work by provider: listings fetched, fresh cached listings reused,
+// callers joined to a fetch in flight, and fetches that failed.
+var (
+	discoveryFetches   = workcount.For("model_discovery_fetches")
+	discoveryCacheHits = workcount.For("model_discovery_cache_hits")
+	discoveryJoins     = workcount.For("model_discovery_joins")
+	discoveryErrors    = workcount.For("model_discovery_errors")
+)
 
 // Cache shares refresh work and retains the last usable model catalog.
 type Cache struct {
@@ -106,15 +116,19 @@ func (c *Cache) start(ctx context.Context, key string, fetch func(context.Contex
 	if c.closed {
 		return completedDiscovery(nil, context.Canceled)
 	}
+	provider, _, _ := strings.Cut(key, "\x00")
 	if entry, ok := c.entries[key]; ok && c.now().Sub(entry.fetched) <= CacheTTL {
+		discoveryCacheHits.Inc(provider)
 		if entry.err != nil {
 			return completedDiscovery(nil, entry.err)
 		}
 		return completedDiscovery(entry.models, nil)
 	}
 	if flight := c.flights[key]; flight != nil {
+		discoveryJoins.Inc(provider)
 		return flight
 	}
+	discoveryFetches.Inc(provider)
 	// Discovery has provider-specific network deadlines. The cache owns its
 	// lifetime so a prompt's cancellation cannot strand another caller's refresh.
 	workCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -135,6 +149,10 @@ func (c *Cache) fetch(ctx context.Context, key string, flight *discoveryFlight, 
 	defer c.workers.Done()
 	defer flight.cancel()
 	models, err := fetch(ctx)
+	if err != nil && ctx.Err() == nil {
+		provider, _, _ := strings.Cut(key, "\x00")
+		discoveryErrors.Inc(provider)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.flights[key] == flight {

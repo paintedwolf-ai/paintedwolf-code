@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/githelper/peerproc"
 	"github.com/lycaon/lycaon/internal/launchbroker"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // maxConcurrentPeerQueries bounds simultaneous loopback peer inspections on
@@ -53,6 +54,8 @@ func (s *brokerAgent) serve(broker *os.File) {
 	}()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("launchguard.brokerAgent.serve", 10*time.Millisecond)
+	defer tick.Stop()
 	for {
 		reaped, noChildren := s.reapAvailable()
 		if s.shouldExit(noChildren) {
@@ -70,6 +73,7 @@ func (s *brokerAgent) serve(broker *os.File) {
 				return
 			}
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

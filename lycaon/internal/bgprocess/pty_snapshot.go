@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // PTYSnapshotResult is a non-consuming terminal snapshot.
@@ -87,6 +88,8 @@ func (r *Terminal) waitPTYQuiescence(proc *Process, idle, timeout time.Duration)
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(ptyReadPoll)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("bgprocess.Terminal.waitPTYQuiescence", ptyReadPoll)
+	defer tick.Stop()
 	last := proc.buffer.NextCursor()
 	lastGrowth := time.Now()
 	for {
@@ -106,6 +109,7 @@ func (r *Terminal) waitPTYQuiescence(proc *Process, idle, timeout time.Duration)
 		case <-proc.done:
 			return
 		case <-ticker.C:
+			tick.Wake()
 		case <-time.After(remain):
 			return
 		}
@@ -125,6 +129,8 @@ func (r *Terminal) waitPTYOutput(proc *Process, timeout time.Duration) {
 	start := proc.buffer.NextCursor()
 	ticker := time.NewTicker(ptyReadPoll)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("bgprocess.Terminal.waitPTYOutput", ptyReadPoll)
+	defer tick.Stop()
 	for {
 		r.jobs.mu.Lock()
 		exited := proc.hasExit
@@ -137,6 +143,7 @@ func (r *Terminal) waitPTYOutput(proc *Process, timeout time.Duration) {
 		case <-proc.done:
 			return
 		case <-ticker.C:
+			tick.Wake()
 		case <-time.After(remain):
 			return
 		}

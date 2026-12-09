@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -226,6 +227,11 @@ func (o *Outbox) run(ctx context.Context, stopped chan struct{}) {
 	}
 	ticker := time.NewTicker(idle)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("eventoutbox.Outbox.run", idle)
+	defer tick.Stop()
+	ctx = tick.Context(ctx)
+	// An idle sweep reads the empty outbox once.
+	tick.DeclareStatements(1)
 	for {
 		var reply chan error
 		select {
@@ -234,6 +240,7 @@ func (o *Outbox) run(ctx context.Context, stopped chan struct{}) {
 		case reply = <-o.syncCh:
 		case <-o.wake:
 		case <-ticker.C:
+			tick.Wake()
 		}
 		// Each wake, idle tick, or wait request owns a single sweep.
 		err := o.drain(ctx)

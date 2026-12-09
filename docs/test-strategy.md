@@ -81,6 +81,10 @@ flowchart LR
 - **Fix causes.** No test is parked, retried or labelled flaky; a deterministic
   failure is fixed in the product or the test.
 
+### Engine work counts
+
+Performance cases judge countable work, not elapsed time or rates. The engine counts the work it starts in named monotonic families (process launches, store statements, source change batches, scans, catalog walks, API requests, waited admissions, startup tasks, model discovery), served at `GET /v1/diagnostics/work` and, for a profile that sets `diagnostics.work_snapshot: true`, written to an owner-only `engine-work.json` once per batch of counted changes. Fixed-period loops count their wakes and declare their period and statements per wake, so idle store work must equal the declared loops' wakes times their declared statements, and nothing else counts.
+
 ## Shared test infrastructure
 
 Repository-wide source assertions read one corpus snapshot
