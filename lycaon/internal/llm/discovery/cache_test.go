@@ -192,6 +192,8 @@ func TestDiscoveryFailureRetriesAfterDelayNotOnEveryRead(t *testing.T) {
 	now = now.Add(time.Hour)
 	if _, err := c.Load(t.Context(), "provider", fetch); err != nil || calls.Load() != 2 {
 		t.Fatalf("recovered catalog refetched: calls=%d err=%v", calls.Load(), err)
+	}
+}
 
 // A lasting listing failure stays until invalidated; other failures retry.
 func TestLastingListingsChangeOnlyByInvalidation(t *testing.T) {
@@ -210,7 +212,5 @@ func TestLastingListingsChangeOnlyByInvalidation(t *testing.T) {
 	c.Invalidate("host")
 	if _, present, _, _ := c.Snapshot("host"); present {
 		t.Fatal("invalidation kept a lasting listing")
-	}
-}
 	}
 }
