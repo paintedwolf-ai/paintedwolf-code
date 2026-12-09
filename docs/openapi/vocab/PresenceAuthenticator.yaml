@@ -5,14 +5,20 @@ go_const_prefix: PresenceAuthenticator
 description: >-
   User-presence verifier that confirmed the person before the shell signed
   after fresh authentication through the operating system's native prompt.
-  Unavailable system authentication refuses the operation.
+  Unavailable system authentication refuses the operation. A retired
+  authenticator is refused.
+groups:
+  accepted: "authenticators a current build verifies."
 values:
   - id: macos_user_presence
     go: MacOS
+    groups: [accepted]
   - id: windows_user_presence
     go: Windows
+    groups: [accepted]
   - id: linux_user_presence
     go: Linux
+    groups: [accepted]
   - id: linux_app_password
     go: LinuxAppPassword
     retired: true

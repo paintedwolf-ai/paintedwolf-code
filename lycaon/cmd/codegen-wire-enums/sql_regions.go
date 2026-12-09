@@ -98,7 +98,7 @@ func renderSQLRegions(enums map[string]EnumDef, predicates map[string]PredicateD
 // of a rank.
 func (e EnumDef) sqlRegionBody(kind, member string) (string, error) {
 	if kind == "=" {
-		for _, value := range e.wireValues() {
+		for _, value := range e.currentValues() {
 			if value.ID == member {
 				return sqlLiteral(value.ID), nil
 			}

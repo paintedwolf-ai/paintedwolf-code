@@ -133,7 +133,7 @@ func rankedFixture() EnumDef {
 }
 
 // A rank region holds one arm per value, retired ones included, and a full
-// list admits retired values that the wire and groups leave out.
+// list and the wire admit retired values, which stored rows may hold.
 func TestSQLRegionsRenderRanksAndRetiredValues(t *testing.T) {
 	e := rankedFixture()
 	testutil.FailErr(t, "valid ranks", e.validateRanks())
@@ -151,13 +151,11 @@ func TestSQLRegionsRenderRanksAndRetiredValues(t *testing.T) {
 			t.Fatalf("value %q missing from rendered regions:\n%s", value.ID, out)
 		}
 	}
-	for _, value := range e.wireValues() {
-		if value.Retired {
-			t.Fatalf("wire values include retired %q", value.ID)
+	wire := string(renderOpenAPI(e))
+	for _, value := range e.Values {
+		if !strings.Contains(wire, "        - "+value.ID+"\n") {
+			t.Fatalf("wire enum lacks %q:\n%s", value.ID, wire)
 		}
-	}
-	if len(e.wireValues()) != len(e.Values)-1 {
-		t.Fatalf("wire values = %d, want every value but the retired one", len(e.wireValues()))
 	}
 	if _, _, err := renderSQLRegions(enums, nil, []byte("-- codegen:LedgerState#unknown:start\n-- codegen:LedgerState#unknown:end\n")); err == nil {
 		t.Fatal("undeclared rank rendered")

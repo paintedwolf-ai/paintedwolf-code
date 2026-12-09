@@ -110,7 +110,7 @@ func (p *PredicateDef) validate(fileName string, enums map[string]EnumDef) error
 				return fmt.Errorf("all[%d]: give exactly one of in and not_in", i)
 			}
 			for _, id := range append(slices.Clone(c.In), c.NotIn...) {
-				if !slices.ContainsFunc(e.wireValues(), func(v EnumValue) bool { return v.ID == id }) {
+				if !slices.ContainsFunc(e.currentValues(), func(v EnumValue) bool { return v.ID == id }) {
 					return fmt.Errorf("all[%d]: %s has no value %q", i, c.Vocabulary, id)
 				}
 			}

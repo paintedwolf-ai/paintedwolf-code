@@ -148,8 +148,10 @@ OpenAPI schema, and its Go goes into that package. Such a vocabulary may also:
 - store the empty string as a value with an explicit `go:` name.
 
 A value that a published build wrote but no current build writes is marked
-`retired: true`. It stays in full SQL lists, so stored rows remain valid, and
-is left out of OpenAPI, `All<Enum>Values` and groups.
+`retired: true`. It stays in OpenAPI, `All<Enum>Values` and full SQL lists, so
+stored rows remain readable and valid. Groups and `=value` regions, which
+writers use, refuse it; a request field that must refuse it checks a group of
+the current values.
 
 ## Den label tables (`ts_labels`)
 

@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -296,7 +295,7 @@ func randomNonce() (string, error) {
 // IsAuthenticator reports whether value names a supported native
 // user-presence authenticator.
 func IsAuthenticator(value string) bool {
-	return slices.Contains(api.AllPresenceAuthenticatorValues(), api.PresenceAuthenticator(value))
+	return api.PresenceAuthenticator(value).IsAccepted()
 }
 
 // IsWindowLabel reports whether value is a usable native window label.
