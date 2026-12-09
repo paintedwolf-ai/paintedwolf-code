@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -342,8 +343,8 @@ func assertInvalidAndOwnerFailedCuration(
 		run := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, api.ToolCall{
 			ID: "tc-owner", Name: "mcp_broken_schema", Args: map[string]any{"bad": "x"},
 		}, baseToolCtx, nil, 0, "msg-7", api.CoordinatorRunContext{})
-		if run.reject == nil || run.reject.Code() != toolrejection.ToolOwnerFailedCode {
-			t.Fatalf("reject = %+v, want %s", run.reject, toolrejection.ToolOwnerFailedCode)
+		if run.reject == nil || run.reject.Code() != policycode.ToolOwnerFailed.String() {
+			t.Fatalf("reject = %+v, want %s", run.reject, policycode.ToolOwnerFailed)
 		}
 		cause := toolrejection.AsToolReject(run.reject)
 		if cause == nil || cause.ArgumentValidation || cause.FailureClass != api.FailureClassOwnerError {

@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
@@ -54,7 +55,7 @@ func SendHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		input, err := tctx.Effects.Secrets.RenderTerminalInput(in.Input)
 		if err != nil {
 			return "", &toolrejection.ToolReject{
-				Code: "TERMINAL_CONTROL_UNKNOWN",
+				Code: policycode.TerminalControlUnknown,
 				Data: map[string]any{"reason": err.Error()},
 			}
 		}
@@ -125,11 +126,11 @@ func parseTerminalSendArgs(args map[string]any) (terminalSendArgs, error) {
 	id, _ := args["id"].(string)
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return terminalSendArgs{}, toolrejection.RejectInvalidArguments("TERMINAL_ID_REQUIRED", map[string]any{"reason": "missing_id"})
+		return terminalSendArgs{}, toolrejection.RejectInvalidArguments(policycode.TerminalIdRequired, map[string]any{"reason": "missing_id"})
 	}
 	input, _ := args["input"].(string)
 	if input == "" {
-		return terminalSendArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "missing_input"})
+		return terminalSendArgs{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "missing_input"})
 	}
 	observe, err := parseTerminalObserve(args)
 	if err != nil {

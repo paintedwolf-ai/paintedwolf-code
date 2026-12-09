@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/limits"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -102,7 +102,7 @@ func TestExhaustedVisibilityRepairAdmitsTheIdenticalWait(t *testing.T) {
 	ctx := context.Background()
 	args := map[string]any{"timeout_ms": 60000}
 	for range limits.DefaultWaitVisibilityRepairs {
-		testutil.FailErr(t, "RecordAttempt", g.RecordAttempt(ctx, "s1", uuid.NewString(), "wait", args, &api.InvocationFailure{Code: guard.WaitHiddenTextCode}, false))
+		testutil.FailErr(t, "RecordAttempt", g.RecordAttempt(ctx, "s1", uuid.NewString(), "wait", args, &api.InvocationFailure{Code: policycode.WaitHiddenText.String()}, false))
 	}
 	allowed, _, _, err := g.Check(ctx, "s1", uuid.NewString(), "wait", args, true, nil)
 	testutil.FailErr(t, "Check", err)

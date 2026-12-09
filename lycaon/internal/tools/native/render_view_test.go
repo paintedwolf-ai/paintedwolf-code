@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
@@ -41,7 +42,7 @@ func TestRenderViewToolRejectsMissingMarkup(t *testing.T) {
 	}
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "TOOL_ARGS_INVALID" {
+	if !ok || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("got %#v want TOOL_ARGS_INVALID", err)
 	}
 }
@@ -64,7 +65,7 @@ func TestRenderViewToolRejectsNonPngDest(t *testing.T) {
 	}
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "TOOL_ARGS_INVALID" {
+	if !ok || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("got %#v want TOOL_ARGS_INVALID", err)
 	}
 	if rej.Data["reason"] != "invalid_dest_extension" {
@@ -92,7 +93,7 @@ func TestRenderViewToolRejectsInvalidScale(t *testing.T) {
 	}
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "TOOL_ARGS_INVALID" {
+	if !ok || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("got %#v want TOOL_ARGS_INVALID", err)
 	}
 	if rej.Data["reason"] != "invalid_scale" {
@@ -160,7 +161,7 @@ func TestRenderViewToolHandleLifecycle(t *testing.T) {
 			t.Fatal("expected error on nonexistent patch string")
 		}
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "RENDER_PATCH_NOT_FOUND" {
+		if !errors.As(err, &rej) || rej.Code != policycode.RenderPatchNotFound {
 			t.Fatalf("expected RENDER_PATCH_NOT_FOUND, got %#v", err)
 		}
 	})
@@ -176,7 +177,7 @@ func TestRenderViewToolHandleLifecycle(t *testing.T) {
 			t.Fatal("expected error on nonexistent handle")
 		}
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "RENDER_HANDLE_NOT_FOUND" {
+		if !errors.As(err, &rej) || rej.Code != policycode.RenderHandleNotFound {
 			t.Fatalf("expected RENDER_HANDLE_NOT_FOUND, got %#v", err)
 		}
 	})
@@ -213,7 +214,7 @@ func TestRenderViewToolFailedPatchKeepsRevision(t *testing.T) {
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	})
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "RENDER_MARKUP_FORBIDDEN" {
+	if !errors.As(err, &rej) || rej.Code != policycode.RenderMarkupForbidden {
 		t.Fatalf("err = %#v, want RENDER_MARKUP_FORBIDDEN", err)
 	}
 	h, ok := store.Get(sessionID, "card")

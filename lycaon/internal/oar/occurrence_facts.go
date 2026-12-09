@@ -2,6 +2,7 @@ package oar
 
 import (
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -55,7 +56,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"approval_refused_automatically", oarcore.TypeBool, FactTierHost, ""},
 	{"approval_stopped_by_user", oarcore.TypeBool, FactTierHost, ""},
 	{"approval_stopped_by_host", oarcore.TypeBool, FactTierHost, ""},
-	{"approval_expired", oarcore.TypeBool, FactTierHost, ""},
+	{policycode.ApprovalExpired.String(), oarcore.TypeBool, FactTierHost, ""},
 	{"shell_metacharacters", oarcore.TypeBool, FactTierHost, ""},
 	{"reissue_via_command", oarcore.TypeBool, FactTierHost, ""},
 	{"env_assignment", oarcore.TypeBool, FactTierHost, ""},

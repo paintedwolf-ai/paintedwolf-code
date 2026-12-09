@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -89,7 +90,7 @@ func TestWholeUnitRefusesMalformedOrExcludedLaterSyntax(t *testing.T) {
 			if p != nil || !errors.As(err, &diagnostic) {
 				t.Fatalf("program=%#v error=%v", p, err)
 			}
-			if diagnostic.Code == "" || diagnostic.Span.Line < 1 {
+			if (diagnostic.Code).IsZero() || diagnostic.Span.Line < 1 {
 				t.Fatalf("missing typed diagnosis: %#v", diagnostic)
 			}
 		})
@@ -133,7 +134,7 @@ func TestEncodingVersionsAndAdmissionCeilings(t *testing.T) {
 	for _, source := range []string{strings.Repeat(" ", 65537), strings.Repeat("( ", 100) + ":" + strings.Repeat(" )", 100), "printf " + strings.Repeat("a ", 8500)} {
 		_, err := commandsurfacetest.Admit(t, []byte(source), commandsurface.ParseOptions{})
 		var diagnostic *commandsurface.SyntaxDiagnostic
-		if !errors.As(err, &diagnostic) || diagnostic.Code != "COMMAND_LIMIT_EXCEEDED" {
+		if !errors.As(err, &diagnostic) || diagnostic.Code != policycode.CommandLimitExceeded {
 			t.Fatalf("expected ceiling, got %v", err)
 		}
 	}
@@ -216,7 +217,7 @@ func TestForeignDialectRefusalPreservesItsActualLaterSpan(t *testing.T) {
 	source := `printf ok; echo ${(q)name}`
 	plan, err := commandsurfacetest.Admit(t, []byte(source), commandsurface.ParseOptions{})
 	var diagnostic *commandsurface.SyntaxDiagnostic
-	if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != "COMMAND_SYNTAX_UNSUPPORTED" || diagnostic.Span.StartByte < strings.Index(source, "${") || diagnostic.Span.Line != 1 || diagnostic.Span.Column != diagnostic.Span.StartByte+1 {
+	if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != policycode.CommandSyntaxUnsupported || diagnostic.Span.StartByte < strings.Index(source, "${") || diagnostic.Span.Line != 1 || diagnostic.Span.Column != diagnostic.Span.StartByte+1 {
 		t.Fatalf("foreign dialect diagnostic lost offending span: %+v %v", diagnostic, err)
 	}
 }
@@ -226,7 +227,7 @@ func TestLiteralExcludedCommandsUseShellQuoteRemovalBeforeAdmission(t *testing.T
 		source := "printf changed > ./output; " + name + " data"
 		plan, err := commandsurfacetest.Admit(t, []byte(source), commandsurface.ParseOptions{})
 		var diagnostic *commandsurface.SyntaxDiagnostic
-		if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != "COMMAND_SYNTAX_UNSUPPORTED" || diagnostic.Span.StartByte != strings.Index(source, name) {
+		if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != policycode.CommandSyntaxUnsupported || diagnostic.Span.StartByte != strings.Index(source, name) {
 			t.Fatalf("excluded literal bypassed complete-unit admission: %q %+v %v", name, diagnostic, err)
 		}
 	}
@@ -238,7 +239,7 @@ func TestReservedEvaluatorNamesCannotDeclareFunctions(t *testing.T) {
 		source := "printf changed > output; " + name + "() { printf bypass; }"
 		plan, err := commandsurfacetest.Admit(t, []byte(source), commandsurface.ParseOptions{})
 		var diagnostic *commandsurface.SyntaxDiagnostic
-		if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != "COMMAND_SYNTAX_UNSUPPORTED" {
+		if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != policycode.CommandSyntaxUnsupported {
 			t.Fatalf("name=%s plan=%v error=%v", name, plan, err)
 		}
 	}

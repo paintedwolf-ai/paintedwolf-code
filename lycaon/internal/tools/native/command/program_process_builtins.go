@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -21,7 +22,7 @@ func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) comman
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := (commandprogram.CatalogBinder{}).Bind(spec, request.Argv)
 		if err != nil {
-			return refusedResult("COMMAND_OPERAND_INVALID"), argvRejection(spec, err)
+			return refusedResult(policycode.CommandOperandInvalid.String()), argvRejection(spec, err)
 		}
 		statuses, err := jobs.List(ctx)
 		if err != nil {
@@ -179,7 +180,7 @@ type procCandidate struct {
 func processPattern(command string, bound commandprogram.BoundArgv) (*regexp.Regexp, error) {
 	operands := bound.Operands().Values()
 	if len(operands) != 1 || operands[0] == "" {
-		return nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": command, "reason": "requires one pattern operand"})
+		return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": command, "reason": "requires one pattern operand"})
 	}
 	expr := operands[0]
 	if len(bound.Options("-x")) > 0 {
@@ -187,7 +188,7 @@ func processPattern(command string, bound commandprogram.BoundArgv) (*regexp.Reg
 	}
 	re, err := regexp.Compile(expr)
 	if err != nil {
-		return nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": command, "pattern": operands[0], "word": operands[0], "reason": err.Error()})
+		return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": command, "pattern": operands[0], "word": operands[0], "reason": err.Error()})
 	}
 	return re, nil
 }
@@ -356,7 +357,7 @@ func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 			}
 			_, name, err := jobSignal(signal)
 			if err != nil {
-				return refusedResult("COMMAND_OPERAND_INVALID"), err
+				return refusedResult(policycode.CommandOperandInvalid.String()), err
 			}
 			// Jobs first: stopping one ends its descendants, which then need no
 			// signal of their own.
@@ -378,7 +379,7 @@ func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 					err := jobs.signalDescendant(ctx, m.pid, name)
 					// A process the scan found as the session's own and no longer is
 					// left with a job this pkill stopped.
-					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == "PROCESS_NOT_OWNED" && len(stopped) > 0 {
+					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.ProcessNotOwned && len(stopped) > 0 {
 						continue
 					}
 					if err != nil && !errors.Is(err, errDescendantGone) {

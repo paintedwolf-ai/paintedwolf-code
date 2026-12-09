@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -131,7 +132,7 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	if len(admitted.urls) == 0 {
 		failed = true
 		return settleMutationError(&toolrejection.ToolReject{
-			Code: "GIT_OPERATION_PRECONDITION",
+			Code: policycode.GitOperationPrecondition,
 			Data: map[string]any{"reason": "fetch_head_missing", "tool": "git_pull"},
 		}, toolcontract.EffectUnknown)
 	}
@@ -259,7 +260,7 @@ func authorizeRepoNetwork(ctx context.Context, p Prepared, tc tools.ToolContext,
 	urls, err := gitexec.ResolveRemoteURLs(ctx, repoRoot, intent)
 	if err != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: '%s' does not appear to be a git repository [COMMAND_OPERAND_INVALID]", p.command.spec.Name, intent.Remote))
-		return admittedRemotes{}, &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{"command": p.command.spec.Name, "word": intent.Remote, "expected": "a configured remote or a repository URL", "reason": "Git cannot resolve the remote to a URL."}}
+		return admittedRemotes{}, &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": intent.Remote, "expected": "a configured remote or a repository URL", "reason": "Git cannot resolve the remote to a URL."}}
 	}
 	admitted := admittedRemotes{urls: urls}
 	for _, rawURL := range urls {
@@ -269,7 +270,7 @@ func authorizeRepoNetwork(ctx context.Context, p Prepared, tc tools.ToolContext,
 	}
 	if current, err := gitexec.ResolveRemoteURLs(ctx, repoRoot, intent); err != nil || !slices.Equal(current, urls) {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: the remote configuration changed while it was being authorized [GIT_REMOTE_CHANGED]", p.command.spec.Name))
-		return admittedRemotes{}, &toolrejection.ToolReject{Code: "GIT_REMOTE_CHANGED", Retryable: true, Data: map[string]any{"command": p.command.spec.Name}}
+		return admittedRemotes{}, &toolrejection.ToolReject{Code: policycode.GitRemoteChanged, Retryable: true, Data: map[string]any{"command": p.command.spec.Name}}
 	}
 	return admitted, nil
 }
@@ -522,19 +523,19 @@ func authorizeRemote(ctx context.Context, p Prepared, dir, rawURL string, push b
 	}
 	if err := gitargv.ValidateCloneURL(rawURL); err != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: invalid remote '%s' [COMMAND_OPERAND_INVALID]", p.command.spec.Name, rawURL))
-		return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a safe remote URL", "reason": "The remote is not a URL or path Git can fetch from safely."}}
+		return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a safe remote URL", "reason": "The remote is not a URL or path Git can fetch from safely."}}
 
 	}
 	if remoteHelperURL.MatchString(rawURL) {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: remote helper '%s' is not available [COMMAND_OPERAND_INVALID]", p.command.spec.Name, rawURL))
-		return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a remote over https, http, ssh or git, or a local repository", "reason": "A remote helper runs a local program the URL names."}}
+		return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a remote over https, http, ssh or git, or a local repository", "reason": "A remote helper runs a local program the URL names."}}
 	}
 	host := remoteNetworkHost(rawURL)
 	if host == "" {
 		local, ok := gitargv.LocalCloneSourcePath(rawURL)
 		if !ok {
 			writeLine(stderr, fmt.Sprintf("fatal: %s: invalid remote '%s' [COMMAND_OPERAND_INVALID]", p.command.spec.Name, rawURL))
-			return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a local repository path or file:// URL", "reason": "Git cannot name a local repository from the remote."}}
+			return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{"command": p.command.spec.Name, "word": rawURL, "expected": "a local repository path or file:// URL", "reason": "Git cannot name a local repository from the remote."}}
 		}
 		if !filepath.IsAbs(local) {
 			local = filepath.Join(dir, local)
@@ -546,7 +547,7 @@ func authorizeRemote(ctx context.Context, p Prepared, dir, rawURL string, push b
 			return err
 		}
 		writeLine(stderr, fmt.Sprintf("fatal: %s: remote host '%s' denied [GIT_REMOTE_HOST_DENIED]", p.command.spec.Name, host))
-		return &toolrejection.ToolReject{Code: "GIT_REMOTE_HOST_DENIED", Data: map[string]any{"command": p.command.spec.Name, "host": host}}
+		return &toolrejection.ToolReject{Code: policycode.GitRemoteHostDenied, Data: map[string]any{"command": p.command.spec.Name, "host": host}}
 	}
 	return nil
 }

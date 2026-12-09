@@ -5,7 +5,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestForegroundResultTurnsDeniedPackageHostIntoDedicatedRecovery(t *testing.T) {
@@ -19,7 +20,7 @@ func TestForegroundResultTurnsDeniedPackageHostIntoDedicatedRecovery(t *testing.
 	if result.BoundaryRefusal != string(confine.AttributionSubject) {
 		t.Fatalf("boundary refusal = %q", result.BoundaryRefusal)
 	}
-	if len(result.GuidanceCodes) != 1 || result.GuidanceCodes[0] != isolation.CodeRemotePackageDestinationDenied {
+	if len(result.GuidanceCodes) != 1 || result.GuidanceCodes[0] != policycode.RemotePackageExecutionDestinationDenied.String() {
 		t.Fatalf("codes = %v", result.GuidanceCodes)
 	}
 	if result.Observation.Destination != "gitea.example.com" {

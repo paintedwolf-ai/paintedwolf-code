@@ -3,6 +3,7 @@ package page
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"mime"
 	"os"
@@ -44,7 +45,7 @@ func resolveRouteBodies(ctx context.Context, tctx tools.ToolContext, routes []br
 			continue
 		}
 		invalid := func(reason string) error {
-			return &toolrejection.ToolReject{Code: "CAPTURE_ROUTE_INVALID", Data: map[string]any{
+			return &toolrejection.ToolReject{Code: policycode.CaptureRouteInvalid, Data: map[string]any{
 				"reason": reason, "route": i, "route_url": routes[i].URL, "body_path": modelPath,
 			}}
 		}

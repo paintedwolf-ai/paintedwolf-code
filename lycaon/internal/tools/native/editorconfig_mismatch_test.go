@@ -7,8 +7,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
@@ -20,13 +21,13 @@ func writeEditorConfig(t *testing.T, dir, body string) {
 
 func mismatchDetails(t *testing.T, out *tools.ToolInvocationOut) map[string]any {
 	t.Helper()
-	if !out.Facts.HasCode(toolrejection.EditorConfigMismatchCode) {
-		t.Fatalf("facts = %+v, want %s", out.Facts, toolrejection.EditorConfigMismatchCode)
+	if !out.Facts.HasCode(policycode.EditorconfigMismatch.String()) {
+		t.Fatalf("facts = %+v, want %s", out.Facts, policycode.EditorconfigMismatch)
 	}
 	if !out.Facts.Succeeded() {
 		t.Fatalf("a mismatch must not change the write outcome: %+v", out.Facts)
 	}
-	return out.Facts.FeedbackFor(toolrejection.EditorConfigMismatchCode).Details
+	return out.Facts.FeedbackFor(policycode.EditorconfigMismatch.String()).Details
 }
 
 func TestWriteReportsDeclaredEditorConfigMismatchWithoutRewriting(t *testing.T) {
@@ -66,7 +67,7 @@ func TestWriteReportsOnlyLinesItChanged(t *testing.T) {
 	clean.Effects.Out = &tools.ToolInvocationOut{}
 	_, err := edit.Run(context.Background(), map[string]any{"path": "a.txt", "content": "old  \nkept\n"}, clean)
 	testutil.FailErr(t, "clean edit", err)
-	if clean.Effects.Out.Facts.HasCode(toolrejection.EditorConfigMismatchCode) {
+	if clean.Effects.Out.Facts.HasCode(policycode.EditorconfigMismatch.String()) {
 		t.Fatalf("trailing whitespace the edit left alone was attributed to it: %+v", clean.Effects.Out.Facts)
 	}
 
@@ -87,7 +88,7 @@ func TestWriteWithoutEditorConfigReportsNothing(t *testing.T) {
 		"path": "notes.md", "content": "line with hard break  \n\t\n",
 	}, tctx)
 	testutil.FailErr(t, "write", err)
-	if tctx.Effects.Out.Facts.HasCode(toolrejection.EditorConfigMismatchCode) {
+	if tctx.Effects.Out.Facts.HasCode(policycode.EditorconfigMismatch.String()) {
 		t.Fatalf("no rule is declared, so nothing may be reported: %+v", tctx.Effects.Out.Facts)
 	}
 }

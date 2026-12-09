@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"io"
@@ -51,11 +52,11 @@ func (a Access) MaxBytes() int64 {
 // measured lower bound; zero means a decoder stopped before measuring.
 func (a Access) SizeReject(tool, path string, size, maxBytes int64) error {
 	if a == AccessCommand {
-		return &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"command": tool, "path": path, "limit_id": "whole_file_bytes", "resource_unit": "bytes", "maximum": maxBytes, "observed": size}}
+		return &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"command": tool, "path": path, "limit_id": "whole_file_bytes", "resource_unit": "bytes", "maximum": maxBytes, "observed": size}}
 	}
-	code := "READ_FILE_TOO_LARGE"
+	code := policycode.ReadFileTooLarge
 	if a == AccessMutate {
-		code = "EDIT_FILE_TOO_LARGE"
+		code = policycode.EditFileTooLarge
 	}
 	data := map[string]any{"tool": tool, "path": path, "max_file_bytes": maxBytes}
 	if size > 0 {

@@ -102,7 +102,7 @@ func testNativeMetadataPolicies(t *testing.T, operationName string, codes []stri
 					}
 					continue
 				}
-				if result.Decision == nil || result.Decision.Code != code || result.Decision.Copy == nil {
+				if result.Decision == nil || result.Decision.Code.String() != code || result.Decision.Copy == nil {
 					t.Fatalf("native=%v lost bundled rejection: %+v", native, result)
 				}
 				if native && gc.Invocation.Tool != "command" {

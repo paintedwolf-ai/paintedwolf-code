@@ -1,6 +1,7 @@
 package guard_test
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/guardtest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 
@@ -44,7 +45,7 @@ func TestObserveCloseoutHasAnswer(t *testing.T) {
 			if blocked != tc.blocked {
 				t.Fatalf("blocked=%v want %v, reject=%q", blocked, tc.blocked, reject)
 			}
-			if tc.blocked && !strings.Contains(reject, guard.CoordinatorCloseoutNoAnswerCode) {
+			if tc.blocked && !strings.Contains(reject, policycode.CoordinatorCloseoutNoAnswer.String()) {
 				t.Fatalf("reject = %q", reject)
 			}
 		})

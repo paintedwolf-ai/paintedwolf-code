@@ -6,6 +6,7 @@ import (
 	errors "errors"
 	evidence "github.com/lycaon/lycaon/internal/evidence"
 	inspector "github.com/lycaon/lycaon/internal/inspector"
+	"github.com/lycaon/lycaon/internal/policycode"
 	reviewcoverage "github.com/lycaon/lycaon/internal/reviewcoverage"
 	testutil "github.com/lycaon/lycaon/internal/testutil"
 	toolrejection "github.com/lycaon/lycaon/internal/toolrejection"
@@ -61,7 +62,7 @@ func TestReviewInputFenceRejectsConcurrentChange(t *testing.T) {
 	_, err = database.ExecContext(t.Context(), "UPDATE workflow_runs SET review_revision=review_revision+1 WHERE id=?", run.ID)
 	testutil.FailErr(t, "simulate concurrent ledger update", err)
 	rejected := toolrejection.AsToolReject(mgr.Store.Verdicts.CommitVerdictOperation(t.Context(), op, run, "", vars, runstate.ReviewOutcome{Valid: true, Terminal: true}))
-	if rejected == nil || rejected.Code != runstate.ReviewContextChangedCode {
+	if rejected == nil || rejected.Code != policycode.SubmitVerdictReviewContextChanged {
 		t.Fatalf("stale acceptance = %+v", rejected)
 	}
 	retained, _, err := mgr.Store.Verdicts.GetVerdictOperation(t.Context(), op.ToolCallID)
@@ -141,7 +142,7 @@ func TestVerdictAcceptancePrecedesEvidenceAndRecoveryDoesNotRevalidate(t *testin
 			}
 			if race {
 				rejected := toolrejection.AsToolReject(err)
-				if rejected == nil || rejected.Code != runstate.ReviewContextChangedCode || rejected.Data["review_action"] != "refresh_context" || tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected {
+				if rejected == nil || rejected.Code != policycode.SubmitVerdictReviewContextChanged || rejected.Data["review_action"] != "refresh_context" || tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected {
 					t.Fatalf("missing structured fence feedback: %v", err)
 				}
 				if op.Status != "diverged" || ledger.appended != 0 {

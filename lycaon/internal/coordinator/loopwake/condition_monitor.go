@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const (
@@ -136,7 +137,7 @@ func httpConditionOutcome(ctx context.Context, lease awaitstore.Lease, condition
 	}
 	if _, denied := egressgate.Denied(requestCtx); denied {
 		condition.Outcome = "denied"
-		condition.Code = "HTTP_REQUEST_HOST_DENIED"
+		condition.Code = policycode.HttpRequestHostDenied.String()
 		return condition, true
 	}
 	return awaitstore.Condition{}, false

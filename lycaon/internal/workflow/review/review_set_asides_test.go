@@ -1,6 +1,7 @@
 package review
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,8 +37,8 @@ func TestParseVerdictSetAsides(t *testing.T) {
 		"unknown field":    `[{"reason":"r","scan_group_ids":["group:a"],"why":"x"}]`,
 		"not an array":     `{"reason":"r"}`,
 	} {
-		if _, err := workflowvalidation.ParseVerdictSetAsides(def, map[string]string{"set_asides": raw}); err == nil || !strings.Contains(err.Error(), workflowvalidation.ReviewLoopVerdictInvalidCode) {
-			t.Errorf("%s: err = %v, want %s", name, err, workflowvalidation.ReviewLoopVerdictInvalidCode)
+		if _, err := workflowvalidation.ParseVerdictSetAsides(def, map[string]string{"set_asides": raw}); err == nil || !strings.Contains(err.Error(), policycode.SubmitVerdictInvalid.String()) {
+			t.Errorf("%s: err = %v, want %s", name, err, policycode.SubmitVerdictInvalid)
 		}
 	}
 	verdict := map[string]string{"verdict": "CHALLENGED", "challenges": `[]`, "set_asides": `[{"reason":"everything"}]`}

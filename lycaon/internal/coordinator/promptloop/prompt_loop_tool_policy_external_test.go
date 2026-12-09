@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
@@ -147,7 +148,7 @@ func TestLoopDoomLoopRejectKeepsCallResultPair(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return guidance.NewRefusal("DOOM_LOOP_REPEAT", block), nil
+		return guidance.NewRefusal(policycode.DoomLoopRepeat, block), nil
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)
 	_, err = loop.Run(ctx, promptloop.PromptRunInput{

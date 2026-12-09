@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"io"
 	"testing"
@@ -78,7 +79,7 @@ func TestSpillRecordLimitKeepsTypedCommandRefusal(t *testing.T) {
 	cursor := mergeCursor{reader: reader}
 	ok, err := cursor.advance()
 	reject := toolrejection.AsToolReject(err)
-	if ok || reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["limit_id"] != "record_bytes" || reject.Data["maximum"] != int64(1) || reject.Data["observed"] != int64(2) {
+	if ok || reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "record_bytes" || reject.Data["maximum"] != int64(1) || reject.Data["observed"] != int64(2) {
 		t.Fatalf("spill frame lost its command refusal: ok=%v error=%v", ok, err)
 	}
 }
@@ -96,7 +97,7 @@ func TestSpillFramesRejectUnsignedOverflowAndNegativeBounds(t *testing.T) {
 		reader := &fileRunReader{reader: bufio.NewReader(bytes.NewReader(header[:n])), maximum: fixture.maximum, grow: func(int64) error { t.Error("invalid frame reached allocation admission"); return nil }}
 		_, err := reader.Next()
 		refusal := toolrejection.AsToolReject(err)
-		if refusal == nil || refusal.Code != "COMMAND_LIMIT_EXCEEDED" {
+		if refusal == nil || refusal.Code != policycode.CommandLimitExceeded {
 			t.Fatalf("invalid frame lost typed refusal: %v", err)
 		}
 	}

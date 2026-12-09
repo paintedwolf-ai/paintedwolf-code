@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -86,7 +87,7 @@ func SettlePipeline(executionID string, stages []PipelineStageOutcome, latch *Ou
 		return PipelineOutcome{}, err
 	}
 	if len(stages) > maximum {
-		invalid.StopCode = "COMMAND_LIMIT_EXCEEDED"
+		invalid.StopCode = policycode.CommandLimitExceeded
 		_ = latch.Record(executionID, invalid, true)
 		return PipelineOutcome{}, &ProgramLimitError{Limit: "pipeline_stages", Maximum: int64(maximum), Observed: int64(len(stages))}
 	}
@@ -107,7 +108,7 @@ func SettlePipeline(executionID string, stages []PipelineStageOutcome, latch *Ou
 		}
 		if expected {
 			consumerResult := consumer.Result
-			expected = result.StopCode == "" && (result.Terminal == toolcontract.ProducerFailed || result.Terminal == toolcontract.ProducerCompleted) && consumerResult.Validate() == nil && (consumerResult.Terminal == toolcontract.ProducerCompleted || consumerResult.Terminal == toolcontract.ProducerFailed) && consumerResult.StopCode == "" && consumer.RequiredInputComplete
+			expected = (result.StopCode).IsZero() && (result.Terminal == toolcontract.ProducerFailed || result.Terminal == toolcontract.ProducerCompleted) && consumerResult.Validate() == nil && (consumerResult.Terminal == toolcontract.ProducerCompleted || consumerResult.Terminal == toolcontract.ProducerFailed) && (consumerResult.StopCode).IsZero() && consumer.RequiredInputComplete
 		}
 		// Every stage needs its own dynamic identity.
 		identityValid := stage.ExecutionID != ""

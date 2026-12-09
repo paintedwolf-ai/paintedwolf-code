@@ -72,7 +72,7 @@ func assertIntrinsicRejection(t *testing.T, pipeline *oar.GuardPipeline, tool, c
 		result, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 		contractcheck.FailErr(t, "evaluate intrinsic refusal", err)
 		if observed == code {
-			if result == nil || result.Decision == nil || result.Decision.Code != code {
+			if result == nil || result.Decision == nil || result.Decision.Code.String() != code {
 				t.Fatalf("%s on %s lost policy: %+v", code, tool, result)
 			}
 			for _, member := range []string{"what", "cause"} {
@@ -80,7 +80,7 @@ func assertIntrinsicRejection(t *testing.T, pipeline *oar.GuardPipeline, tool, c
 					t.Fatalf("%s on %s lost its %s copy: %v", code, tool, member, result.Decision.Copy)
 				}
 			}
-		} else if result != nil && result.Decision != nil && result.Decision.Code == code {
+		} else if result != nil && result.Decision != nil && result.Decision.Code.String() == code {
 			t.Fatalf("unrelated refusal on %s selected %s", tool, code)
 		}
 	}

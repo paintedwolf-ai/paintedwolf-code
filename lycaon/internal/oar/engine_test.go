@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -149,10 +150,10 @@ func TestEvaluateBlockObservedPostureRefusal(t *testing.T) {
 	gc := NewGuardContext()
 	gc.Invocation.Tool = "state_start"
 	gc.Session.SessionPosture = "spec"
-	gc.ObservedRejectCode = "SPEC_POSTURE_STATE_FORBIDDEN"
+	gc.ObservedRejectCode = policycode.SpecPostureStateForbidden
 	res, err := p.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 	testutil.FailErr(t, "eval", err)
-	if res.Decision == nil || res.Decision.Code != "SPEC_POSTURE_STATE_FORBIDDEN" {
+	if res.Decision == nil || res.Decision.Code != policycode.SpecPostureStateForbidden {
 		t.Fatalf("decision = %#v", res.Decision)
 	}
 	if res.Decision.Effect != EffectBlock {

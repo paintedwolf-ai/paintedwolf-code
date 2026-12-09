@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
@@ -9,7 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -76,22 +77,22 @@ func TestControlPlaneFloorGateAndResolverAgree(t *testing.T) {
 			var reject *toolrejection.ToolReject
 			resolverCode := ""
 			if asToolReject(resolveErr, &reject) {
-				resolverCode = reject.Code
+				resolverCode = reject.Code.String()
 			}
 
 			if tc.deny {
-				if !res.Denied || res.DenyCode != isolation.CodeControlPlaneDenied || res.Required() {
+				if !res.Denied || res.DenyCode.String() != policycode.SandboxControlPlaneDenied.String() || res.Required() {
 					t.Fatalf("gate must deny the control plane without a card, got %+v", res)
 				}
-				if resolverCode != isolation.CodeControlPlaneDenied {
+				if resolverCode != policycode.SandboxControlPlaneDenied.String() {
 					t.Fatalf("resolver code %q disagrees with gate code %q", resolverCode, res.DenyCode)
 				}
 				return
 			}
-			if res.Denied && res.DenyCode == isolation.CodeControlPlaneDenied {
+			if res.Denied && res.DenyCode.String() == policycode.SandboxControlPlaneDenied.String() {
 				t.Fatalf("gate called %q control plane: %+v", tc.path, res)
 			}
-			if resolverCode == isolation.CodeControlPlaneDenied {
+			if resolverCode == policycode.SandboxControlPlaneDenied.String() {
 				t.Fatalf("resolver called %q control plane", tc.path)
 			}
 		})

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -34,8 +35,8 @@ func TestClassifyEmitRejectAllowsStructuredTruncatedReceipt(t *testing.T) {
 func TestClassifyEmitRejectRejectsUnboundedCommand(t *testing.T) {
 	content := strings.Repeat("y", DefaultMaxSpillFileBytes+1)
 	code, data := ClassifyEmitReject("command", nil, content, 0)
-	if code != ToolResultTooLargeCode {
-		t.Fatalf("code=%q want %q", code, ToolResultTooLargeCode)
+	if code != policycode.ToolResultTooLarge.String() {
+		t.Fatalf("code=%q want %q", code, policycode.ToolResultTooLarge)
 	}
 	if data["bytes"] != len(content) {
 		t.Fatalf("bytes=%v want %d", data["bytes"], len(content))
@@ -48,7 +49,7 @@ func TestClassifyEmitRejectBareRepoScope(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal", err)
 	code, data := ClassifyEmitReject("summarize", map[string]any{"path": "."}, string(raw), 1024)
-	if code != ToolResultTooLargeCode {
+	if code != policycode.ToolResultTooLarge.String() {
 		t.Fatalf("code=%q", code)
 	}
 	if data["reason"] != EmitReasonBareRepoScope {
@@ -65,7 +66,7 @@ func TestClassifyEmitRejectUnpaginatedGrep(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal", err)
 	code, data := ClassifyEmitReject("grep", map[string]any{"pattern": "foo"}, string(raw), 1024)
-	if code != ToolResultTooLargeCode {
+	if code != policycode.ToolResultTooLarge.String() {
 		t.Fatalf("code=%q", code)
 	}
 	if data["reason"] != EmitReasonUnpaginatedSurvey {
@@ -79,7 +80,7 @@ func TestClassifyEmitRejectUnpaginatedGrep(t *testing.T) {
 func TestClassifyEmitRejectOpaqueOverflow(t *testing.T) {
 	content := strings.Repeat("z", 2048)
 	code, data := ClassifyEmitReject("command", map[string]any{"command": "yes"}, content, 1024)
-	if code != ToolResultTooLargeCode {
+	if code != policycode.ToolResultTooLarge.String() {
 		t.Fatalf("code=%q", code)
 	}
 	if data["reason"] != EmitReasonOpaqueOverflow {
@@ -112,7 +113,7 @@ func TestClassifyEmitRejectUnpaginatedGitStatus(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal", err)
 	code, data := ClassifyEmitReject("git_status", map[string]any{}, string(raw), 1024)
-	if code != ToolResultTooLargeCode {
+	if code != policycode.ToolResultTooLarge.String() {
 		t.Fatalf("code=%q", code)
 	}
 	if data["reason"] != EmitReasonUnpaginatedSurvey {
@@ -133,8 +134,8 @@ func TestClassifyEmitRejectUnpaginatedGitStatus(t *testing.T) {
 
 func TestClassifyEmitRejectDoesNotReadReceiptFromOpaqueText(t *testing.T) {
 	content := strings.Repeat("a", 2048) + `{"truncated":true}`
-	if code, _ := ClassifyEmitReject("command", nil, content, 1024); code != ToolResultTooLargeCode {
-		t.Fatalf("opaque output reject=%q want %q", code, ToolResultTooLargeCode)
+	if code, _ := ClassifyEmitReject("command", nil, content, 1024); code != policycode.ToolResultTooLarge.String() {
+		t.Fatalf("opaque output reject=%q want %q", code, policycode.ToolResultTooLarge)
 	}
 }
 
@@ -152,7 +153,7 @@ func TestEmitRecoveryFieldsBelongToReceivingSchema(t *testing.T) {
 		}
 		checked++
 		t.Run(tool, func(t *testing.T) {
-			if code != ToolResultTooLargeCode {
+			if code != policycode.ToolResultTooLarge.String() {
 				t.Fatalf("recovery fields accompanied unexpected rejection %q", code)
 			}
 			meta, ok := schemas.ToolMeta(tool)

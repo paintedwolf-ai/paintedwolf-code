@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -40,7 +41,7 @@ func (e *MergeConflictError) Error() string {
 }
 
 // Code returns the structured reject code for tool/API mapping.
-func (e *MergeConflictError) Code() string { return "GIT_MERGE_CONFLICT" }
+func (e *MergeConflictError) Code() string { return policycode.GitMergeConflict.String() }
 
 // AddWorktree creates a linked worktree checkout.
 func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, branch, baseRef string) error {

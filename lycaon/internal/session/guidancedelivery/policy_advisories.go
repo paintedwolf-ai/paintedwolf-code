@@ -36,7 +36,7 @@ func (m *Service) queuePolicy(_ context.Context, sessionID, anchor string, decis
 	}
 	m.kicks.QueuePolicyFeedback(sessionID, []guidance.PolicyFeedback{{
 		Anchor: anchor, Rule: decision.Rule, Effect: string(decision.Effect), Retain: retain, Copy: decision.Copy,
-		ToolFeedback: api.ToolFeedback{Code: decision.Code, Details: decision.Data, Subject: policyfeedback.Subject(sessionID, decision.Data)},
+		ToolFeedback: api.ToolFeedback{Code: decision.Code.String(), Details: decision.Data, Subject: policyfeedback.Subject(sessionID, decision.Data)},
 	}})
 	return nil
 }

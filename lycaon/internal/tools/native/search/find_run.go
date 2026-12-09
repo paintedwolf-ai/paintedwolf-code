@@ -2,6 +2,7 @@ package search
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 	"time"
@@ -43,7 +44,7 @@ type execBatch struct {
 }
 
 func unavailable(form, reason string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"command": form, "detail": reason}}
+	return &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": form, "detail": reason}}
 }
 
 // runFind preserves byte order and the requested depth and link traversal.
@@ -350,9 +351,9 @@ func (r *findRun) remove(e entry) (bool, error) {
 	reason, ok := ordinary(err)
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
-		case "DELETE_NOT_EMPTY":
+		case policycode.DeleteNotEmpty:
 			reason, ok = "Directory not empty", true
-		case "DELETE_NOT_FOUND":
+		case policycode.DeleteNotFound:
 			reason, ok = "No such file or directory", true
 		}
 	}

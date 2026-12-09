@@ -193,7 +193,7 @@ func TestWatchAndWatchControlRejectCodesAndOARFeedback(t *testing.T) {
 
 	assertOARRule := func(t *testing.T, toolName string, profile string, rej *toolrejection.ToolReject, wantCode string) {
 		t.Helper()
-		if rej == nil || rej.Code != wantCode {
+		if rej == nil || rej.Code.String() != wantCode {
 			t.Fatalf("got reject %+v, want code %s", rej, wantCode)
 		}
 		data := map[string]any{"tool": toolName, "profile": profile, "rejection_code": rej.Code}

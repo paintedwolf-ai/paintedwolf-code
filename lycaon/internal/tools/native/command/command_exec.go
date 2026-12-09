@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
@@ -511,7 +512,7 @@ func rejectPwdEnvMismatch(tctx tools.ToolContext, args map[string]any, canonical
 		return nil
 	}
 	return &toolrejection.ToolReject{
-		Code: "COMMAND_PWD_NOT_CWD",
+		Code: policycode.CommandPwdNotCwd,
 		Data: map[string]any{
 			"command": canonicalCommand,
 			"cwd":     commandDirDisplay(tctx, cwdDisplay),

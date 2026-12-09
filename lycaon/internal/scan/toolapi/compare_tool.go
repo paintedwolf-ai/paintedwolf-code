@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
@@ -20,7 +21,7 @@ func FormatCompareReject(err error, formatter *guidance.StaticRejectFormatter) e
 		return nil
 	}
 	var reject *scanbase.CompareReject
-	if !errors.As(err, &reject) || reject == nil || reject.Code == "" {
+	if !errors.As(err, &reject) || reject == nil || (reject.Code).IsZero() {
 		return err
 	}
 	return toolrejection.FormatDecisionReject(reject.Code, reject.Data, formatter)
@@ -47,9 +48,9 @@ func runScanCompare(
 		return "", err
 	}
 	if resolvedNew == "" {
-		return "", FormatCompareReject(&scanbase.CompareReject{Code: scanbase.CompareRejectNewNotFound}, rejectFmt)
+		return "", FormatCompareReject(&scanbase.CompareReject{Code: policycode.ScanCompareNewNotFound}, rejectFmt)
 	}
-	if err := assertScanInSessionProject(ctx, coord, projectDir, resolvedNew, scanbase.CompareRejectNewNotFound); err != nil {
+	if err := assertScanInSessionProject(ctx, coord, projectDir, resolvedNew, policycode.ScanCompareNewNotFound); err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
 	}
 	if oldScanID != "" {
@@ -58,7 +59,7 @@ func runScanCompare(
 			return "", err
 		}
 		if resolvedOldExplicit == "" {
-			return "", FormatCompareReject(&scanbase.CompareReject{Code: scanbase.CompareRejectOldNotFound}, rejectFmt)
+			return "", FormatCompareReject(&scanbase.CompareReject{Code: policycode.ScanCompareOldNotFound}, rejectFmt)
 		}
 		oldScanID = resolvedOldExplicit
 	}
@@ -66,7 +67,7 @@ func runScanCompare(
 	if err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
 	}
-	if err := assertScanInSessionProject(ctx, coord, projectDir, resolvedOld, scanbase.CompareRejectOldNotFound); err != nil {
+	if err := assertScanInSessionProject(ctx, coord, projectDir, resolvedOld, policycode.ScanCompareOldNotFound); err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
 	}
 	resp, err := coord.Compare(ctx, resolvedOld, resolvedNew)
@@ -81,7 +82,7 @@ func runScanCompare(
 	return marshalDrilldownJSON(resp)
 }
 
-func assertScanInSessionProject(ctx context.Context, coord scanbase.ScanCoordinator, sessionDir, scanID, notFoundCode string) error {
+func assertScanInSessionProject(ctx context.Context, coord scanbase.ScanCoordinator, sessionDir string, scanID string, notFoundCode policycode.Code) error {
 	canonical, err := scanbase.CanonicalPath(sessionDir)
 	if err != nil {
 		return err
@@ -94,7 +95,7 @@ func assertScanInSessionProject(ctx context.Context, coord scanbase.ScanCoordina
 		return &scanbase.CompareReject{Code: notFoundCode}
 	}
 	if rec.CanonicalPath != canonical {
-		return &scanbase.CompareReject{Code: scanbase.CompareRejectProjectMismatch}
+		return &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch}
 	}
 	return nil
 }

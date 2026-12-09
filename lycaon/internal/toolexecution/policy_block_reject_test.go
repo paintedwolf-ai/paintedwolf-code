@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -70,7 +71,7 @@ func TestRuntimeToolDenyStatesItsCode(t *testing.T) {
 	if !decision.Blocked {
 		t.Fatal("runtime-denied tool was not blocked")
 	}
-	if decision.RejectCode != "WEB_SEARCH_DISABLED" {
+	if decision.RejectCode != policycode.WebSearchDisabled {
 		t.Fatalf("reject code = %q, want WEB_SEARCH_DISABLED", decision.RejectCode)
 	}
 	if decision.BlockReason != "WEB_SEARCH_DISABLED" {
@@ -81,7 +82,7 @@ func TestRuntimeToolDenyStatesItsCode(t *testing.T) {
 // The executor's last exit renders a reject that reached it still typed.
 func TestUnrenderedRejectIsRenderedAtTheBoundary(t *testing.T) {
 	exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
-	bare := &toolrejection.ToolReject{Code: "SANDBOX_SOCKS_PROXY_INVALID", Data: map[string]any{
+	bare := &toolrejection.ToolReject{Code: policycode.SandboxSocksProxyInvalid, Data: map[string]any{
 		"reason": "socks_proxy must be a boolean",
 	}}
 
@@ -90,7 +91,7 @@ func TestUnrenderedRejectIsRenderedAtTheBoundary(t *testing.T) {
 	if !rendered {
 		t.Fatalf("bare reject left the boundary unrendered: %#v", out)
 	}
-	if refusal.Code() != bare.Code {
+	if refusal.Code() != bare.Code.String() {
 		t.Fatalf("rendered code = %q, want %q", refusal.Code(), bare.Code)
 	}
 	if !strings.Contains(refusal.Body, "socks_proxy must be a boolean") {
@@ -136,7 +137,7 @@ func TestExecutorPreservesHandlerCancellationAndPartialOutput(t *testing.T) {
 func TestExecutorPreservesStructuredFailurePartialOutput(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	const partial = `{"changed_paths":["retained.txt"],"completed":false}`
-	cause := &toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode, Data: map[string]any{"attempted": true}}
+	cause := &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed, Data: map[string]any{"attempted": true}}
 	if err := reg.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return partial, cause }); err != nil {
 		t.Fatalf("register fixture: %v", err)
 	}
@@ -156,7 +157,7 @@ func TestCoordinatorProfileDenialDoesNotInventDispatchState(t *testing.T) {
 		if err != nil {
 			t.Fatalf("evaluate %s: %v", name, err)
 		}
-		if !decision.Blocked || decision.RejectCode != "COORDINATOR_TOOL_DENIED" {
+		if !decision.Blocked || decision.RejectCode != policycode.CoordinatorToolDenied {
 			t.Fatalf("profile denial invented workflow state: %+v", decision)
 		}
 	}
@@ -175,7 +176,7 @@ func TestExecutorCapabilityParseRejectIncludesContractFields(t *testing.T) {
 		"capability_request": map[string]any{"write_root": "receipt.json"},
 	}, fixtureToolContext(t.TempDir()))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 		t.Fatalf("err = %v, want SANDBOX_CAPABILITY_REQUEST_INVALID", err)
 	}
 	fields, _ := reject.Data["capability_request_fields"].([]string)
@@ -236,7 +237,7 @@ func TestAskExecutorAdmitsOnlyRegisteredReadTools(t *testing.T) {
 				return
 			}
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != tools.AskModeActiveCode || calls != 0 || out != "" {
+			if reject == nil || reject.Code != policycode.SessionAskModeActive || calls != 0 || out != "" {
 				t.Fatalf("denied tool calls = %d, output = %q, error = %v", calls, out, err)
 			}
 		})
@@ -319,12 +320,12 @@ func TestAskExecutorRejectsPrunedCommandFieldsBeforeAdmission(t *testing.T) {
 				t.Fatalf("reached admission or handler: credProject=%q workerEnsured=%d handlerCalls=%d", credIndex.project, workerCoord.ensured, handlerCalls)
 			}
 			refusal, rendered := guidance.RefusalFromError(invokeErr)
-			if !rendered || refusal.Code() != tools.AskModeActiveCode || strings.TrimSpace(refusal.Body) == "" {
+			if !rendered || refusal.Code() != policycode.SessionAskModeActive.String() || strings.TrimSpace(refusal.Body) == "" {
 				t.Fatalf("refusal rendering failed: rendered=%t code=%q body=%q", rendered, refusal.Code(), refusal.Body)
 			}
 			reject := toolrejection.AsToolReject(invokeErr)
-			if reject == nil || reject.Code != tools.AskModeActiveCode {
-				t.Fatalf("reject = %+v, want %s", reject, tools.AskModeActiveCode)
+			if reject == nil || reject.Code != policycode.SessionAskModeActive {
+				t.Fatalf("reject = %+v, want %s", reject, policycode.SessionAskModeActive)
 			}
 			if reject.Data["tool"] != "command" || reject.Data["field"] != c.field || len(reject.Data) != 2 {
 				t.Fatalf("reject.Data = %#v, want tool=command and field=%s only", reject.Data, c.field)

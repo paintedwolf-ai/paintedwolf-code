@@ -11,16 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-// Outbound secret screens share one public outcome vocabulary.
-const (
-	// OutboundSecretDeniedCode means the reviewed send did not proceed.
-	OutboundSecretDeniedCode = "OUTBOUND_SECRET_DENIED"
-	// OutboundSecretScreenFailedCode means review could not be requested.
-	OutboundSecretScreenFailedCode = "OUTBOUND_SECRET_SCREEN_FAILED"
 )
 
 // ToolReject carries a structured tool-failure observation.
@@ -35,7 +28,7 @@ type ToolReject struct {
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
 	NoFallback   bool `json:"-"`
-	Code         string
+	Code         policycode.Code
 	Observation  string // snake_case observation token (≠ Decision hint id)
 	Data         map[string]any
 	FailureClass string
@@ -70,7 +63,7 @@ func (e *HTTPBodyError) Error() string {
 
 func (e *HTTPBodyError) Reject(tool string) *ToolReject {
 	reason := e.Error()
-	return &ToolReject{Code: "TOOL_ARGS_INVALID", httpRefusal: HTTPRefusalFacts{BodyReason: reason}, Data: map[string]any{"reason": reason, "tool": tool}}
+	return &ToolReject{Code: policycode.ToolArgsInvalid, httpRefusal: HTTPRefusalFacts{BodyReason: reason}, Data: map[string]any{"reason": reason, "tool": tool}}
 }
 
 // HTTPRefusalFacts are the typed, value-free details a guest terminal record can use.
@@ -81,18 +74,18 @@ type HTTPRefusalFacts struct {
 }
 
 func RefuseLoopbackPort(port uint16, target string) *ToolReject {
-	return &ToolReject{Code: isolation.CodeTryLoopbackConnect, httpRefusal: HTTPRefusalFacts{Port: port}, Data: map[string]any{"port": port, "url": target}}
+	return &ToolReject{Code: policycode.SandboxTryLoopbackConnect, httpRefusal: HTTPRefusalFacts{Port: port}, Data: map[string]any{"port": port, "url": target}}
 }
 
 func RefuseControlledHeader(name string) *ToolReject {
-	return &ToolReject{Code: "HTTP_REQUEST_HEADER_CONTROLLED", httpRefusal: HTTPRefusalFacts{ControlledHeader: name}, BeforeEffect: true, Data: map[string]any{"controlled_header": name}}
+	return &ToolReject{Code: policycode.HttpRequestHeaderControlled, httpRefusal: HTTPRefusalFacts{ControlledHeader: name}, BeforeEffect: true, Data: map[string]any{"controlled_header": name}}
 }
 
 func (r *ToolReject) HTTPFacts() (HTTPRefusalFacts, bool) {
 	switch r.Code {
-	case isolation.CodeTryLoopbackConnect:
+	case policycode.SandboxTryLoopbackConnect:
 		return r.httpRefusal, r.httpRefusal.Port != 0
-	case "HTTP_REQUEST_HEADER_CONTROLLED":
+	case policycode.HttpRequestHeaderControlled:
 		return r.httpRefusal, r.httpRefusal.ControlledHeader != ""
 	default:
 		return r.httpRefusal, true
@@ -104,7 +97,7 @@ func CompleteFailureMetadata(reject *ToolReject, tool, owner string) *ToolReject
 	if reject == nil {
 		return nil
 	}
-	outcome, isolationReject := isolation.LookupRejection(strings.TrimSpace(reject.Code))
+	outcome, isolationReject := isolation.LookupRejection(strings.TrimSpace(reject.Code.String()))
 	if isolationReject {
 		reject.FailureClass = api.FailureClassIsolationRejection
 		reject.Retryable = outcome.Retryable()
@@ -138,7 +131,7 @@ func (e *ToolReject) Error() string {
 	if e.Observation != "" {
 		return e.Observation
 	}
-	return e.Code
+	return e.Code.String()
 }
 
 // MachineErrorCode returns the declared reject Code for OAR mcp_error_code.
@@ -146,7 +139,7 @@ func (e *ToolReject) MachineErrorCode() string {
 	if e == nil {
 		return ""
 	}
-	return strings.TrimSpace(e.Code)
+	return strings.TrimSpace(e.Code.String())
 }
 
 func (e *ToolReject) ObservationToken() string {
@@ -156,7 +149,7 @@ func (e *ToolReject) ObservationToken() string {
 	if obs := strings.TrimSpace(e.Observation); obs != "" {
 		return obs
 	}
-	code := strings.TrimSpace(e.Code)
+	code := strings.TrimSpace(e.Code.String())
 	if code == "" {
 		return ""
 	}
@@ -171,41 +164,6 @@ func (e *ToolReject) ObservationToken() string {
 	return parts[0]
 }
 
-// ToolOwnerFailedCode is the subsystem-owner error Code when a handler cannot settle.
-const ToolOwnerFailedCode = "TOOL_OWNER_FAILED"
-
-// ToolOwnerInterruptedCode identifies an invocation stopped before settlement.
-const ToolOwnerInterruptedCode = "TOOL_OWNER_INTERRUPTED"
-
-// VerifyUnverifiableCode is the stated Code on a settled unverifiable receipt.
-const VerifyUnverifiableCode = "VERIFY_UNVERIFIABLE"
-
-// EditorConfigMismatchCode is stated on a landed write whose text breaks rules
-// the file's .editorconfig chain declares. The write still stands.
-const EditorConfigMismatchCode = "EDITORCONFIG_MISMATCH"
-
-// GitNoRepositoryOnWriteLegCode is stated on a command whose program read Git
-// on a worker branch with no repository. The program's own status stands.
-const GitNoRepositoryOnWriteLegCode = "GIT_NO_REPOSITORY_ON_WRITE_LEG"
-
-// GrepStoppedFilesCode is stated on a command whose multi-file grep stopped
-// one or more inputs on a record budget and searched every other input.
-const GrepStoppedFilesCode = "GREP_STOPPED_FILES"
-
-// HTTPRequestWebPageCode is stated on an http_request that delivered a remote
-// HTML document while fetch_url was on the turn's plan. The exchange stands.
-const HTTPRequestWebPageCode = "HTTP_REQUEST_WEB_PAGE"
-
-const SecretReferenceNotResolvedCode = "SECRET_REFERENCE_NOT_RESOLVED"
-
-// HTTPRequestLoopbackOtherSessionCode is stated on an http_request whose
-// loopback first hop was answered by another chat's listener or a competing
-// listener alongside a container port publication. The exchange stands.
-const HTTPRequestLoopbackOtherSessionCode = "HTTP_REQUEST_LOOPBACK_OTHER_SESSION"
-
-// CommandNotFoundCode identifies a missing executable for habit recovery.
-const CommandNotFoundCode = "COMMAND_NOT_FOUND"
-
 // HostRefusal returns a host-authored refusal unchanged.
 func HostRefusal(err error) error {
 	if reject, ok := guidance.RefusalFromError(err); ok {
@@ -215,9 +173,9 @@ func HostRefusal(err error) error {
 }
 
 // FormatDecisionReject formats an OAR Decision code with template data.
-func FormatDecisionReject(code string, data map[string]any, formatter *guidance.StaticRejectFormatter) error {
-	code = strings.TrimSpace(code)
-	if code == "" {
+func FormatDecisionReject(code policycode.Code, data map[string]any, formatter *guidance.StaticRejectFormatter) error {
+	code = strings.TrimSpace(code.String())
+	if (code).IsZero() {
 		return fmt.Errorf("tool rejected")
 	}
 	if data == nil {
@@ -232,7 +190,7 @@ func RenderReject(rej *ToolReject, formatter *guidance.StaticRejectFormatter) er
 	if rej == nil {
 		return nil
 	}
-	code := strings.TrimSpace(rej.Code)
+	code := strings.TrimSpace(rej.Code.String())
 	if code == "" {
 		return rej
 	}
@@ -241,7 +199,7 @@ func RenderReject(rej *ToolReject, formatter *guidance.StaticRejectFormatter) er
 
 // RenderRejectBlock falls back to the code and subsystem owner's reason.
 func RenderRejectBlock(
-	code string,
+	code policycode.Code,
 	data map[string]any,
 	cause *ToolReject,
 	formatter *guidance.StaticRejectFormatter,
@@ -255,7 +213,7 @@ func RenderRejectBlock(
 			}
 			renderData[oarcopy.CapabilitySnapshotKey] = *cause.CapabilityContract
 		}
-		if formatted, err := formatter.Format(code, renderData); err == nil {
+		if formatted, err := formatter.Format(code.String(), renderData); err == nil {
 			return guidance.NewRefusal(code, formatted).WithDetails(data, nil).WithCause(cause)
 		}
 	}
@@ -267,9 +225,6 @@ func RenderRejectBlock(
 	}
 	return guidance.NewRefusal(code, block).WithDetails(data, nil).WithCause(cause)
 }
-
-// SourceAnalysisUnavailableCode marks a partial result with unavailable source analysis.
-const SourceAnalysisUnavailableCode = "SOURCE_ANALYSIS_UNAVAILABLE"
 
 // AsToolReject retains the structured cause of a rendered refusal.
 func AsToolReject(err error) *ToolReject {
@@ -284,6 +239,6 @@ func AsToolReject(err error) *ToolReject {
 }
 
 // RejectInvalidArguments records argument validation independently of diagnostics.
-func RejectInvalidArguments(code string, data map[string]any) *ToolReject {
+func RejectInvalidArguments(code policycode.Code, data map[string]any) *ToolReject {
 	return &ToolReject{Code: code, Data: data, ArgumentValidation: true, BeforeEffect: true}
 }

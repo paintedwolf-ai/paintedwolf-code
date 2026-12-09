@@ -27,7 +27,7 @@ func TestGitSerializedFailuresKeepPolicyIdentity(t *testing.T) {
 			t.Fatalf("failure became successful or lost diagnostics: %q %v", out, err)
 		}
 		reject := toolrejection.GitFailureObservation(err)
-		if reject == nil || reject.Code != tc.code {
+		if reject == nil || reject.Code.String() != tc.code {
 			t.Fatalf("typed failure lost its OAR identity: %#v", reject)
 		}
 		if tc.code == "GIT_REPO_CONFIG_UNSAFE" && !reflect.DeepEqual(reject.Data["keys"], []string{"merge.custom.driver"}) {

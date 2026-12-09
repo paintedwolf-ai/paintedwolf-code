@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -19,7 +20,7 @@ func assertRecoveredSourceConflict(t *testing.T, service *MergeService, task *ap
 	t.Helper()
 	_, err := service.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
 	var rejection *toolrejection.ToolReject
-	if !errors.As(err, &rejection) || rejection.Code != OverlayPromoteConflictCode {
+	if !errors.As(err, &rejection) || rejection.Code != policycode.OverlayPromoteConflict {
 		t.Fatalf("changed source did not produce structured promotion conflict: %v", err)
 	}
 	assertFileHolds(t, filepath.Join(source, "main.go"), "package external\n")

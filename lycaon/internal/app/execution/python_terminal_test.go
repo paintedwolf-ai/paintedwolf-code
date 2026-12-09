@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net/http"
 	"os"
@@ -134,11 +135,11 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			}
 			switch kind {
 			case "cancel":
-				if typed.Code != "PYTHON_CANCELLED" || resp.Stdout != "" || listener.accepts.Load() != 0 {
+				if typed.Code != policycode.PythonCancelled || resp.Stdout != "" || listener.accepts.Load() != 0 {
 					t.Fatalf("cancelled wait: code=%s stdout empty=%t connections=%d", typed.Code, resp.Stdout == "", listener.accepts.Load())
 				}
 			case "decline":
-				if typed.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" || typed.Data["python_http_request"] != true || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
+				if typed.Code != policycode.SandboxLoopbackConnectDenied || typed.Data["python_http_request"] != true || typed.Data["pending_held_operation_id"] != nil || listener.accepts.Load() != 0 {
 					t.Fatalf("declined operation %+v", typed.Data)
 				}
 			default:

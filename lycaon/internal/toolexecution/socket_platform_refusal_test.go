@@ -16,7 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -76,7 +77,7 @@ func TestNativeSocketNoRealizationRefusesAtCapabilitiesAndPreservesData(t *testi
 	args := map[string]any{"url": "http://service.invalid/", "unix_socket": path, "auth": map[string]any{"scheme": "bearer", "token": stored.Metadata.Reference}}
 	_, err = executor.Invoke(ctx, "http_request", args, tc)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != isolation.CodeSocketPathRefused || reject.Data["state"] != "socket_realization_unavailable" || reject.Data["recovery"] != "use_approved_service_endpoint" {
+	if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || reject.Data["state"] != "socket_realization_unavailable" || reject.Data["recovery"] != "use_approved_service_endpoint" {
 		t.Fatalf("platform refusal=%v", err)
 	}
 	if entered {

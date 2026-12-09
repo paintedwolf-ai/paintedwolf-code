@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
@@ -58,14 +59,11 @@ func shapeMCPOutput(providerID, toolName, text string) (string, error) {
 // MCPServerCodePrefix namespaces a server-declared reject code.
 const MCPServerCodePrefix = "MCP_SERVER_"
 
-// GenericMCPRejectCode identifies an unstructured server error.
-const GenericMCPRejectCode = "MCP_TOOL_ERROR"
-
 // declaredMCPRejectCode namespaces a structured server code.
 func declaredMCPRejectCode(structured any) string {
 	code := normalizeMCPCode(extractDeclaredMCPCode(structured))
 	if code == "" {
-		return GenericMCPRejectCode
+		return policycode.McpToolError.String()
 	}
 	return MCPServerCodePrefix + code
 }

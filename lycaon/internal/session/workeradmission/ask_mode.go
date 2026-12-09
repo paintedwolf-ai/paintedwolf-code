@@ -1,8 +1,9 @@
 package workeradmission
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -15,13 +16,13 @@ func RequireAskReadScope(tool string, mutationCapable, known bool, scope api.Tas
 	scope = scope.Normalized()
 	if !known || mutationCapable {
 		return &toolrejection.ToolReject{
-			Code: tools.AskModeActiveCode,
+			Code: policycode.SessionAskModeActive,
 			Data: map[string]any{"tool": tool, "reason": "mutating_profile", rejectedWorkerMutationFact: true, "scope_mode": string(scope.Mode)},
 		}
 	}
 	if scope.Mode != api.TaskScopeModeRead || scope.BaseOverlayID != "" {
 		return &toolrejection.ToolReject{
-			Code: tools.AskModeActiveCode,
+			Code: policycode.SessionAskModeActive,
 			Data: map[string]any{"tool": tool, "reason": "write_scope", rejectedWorkerMutationFact: false, "scope_mode": string(scope.Mode)},
 		}
 	}

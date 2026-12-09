@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -89,7 +90,7 @@ type GuardContext struct {
 	Anchor             string
 	RejectData         map[string]map[string]any
 	ObservationData    map[string]any
-	ObservedRejectCode string
+	ObservedRejectCode policycode.Code
 	// Reach is the frozen model request this occurrence's reader acts on.
 	Reach        toolreach.Request
 	Published    map[string]any

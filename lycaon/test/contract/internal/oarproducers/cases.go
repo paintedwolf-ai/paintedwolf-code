@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -649,7 +650,7 @@ type occurrence struct {
 	cell      AuthCell
 	sessID    string
 	tool      string
-	code      string
+	code      policycode.Code
 	data      map[string]any
 	fields    []fieldValue
 	confine   confine.Observation

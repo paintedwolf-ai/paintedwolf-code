@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -452,7 +453,7 @@ func TestInvariant4_UnsafeRawValueRejection(t *testing.T) {
 			if !errors.As(err, &reject) {
 				t.Fatalf("%s err = %v, want *ToolReject", tool, err)
 			}
-			if reject.Code != "SECRET_REFERENCE_VALUE_UNSAFE" {
+			if reject.Code != policycode.SecretReferenceValueUnsafe {
 				t.Fatalf("%s reject code = %q, want SECRET_REFERENCE_VALUE_UNSAFE", tool, reject.Code)
 			}
 		}

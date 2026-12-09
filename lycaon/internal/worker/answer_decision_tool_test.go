@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
@@ -80,12 +81,12 @@ func TestAnswerDecisionNeedsAShownQuestion(t *testing.T) {
 	svc.Shown.(*shownOnce).hidden["job-1"] = true
 	_, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", "")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != DecisionNotShownCode || len(resolver.appended) != 0 {
+	if !errors.As(err, &reject) || reject.Code != policycode.DecisionNotShown || len(resolver.appended) != 0 {
 		t.Fatalf("unshown answer = %v appended = %d", err, len(resolver.appended))
 	}
 	delete(svc.Shown.(*shownOnce).hidden, "job-1")
 	svc.Shown.(*shownOnce).taken["job-1"] = true
-	if _, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", ""); !errors.As(err, &reject) || reject.Code != DecisionNotShownCode {
+	if _, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", ""); !errors.As(err, &reject) || reject.Code != policycode.DecisionNotShown {
 		t.Fatalf("second answer = %v", err)
 	}
 }
@@ -126,7 +127,7 @@ func TestAnswerDecisionValidation(t *testing.T) {
 	svc, _ := answerDecisionService(t, q, decisions)
 	_, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "a", "")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != DecisionNotFoundCode || reject.Data["worker"] != "fixer" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DecisionNotFound || reject.Data["worker"] != "fixer" {
 		t.Fatalf("mismatched decision: %v", err)
 	}
 	testutil.FailErr(t, "store matching decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
@@ -162,7 +163,7 @@ func TestAnswerDecisionMissingJobRetainsTypedDecisionFacts(t *testing.T) {
 	svc, _ := answerDecisionService(t, &answerStubQueue{}, decisionstest.New(t))
 	_, err := svc.AnswerJob(t.Context(), "parent", "fixer", "missing", "a", "coordinator")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != DecisionNotFoundCode || reject.Data["worker"] != "fixer" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DecisionNotFound || reject.Data["worker"] != "fixer" {
 		t.Fatalf("lost decision refusal: %#v / %v", reject, err)
 	}
 }

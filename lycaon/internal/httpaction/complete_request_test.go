@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -197,7 +198,7 @@ func TestHTTPRequestAuthAndFormReachTheServer(t *testing.T) {
 	} {
 		_, err := runRequest(t, Deps{Boundary: testBoundary()}, args, sessionContext(root, "call-3"))
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+		if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("args %v error = %v, want TOOL_ARGS_INVALID", args, err)
 		}
 	}

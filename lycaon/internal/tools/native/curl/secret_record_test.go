@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
@@ -184,7 +185,7 @@ func TestCurlReviewsAReferencedPassphrase(t *testing.T) {
 				}
 				return
 			}
-			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != toolrejection.OutboundSecretDeniedCode || got != "" {
+			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.OutboundSecretDenied || got != "" {
 				t.Fatalf("declined passphrase = %q, %v", got, err)
 			}
 		})

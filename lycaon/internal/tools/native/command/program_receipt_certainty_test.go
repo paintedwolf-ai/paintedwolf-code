@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -92,7 +93,7 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			reject := &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK"}
+			reject := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink}
 			annotateOtherResolvingReferences(reject, tc.source, tc.span, catalog)
 			got, _ := reject.Data["secret_other_references_resolve"].(bool)
 			if got != tc.wantMark {
@@ -100,14 +101,14 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 			}
 		})
 	}
-	already := &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK", Data: map[string]any{"secret_other_references_resolve": true}}
+	already := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: map[string]any{"secret_other_references_resolve": true}}
 	annotateOtherResolvingReferences(already, "echo hi", toolcontract.SourceSpan{}, catalog)
 	annotateOtherResolvingReferences(&toolrejection.ToolReject{Code: "OTHER_CODE"}, "echo "+ref, toolcontract.SourceSpan{}, catalog)
 }
 
 func TestAnnotateLiveSecretVariables(t *testing.T) {
 	annotateLiveSecretVariables(t.Context(), nil, nil)
-	annotateLiveSecretVariables(t.Context(), &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID"}, &programRun{})
+	annotateLiveSecretVariables(t.Context(), &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid}, &programRun{})
 
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "live-chat", testdbseed.DefaultProjectID)
@@ -131,7 +132,7 @@ func TestAnnotateLiveSecretVariables(t *testing.T) {
 			Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "live-chat"},
 		},
 	}
-	reject := &toolrejection.ToolReject{Code: "SECRET_VARIABLE_UNSET"}
+	reject := &toolrejection.ToolReject{Code: policycode.SecretVariableUnset}
 	annotateLiveSecretVariables(t.Context(), reject, run)
 	names, ok := reject.Data["secret_variables"].([]string)
 	if !ok || len(names) != 1 || names[0] != "GRAFANA_PASS" {

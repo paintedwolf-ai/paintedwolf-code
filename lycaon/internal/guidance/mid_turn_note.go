@@ -8,20 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-// Codes for assistant text withheld from the user. They inform; tools still run.
-const (
-	MidTurnNoteUngroundedCode     = "MID_TURN_NOTE_UNGROUNDED"
-	MidTurnNoteHandleUngroundCode = "MID_TURN_NOTE_HANDLE_UNGROUND"
-	MidTurnNoteURLOnlyCode        = "MID_TURN_NOTE_URL_ONLY_UNGROUND"
-	MidTurnNoteArtifactCode       = "MID_TURN_NOTE_ARTIFACT_UNKNOWN"
-	MidTurnNoteSyntaxCode         = "MID_TURN_NOTE_INVALID_SYNTAX"
-	MidTurnNoteEmbedCode          = "MID_TURN_NOTE_MARKDOWN_EMBED"
-	MidTurnNoteImageCode          = "MID_TURN_NOTE_IMAGE_UNOBSERVED"
-	MidTurnNoteWaitFallbackCode   = "MID_TURN_NOTE_WAIT_FALLBACK"
-	MidTurnNoteEvidenceUnreadable = "MID_TURN_NOTE_EVIDENCE_UNREADABLE"
 )
 
 // bareJSONOffender names a withheld JSON-only response in place of a node.
@@ -81,16 +69,16 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 	draft := ParseCloseoutDraft(in.Text, DraftParseOptions(in.Roots, in.Evidence.Ledger))
 	audit := MidTurnNoteAudit{Attempted: midTurnCitationCount(draft.Parsed) > 0 || len(draft.Issues) > 0, CitationsRequired: in.CitationsRequired}
 	if IsBareJSONResponse(in.Text) {
-		return audit.withhold(MidTurnNoteSyntaxCode, OffenderHintData([]string{bareJSONOffender}))
+		return audit.withhold(policycode.MidTurnNoteInvalidSyntax.String(), OffenderHintData([]string{bareJSONOffender}))
 	}
 	if offenders := midTurnSyntaxOffenders(draft); len(offenders) > 0 {
-		return audit.withhold(MidTurnNoteSyntaxCode, OffenderHintData(offenders))
+		return audit.withhold(policycode.MidTurnNoteInvalidSyntax.String(), OffenderHintData(offenders))
 	}
 	if embeds := CloseoutMarkdownArtifactEmbedIDs(draft.Parsed); len(embeds) > 0 {
-		return audit.withhold(MidTurnNoteEmbedCode, OffenderHintData(embeds))
+		return audit.withhold(policycode.MidTurnNoteMarkdownEmbed.String(), OffenderHintData(embeds))
 	}
 	if sources := CloseoutUnobservedImageSources(draft.Parsed, in.Evidence.URLSeen); len(sources) > 0 {
-		return audit.withhold(MidTurnNoteImageCode, OffenderHintData(sources))
+		return audit.withhold(policycode.MidTurnNoteImageUnobserved.String(), OffenderHintData(sources))
 	}
 	resolved := ResolveDraftCitations(in.Roots, in.SurfaceID, draft, in.Evidence, in.Presentable)
 	var unknownArtifacts, unresolved []string
@@ -104,17 +92,17 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 	if len(unknownArtifacts) > 0 {
 		data := OffenderHintData(unknownArtifacts)
 		data["surface_presentable_ids"] = strings.Join(in.Presentable, ", ")
-		return audit.withhold(MidTurnNoteArtifactCode, data)
+		return audit.withhold(policycode.MidTurnNoteArtifactUnknown.String(), data)
 	}
 	if len(unresolved) > 0 {
 		if len(draft.CitedEvidence) == 0 && !CloseoutLedgerHasCitableEvidence(in.Evidence) {
-			return audit.withhold(MidTurnNoteURLOnlyCode, OffenderHintData(unresolved))
+			return audit.withhold(policycode.MidTurnNoteUrlOnlyUnground.String(), OffenderHintData(unresolved))
 		}
-		return audit.withhold(MidTurnNoteHandleUngroundCode, midTurnHandleData(GroundingHintData(unresolved, in.Evidence.Ledger), in.RecentHandles))
+		return audit.withhold(policycode.MidTurnNoteHandleUnground.String(), midTurnHandleData(GroundingHintData(unresolved, in.Evidence.Ledger), in.RecentHandles))
 	}
 	cited := midTurnCitationCount(draft.Parsed) > 0
 	if !cited && in.CitationsRequired {
-		return audit.withhold(MidTurnNoteUngroundedCode, midTurnHandleData(GroundingHintData(nil, in.Evidence.Ledger), in.RecentHandles))
+		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), midTurnHandleData(GroundingHintData(nil, in.Evidence.Ledger), in.RecentHandles))
 	}
 	content := strings.TrimSpace(PresentCloseoutMarkdown(draft, resolved))
 	if content == "" && len(draft.ArtifactIDs) == 0 {

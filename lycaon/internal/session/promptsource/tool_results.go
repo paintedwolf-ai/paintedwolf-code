@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
@@ -113,7 +114,7 @@ func (m *ToolResults) EnrichTool(
 		Workflow: wfEval, BatchPhase: batchPhase, Facts: facts,
 	})
 	merged := facts.Merge(enriched.Facts)
-	if merged.HasCode("WORKFLOW_GATE_BLOCKED") {
+	if merged.HasCode(policycode.WorkflowGateBlocked.String()) {
 		m.Guidance.Emit(ctx, sess.ID, anchor.GateBlocked, anchor.Envelope{})
 		_ = m.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.PhaseAdvanced, anchor.GateBlocked, "", anchor.Envelope{})
 	}

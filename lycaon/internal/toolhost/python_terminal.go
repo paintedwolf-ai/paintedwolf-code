@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -66,7 +67,7 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 	if stop.Code == pythonruntime.StopEffectNotAllowed &&
 		tc.ProfileID() == toolcontract.CoordinatorProfileID &&
 		surface.ExecutionModeFamily(tc.Turn.TurnSurfaceID) == surface.ExecutionModeFamilyOrchestrate {
-		code = "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
+		code = policycode.CoordinatorOrchestrateWriteDenied.String()
 		data["profile"] = tc.ProfileID()
 		data["turn_surface"] = strings.TrimSpace(tc.Turn.TurnSurfaceID)
 		data["workers_in_flight"] = tc.Turn.WorkersInFlight

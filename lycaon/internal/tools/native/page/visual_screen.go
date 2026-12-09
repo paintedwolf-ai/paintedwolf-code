@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/visualscreen"
@@ -53,7 +54,7 @@ func screenVisual(ctx context.Context, gate *visualscreen.Gate, tool string, tct
 	outcome, err := gate.Screen(ctx, in)
 	if err != nil {
 		if errors.Is(err, visualscreen.ErrVisualSecretWithheld) {
-			return out, &toolrejection.ToolReject{Code: "IMAGE_SECRET_WITHHELD", Data: rejectData}
+			return out, &toolrejection.ToolReject{Code: policycode.ImageSecretWithheld, Data: rejectData}
 		}
 		return out, imageRejectFor(err, rejectData)
 	}
@@ -68,12 +69,12 @@ func screenVisual(ctx context.Context, gate *visualscreen.Gate, tool string, tct
 func imageRejectFor(err error, data map[string]any) error {
 	var dims *visualscreen.DimensionsError
 	if errors.As(err, &dims) {
-		return &toolrejection.ToolReject{Code: "IMAGE_DIMENSIONS_EXCEEDED", Data: withImageFacts(data, map[string]any{
+		return &toolrejection.ToolReject{Code: policycode.ImageDimensionsExceeded, Data: withImageFacts(data, map[string]any{
 			"width": dims.Width, "height": dims.Height, "max_dimension": dims.Max,
 		})}
 	}
 	if errors.Is(err, visualscreen.ErrImageUndecodable) {
-		return &toolrejection.ToolReject{Code: "IMAGE_CORRUPTED", Data: withImageFacts(data, map[string]any{
+		return &toolrejection.ToolReject{Code: policycode.ImageCorrupted, Data: withImageFacts(data, map[string]any{
 			"rejection_reason": err.Error(),
 		})}
 	}

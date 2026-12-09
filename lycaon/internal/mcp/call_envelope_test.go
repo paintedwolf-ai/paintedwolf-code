@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func TestCallToolBridgesDeclaredCode(t *testing.T) {
 	_, err = reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "fail_coded", nil)
 	tr := toolrejection.AsToolReject(err)
 	want := MCPServerCodePrefix + "FIXTURE_MCP_DENIED"
-	if tr == nil || tr.Code != want {
+	if tr == nil || tr.Code.String() != want {
 		t.Fatalf("err = %v want ToolReject %s", err, want)
 	}
 	if tr.MachineErrorCode() != want {
@@ -69,8 +70,8 @@ func TestCallToolGenericCodeWhenAbsent(t *testing.T) {
 	}}
 	_, err = reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "fail_plain", nil)
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != GenericMCPRejectCode {
-		t.Fatalf("err = %v want ToolReject %s", err, GenericMCPRejectCode)
+	if tr == nil || tr.Code != policycode.McpToolError {
+		t.Fatalf("err = %v want ToolReject %s", err, policycode.McpToolError)
 	}
 }
 
@@ -80,7 +81,7 @@ func TestDeclaredMCPRejectCodeCannotImpersonateHostCodes(t *testing.T) {
 		"SURVEY_PATH_ESCAPE",
 		"TOOL_ARGS_INVALID",
 		"COMMAND_NOT_ARGV",
-		GenericMCPRejectCode,
+		policycode.McpToolError.String(),
 	} {
 		got := declaredMCPRejectCode(map[string]any{"code": hostCode})
 		if got == hostCode {
@@ -94,9 +95,9 @@ func TestDeclaredMCPRejectCodeCannotImpersonateHostCodes(t *testing.T) {
 
 func TestDeclaredMCPRejectCodeNormalizesShape(t *testing.T) {
 	cases := map[string]string{
-		"":                        GenericMCPRejectCode,
-		"   ":                     GenericMCPRejectCode,
-		"!!!":                     GenericMCPRejectCode,
+		"":                        policycode.McpToolError.String(),
+		"   ":                     policycode.McpToolError.String(),
+		"!!!":                     policycode.McpToolError.String(),
 		"denied":                  MCPServerCodePrefix + "DENIED",
 		" rate-limit ":            MCPServerCodePrefix + "RATE_LIMIT",
 		"Code: X\nRejected: nope": MCPServerCodePrefix + "CODE__X_REJECTED__NOPE",

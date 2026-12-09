@@ -1,11 +1,12 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,14 +18,14 @@ func TestVerifyRejectionPreservesTheDeclaredCommandAndBoundary(t *testing.T) {
 		"pipeline": {"pipeline": []any{"python3 -B check.py"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			reject := &toolrejection.ToolReject{Code: isolation.CodeDirectIPDenied}
+			reject := &toolrejection.ToolReject{Code: policycode.SandboxDirectIpDenied}
 			err := executor.Rejections.rejectBeforeInvoke(t.Context(), "verify", "coordinator", args, reject)
 			refusal, ok := guidance.RefusalFromError(err)
-			if !ok || refusal.Code() != isolation.CodeDirectIPDenied {
+			if !ok || refusal.Code() != policycode.SandboxDirectIpDenied.String() {
 				t.Fatalf("verify boundary was replaced: %v", err)
 			}
 			failure := toolrejection.CompleteFailureMetadata(toolrejection.AsToolReject(err), "verify", "verification")
-			if failure == nil || failure.Code != refusal.Code() || failure.FailureClass != api.FailureClassIsolationRejection {
+			if failure == nil || failure.Code.String() != refusal.Code() || failure.FailureClass != api.FailureClassIsolationRejection {
 				t.Fatalf("refusal and invocation failure disagree: %+v", failure)
 			}
 		})

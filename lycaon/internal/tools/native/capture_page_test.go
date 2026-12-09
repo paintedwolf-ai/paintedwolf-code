@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
@@ -25,7 +26,7 @@ func TestCapturePageToolRejectsMissingTarget(t *testing.T) {
 	}
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "CAPTURE_TARGET_INVALID" {
+	if !ok || rej.Code != policycode.CaptureTargetInvalid {
 		t.Fatalf("got %#v want CAPTURE_TARGET_INVALID", err)
 	}
 }

@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"reflect"
@@ -78,7 +79,7 @@ func TestExpandHostResourceConnectionsDeniesBeforeRouteExpansion(t *testing.T) {
 
 	got, resolution, err := executor.Network.expandHostResourceConnections(context.Background(), "command", args, tools.ToolContext{})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "HOST_RESOURCE_POLICY_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.HostResourcePolicyDenied {
 		t.Fatalf("error = %v", err)
 	}
 	if !reflect.DeepEqual(reject.Data["action_host_resource_denials"], resolution.Deny) {

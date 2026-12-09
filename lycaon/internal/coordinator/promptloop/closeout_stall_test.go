@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -24,7 +25,7 @@ import (
 // A repair reads against the persisted cycle, and an inactive cycle never stitches.
 func TestCitationRepairReadsRetainedDraftBeforeGuard(t *testing.T) {
 	const pinned = "## Recon report\n\nThe backend manages session lifecycle [missing#1]."
-	retained := activeRetained(pinned, 1, false, guidance.SynthHandleNotInLegsCode)
+	retained := activeRetained(pinned, 1, false, policycode.SynthHandleNotInLegs.String())
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Closeout: CloseoutDeps{
 			CloseoutStallState: func(_ context.Context, sessionID string) guidance.RetainedCloseout {
@@ -177,9 +178,11 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 	defer release()
 
 	for _, repair := range []struct {
-		code, contract, offer string
+		code     policycode.Code
+		contract string
+		offer    string
 	}{
-		{code: guidance.InvestHandleNotObservedCode, contract: "Keep the answer and its valid citations", offer: "use a tool with effects"},
+		{code: policycode.InvestHandleNotObserved, contract: "Keep the answer and its valid citations", offer: "use a tool with effects"},
 		{code: guidance.ReportFenceUnreadableCode, contract: "emit only the report fence", offer: "use an offered tool"},
 	} {
 		for _, tc := range []struct {
@@ -193,7 +196,7 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 			{name: "prose only", offered: []string{"read"}, prose: true},
 			{name: "after a document repair", offered: []string{"read"}, priorDocument: true, want: true},
 		} {
-			t.Run(repair.code+"/"+tc.name, func(t *testing.T) {
+			t.Run(repair.code.String()+"/"+tc.name, func(t *testing.T) {
 				engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 				var rendered string
 				loop := NewPromptLoopForTest(PromptLoopDeps{Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }}, Closeout: CloseoutDeps{

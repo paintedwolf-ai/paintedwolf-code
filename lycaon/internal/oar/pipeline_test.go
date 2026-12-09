@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -53,7 +54,7 @@ func TestPipelineBlockShortCircuitAndOnFire(t *testing.T) {
 
 	res, err := p.Evaluate(context.Background(), StagePostTurn, gc)
 	testutil.FailErr(t, "eval nudge", err)
-	if !res.Enforced || res.Decision == nil || res.Decision.Code != "COORDINATOR_UNGROUNDED_CLAIM" {
+	if !res.Enforced || res.Decision == nil || res.Decision.Code != policycode.CoordinatorUngroundedClaim {
 		t.Fatalf("got %#v", res)
 	}
 	if store.Get("s1", "COORDINATOR_UNGROUNDED_CLAIM", CounterBreaker) != 1 {
@@ -77,7 +78,7 @@ func TestPipelineBlockShortCircuitAndOnFire(t *testing.T) {
 		gc3.Counters.BreakerCount = 3
 		res3, err := p2.Evaluate(context.Background(), StagePostTurn, gc3)
 		testutil.FailErr(t, "eval block only", err)
-		if res3.Decision == nil || res3.Decision.Code != "COORDINATOR_GROUNDING_ESCALATED" {
+		if res3.Decision == nil || res3.Decision.Code != policycode.CoordinatorGroundingEscalated {
 			t.Fatalf("got %#v", res3)
 		}
 	}
@@ -160,14 +161,14 @@ func TestFactsReferencedDoesNotTreatStringLiteralsAsFacts(t *testing.T) {
 func TestRendererMapsEffects(t *testing.T) {
 	r := NewRenderer(stubFmt{}, stubFmt{})
 	rendered, err := r.Render(context.Background(), StagePreInvoke, &Decision{
-		Effect: EffectBlock, Code: "TOOL_ARGS_INVALID",
+		Effect: EffectBlock, Code: policycode.ToolArgsInvalid,
 	})
 	testutil.FailErr(t, "render", err)
 	if len(rendered) != 1 || rendered[0].Channel != ChannelToolReject || rendered[0].Text == "" {
 		t.Fatalf("got %#v", rendered)
 	}
 	rendered, err = r.Render(context.Background(), StagePostTurn, &Decision{
-		Effect: EffectBlock, Code: "TOOL_ARGS_INVALID",
+		Effect: EffectBlock, Code: policycode.ToolArgsInvalid,
 	})
 	testutil.FailErr(t, "render post", err)
 	if rendered[0].Channel != ChannelGroundingNudge {
@@ -175,7 +176,7 @@ func TestRendererMapsEffects(t *testing.T) {
 	}
 	rendered, err = r.Render(context.Background(), StagePostTool, &Decision{
 		Effect: EffectWarn,
-		Code:   "DOOM_LOOP_REPEAT_WARN",
+		Code:   policycode.DoomLoopRepeatWarn,
 	})
 	testutil.FailErr(t, "render warn", err)
 	if rendered[0].Channel != ChannelBanner {

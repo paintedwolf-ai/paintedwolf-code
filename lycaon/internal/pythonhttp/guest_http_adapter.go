@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -260,14 +261,14 @@ func httpStop(id string, err error) pythonruntime.TerminalStop {
 			stop.Redirects = slices.Clone(redirect.Hops)
 			stop.RedirectSecretReferences = redirect.References
 		}
-		stop.Reason = reject.Code
+		stop.Reason = reject.Code.String()
 		facts, valid := reject.HTTPFacts()
 		if valid {
 			stop.Port, stop.ControlledHeader = facts.Port, facts.ControlledHeader
 		} else {
 			stop.Reason = "Host refused the request with invalid HTTP refusal details"
 		}
-		if valid && reject.Code == "TOOL_ARGS_INVALID" {
+		if valid && reject.Code == policycode.ToolArgsInvalid {
 			stop.Reason = "The prepared request failed native HTTP argument validation"
 			if facts.BodyReason != "" {
 				stop.Reason = facts.BodyReason

@@ -8,8 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-const VerifyCommandUndeclaredCode = "VERIFY_COMMAND_UNDECLARED"
-
 // PrepareVerifyCall injects the declared command into a bare verification call.
 func PrepareVerifyCall(tool, declared string, args map[string]any) {
 	if tool != toolcontract.ToolVerify {

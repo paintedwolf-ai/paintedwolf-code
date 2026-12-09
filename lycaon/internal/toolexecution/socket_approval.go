@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"context"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 )
 
 func (e *Capabilities) awaitSocketCapabilities(
@@ -129,7 +129,7 @@ func (e *Capabilities) awaitSocketCapabilities(
 		return err
 	}
 	if !hitl.CheckpointAuthorizes(final) {
-		return isolationCheckpointReject(isolation.CodeSocketPathDenied, final)
+		return isolationCheckpointReject(policycode.SandboxSocketPathDenied, final)
 	}
 	approveCapabilitySecretPermission(ctx, tc, permission)
 	return nil

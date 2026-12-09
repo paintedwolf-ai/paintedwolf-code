@@ -2,6 +2,7 @@ package integration
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ func TestFormatPackReject(t *testing.T) {
 	rejectFmt := guidance.NewStaticRejectFormatter(cfg)
 
 	err := scan.FormatPackReject(&scan.PackReject{
-		Code: "SCAN_PACK_NO_HOST_ENGINE",
+		Code: policycode.ScanPackNoHostEngine,
 		Data: map[string]any{
 			"categories":       "lint",
 			"project_dir":      "/tmp/p",
@@ -52,12 +53,12 @@ func moduleHintConfig(t *testing.T) *guidance.HintConfig {
 
 func TestScanRefusalsRetainCodeAndDetailsWithoutFormatter(t *testing.T) {
 	for _, err := range []error{
-		scan.FormatPackReject(&scan.PackReject{Code: "SCAN_PACK_NO_HOST_ENGINE", Data: map[string]any{"count": 7}}, nil),
-		scan.FormatDrilldownReject(&scan.DrilldownReject{Code: "SCAN_NOT_FOUND", Data: map[string]any{"count": 7}}, nil),
+		scan.FormatPackReject(&scan.PackReject{Code: policycode.ScanPackNoHostEngine, Data: map[string]any{"count": 7}}, nil),
+		scan.FormatDrilldownReject(&scan.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"count": 7}}, nil),
 		scantoolapi.FormatCompareReject(&scan.CompareReject{Code: "SCAN_COMPARE_TOO_LARGE", Data: map[string]any{"count": 7}}, nil),
 	} {
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code == "" || reject.Data["count"] != 7 {
+		if !errors.As(err, &reject) || (reject.Code).IsZero() || reject.Data["count"] != 7 {
 			t.Fatalf("lost structured scan refusal: %#v / %v", reject, err)
 		}
 	}

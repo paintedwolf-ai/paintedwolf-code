@@ -2,6 +2,7 @@ package toolfeedback
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
@@ -46,10 +47,10 @@ func (failingRejectFormatter) Format(string, map[string]any) (string, error) {
 func TestRejectedOperationSurvivesFormatterFailure(t *testing.T) {
 	bp := stockBlockPlane(t)
 	bp.Renderer.Reject = failingRejectFormatter{}
-	reject := &toolrejection.ToolReject{Code: "GIT_SIGNING_UNSUPPORTED", Data: map[string]any{"reason": "signature unavailable"}}
+	reject := &toolrejection.ToolReject{Code: policycode.GitSigningUnsupported, Data: map[string]any{"reason": "signature unavailable"}}
 	err := bp.RejectObservation(t.Context(), "git_commit", "coordinator", nil, reject)
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal.Code() != reject.Code || toolrejection.AsToolReject(err) != reject {
+	if !ok || refusal.Code() != reject.Code.String() || toolrejection.AsToolReject(err) != reject {
 		t.Fatalf("formatter failure replaced original rejection: %v", err)
 	}
 }

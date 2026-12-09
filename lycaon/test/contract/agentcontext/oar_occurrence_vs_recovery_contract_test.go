@@ -13,8 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session"
@@ -60,7 +61,7 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 		t.Fatalf("expected SESSION_ASK_MODE_ACTIVE in Ask mode, got %v", askRefusal)
 	}
 	cmdOpAskErr := h.blockPlane.RejectObservation(askCtx, "edit", "coordinator", nil, &toolrejection.ToolReject{
-		Code: "TOOL_COMMAND_OPERATION", Data: map[string]any{"need": "edit"},
+		Code: policycode.ToolCommandOperation, Data: map[string]any{"need": "edit"},
 	})
 	cmdOpAskRef, ok := guidance.RefusalFromError(cmdOpAskErr)
 	if !ok || cmdOpAskRef.Code() != "TOOL_COMMAND_OPERATION" {
@@ -243,19 +244,19 @@ func TestSandboxPathRejectionRequiresConfirmedHumanActorForUserDeclinedCopy(t *t
 				"command":            "ls",
 				"snapshot_capture":   map[string]any{},
 				"capability_request": map[string]any{"write_root": outsideWrite},
-			}, isolation.CodeWriteRootDenied, actor.human, actor.comments, actor.resolvedBy == authzledger.ResolvedBySystemDeny)
+			}, policycode.SandboxWriteRootDenied, actor.human, actor.comments, actor.resolvedBy == authzledger.ResolvedBySystemDeny)
 
 			assertProductionPathCall(t, host, projectDir, "read_path", map[string]any{
 				"command":            "ls",
 				"snapshot_capture":   map[string]any{},
 				"capability_request": map[string]any{"read_path": keyPath},
-			}, isolation.CodeReadPathDenied, actor.human, actor.comments, actor.resolvedBy == authzledger.ResolvedBySystemDeny)
+			}, policycode.SandboxReadPathDenied, actor.human, actor.comments, actor.resolvedBy == authzledger.ResolvedBySystemDeny)
 
 			assertProductionPathCall(t, host, projectDir, "multi_read_path", map[string]any{
 				"command":            "ls",
 				"snapshot_capture":   map[string]any{},
 				"capability_request": map[string]any{"read_path": []any{keyPath, certPath}},
-			}, isolation.CodeReadPathDenied, actor.human, actor.comments, actor.resolvedBy == authzledger.ResolvedBySystemDeny)
+			}, policycode.SandboxReadPathDenied, actor.human, actor.comments, actor.resolvedBy == authzledger.ResolvedBySystemDeny)
 		})
 	}
 }
@@ -265,7 +266,7 @@ func assertProductionPathCall(
 	host *toolhost.Runtime,
 	projectDir, label string,
 	args map[string]any,
-	humanDeniedCode string,
+	humanDeniedCode policycode.Code,
 	wantHuman bool,
 	comments string,
 	refusedAutomatically bool,
@@ -289,11 +290,11 @@ func assertProductionPathCall(
 		t.Fatalf("%s Invoke err = %v, want curated guidance.Refusal", label, err)
 	}
 	rendered := refusal.Error() + "\n" + refusal.Copy["what"] + "\n" + refusal.Copy["cause"] + "\n" + refusal.Copy["fix"]
-	wantCode := isolation.CodeApprovalUnavailable
+	wantCode := policycode.SandboxApprovalUnavailable
 	if wantHuman {
 		wantCode = humanDeniedCode
 	}
-	if refusal.Code() != wantCode {
+	if refusal.Code() != wantCode.String() {
 		t.Fatalf("%s rejection code = %q, want %q", label, refusal.Code(), wantCode)
 	}
 	if reject := toolrejection.AsToolReject(err); reject == nil || (reject.Data["approval_refused_automatically"] == true) != refusedAutomatically {

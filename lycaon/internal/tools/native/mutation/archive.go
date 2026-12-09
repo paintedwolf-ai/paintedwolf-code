@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -40,7 +41,7 @@ func (b *archiveBudget) add(n int64) error {
 }
 
 func limitRefusal(id, unit string, maximum, observed int64) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": id, "resource_unit": unit, "maximum": maximum, "observed": observed}}
+	return &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": id, "resource_unit": unit, "maximum": maximum, "observed": observed}}
 }
 
 func (inv *invocation) createBudget() *archiveBudget {

@@ -96,7 +96,7 @@ func recoveryStopContextFromGuard(gc *oar.GuardContext, tr *toolrejection.ToolRe
 		}
 	}
 	return pythonevidence.RecoveryStopContext{
-		PolicyCode:            pythonruntime.StopCode(strings.TrimSpace(tr.Code)),
+		PolicyCode:            pythonruntime.StopCode(strings.TrimSpace(tr.Code.String())),
 		InitiatingTool:        gc.Invocation.Tool,
 		StageName:             stringFromMap(data, "stage_name"),
 		ChildOperation:        stringFromMap(data, "child_operation"),

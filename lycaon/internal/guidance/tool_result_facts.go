@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,7 +24,7 @@ type ToolResultFacts struct {
 	// The zero outcome resolves as completed.
 	Outcome api.ToolResultOutcome
 	// Codes retain feedback order, with a settled refusal first for card selection.
-	Codes []string
+	Codes []policycode.Code
 	// Feedback retains distinct observations; Codes is its unique code projection.
 	Feedback []api.ToolFeedback
 	// Confine is the post-invoke boundary observation.
@@ -83,7 +84,7 @@ func (f ToolResultFacts) PrimaryCode() string {
 	if len(f.Codes) == 0 {
 		return ""
 	}
-	return f.Codes[0]
+	return f.Codes[0].String()
 }
 
 // HasCode reports whether code was already raised against this result.
@@ -93,7 +94,7 @@ func (f ToolResultFacts) HasCode(code string) bool {
 		return false
 	}
 	for _, existing := range f.Codes {
-		if existing == code {
+		if existing.String() == code {
 			return true
 		}
 	}

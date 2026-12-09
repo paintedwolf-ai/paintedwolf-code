@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
@@ -235,8 +236,8 @@ func TestCoordinatorBatchPhaseToolGuard_packBoardInSynthesize(t *testing.T) {
 		guard.BatchTurnGuard{},
 		gc,
 	)
-	if !oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, guard.CoordinatorBatchWrongPhaseCode) {
-		t.Fatalf("want %s Decision for pack_board in synthesize", guard.CoordinatorBatchWrongPhaseCode)
+	if !oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.CoordinatorBatchWrongPhase.String()) {
+		t.Fatalf("want %s Decision for pack_board in synthesize", policycode.CoordinatorBatchWrongPhase)
 	}
 }
 

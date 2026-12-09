@@ -3,8 +3,9 @@ package inject
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -145,7 +146,7 @@ func newExecutionStateRow(result *api.ToolResult, age int, declared string) exec
 		row.rawCommand = declared
 	}
 	for _, feedback := range result.Feedback {
-		if feedback.Code == toolrejection.CommandNotFoundCode {
+		if feedback.Code == policycode.CommandNotFound.String() {
 			value, _ := feedback.Details["resolvable"].(string)
 			row.Resolvable = quotedExecutionValue(value)
 		}

@@ -67,7 +67,7 @@ func TestXargsBatchStatusesAndHostStops(t *testing.T) {
 	log = &batchLog{stop: "2"}
 	h.nested = log
 	r := h.run("xargs -n 1 echo", "1 2 3")
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "PERMISSION_DENIED" || r.err == nil {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode.String() != "PERMISSION_DENIED" || r.err == nil {
 		t.Fatalf("host stop: %+v %v", r.result, r.err)
 	}
 	if len(log.batches) != 2 || r.stdout != "echo|1\n" {

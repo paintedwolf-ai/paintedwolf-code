@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitcredential"
 	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // Profile selects hermetic vs network-capable invocation.
@@ -115,7 +116,7 @@ func (e *SigningUnsupportedError) Error() string {
 }
 
 // Code returns the structured reject code for tool/API mapping.
-func (e *SigningUnsupportedError) Code() string { return "GIT_SIGNING_UNSUPPORTED" }
+func (e *SigningUnsupportedError) Code() string { return policycode.GitSigningUnsupported.String() }
 
 // Run invokes the bundled git with neutralization and hermetic env.
 func Run(ctx context.Context, projectDir string, args []string, opts Opts) ([]byte, int, error) {

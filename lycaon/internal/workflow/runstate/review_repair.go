@@ -178,7 +178,7 @@ func ReviewDiagnosticIdentity(code string, details map[string]any) string {
 		if decodeDiagnosticRows(raw, &repairs) {
 			stable := make([]string, 0, len(repairs))
 			for _, repair := range repairs {
-				identity := ReviewDiagnosticIdentity(repair.Code, repair.Details)
+				identity := ReviewDiagnosticIdentity(repair.Code.String(), repair.Details)
 				if identity == "" {
 					return ""
 				}

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 
 	"context"
@@ -39,7 +40,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -262,7 +263,7 @@ func TestHTTPRequestWebPageCardPointsAtFetchURL(t *testing.T) {
 	sess := &api.Session{ID: "sess-web-page"}
 	args := map[string]any{"url": "https://docs.example.test/guide"}
 	raised := func() guidance.ToolResultFacts {
-		return guidance.ToolResultFacts{}.WithFeedback(toolrejection.HTTPRequestWebPageCode, map[string]any{
+		return guidance.ToolResultFacts{}.WithFeedback(policycode.HttpRequestWebPage.String(), map[string]any{
 			"host":         "docs.example.test",
 			"bytes":        "612480",
 			"content_type": "text/html; charset=utf-8",
@@ -281,7 +282,7 @@ func TestHTTPRequestWebPageCardPointsAtFetchURL(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}
 	}
-	if !facts.HasCode(toolrejection.HTTPRequestWebPageCode) {
+	if !facts.HasCode(policycode.HttpRequestWebPage.String()) {
 		t.Fatalf("facts = %#v, want the web page code", facts)
 	}
 
@@ -413,7 +414,7 @@ func TestHTTPRequestLoopbackOtherSessionCardAdvisesReportingToUser(t *testing.T)
 	sess := &api.Session{ID: "sess-loopback-other"}
 	args := map[string]any{"url": "http://127.0.0.1:8000/"}
 	detail := "Port 8000 is served by `python3 -m http.server 8000`, a background command in the chat 'Tic Tac Toe Game with AI' in the project 'Tic-Tac-Toe'."
-	raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.HTTPRequestLoopbackOtherSessionCode, map[string]any{
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.HttpRequestLoopbackOtherSession.String(), map[string]any{
 		"destination": "127.0.0.1:8000",
 		"port":        "8000",
 		"detail":      detail,
@@ -425,7 +426,7 @@ func TestHTTPRequestLoopbackOtherSessionCardAdvisesReportingToUser(t *testing.T)
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}
 	}
-	if !facts.HasCode(toolrejection.HTTPRequestLoopbackOtherSessionCode) {
-		t.Fatalf("facts = %#v, want %s", facts, toolrejection.HTTPRequestLoopbackOtherSessionCode)
+	if !facts.HasCode(policycode.HttpRequestLoopbackOtherSession.String()) {
+		t.Fatalf("facts = %#v, want %s", facts, policycode.HttpRequestLoopbackOtherSession)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -15,7 +16,7 @@ func (l *turnProjection) assertCoordinatorCompletion(ctx context.Context, sess *
 	if err := l.Closeout.Deps.AssertCompletion(ctx, sess); err != nil {
 		reject, ok := guidance.RefusalFromError(err)
 		if !ok {
-			reject = guidance.NewRefusal("", err.Error())
+			reject = guidance.NewRefusal(policycode.Code{}, err.Error())
 		}
 		_, retractErr := l.Closeout.Tools.retractRejectedAssistantTurn(ctx, sessionID, history, msg.ID, "", reject)
 		if retractErr == nil && errors.Is(err, guidance.ErrCloseoutNeedsRepairTurn) {

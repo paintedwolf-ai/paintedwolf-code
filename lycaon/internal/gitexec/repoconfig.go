@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const repoConfigAuditTimeout = 10 * time.Second
@@ -30,7 +31,7 @@ func (e *UnsafeRepoConfigError) Error() string {
 }
 
 // Code returns the structured reject code for tool/API mapping.
-func (e *UnsafeRepoConfigError) Code() string { return "GIT_REPO_CONFIG_UNSAFE" }
+func (e *UnsafeRepoConfigError) Code() string { return policycode.GitRepoConfigUnsafe.String() }
 
 // KeyList renders the offending keys for notice copy.
 func (e *UnsafeRepoConfigError) KeyList() string { return strings.Join(e.Keys, ", ") }

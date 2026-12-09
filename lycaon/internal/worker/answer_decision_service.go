@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strconv"
 	"strings"
@@ -11,10 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-const (
-	DecisionNotFoundCode = "DECISION_NOT_FOUND"
 )
 
 // AnswerDecisionService resolves worker decisions.
@@ -28,10 +25,6 @@ type AnswerDecisionService struct {
 		Take(sessionID, jobID string, req api.WorkerDecisionRequest) bool
 	}
 }
-
-// DecisionNotShownCode refuses an answer to a question the coordinator's
-// request did not show, or showed and already had answered.
-const DecisionNotShownCode = "DECISION_NOT_SHOWN"
 
 // AnswerDecisionResult identifies the resolved choice.
 type AnswerDecisionResult struct {
@@ -59,14 +52,14 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 		return AnswerDecisionResult{}, fmt.Errorf("answer decision not configured")
 	}
 	if jobID == "" {
-		return AnswerDecisionResult{}, s.reject(DecisionNotFoundCode, map[string]any{"worker": worker})
+		return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
 	}
 	if option == "" {
 		return AnswerDecisionResult{}, fmt.Errorf("answer is required")
 	}
 	task, ok := s.Queue.Get(jobID)
 	if !ok || task == nil {
-		return AnswerDecisionResult{}, s.reject(DecisionNotFoundCode, map[string]any{"worker": worker})
+		return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
 	}
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
 		return AnswerDecisionResult{}, fmt.Errorf("job %q belongs to another session", jobID)
@@ -80,10 +73,10 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 		return AnswerDecisionResult{}, fmt.Errorf("load decision: %w", err)
 	}
 	if !ok || dec.WorkerID != jobID {
-		return AnswerDecisionResult{}, s.reject(DecisionNotFoundCode, map[string]any{"worker": worker})
+		return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
 	}
 	if !s.Shown.Take(sessionID, jobID, dec) {
-		return AnswerDecisionResult{}, s.reject(DecisionNotShownCode, map[string]any{"worker": worker})
+		return AnswerDecisionResult{}, s.reject(policycode.DecisionNotShown, map[string]any{"worker": worker})
 	}
 	// An offered option is chosen by its text or number; any other answer is
 	// taken as written.
@@ -94,21 +87,21 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 	err = s.Resolver.Resolve(ctx, dec, DecisionAnswerMessage(chosen, resolvedBy))
 	if err != nil {
 		if errors.Is(err, errDecisionMissing) || errors.Is(err, errDecisionJobMismatch) {
-			return AnswerDecisionResult{}, s.reject(DecisionNotFoundCode, map[string]any{"worker": worker})
+			return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
 		}
 		if errors.Is(err, errDecisionChanged) {
-			return AnswerDecisionResult{}, s.reject("DECISION_CHANGED", map[string]any{"worker": worker})
+			return AnswerDecisionResult{}, s.reject(policycode.DecisionChanged, map[string]any{"worker": worker})
 		}
 		var stateErr *DecisionStateError
 		if errors.As(err, &stateErr) {
-			return AnswerDecisionResult{}, s.reject("DECISION_NOT_SUSPENDED", map[string]any{"worker": worker, "status": stateErr.Status})
+			return AnswerDecisionResult{}, s.reject(policycode.DecisionNotSuspended, map[string]any{"worker": worker, "status": stateErr.Status})
 		}
 		return AnswerDecisionResult{}, err
 	}
 	return AnswerDecisionResult{JobID: jobID, Option: chosen, ResolvedBy: resolvedBy}, nil
 }
 
-func (s *AnswerDecisionService) reject(code string, data map[string]any) error {
+func (s *AnswerDecisionService) reject(code policycode.Code, data map[string]any) error {
 	var formatter *guidance.StaticRejectFormatter
 	if s != nil {
 		formatter = s.Reject

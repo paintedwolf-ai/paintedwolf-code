@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"reflect"
 	"slices"
@@ -136,7 +137,7 @@ func TestCloseoutRepairToolUseFollowsTurnFinality(t *testing.T) {
 		wantTools bool
 	}{
 		{name: "no repair", wantTools: true},
-		{name: "citation repair", retained: guidance.RetainedCloseout{Active: true, Attempt: 1, ForcedBy: []string{guidance.InvestHandleNotObservedCode}}, wantTools: true},
+		{name: "citation repair", retained: guidance.RetainedCloseout{Active: true, Attempt: 1, ForcedBy: []string{policycode.InvestHandleNotObserved.String()}}, wantTools: true},
 		{name: "document repair", retained: document, wantTools: true},
 		{name: "document repair on the final turn", retained: document, final: true},
 	} {

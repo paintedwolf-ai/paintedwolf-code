@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func TestOwnerFailurePreservesTimeoutFacts(t *testing.T) {
 			Elapsed: 9 * time.Second, Deadline: deadline, Cause: context.DeadlineExceeded, CommandDeadline: command,
 		})
 		reject := toolrejection.OwnerFailure("git_status", "git", err)
-		if reject.Code != toolrejection.ToolOwnerFailedCode || reject.FailureClass != api.FailureClassOwnerError || reject.OwnerRef != "git" {
+		if reject.Code != policycode.ToolOwnerFailed || reject.FailureClass != api.FailureClassOwnerError || reject.OwnerRef != "git" {
 			t.Fatalf("failure identity = %+v", reject)
 		}
 		facts := reject.Data["timeout"].(map[string]any)

@@ -1,6 +1,7 @@
 package guard_test
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 
 	"context"
@@ -56,8 +57,8 @@ func TestEvaluateCoordinatorCloseoutGrounding_blocksUnobservedPath(t *testing.T)
 		context.Background(), ledger, sess, history, "implement_synthesis", report, evidence.CitationRoots{ProjectDir: root},
 	)
 	testutil.FailErr(t, "guard.EvaluateCoordinatorCloseoutGrounding failed", err)
-	if verdict.Code != guidance.SynthHandleNotInLegsCode {
-		t.Fatalf("code=%q want %q", verdict.Code, guidance.SynthHandleNotInLegsCode)
+	if verdict.Code != policycode.SynthHandleNotInLegs.String() {
+		t.Fatalf("code=%q want %q", verdict.Code, policycode.SynthHandleNotInLegs)
 	}
 	if verdict.Grounding == nil || verdict.Grounding.Traced {
 		t.Fatalf("grounding=%+v want traced=false", verdict.Grounding)
@@ -97,7 +98,7 @@ func TestEvaluateCoordinatorCloseoutGroundingURLMismatchRequiresRepair(t *testin
 		context.Background(), ledger, sess, history, "implement_synthesis", report, evidence.CitationRoots{ProjectDir: root},
 	)
 	testutil.FailErr(t, "guard.EvaluateCoordinatorCloseoutGrounding failed", err)
-	if verdict.Code != guidance.SynthURLNotObservedCode || len(verdict.UnobservedURLs) != 1 {
+	if verdict.Code != policycode.SynthUrlNotObserved.String() || len(verdict.UnobservedURLs) != 1 {
 		t.Fatalf("URL verdict = %+v want unobserved URL repair", verdict)
 	}
 	if verdict.Grounding == nil || verdict.Grounding.Traced {
@@ -164,8 +165,8 @@ func TestEvaluateCoordinatorCloseoutGrounding_investigateSurface(t *testing.T) {
 		context.Background(), ledger, sess, history, toolcontract.SurfaceImplementInvestigate, report, evidence.CitationRoots{ProjectDir: root},
 	)
 	testutil.FailErr(t, "guard.EvaluateCoordinatorCloseoutGrounding failed", err)
-	if verdict.Code != guidance.InvestHandleNotObservedCode {
-		t.Fatalf("code=%q want %q", verdict.Code, guidance.InvestHandleNotObservedCode)
+	if verdict.Code != policycode.InvestHandleNotObserved.String() {
+		t.Fatalf("code=%q want %q", verdict.Code, policycode.InvestHandleNotObserved)
 	}
 }
 
@@ -225,7 +226,7 @@ func TestFormatCloseoutGroundingReject_rendersFullCitationKick(t *testing.T) {
 		"coordinator-citation-grounding",
 		1,
 		3,
-		&oar.Decision{Code: guidance.InvestHandleNotObservedCode, Data: map[string]any{
+		&oar.Decision{Code: policycode.InvestHandleNotObserved, Data: map[string]any{
 			"offenders_sample":         "missing.go:1 (\"fabricated\")",
 			"offender_count":           1,
 			"observed_handles_sample":  "leg-a:list#1, leg-b:read#2",
@@ -276,7 +277,7 @@ func (investigateLedgerReader) WatchMatches(context.Context, string, time.Time) 
 // [OAR-COPY-1] Closeout retry combines the live retry header with frozen policy copy.
 func TestCloseoutGroundingKeepsFrozenCopy(t *testing.T) {
 	coordinatorRejectFmt(t)
-	d := &oar.Decision{Code: guidance.InvestHandleNotObservedCode, Copy: map[string]string{"what": "Observed 3 missing handles", "fix": "Keep {{ count }} literal"}, Data: map[string]any{"count": 99}}
+	d := &oar.Decision{Code: policycode.InvestHandleNotObserved, Copy: map[string]string{"what": "Observed 3 missing handles", "fix": "Keep {{ count }} literal"}, Data: map[string]any{"count": 99}}
 	text, err := guard.FormatCloseoutGroundingReject(t.Context(), nil, nil, "", 1, 3, d, "draft")
 	testutil.FailErr(t, "render frozen closeout retry", err)
 	if !strings.Contains(text, "Observed 3 missing handles") || !strings.Contains(text, "{{ count }}") {
@@ -324,9 +325,9 @@ func TestEvaluateCoordinatorCloseoutGrounding_passesPresentableArtifactFromLedge
 func TestCitationsRequiredRendersObservedHandlesWhenPathsAreEmpty(t *testing.T) {
 	t.Parallel()
 	rejectFmt := coordinatorRejectFmt(t)
-	for _, code := range []string{guidance.InvestCitationsRequiredCode, guidance.SynthCitationsRequiredCode} {
+	for _, code := range []string{policycode.InvestCitationsRequired.String(), policycode.SynthCitationsRequired.String()} {
 		surface := "implement_investigate"
-		if code == guidance.SynthCitationsRequiredCode {
+		if code == policycode.SynthCitationsRequired.String() {
 			surface = "implement_synthesis"
 		}
 		out, err := rejectFmt.Format(code, map[string]any{

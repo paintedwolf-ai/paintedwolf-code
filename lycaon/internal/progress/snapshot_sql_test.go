@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -42,7 +43,7 @@ func TestSQLProgressVersionAndSequenceSurviveReopenAndDetectStaleBasis(t *testin
 		Replace: []progress.RowSpec{{Label: "Stale replacement", State: progress.ProgressStatePending}},
 	}, progress.ApplyOptions{Basis: basis})
 	var stale *progress.MutationRejection
-	if !errors.As(err, &stale) || stale.Code != "PROGRESS_STALE_BASIS" {
+	if !errors.As(err, &stale) || stale.Code != policycode.ProgressStaleBasis {
 		t.Fatalf("stale replace result: %v", err)
 	}
 	current, err := reopened.Snapshot(t.Context(), "session")
@@ -70,7 +71,7 @@ func TestSQLProgressKeepsAtomicSnapshotOnRejectedOrCanceledUpdates(t *testing.T)
 		Update: []progress.UpdateRowSpec{{ID: "p99", State: &done}},
 	}, progress.ApplyOptions{})
 	var missing *progress.MutationRejection
-	if !errors.As(err, &missing) || missing.Code != "PROGRESS_ITEM_NOT_FOUND" {
+	if !errors.As(err, &missing) || missing.Code != policycode.ProgressItemNotFound {
 		t.Fatalf("unknown ID rejection: %v", err)
 	}
 	after, err := store.Snapshot(t.Context(), "session")

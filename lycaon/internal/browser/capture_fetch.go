@@ -16,6 +16,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browser/designkit"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // StaticOrigin is the synthetic HTTP origin for project captures.
@@ -64,7 +65,7 @@ func AttachCaptureFetch(ctx context.Context, page *rod.Page, root string, routes
 		origin = StaticOrigin
 	}
 	if page == nil {
-		return nil, browserengine.Reject("CAPTURE_SERVE_FAILED", map[string]any{"reason": "nil_page"})
+		return nil, browserengine.Reject(policycode.CaptureServeFailed, map[string]any{"reason": "nil_page"})
 	}
 	fetchCtx, cancel := context.WithCancel(page.GetContext())
 	stopRequest := context.AfterFunc(ctx, cancel)
@@ -79,7 +80,7 @@ func AttachCaptureFetch(ctx context.Context, page *rod.Page, root string, routes
 	enable := proto.FetchEnable{Patterns: []*proto.FetchRequestPattern{{URLPattern: "*", RequestStage: proto.FetchRequestStageRequest}}}
 	if err := enable.Call(m.page); err != nil {
 		cancel()
-		return nil, browserengine.Reject("CAPTURE_SERVE_FAILED", map[string]any{"reason": "fetch_enable", "detail": err.Error()})
+		return nil, browserengine.Reject(policycode.CaptureServeFailed, map[string]any{"reason": "fetch_enable", "detail": err.Error()})
 	}
 	go m.page.EachEvent(func(e *proto.FetchRequestPaused) {
 		go m.answer(e)
@@ -316,24 +317,24 @@ func JoinStaticEntry(entry string) (string, error) {
 		return StaticOrigin, nil
 	}
 	if strings.Contains(raw, "://") || strings.HasPrefix(raw, "//") {
-		return "", browserengine.Reject("CAPTURE_TARGET_INVALID", map[string]any{"reason": "path_not_relative", "path": entry})
+		return "", browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "path_not_relative", "path": entry})
 	}
 	if strings.ContainsAny(raw, "?#") {
-		return "", browserengine.Reject("CAPTURE_TARGET_INVALID", map[string]any{"reason": "path_query_fragment", "path": entry})
+		return "", browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "path_query_fragment", "path": entry})
 	}
 	for _, seg := range strings.Split(raw, "/") {
 		if seg == ".." {
-			return "", browserengine.Reject("CAPTURE_TARGET_INVALID", map[string]any{"reason": "path_escape", "path": entry})
+			return "", browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "path_escape", "path": entry})
 		}
 	}
 	cleaned := path.Clean("/" + strings.TrimPrefix(raw, "/"))
 	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", browserengine.Reject("CAPTURE_TARGET_INVALID", map[string]any{"reason": "path_escape", "path": entry})
+		return "", browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "path_escape", "path": entry})
 	}
 	keepSlash := strings.HasSuffix(raw, "/") && cleaned != "/"
 	u, err := url.Parse(StaticOrigin)
 	if err != nil {
-		return "", browserengine.Reject("CAPTURE_SERVE_FAILED", map[string]any{"reason": "static_origin", "detail": err.Error()})
+		return "", browserengine.Reject(policycode.CaptureServeFailed, map[string]any{"reason": "static_origin", "detail": err.Error()})
 	}
 	u.Path = cleaned
 	if keepSlash && !strings.HasSuffix(u.Path, "/") {
@@ -348,11 +349,11 @@ func JoinStaticEntry(entry string) (string, error) {
 func PrepareStaticRoot(root string) (string, error) {
 	abs, err := filepath.Abs(strings.TrimSpace(root))
 	if err != nil {
-		return "", browserengine.Reject("CAPTURE_PROJECT_DIR_INVALID", map[string]any{"path": root, "reason": "abs"})
+		return "", browserengine.Reject(policycode.CaptureProjectDirInvalid, map[string]any{"path": root, "reason": "abs"})
 	}
 	fi, err := os.Stat(abs)
 	if err != nil || !fi.IsDir() {
-		return "", browserengine.Reject("CAPTURE_PROJECT_DIR_MISSING", map[string]any{"path": abs})
+		return "", browserengine.Reject(policycode.CaptureProjectDirMissing, map[string]any{"path": abs})
 	}
 	if canon, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = canon
@@ -417,7 +418,7 @@ func requireStaticEntry(root, entry, navURL string, routes []RouteRule) error {
 	}
 	u, err := url.Parse(navURL)
 	if err != nil {
-		return browserengine.Reject("CAPTURE_TARGET_INVALID", map[string]any{"reason": "bad_url", "url": navURL})
+		return browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "bad_url", "url": navURL})
 	}
 	if len(routes) > 0 {
 		if rule, _, ok := newRouteTable(routes).match(http.MethodGet, u); ok && rule.answers() {
@@ -427,7 +428,7 @@ func requireStaticEntry(root, entry, navURL string, routes []RouteRule) error {
 	if _, ok := resolveStaticFile(root, u.EscapedPath()); ok {
 		return nil
 	}
-	return browserengine.Reject("CAPTURE_STATIC_ENTRY_MISSING", map[string]any{
+	return browserengine.Reject(policycode.CaptureStaticEntryMissing, map[string]any{
 		"path":           root,
 		"entry":          missingStaticEntryPath(root, entry, u.EscapedPath()),
 		"navigation_url": navURL,

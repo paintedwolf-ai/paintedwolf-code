@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -19,8 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -155,18 +155,18 @@ func TestSourceAnalysisFailureAnnotatesPartialResult(t *testing.T) {
 	failure := &tsparse.Failure{Reason: "timeout", Language: "swift", TimeoutMS: 5000, ElapsedMS: 5001, SourceBytes: 6236, ParsedBytes: 4000}
 	data := failure.Facts("source")
 	data["path"], data["parse_failure_count"], data["parse_paths"] = "Level.swift", 1, []string{"Level.swift"}
-	raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.SourceAnalysisUnavailableCode, data, &api.FeedbackSubject{Kind: "path", ID: "Level.swift"})
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SourceAnalysisUnavailable.String(), data, &api.FeedbackSubject{Kind: "path", ID: "Level.swift"})
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", map[string]any{"pattern": "spawn($A)", "structural": true}, "partial matches", 1, raised)
 	for _, want := range []string{"partial matches", "Code: SOURCE_ANALYSIS_UNAVAILABLE", "Level.swift", "timeout", "5000"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("feedback missing %q: %s", want, out)
 		}
 	}
-	if !facts.HasCode(toolrejection.SourceAnalysisUnavailableCode) {
+	if !facts.HasCode(policycode.SourceAnalysisUnavailable.String()) {
 		t.Fatalf("feedback code missing: %+v", facts)
 	}
 	plain, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", map[string]any{"pattern": "spawn"}, "no matches", 1, guidance.ToolResultFacts{})
-	if strings.Contains(plain, toolrejection.SourceAnalysisUnavailableCode) {
+	if strings.Contains(plain, policycode.SourceAnalysisUnavailable.String()) {
 		t.Fatalf("invented parser failure: %s", plain)
 	}
 }
@@ -178,8 +178,8 @@ func TestSyntaxOverrideFeedbackRecordsExplicitChoice(t *testing.T) {
 		"path": "a.swift", "paths": []string{"a.swift"},
 		"syntax_override_reason": "the language compiler accepts this file",
 	}
-	raised := guidance.ToolResultFacts{}.WithFeedback(tools.SyntaxCheckOverriddenCode, data, &api.FeedbackSubject{Kind: "path", ID: "a.swift"})
-	raised = raised.WithFeedback(tools.SyntaxCheckOverriddenCode, map[string]any{
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SyntaxCheckOverridden.String(), data, &api.FeedbackSubject{Kind: "path", ID: "a.swift"})
+	raised = raised.WithFeedback(policycode.SyntaxCheckOverridden.String(), map[string]any{
 		"paths": []string{"b.swift"}, "syntax_override_reason": data["syntax_override_reason"],
 	}, &api.FeedbackSubject{Kind: "path", ID: "b.swift"})
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write", map[string]any{"path": "a.swift"}, "write completed", 1, raised)
@@ -188,7 +188,7 @@ func TestSyntaxOverrideFeedbackRecordsExplicitChoice(t *testing.T) {
 			t.Fatalf("override feedback missing %q: %s", want, out)
 		}
 	}
-	if !facts.HasCode(tools.SyntaxCheckOverriddenCode) {
+	if !facts.HasCode(policycode.SyntaxCheckOverridden.String()) {
 		t.Fatalf("override code missing: %+v", facts)
 	}
 }

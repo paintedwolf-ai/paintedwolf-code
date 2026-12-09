@@ -2,6 +2,7 @@ package scan
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"strings"
 	"testing"
@@ -171,27 +172,27 @@ func TestCompareRejectsIncompatibleAuthorities(t *testing.T) {
 		wantCode  string
 	}{
 		{
-			name: "scanner", wantCode: CompareRejectScannerMismatch,
+			name: "scanner", wantCode: policycode.ScanCompareScannerMismatch.String(),
 			mutateNew: func(scan *api.CodeScan) {
 				scan.ScannerID = "secrets"
 				scan.ExecutionManifest.ScannerID = "secrets"
 			},
 		},
 		{
-			name: "fingerprint scheme", wantCode: CompareRejectFingerprintScheme,
+			name: "fingerprint scheme", wantCode: policycode.ScanCompareFingerprintSchemeMismatch.String(),
 			mutateNew: func(scan *api.CodeScan) {
 				scan.FingerprintScheme = "other-scheme"
 				scan.ExecutionManifest.FingerprintScheme = "other-scheme"
 			},
 		},
 		{
-			name: "definition", wantCode: CompareRejectDefinitionMismatch,
+			name: "definition", wantCode: policycode.ScanCompareDefinitionMismatch.String(),
 			mutateNew: func(scan *api.CodeScan) {
 				scan.ExecutionFingerprint = strings.Repeat("c", 64)
 			},
 		},
 		{
-			name: "coverage", wantCode: CompareRejectCoverageIncomplete,
+			name: "coverage", wantCode: policycode.ScanCompareCoverageIncomplete.String(),
 			mutateNew: func(scan *api.CodeScan) {
 				scan.SourceCaptureQuality = "observed"
 			},
@@ -215,7 +216,7 @@ func TestCompareRejectsIncompatibleAuthorities(t *testing.T) {
 
 			_, err := (&CoordinatorImpl{reads: store.Reads, runs: store.Runs, findings: store.Findings}).Compare(t.Context(), oldScan.ID, newScan.ID)
 			var reject *CompareReject
-			if !errors.As(err, &reject) || reject.Code != tc.wantCode {
+			if !errors.As(err, &reject) || reject.Code.String() != tc.wantCode {
 				t.Fatalf("compare error = %v, want %s", err, tc.wantCode)
 			}
 		})

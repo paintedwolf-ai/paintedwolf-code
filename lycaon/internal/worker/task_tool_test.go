@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -154,7 +155,7 @@ func TestTaskToolFreshDispatchRequiresAgentType(t *testing.T) {
 		"brief": taskBrief("new work"),
 	}, toolContext("p", dir))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("err = %v want TOOL_ARGS_INVALID", err)
 	}
 	reason, _ := reject.Data["reason"].(string)
@@ -175,7 +176,7 @@ func TestTaskToolCapsAggregateBriefText(t *testing.T) {
 		},
 	}, toolContext("parent-1", dir))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
 		t.Fatalf("err = %v want aggregate brief cap reject", err)
 	}
 }

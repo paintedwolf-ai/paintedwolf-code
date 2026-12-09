@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -142,7 +143,7 @@ func (ft *CommandFailureTracker) begin(sessionID, approach, command string, obse
 	if state.LastApproach == approach && state.Count >= 3 {
 		known := state.Source.known() && current.known()
 		if !known || state.Source == current {
-			return nil, &toolrejection.ToolReject{Code: "COMMAND_FAILURE_LOOP", Data: map[string]any{
+			return nil, &toolrejection.ToolReject{Code: policycode.CommandFailureLoop, Data: map[string]any{
 				"command": command, "count": state.Count, "failure_source_unchanged": known,
 			}}
 		}

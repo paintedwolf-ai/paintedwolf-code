@@ -11,9 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/gitcmd"
@@ -62,7 +63,7 @@ func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 }
 
 func (f *gitProgramFixture) warned() bool {
-	return f.out.Facts.HasCode(toolrejection.GitNoRepositoryOnWriteLegCode)
+	return f.out.Facts.HasCode(policycode.GitNoRepositoryOnWriteLeg.String())
 }
 
 func runGitProgram(t *testing.T, f *gitProgramFixture, source string) command.ProgramOutcome {
@@ -120,7 +121,7 @@ func TestACOP01ManyReadsInOneProgramStateOneWarning(t *testing.T) {
 	runGitProgram(t, f, "git status; git log; git diff -- a.go")
 	count := 0
 	for _, feedback := range f.out.Facts.Feedback {
-		if feedback.Code == toolrejection.GitNoRepositoryOnWriteLegCode {
+		if feedback.Code == policycode.GitNoRepositoryOnWriteLeg.String() {
 			count++
 		}
 	}
@@ -141,7 +142,7 @@ func TestACOP01ConcurrentReadsStateOneWarning(t *testing.T) {
 			}
 			count := 0
 			for _, feedback := range f.out.Facts.Feedback {
-				if feedback.Code == toolrejection.GitNoRepositoryOnWriteLegCode {
+				if feedback.Code == policycode.GitNoRepositoryOnWriteLeg.String() {
 					count++
 				}
 			}

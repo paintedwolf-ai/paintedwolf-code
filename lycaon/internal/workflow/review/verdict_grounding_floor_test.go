@@ -2,6 +2,7 @@ package review_test
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"testing"
 
@@ -63,7 +64,7 @@ func TestRecordReviewLoopVerdictGroundingFloor(t *testing.T) {
 			t.Fatalf("audit inputs = %+v urls=%v", got, urls)
 		}
 		return guidance.VerdictGroundingEval{
-			Code:             guidance.VerdictReviewerUncitedCode,
+			Code:             policycode.SubmitVerdictReviewerUncited,
 			UncitedReviewers: []string{"skeptic"},
 		}, nil
 	}
@@ -72,7 +73,7 @@ func TestRecordReviewLoopVerdictGroundingFloor(t *testing.T) {
 	if out.Valid || out.Terminal {
 		t.Fatalf("outcome = %+v want invalid, non-terminal", out)
 	}
-	if out.GroundingCode != guidance.VerdictReviewerUncitedCode || len(out.UncitedReviewers) != 1 {
+	if out.GroundingCode.String() != policycode.SubmitVerdictReviewerUncited.String() || len(out.UncitedReviewers) != 1 {
 		t.Fatalf("grounding reject = %q uncited=%v", out.GroundingCode, out.UncitedReviewers)
 	}
 

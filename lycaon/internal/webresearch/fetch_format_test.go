@@ -3,6 +3,7 @@ package webresearch
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
@@ -188,7 +189,7 @@ func TestFetchURLToolRejectsIncompleteRange(t *testing.T) {
 		URL: "https://example.com/docs", Offset: 2,
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("err = %#v want TOOL_ARGS_INVALID", err)
 	}
 }

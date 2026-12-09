@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -187,7 +188,7 @@ func stateGitNoRepository(e *programEvaluation) {
 	if out == nil || missed == nil || !missed.Load() {
 		return
 	}
-	out.Facts = out.Facts.WithFeedback(toolrejection.GitNoRepositoryOnWriteLegCode, nil, nil)
+	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg.String(), nil, nil)
 }
 
 // parkProgram ends the call's turn on the session's wait lease. The program
@@ -364,7 +365,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 		outcome.Status = *status
 	}
 	if outcome.StopCode == "" && outcome.State != "completed" {
-		outcome.StopCode = toolrejection.ToolOwnerInterruptedCode
+		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
 	}
 	content, err := surveyjson.Marshal(outcome)
 	return string(content), err
@@ -378,8 +379,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	result, evalErr := r.Supervisor.RunProgram(ctx, run.root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
 		var err error
 		evaluated, err = r.Evaluate(ctx, e.plan, e.ports)
-		if err != nil && evaluated.Stop != nil && evaluated.Stop.Kind == commandprogram.StopOwner && evaluated.Stop.Result.StopCode == "" {
-			evaluated.Stop.Result.StopCode = toolrejection.ToolOwnerFailedCode
+		if err != nil && evaluated.Stop != nil && evaluated.Stop.Kind == commandprogram.StopOwner && (evaluated.Stop.Result.StopCode).IsZero() {
+			evaluated.Stop.Result.StopCode = policycode.ToolOwnerFailed
 			err = toolrejection.OwnerFailure(run.tool, run.tool, errors.New("the host could not complete command evaluation"))
 		}
 		return evaluatedResult(evaluated), err
@@ -501,6 +502,6 @@ func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resol
 	run.SourceRevision, run.SourceRootDigest = identity.Revision, identity.Root
 	tc.Effects.Out.SourceRun = run
 	if tc.Execution.VerificationCheck && verdict == api.SourceVerdictUnverifiable {
-		tc.Effects.Out.Facts = guidance.ToolResultFacts{}.WithCode(toolrejection.VerifyUnverifiableCode).Merge(tc.Effects.Out.Facts)
+		tc.Effects.Out.Facts = guidance.ToolResultFacts{}.WithCode(policycode.VerifyUnverifiable.String()).Merge(tc.Effects.Out.Facts)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -49,10 +50,10 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 		wantCode  string
 		wantCard  bool
 	}{
-		{name: "no approval gate", noGate: true, preflight: allow, wantCode: isolation.CodeApprovalUnavailable},
+		{name: "no approval gate", noGate: true, preflight: allow, wantCode: policycode.SandboxApprovalUnavailable.String()},
 		{name: "enforcement block", result: &hitl.ApprovalResult{Denied: true, DenyCode: "SANDBOX_READ_DENIED"}, preflight: allow, wantCode: "SANDBOX_READ_DENIED"},
 		{name: "declined card", result: &hitl.ApprovalResult{Decision: ask}, preflight: allow, wantCard: true, wantCode: "*"},
-		{name: "protected read declined", result: &hitl.ApprovalResult{}, preflight: decline, wantCode: isolation.CodeReadPathDenied},
+		{name: "protected read declined", result: &hitl.ApprovalResult{}, preflight: decline, wantCode: policycode.SandboxReadPathDenied.String()},
 		{name: "allowed", result: &hitl.ApprovalResult{}, preflight: allow},
 	}
 	for _, tc := range cases {
@@ -83,7 +84,7 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 			}
 			if tc.wantCode != "" {
 				var reject *toolrejection.ToolReject
-				if err == nil || (tc.wantCode != "*" && (!errors.As(err, &reject) || reject.Code != tc.wantCode)) {
+				if err == nil || (tc.wantCode != "*" && (!errors.As(err, &reject) || reject.Code.String() != tc.wantCode)) {
 					t.Fatalf("review error = %v, want %s", err, tc.wantCode)
 				}
 				if slices.Contains(got.Files.SessionReadPaths, path) || len(got.Files.ApprovedFileAccess) != 0 {

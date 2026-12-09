@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
@@ -16,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -164,7 +165,7 @@ func TestSQLStoreDraftVersionsUnknownSlotEmpty(t *testing.T) {
 func TestEditorConfigMismatchCardAnnotatesTheLandedWrite(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-editorconfig"}
-	raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.EditorConfigMismatchCode, map[string]any{
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.EditorconfigMismatch.String(), map[string]any{
 		"path":               "tests/test_image.py",
 		"editorconfig_rules": []string{"trim_trailing_whitespace", "indent_style"},
 		"editorconfig_lines": "tests/test_image.py:16,28 trim_trailing_whitespace; tests/test_image.py:16,28 indent_style",
@@ -182,7 +183,7 @@ func TestEditorConfigMismatchCardAnnotatesTheLandedWrite(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}
 	}
-	if !facts.HasCode(toolrejection.EditorConfigMismatchCode) {
+	if !facts.HasCode(policycode.EditorconfigMismatch.String()) {
 		t.Fatalf("facts = %#v, want the mismatch code", facts)
 	}
 
@@ -242,8 +243,8 @@ func TestValidateStackedBaseMissingOverlayRejects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if r.Code != workeradmission.OverlayBaseMissingCode {
-		t.Fatalf("code=%q want %q", r.Code, workeradmission.OverlayBaseMissingCode)
+	if r.Code != policycode.OverlayBaseMissing.String() {
+		t.Fatalf("code=%q want %q", r.Code, policycode.OverlayBaseMissing)
 	}
 }
 
@@ -258,8 +259,8 @@ func TestValidateStackedBaseWrongSessionRejects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if r.Code != workeradmission.OverlayBaseMissingCode {
-		t.Fatalf("code=%q want %q (wrong-session must reject as missing)", r.Code, workeradmission.OverlayBaseMissingCode)
+	if r.Code != policycode.OverlayBaseMissing.String() {
+		t.Fatalf("code=%q want %q (wrong-session must reject as missing)", r.Code, policycode.OverlayBaseMissing)
 	}
 	if r.Data["reason"] != "wrong_parent_session" {
 		t.Fatalf("reason=%v want wrong_parent_session", r.Data["reason"])
@@ -281,8 +282,8 @@ func TestValidateStackedBaseReadScopeRejects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	if r.Code != workeradmission.OverlayBaseMissingCode || r.Data["reason"] != "base_is_read_scope" {
-		t.Fatalf("got code=%q reason=%v; want %s base_is_read_scope", r.Code, r.Data["reason"], workeradmission.OverlayBaseMissingCode)
+	if r.Code != policycode.OverlayBaseMissing.String() || r.Data["reason"] != "base_is_read_scope" {
+		t.Fatalf("got code=%q reason=%v; want %s base_is_read_scope", r.Code, r.Data["reason"], policycode.OverlayBaseMissing)
 	}
 }
 
@@ -318,8 +319,8 @@ func TestValidateStackedBaseTerminalRejects(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected err: %v", err)
 			}
-			if r.Code != workeradmission.OverlayBaseNotPendingCode {
-				t.Fatalf("status=%s got code=%q want %q", status, r.Code, workeradmission.OverlayBaseNotPendingCode)
+			if r.Code != policycode.OverlayBaseNotPending.String() {
+				t.Fatalf("status=%s got code=%q want %q", status, r.Code, policycode.OverlayBaseNotPending)
 			}
 		})
 	}
@@ -352,7 +353,7 @@ func TestValidateStackedBaseRefusesARunningWorker(t *testing.T) {
 		context.Background(), lister, "sess-1", "/p",
 		api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"x"}, BaseOverlayID: "ov-running"},
 	)
-	if err != nil || r.Code != workeradmission.OverlayBaseNotPendingCode || r.Data["reason"] != "base_still_running" {
+	if err != nil || r.Code != policycode.OverlayBaseNotPending.String() || r.Data["reason"] != "base_still_running" {
 		t.Fatalf("running base must refuse; got code=%q data=%v err=%v", r.Code, r.Data, err)
 	}
 }

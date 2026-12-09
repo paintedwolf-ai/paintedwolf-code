@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -92,7 +93,7 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	expanded, releaseExpanded, err := toolcontract.NewReviewedOperationInputs(t.Context(), progressMemory(t), map[string]any{"path": "input"})
 	testutil.FailErr(t, "freeze extra child inputs", err)
 	defer releaseExpanded()
-	if err := f.recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{ParentReceiptID: f.parent, Invocation: extraIn, Definition: def, ArgumentsReference: "output:extra", ExpandedInputs: expanded, Canonical: "grep input"}); err == nil || toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != "COMMAND_LIMIT_EXCEEDED" {
+	if err := f.recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{ParentReceiptID: f.parent, Invocation: extraIn, Definition: def, ArgumentsReference: "output:extra", ExpandedInputs: expanded, Canonical: "grep input"}); err == nil || toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != policycode.CommandLimitExceeded {
 		t.Fatalf("PrepareChild limit refusal = %v", err)
 	}
 
@@ -146,7 +147,7 @@ func TestProgramApprovalWaitDenialAndHeldVersionFaults(t *testing.T) {
 	staleRefused := toolcontract.ProducerResult{
 		Status:          1,
 		Terminal:        toolcontract.ProducerRefused,
-		StopCode:        "TEXT_WRITE_CONFLICT",
+		StopCode:        policycode.TextWriteConflict,
 		EffectCertainty: toolcontract.NoEffect,
 		Evidence:        toolcontract.OperationEvidence{Owner: "filesystem", Kind: "refusal", HeldVersionID: "held-ver-7"},
 	}

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -25,7 +26,7 @@ func SubstitutionDepth(ctx context.Context) int {
 func (e *WordExpander) processSubstitute(r *expansionRun, part commandsurface.SubstitutionPart) (*ProcessSubstitution, error) {
 	port, ok := e.substitutions.(processSubstitutionPort)
 	if !ok {
-		return nil, &ExpansionError{Code: codeSyntaxUnsupported, Span: part.Span, Expected: "a process substitution port"}
+		return nil, &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: part.Span, Expected: "a process substitution port"}
 	}
 	depth := SubstitutionDepth(r.ctx) + 1
 	if int64(depth) > e.limits.substitutionDepth {
@@ -55,7 +56,7 @@ func (e *WordExpander) substitute(ctx context.Context, r *expansionRun, part com
 	if err != nil {
 		return "", &SubstitutionError{Node: part.ID, Span: part.Span, Result: result, Cause: err}
 	}
-	if result.Terminal != toolcontract.ProducerCompleted || result.StopCode != "" {
+	if result.Terminal != toolcontract.ProducerCompleted || !(result.StopCode).IsZero() {
 		return "", &SubstitutionError{Node: part.ID, Span: part.Span, Result: result}
 	}
 	text := output.trimmed()

@@ -2,6 +2,7 @@ package toolexecution_test
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"path/filepath"
 	"testing"
@@ -71,7 +72,7 @@ func TestExecutorPolicyBlockEmitsToolDenied(t *testing.T) {
 	}
 	exec := toolexecution.NewExecutor(stubPolicy{decision: &platform.PolicyDecision{
 		Blocked:     true,
-		RejectCode:  "TOOL_PROFILE_DENIED",
+		RejectCode:  policycode.ToolProfileDenied,
 		BlockReason: "TOOL_PROFILE_DENIED",
 	}}, reg, "implement")
 	exec.Approvals.SetAuthzRecorder(rec)

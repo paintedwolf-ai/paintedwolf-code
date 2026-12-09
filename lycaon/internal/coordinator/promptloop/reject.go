@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -184,14 +185,14 @@ func withToolOccurrenceContext(ctx context.Context, sess *api.Session, toolCtx t
 }
 
 // Intrinsic refusals retain occurrence identity and the offered recovery surface.
-func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Session, tc api.ToolCall, toolCtx tools.ToolContext, code string, data map[string]any) *guidance.Refusal {
+func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Session, tc api.ToolCall, toolCtx tools.ToolContext, code policycode.Code, data map[string]any) *guidance.Refusal {
 	ctx, reach := withToolOccurrenceContext(ctx, sess, toolCtx)
 	data = maps.Clone(data)
 	if data == nil {
 		data = map[string]any{}
 	}
 	data["tool"], data["profile"], data["turn_surface"] = tc.Name, toolCtx.Identity.Agent, toolCtx.Turn.TurnSurfaceID
-	if code == "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+	if code == policycode.CoordinatorOrchestrateWriteDenied {
 		data["workers_in_flight"] = toolCtx.Turn.WorkersInFlight
 		data["results_pending"] = toolCtx.Turn.ResultsPending
 		data["direct_work_returns"] = toolCtx.Turn.DirectWorkReturns
@@ -199,7 +200,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 			data["can_task"] = reach.Status("task") == toolreach.Callable
 		}
 	}
-	if code == "TOOL_NOT_OFFERED" {
+	if code == policycode.ToolNotOffered {
 		route := oar.RouteTool(reach, tc.Name)
 		data["tool_loadable"] = route.Status == toolreach.Loadable
 		data["tool_retired_to_content"] = toolRetiredToPublishedText(sess, tc.Name, toolCtx.Turn.TurnSurfaceID)
@@ -222,11 +223,11 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 		data["tool_discovery_available"] = tools.ToolOffered(ctx, "request_tools") && len(toolCtx.Turn.TurnToolPlan.DeferredNames()) > 0
 	}
 	tr := &toolrejection.ToolReject{Code: code, FailureClass: api.FailureClassPolicyRejection, Data: data}
-	if code == "TOOL_NOT_OFFERED" && data["tool_loadable"] == false && data["tool_discovery_available"] == true && data["tool_retired_to_content"] == false {
+	if code == policycode.ToolNotOffered && data["tool_loadable"] == false && data["tool_discovery_available"] == true && data["tool_retired_to_content"] == false {
 		tr = toolrejection.CompleteFailureMetadata(tr, tc.Name, "")
 		l.addToolDiscovery(ctx, sess.ID, toolCtx, data)
 	}
-	if code == toolrejection.ToolOwnerFailedCode {
+	if code.String() == policycode.ToolOwnerFailed.String() {
 		tr.FailureClass = api.FailureClassOwnerError
 		tr.Data["reason"] = "tool definition unavailable"
 	}
@@ -268,7 +269,7 @@ func (l *toolInvocations) curateToolRejectOccurrence(
 		}
 	}
 	if strings.TrimSpace(curated.FailureClass) == "" {
-		if curated.Code == toolrejection.ToolOwnerFailedCode {
+		if curated.Code == policycode.ToolOwnerFailed {
 			curated.FailureClass = api.FailureClassOwnerError
 		} else {
 			curated.FailureClass = api.FailureClassHostRejection
@@ -294,9 +295,9 @@ func toolRetiredToPublishedText(sess *api.Session, tool, surfaceID string) bool 
 }
 
 // toolReject renders a refusal with a structured code.
-func (l *toolInvocations) toolReject(code string, data map[string]any) *guidance.Refusal {
+func (l *toolInvocations) toolReject(code policycode.Code, data map[string]any) *guidance.Refusal {
 	if l.Closeout.Deps.RejectFmt != nil {
-		if formatted, err := l.Closeout.Deps.RejectFmt.Format(code, data); err == nil && strings.TrimSpace(formatted) != "" {
+		if formatted, err := l.Closeout.Deps.RejectFmt.Format(code.String(), data); err == nil && strings.TrimSpace(formatted) != "" {
 			return guidance.NewRefusal(code, formatted).WithDetails(data, nil)
 		}
 	}

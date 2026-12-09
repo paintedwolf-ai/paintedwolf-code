@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"sort"
@@ -179,7 +180,7 @@ func patternNoMaterialReject(ctx context.Context, g *summaryPatterns, paths []st
 			data["sample_identifiers"] = strings.Join(samples, ", ")
 		}
 	}
-	return &toolrejection.ToolReject{Code: "SUMMARIZE_NO_MATERIAL", Data: data}
+	return &toolrejection.ToolReject{Code: policycode.SummarizeNoMaterial, Data: data}
 }
 
 func (g *summaryPatterns) sampleOutlineIdentifiers(ctx context.Context, display string, max int) []string {

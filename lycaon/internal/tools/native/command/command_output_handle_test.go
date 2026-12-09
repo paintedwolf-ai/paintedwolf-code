@@ -1,6 +1,7 @@
 package command
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
@@ -11,7 +12,7 @@ func TestMissingCommandHandleRejectNoLiveJob(t *testing.T) {
 	reg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	err := missingCommandHandleReject(reg, "sess", "command-1")
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_OUTPUT_NO_LIVE_JOB" {
+	if tr == nil || tr.Code != policycode.CommandOutputNoLiveJob {
 		t.Fatalf("got %v", err)
 	}
 	if got, _ := tr.Data["handle"].(string); got != "command-1" {
@@ -22,7 +23,7 @@ func TestMissingCommandHandleRejectNoLiveJob(t *testing.T) {
 func TestMissingCommandHandleRejectNilRegistry(t *testing.T) {
 	err := missingCommandHandleReject(nil, "sess", "command-1")
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_OUTPUT_NO_LIVE_JOB" {
+	if tr == nil || tr.Code != policycode.CommandOutputNoLiveJob {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -30,7 +31,7 @@ func TestMissingCommandHandleRejectNilRegistry(t *testing.T) {
 func TestCommandCapacityUsesRefusedAdmission(t *testing.T) {
 	err := &bgprocess.AwaitedCapacityError{Limit: 2, Handles: []string{"a", "b"}}
 	reject := toolrejection.AsToolReject(commandStartError(err))
-	if reject == nil || reject.Code != "COMMAND_CONCURRENCY_CAP_REACHED" || reject.Data["max_awaited"] != 2 || reject.Data["count"] != 2 {
+	if reject == nil || reject.Code != policycode.CommandConcurrencyCapReached || reject.Data["max_awaited"] != 2 || reject.Data["count"] != 2 {
 		t.Fatalf("configured admission facts lost: %+v", reject)
 	}
 	handles, ok := reject.Data["live_command_handles"].([]string)

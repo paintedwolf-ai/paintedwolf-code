@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -39,7 +40,7 @@ func (f *frame) eval(ctx context.Context, s commandsurface.Statement, fields Fie
 	}
 	defer func() { _ = lease.Close() }()
 	if err := preflight(lease.Plan.Statements, f.e.ports); err != nil {
-		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_SYNTAX_UNSUPPORTED", EffectCertainty: toolcontract.NoEffect}, err)
+		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.NoEffect}, err)
 		var refusal *EvaluationRefusal
 		if errors.As(err, &refusal) {
 			rejected := f.refuse(refusal.Node, refusal.Code, refusal.Expected, nil)

@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ import (
 func TestRejectBeforeInvokeRendersBlock(t *testing.T) {
 	exec := NewExecutor(nil, nil, "implement")
 	rej := &toolrejection.ToolReject{
-		Code: "WORKER_BRANCH_CLAIM_FAILED",
+		Code: policycode.WorkerBranchClaimFailed,
 		Data: map[string]any{"tool": "write", "reason": "worker branch claim returned empty root"},
 	}
 	err := exec.Rejections.rejectBeforeInvoke(context.Background(), "write", "implement", nil, rej)
@@ -24,7 +25,7 @@ func TestRejectBeforeInvokeRendersBlock(t *testing.T) {
 func TestSettleRejectRendersBlock(t *testing.T) {
 	exec := NewExecutor(nil, nil, "implement")
 	rej := &toolrejection.ToolReject{
-		Code: "TOOL_OWNER_FAILED",
+		Code: policycode.ToolOwnerFailed,
 		Data: map[string]any{"reason": "owner exploded"},
 	}
 	err := exec.Rejections.settleReject(context.Background(), "write", "implement", nil, rej)
@@ -50,7 +51,7 @@ func assertRenderedReject(t *testing.T, err error, code, reason string) {
 	if tr == nil {
 		t.Fatal("AsToolReject lost the structured reject")
 	}
-	if tr.Code != code {
+	if tr.Code.String() != code {
 		t.Fatalf("reject code = %q, want %q", tr.Code, code)
 	}
 }

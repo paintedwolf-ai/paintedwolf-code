@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -233,7 +234,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if raw, has := args["before_round"]; has && raw != nil {
 			f, ok := raw.(float64)
 			if !ok || f < 1 || f != float64(int64(f)) {
-				return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": WorkerHistoryTool, "field": "before_round"}}
+				return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": WorkerHistoryTool, "field": "before_round"}}
 			}
 			beforeRound = int64(f)
 		}
@@ -286,17 +287,17 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 
 // instructRefusalCodes name each state an instruction cannot reach.
 var instructRefusalCodes = map[workerstate.State]string{
-	workerstate.Asking:     "INSTRUCT_WORKER_ASKING",
-	workerstate.Waiting:    "INSTRUCT_WORKER_WAITING",
-	workerstate.Planned:    "INSTRUCT_WORKER_PLANNED",
-	workerstate.Recovering: "INSTRUCT_WORKER_RECOVERING",
-	workerstate.Closed:     "INSTRUCT_WORKER_CLOSED",
+	workerstate.Asking:     policycode.InstructWorkerAsking.String(),
+	workerstate.Waiting:    policycode.InstructWorkerWaiting.String(),
+	workerstate.Planned:    policycode.InstructWorkerPlanned.String(),
+	workerstate.Recovering: policycode.InstructWorkerRecovering.String(),
+	workerstate.Closed:     policycode.InstructWorkerClosed.String(),
 }
 
 var agentChangeCodes = map[workerstate.AgentChange]string{
-	workerstate.AgentChangeSealed:      "INSTRUCT_WORKER_AGENT_SEALED",
-	workerstate.AgentChangeBusy:        "INSTRUCT_WORKER_AGENT_BETWEEN_ROUNDS",
-	workerstate.AgentChangeOpenChanges: "INSTRUCT_WORKER_AGENT_CHANGES_OPEN",
+	workerstate.AgentChangeSealed:      policycode.InstructWorkerAgentSealed.String(),
+	workerstate.AgentChangeBusy:        policycode.InstructWorkerAgentBetweenRounds.String(),
+	workerstate.AgentChangeOpenChanges: policycode.InstructWorkerAgentChangesOpen.String(),
 }
 
 // workerToolReject maps operation errors to typed rejections. Unmapped errors
@@ -305,13 +306,13 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 	var refusal *workerops.Refusal
 	switch {
 	case errors.Is(err, workerrecords.ErrWorkerNotFound):
-		return &toolrejection.ToolReject{Code: "WORKER_NAME_UNKNOWN", Data: map[string]any{"tool": tool, "worker": worker}}
+		return &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": tool, "worker": worker}}
 	case errors.Is(err, workerrecords.ErrResultNotFound):
-		return &toolrejection.ToolReject{Code: "RESULT_HANDLE_UNKNOWN", Data: map[string]any{"tool": tool, "overlay_id": firstOf(handle)}}
+		return &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": tool, "overlay_id": firstOf(handle)}}
 	case errors.Is(err, workerops.ErrUnknownAgent):
-		return &toolrejection.ToolReject{Code: "WORKER_TYPE_UNAVAILABLE", Data: map[string]any{"agent_type": agent, "reason": "unknown_agent_type"}}
+		return &toolrejection.ToolReject{Code: policycode.WorkerTypeUnavailable, Data: map[string]any{"agent_type": agent, "reason": "unknown_agent_type"}}
 	case errors.Is(err, workerops.ErrNoChanges):
-		return &toolrejection.ToolReject{Code: "SHELVE_OVERLAY_NO_CHANGES", Data: map[string]any{"overlay_id": firstOf(handle)}}
+		return &toolrejection.ToolReject{Code: policycode.ShelveOverlayNoChanges, Data: map[string]any{"overlay_id": firstOf(handle)}}
 	case errors.As(err, &refusal):
 		data := map[string]any{"tool": tool, "worker": refusal.Worker, "state": string(refusal.View.State), "admitted": admittedOps(refusal.View),
 			"overlay_id": refusal.ChangedResult, "workflow_work_id": refusal.WorkflowWorkID}
@@ -320,11 +321,11 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 		}
 		switch refusal.Op {
 		case workerstate.OpCancel:
-			return &toolrejection.ToolReject{Code: "WORKER_CANCEL_NOT_RUNNING", Data: data}
+			return &toolrejection.ToolReject{Code: policycode.WorkerCancelNotRunning, Data: data}
 		case workerstate.OpAnswer:
-			return &toolrejection.ToolReject{Code: DecisionNotFoundCode, Data: data}
+			return &toolrejection.ToolReject{Code: policycode.DecisionNotFound, Data: data}
 		case workerstate.OpPreview, workerstate.OpPromote, workerstate.OpReject, workerstate.OpShelve:
-			return &toolrejection.ToolReject{Code: "RESULT_CHANGES_NOT_ADMITTED", Data: data}
+			return &toolrejection.ToolReject{Code: policycode.ResultChangesNotAdmitted, Data: data}
 		default:
 		}
 		if code, ok := agentChangeCodes[refusal.AgentChange]; ok {

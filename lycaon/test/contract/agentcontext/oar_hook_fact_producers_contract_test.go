@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -77,7 +78,7 @@ func verifySharedCellHooks(t *testing.T, h *hookProducerHarness, cell roleCell) 
 	}
 
 	rejErr := h.blockPlane.RejectObservation(ctx, "read", cell.profileID, nil, &toolrejection.ToolReject{
-		Code: "TOOL_COMMAND_OPERATION", Data: map[string]any{"need": "read"},
+		Code: policycode.ToolCommandOperation, Data: map[string]any{"need": "read"},
 	})
 	ref, ok := guidance.RefusalFromError(rejErr)
 	if !ok || ref.Code() != "TOOL_COMMAND_OPERATION" {
@@ -170,7 +171,7 @@ func verifyWorkerReportHooks(t *testing.T, h *hookProducerHarness, cell roleCell
 		Report:         workercompletion.WorkerCompletionReport{Brief: "Edited target.", LegStatus: "complete"},
 	})
 	contractcheck.FailErr(t, "EvaluateWorkerSummary positive", evalErr)
-	if posEval.HintCode != "WORKER_SUMMARY_NO_ARTIFACT" {
+	if posEval.HintCode != policycode.WorkerSummaryNoArtifact {
 		t.Fatalf("worker.report_check EvaluateWorkerSummary = %+v, want WORKER_SUMMARY_NO_ARTIFACT", posEval)
 	}
 	negEval, negEvalErr := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{
@@ -181,7 +182,7 @@ func verifyWorkerReportHooks(t *testing.T, h *hookProducerHarness, cell roleCell
 		Report:         workercompletion.WorkerCompletionReport{Brief: "Blocked on upstream.", LegStatus: "partial"},
 	})
 	contractcheck.FailErr(t, "EvaluateWorkerSummary negative", negEvalErr)
-	if negEval.HintCode != "" {
+	if !(negEval.HintCode).IsZero() {
 		t.Fatalf("worker.report_check partial negative fired %q", negEval.HintCode)
 	}
 }
@@ -233,7 +234,7 @@ func verifyCoordinatorOnlyHooks(t *testing.T, h *hookProducerHarness, cell roleC
 	midGC.Session.MidTurnCitationsRequired = true
 	midGC.Session.MidTurnCitationAttempted = false
 	contractcheck.FailErr(t, "MidTurnNoteFeedback positive", h.policy.MidTurnNoteFeedback(ctx, cell.sess, midGC))
-	if adv := h.takeAdvisories(); len(adv) != 1 || adv[0].Code != "MID_TURN_NOTE_UNGROUNDED" {
+	if adv := h.takeAdvisories(); len(adv) != 1 || adv[0].Code != policycode.MidTurnNoteUngrounded {
 		t.Fatalf("coordinator.mid_turn_note positive advisories = %+v", adv)
 	}
 	midNeg := oar.NewGuardContext()
@@ -258,7 +259,7 @@ func verifyCoordinatorOnlyHooks(t *testing.T, h *hookProducerHarness, cell roleC
 	postTurnGC.Source.ReproducedSourceFileLines = 40
 	ptRes, ptErr := h.pipeline.EvaluateBlock(ctx, oar.AnchorCoordinatorPostTurn, postTurnGC)
 	contractcheck.FailErr(t, "coordinator.post_turn positive", ptErr)
-	if ptRes == nil || ptRes.Decision == nil || ptRes.Decision.Code != "REPRODUCED_SOURCE_IN_ANSWER" {
+	if ptRes == nil || ptRes.Decision == nil || ptRes.Decision.Code != policycode.ReproducedSourceInAnswer {
 		t.Fatalf("coordinator.post_turn positive decision = %+v", ptRes)
 	}
 }

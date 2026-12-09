@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -72,7 +73,7 @@ func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.Policy
 			Blocked:     true,
 			RejectCode:  reject.Code,
 			RejectData:  reject.Data,
-			BlockReason: reject.Code,
+			BlockReason: reject.Code.String(),
 		}, nil
 	}
 	return &platform.PolicyDecision{
@@ -103,7 +104,7 @@ func (p *ProfilePolicyEngine) EvaluateForList(ctx context.Context, eval platform
 // runtimeDenied reports a host-level exclusion and its reject code.
 func (p *ProfilePolicyEngine) runtimeDenied(toolName string) (bool, string) {
 	if p != nil && p.runtimeToolDeny != nil && p.runtimeToolDeny(toolName) {
-		return true, "WEB_SEARCH_DISABLED"
+		return true, policycode.WebSearchDisabled.String()
 	}
 	return false, ""
 }

@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -129,7 +130,7 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 	listJobs := jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := (commandprogram.CatalogBinder{}).Bind(commands["jobs"], request.Argv)
 		if err != nil {
-			return refusedResult("COMMAND_OPERAND_INVALID"), argvRejection(commands["jobs"], err)
+			return refusedResult(policycode.CommandOperandInvalid.String()), argvRejection(commands["jobs"], err)
 		}
 		statuses, err := jobs.List(ctx)
 		if err != nil {
@@ -220,7 +221,7 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 		}
 		targets := bound.Operands().Values()
 		if len(targets) == 0 {
-			return nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "kill", "reason": "requires a session job"})
+			return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "kill", "reason": "requires a session job"})
 		}
 		if _, _, err := jobSignal(signal); err != nil {
 			toolrejection.AsToolReject(err).Data["command"] = spec.Name
@@ -266,7 +267,7 @@ func argvRejection(spec toolcontract.CommandSpecification, cause error) error {
 		}
 		return cause
 	}
-	code := "COMMAND_OPERAND_INVALID"
+	code := policycode.CommandOperandInvalid
 	data := map[string]any{"command": spec.Name, "expected_form": spec.Argv}
 	var argvErr *commandprogram.ArgvError
 	if reject := toolrejection.AsToolReject(cause); reject != nil && !errors.As(cause, &argvErr) {

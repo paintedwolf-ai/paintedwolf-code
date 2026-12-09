@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -20,8 +21,8 @@ func TestObserveProgressMissingBeforeDispatch_blocksTaskWithoutPlan(t *testing.T
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
 	ObserveProgressMissingBeforeDispatch(sess, true, "task", false, gc)
-	if !hasRejectCode(t, gc, ProgressMissingCode) {
-		t.Fatalf("want %s in %v", ProgressMissingCode, gc.Invocation.ArgValidationErrors)
+	if !hasRejectCode(t, gc, policycode.ProgressMissing.String()) {
+		t.Fatalf("want %s in %v", policycode.ProgressMissing, gc.Invocation.ArgValidationErrors)
 	}
 }
 
@@ -30,8 +31,8 @@ func TestObserveProgressMissingBeforeDispatch_blocksWriteWithoutChecklist(t *tes
 	for _, tool := range []string{"write", "edit", "replace_lines"} {
 		gc := oar.NewGuardContext()
 		ObserveProgressMissingBeforeDispatch(sess, true, tool, false, gc)
-		if !hasRejectCode(t, gc, ProgressMissingCode) {
-			t.Fatalf("%s: want %s in %v", tool, ProgressMissingCode, gc.Invocation.ArgValidationErrors)
+		if !hasRejectCode(t, gc, policycode.ProgressMissing.String()) {
+			t.Fatalf("%s: want %s in %v", tool, policycode.ProgressMissing, gc.Invocation.ArgValidationErrors)
 		}
 	}
 }
@@ -40,7 +41,7 @@ func TestObserveProgressMissingBeforeDispatch_allowsWithPlan(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
 	ObserveProgressMissingBeforeDispatch(sess, false, "task", false, gc)
-	if hasRejectCode(t, gc, ProgressMissingCode) {
+	if hasRejectCode(t, gc, policycode.ProgressMissing.String()) {
 		t.Fatal("checklist present must not observe reject")
 	}
 }
@@ -49,7 +50,7 @@ func TestObserveProgressMissingBeforeDispatch_allowsWriteWithChecklist(t *testin
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
 	ObserveProgressMissingBeforeDispatch(sess, false, "write", false, gc)
-	if hasRejectCode(t, gc, ProgressMissingCode) {
+	if hasRejectCode(t, gc, policycode.ProgressMissing.String()) {
 		t.Fatal("checklist present must not observe reject")
 	}
 }
@@ -58,7 +59,7 @@ func TestObserveProgressMissingBeforeDispatch_allowsWebSearchWithoutPlan(t *test
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
 	ObserveProgressMissingBeforeDispatch(sess, true, "web_search", false, gc)
-	if hasRejectCode(t, gc, ProgressMissingCode) {
+	if hasRejectCode(t, gc, policycode.ProgressMissing.String()) {
 		t.Fatal("web_search must not observe reject")
 	}
 }
@@ -67,7 +68,7 @@ func TestObserveProgressMissingBeforeDispatch_skipsWorkerChild(t *testing.T) {
 	sess := &api.Session{ID: "child-1", ParentSessionID: "root-1"}
 	gc := oar.NewGuardContext()
 	ObserveProgressMissingBeforeDispatch(sess, true, "task", false, gc)
-	if hasRejectCode(t, gc, ProgressMissingCode) {
+	if hasRejectCode(t, gc, policycode.ProgressMissing.String()) {
 		t.Fatal("worker child must not observe reject")
 	}
 }
@@ -76,7 +77,7 @@ func TestObserveProgressMissingBeforeDispatch_allowsOnReviewLoop(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
 	gc := oar.NewGuardContext()
 	ObserveProgressMissingBeforeDispatch(sess, true, "task", true, gc)
-	if hasRejectCode(t, gc, ProgressMissingCode) {
+	if hasRejectCode(t, gc, policycode.ProgressMissing.String()) {
 		t.Fatal("review loop must not observe reject")
 	}
 }
@@ -118,7 +119,7 @@ func TestProgressMissingRetainsBoundedRejectedCallOnProjection(t *testing.T) {
 			service.SetRenderer(oar.NewRenderer(nil, nil))
 			refusal, blocked, err := service.RenderResult(t.Context(), oar.AnchorCoordinatorPreInvoke, res)
 			testutil.FailErr(t, "render progress prerequisite", err)
-			if !blocked || refusal == nil || refusal.Code() != ProgressMissingCode {
+			if !blocked || refusal == nil || refusal.Code() != policycode.ProgressMissing.String() {
 				t.Fatalf("missing progress rejection: %+v", refusal)
 			}
 			result := guidance.ComposeToolResult(refusal.Body, refusal.Facts, nil)
@@ -135,7 +136,7 @@ func TestProgressMissingRetainsBoundedRejectedCallOnProjection(t *testing.T) {
 					}
 				}
 			}
-			if len(feedback) != 1 || feedback[0].Code != ProgressMissingCode {
+			if len(feedback) != 1 || feedback[0].Code != policycode.ProgressMissing.String() {
 				t.Fatalf("provider lost feedback: %+v", projected)
 			}
 			call, present := feedback[0].Details["rejected_call"]

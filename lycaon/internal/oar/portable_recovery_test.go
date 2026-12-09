@@ -33,7 +33,7 @@ func TestPortableRecoveryRulesRequireSettlementAndQualifiedTier(t *testing.T) {
 			}
 			continue
 		}
-		if !result.Enforced || result.Decision == nil || result.Decision.Code != tc.code {
+		if !result.Enforced || result.Decision == nil || result.Decision.Code.String() != tc.code {
 			t.Errorf("decision %+v for %+v", result, tc)
 		}
 	}

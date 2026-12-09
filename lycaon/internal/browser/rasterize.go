@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/visual"
 )
 
@@ -76,7 +77,7 @@ func (r *Rasterizer) Rasterize(ctx context.Context, req RasterizeRequest) (Raste
 		return RasterizeResult{}, err
 	}
 	if err := designkit.ValidateFonts(req.Fonts); err != nil {
-		return RasterizeResult{}, browserengine.Reject("RENDER_KIT_UNKNOWN", map[string]any{
+		return RasterizeResult{}, browserengine.Reject(policycode.RenderKitUnknown, map[string]any{
 			"render_kit_kind":      "font",
 			"detail":               err.Error(),
 			"render_kit_available": designkit.FontFamilies(),
@@ -85,21 +86,21 @@ func (r *Rasterizer) Rasterize(ctx context.Context, req RasterizeRequest) (Raste
 	if err := designkit.ValidateIconRefs(req.Markup); err != nil {
 		ire := &designkit.IconRefError{}
 		if errors.As(err, &ire) {
-			return RasterizeResult{}, browserengine.Reject("RENDER_KIT_UNKNOWN", map[string]any{
+			return RasterizeResult{}, browserengine.Reject(policycode.RenderKitUnknown, map[string]any{
 				"render_kit_kind":        "icon",
 				"unknown":                ire.Unknown,
 				"render_kit_suggestions": ire.Suggestions,
 				"naming":                 designkit.IconNamingGuide(),
 			})
 		}
-		return RasterizeResult{}, browserengine.Reject("RENDER_KIT_UNKNOWN", map[string]any{
+		return RasterizeResult{}, browserengine.Reject(policycode.RenderKitUnknown, map[string]any{
 			"render_kit_kind": "icon",
 			"detail":          err.Error(),
 		})
 	}
 	theme, err := designkit.NormalizeTheme(req.Theme)
 	if err != nil {
-		return RasterizeResult{}, browserengine.Reject("RENDER_KIT_UNKNOWN", map[string]any{
+		return RasterizeResult{}, browserengine.Reject(policycode.RenderKitUnknown, map[string]any{
 			"render_kit_kind":      "theme",
 			"detail":               err.Error(),
 			"render_kit_available": designkit.Themes(),
@@ -112,7 +113,7 @@ func (r *Rasterizer) Rasterize(ctx context.Context, req RasterizeRequest) (Raste
 
 	brand, err := designkit.LoadBrandCSS(req.ProjectRoot)
 	if err != nil {
-		return RasterizeResult{}, browserengine.Reject("RENDER_MARKUP_INVALID", map[string]any{
+		return RasterizeResult{}, browserengine.Reject(policycode.RenderMarkupInvalid, map[string]any{
 			"reason": "brand_css",
 			"detail": err.Error(),
 		})
@@ -123,7 +124,7 @@ func (r *Rasterizer) Rasterize(ctx context.Context, req RasterizeRequest) (Raste
 		BodyHTML: req.Markup,
 	})
 	if err != nil {
-		return RasterizeResult{}, browserengine.Reject("RENDER_MARKUP_INVALID", map[string]any{
+		return RasterizeResult{}, browserengine.Reject(policycode.RenderMarkupInvalid, map[string]any{
 			"reason": "kit_document",
 			"detail": err.Error(),
 		})
@@ -197,7 +198,7 @@ func (r *Rasterizer) Rasterize(ctx context.Context, req RasterizeRequest) (Raste
 	norm, err := providerwire.NormalizeImageBytes(raw, "image/png", visual.MaxRasterBytes())
 	if err != nil {
 		if int64(len(raw)) > visual.MaxRasterBytes().Int64() {
-			return RasterizeResult{}, browserengine.Reject("RENDER_OUTPUT_OVERSIZED", map[string]any{
+			return RasterizeResult{}, browserengine.Reject(policycode.RenderOutputOversized, map[string]any{
 				"bytes":     len(raw),
 				"max_bytes": visual.MaxRasterBytes().Int64(),
 			})

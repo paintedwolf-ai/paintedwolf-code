@@ -3,7 +3,7 @@ package command
 import (
 	"strconv"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // stateGrepStops puts the program's stopped grep inputs on the call's result.
@@ -24,7 +24,7 @@ func stateGrepStops(e *programEvaluation) {
 			inputs = append(inputs, file.Path+":"+strconv.Itoa(file.Line))
 		}
 	}
-	out.Facts = out.Facts.WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+	out.Facts = out.Facts.WithFeedback(policycode.GrepStoppedFiles.String(), map[string]any{
 		"grep_input_path":                first.Path,
 		"grep_stop_line":                 first.Line,
 		"grep_record_bytes":              first.RecordBytes,

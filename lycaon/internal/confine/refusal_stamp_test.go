@@ -5,7 +5,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestStampRefusalRequiresObservedBrokerDenial(t *testing.T) {
@@ -35,7 +36,7 @@ func TestStampRefusalRequiresObservedBrokerDenial(t *testing.T) {
 				}
 				return
 			}
-			if stamped.Attribution != confine.AttributionSubject || !slices.Equal(stamped.GuidanceCodes, []string{isolation.CodeBoundaryRefused}) {
+			if stamped.Attribution != confine.AttributionSubject || !slices.Equal(stamped.GuidanceCodes, []string{policycode.SandboxBoundaryRefused.String()}) {
 				t.Fatalf("broker refusal = %+v", stamped)
 			}
 			if stamped.Observation.Destination != "service.test:8443" || stamped.Observation.Port != 8443 {

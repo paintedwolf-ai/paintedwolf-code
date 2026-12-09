@@ -1,6 +1,7 @@
 package page
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"net/url"
 	"strconv"
@@ -8,7 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/egress"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -31,7 +32,7 @@ func requireLoopbackAuthority(rawURL string, tctx tools.ToolContext) error {
 		return nil
 	}
 	return &toolrejection.ToolReject{
-		Code: isolation.CodeTryLoopbackConnect,
+		Code: policycode.SandboxTryLoopbackConnect,
 		Data: map[string]any{"port": port, "url": rawURL},
 	}
 }

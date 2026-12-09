@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -144,7 +145,7 @@ func TestToolRejectCodesFormatAsStructuredRejectedBlocks(t *testing.T) {
 	}
 }
 
-func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatter *guidance.StaticRejectFormatter, code string) {
+func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatter *guidance.StaticRejectFormatter, code policycode.Code) {
 	t.Helper()
 	formatted := toolrejection.FormatDecisionReject(code, map[string]any{
 		"tool": "summarize", "path": "README.md", "profile": "coordinator",
@@ -158,11 +159,11 @@ func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatte
 	if !strings.Contains(msg, "Rejected:") {
 		t.Fatalf("%s: formatted reject must contain Rejected:, got %q", code, msg)
 	}
-	if !strings.Contains(msg, "Code: "+code) {
+	if !strings.Contains(msg, "Code: "+code.String()) {
 		t.Fatalf("%s: formatted reject missing Code line:\n%s", code, msg)
 	}
 	// Refusals include structured copy.
-	if strings.TrimSpace(msg) == code {
+	if strings.TrimSpace(msg) == code.String() {
 		t.Fatalf("%s: FormatDecisionReject returned bare code (would wire as completed)", code)
 	}
 
@@ -171,7 +172,7 @@ func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatte
 	if !ok {
 		t.Fatalf("%s: FormatDecisionReject must return a refusal carrying its code", code)
 	}
-	if refusal.Code() != code {
+	if refusal.Code() != code.String() {
 		t.Fatalf("%s: refusal code = %q", code, refusal.Code())
 	}
 	tr := guidance.ComposeToolResult(refusal.Body, refusal.Facts, cfg)
@@ -181,7 +182,7 @@ func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatte
 	if tr.Outcome != api.ToolResultOutcomeRejected {
 		t.Fatalf("%s: outcome = %q want rejected", code, tr.Outcome)
 	}
-	if tr.PrimaryCode() != code {
+	if tr.PrimaryCode() != code.String() {
 		t.Fatalf("%s: tool_result.codes = %v", code, tr.Codes)
 	}
 }

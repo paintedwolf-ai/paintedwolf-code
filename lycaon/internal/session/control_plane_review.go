@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -119,7 +120,7 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 	permit := runtime.ControlPlaneAccess(in.identity, binding, digest)
 	if permit == nil {
 		out.Authorized = false
-		return out, &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable}
+		return out, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable}
 	}
 	out.permit = permit
 	return out, nil

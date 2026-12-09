@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -183,11 +184,11 @@ func (l *toolInvocations) truncateToolResultForSession(
 	}
 	// Clamp after redaction so truncation cannot split a matched secret.
 	if clamp, ok := surveyreceipt.ClampSessionToolOutput(durableContent, maxBytes); ok {
-		msg := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, "TOOL_SURVEY_BYTE_CLAMPED", clamp.Vars)
+		msg := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, policycode.ToolSurveyByteClamped.String(), clamp.Vars)
 		return toolResultProjection{
-			content: guidance.AppendOutputBanner(clamp.Output, "TOOL_SURVEY_BYTE_CLAMPED", msg),
+			content: guidance.AppendOutputBanner(clamp.Output, policycode.ToolSurveyByteClamped.String(), msg),
 			limit:   agentpresence.OutputLimit{KeptEntries: clamp.KeptEntries, KeptThroughLine: clamp.KeptThroughLine},
-		}.withCode("TOOL_SURVEY_BYTE_CLAMPED")
+		}.withCode(policycode.ToolSurveyByteClamped.String())
 	}
 	overlayPromote := tooloutput.IsOverlayPromoteTool(tool)
 	if overlayPromote {
@@ -207,9 +208,9 @@ func (l *toolInvocations) truncateToolResultForSession(
 	} else {
 		out = tooloutput.WireSpillToolOutput(ctx, hostDataDir, screened, maxBytes, maxSpillBytes)
 	}
-	if out.RejectCode != "" {
+	if !(out.RejectCode).IsZero() {
 		rejectData := out.RejectData
-		if out.RejectCode == tooloutput.ToolOutputSpillCapExceededCode {
+		if out.RejectCode.String() == policycode.ToolOutputSpillCapExceeded.String() {
 			rejectData = tooloutput.EnrichSpillCapReject(tool, projection.args, durableContent, maxSpillBytes)
 		}
 		spillWireLog.Info("tool spill rejected at commit",
@@ -241,15 +242,15 @@ func (l *toolInvocations) truncateToolResultForSession(
 	hintVars := spillHintVars(out)
 	if overlayPromote {
 		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
-		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, "OVERLAY_PROMOTE_SPILL", hintVars)
+		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, policycode.OverlayPromoteSpill.String(), hintVars)
 		return toolResultProjection{
-			content: guidance.AppendOutputBanner(out.Preview, "OVERLAY_PROMOTE_SPILL", hint),
+			content: guidance.AppendOutputBanner(out.Preview, policycode.OverlayPromoteSpill.String(), hint),
 			limit:   agentpresence.OutputLimit{Spilled: true},
-		}.withCode("OVERLAY_PROMOTE_SPILL")
+		}.withCode(policycode.OverlayPromoteSpill.String())
 	}
-	hintCode := "TOOL_OUTPUT_TRUNCATED"
+	hintCode := policycode.ToolOutputTruncated.String()
 	if out.SpillCapped {
-		hintCode = "TOOL_OUTPUT_SPILL_CAPPED"
+		hintCode = policycode.ToolOutputSpillCapped.String()
 		hintVars["cap"] = tooloutput.EffectiveMaxSpillFileBytes(maxSpillBytes)
 	}
 

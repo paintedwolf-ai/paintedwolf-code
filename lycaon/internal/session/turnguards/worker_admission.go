@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -74,7 +75,7 @@ func (m *Service) observeAskWorkerWrites(ctx context.Context, sess *api.Session,
 			reject = toolrejection.AsToolReject(m.checkAskInstruction(ctx, sess.ID, args))
 		}
 	}
-	if reject == nil || reject.Code != "SESSION_ASK_MODE_ACTIVE" {
+	if reject == nil || reject.Code != policycode.SessionAskModeActive {
 		return
 	}
 	gc.Workers.AskWorkerWrites = true

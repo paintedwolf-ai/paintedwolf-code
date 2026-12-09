@@ -3,6 +3,7 @@ package webresearch
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"net/url"
 	"sort"
@@ -291,7 +292,7 @@ func webSecretFinding(surface secretmatch.ScreenSurface, destinationID, destinat
 // secretScreenReject builds the structured tool reject for a blocked secret screen.
 func secretScreenReject(surface secretmatch.ScreenSurface, host string, m secretmatch.Match, guidance string) *toolrejection.ToolReject {
 	reject := &toolrejection.ToolReject{
-		Code: toolrejection.OutboundSecretDeniedCode,
+		Code: policycode.OutboundSecretDenied,
 		Data: map[string]any{
 			"surface": string(surface),
 			"rule_id": strings.TrimSpace(m.RuleID),
@@ -313,10 +314,10 @@ func secretScreenRejectFromErr(err *SecretDeniedError) *toolrejection.ToolReject
 // Screening failures use a distinct rejection code from human denials.
 func secretScreenFaultReject(err *SecretScreenFaultError) *toolrejection.ToolReject {
 	if err == nil {
-		return &toolrejection.ToolReject{Code: toolrejection.OutboundSecretScreenFailedCode, Data: map[string]any{}}
+		return &toolrejection.ToolReject{Code: policycode.OutboundSecretScreenFailed, Data: map[string]any{}}
 	}
 	return &toolrejection.ToolReject{
-		Code: toolrejection.OutboundSecretScreenFailedCode,
+		Code: policycode.OutboundSecretScreenFailed,
 		Data: map[string]any{
 			"surface":     string(err.Surface),
 			"rule_id":     strings.TrimSpace(err.Match.RuleID),

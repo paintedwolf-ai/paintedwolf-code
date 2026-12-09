@@ -6,7 +6,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -27,7 +28,7 @@ func TestRemotePackageDeniedDestinationSupersedesGenericSandboxRecovery(t *testi
 	if stamped.Attribution != confine.AttributionSubject {
 		t.Fatalf("attribution = %q", stamped.Attribution)
 	}
-	if !slices.Equal(stamped.GuidanceCodes, []string{isolation.CodeRemotePackageDestinationDenied}) {
+	if !slices.Equal(stamped.GuidanceCodes, []string{policycode.RemotePackageExecutionDestinationDenied.String()}) {
 		t.Fatalf("codes = %v", stamped.GuidanceCodes)
 	}
 	if stamped.Observation.DenialSubject != confine.DenialSubjectPackageHost {
@@ -50,7 +51,7 @@ func TestRemotePackageReviewedRegistryDeniedByStrongerPolicyIsNotMisclassified(t
 			MediatedNetwork:        []confine.EgressHost{{Host: "proxy.golang.org", Allowed: false}},
 		},
 	)
-	if stamped.Attribution != confine.AttributionSubject || !slices.Equal(stamped.GuidanceCodes, []string{isolation.CodeBoundaryRefused}) {
+	if stamped.Attribution != confine.AttributionSubject || !slices.Equal(stamped.GuidanceCodes, []string{policycode.SandboxBoundaryRefused.String()}) {
 		t.Fatalf("reviewed registry deny misclassified as package scope: %+v", stamped)
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -399,7 +399,7 @@ func TestInvocationReceiptRejectsMalformedTerminalIsolation(t *testing.T) {
 			'attempt', 'abandon', 'completed', 1, 'attempt',
 			?, 'control_plane', '2026-01-01T00:00:00Z'
 		)
-	`, testdbseed.DefaultProjectID, isolation.CodeControlPlaneDenied)
+	`, testdbseed.DefaultProjectID, policycode.SandboxControlPlaneDenied)
 	assertConstraintContains(t, err, "CHECK constraint failed")
 
 	_, err = sqlDB.ExecContext(t.Context(), `
@@ -417,7 +417,7 @@ func TestInvocationReceiptRejectsMalformedTerminalIsolation(t *testing.T) {
 			?, 'isolation_rejection', 0,
 			'2026-01-01T00:00:00Z'
 		)
-	`, testdbseed.DefaultProjectID, isolation.CodeControlPlaneDenied, isolation.CodeControlPlaneDenied)
+	`, testdbseed.DefaultProjectID, policycode.SandboxControlPlaneDenied, policycode.SandboxControlPlaneDenied)
 	assertConstraintContains(t, err, "CHECK constraint failed")
 }
 
@@ -446,7 +446,7 @@ func TestInvocationReceiptAcceptsOwnerSeamTerminalRejection(t *testing.T) {
 				'2026-01-01T00:00:00Z'
 			)
 		`, fmt.Sprintf("receipt-%d", invoked), testdbseed.DefaultProjectID, fmt.Sprintf("call-%d", invoked), invoked,
-			isolation.CodeControlPlaneDenied, isolation.CodeControlPlaneDenied)
+			policycode.SandboxControlPlaneDenied, policycode.SandboxControlPlaneDenied)
 		testutil.FailErr(t, fmt.Sprintf("insert terminal rejection invoked=%d", invoked), err)
 	}
 }

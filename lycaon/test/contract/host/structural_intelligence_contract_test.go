@@ -22,14 +22,14 @@ func TestStructuralIntelligenceStructuralHintsPointAtStructuralTools(t *testing.
 		sourceview.LanguageUnknown("a.go", "not-a-grammar"),
 	} {
 		var reject *toolrejection.ToolReject
-		if !errors.As(rejectErr, &reject) || reject.Code == "" {
+		if !errors.As(rejectErr, &reject) || (reject.Code).IsZero() {
 			t.Fatalf("structural reject = %T %v, want a coded tool reject", rejectErr, rejectErr)
 		}
-		entry, ok := cfg.HintCodes[reject.Code]
+		entry, ok := cfg.HintCodes[reject.Code.String()]
 		if !ok {
 			t.Fatalf("reject %q has no shipped hint", reject.Code)
 		}
-		view := guidance.NormalizeRejectCodeView(reject.Code, entry)
+		view := guidance.NormalizeRejectCodeView(reject.Code.String(), entry)
 		if view.What == view.ID || (view.Fix == "" && view.Instead == "") {
 			t.Fatalf("reject %q renders bare copy: %+v", reject.Code, view)
 		}

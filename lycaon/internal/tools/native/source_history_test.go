@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 	"time"
@@ -136,14 +137,14 @@ func TestSourceHistoryRejectsUnknownModeAndMissingLedger(t *testing.T) {
 
 	_, err := tool.Run(context.Background(), map[string]any{"path": "main.go", "mode": "blame"}, provenanceCtx(dir, &fakeSourceLedger{}))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_HISTORY_MODE_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceHistoryModeInvalid {
 		t.Fatalf("unknown mode = %v, want SOURCE_HISTORY_MODE_INVALID", err)
 	}
 
 	noLedger := nativefixture.Context(dir)
 	noLedger.Identity.ProjectID = "p1"
 	_, err = tool.Run(context.Background(), map[string]any{"path": "main.go"}, noLedger)
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_HISTORY_UNAVAILABLE" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceHistoryUnavailable {
 		t.Fatalf("missing ledger = %v, want SOURCE_HISTORY_UNAVAILABLE", err)
 	}
 }
@@ -262,7 +263,7 @@ func TestSourceHistoryVersionRejections(t *testing.T) {
 		"path": "main.go", "mode": "version",
 	}, tctx)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_VERSION_REQUIRED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceVersionRequired {
 		t.Fatalf("missing version_id err = %v, want SOURCE_VERSION_REQUIRED", err)
 	}
 
@@ -270,7 +271,7 @@ func TestSourceHistoryVersionRejections(t *testing.T) {
 	_, err = tool.Run(context.Background(), map[string]any{
 		"path": "main.go", "mode": "version", "version_id": "nonexistent",
 	}, tctx)
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_VERSION_NOT_FOUND" || reject.Data["source_history_offered"] != true {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceVersionNotFound || reject.Data["source_history_offered"] != true {
 		t.Fatalf("not found err = %v, want SOURCE_VERSION_NOT_FOUND stating source_history_offered", err)
 	}
 
@@ -278,7 +279,7 @@ func TestSourceHistoryVersionRejections(t *testing.T) {
 	_, err = tool.Run(context.Background(), map[string]any{
 		"path": "other.go", "mode": "version", "version_id": "v1",
 	}, tctx)
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_VERSION_PATH_MISMATCH" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceVersionPathMismatch {
 		t.Fatalf("mismatch err = %v, want SOURCE_VERSION_PATH_MISMATCH", err)
 	}
 }

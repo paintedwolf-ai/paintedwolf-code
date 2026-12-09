@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -92,7 +93,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	ctx = secretcap.WithResolution(ctx, secrets)
 	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != "jq_edit" && secrets != nil && secrets.HasUnsafeFileBytes() {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
-			Code: "SECRET_REFERENCE_VALUE_UNSAFE",
+			Code: policycode.SecretReferenceValueUnsafe,
 			Data: map[string]any{"tool": tool},
 		})
 	}

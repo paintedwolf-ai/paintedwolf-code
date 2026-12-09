@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // GroundingOffenderKey fingerprints a grounding reject for stuck-loop detection.
@@ -37,7 +38,7 @@ func CitationsRequiredFamily(code string) bool {
 // so repeating the same unread member or URL must not exhaust the retry budget early.
 func GroundingRetryBypassesStuckDetection(code string) bool {
 	switch strings.TrimSpace(code) {
-	case InvestURLNotObservedCode, SynthURLNotObservedCode, WorkerURLNotObservedCode,
+	case policycode.InvestUrlNotObserved.String(), policycode.SynthUrlNotObserved.String(), policycode.WorkerUrlNotObserved.String(),
 		ReportFenceUnreadableCode, ReportDocumentInvalidCode, ReportClaimUnreportedCode, ReportInventoryUnaccountedCode:
 		return true
 	default:

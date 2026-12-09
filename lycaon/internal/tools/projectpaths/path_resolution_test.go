@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -122,7 +123,7 @@ func TestBasenameStripsSuffixesOverSeveralNames(t *testing.T) {
 	for _, args := range [][]string{{}, {"-a"}, {"a", "b", "c"}} {
 		r := runPathUtility(t, p, "basename", args...)
 		var reject *toolrejection.ToolReject
-		if !errors.As(projectpaths.WithPathRejection(r.err, toolcontract.SourceSpan{}), &reject) || reject.Code != "COMMAND_OPERAND_INVALID" || r.stdout != "" {
+		if !errors.As(projectpaths.WithPathRejection(r.err, toolcontract.SourceSpan{}), &reject) || reject.Code != policycode.CommandOperandInvalid || r.stdout != "" {
 			t.Errorf("basename %q: result=%+v err=%v", args, r.result, r.err)
 		}
 	}

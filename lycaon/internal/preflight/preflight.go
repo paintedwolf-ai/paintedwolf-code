@@ -37,13 +37,13 @@ func severity(s Status) int {
 
 // Probe codes have matching user-notice catalog entries.
 const (
-	CodeOSBelowFloor              = "OS_BELOW_FLOOR"
-	CodeConfigDirUnwritable       = "CONFIG_DIR_UNWRITABLE"
-	CodeHostFileLimitReached      = "HOST_FILE_LIMIT_REACHED"
-	CodeDiskSpaceLow              = "DISK_SPACE_LOW"
-	CodeGitEngineUnavailable      = "GIT_ENGINE_UNAVAILABLE"
-	CodeScannerEngineUnavailable  = "SCANNER_ENGINE_UNAVAILABLE"
-	CodeBrowserEngineUnavailable  = "BROWSER_ENGINE_UNAVAILABLE"
+	CodeOSBelowFloor         = "OS_BELOW_FLOOR"
+	CodeConfigDirUnwritable  = "CONFIG_DIR_UNWRITABLE"
+	CodeHostFileLimitReached = "HOST_FILE_LIMIT_REACHED"
+	CodeDiskSpaceLow         = "DISK_SPACE_LOW"
+
+	CodeScannerEngineUnavailable = "SCANNER_ENGINE_UNAVAILABLE"
+
 	CodeDecisionEngineUnavailable = "DECISION_ENGINE_UNAVAILABLE"
 	CodeOCREngineUnavailable      = "OCR_ENGINE_UNAVAILABLE"
 	CodeNoProviderConfigured      = "NO_PROVIDER_CONFIGURED"

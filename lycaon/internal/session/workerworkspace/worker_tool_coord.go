@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
@@ -188,7 +189,7 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 		if task, ok := m.tasks.Get(tctx.Identity.WorkerJobID); ok && task != nil {
 			if scope := task.EffectiveScope(); !scope.IsWrite() {
 				return &toolrejection.ToolReject{
-					Code: TaskScopeReadMutationDeniedCode,
+					Code: policycode.TaskScopeReadMutationDenied,
 					Data: map[string]any{
 						"path":       relPath,
 						"agent_type": strings.TrimSpace(task.AgentType),

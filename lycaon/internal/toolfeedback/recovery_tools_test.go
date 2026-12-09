@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -44,7 +45,7 @@ func TestRecoveryCopyUsesFrozenOfferedTools(t *testing.T) {
 			}
 			// Producer metadata cannot invent an offered recovery tool.
 			err := bp.RejectObservation(ctx, "read", "plan_write_only", nil, &toolrejection.ToolReject{
-				Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": "plans", "can_list_dir": true},
+				Code: policycode.ReadIsDirectory, Data: map[string]any{"path": "plans", "can_list_dir": true},
 			})
 			if err == nil {
 				t.Fatal("directory rejection missing")
@@ -94,7 +95,7 @@ func TestLocalFetchRecoveryOnlyOffersCurrentCaptureTools(t *testing.T) {
 	testutil.FailErr(t, "load browser recovery vocabulary", err)
 	for _, offered := range [][]string{nil, {"capture_page"}, {"measure_page"}, {"capture_page", "measure_page"}} {
 		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(offered))
-		err := bp.RejectObservation(ctx, "fetch_url", "fixture", nil, &toolrejection.ToolReject{Code: "FETCH_URL_BLOCKED", Data: map[string]any{"detail": "private address", "can_capture_page": true, "can_measure_page": true}})
+		err := bp.RejectObservation(ctx, "fetch_url", "fixture", nil, &toolrejection.ToolReject{Code: policycode.FetchUrlBlocked, Data: map[string]any{"detail": "private address", "can_capture_page": true, "can_measure_page": true}})
 		refusal, ok := guidance.RefusalFromError(err)
 		if !ok || refusal.Copy == nil {
 			t.Fatalf("missing refusal: %v", err)
@@ -122,7 +123,7 @@ func TestUnmatchedToolDiscoveryUsesCurrentPageFacts(t *testing.T) {
 		t.Run(state.name, func(t *testing.T) {
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"request_tools"}))
 			err := bp.RejectObservation(ctx, "request_tools", "fixture", nil, &toolrejection.ToolReject{
-				Code: "TOOL_REQUEST_UNMATCHED", Data: map[string]any{"need": "dispatch a worker", "available": []string{"task"}, "tool_discovery_status": state.status, "tool_discovery_has_more": state.more},
+				Code: policycode.ToolRequestUnmatched, Data: map[string]any{"need": "dispatch a worker", "available": []string{"task"}, "tool_discovery_status": state.status, "tool_discovery_has_more": state.more},
 			})
 			refusal, ok := guidance.RefusalFromError(err)
 			if !ok || refusal.Code() != "TOOL_REQUEST_UNMATCHED" || len(refusal.Copy) == 0 {
@@ -302,7 +303,7 @@ func TestBinaryReadRecoveryRequiresOfferedViewerAndSupportedFormat(t *testing.T)
 					if offered != nil {
 						ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered).WithPrograms(func(string) bool { return true }))
 					}
-					err := bp.RejectObservation(ctx, "read", "fixture", nil, &toolrejection.ToolReject{Code: "READ_BINARY_DENIED", Data: map[string]any{
+					err := bp.RejectObservation(ctx, "read", "fixture", nil, &toolrejection.ToolReject{Code: policycode.ReadBinaryDenied, Data: map[string]any{
 						"path": "asset", "bytes": 4, "reason": "binary", "is_image": image, "workspace_image_supported": supported,
 						"can_view_image": true, "can_stat": true,
 					}})

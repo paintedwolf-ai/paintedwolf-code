@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
@@ -118,7 +119,7 @@ func TestScanQueryGroupsRefuseAStaleInventoryRevision(t *testing.T) {
 
 	var reject *toolrejection.ToolReject
 	_, err = (ResultViews{}).runScanQuery(t.Context(), map[string]any{"scan_ids": []string{"complete"}, "view": "groups", "inventory_revision": "stale"}, tctx, ledger, nil)
-	if !errors.As(err, &reject) || reject.Code != "SCAN_INVENTORY_STALE" || reject.Data["inventory_revision"] != page.Revision {
+	if !errors.As(err, &reject) || reject.Code != policycode.ScanInventoryStale || reject.Data["inventory_revision"] != page.Revision {
 		t.Fatalf("stale revision err = %v", err)
 	}
 	for field, args := range map[string]map[string]any{
@@ -126,7 +127,7 @@ func TestScanQueryGroupsRefuseAStaleInventoryRevision(t *testing.T) {
 		"inventory_revision": {"scan_ids": []string{"complete"}, "inventory_revision": page.Revision},
 	} {
 		_, err := (ResultViews{}).runScanQuery(t.Context(), args, tctx, ledger, nil)
-		if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["field"] != field {
+		if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != field {
 			t.Fatalf("%s outside its view: err = %v", field, err)
 		}
 	}

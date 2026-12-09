@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"math"
 	"path/filepath"
@@ -115,13 +116,13 @@ func resolveEffectiveRender(in renderViewArgs, sessionID string, handleStore ren
 			if err != nil {
 				if errors.Is(err, renderhandle.ErrHandleNotFound) {
 					return eff, &toolrejection.ToolReject{
-						Code: "RENDER_HANDLE_NOT_FOUND",
+						Code: policycode.RenderHandleNotFound,
 						Data: map[string]any{"handle": handleID},
 					}
 				}
 				if errors.Is(err, renderhandle.ErrPatchNotFound) {
 					return eff, &toolrejection.ToolReject{
-						Code: "RENDER_PATCH_NOT_FOUND",
+						Code: policycode.RenderPatchNotFound,
 						Data: map[string]any{"handle": handleID},
 					}
 				}
@@ -132,7 +133,7 @@ func resolveEffectiveRender(in renderViewArgs, sessionID string, handleStore ren
 						matchCount = strings.Count(existing.Markup, in.OldString)
 					}
 					return eff, &toolrejection.ToolReject{
-						Code: "RENDER_PATCH_AMBIGUOUS",
+						Code: policycode.RenderPatchAmbiguous,
 						Data: map[string]any{
 							"handle":      handleID,
 							"match_count": fmt.Sprintf("%d", matchCount),
@@ -140,7 +141,7 @@ func resolveEffectiveRender(in renderViewArgs, sessionID string, handleStore ren
 					}
 				}
 				if errors.Is(err, renderhandle.ErrPatchEmptyTarget) {
-					return eff, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+					return eff, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 						"reason": "empty_old_string",
 					})
 				}
@@ -167,13 +168,13 @@ func resolveEffectiveRender(in renderViewArgs, sessionID string, handleStore ren
 			}
 		} else if eff.markup != "" {
 			if eff.mime == "" {
-				return eff, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "missing_mime"})
+				return eff, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "missing_mime"})
 			}
 		} else {
 			existing, ok := handleStore.Get(sessionID, handleID)
 			if !ok {
 				return eff, &toolrejection.ToolReject{
-					Code: "RENDER_HANDLE_NOT_FOUND",
+					Code: policycode.RenderHandleNotFound,
 					Data: map[string]any{"handle": handleID},
 				}
 			}
@@ -199,10 +200,10 @@ func resolveEffectiveRender(in renderViewArgs, sessionID string, handleStore ren
 		}
 	} else {
 		if eff.markup == "" {
-			return eff, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "missing_markup"})
+			return eff, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "missing_markup"})
 		}
 		if eff.mime == "" {
-			return eff, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "missing_mime"})
+			return eff, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "missing_mime"})
 		}
 	}
 
@@ -210,7 +211,7 @@ func resolveEffectiveRender(in renderViewArgs, sessionID string, handleStore ren
 		eff.scale = 1.0
 	}
 	if eff.scale > 0 && (eff.scale < 0.1 || eff.scale > 4.0) {
-		return eff, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return eff, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"reason": "invalid_scale",
 			"scale":  eff.scale,
 			"min":    0.1,
@@ -276,7 +277,7 @@ func RenderViewHandler(raster *browser.Rasterizer, destWriter DestWriter, handle
 			}, eff.base)
 			if err != nil {
 				if errors.Is(err, renderhandle.ErrHandleConflict) {
-					return "", &toolrejection.ToolReject{Code: "RENDER_HANDLE_CONFLICT", Data: map[string]any{"handle": in.Handle}}
+					return "", &toolrejection.ToolReject{Code: policycode.RenderHandleConflict, Data: map[string]any{"handle": in.Handle}}
 				}
 				return "", err
 			}
@@ -353,7 +354,7 @@ func parseRenderViewArgs(args map[string]any) (renderViewArgs, error) {
 	if in.Dest != "" {
 		ext := strings.ToLower(filepath.Ext(in.Dest))
 		if ext != ".png" {
-			return renderViewArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+			return renderViewArgs{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 				"reason":   "invalid_dest_extension",
 				"expected": ".png",
 				"got":      ext,
@@ -366,7 +367,7 @@ func parseRenderViewArgs(args map[string]any) (renderViewArgs, error) {
 		in.Viewport.Fit = strings.TrimSpace(in.Viewport.Fit)
 	}
 	if in.Handle == "" && in.Markup == "" {
-		return renderViewArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "missing_markup_or_handle"})
+		return renderViewArgs{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "missing_markup_or_handle"})
 	}
 	return in, nil
 }

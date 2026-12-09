@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func programEncodingDiagnostic(source []byte, sourced bool) *SyntaxDiagnostic {
-	code := "COMMAND_SYNTAX_INVALID"
+	code := policycode.CommandSyntaxInvalid
 	if sourced {
-		code = "COMMAND_OPERAND_INVALID"
+		code = policycode.CommandOperandInvalid
 	}
 	failure := func(kind, message string, start, end, line, column int) *SyntaxDiagnostic {
 		return &SyntaxDiagnostic{Code: code, Span: toolcontract.SourceSpan{StartByte: start, EndByte: end, Line: line, Column: column}, Expected: "UTF-8 source without BOM or NUL", Parser: &toolcontract.ParserDiagnostic{Kind: kind, Message: message}}

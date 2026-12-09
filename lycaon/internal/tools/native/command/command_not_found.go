@@ -2,6 +2,7 @@ package command
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	osexec "os/exec"
@@ -32,14 +33,14 @@ func commandNotFoundReject(name string) error {
 			data["resolvable"] = strings.Join(near, ", ")
 		}
 	}
-	return &toolrejection.ToolReject{Code: toolrejection.CommandNotFoundCode, Data: data}
+	return &toolrejection.ToolReject{Code: policycode.CommandNotFound, Data: data}
 }
 
 // nameCatalogAlternates states the names the host resource catalog declares for
 // the same executable, when any resolve, in place of PATH neighbours.
 func nameCatalogAlternates(err error, alternates func(name string) []string) error {
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != toolrejection.CommandNotFoundCode || alternates == nil {
+	if tr == nil || tr.Code != policycode.CommandNotFound || alternates == nil {
 		return err
 	}
 	name, _ := tr.Data["command"].(string)

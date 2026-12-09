@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -18,56 +19,56 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 	}{
 		{
 			tool: "command",
-			reject: &toolrejection.ToolReject{Code: "COMMAND_FAILURE_LOOP", Data: map[string]any{
+			reject: &toolrejection.ToolReject{Code: policycode.CommandFailureLoop, Data: map[string]any{
 				"command": "cargo test", "count": 3,
 			}},
 			want: []string{"cargo test", "failed 3 times", "Change the command"},
 		},
 		{
 			tool: "command",
-			reject: &toolrejection.ToolReject{Code: "COMMAND_NOT_FOUND", Data: map[string]any{
+			reject: &toolrejection.ToolReject{Code: policycode.CommandNotFound, Data: map[string]any{
 				"command": "missing-tool",
 			}},
 			want: []string{"missing-tool", "could not be resolved"},
 		},
 		{
 			tool: "command",
-			reject: &toolrejection.ToolReject{Code: "COMMAND_PWD_NOT_CWD", Data: map[string]any{
+			reject: &toolrejection.ToolReject{Code: policycode.CommandPwdNotCwd, Data: map[string]any{
 				"command": "go mod tidy", "cwd": "@app/src", "pwd": "@app/src/subdir",
 			}},
 			want: []string{"env.PWD", "@app/src/subdir", "resolved working directory"},
 		},
 		{
 			tool: "command",
-			reject: &toolrejection.ToolReject{Code: "COMMAND_IN_FLIGHT", Data: map[string]any{
+			reject: &toolrejection.ToolReject{Code: policycode.CommandInFlight, Data: map[string]any{
 				"handles": []string{"command-1"}, "handles_text": "command-1",
 			}},
 			want: []string{"command-1", "command_output"},
 		},
 		{
 			tool: "command",
-			reject: &toolrejection.ToolReject{Code: "COMMAND_DUPLICATE_RUNNING", Data: map[string]any{
+			reject: &toolrejection.ToolReject{Code: policycode.CommandDuplicateRunning, Data: map[string]any{
 				"handles": []string{"command-1"}, "handles_text": "command-1",
 			}},
 			want: []string{"command-1", "does not establish exit"},
 		},
 		{
 			tool:   "command",
-			reject: &toolrejection.ToolReject{Code: "COMMAND_CONCURRENCY_CAP_REACHED", Data: map[string]any{"max_awaited": 4, "count": 4, "live_command_handles": []string{"awaited-command-7"}}},
+			reject: &toolrejection.ToolReject{Code: policycode.CommandConcurrencyCapReached, Data: map[string]any{"max_awaited": 4, "count": 4, "live_command_handles": []string{"awaited-command-7"}}},
 			want:   []string{"4", "awaited-command-7"},
 		},
 		{
 			tool:   "command",
-			reject: &toolrejection.ToolReject{Code: "SANDBOX_TRY_LOOPBACK_CONNECT", Data: map[string]any{"port": uint16(8080), "url": "http://127.0.0.1:8080/health"}},
+			reject: &toolrejection.ToolReject{Code: policycode.SandboxTryLoopbackConnect, Data: map[string]any{"port": uint16(8080), "url": "http://127.0.0.1:8080/health"}},
 			want:   []string{"capability_request.loopback_connect", "8080"},
 		},
 		{
 			tool:   "command",
-			reject: &toolrejection.ToolReject{Code: "HTTP_REQUEST_HOST_DENIED", Data: map[string]any{"host": "api.example.test"}},
+			reject: &toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"host": "api.example.test"}},
 			want:   []string{"The HTTP destination was not authorized"},
 		},
 		{
-			tool: "wait", reject: &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{
+			tool: "wait", reject: &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{
 				"tool": "wait", "argument_schema_tool": "wait", "field": "conditions", "reason": "watch-1 is a watch handle",
 				"replacement_args_json": `{"until_complete":true,"conditions":[{"kind":"watch_match","handles":["watch-1"]}]}`,
 			}},
@@ -75,22 +76,22 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 		},
 		{
 			tool:   "wait",
-			reject: &toolrejection.ToolReject{Code: "WAIT_CONDITION_NOT_ALLOWED", Data: map[string]any{"condition": "process_done", "profile": "implement", "wait_allowed_conditions": []string{"timer"}}},
+			reject: &toolrejection.ToolReject{Code: policycode.WaitConditionNotAllowed, Data: map[string]any{"condition": "process_done", "profile": "implement", "wait_allowed_conditions": []string{"timer"}}},
 			want:   []string{"process_done", "implement", "timer"},
 		},
 	}
 	for _, tc := range cases {
-		t.Run(tc.reject.Code, func(t *testing.T) {
+		t.Run(tc.reject.Code.String(), func(t *testing.T) {
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tc.tool, "command_output", "command_stop"}))
 			err := bp.RejectObservation(ctx, tc.tool, "implement", map[string]any{}, tc.reject)
 			if err == nil {
 				t.Fatalf("%s produced no Decision — the agent would receive the bare code", tc.reject.Code)
 			}
 			msg := err.Error()
-			if msg == tc.reject.Code {
+			if msg == tc.reject.Code.String() {
 				t.Fatalf("%s rendered as its own bare code", tc.reject.Code)
 			}
-			for _, want := range append([]string{"Rejected:", "Code: " + tc.reject.Code}, tc.want...) {
+			for _, want := range append([]string{"Rejected:", "Code: " + tc.reject.Code.String()}, tc.want...) {
 				if !strings.Contains(msg, want) {
 					t.Fatalf("%s reject missing %q in:\n%s", tc.reject.Code, want, msg)
 				}
@@ -108,7 +109,7 @@ func TestWriteScopeRedirectNotStolenBySandboxCapability(t *testing.T) {
 	err := bp.RejectObservation(context.Background(), "command", "coordinator", map[string]any{
 		"command": "python3", "stdout_to": "detection-packs-catalog.json",
 	}, &toolrejection.ToolReject{
-		Code: "WRITE_SCOPE_DENIED",
+		Code: policycode.WriteScopeDenied,
 		Data: map[string]any{
 			"kind":          "redirect",
 			"path":          "detection-packs-catalog.json",
@@ -181,7 +182,7 @@ func TestDuplicateCommandRecoveryRequiresOfferedControlsAndObservedExit(t *testi
 			}
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
 			err := bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{
-				Code: "COMMAND_DUPLICATE_RUNNING", Data: map[string]any{"handles_text": "command-1", "can_command_output": true, "can_command_stop": true},
+				Code: policycode.CommandDuplicateRunning, Data: map[string]any{"handles_text": "command-1", "can_command_output": true, "can_command_stop": true},
 			})
 			if err == nil {
 				t.Fatal("duplicate command was not rejected")

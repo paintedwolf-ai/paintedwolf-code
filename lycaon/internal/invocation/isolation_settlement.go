@@ -40,7 +40,7 @@ var (
 )
 
 func receiptIsolation(outcome isolation.Outcome) *api.InvocationIsolation {
-	return &api.InvocationIsolation{Code: outcome.Code, Disposition: string(outcome.Disposition)}
+	return &api.InvocationIsolation{Code: outcome.Code.String(), Disposition: string(outcome.Disposition)}
 }
 
 func validateIsolationSettlement(in Settlement) error {

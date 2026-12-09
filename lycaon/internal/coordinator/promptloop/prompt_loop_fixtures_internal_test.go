@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -324,7 +325,7 @@ func firstYAMLID(path string) string {
 
 // refusalForTest builds structured test refusals.
 func refusalForTest(block string) *guidance.Refusal {
-	code := ""
+	code := policycode.Code{}
 	for _, line := range strings.Split(block, "\n") {
 		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Code:"); ok {
 			code = strings.TrimSpace(rest)

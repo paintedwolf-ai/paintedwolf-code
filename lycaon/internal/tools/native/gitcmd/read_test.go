@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitcredential"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -293,7 +294,7 @@ func (h *harness) exec(words ...string) run {
 func (r run) refused(t *testing.T, label, code string) {
 	t.Helper()
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != code || r.stdout != "" {
+	if reject == nil || reject.Code.String() != code || r.stdout != "" {
 		t.Fatalf("%s: want refusal %s, got %+v err %v stdout %q", label, code, r.result, r.err, r.stdout)
 	}
 }
@@ -500,7 +501,7 @@ func TestStreamBoundRefuses(t *testing.T) {
 func refusedAsPrecondition(t *testing.T, result run) {
 	t.Helper()
 	reject := toolrejection.AsToolReject(result.err)
-	if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" {
+	if reject == nil || reject.Code != policycode.GitOperationPrecondition {
 		t.Fatalf("expected GIT_OPERATION_PRECONDITION, got stdout=%q err=%v", result.stdout, result.err)
 	}
 }

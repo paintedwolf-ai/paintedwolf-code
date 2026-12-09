@@ -122,7 +122,7 @@ func toolRejectCode(err error) string {
 	}
 	var reject *toolrejection.ToolReject
 	if errors.As(err, &reject) && reject != nil {
-		return reject.Code
+		return reject.Code.String()
 	}
 	if refusal, ok := guidance.RefusalFromError(err); ok {
 		return refusal.Code()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -196,7 +197,7 @@ func latestJob(t *testing.T, database *db.Store) string {
 func wantReject(t *testing.T, err error, code string) {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != code {
+	if !errors.As(err, &reject) || reject.Code.String() != code {
 		t.Fatalf("err = %v, want %s", err, code)
 	}
 }
@@ -425,7 +426,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 	}
 
 	_, err = f.run(t, "task", "call-2", args)
-	wantReject(t, err, TaskWorkerNameTakenCode)
+	wantReject(t, err, policycode.TaskWorkerNameTaken.String())
 	if countJobs(t, f.db) != 1 {
 		t.Fatal("a refused name enqueued a job")
 	}
@@ -440,7 +441,7 @@ func TestAnswerDecisionByWorkerName(t *testing.T) {
 	testutil.FailErr(t, "register", RegisterAnswerDecisionTool(f.reg, AnswerDecisionToolDeps{Answer: answers, Workers: f.ops}))
 	f.deliver(t, "job-1")
 	_, err := f.run(t, "answer_decision", "call-0", map[string]any{"worker": "surveyor", "answer": "utf-8"})
-	wantReject(t, err, DecisionNotFoundCode)
+	wantReject(t, err, policycode.DecisionNotFound.String())
 
 	_, err = f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "check the encoder"})
 	testutil.FailErr(t, "instruct", err)
@@ -580,7 +581,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	}
 
 	f.deliver(t, "job-0")
-	wantReject(t, review("no-changes", "result-job-0", nil), ReviewOfNoChangesCode)
+	wantReject(t, review("no-changes", "result-job-0", nil), policycode.ReviewOfNoChanges.String())
 	f.deliverWith(t, "job-1", "cp-1")
 	wantReject(t, review("unknown", "result-missing", nil), "RESULT_HANDLE_UNKNOWN")
 	wantReject(t, review("write", "result-job-1", map[string]any{"agent_type": "implementer", "scope": map[string]any{"mode": "write"}}), "TOOL_ARGS_INVALID")
@@ -639,7 +640,7 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_result_dispositions SET change_state = 'rejected', change_operation_id = 'reject-1', changed_at = ? WHERE result_id = 'result-job-1'`, timelayout.Format(time.Now().UTC()))
 	testutil.FailErr(t, "reject result", err)
 	err = review("rejected", "result-job-1", nil)
-	wantReject(t, err, ReviewOfNotAdmittedCode)
+	wantReject(t, err, policycode.ReviewOfNotAdmitted.String())
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Data["merge_status"] != "rejected" || reject.Data["worker"] != "surveyor" {
 		t.Fatalf("refusal data = %+v", reject)

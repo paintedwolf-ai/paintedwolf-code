@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -236,7 +237,7 @@ func TestProgramPublicationReviewRaceStopsBeforeRead(t *testing.T) {
 		return owners, err
 	}
 	result := callDocumentProgram(t, f, "cat dir/a.txt; true > later.txt")
-	if calls != 1 || result.StopCode != toolrejection.ToolOwnerFailedCode || result.CompletedEffects != 0 || result.Stdout != "" {
+	if calls != 1 || result.StopCode != policycode.ToolOwnerFailed.String() || result.CompletedEffects != 0 || result.Stdout != "" {
 		t.Fatalf("review calls=%d result=%+v", calls, result)
 	}
 	disk, err := os.ReadFile(path)

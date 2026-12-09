@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
 
@@ -38,7 +39,7 @@ func ToolErrorCode(err error) string {
 	}
 	var unavailable *gitengine.UnavailableError
 	if errors.As(err, &unavailable) {
-		return "GIT_ENGINE_UNAVAILABLE"
+		return policycode.GitEngineUnavailable.String()
 	}
 	var unsafeCfg *gitexec.UnsafeRepoConfigError
 	if errors.As(err, &unsafeCfg) {

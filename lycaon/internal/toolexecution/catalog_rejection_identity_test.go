@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -18,68 +19,71 @@ import (
 // recovery or side effects. Exercise the stock decision before renderer fallback.
 func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 	bp := stockBlockPlane(t)
-	for _, tc := range []struct{ tool, code string }{
-		{"read", "READ_FILE_TOO_LARGE"},
-		{"summarize", "READ_FILE_TOO_LARGE"},
-		{"diff", "READ_FILE_TOO_LARGE"},
-		{"jq_edit", "READ_FILE_TOO_LARGE"},
-		{"edit", "EDIT_FILE_TOO_LARGE"},
-		{"replace_lines", "EDIT_FILE_TOO_LARGE"},
-		{"code_rewrite", "EDIT_FILE_TOO_LARGE"},
-		{"jq_edit", "EDIT_FILE_TOO_LARGE"},
-		{"write", "EDIT_FILE_TOO_LARGE"},
-		{"restore_version", "EDIT_FILE_TOO_LARGE"},
-		{"jq", "READ_BINARY_DENIED"},
-		{"edit", "READ_BINARY_DENIED"},
-		{"replace_lines", "READ_BINARY_DENIED"},
-		{"code_rewrite", "READ_BINARY_DENIED"},
-		{"read", "SANDBOX_APPROVAL_UNAVAILABLE"},
-		{"secret_generate", "SANDBOX_APPROVAL_UNAVAILABLE"},
-		{"measure_page", "PAGE_NOT_FOUND"},
-		{"measure_page", "PAGE_NOT_RUNNING"},
-		{"view_image", "IMAGE_FORMAT_UNSUPPORTED"},
-		{"view_image", "IMAGE_CORRUPTED"},
-		{"view_image", "IMAGE_DIMENSIONS_EXCEEDED"},
-		{"command", "HOST_APPROVAL_PLAN_INVALID"},
-		{"verify", "HOST_APPROVAL_PLAN_INVALID"},
-		{"page_open", "HOST_APPROVAL_PLAN_INVALID"},
-		{"http_request", "HOST_APPROVAL_PLAN_INVALID"},
-		{"read", "HOST_APPROVAL_PLAN_INVALID"},
-		{"secret_generate", "HOST_APPROVAL_PLAN_INVALID"},
+	for _, tc := range []struct {
+		tool string
+		code policycode.Code
+	}{
+		{"read", policycode.ReadFileTooLarge},
+		{"summarize", policycode.ReadFileTooLarge},
+		{"diff", policycode.ReadFileTooLarge},
+		{"jq_edit", policycode.ReadFileTooLarge},
+		{"edit", policycode.EditFileTooLarge},
+		{"replace_lines", policycode.EditFileTooLarge},
+		{"code_rewrite", policycode.EditFileTooLarge},
+		{"jq_edit", policycode.EditFileTooLarge},
+		{"write", policycode.EditFileTooLarge},
+		{"restore_version", policycode.EditFileTooLarge},
+		{"jq", policycode.ReadBinaryDenied},
+		{"edit", policycode.ReadBinaryDenied},
+		{"replace_lines", policycode.ReadBinaryDenied},
+		{"code_rewrite", policycode.ReadBinaryDenied},
+		{"read", policycode.SandboxApprovalUnavailable},
+		{"secret_generate", policycode.SandboxApprovalUnavailable},
+		{"measure_page", policycode.PageNotFound},
+		{"measure_page", policycode.PageNotRunning},
+		{"view_image", policycode.ImageFormatUnsupported},
+		{"view_image", policycode.ImageCorrupted},
+		{"view_image", policycode.ImageDimensionsExceeded},
+		{"command", policycode.HostApprovalPlanInvalid},
+		{"verify", policycode.HostApprovalPlanInvalid},
+		{"page_open", policycode.HostApprovalPlanInvalid},
+		{"http_request", policycode.HostApprovalPlanInvalid},
+		{"read", policycode.HostApprovalPlanInvalid},
+		{"secret_generate", policycode.HostApprovalPlanInvalid},
 
-		{"git_commit", "GIT_COMMIT_PATH_DENIED"},
-		{"git_checkout", "GIT_COMMIT_PATH_DENIED"},
-		{"git_merge", "GIT_COMMIT_PATH_DENIED"},
-		{"git_stash", "GIT_COMMIT_PATH_DENIED"},
+		{"git_commit", policycode.GitCommitPathDenied},
+		{"git_checkout", policycode.GitCommitPathDenied},
+		{"git_merge", policycode.GitCommitPathDenied},
+		{"git_stash", policycode.GitCommitPathDenied},
 
-		{"answer_decision", "DECISION_CHANGED"},
-		{"worker_cancel", "WORKER_CANCEL_TERMINAL"},
-		{"task", "WORKER_TYPE_UNAVAILABLE"},
-		{"promote_overlay", "OVERLAY_PROMOTE_NOT_FOUND"},
-		{"read", "PROJECT_HAS_NO_ROOTS"},
-		{"workflow_transition", "WORKFLOW_TRANSITION_INACTIVE"},
-		{"read", "READ_ARGS_CONFLICT"},
-		{"capture_page", "CAPTURE_ACTIONS_BOUNDS"},
-		{"page_act", "CAPTURE_ACTIONS_BOUNDS"},
-		{"page_act", "CAPTURE_TARGET_INVALID"},
-		{"page_open", "CAPTURE_NAVIGATION_DENIED"},
-		{"page_open", "CAPTURE_PROJECT_DIR_INVALID"},
-		{"page_open", "CAPTURE_PROJECT_DIR_MISSING"},
-		{"page_open", "CAPTURE_STATIC_ENTRY_MISSING"},
-		{"page_open", "CAPTURE_PROCESS_NOT_RUNNING"},
-		{"page_open", "CAPTURE_SERVE_FAILED"},
-		{"page_open", "CAPTURE_URL_NOT_LOOPBACK"},
-		{"page_snapshot", "CAPTURE_OUTPUT_OVERSIZED"},
-		{"capture_page", "CAPTURE_OUTPUT_OVERSIZED"},
-		{"page_open", "CAPTURE_URL_UNREACHABLE"},
-		{"page_open", "BROWSER_ENGINE_UNAVAILABLE"},
-		{"render_view", "RENDER_ASSET_DENIED"},
-		{"render_view", "RENDER_MARKUP_FORBIDDEN"},
-		{"grep", "GREP_DEADLINE_EXCEEDED"},
-		{"find", "SURVEY_INVENTORY_WARMING"},
-		{"wait", "WAIT_PROBE_SECRET_UNSUPPORTED"},
+		{"answer_decision", policycode.DecisionChanged},
+		{"worker_cancel", policycode.WorkerCancelTerminal},
+		{"task", policycode.WorkerTypeUnavailable},
+		{"promote_overlay", policycode.OverlayPromoteNotFound},
+		{"read", policycode.ProjectHasNoRoots},
+		{"workflow_transition", policycode.WorkflowTransitionInactive},
+		{"read", policycode.ReadArgsConflict},
+		{"capture_page", policycode.CaptureActionsBounds},
+		{"page_act", policycode.CaptureActionsBounds},
+		{"page_act", policycode.CaptureTargetInvalid},
+		{"page_open", policycode.CaptureNavigationDenied},
+		{"page_open", policycode.CaptureProjectDirInvalid},
+		{"page_open", policycode.CaptureProjectDirMissing},
+		{"page_open", policycode.CaptureStaticEntryMissing},
+		{"page_open", policycode.CaptureProcessNotRunning},
+		{"page_open", policycode.CaptureServeFailed},
+		{"page_open", policycode.CaptureUrlNotLoopback},
+		{"page_snapshot", policycode.CaptureOutputOversized},
+		{"capture_page", policycode.CaptureOutputOversized},
+		{"page_open", policycode.CaptureUrlUnreachable},
+		{"page_open", policycode.BrowserEngineUnavailable},
+		{"render_view", policycode.RenderAssetDenied},
+		{"render_view", policycode.RenderMarkupForbidden},
+		{"grep", policycode.GrepDeadlineExceeded},
+		{"find", policycode.SurveyInventoryWarming},
+		{"wait", policycode.WaitProbeSecretUnsupported},
 	} {
-		t.Run(tc.code, func(t *testing.T) {
+		t.Run(tc.code.String(), func(t *testing.T) {
 			gc := oar.NewGuardContext()
 			gc.ObserveToolCall(tc.tool, nil)
 			toolfeedback.ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: tc.code})
@@ -145,12 +149,12 @@ func TestCatalogMCPHostRefusalsAreNotServerFailures(t *testing.T) {
 			gc := oar.NewGuardContext()
 			gc.ObserveToolCall("mcp_fixture_action", nil)
 			toolfeedback.ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: code})
-			if gc.ObservedRejectCode != code {
+			if gc.ObservedRejectCode.String() != code {
 				t.Fatalf("host refusal changed to %s", gc.ObservedRejectCode)
 			}
 			result, err := bp.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 			testutil.FailErr(t, "evaluate MCP host refusal", err)
-			if result == nil || result.Decision == nil || result.Decision.Code != code {
+			if result == nil || result.Decision == nil || result.Decision.Code.String() != code {
 				t.Fatalf("decision for %s = %+v", code, result)
 			}
 		})
@@ -198,7 +202,7 @@ func TestCatalogEveryIntrinsicRejectionResolvesBeforeFallback(t *testing.T) {
 							toolfeedback.ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: rule.ID, Data: scenario.Vars})
 							result, err := bp.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 							testutil.FailErr(t, "evaluate intrinsic rejection", err)
-							if result.Decision == nil || result.Decision.Code != rule.ID || result.Decision.Effect != rule.Effect {
+							if result.Decision == nil || result.Decision.Code.String() != rule.ID || result.Decision.Effect != rule.Effect {
 								t.Fatalf("observed %s on %s resolved as %+v", rule.ID, tool, result.Decision)
 							}
 							if len(result.Decision.Copy) == 0 {
@@ -220,7 +224,7 @@ func TestNavigationRefusalRetainsMeasuredTargetAcrossCallers(t *testing.T) {
 	for _, tool := range []string{"capture_page", "measure_page", "page_open"} {
 		target := "http://127.0.0.1:5678/literal-{{ value }}"
 		cause := "net::ERR_CONNECTION_REFUSED {{ untouched }}"
-		err := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, tool, "implement", nil, &toolrejection.ToolReject{Code: "CAPTURE_URL_UNREACHABLE", Data: map[string]any{"navigation_url": target, "navigation_error": cause}})
+		err := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, tool, "implement", nil, &toolrejection.ToolReject{Code: policycode.CaptureUrlUnreachable, Data: map[string]any{"navigation_url": target, "navigation_error": cause}})
 		if err == nil || !strings.Contains(err.Error(), target) || !strings.Contains(err.Error(), cause) {
 			t.Fatalf("%s lost original navigation facts: %v", tool, err)
 		}

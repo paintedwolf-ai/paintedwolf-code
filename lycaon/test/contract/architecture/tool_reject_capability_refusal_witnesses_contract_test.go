@@ -10,8 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -48,7 +49,7 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	var out []rejectinventory.Witness
 	add := func(state, tool, decision, wantCode string, rej *toolrejection.ToolReject) {
 		t.Helper()
-		if rej == nil || rej.Code != wantCode {
+		if rej == nil || rej.Code.String() != wantCode {
 			t.Fatalf("%s: got %+v, want *ToolReject(%s)", state, rej, wantCode)
 		}
 		out = append(out, rejectinventory.Witness{
@@ -56,13 +57,13 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 			Recipient: "coordinator",
 			State:     state,
 			Decision:  decision,
-			Code:      rej.Code,
+			Code:      rej.Code.String(),
 		})
 	}
 
 	// 1. toolprofiles.PolicyBlockReject (internal/toolprofiles/policy_block_reject.go:26).
 	policyRej := toolprofiles.PolicyBlockReject(
-		&platform.PolicyDecision{Allowed: false, RejectCode: "TOOL_PROFILE_DENIED"},
+		&platform.PolicyDecision{Allowed: false, RejectCode: policycode.ToolProfileDenied},
 		"write",
 		"explore_readonly",
 	)
@@ -75,21 +76,21 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	baseDirect.Direct.DirectIPRequested = true
 	add("direct_ip_missing_runtime", "command",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationDirect.DirectIPCapabilityRuntime",
-		isolation.CodeDirectIPAuthorizationChanged,
+		policycode.SandboxDirectIpAuthorizationChanged.String(),
 		tools.FinalizeDirectIPForSpawn(baseDirect))
 
 	errDirect := baseDirect
 	errDirect.Direct.DirectIPCapabilityRuntime = stubDirectIPRuntime{err: errors.New("permit expired")}
 	add("direct_ip_consume_error", "command",
 		"(github.com/lycaon/lycaon/internal/tools.DirectIPCapabilityRuntime).ConsumePermit",
-		isolation.CodeDirectIPAuthorizationChanged,
+		policycode.SandboxDirectIpAuthorizationChanged.String(),
 		tools.FinalizeDirectIPForSpawn(errDirect))
 
 	deniedDirect := baseDirect
 	deniedDirect.Direct.DirectIPCapabilityRuntime = stubDirectIPRuntime{allow: false}
 	add("direct_ip_consume_false", "command",
 		"(github.com/lycaon/lycaon/internal/tools.DirectIPCapabilityRuntime).ConsumePermit",
-		isolation.CodeDirectIPAuthorizationChanged,
+		policycode.SandboxDirectIpAuthorizationChanged.String(),
 		tools.FinalizeDirectIPForSpawn(deniedDirect))
 
 	// 3. capabilityrequest.ParseCapabilityRequest / ParseSocksProxyArg / SocketResolveReject
@@ -97,17 +98,17 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	_, rej := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": "not-an-object"})
 	add("capreq_non_object", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.ParseCapabilityRequest.args",
-		isolation.CodeCapabilityRequestInvalid, rej)
+		policycode.SandboxCapabilityRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"unknown_field": true}})
 	add("capreq_unknown_field", "command",
 		rejectinventory.DecisionIdentity(toolcontract.IsCapabilityRequestField),
-		isolation.CodeCapabilityRequestInvalid, rej)
+		policycode.SandboxCapabilityRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"process_control": "yes"}})
 	add("capreq_process_control_bad_type", "command",
 		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.ProcessControl",
-		isolation.CodeCapabilityRequestInvalid, rej)
+		policycode.SandboxCapabilityRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{
 		"socks_proxy":        true,
@@ -115,42 +116,42 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	})
 	add("capreq_host_execution_with_socks", "command",
 		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.HostExecution",
-		isolation.CodeCapabilityRequestInvalid, rej)
+		policycode.SandboxCapabilityRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"write_root": 123}})
 	add("capreq_path_set_invalid", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parsePathSet.raw",
-		isolation.CodeCapabilityRequestInvalid, rej)
+		policycode.SandboxCapabilityRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"write_root": []any{"relative/path"}}})
 	add("capreq_relative_path", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseCapabilityPath.raw",
-		isolation.CodeCapabilityRequestInvalid, rej)
+		policycode.SandboxCapabilityRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"local_listen": "not-a-list"}})
 	add("capreq_local_listen_invalid", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parsePortCapability.raw",
-		isolation.CodeLocalListenRequestInvalid, rej)
+		policycode.SandboxLocalListenRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"loopback_connect": "not-a-list"}})
 	add("capreq_loopback_connect_invalid", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parsePortCapability.raw",
-		isolation.CodeLoopbackConnectRequestInvalid, rej)
+		policycode.SandboxLoopbackConnectRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"host_resources": 42}})
 	add("capreq_host_resources_bad_list", "command",
 		rejectinventory.DecisionIdentity(capabilityrequest.StringList),
-		isolation.CodeCapabilityRequestInvalid, rej)
+		policycode.SandboxCapabilityRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"host_resources": []any{"bad resource id!"}}})
 	add("capreq_host_resources_parse_err", "command",
 		rejectinventory.DecisionIdentity(hostresources.ParseRequirements),
-		isolation.CodeCapabilityRequestInvalid, rej)
+		policycode.SandboxCapabilityRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"socket_paths": 42}})
 	add("capreq_socket_paths_invalid", "command",
 		rejectinventory.DecisionIdentity(capabilityrequest.StringList),
-		isolation.CodeSocketPathInvalid, rej)
+		policycode.SandboxSocketPathInvalid.String(), rej)
 
 	tooManySockets := make([]any, 0, confine.MaxSocketGrants+1)
 	for i := 0; i <= confine.MaxSocketGrants; i++ {
@@ -159,36 +160,36 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"socket_paths": tooManySockets}})
 	add("capreq_socket_paths_limit", "command",
 		rejectinventory.DecisionIdentity(capabilityrequest.StringList),
-		isolation.CodeSocketPathLimit, rej)
+		policycode.SandboxSocketPathLimit.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"direct_ip": 42}})
 	add("capreq_direct_ip_raw_invalid", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseDirectIP.raw",
-		isolation.CodeDirectIPRequestInvalid, rej)
+		policycode.SandboxDirectIpRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"direct_ip": map[string]any{"unknown": true}}})
 	add("capreq_direct_ip_object_invalid", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseDirectIPObject.obj",
-		isolation.CodeDirectIPRequestInvalid, rej)
+		policycode.SandboxDirectIpRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"direct_ip": map[string]any{"hosts": []any{"not-an-ip"}}}})
 	add("capreq_direct_ip_hosts_invalid", "command",
 		rejectinventory.DecisionIdentity(capabilityrequest.StringList),
-		isolation.CodeDirectIPRequestInvalid, rej)
+		policycode.SandboxDirectIpRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseSocksProxyArg(map[string]any{"socks_proxy": "not-bool"})
 	add("capreq_socks_proxy_invalid", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.ParseSocksProxyArg.args",
-		isolation.CodeSocksProxyInvalid, rej)
+		policycode.SandboxSocksProxyInvalid.String(), rej)
 
 	add("capreq_socket_resolve_structured", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.err",
-		isolation.CodeSocketPathNotFound,
+		policycode.SandboxSocketPathNotFound.String(),
 		capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveNotFound, Path: "/tmp/missing.sock"}))
 
 	add("capreq_socket_resolve_generic", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.err",
-		isolation.CodeSocketPathRefused,
+		policycode.SandboxSocketPathRefused.String(),
 		capabilityrequest.SocketResolveReject(errors.New("permission denied")))
 
 	return out

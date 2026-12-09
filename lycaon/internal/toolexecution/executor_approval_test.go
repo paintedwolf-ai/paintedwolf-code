@@ -1,6 +1,7 @@
 package toolexecution_test
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 
 	"context"
@@ -106,7 +107,7 @@ func (g *denyRuleGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.App
 	g.calls.Add(1)
 	return &hitl.ApprovalResult{
 		Denied:   true,
-		DenyCode: "APPROVAL_RULE_DENIED",
+		DenyCode: policycode.ApprovalRuleDenied,
 		MatchedRules: []hitl.ApprovalRuleMatch{{
 			Category: "command", Pattern: "wget*", Effect: "deny",
 			Command: "wget https://example.com",
@@ -131,7 +132,7 @@ func TestApprovalRuleDenyRendersTheMatchedRule(t *testing.T) {
 	if decision == nil || !decision.Blocked {
 		t.Fatalf("denied command must be blocked: %+v", decision)
 	}
-	if decision.RejectCode != "APPROVAL_RULE_DENIED" {
+	if decision.RejectCode != policycode.ApprovalRuleDenied {
 		t.Fatalf("reject code = %q", decision.RejectCode)
 	}
 	if got, _ := decision.RejectData["rule_unit_id"].(string); got != "approvals/rules/deny-wget" {

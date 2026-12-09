@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -142,10 +143,10 @@ func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, 
 	sess, _ := g.states.Load(sessionID)
 	st := sess[key]
 	if st != nil {
-		resolved := st.lastCode == "TOOL_NOT_OFFERED" && offered ||
+		resolved := st.lastCode == policycode.ToolNotOffered.String() && offered ||
 			strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) && st.progressRecovery.matches(args) ||
 			resolvedProgressCode != "" && st.lastCode == resolvedProgressCode
-		if st.lastCode == "EDITOR_DOCUMENT_READ_REQUIRED" && st.readDocumentID != "" {
+		if st.lastCode == policycode.EditorDocumentReadRequired.String() && st.readDocumentID != "" {
 			basis, known := reads.Basis(st.readDocumentID)
 			resolved = known && basis.Revision > 0 && (basis.Whole || len(basis.Spans) > 0)
 		}
@@ -263,7 +264,7 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 		st.progressRecovery = progressRecoveryFromFailure(failure)
 	}
 	st.readDocumentID = ""
-	if rejectCode == "EDITOR_DOCUMENT_READ_REQUIRED" && failure != nil {
+	if rejectCode == policycode.EditorDocumentReadRequired.String() && failure != nil {
 		st.readDocumentID, _ = failure.Details["document_id"].(string)
 	}
 	return nil

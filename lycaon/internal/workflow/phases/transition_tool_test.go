@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -93,7 +94,7 @@ func TestWorkflowTransitionActorDenied(t *testing.T) {
 
 	_, err = reg.Run(ctx, "workflow_transition", map[string]any{"transition_id": "side_quest"}, toolContext("coordinator", sess.ID, sess.WorkspacePath))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WORKFLOW_TRANSITION_ACTOR_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WorkflowTransitionActorDenied {
 		t.Fatalf("err = %v want WORKFLOW_TRANSITION_ACTOR_DENIED", err)
 	}
 }
@@ -112,7 +113,7 @@ func TestWorkflowTransitionUnknownID(t *testing.T) {
 
 	_, err = reg.Run(ctx, "workflow_transition", map[string]any{"transition_id": "nope"}, toolContext("coordinator", sess.ID, sess.WorkspacePath))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WORKFLOW_TRANSITION_UNKNOWN" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WorkflowTransitionUnknown {
 		t.Fatalf("err = %v want WORKFLOW_TRANSITION_UNKNOWN", err)
 	}
 }
@@ -169,7 +170,7 @@ func TestWorkflowTransitionPendingFeedbackReusesHint(t *testing.T) {
 
 	_, err = reg.Run(ctx, "workflow_transition", map[string]any{"transition_id": "critique"}, toolContext("coordinator", sess.ID, sess.WorkspacePath))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WORKFLOW_FEEDBACK_PENDING" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WorkflowFeedbackPending {
 		t.Fatalf("err = %v want WORKFLOW_FEEDBACK_PENDING", err)
 	}
 }
@@ -183,7 +184,7 @@ func TestWorkflowTransitionInactive(t *testing.T) {
 
 	_, err = reg.Run(ctx, "workflow_transition", map[string]any{"transition_id": "critique"}, toolContext("coordinator", sess.ID, sess.WorkspacePath))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WORKFLOW_TRANSITION_INACTIVE" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WorkflowTransitionInactive {
 		t.Fatalf("err = %v want WORKFLOW_TRANSITION_INACTIVE", err)
 	}
 }

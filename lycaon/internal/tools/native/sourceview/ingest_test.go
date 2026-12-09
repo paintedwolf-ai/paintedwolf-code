@@ -3,6 +3,7 @@ package sourceview
 import (
 	"bytes"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	attachmentformat "github.com/lycaon/lycaon/internal/promptattach/format"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -48,7 +49,7 @@ func TestContentIngestionEnforcesObservedBytes(t *testing.T) {
 					continue
 				}
 				var reject *toolrejection.ToolReject
-				if out != nil || !errors.As(err, &reject) || reject.Code != tc.code {
+				if out != nil || !errors.As(err, &reject) || reject.Code.String() != tc.code {
 					t.Fatalf("%s compressed=%v: partial/oversized content accepted: len=%d err=%v", tc.code, compressed, len(out), err)
 				}
 				if reject.Data["max_file_bytes"] != maxBytes || reject.Data["path"] != "output.txt" {
@@ -65,7 +66,7 @@ func TestReadContentCappedRefusesDirectory(t *testing.T) {
 	testutil.FailErr(t, "mkdir", os.Mkdir(filepath.Join(root, "dir"), 0o755))
 	body, err := ReadContentCapped("read", AccessRead, fseffect.Location{Root: root, Rel: "dir"}, "dir", false, 1024)
 	var reject *toolrejection.ToolReject
-	if body != nil || !errors.As(err, &reject) || reject.Code != "READ_IS_DIRECTORY" || reject.Data["path"] != "dir" {
+	if body != nil || !errors.As(err, &reject) || reject.Code != policycode.ReadIsDirectory || reject.Data["path"] != "dir" {
 		t.Fatalf("reading a directory = (%q, %v), want READ_IS_DIRECTORY for dir", body, err)
 	}
 }
@@ -75,7 +76,7 @@ func TestAccessBudgets(t *testing.T) {
 		t.Fatalf("budgets = %d/%d", AccessRead.MaxBytes(), AccessMutate.MaxBytes())
 	}
 	reject := toolrejection.AsToolReject(MutationSizeReject("edit", "a.txt", 9))
-	if reject == nil || reject.Code != "EDIT_FILE_TOO_LARGE" || reject.Data["size"] != int64(9) || reject.Data["max_file_bytes"] != int64(readcaps.MaxMutationBytes) {
+	if reject == nil || reject.Code != policycode.EditFileTooLarge || reject.Data["size"] != int64(9) || reject.Data["max_file_bytes"] != int64(readcaps.MaxMutationBytes) {
 		t.Fatalf("mutation reject = %#v", reject)
 	}
 	if _, measured := toolrejection.AsToolReject(AccessRead.SizeReject("read", "a.txt", 0, 1)).Data["size"]; measured {
@@ -92,7 +93,7 @@ func TestBinaryReadRecoveryUsesWorkspaceViewerFormats(t *testing.T) {
 		resolved := projectpaths.Resolved{Root: projectroot.RootRef{Path: root}, ScopeRel: name, DisplayPath: name}
 		_, err := ReadTextDocument("read", AccessRead, resolved, 0)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != "READ_BINARY_DENIED" {
+		if reject == nil || reject.Code != policycode.ReadBinaryDenied {
 			t.Fatalf("%s reject = %v", name, err)
 		}
 		_, want := attachmentformat.WorkspaceImageMIME(ext)
@@ -159,7 +160,7 @@ func TestReadContentCappedFromRootCoversSmallLargeAndGrowingInputs(t *testing.T)
 		testutil.FailErr(t, "close big fifo writer", w.Close())
 
 		_, err = ReadContentCappedFromRoot("read", AccessRead, readRoot, fseffect.Location{Root: root, Rel: "stream-big.fifo"}, "stream-big.fifo", false, 5)
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "READ_FILE_TOO_LARGE" {
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ReadFileTooLarge {
 			t.Fatalf("oversized fifo reject = %v", err)
 		}
 	}

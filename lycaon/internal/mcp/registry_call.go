@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"sort"
 	"strings"
@@ -19,12 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
-
-// MCPTransportUnavailableCode marks a host-defined transport refusal.
-const MCPTransportUnavailableCode = "MCP_TRANSPORT_UNAVAILABLE"
-
-// MCPConsentStateUnavailableCode marks unavailable definition consent state.
-const MCPConsentStateUnavailableCode = "MCP_CONSENT_STATE_UNAVAILABLE"
 
 // resolveRunnable selects the enabled project-scoped connection for invocation.
 func (r *ProviderCatalog) resolveRunnable(ctx context.Context, scope CallScope, providerID string) (MCPProviderEntry, error) {
@@ -193,7 +188,7 @@ func breakerReject(providerID, toolName string, err error) error {
 		return err
 	}
 	return &toolrejection.ToolReject{
-		Code: MCPTransportUnavailableCode,
+		Code: policycode.McpTransportUnavailable,
 		Data: map[string]any{
 			"provider":            providerID,
 			"tool":                toolName,
@@ -279,7 +274,7 @@ func (r *ToolCalls) screenCallToolArgs(ctx context.Context, entry MCPProviderEnt
 	secretcap.ResolutionFrom(ctx).Withhold(ctx)
 	// Blocking outcomes return redaction-safe reject data.
 	reject := &toolrejection.ToolReject{
-		Code: toolrejection.OutboundSecretDeniedCode,
+		Code: policycode.OutboundSecretDenied,
 		Data: map[string]any{
 			"surface": string(secretmatch.SurfaceMCP),
 			"rule_id": strings.TrimSpace(primary.match.RuleID),
@@ -298,7 +293,7 @@ func mcpSecretFaultReject(destination string, primary mcpArgHit, err error) *too
 		stage = fault.Stage
 	}
 	return &toolrejection.ToolReject{
-		Code: toolrejection.OutboundSecretScreenFailedCode,
+		Code: policycode.OutboundSecretScreenFailed,
 		Data: map[string]any{
 			"surface":     string(secretmatch.SurfaceMCP),
 			"rule_id":     strings.TrimSpace(primary.match.RuleID),

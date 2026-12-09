@@ -138,7 +138,7 @@ func outcomeCode(err error) string {
 		return "ok"
 	}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		return reject.Code
+		return reject.Code.String()
 	}
 	if refusal := toolrejection.HostRefusal(err); refusal != nil {
 		return "host refusal"

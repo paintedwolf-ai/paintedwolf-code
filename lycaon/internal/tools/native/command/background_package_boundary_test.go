@@ -5,7 +5,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -36,7 +37,7 @@ func TestBackgroundOutputPreservesRemotePackageBoundaryAndRecovery(t *testing.T)
 	if payload.BoundaryRefusal != string(confine.AttributionSubject) {
 		t.Fatalf("boundary refusal = %q", payload.BoundaryRefusal)
 	}
-	if outFacts.Facts.PrimaryCode() != isolation.CodeRemotePackageDestinationDenied {
+	if outFacts.Facts.PrimaryCode() != policycode.RemotePackageExecutionDestinationDenied.String() {
 		t.Fatalf("codes = %v", outFacts.Facts.Codes)
 	}
 	if outFacts.Facts.Confine.Destination != "gitea.example.com" {

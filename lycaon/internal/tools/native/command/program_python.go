@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -45,7 +46,7 @@ type PythonExecutionResponse struct {
 	ExitCode                 int
 	Stdout                   string
 	Stderr                   string
-	StopCode                 string
+	StopCode                 policycode.Code
 	StopMsg                  string
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
@@ -129,8 +130,8 @@ func runManagedPython(
 	configure func(*PythonExecutionRequest) error,
 ) (toolcontract.ProducerResult, error) {
 	if runner == nil {
-		writeHostRefusal(streams, cmdName, "", "COMMAND_PLATFORM_UNAVAILABLE")
-		return refusedResult("COMMAND_PLATFORM_UNAVAILABLE"), toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{
+		writeHostRefusal(streams, cmdName, "", policycode.CommandPlatformUnavailable.String())
+		return refusedResult(policycode.CommandPlatformUnavailable.String()), toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{
 			"command": cmdName,
 			"reason":  "portable python runtime is not configured",
 		})
@@ -156,12 +157,12 @@ func runManagedPython(
 		ToolCtx:  tc,
 	}
 	if err := configure(&req); err != nil {
-		return refusedResult("COMMAND_OPERAND_INVALID"), err
+		return refusedResult(policycode.CommandOperandInvalid.String()), err
 	}
 	resp, err := runner.ExecuteCommand(ctx, req)
 	if err != nil {
 		if reject := toolrejection.AsToolReject(err); reject != nil && reject.BeforeEffect {
-			return refusedResult(reject.Code), err
+			return refusedResult(reject.Code.String()), err
 		}
 		return toolcontract.ProducerResult{
 			Status:          1,
@@ -179,7 +180,7 @@ func runManagedPython(
 			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, werr
 		}
 	}
-	if resp.StopCode != "" {
+	if !(resp.StopCode).IsZero() {
 		facts := map[string]any{
 			"python_guest":        true,
 			"python_http_request": resp.HTTPRequest,
@@ -204,7 +205,7 @@ func runManagedPython(
 		if resp.SecretRequestPosition != "" {
 			facts["secret_request_position"] = resp.SecretRequestPosition
 		}
-		return refusedResult(resp.StopCode), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		return refusedResult(resp.StopCode.String()), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
 	}
 	return toolcontract.ProducerResult{
 		Status:              resp.ExitCode,

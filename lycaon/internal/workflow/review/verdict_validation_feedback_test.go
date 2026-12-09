@@ -2,6 +2,7 @@ package review
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"slices"
 	"testing"
@@ -11,7 +12,7 @@ import (
 
 func TestVerdictInvalidDetailsPreservesClaimRepairFacts(t *testing.T) {
 	missing := []string{"secret-gates-hold"}
-	err := errors.Join(&toolrejection.ToolReject{Code: workflowvalidation.ReviewLoopVerdictInvalidCode, Data: map[string]any{
+	err := errors.Join(&toolrejection.ToolReject{Code: policycode.SubmitVerdictInvalid, Data: map[string]any{
 		"reason": "claim_outcome_required", "missing_claim_ids": missing, "expected_claim_ids": missing,
 	}}, errors.New("another invalid field"))
 	data := verdictInvalidDetails("{verdict: CHALLENGED}", err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -19,7 +20,7 @@ var revisedDraft = tools.Definition{
 	}},
 	Contract: toolcontract.Contract{Owner: "fixture", Lifecycle: toolcontract.LifecycleEffectAttempt},
 	Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return "", &toolrejection.ToolReject{Code: "COMMAND_REVISION_CONFLICT", Data: map[string]any{"tool": "publish_draft"}}
+		return "", &toolrejection.ToolReject{Code: policycode.CommandRevisionConflict, Data: map[string]any{"tool": "publish_draft"}}
 	},
 }
 

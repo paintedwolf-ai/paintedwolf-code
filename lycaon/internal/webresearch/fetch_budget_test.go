@@ -3,6 +3,7 @@ package webresearch
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"net/http"
 	"net/http/httptest"
@@ -65,7 +66,7 @@ func TestFetchBudgetSessionExceededRejects(t *testing.T) {
 	}
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "FETCH_URL_BUDGET_EXCEEDED" {
+	if !ok || rej.Code != policycode.FetchUrlBudgetExceeded {
 		t.Fatalf("got %#v want FETCH_URL_BUDGET_EXCEEDED", err)
 	}
 	if kind, _ := rej.Data["kind"].(string); kind != "session" {
@@ -179,7 +180,7 @@ func TestFetchBudgetRefundsSessionOnHostCancel(t *testing.T) {
 	_, err = b.Acquire(ctx, "sess-r", "https://hold.example/over")
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "FETCH_URL_BUDGET_EXCEEDED" {
+	if !ok || rej.Code != policycode.FetchUrlBudgetExceeded {
 		t.Fatalf("got %#v want session budget exceed", err)
 	}
 }
@@ -214,7 +215,7 @@ func TestFetchURLToolHonorsSessionBudget(t *testing.T) {
 	})
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "FETCH_URL_BUDGET_EXCEEDED" {
+	if !ok || rej.Code != policycode.FetchUrlBudgetExceeded {
 		t.Fatalf("second fetch got %#v want FETCH_URL_BUDGET_EXCEEDED", err)
 	}
 }
@@ -260,7 +261,7 @@ func TestFetchBudgetRefundKeepsOtherReservationExpiry(t *testing.T) {
 	b.refundSession("session", expired)
 	_, err = b.reserveSession("session")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "FETCH_URL_BUDGET_EXCEEDED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.FetchUrlBudgetExceeded {
 		t.Fatalf("stale refund released another fetch: %v", err)
 	}
 	if len(b.sessions["session"].reservations) != 1 || b.sessions["session"].reservations[0] != current {

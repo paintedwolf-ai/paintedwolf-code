@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -151,7 +152,7 @@ func TestArchiveFormatRejectionCarriesProducerFacts(t *testing.T) {
 		{formatErr, "invalid_format", "7z"},
 	} {
 		var reject *toolrejection.ToolReject
-		if !errors.As(tc.err, &reject) || reject.Code != "EXTRACT_FORMAT_UNSUPPORTED" {
+		if !errors.As(tc.err, &reject) || reject.Code != policycode.ExtractFormatUnsupported {
 			t.Fatalf("%s: rejection = %v, want EXTRACT_FORMAT_UNSUPPORTED", tc.cause, tc.err)
 		}
 		if reject.Data["extract_format_cause"] != tc.cause || reject.Data["extract_rejected_value"] != tc.rejected {

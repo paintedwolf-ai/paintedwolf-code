@@ -7,9 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
-// resultHandleUnknownCode refuses a result handle the reconciler cannot place.
-const resultHandleUnknownCode = "PROGRESS_RESULT_HANDLE_UNKNOWN"
-
 var shadowBoardRelPaths = []string{
 	settingsoverlay.Rel("plans/board.md"),
 	settingsoverlay.Rel("plans/board.plan.md"),

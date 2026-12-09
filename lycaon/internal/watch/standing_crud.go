@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const standingWatchColumns = `wr.watch_id, wr.project_id, COALESCE(wr.owner_person_id, ''),
@@ -154,7 +155,7 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	}
 	actorPersonID = strings.TrimSpace(actorPersonID)
 	if actorPersonID == "" {
-		return StandingWatch{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
+		return StandingWatch{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner_person_id", Message: "person owner is required"}
 	}
 	now := e.store.clock.Now()
 	prepared, err := normalizeStandingInput(ctx, e, in, now)
@@ -196,7 +197,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	}
 	actorPersonID, sessionID, handle = strings.TrimSpace(actorPersonID), strings.TrimSpace(sessionID), strings.TrimSpace(handle)
 	if actorPersonID == "" {
-		return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
+		return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner_person_id", Message: "person owner is required"}
 	}
 	agentReg, err := loadAgentWatchForKeep(ctx, e.store, sessionID, handle)
 	if err != nil {

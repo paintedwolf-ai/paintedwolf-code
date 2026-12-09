@@ -108,7 +108,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		DetailRef:                projection.DetailReference,
 		State:                    projection.Program.State,
 		Status:                   result.Status,
-		StopCode:                 result.StopCode,
+		StopCode:                 result.StopCode.String(),
 		ExecutedChildren:         projection.ExecutedChildren,
 		CompletedEffects:         projection.CompletedEffects,
 		UncertainEffects:         projection.UncertainEffects,

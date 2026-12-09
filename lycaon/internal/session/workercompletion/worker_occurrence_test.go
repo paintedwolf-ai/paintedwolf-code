@@ -3,6 +3,7 @@ package workercompletion_test
 import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"strings"
@@ -32,7 +33,7 @@ func TestWorkerReportChecksProduceOneOccurrence(t *testing.T) {
 			if n := pipeline.Counters().Get(t.Name(), rule.Qualified(), oar.CounterFire); n != 1 {
 				t.Fatalf("report evaluated %d times", n)
 			}
-			if result.Status != "complete" || result.HintCode != "" || result.PolicyFeedback() != nil {
+			if result.Status != "complete" || !(result.HintCode).IsZero() || result.PolicyFeedback() != nil {
 				t.Fatalf("host invented a blocking policy result: %+v", result)
 			}
 			if tc.name != "valid" && result.Grounding.Traced {
@@ -47,7 +48,7 @@ func TestWorkerReportBudgetMeasuresUnprojectedUnicode(t *testing.T) {
 	input := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{AgentType: "security-reviewer", ChildSessionID: t.Name(), MaxChars: 1400, Report: workercompletion.WorkerCompletionReport{LegStatus: "partial", Brief: brief}})
 	result, err := workercompletion.EvaluateWorkerSummary(t.Context(), input)
 	testutil.FailErr(t, "evaluate original report budget", err)
-	if result.Status != "partial" || result.HintCode != "WORKER_SUMMARY_TOO_LONG" || result.Summary != brief {
+	if result.Status != "partial" || result.HintCode != policycode.WorkerSummaryTooLong || result.Summary != brief {
 		t.Fatalf("projection hid original budget violation: %+v", result)
 	}
 	if result.HintData["actual_chars"] != 1500 || result.HintData["max_chars"] != 1400 {

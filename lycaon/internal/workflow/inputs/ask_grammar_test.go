@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
@@ -34,7 +35,7 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 				_, err := normalizeAskUserRequest(UserInputRequest{Prompt: "q", Artifacts: []string{"a", "b", "c", "d", "e"}})
 				reject := &AskUserReject{}
 				ok := errors.As(err, &reject)
-				if !ok || reject.Code != "ASK_USER_COMPARE_ARITY" {
+				if !ok || reject.Code != policycode.AskUserCompareArity {
 					t.Fatalf("err = %v want ASK_USER_COMPARE_ARITY", err)
 				}
 				return
@@ -42,7 +43,7 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 			_, err := normalizeAskUserRequest(tc.req)
 			reject := &AskUserReject{}
 			ok := errors.As(err, &reject)
-			if !ok || string(reject.Code) != tc.code {
+			if !ok || reject.Code.String() != tc.code {
 				t.Fatalf("err = %v want %s", err, tc.code)
 			}
 		})
@@ -137,7 +138,7 @@ func TestAskUserOptionsTooManyReportsCounts(t *testing.T) {
 		_, err := normalizeAskUserRequest(UserInputRequest{Prompt: "Pick", ResponseType: rt, Options: opts})
 		reject := &AskUserReject{}
 		ok := errors.As(err, &reject)
-		if !ok || reject.Code != "ASK_USER_OPTIONS_TOO_MANY" {
+		if !ok || reject.Code != policycode.AskUserOptionsTooMany {
 			t.Fatalf("rt %s: err = %v want ASK_USER_OPTIONS_TOO_MANY", rt, err)
 		}
 		if reject.Data["max_options"] != MaxAskUserOptions {
@@ -164,7 +165,7 @@ func TestAskUserPromptTooLongReportsRunes(t *testing.T) {
 	_, err := normalizeAskUserRequest(UserInputRequest{Prompt: strings.Repeat("🚀", MaxAskUserPromptRunes+1)})
 	reject := &AskUserReject{}
 	ok := errors.As(err, &reject)
-	if !ok || reject.Code != "ASK_USER_PROMPT_TOO_LONG" {
+	if !ok || reject.Code != policycode.AskUserPromptTooLong {
 		t.Fatalf("err = %v want ASK_USER_PROMPT_TOO_LONG", err)
 	}
 	if reject.Data["max_runes"] != MaxAskUserPromptRunes {

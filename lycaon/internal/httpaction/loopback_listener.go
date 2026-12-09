@@ -11,7 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -334,7 +335,7 @@ func ReportLoopbackListener(tctx tools.ToolContext, fact *api.LoopbackListenerFa
 		}
 	}
 	tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(
-		toolrejection.HTTPRequestLoopbackOtherSessionCode,
+		policycode.HttpRequestLoopbackOtherSession.String(),
 		map[string]any{
 			"destination": dest,
 			"port":        portStr,

@@ -2,6 +2,7 @@ package review
 
 import (
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -25,19 +26,19 @@ func TestVerdictRepairReportsIndependentShapeErrors(t *testing.T) {
 
 func TestVerdictRepairsRetainEveryStructuredCode(t *testing.T) {
 	out := runstate.ReviewOutcome{
-		InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: SubmitVerdictScansPendingCode}},
+		InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.SubmitVerdictScansPending.String()}},
 		MissingAgents:  []string{"skeptic"},
 		GroundingCode:  "SUBMIT_VERDICT_UNGROUNDED",
 		QuestionIssue:  toolrejection.AsToolReject(rejectReviewQuestion("current_review_required", "question/c1")),
-		CoverageIssue:  &toolrejection.ToolReject{Code: workflowvalidation.ReviewLoopVerdictInvalidCode, Data: map[string]any{"reason": "stale coverage revision"}},
+		CoverageIssue:  &toolrejection.ToolReject{Code: policycode.SubmitVerdictInvalid, Data: map[string]any{"reason": "stale coverage revision"}},
 	}
 	repairs := verdictRepairs("", out)
-	want := []string{SubmitVerdictScansPendingCode, SubmitVerdictReviewerMissingCode, out.GroundingCode, ReviewRequiredCode, workflowvalidation.ReviewLoopVerdictInvalidCode}
+	want := []string{policycode.SubmitVerdictScansPending.String(), policycode.SubmitVerdictReviewerMissing.String(), out.GroundingCode.String(), policycode.SubmitVerdictReviewRequired.String(), policycode.SubmitVerdictInvalid.String()}
 	if len(repairs) != len(want) {
 		t.Fatalf("repairs = %+v", repairs)
 	}
 	for i, code := range want {
-		if repairs[i].Code != code {
+		if repairs[i].Code.String() != code {
 			t.Fatalf("repair %d = %s, want %s", i, repairs[i].Code, code)
 		}
 	}
@@ -51,18 +52,18 @@ func TestVerdictRepairsRetainEveryStructuredCode(t *testing.T) {
 
 func TestVerdictRepairsStateEachCodeOnce(t *testing.T) {
 	out := runstate.ReviewOutcome{
-		InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: SubmitVerdictScansPendingCode}},
-		CoverageIssue:  &toolrejection.ToolReject{Code: SubmitVerdictScansPendingCode, Data: map[string]any{}},
+		InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.SubmitVerdictScansPending.String()}},
+		CoverageIssue:  &toolrejection.ToolReject{Code: policycode.SubmitVerdictScansPending, Data: map[string]any{}},
 	}
 	repairs := verdictRepairs("", out)
-	if len(repairs) != 1 || repairs[0].Code != SubmitVerdictScansPendingCode {
+	if len(repairs) != 1 || repairs[0].Code.String() != policycode.SubmitVerdictScansPending.String() {
 		t.Fatalf("pending scans repeated across channels: %+v", repairs)
 	}
 }
 
 func TestVerdictInventoryRepairUsesToolCode(t *testing.T) {
 	repairs := verdictRepairs("", runstate.ReviewOutcome{InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: guidance.ReportInventoryUnaccountedCode}}})
-	if len(repairs) != 1 || repairs[0].Code != SubmitVerdictInventoryUnaccountedCode {
+	if len(repairs) != 1 || repairs[0].Code.String() != policycode.SubmitVerdictInventoryUnaccounted.String() {
 		t.Fatalf("report code escaped into verdict rejection: %+v", repairs)
 	}
 }

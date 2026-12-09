@@ -3,6 +3,7 @@ package page
 import (
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
@@ -43,7 +44,7 @@ func TestActHandlerRetainsOriginalIndexAndCompletedEffects(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "batch"},
 	})
 	var rejection *toolrejection.ToolReject
-	if !errors.As(err, &rejection) || rejection.Code != "CAPTURE_ACTION_FAILED" {
+	if !errors.As(err, &rejection) || rejection.Code != policycode.CaptureActionFailed {
 		t.Fatalf("tool rejection = %v", err)
 	}
 	raw, err := json.Marshal(rejection.Data)

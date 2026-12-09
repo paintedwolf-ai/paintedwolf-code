@@ -2,7 +2,8 @@ package native
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"log/slog"
 	"slices"
 	"strconv"
@@ -70,8 +71,8 @@ func reportEditorConfigMismatch(tctx tools.ToolContext, m editorConfigMismatch) 
 	if tctx.Effects.Out == nil || len(m.violations) == 0 {
 		return
 	}
-	code := toolrejection.EditorConfigMismatchCode
-	previous := tctx.Effects.Out.Facts.FeedbackFor(code)
+	code := policycode.EditorconfigMismatch
+	previous := tctx.Effects.Out.Facts.FeedbackFor(code.String())
 	paths, _ := previous.Details["path"].(string)
 	rules, _ := previous.Details["editorconfig_rules"].([]string)
 	lines, _ := previous.Details["editorconfig_lines"].(string)
@@ -84,7 +85,7 @@ func reportEditorConfigMismatch(tctx tools.ToolContext, m editorConfigMismatch) 
 	if subject == nil {
 		subject = &api.FeedbackSubject{Kind: "file", ID: m.path}
 	}
-	tctx.Effects.Out.Facts = replaceFeedback(tctx.Effects.Out.Facts, code, details, subject)
+	tctx.Effects.Out.Facts = replaceFeedback(tctx.Effects.Out.Facts, code.String(), details, subject)
 }
 
 func joinDetail(previous, sep, next string) string {
@@ -128,12 +129,12 @@ func replaceFeedback(facts guidance.ToolResultFacts, code string, details map[st
 	}
 	next := guidance.ToolResultFacts{Outcome: facts.Outcome, Confine: facts.Confine}
 	for _, existing := range facts.Codes {
-		feedback := facts.FeedbackFor(existing)
-		if existing == code {
+		feedback := facts.FeedbackFor(existing.String())
+		if existing.String() == code {
 			next = next.WithFeedback(code, details, subject)
 			continue
 		}
-		next = next.WithFeedback(existing, feedback.Details, feedback.Subject)
+		next = next.WithFeedback(existing.String(), feedback.Details, feedback.Subject)
 	}
 	return next
 }

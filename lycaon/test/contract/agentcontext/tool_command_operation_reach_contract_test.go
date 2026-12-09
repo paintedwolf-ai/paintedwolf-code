@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -82,7 +83,7 @@ func renderCommandOpRefusal(t *testing.T, bp *toolfeedback.BlockPlane, reach *to
 		ctx = toolreach.WithRequest(ctx, *reach)
 	}
 	err := bp.RejectObservation(ctx, need, "coordinator", nil, &toolrejection.ToolReject{
-		Code: "TOOL_COMMAND_OPERATION",
+		Code: policycode.ToolCommandOperation,
 		Data: map[string]any{"need": need},
 	})
 	refusal, ok := guidance.RefusalFromError(err)

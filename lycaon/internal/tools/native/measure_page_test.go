@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"runtime"
@@ -45,7 +46,7 @@ func TestMeasurePageToolRejectsMissingTarget(t *testing.T) {
 	}
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "CAPTURE_TARGET_INVALID" {
+	if !ok || rej.Code != policycode.CaptureTargetInvalid {
 		t.Fatalf("got %#v want CAPTURE_TARGET_INVALID", err)
 	}
 }
@@ -65,7 +66,7 @@ func TestMeasurePageToolRejectsEmptySelectors(t *testing.T) {
 	})
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "MEASURE_SELECTORS_REQUIRED" {
+	if !ok || rej.Code != policycode.MeasureSelectorsRequired {
 		t.Fatalf("got %#v want MEASURE_SELECTORS_REQUIRED", err)
 	}
 }
@@ -82,7 +83,7 @@ func TestMeasurePageToolRejectsLiveIDWithNavigationTarget(t *testing.T) {
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	})
 	rej := &toolrejection.ToolReject{}
-	if !errors.As(err, &rej) || rej.Code != "CAPTURE_TARGET_INVALID" {
+	if !errors.As(err, &rej) || rej.Code != policycode.CaptureTargetInvalid {
 		t.Fatalf("got %#v want CAPTURE_TARGET_INVALID", err)
 	}
 }

@@ -26,7 +26,7 @@ func TestWorkerSummaryLedgerFailureIsNotCitationRejection(t *testing.T) {
 	if !errors.Is(err, failure) {
 		t.Fatalf("worker evidence failure = %v, want original cause", err)
 	}
-	if result.Status != "" || result.HintCode != "" || result.HintCopy != nil || result.Grounding.Traced {
+	if result.Status != "" || !(result.HintCode).IsZero() || result.HintCopy != nil || result.Grounding.Traced {
 		t.Fatalf("operational failure became a worker verdict: %+v", result)
 	}
 }

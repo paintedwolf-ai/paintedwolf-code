@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -72,7 +73,7 @@ type OperationError struct {
 }
 
 func (e *OperationError) Error() string { return "Git operation precondition: " + e.Reason }
-func (e *OperationError) Code() string  { return "GIT_OPERATION_PRECONDITION" }
+func (e *OperationError) Code() string  { return policycode.GitOperationPrecondition.String() }
 
 func operationRefusal(reason string, paths ...string) error {
 	return &OperationError{Reason: reason, Paths: paths}

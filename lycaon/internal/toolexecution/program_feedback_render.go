@@ -199,7 +199,7 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 	}
 	lifetime.feedbackTaken = true
 	memo := &programRefusalMemo{cause: rejected}
-	delivery = &ProgramRefusalDelivery{Code: rejected.Code}
+	delivery = &ProgramRefusalDelivery{Code: rejected.Code.String()}
 	memo.delivery, lifetime.feedback = delivery, memo
 	var releases []func()
 	releaseProjection := func() {

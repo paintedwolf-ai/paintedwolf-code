@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -89,7 +90,7 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 			testutil.FailErr(t, "seed readable file", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("fixture"), 0o600))
 			_, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": read + "\n" + probe.statement}, runner.Run)
 			testutil.FailErr(t, "invoke direct Python", err)
-			if direct == nil || direct.Code != string(pythonruntime.StopEffectNotAllowed) || direct.Data["stopped_operation"] != probe.operation || direct.Data["python_http_request"] != probe.http {
+			if direct == nil || direct.Code.String() != string(pythonruntime.StopEffectNotAllowed) || direct.Data["stopped_operation"] != probe.operation || direct.Data["python_http_request"] != probe.http {
 				t.Fatalf("direct Python misclassified %s stop: %v", probe.name, direct)
 			}
 			test := "def test_operation():\n    " + read + "\n    " + probe.statement + "\n"
@@ -280,7 +281,7 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 			t.Fatalf("%s %s admission = %+v, want StopEffectNotAllowed", sc.id, op.Family, dec)
 		}
 		mapped := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: dec.Stop}, baseTC)
-		if mapped.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+		if mapped.Code != policycode.CoordinatorOrchestrateWriteDenied {
 			t.Fatalf("%s %s mapped code = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", sc.id, op.Family, mapped.Code)
 		}
 		if mapped.Data["workers_in_flight"] != sc.workersInFlight ||

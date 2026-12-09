@@ -132,7 +132,7 @@ func (r run) expect(t *testing.T, label, stdout string, status int) {
 func (r run) refused(t *testing.T, label, code string) {
 	t.Helper()
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != code || r.result.PublicationEligible {
+	if reject == nil || reject.Code.String() != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode.String() != code || r.result.PublicationEligible {
 		t.Fatalf("%s: want refusal %s, got %+v err %v stdout %q", label, code, r.result, r.err, r.stdout)
 	}
 }

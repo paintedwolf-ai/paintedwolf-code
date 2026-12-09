@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
@@ -108,16 +109,16 @@ func (e *ToolOutputEnricher) appendRaisedBanners(ctx context.Context, in EnrichI
 	}
 	appended := false
 	for _, code := range in.Facts.Codes {
-		entry, ok := e.hints.HintCodes[code]
-		if !ok || strings.TrimSpace(entry.Emit) != EmitBanner || strings.Contains(acc.body, "Code: "+code) {
+		entry, ok := e.hints.HintCodes[code.String()]
+		if !ok || strings.TrimSpace(entry.Emit) != EmitBanner || strings.Contains(acc.body, "Code: "+code.String()) {
 			continue
 		}
-		feedback := in.Facts.FeedbackFor(code)
-		message := e.bannerMessage(ctx, code, feedback.Details)
+		feedback := in.Facts.FeedbackFor(code.String())
+		message := e.bannerMessage(ctx, code.String(), feedback.Details)
 		if message == "" {
 			continue
 		}
-		acc.body = AppendOutputBanner(acc.body, code, message)
+		acc.body = AppendOutputBanner(acc.body, code.String(), message)
 		appended = true
 	}
 	return appended
@@ -127,7 +128,7 @@ func (e *ToolOutputEnricher) appendFindOverflowNarrowIfNeeded(ctx context.Contex
 	if strings.TrimSpace(in.Tool) != toolcontract.ToolFind {
 		return false
 	}
-	if acc.facts.HasCode("FIND_OVERFLOW_NARROW") {
+	if acc.facts.HasCode(policycode.FindOverflowNarrow.String()) {
 		return true
 	}
 	body, ok := toolOutputJSONBody(acc.body)
@@ -144,20 +145,20 @@ func (e *ToolOutputEnricher) appendFindOverflowNarrowIfNeeded(ctx context.Contex
 	if probe.View != "digest" || probe.Selected != 0 {
 		return false
 	}
-	return acc.raise("FIND_OVERFLOW_NARROW", e.bannerMessage(ctx, "FIND_OVERFLOW_NARROW", map[string]any{"tool": in.Tool}))
+	return acc.raise(policycode.FindOverflowNarrow.String(), e.bannerMessage(ctx, policycode.FindOverflowNarrow.String(), map[string]any{"tool": in.Tool}))
 }
 
 func (e *ToolOutputEnricher) appendTUINotDrivenIfNeeded(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
 	if !toolcontract.ProgramResultTool(strings.TrimSpace(in.Tool)) {
 		return false
 	}
-	if acc.facts.HasCode("TUI_NOT_DRIVEN") {
+	if acc.facts.HasCode(policycode.TuiNotDriven.String()) {
 		return true
 	}
 	if !outputLooksLikePipedTUI(acc.body) {
 		return false
 	}
-	return acc.raise("TUI_NOT_DRIVEN", e.bannerMessage(ctx, "TUI_NOT_DRIVEN", map[string]any{"tool": in.Tool}))
+	return acc.raise(policycode.TuiNotDriven.String(), e.bannerMessage(ctx, policycode.TuiNotDriven.String(), map[string]any{"tool": in.Tool}))
 }
 
 func toolOutputJSONBody(raw string) (string, bool) {
@@ -205,7 +206,7 @@ func (e *ToolOutputEnricher) appendSpecProgressBannerIfNeeded(ctx context.Contex
 	e.mu.Unlock()
 
 	compact := formatProgressCompact(in.PlanProgress, fmt.Sprintf("%d", in.PlanProgress.PhaseInferred))
-	acc.raise("SPEC_POSTURE_PROGRESS", e.bannerMessage(ctx, "SPEC_POSTURE_PROGRESS", map[string]any{
+	acc.raise(policycode.SpecPostureProgress.String(), e.bannerMessage(ctx, policycode.SpecPostureProgress.String(), map[string]any{
 		"phase":       in.PlanProgress.PhaseInferred,
 		"phase_name":  in.PlanProgress.PhaseInferredName,
 		"next_action": in.PlanProgress.NextAction,
@@ -220,7 +221,7 @@ func (e *ToolOutputEnricher) appendWorkflowGateBanner(ctx context.Context, in En
 	}
 	msg, ok := e.gateFeedbackMessage(ctx, in, leaves)
 	if !ok {
-		msg = e.bannerMessage(ctx, "WORKFLOW_GATE_BLOCKED", map[string]any{
+		msg = e.bannerMessage(ctx, policycode.WorkflowGateBlocked.String(), map[string]any{
 			"tool":    in.Tool,
 			"phase":   in.Workflow.CurrentPhase,
 			"blocked": strings.Join(leaves, ","),
@@ -228,16 +229,16 @@ func (e *ToolOutputEnricher) appendWorkflowGateBanner(ctx context.Context, in En
 	}
 	// A blocked workflow_advance is a rejection; on other tools the gate is a banner.
 	if feedback.IsWorkflowAdvance(in.Tool) {
-		return acc.raiseRejection("WORKFLOW_GATE_BLOCKED", msg)
+		return acc.raiseRejection(policycode.WorkflowGateBlocked.String(), msg)
 	}
-	return acc.raise("WORKFLOW_GATE_BLOCKED", msg)
+	return acc.raise(policycode.WorkflowGateBlocked.String(), msg)
 }
 
 func (e *ToolOutputEnricher) appendWorkflowPhaseExitRequired(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
 	if e == nil || !in.Workflow.CoordinatorPhaseExitRequired() {
 		return false
 	}
-	return acc.raise("WORKFLOW_PHASE_EXIT_REQUIRED", e.bannerMessage(ctx, "WORKFLOW_PHASE_EXIT_REQUIRED", map[string]any{
+	return acc.raise(policycode.WorkflowPhaseExitRequired.String(), e.bannerMessage(ctx, policycode.WorkflowPhaseExitRequired.String(), map[string]any{
 		"workflow_id": in.Workflow.WorkflowID,
 		"phase":       in.Workflow.CurrentPhase,
 	}))
@@ -298,14 +299,14 @@ func (e *ToolOutputEnricher) appendPendingFeedbackLine(in EnrichInput, acc *enri
 func (e *ToolOutputEnricher) appendToolSpecificBanners(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
 	switch {
 	case in.Tool == toolcontract.ToolWebSearch && webSearchRepeatCached(acc.body):
-		return acc.raise("WEB_SEARCH_DUPLICATE_QUERY",
-			e.bannerMessage(ctx, "WEB_SEARCH_DUPLICATE_QUERY", map[string]any{"tool": in.Tool}))
+		return acc.raise(policycode.WebSearchDuplicateQuery.String(),
+			e.bannerMessage(ctx, policycode.WebSearchDuplicateQuery.String(), map[string]any{"tool": in.Tool}))
 	case in.Tool == toolcontract.ToolPackBoard && boardIsEmpty(acc.body):
-		return acc.raise("BOARD_EMPTY_SKIP_TO_VERIFY",
-			e.bannerMessage(ctx, "BOARD_EMPTY_SKIP_TO_VERIFY", map[string]any{"tool": in.Tool}))
+		return acc.raise(policycode.BoardEmptySkipToVerify.String(),
+			e.bannerMessage(ctx, policycode.BoardEmptySkipToVerify.String(), map[string]any{"tool": in.Tool}))
 	case in.Tool == toolcontract.ToolAskUser && askUserPendingSuccess(acc.body) && askUserMidBatch(in):
-		return acc.raise("ASK_USER_MID_BATCH",
-			e.bannerMessage(ctx, "ASK_USER_MID_BATCH", map[string]any{"tool": in.Tool, "batch_phase": in.BatchPhase}))
+		return acc.raise(policycode.AskUserMidBatch.String(),
+			e.bannerMessage(ctx, policycode.AskUserMidBatch.String(), map[string]any{"tool": in.Tool, "batch_phase": in.BatchPhase}))
 	default:
 		return false
 	}
@@ -374,8 +375,8 @@ func (e *ToolOutputEnricher) renderSecretReceiptIfPresent(ctx context.Context, i
 	if e == nil || e.hints == nil || !strings.Contains(acc.body, MarkerSecretReceipt) {
 		return false
 	}
-	const code = "SECRET_REDACTED_RECEIPT"
-	entry, ok := e.hints.HintCodes[code]
+
+	entry, ok := e.hints.HintCodes[policycode.SecretRedactedReceipt.String()]
 	if !ok {
 		return false
 	}
@@ -387,17 +388,17 @@ func (e *ToolOutputEnricher) renderSecretReceiptIfPresent(ctx context.Context, i
 			continue
 		}
 		data := map[string]any{"receipt_token": token, "tool": in.Tool}
-		what, _, fix := RenderHintFields(ctx, code, entry, data, e.nextSteps)
+		what, _, fix := RenderHintFields(ctx, policycode.SecretRedactedReceipt.String(), entry, data, e.nextSteps)
 		lines[i] = strings.TrimSpace(what+" "+fix) +
 			"\nredacted: " + strconv.Itoa(count) + " · unredact: " + strconv.Quote(token) +
-			"\nCode: " + code
+			"\nCode: " + policycode.SecretRedactedReceipt.String()
 		rendered = true
 	}
 	if !rendered {
 		return false
 	}
 	acc.body = strings.Join(lines, "\n")
-	acc.facts = acc.facts.WithCode(code)
+	acc.facts = acc.facts.WithCode(policycode.SecretRedactedReceipt.String())
 	return true
 }
 
@@ -406,8 +407,8 @@ func (e *ToolOutputEnricher) renderPeriodHintIfPresent(ctx context.Context, acc 
 	if e == nil || e.hints == nil || !strings.Contains(acc.body, MarkerPeriodHint) {
 		return false
 	}
-	const code = "WEB_SEARCH_YEAR_IN_QUERY"
-	entry, ok := e.hints.HintCodes[code]
+
+	entry, ok := e.hints.HintCodes[policycode.WebSearchYearInQuery.String()]
 	if !ok {
 		return false
 	}
@@ -418,15 +419,15 @@ func (e *ToolOutputEnricher) renderPeriodHintIfPresent(ctx context.Context, acc 
 		if !parsed {
 			continue
 		}
-		what, _, fix := RenderHintFields(ctx, code, entry, map[string]any{"year": year}, e.nextSteps)
-		lines[i] = strings.TrimSpace(what+" "+fix) + "\nCode: " + code
+		what, _, fix := RenderHintFields(ctx, policycode.WebSearchYearInQuery.String(), entry, map[string]any{"year": year}, e.nextSteps)
+		lines[i] = strings.TrimSpace(what+" "+fix) + "\nCode: " + policycode.WebSearchYearInQuery.String()
 		rendered = true
 	}
 	if !rendered {
 		return false
 	}
 	acc.body = strings.Join(lines, "\n")
-	acc.facts = acc.facts.WithCode(code)
+	acc.facts = acc.facts.WithCode(policycode.WebSearchYearInQuery.String())
 	return true
 }
 

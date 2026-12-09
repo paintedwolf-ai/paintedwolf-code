@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -196,8 +197,8 @@ func TestBuildEmptyRootStatesEmpty(t *testing.T) {
 	if snap.View != "tags" {
 		t.Fatalf("view = %q want tags", snap.View)
 	}
-	if snap.Diagnostics == nil || snap.Diagnostics.HintCode != noFilesHintCode {
-		t.Fatalf("diagnostics = %+v want hint_code %s", snap.Diagnostics, noFilesHintCode)
+	if snap.Diagnostics == nil || snap.Diagnostics.HintCode != policycode.RepoMapNoFiles.String() {
+		t.Fatalf("diagnostics = %+v want hint_code %s", snap.Diagnostics, policycode.RepoMapNoFiles)
 	}
 	if snap.FilesScanned != 0 || snap.SourceFiles != 0 || snap.TotalDefs != 0 {
 		t.Fatalf("empty view has nonzero observations: %+v", snap)
@@ -205,8 +206,8 @@ func TestBuildEmptyRootStatesEmpty(t *testing.T) {
 
 	shallow, err := Build(context.Background(), Options{Root: dir, ShallowRootMap: true})
 	testutil.FailErr(t, "shallow Build failed", err)
-	if shallow.Diagnostics == nil || shallow.Diagnostics.HintCode != noFilesHintCode {
-		t.Fatalf("shallow diagnostics = %+v want hint_code %s", shallow.Diagnostics, noFilesHintCode)
+	if shallow.Diagnostics == nil || shallow.Diagnostics.HintCode != policycode.RepoMapNoFiles.String() {
+		t.Fatalf("shallow diagnostics = %+v want hint_code %s", shallow.Diagnostics, policycode.RepoMapNoFiles)
 	}
 
 }
@@ -357,7 +358,7 @@ func TestEmptySymbolViewRetainsSkipReasons(t *testing.T) {
 	snapshot := &Snapshot{FilesScanned: 3, SourceFiles: 3}
 	skip := SkipStats{NoGrammar: 1, Oversized: 1, ParseIncomplete: 1}
 	got := tagsSnapshot(t.Context(), snapshot, nil, Options{Offset: 1}, 1024, skip)
-	if got.Diagnostics == nil || got.Diagnostics.HintCode != emptyRepoMapHintCode || got.Diagnostics.SkipReasons != skip {
+	if got.Diagnostics == nil || got.Diagnostics.HintCode != policycode.RepoMapEmpty.String() || got.Diagnostics.SkipReasons != skip {
 		t.Fatalf("empty symbols lost observed omissions: %+v", got.Diagnostics)
 	}
 	if got.FilesScanned != 3 || len(got.Tags) != 0 {

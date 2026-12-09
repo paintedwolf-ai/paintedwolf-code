@@ -3,6 +3,7 @@ package projectpaths_test
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
@@ -108,7 +109,7 @@ func TestResolveReadRejectsRelativeWorkerBranchEscapeWithoutBoundary(t *testing.
 	}
 	_, err := projectpaths.ResolveRead(t.Context(), nil, tctx, "../outside")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SURVEY_PATH_ESCAPE" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SurveyPathEscape {
 		t.Fatalf("relative worker escape = %v, want SURVEY_PATH_ESCAPE", err)
 	}
 }
@@ -191,7 +192,7 @@ func TestResolveWriteWorkerWithoutBranchRejected(t *testing.T) {
 
 	_, err := projectpaths.ResolveWrite(context.Background(), nil, tctx, "pkg/x.go")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WORKER_WRITE_WITHOUT_BRANCH" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WorkerWriteWithoutBranch {
 		t.Fatalf("write without branch: got err %v, want WORKER_WRITE_WITHOUT_BRANCH reject", err)
 	}
 
@@ -268,14 +269,14 @@ func TestReviewerReadsItsViewAndWritesNothing(t *testing.T) {
 		t.Fatalf("discovery roots = %+v", roots)
 	}
 	var reject *toolrejection.ToolReject
-	if _, err := projectpaths.ResolveWrite(context.Background(), nil, tctx, "pkg/x.go"); !errors.As(err, &reject) || reject.Code != projectpaths.ReadOnlyWriteDeniedCode {
+	if _, err := projectpaths.ResolveWrite(context.Background(), nil, tctx, "pkg/x.go"); !errors.As(err, &reject) || reject.Code != policycode.ReadOnlyWriteDenied {
 		t.Fatalf("reviewer write = %v", err)
 	}
 	// The fact is the invocation's, not the worker's: any read-only
 	// invocation is refused the same way.
 	project := t.TempDir()
 	coordinator := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Path: project, IsPrimary: true}}, ActiveRootID: "p", ReadOnly: true}}
-	if _, err := projectpaths.ResolveWrite(context.Background(), nil, coordinator, "pkg/x.go"); !errors.As(err, &reject) || reject.Code != projectpaths.ReadOnlyWriteDeniedCode {
+	if _, err := projectpaths.ResolveWrite(context.Background(), nil, coordinator, "pkg/x.go"); !errors.As(err, &reject) || reject.Code != policycode.ReadOnlyWriteDenied {
 		t.Fatalf("read-only invocation write = %v", err)
 	}
 }

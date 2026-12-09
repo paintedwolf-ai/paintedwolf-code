@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/contactsheet"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
@@ -50,7 +51,7 @@ func TestPageToolsRefuseInvalidTargetsAndMissingSessions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := tc.handler(t.Context(), tc.args, ctx)
 			var reject *toolrejection.ToolReject
-			if out != "" || !errors.As(err, &reject) || reject.Code != tc.code {
+			if out != "" || !errors.As(err, &reject) || reject.Code.String() != tc.code {
 				t.Fatalf("out=%q err=%v want=%s", out, err, tc.code)
 			}
 			if len(pages.List("session")) != 0 {
@@ -61,13 +62,13 @@ func TestPageToolsRefuseInvalidTargetsAndMissingSessions(t *testing.T) {
 }
 
 func TestRecordedFailurePreservesProjectedEvidenceAndOriginalReject(t *testing.T) {
-	original := &browserengine.RejectError{Code: "CAPTURE_TARGET_INVALID", Data: map[string]any{"reason": "action_failed"}}
+	original := &browserengine.RejectError{Code: policycode.CaptureTargetInvalid, Data: map[string]any{"reason": "action_failed"}}
 	effect := &tools.ToolInvocationOut{}
 	ctx := tools.ToolContext{Effects: tools.InvocationEffects{Out: effect}}
 	capture := browser.CaptureResult{Mime: contactsheet.FilmstripMime, Bytes: []byte("recording"), Timeline: &timelinearchive.Report{}}
 	err := recordedFailure(ctx, capture, original)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != original.Code || reject.Data["recorded"] != true || reject.Data["timeline"] != capture.Timeline {
+	if !errors.As(err, &reject) || reject.Code.String() != original.Code.String() || reject.Data["recorded"] != true || reject.Data["timeline"] != capture.Timeline {
 		t.Fatalf("recorded rejection=%v", err)
 	}
 	if _, exists := original.Data["recorded"]; exists {
@@ -77,7 +78,7 @@ func TestRecordedFailurePreservesProjectedEvidenceAndOriginalReject(t *testing.T
 		t.Fatalf("lost projected recording: %+v", effect.Visual)
 	}
 	err = recordedFailure(tools.ToolContext{}, capture, original)
-	if !errors.As(err, &reject) || reject.Code != original.Code || reject.Data["recorded"] != true || reject.Data["timeline"] != capture.Timeline {
+	if !errors.As(err, &reject) || reject.Code.String() != original.Code.String() || reject.Data["recorded"] != true || reject.Data["timeline"] != capture.Timeline {
 		t.Fatalf("recorded rejection without invocation effects=%v", err)
 	}
 	capture.Bytes[0] = 'X'
@@ -101,7 +102,7 @@ func TestPageOperationsReportUnavailableBrowserBeforeCreatingSessionState(t *tes
 	} {
 		out, err := item.handle(t.Context(), item.args, tc)
 		var reject *toolrejection.ToolReject
-		if out != "" || !errors.As(err, &reject) || reject.Code != "BROWSER_UNAVAILABLE" {
+		if out != "" || !errors.As(err, &reject) || reject.Code != policycode.BrowserUnavailable {
 			t.Fatalf("browser absence out=%q err=%v", out, err)
 		}
 		if len(pages.List("session")) != 0 || live.called {
@@ -124,7 +125,7 @@ func TestPageOpenRefusesProjectRootEscapeBeforeBrowserAccess(t *testing.T) {
 	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}}
 	out, err := OpenHandler(nil, nil, nil, nil)(t.Context(), map[string]any{"project_dir": ".."}, tc)
 	var reject *toolrejection.ToolReject
-	if out != "" || !errors.As(err, &reject) || reject.Code != "CAPTURE_NAVIGATION_DENIED" || reject.Data["capture_project_escape"] != true {
+	if out != "" || !errors.As(err, &reject) || reject.Code != policycode.CaptureNavigationDenied || reject.Data["capture_project_escape"] != true {
 		t.Fatalf("project escape out=%q err=%v", out, err)
 	}
 }
@@ -151,7 +152,7 @@ func TestPageToolsRefuseMissingStaticEntryBeforeBrowserAccess(t *testing.T) {
 		t.Run(item.name, func(t *testing.T) {
 			out, err := item.handle(t.Context(), item.args, tc)
 			var reject *toolrejection.ToolReject
-			if out != "" || !errors.As(err, &reject) || reject.Code != "CAPTURE_STATIC_ENTRY_MISSING" || reject.Data["entry"] != item.wantEntry {
+			if out != "" || !errors.As(err, &reject) || reject.Code != policycode.CaptureStaticEntryMissing || reject.Data["entry"] != item.wantEntry {
 				t.Fatalf("out=%q err=%v want CAPTURE_STATIC_ENTRY_MISSING entry=%q", out, err, item.wantEntry)
 			}
 		})

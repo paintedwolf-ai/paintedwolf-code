@@ -14,7 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/guidance"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -384,13 +385,13 @@ func TestEvaluateVerdictGroundingHostAssemblesMissingCitations(t *testing.T) {
 	}}}, nil)
 	eval, err := mgr.Coordinator.Closeout.EvaluateVerdictGrounding(ctx, parent.ID, nil, nil, []string{"skeptic"})
 	testutil.FailErr(t, "evaluate verdict grounding", err)
-	if eval.Code != "" || eval.Grounding == nil {
+	if !(eval.Code).IsZero() || eval.Grounding == nil {
 		t.Fatalf("evaluation = %+v want accepted grounding", eval)
 	}
 	if !eval.Grounding.HostAssembled || !eval.Grounding.Traced {
 		t.Fatalf("grounding = %+v want traced host assembly", eval.Grounding)
 	}
-	if eval.Grounding.HintCode != guidance.VerdictCitationsRequiredCode {
+	if eval.Grounding.HintCode != policycode.SubmitVerdictCitationsRequired.String() {
 		t.Fatalf("hint code = %q", eval.Grounding.HintCode)
 	}
 	if len(eval.Grounding.CitedEvidence) != 1 || eval.Grounding.CitedEvidence[0].Handle != "leg-skeptic:read#1" {
@@ -408,7 +409,7 @@ func TestEvaluateVerdictGroundingRejectsInventedCitation(t *testing.T) {
 	eval, err := mgr.Coordinator.Closeout.EvaluateVerdictGrounding(ctx, parent.ID,
 		[]api.CitationGroundingCitedEvidence{{Handle: "invented:read#99"}}, nil, nil)
 	testutil.FailErr(t, "evaluate invented citation", err)
-	if eval.Code != guidance.VerdictCitationUngroundedCode || eval.Grounding != nil {
+	if eval.Code.String() != policycode.SubmitVerdictCitationUngrounded.String() || eval.Grounding != nil {
 		t.Fatalf("evaluation = %+v want ungrounded rejection", eval)
 	}
 }

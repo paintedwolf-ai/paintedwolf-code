@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"maps"
@@ -33,13 +34,6 @@ type SubmitVerdictToolResult struct {
 	Phase            string               `json:"phase,omitempty"`
 }
 
-const (
-	SubmitVerdictInventoryUnaccountedCode = "SUBMIT_VERDICT_INVENTORY_UNACCOUNTED"
-	SubmitVerdictUnavailableCode          = "SUBMIT_VERDICT_UNAVAILABLE"
-	SubmitVerdictReviewerMissingCode      = "SUBMIT_VERDICT_REVIEWER_MISSING"
-	SubmitVerdictIterationCapCode         = "SUBMIT_VERDICT_ITERATION_CAP"
-)
-
 // RegisterSubmitVerdictTool registers submit_verdict. Review phases compose
 // the call they accept from its catalog schema; the host validates the payload
 // against the active phase's verdict_schema and, on a terminal verdict,
@@ -60,7 +54,7 @@ func RegisterSubmitVerdictTool(reg *tools.DefaultRegistry, runs *Verdicts) error
 			return "", err
 		}
 		if active == nil {
-			return rejectSubmitVerdict(tctx, SubmitVerdictUnavailableCode, "", map[string]any{
+			return rejectSubmitVerdict(tctx, policycode.SubmitVerdictUnavailable, "", map[string]any{
 				"reason": "no_active_workflow_run",
 			})
 		}
@@ -70,7 +64,7 @@ func RegisterSubmitVerdictTool(reg *tools.DefaultRegistry, runs *Verdicts) error
 		}
 		def, ok := manifest.PhaseByID(active.CurrentPhase)
 		if !ok || def.ReviewLoop == nil {
-			return rejectSubmitVerdict(tctx, SubmitVerdictUnavailableCode, active.CurrentPhase, map[string]any{
+			return rejectSubmitVerdict(tctx, policycode.SubmitVerdictUnavailable, active.CurrentPhase, map[string]any{
 				"reason": "phase_has_no_review_loop",
 			})
 		}
@@ -78,14 +72,14 @@ func RegisterSubmitVerdictTool(reg *tools.DefaultRegistry, runs *Verdicts) error
 		outline := verdictOutline(tctx.Turn.TurnOfferedToolSchemas["submit_verdict"], stock, rl, manifest.ReportBrief())
 		verdict, cited, citedURLs, err := ParseSubmitVerdictArgs(rl, args)
 		if err != nil {
-			return rejectSubmitVerdict(tctx, workflowvalidation.ReviewLoopVerdictInvalidCode, active.CurrentPhase, verdictInvalidDetails(outline, err))
+			return rejectSubmitVerdict(tctx, policycode.SubmitVerdictInvalid, active.CurrentPhase, verdictInvalidDetails(outline, err))
 		}
 		rules, err := runs.VerdictRulesFor(ctx, active)
 		if err != nil {
 			return "", err
 		}
 		if err := workflowvalidation.ValidateReviewLoopVerdict(rl, verdict, rules); err != nil {
-			return rejectSubmitVerdict(tctx, workflowvalidation.ReviewLoopVerdictInvalidCode, active.CurrentPhase, verdictInvalidDetails(outline, err))
+			return rejectSubmitVerdict(tctx, policycode.SubmitVerdictInvalid, active.CurrentPhase, verdictInvalidDetails(outline, err))
 		}
 		groups, err := CheckScanGroups(ctx, runs.Coverage.Inventory, active.ID, VerdictScanGroups(rl, verdict))
 		if err != nil {
@@ -99,7 +93,7 @@ func RegisterSubmitVerdictTool(reg *tools.DefaultRegistry, runs *Verdicts) error
 		if !groups.OK() || len(empty) > 0 {
 			details := scanGroupRejectDetails(groups)
 			details["empty_set_asides"] = empty
-			return rejectSubmitVerdict(tctx, SubmitVerdictScanGroupUnknownCode, active.CurrentPhase, details)
+			return rejectSubmitVerdict(tctx, policycode.SubmitVerdictScanGroupUnknown, active.CurrentPhase, details)
 		}
 		ctx = WithOperationID(ctx, tctx.Identity.ToolCallID)
 		outcome, err := runs.RecordReviewLoopVerdict(ctx, tctx.Identity.SessionID, verdict, cited, citedURLs)
@@ -116,7 +110,7 @@ func RegisterSubmitVerdictTool(reg *tools.DefaultRegistry, runs *Verdicts) error
 			return rejectSubmitVerdict(tctx, primary.Code, active.CurrentPhase, details)
 		}
 		if outcome.IterationCapExceeded {
-			return rejectSubmitVerdict(tctx, SubmitVerdictIterationCapCode, active.CurrentPhase, map[string]any{
+			return rejectSubmitVerdict(tctx, policycode.SubmitVerdictIterationCap, active.CurrentPhase, map[string]any{
 				"attempt":        outcome.Attempt,
 				"iteration_cap":  reviewLoopIterationCap(rl),
 				"terminal_value": rl.Decisions()[0],
@@ -333,7 +327,7 @@ func marshalSubmitVerdictResult(res SubmitVerdictToolResult) (string, error) {
 	return string(raw), nil
 }
 
-func rejectSubmitVerdict(tctx tools.ToolContext, code, phase string, details map[string]any) (string, error) {
+func rejectSubmitVerdict(tctx tools.ToolContext, code policycode.Code, phase string, details map[string]any) (string, error) {
 	if tctx.Effects.Out != nil {
 		var subject *api.FeedbackSubject
 		if phase = strings.TrimSpace(phase); phase != "" {
@@ -341,7 +335,7 @@ func rejectSubmitVerdict(tctx tools.ToolContext, code, phase string, details map
 		}
 		tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.
 			WithOutcome(api.ToolResultOutcomeRejected).
-			WithFeedback(code, details, subject)
+			WithFeedback(code.String(), details, subject)
 	}
 	data := maps.Clone(details)
 	if data == nil {
@@ -449,27 +443,27 @@ func verdictRepairs(outline string, out runstate.ReviewOutcome) []runstate.Verdi
 	var repairs []runstate.VerdictRepair
 	if issue := out.InventoryIssue; issue != nil {
 		details := issue.Details()
-		code := SubmitVerdictInventoryUnaccountedCode
-		if issue.Code == SubmitVerdictScansPendingCode {
-			code = SubmitVerdictScansPendingCode
+		code := policycode.SubmitVerdictInventoryUnaccounted
+		if issue.Code == policycode.SubmitVerdictScansPending.String() {
+			code = policycode.SubmitVerdictScansPending
 		}
 		repairs = append(repairs, runstate.VerdictRepair{Code: code, Details: details})
 	}
 	if len(out.MissingAgents) > 0 {
-		repairs = append(repairs, runstate.VerdictRepair{Code: SubmitVerdictReviewerMissingCode, Details: map[string]any{"missing_reviewers": out.MissingAgents, "expected_call": describeVerdictCall(outline)}})
+		repairs = append(repairs, runstate.VerdictRepair{Code: policycode.SubmitVerdictReviewerMissing, Details: map[string]any{"missing_reviewers": out.MissingAgents, "expected_call": describeVerdictCall(outline)}})
 	}
-	if out.GroundingCode != "" {
+	if !(out.GroundingCode).IsZero() {
 		repairs = append(repairs, runstate.VerdictRepair{Code: out.GroundingCode, Details: verdictGroundingRejectDetails(outline, out)})
 	}
 	if out.QuestionIssue != nil {
 		repairs = append(repairs, runstate.VerdictRepair{Code: out.QuestionIssue.Code, Details: out.QuestionIssue.Data})
 	}
-	if issue := out.CoverageIssue; issue != nil && !slices.ContainsFunc(repairs, func(r runstate.VerdictRepair) bool { return r.Code == issue.Code }) {
+	if issue := out.CoverageIssue; issue != nil && !slices.ContainsFunc(repairs, func(r runstate.VerdictRepair) bool { return r.Code.String() == issue.Code.String() }) {
 		details := maps.Clone(issue.Data)
 		if details == nil {
 			details = map[string]any{}
 		}
-		if _, ok := details["expected_call"]; !ok && issue.Code == workflowvalidation.ReviewLoopVerdictInvalidCode {
+		if _, ok := details["expected_call"]; !ok && issue.Code == policycode.SubmitVerdictInvalid {
 			details["expected_call"] = describeVerdictCall(outline)
 		}
 		repairs = append(repairs, runstate.VerdictRepair{Code: issue.Code, Details: details})

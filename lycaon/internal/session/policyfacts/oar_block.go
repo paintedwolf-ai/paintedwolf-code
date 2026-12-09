@@ -9,8 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,13 +40,13 @@ func RejectFromGuardErr(ctx context.Context, err error) *guidance.Refusal {
 	}
 	var nudge *guidance.ErrGroundingNudge
 	if errors.As(err, &nudge) && nudge != nil {
-		body, renderErr := guidance.RenderPolicyCopy(ctx, nudge.Code, string(oar.EffectBlock), nudge.Copy, nudge.Data)
+		body, renderErr := guidance.RenderPolicyCopy(ctx, nudge.Code.String(), string(oar.EffectBlock), nudge.Copy, nudge.Data)
 		if renderErr != nil {
-			body = nudge.Code
+			body = nudge.Code.String()
 		}
 		return guidance.NewRefusal(nudge.Code, body).WithPolicyCopy(nudge.Copy).WithDetails(nudge.Data, nil).WithCause(err)
 	}
-	return guidance.NewRefusal("", err.Error())
+	return guidance.NewRefusal(policycode.Code{}, err.Error())
 }
 
 // CloseoutBlock runs coordinator.closeout_check after closeout citation facts.
@@ -109,7 +110,7 @@ func (m *Service) FinishBlock(ctx context.Context, sess *api.Session, observe fu
 	}
 	reject, blocked, err := m.renderBlock(ctx, anchor, gc)
 	if err != nil {
-		return guidance.NewRefusal("", err.Error()), true
+		return guidance.NewRefusal(policycode.Code{}, err.Error()), true
 	}
 	return reject, blocked
 }
@@ -146,7 +147,7 @@ func (m *Service) FormatDoomLoopReject(ctx context.Context, sessionID, tool stri
 		return nil
 	})
 	if err != nil {
-		return guidance.NewRefusal("", err.Error()), nil
+		return guidance.NewRefusal(policycode.Code{}, err.Error()), nil
 	}
 	if blocked {
 		return reject, nil
@@ -175,7 +176,7 @@ func (m *Service) EscalateRepeatedCode(ctx context.Context, sessionID, tool stri
 		return nil
 	})
 	if err != nil {
-		return guidance.NewRefusal("", err.Error())
+		return guidance.NewRefusal(policycode.Code{}, err.Error())
 	}
 	if !blocked {
 		return nil
@@ -216,9 +217,9 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveConfine(gc, raised.Confine)
 	if paths := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
 		gc.Refusals.OptionalReadPaths = paths
-		gc.PutRejectData(optionalReadNoticeCode, map[string]any{"paths": paths})
+		gc.PutRejectData(policycode.OptionalProtectedReadWithheld.String(), map[string]any{"paths": paths})
 		defer func() {
-			if !facts.HasCode(optionalReadNoticeCode) {
+			if !facts.HasCode(policycode.OptionalProtectedReadWithheld.String()) {
 				m.optionalReads.release(sess.ID, paths)
 			}
 		}()
@@ -230,7 +231,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveGrepStoppedFiles(gc, raised)
 	if len(raised.PythonUnresolvedPlaces) > 0 {
 		places, display, total := projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)
-		gc.PutRejectData(toolrejection.SecretReferenceNotResolvedCode, map[string]any{"secret_unresolved_places": places, "secret_unresolved_places_total": total, "secret_unresolved_places_omitted": total - len(places)})
+		gc.PutRejectData(policycode.SecretReferenceNotResolved.String(), map[string]any{"secret_unresolved_places": places, "secret_unresolved_places_total": total, "secret_unresolved_places_omitted": total - len(places)})
 		gc.ObservationData["secret_unresolved_places_display"] = display
 	}
 	ObserveHTTPRequestWebPage(gc, raised)

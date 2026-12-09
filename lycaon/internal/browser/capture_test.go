@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"image/png"
 	"net/http"
@@ -457,7 +458,7 @@ func TestCaptureRejectsFileURL(t *testing.T) {
 	}
 	rej := &browserengine.RejectError{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "CAPTURE_NAVIGATION_DENIED" {
+	if !ok || rej.Code != policycode.CaptureNavigationDenied {
 		t.Fatalf("got %#v want CAPTURE_NAVIGATION_DENIED", err)
 	}
 }
@@ -472,7 +473,7 @@ func TestCaptureRejectsMissingTarget(t *testing.T) {
 	}
 	rej := &browserengine.RejectError{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "CAPTURE_TARGET_INVALID" {
+	if !ok || rej.Code != policycode.CaptureTargetInvalid {
 		t.Fatalf("got %#v want CAPTURE_TARGET_INVALID", err)
 	}
 }
@@ -525,7 +526,7 @@ func TestCaptureActionFailedIncludesLocatorEvidence(t *testing.T) {
 		t.Fatal("expected CAPTURE_ACTION_FAILED")
 	}
 	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) || rej.Code != "CAPTURE_ACTION_FAILED" {
+	if !errors.As(err, &rej) || rej.Code != policycode.CaptureActionFailed {
 		t.Fatalf("got %#v want CAPTURE_ACTION_FAILED", err)
 	}
 	if rej.Data["error"] != "target not found" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"strings"
 
@@ -176,13 +177,13 @@ func publishAdvanceToolOutcome(out *tools.ToolInvocationOut, result AdvanceToolR
 	phase := strings.TrimSpace(result.Phase)
 	switch result.Error {
 	case "phase_gate_unmet":
-		out.Facts = out.Facts.WithFeedback("WORKFLOW_GATE_BLOCKED", map[string]any{
+		out.Facts = out.Facts.WithFeedback(policycode.WorkflowGateBlocked.String(), map[string]any{
 			"phase": phase, "reason": result.Reason, "failed_gate": result.FailedGate,
 			"failed_leaves": append([]string(nil), result.FailedLeaves...),
 		}, nil)
 		out.Completion = &api.ToolCompletion{Operation: "workflow_advance", State: "blocked"}
 	case "advance_not_coordinator_mode":
-		out.Facts = out.Facts.WithFeedback("WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE", map[string]any{"phase": phase}, nil)
+		out.Facts = out.Facts.WithFeedback(policycode.WorkflowAdvanceNotCoordinatorMode.String(), map[string]any{"phase": phase}, nil)
 		out.Completion = &api.ToolCompletion{Operation: "workflow_advance", State: "unavailable"}
 	case "pending_user_input":
 		out.Completion = &api.ToolCompletion{Operation: "workflow_advance", State: "pending_input"}

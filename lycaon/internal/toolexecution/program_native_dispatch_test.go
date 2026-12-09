@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -286,7 +287,7 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 			}
 			if phase == "late-deny" || phase == "deny-during-review" {
 				reject := toolrejection.AsToolReject(err)
-				if reject == nil || reject.Code != "APPROVAL_RULE_DENIED" || entered || result.OwnerInvoked || result.OutputPublishable || output.Len() != 0 {
+				if reject == nil || reject.Code != policycode.ApprovalRuleDenied || entered || result.OwnerInvoked || result.OutputPublishable || output.Len() != 0 {
 					t.Fatalf("late deny reached native owner: err=%v entered=%t result=%+v output=%q", err, entered, result, output.String())
 				}
 				return

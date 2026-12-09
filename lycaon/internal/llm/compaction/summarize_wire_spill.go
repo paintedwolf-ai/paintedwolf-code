@@ -42,7 +42,7 @@ func (c *ChunkCompactor) compactSpillSummarize(ctx context.Context, chunk Conten
 		return content, "", false
 	}
 	out := tooloutput.SpillWholeToolOutput(ctx, hostDataDir, tooloutput.Screened(content), chunk.MaxToolSpillBytes)
-	if out.RejectCode != "" || out.SpillPath == "" {
+	if !(out.RejectCode).IsZero() || out.SpillPath == "" {
 		return content, "", false
 	}
 	rel := out.SpillPath

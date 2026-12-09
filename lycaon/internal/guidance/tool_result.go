@@ -32,8 +32,8 @@ func feedbackForFacts(facts ToolResultFacts) []api.ToolFeedback {
 		seen[item.Code] = true
 	}
 	for _, code := range facts.Codes {
-		if !seen[code] {
-			out = append(out, api.ToolFeedback{Code: code})
+		if !seen[code.String()] {
+			out = append(out, api.ToolFeedback{Code: code.String()})
 		}
 	}
 	return out

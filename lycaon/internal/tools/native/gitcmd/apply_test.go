@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -330,7 +331,7 @@ func TestApplyBinaryPatches(t *testing.T) {
 		t.Fatalf("binary reverse = %+v %q", r.result, r.stderr)
 	}
 	p := h.patch(diff, "-p1")
-	if reject := toolrejection.AsToolReject(p.err); reject == nil || reject.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" || h.read("d.bin") != string(data) {
+	if reject := toolrejection.AsToolReject(p.err); reject == nil || reject.Code != policycode.CommandNativeFormUnsupported || h.read("d.bin") != string(data) {
 		t.Fatalf("patch on a binary patch = %+v %v", p.result, p.err)
 	}
 }
@@ -348,7 +349,7 @@ func TestApplyStaleWorkTreeFileRefusesWithTheRevisionCode(t *testing.T) {
 		return nil
 	}
 	r := h.apply(sample)
-	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "COMMAND_REVISION_CONFLICT" || r.result.StopCode != "COMMAND_REVISION_CONFLICT" {
+	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.CommandRevisionConflict || r.result.StopCode != policycode.CommandRevisionConflict {
 		t.Fatalf("stale = %+v %v", r.result, r.err)
 	}
 	if h.read("a.txt") != "edited by the user\n" {
@@ -406,7 +407,7 @@ func TestApplyOptionsAndDiagnosticsFollowGit(t *testing.T) {
 		}
 	}
 	h.filesystem = nil
-	if reject := toolrejection.AsToolReject(h.apply(sample).err); reject == nil || reject.Code != "COMMAND_PLATFORM_UNAVAILABLE" {
+	if reject := toolrejection.AsToolReject(h.apply(sample).err); reject == nil || reject.Code != policycode.CommandPlatformUnavailable {
 		t.Fatal("git apply ran without the staged publication")
 	}
 }

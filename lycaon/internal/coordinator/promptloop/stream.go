@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -509,7 +510,7 @@ func (l *modelTurn) checkModelOutput(ctx context.Context, sess *api.Session, st 
 		if st != nil && st.portableRecovery() != nil {
 			return true, st.portableRecovery().failure
 		}
-		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != "TOOL_ACTION_IN_TEXT" {
+		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != policycode.ToolActionInText.String() {
 			return true, reject
 		}
 		st.output.rejection = reject

@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
@@ -163,7 +164,7 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool, path string, 
 	switch final.ContentResult.Decision {
 	case api.ContentApplyReject:
 		reject := &toolrejection.ToolReject{
-			Code: "CONTENT_APPLY_REJECTED",
+			Code: policycode.ContentApplyRejected,
 			Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))},
 		}
 		toolrejection.AttachUserGuidance(reject, final.ContentResult.Guidance)

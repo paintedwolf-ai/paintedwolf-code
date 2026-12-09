@@ -8,9 +8,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PendingUserInputTaskForbiddenCode rejects task() while a coordinator→human wait is open.
-const PendingUserInputTaskForbiddenCode = "PENDING_USER_INPUT_TASK_FORBIDDEN"
-
 // ObserveTaskWhilePendingUserInput publishes pending_user_input for task().
 func ObserveTaskWhilePendingUserInput(
 	sess *api.Session,

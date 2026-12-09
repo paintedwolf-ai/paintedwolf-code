@@ -3,6 +3,7 @@ package workercompletion
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"sort"
@@ -17,14 +18,12 @@ import (
 )
 
 const (
-	WorkerCompletionReportMissingCode = "WORKER_COMPLETION_REPORT_MISSING"
-	WorkerSpendLimitReachedCode       = "WORKER_SPEND_LIMIT_REACHED"
-	maxReportListItems                = 12
-	maxReportBriefChars               = 1200
-	maxReportListItemChars            = 200
-	maxFindingExcerptChars            = 320
-	maxFindingNoteChars               = 200
-	maxSuggestedNextTaskChars         = 200
+	maxReportListItems        = 12
+	maxReportBriefChars       = 1200
+	maxReportListItemChars    = 200
+	maxFindingExcerptChars    = 320
+	maxFindingNoteChars       = 200
+	maxSuggestedNextTaskChars = 200
 )
 
 // WorkerCompletionReport is structured worker finish metadata.
@@ -133,12 +132,12 @@ func ReportFromCompleteLegArgs(args map[string]any) (WorkerCompletionReport, boo
 func DecodeCompleteLegArgs(args map[string]any) (WorkerCompletionReport, error) {
 	report, ok := ReportFromCompleteLegArgs(args)
 	if !ok {
-		return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: "COMPLETE_LEG_STATUS_REQUIRED", Data: map[string]any{"tool": workertools.CompleteLegTool}}
+		return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.CompleteLegStatusRequired, Data: map[string]any{"tool": workertools.CompleteLegTool}}
 	}
 	seen := map[string]bool{}
 	for i, gap := range report.CoverageGaps {
 		if strings.TrimSpace(gap.ID) == "" || strings.TrimSpace(gap.Subject) == "" || strings.TrimSpace(gap.Reason) == "" || seen[gap.ID] {
-			return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": workertools.CompleteLegTool, "field": fmt.Sprintf("coverage_gaps[%d]", i), "reason": "unique_gap_id_subject_and_reason_required"}}
+			return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": workertools.CompleteLegTool, "field": fmt.Sprintf("coverage_gaps[%d]", i), "reason": "unique_gap_id_subject_and_reason_required"}}
 		}
 		seen[gap.ID] = true
 	}

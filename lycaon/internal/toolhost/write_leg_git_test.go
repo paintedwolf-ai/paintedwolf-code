@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -44,7 +45,7 @@ func TestACOP02RevParseProbeFallsThroughToPwdOnAWriteLeg(t *testing.T) {
 	if got != want {
 		t.Fatalf("probe printed %q, want %q", got, want)
 	}
-	if !out.Facts.HasCode(toolrejection.GitNoRepositoryOnWriteLegCode) {
+	if !out.Facts.HasCode(policycode.GitNoRepositoryOnWriteLeg.String()) {
 		t.Fatalf("facts = %+v, want the warning's fact", out.Facts)
 	}
 }

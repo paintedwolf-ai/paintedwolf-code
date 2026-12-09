@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -237,7 +238,7 @@ func (d *fakeDispatch) run(ctx context.Context, req OperationRequest, argv, env 
 		<-ctx.Done()
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, ctx.Err()
 	case "rm":
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "TOOL_NOT_OFFERED", EffectCertainty: toolcontract.NoEffect}, &codedError{"TOOL_NOT_OFFERED"}
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.ToolNotOffered, EffectCertainty: toolcontract.NoEffect}, &codedError{"TOOL_NOT_OFFERED"}
 	}
 	return toolcontract.ProducerResult{}, fmt.Errorf("fixture has no %s owner", argv[0])
 }

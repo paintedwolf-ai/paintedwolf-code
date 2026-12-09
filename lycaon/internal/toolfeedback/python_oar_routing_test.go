@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -85,7 +86,7 @@ func TestOARTrigger4CommandPipelineShellStagePreservesCommandInitiator(t *testin
 	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command", "python", "read"}))
 
 	err := bp.RejectObservation(ctx, "command", "implement", map[string]any{"command": "python3 gen.py && rm out.txt"}, &toolrejection.ToolReject{
-		Code: "COMMAND_EFFECT_NOT_ALLOWED",
+		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"source_line":             2,
 			"source_column":           1,
@@ -117,7 +118,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 	for _, toolName := range []string{"python", "command"} {
 		t.Run(toolName+"_http_denied_with_held_op", func(t *testing.T) {
 			err := bp.RejectObservation(ctx, toolName, "implement", nil, &toolrejection.ToolReject{
-				Code: "HTTP_REQUEST_HOST_DENIED",
+				Code: policycode.HttpRequestHostDenied,
 				Data: map[string]any{
 					"rejection_reason":        "egress destination not approved.",
 					"http_requests_started":   1,
@@ -135,7 +136,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 			gcCheck.ObserveToolCall(toolName, nil)
 			gcCheck.ObservationData = map[string]any{"rejection_reason": "egress destination not approved."}
 			publishPythonOARFacts(gcCheck, &toolrejection.ToolReject{
-				Code: "HTTP_REQUEST_HOST_DENIED",
+				Code: policycode.HttpRequestHostDenied,
 				Data: map[string]any{"held_operation_id": "hold-http-42"},
 			})
 			if got := gcCheck.ObservationData["pending_held_operation_id"]; (got == "hold-http-42") != (toolName == "python") {
@@ -151,7 +152,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 
 		t.Run(toolName+"_workspace_write_denied", func(t *testing.T) {
 			err := bp.RejectObservation(ctx, toolName, "implement", nil, &toolrejection.ToolReject{
-				Code: "COMMAND_EFFECT_NOT_ALLOWED",
+				Code: policycode.CommandEffectNotAllowed,
 				Data: map[string]any{
 					"read_only":     true,
 					"source_line":   4,
@@ -172,7 +173,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 	for _, unrelated := range []string{"write", "edit", "read", "fetch_url"} {
 		gc := oar.NewGuardContext()
 		gc.ObserveToolCall(unrelated, nil)
-		if needsPythonOARRecovery(gc, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED"}) {
+		if needsPythonOARRecovery(gc, &toolrejection.ToolReject{Code: policycode.CommandEffectNotAllowed}) {
 			t.Fatalf("needsPythonOARRecovery must not match unrelated tool %q on shared code", unrelated)
 		}
 	}
@@ -180,7 +181,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 	// Posture negative control: profile name containing "readonly" alone does NOT trigger isReadOnlyPosture.
 	gcProfileNameOnly := oar.NewGuardContext()
 	gcProfileNameOnly.Session.PermissionProfile = "custom_readonly_label"
-	if isReadOnlyPosture(gcProfileNameOnly, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED"}) {
+	if isReadOnlyPosture(gcProfileNameOnly, &toolrejection.ToolReject{Code: policycode.CommandEffectNotAllowed}) {
 		t.Fatal("isReadOnlyPosture must not infer read-only from profile name substring")
 	}
 }
@@ -189,7 +190,7 @@ func TestSharedEffectDenialUsesInvokedTool(t *testing.T) {
 	bp := stockBlockPlane(t)
 	for _, tool := range []string{"python", "command", "read"} {
 		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"python", "command", "read"}))
-		r, calls := requireRefusal(t, bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED", Data: map[string]any{"command": "python3", "reason": "denied by workspace", "execution_outcome": "one prior effect"}}), "COMMAND_EFFECT_NOT_ALLOWED")
+		r, calls := requireRefusal(t, bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{Code: policycode.CommandEffectNotAllowed, Data: map[string]any{"command": "python3", "reason": "denied by workspace", "execution_outcome": "one prior effect"}}), "COMMAND_EFFECT_NOT_ALLOWED")
 		if (strings.Contains(r.Copy["what"], "bundled Python")) != (tool == "python") || len(calls) != 0 {
 			t.Fatalf("tool=%s copy=%+v calls=%+v", tool, r.Copy, calls)
 		}

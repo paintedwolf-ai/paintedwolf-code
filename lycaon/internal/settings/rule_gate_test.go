@@ -12,7 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -699,7 +700,7 @@ func TestRuleApprovalGateControlPlanePathDeniesWithoutCard(t *testing.T) {
 				},
 			})
 			testutil.FailErr(t, "gate.Evaluate "+tool, err)
-			if !res.Denied || res.DenyCode != isolation.CodeControlPlaneDenied || res.DenySubject != sessions {
+			if !res.Denied || res.DenyCode.String() != policycode.SandboxControlPlaneDenied.String() || res.DenySubject != sessions {
 				t.Fatalf("%s on the state tree must deny with the resolver's code, got %+v", tool, res)
 			}
 			if res.Required() {
@@ -719,7 +720,7 @@ func TestRuleApprovalGateControlPlanePathDeniesWithoutCard(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "gate.Evaluate write skill", err)
-	if !res.Denied || res.DenyCode != isolation.CodeControlPlaneDenied || res.DenySubject != skill {
+	if !res.Denied || res.DenyCode.String() != policycode.SandboxControlPlaneDenied.String() || res.DenySubject != skill {
 		t.Fatalf("writing into the state tree must deny with the resolver's code, got %+v", res)
 	}
 
@@ -734,7 +735,7 @@ func TestRuleApprovalGateControlPlanePathDeniesWithoutCard(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "gate.Evaluate write sink", err)
-	if !res.Denied || res.DenyCode != isolation.CodeControlPlaneDenied || res.DenySubject != sink {
+	if !res.Denied || res.DenyCode.String() != policycode.SandboxControlPlaneDenied.String() || res.DenySubject != sink {
 		t.Fatalf("a host settings file is the control plane on write, got %+v", res)
 	}
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -29,7 +30,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if settled[call.ID] {
 			continue
 		}
-		reject := l.Tools.toolReject("TOOL_BATCH_NOT_RUN", map[string]any{"tool": call.Name})
+		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name})
 		msg := l.Tools.toolRejectMessage(call.Name, call.ID, assistantID, call.Args, reject)
 		var err error
 		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history,
@@ -249,5 +250,5 @@ func rejectForCallError(err error) *guidance.Refusal {
 	if reject, ok := guidance.RefusalFromError(err); ok {
 		return reject
 	}
-	return guidance.NewRefusal("", err.Error())
+	return guidance.NewRefusal(policycode.Code{}, err.Error())
 }

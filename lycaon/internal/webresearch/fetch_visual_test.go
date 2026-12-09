@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"hash/crc32"
 	"image"
@@ -170,7 +171,7 @@ func TestFetchURLNonImageBinaryUnsupported(t *testing.T) {
 		t.Fatal("expected FETCH_URL_TYPE_UNSUPPORTED error")
 	}
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "FETCH_URL_TYPE_UNSUPPORTED" {
+	if !errors.As(err, &rej) || rej.Code != policycode.FetchUrlTypeUnsupported {
 		t.Fatalf("expected FETCH_URL_TYPE_UNSUPPORTED, got: %#v", err)
 	}
 }
@@ -217,7 +218,7 @@ func TestFetchURLImageSecretScreeningWithheld(t *testing.T) {
 		t.Fatal("expected secret withheld reject")
 	}
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "FETCH_URL_SECRET_WITHHELD" {
+	if !errors.As(err, &rej) || rej.Code != policycode.FetchUrlSecretWithheld {
 		t.Fatalf("expected FETCH_URL_SECRET_WITHHELD, got: %#v", err)
 	}
 }

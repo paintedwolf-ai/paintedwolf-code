@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -59,9 +60,9 @@ func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.Invocati
 func TestOwnerFailureIsNotChargedToTheCaller(t *testing.T) {
 	guard := &recordingDoomLoop{}
 	settleFailure(t, guard, &api.InvocationFailure{
-		Code:  toolrejection.ToolOwnerFailedCode,
+		Code:  policycode.ToolOwnerFailed.String(),
 		Class: api.FailureClassOwnerError,
-	}, toolrejection.ToolOwnerFailedCode)
+	}, policycode.ToolOwnerFailed.String())
 
 	if len(guard.codes) != 0 {
 		t.Errorf("recorded %v against the caller, want nothing for a host-managed failure", guard.codes)
@@ -81,7 +82,7 @@ func TestCallerRejectionIsStillCharged(t *testing.T) {
 }
 
 func TestRenderedOwnerFailureKeepsOwnershipClassification(t *testing.T) {
-	rendered := guidance.NewRefusal("HTTP_REQUEST_FAILED", "request failed").WithCause(&toolrejection.ToolReject{
+	rendered := guidance.NewRefusal(policycode.HttpRequestFailed, "request failed").WithCause(&toolrejection.ToolReject{
 		Code: "HTTP_TRANSPORT_ENDED", FailureClass: api.FailureClassOwnerError, Retryable: true,
 		Data: map[string]any{"reason": "remote ended the response"},
 	})
@@ -214,7 +215,7 @@ func TestBatchProgressConsumesInvocationFactsBeforeTranscriptProjection(t *testi
 			loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{Tools: registry}, Tools: ToolsDeps{
 				BeforeToolRun: func(_ context.Context, _ *api.Session, _ []api.Message, name string, _ map[string]any) (string, bool, error) {
 					if tc.refused && name == "edit" {
-						return "", false, guidance.NewRefusal("TOOL_ARGS_INVALID", "Rejected fixture")
+						return "", false, guidance.NewRefusal(policycode.ToolArgsInvalid, "Rejected fixture")
 					}
 					return "", false, nil
 				},

@@ -2,6 +2,7 @@ package toolexecution_test
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -14,7 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -141,8 +142,8 @@ func TestHTTPRequestUnixSocketDenialRecordsNoGrantAndRetryAsksAgain(t *testing.T
 		}
 		_, err := executor.Invoke(ctx, "http_request", args, tc)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != isolation.CodeSocketPathDenied {
-			t.Fatalf("attempt %d: err = %v, want %s from the denied socket card", attempt+1, err, isolation.CodeSocketPathDenied)
+		if reject == nil || reject.Code != policycode.SandboxSocketPathDenied {
+			t.Fatalf("attempt %d: err = %v, want %s from the denied socket card", attempt+1, err, policycode.SandboxSocketPathDenied)
 		}
 		if got := manager.socketCards(); got != attempt+1 {
 			t.Fatalf("attempt %d raised %d socket cards in total, want %d: a denial must not satisfy the retry", attempt+1, got, attempt+1)

@@ -32,7 +32,7 @@ func TestEvalSelectionUsesDeclaredPredicatesDespiteObservedRejection(t *testing.
 				}
 				testutil.FailErr(t, "evaluate rejection", err)
 				want := "A_UNRELATED_FAILURE"
-				if result.Decision == nil || result.Decision.Code != want {
+				if result.Decision == nil || result.Decision.Code.String() != want {
 					t.Fatalf("decision = %+v, want %s", result.Decision, want)
 				}
 			})

@@ -1,6 +1,7 @@
 package toolfeedback
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 
 	"context"
@@ -57,7 +58,7 @@ func (bp *BlockPlane) Evaluate(ctx context.Context, anchor, tool, profile string
 		return err
 	}
 	if bp.Renderer == nil {
-		if d := strings.TrimSpace(decision.Code); d != "" {
+		if d := strings.TrimSpace(decision.Code.String()); d != "" {
 			return toolrejection.FormatDecisionReject(d, nil, nil)
 		}
 		return nil
@@ -69,7 +70,7 @@ func (bp *BlockPlane) Evaluate(ctx context.Context, anchor, tool, profile string
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
 		return guidance.NewRefusal(rd.Decision.Code, rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, nil, rd.Decision.Data), nil)
 	}
-	if d := strings.TrimSpace(decision.Code); d != "" {
+	if d := strings.TrimSpace(decision.Code.String()); d != "" {
 		return toolrejection.FormatDecisionReject(d, nil, nil)
 	}
 	return nil
@@ -139,7 +140,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	}
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)
 	if err != nil {
-		if gc.ObservedRejectCode == "" {
+		if (gc.ObservedRejectCode).IsZero() {
 			return err
 		}
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
@@ -147,21 +148,21 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	if res == nil || !res.Enforced || res.Decision == nil {
 		return nil
 	}
-	if gc.ObservedRejectCode != "" && res.Decision.Code != gc.ObservedRejectCode {
+	if !(gc.ObservedRejectCode).IsZero() && res.Decision.Code.String() != gc.ObservedRejectCode.String() {
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
 	}
 	if res.Decision.Effect != oar.EffectBlock {
 		return nil
 	}
 	if bp.Renderer == nil {
-		if d := strings.TrimSpace(res.Decision.Code); d != "" {
+		if d := strings.TrimSpace(res.Decision.Code.String()); d != "" {
 			return toolrejection.RenderRejectBlock(d, tr.Data, tr, nil)
 		}
 		return nil
 	}
 	rendered, rerr := bp.Renderer.Render(ctx, oar.StageFromAnchor(anchor), res.Decision)
 	if rerr != nil {
-		if gc.ObservedRejectCode == "" {
+		if (gc.ObservedRejectCode).IsZero() {
 			return rerr
 		}
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
@@ -169,7 +170,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
 		return guidance.NewRefusal(rd.Decision.Code, rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, tr.Data, rd.Decision.Data), nil).WithCause(tr)
 	}
-	if d := strings.TrimSpace(res.Decision.Code); d != "" {
+	if d := strings.TrimSpace(res.Decision.Code.String()); d != "" {
 		return toolrejection.RenderRejectBlock(d, tr.Data, tr, nil)
 	}
 	return nil
@@ -180,7 +181,7 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	if gc == nil || tr == nil {
 		return
 	}
-	code := strings.TrimSpace(tr.Code)
+	code := strings.TrimSpace(tr.Code.String())
 	gc.ObservedRejectCode = code
 	if tr.CapabilityContract != nil {
 		snapshot := *tr.CapabilityContract
@@ -199,7 +200,7 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 				gc.ObservationData["command"] = stage
 			}
 		}
-		if code == "TOOL_COMMAND_OPERATION" {
+		if code == policycode.ToolCommandOperation.String() {
 			gc.ObserveCommandOperationReach()
 		}
 	}
@@ -215,8 +216,8 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 			shared["mcp_error_code"] = mc
 			if strings.HasPrefix(mc, "MCP_SERVER_") {
 				// Server codes use the namespace assigned at the MCP boundary.
-				gc.ObservedRejectCode = "MCP_CALL_FAILED"
-				gc.PutRejectData("MCP_CALL_FAILED", shared)
+				gc.ObservedRejectCode = policycode.McpCallFailed
+				gc.PutRejectData(policycode.McpCallFailed.String(), shared)
 			} else {
 				// A host refusal keeps its own decision, details, and recovery.
 				gc.PutRejectData(code, shared)
@@ -229,12 +230,12 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	}
 	applyObservationToken(gc, obs)
 	switch code {
-	case "COMMAND_NOT_ARGV":
+	case policycode.CommandNotArgv.String():
 		gc.Invocation.CommandNotArgv = true
 		gc.Rejection.PolicyDenied = true
-	case "TOOL_PROFILE_DENIED", "COORDINATOR_TOOL_DENIED":
+	case policycode.ToolProfileDenied.String(), policycode.CoordinatorToolDenied.String():
 		gc.Rejection.PolicyDenied = true
-	case "WRITE_SCOPE_DENIED", "COORDINATOR_READ_OUTSIDE_SCOPE", "COORDINATOR_INVESTIGATE_DENIED_PATH":
+	case policycode.WriteScopeDenied.String(), policycode.CoordinatorReadOutsideScope.String(), policycode.CoordinatorInvestigateDeniedPath.String():
 		gc.Access.PathOutsideScope = true
 		gc.Rejection.PolicyDenied = true
 	}

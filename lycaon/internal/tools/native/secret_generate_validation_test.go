@@ -2,6 +2,7 @@ package native
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
@@ -20,7 +21,7 @@ func TestSecretGenerationRejectsLossyArgumentsBeforeStoreAccess(t *testing.T) {
 		args := map[string]any{"name": "fixture", bad.field: bad.value}
 		_, err := generateSecret(t.Context(), nil, args, tools.ToolContext{})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "SECRET_GENERATE_INVALID" || reject.Data["field"] != bad.field {
+		if !errors.As(err, &reject) || reject.Code != policycode.SecretGenerateInvalid || reject.Data["field"] != bad.field {
 			t.Fatalf("lossy input reached generation: field=%s err=%v", bad.field, err)
 		}
 	}

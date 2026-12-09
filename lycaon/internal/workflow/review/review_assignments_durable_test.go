@@ -4,6 +4,7 @@ import (
 	context "context"
 	json "encoding/json"
 	db "github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	reviewcoverage "github.com/lycaon/lycaon/internal/reviewcoverage"
 	testutil "github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
@@ -241,7 +242,7 @@ func TestReviewViewValidatesSelectorsAndMarksReservations(t *testing.T) {
 	}
 	for _, args := range []map[string]any{{"cursor": "50"}, {"view": "subject"}, {"view": "summary", "assignment_id": "reserved"}, {"view": "summary", "cursor": "50"}, {"view": "subject", "assignment_id": "reserved", "cursor": "999"}, {"view": "assignments", "finding_id": 1}} {
 		_, err := mgr.Assignments.View(t.Context(), args, tctx)
-		if rejected := toolrejection.AsToolReject(err); rejected == nil || rejected.Code != "READ_REVIEW_INVALID" {
+		if rejected := toolrejection.AsToolReject(err); rejected == nil || rejected.Code != policycode.ReadReviewInvalid {
 			t.Fatalf("selector refusal not registered: %v", err)
 		}
 	}
@@ -257,7 +258,7 @@ func TestRegisterReadReviewToolAndPriorRoundCoverageCarryForward(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register unavailable view", workflowreview.RegisterReadReviewTool(reg, nil))
 	_, err := reg.Run(t.Context(), workflowreview.ReadReviewTool, map[string]any{"view": "summary"}, tools.ToolContext{})
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != workflowreview.ReadReviewInvalidCode {
+	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ReadReviewInvalid {
 		t.Fatalf("nil view not rejected: %v", err)
 	}
 

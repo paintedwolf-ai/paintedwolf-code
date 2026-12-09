@@ -3,6 +3,7 @@ package review_test
 import (
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflow "github.com/lycaon/lycaon/internal/workflow"
@@ -49,7 +50,7 @@ func TestReviewInventoryRefusalDoesNotAdvanceOrConsumeReviewRound(t *testing.T) 
 	verdict := map[string]any{"verdict": "SELECTED", "claims": []any{}, "set_asides": []any{}}
 	_, err := reg.Run(t.Context(), "submit_verdict", map[string]any{"verdict": verdict}, toolContext("coordinator", "sess-1", dir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != workflowreview.SubmitVerdictInventoryUnaccountedCode {
+	if !errors.As(err, &reject) || reject.Code != policycode.SubmitVerdictInventoryUnaccounted {
 		t.Fatalf("unaccounted verdict = %v, want inventory rejection", err)
 	}
 	after, err := mgr.Store.Runs.Get(t.Context(), run.ID)

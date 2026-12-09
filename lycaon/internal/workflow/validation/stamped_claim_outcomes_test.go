@@ -2,6 +2,7 @@ package validation
 
 import (
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"slices"
 	"testing"
@@ -20,7 +21,7 @@ func TestTerminalVerdictRequiresExactStampedClaimIDs(t *testing.T) {
 			testutil.FailErr(t, "encode challenges", err)
 			verdict := map[string]string{"verdict": "CHALLENGED", "challenges": string(raw)}
 			rejection := toolrejection.AsToolReject(ValidateReviewLoopVerdict(def, verdict, rules))
-			if rejection == nil || rejection.Code != ReviewLoopVerdictInvalidCode || rejection.Data["reason"] != "claim_outcome_required" {
+			if rejection == nil || rejection.Code != policycode.SubmitVerdictInvalid || rejection.Data["reason"] != "claim_outcome_required" {
 				t.Fatalf("missing stamped claim misclassified: %+v", rejection)
 			}
 			want := []string{"api-auth-holds", "secret-gates-hold"}

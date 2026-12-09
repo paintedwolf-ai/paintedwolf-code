@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -66,7 +67,7 @@ func TestEvaluateWorkerSummaryUndeterminedWorkspaceProbeDoesNotClaimNoArtifact(t
 	if eval.Status != "complete" {
 		t.Fatalf("status = %q want complete: an undetermined probe must not reject (eval = %+v)", eval.Status, eval)
 	}
-	if eval.HintCode != "" {
+	if !(eval.HintCode).IsZero() {
 		t.Fatalf("hint code = %q want empty", eval.HintCode)
 	}
 	check := artifactCheck(t, eval.Grounding)
@@ -92,7 +93,7 @@ func TestEvaluateWorkerSummaryDeterminedCleanWorkspaceStillRejects(t *testing.T)
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
 
-	if eval.Status != "partial" || eval.HintCode != "WORKER_SUMMARY_NO_ARTIFACT" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerSummaryNoArtifact {
 		t.Fatalf("eval = %+v want partial/WORKER_SUMMARY_NO_ARTIFACT for a clean workspace", eval)
 	}
 	if check := artifactCheck(t, eval.Grounding); check.Status != api.CitationGroundingCheckStatusFailed {
@@ -138,7 +139,7 @@ func TestWorkerArtifactUsesObservedBaselineInsteadOfPrimaryDirt(t *testing.T) {
 				WorkspaceCheck: stubWorkspaceChecker{changed: true}, WorkspaceChanges: &tc.changes,
 			}))
 			testutil.FailErr(t, "evaluate worker baseline", err)
-			if check := artifactCheck(t, eval.Grounding); check.Status != tc.want || eval.HintCode != tc.code {
+			if check := artifactCheck(t, eval.Grounding); check.Status != tc.want || eval.HintCode.String() != tc.code {
 				t.Fatalf("artifact check=%+v code=%s, want %s/%s", check, eval.HintCode, tc.want, tc.code)
 			}
 		})
@@ -225,7 +226,7 @@ func TestImplementerArtifactProofInvariant(t *testing.T) {
 				compare: git.GitComparison{BaseOID: baseOID, HeadOID: baseOID},
 			},
 			wantStatus:      "partial",
-			wantHintCode:    workercompletion.WorkerSummaryNoArtifactCode,
+			wantHintCode:    policycode.WorkerSummaryNoArtifact.String(),
 			wantCheckStatus: api.CitationGroundingCheckStatusFailed,
 			wantCompareBase: baseOID,
 		},
@@ -326,7 +327,7 @@ func TestImplementerArtifactProofInvariant(t *testing.T) {
 			}))
 			testutil.FailErr(t, "evaluate implementer artifact proof", err)
 
-			if eval.Status != tc.wantStatus || eval.HintCode != tc.wantHintCode {
+			if eval.Status != tc.wantStatus || eval.HintCode.String() != tc.wantHintCode {
 				t.Fatalf("status=%q hint=%q, want %q/%q (eval=%+v)", eval.Status, eval.HintCode, tc.wantStatus, tc.wantHintCode, eval)
 			}
 			if check := artifactCheck(t, eval.Grounding); check.Status != tc.wantCheckStatus {
@@ -365,8 +366,8 @@ func TestGitWorkspaceChangeCheckerAuthorizesHostProbeUnderAgentEntry(t *testing.
 		WorkspaceCheck: checker,
 	}))
 	testutil.FailErr(t, "evaluate implementer under AgentEntry", err)
-	if eval.Status != "partial" || eval.HintCode != workercompletion.WorkerSummaryNoArtifactCode {
-		t.Fatalf("status=%q hint=%q, want partial/%s", eval.Status, eval.HintCode, workercompletion.WorkerSummaryNoArtifactCode)
+	if eval.Status != "partial" || eval.HintCode.String() != policycode.WorkerSummaryNoArtifact.String() {
+		t.Fatalf("status=%q hint=%q, want partial/%s", eval.Status, eval.HintCode, policycode.WorkerSummaryNoArtifact)
 	}
 	if check := artifactCheck(t, eval.Grounding); check.Status != api.CitationGroundingCheckStatusFailed {
 		t.Fatalf("implementer_artifact status=%q, want failed (check=%+v)", check.Status, check)

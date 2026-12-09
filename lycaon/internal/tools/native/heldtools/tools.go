@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"time"
@@ -116,7 +117,7 @@ func (t *StopTool) Run(_ context.Context, args map[string]any, tctx tools.ToolCo
 }
 
 func notFound(handle string) error {
-	return &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Data: map[string]any{"handle": handle}}
+	return &toolrejection.ToolReject{Code: policycode.HeldCallNotFound, Data: map[string]any{"handle": handle}}
 }
 
 // Register adds the held-call tools to a registry.

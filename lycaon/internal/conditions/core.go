@@ -3,6 +3,7 @@ package conditions
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
@@ -342,7 +343,7 @@ func gateSatisfiedInVars(vars map[string]any, gate string) bool {
 }
 
 func registerCoreHostGuards(reg *ConditionRegistry, deps CoreDeps) error {
-	if err := reg.Register("approval_denied", func(ec EvalContext) (bool, error) {
+	if err := reg.Register(policycode.ApprovalDenied.String(), func(ec EvalContext) (bool, error) {
 		if deps.ApprovalDenied == nil || ec.SessionID == "" {
 			return false, nil
 		}

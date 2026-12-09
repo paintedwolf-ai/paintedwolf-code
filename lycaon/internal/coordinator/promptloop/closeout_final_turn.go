@@ -7,10 +7,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -83,7 +84,7 @@ func (l *turnCloseout) endWithClosing(
 	st *promptLoopTurnState,
 ) (promptLoopAssistantTurnResult, error) {
 	out := promptLoopAssistantTurnResult{breakLoop: true, exit: loopExitCompleted}
-	forcedBy := append(append([]string(nil), st.closeoutRetry.codes...), guard.CoordinatorCloseoutNoAnswerCode)
+	forcedBy := append(append([]string(nil), st.closeoutRetry.codes...), policycode.CoordinatorCloseoutNoAnswer.String())
 	var drafts []guidance.CloseoutDraft
 	if l.Deps.CloseoutStallState != nil {
 		if retained := l.Deps.CloseoutStallState(ctx, sessionID); retained.Active && retained.Draft.HasAnswer() {

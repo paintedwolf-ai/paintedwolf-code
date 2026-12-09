@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -56,7 +57,7 @@ func TestSaveDraftsRefusesAFileChangedOutsideItsDocument(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "COMMAND_REVISION_CONFLICT" || reject.Data["expected_revision"] == nil || reject.Data["observed_revision"] == nil {
+	if reject == nil || reject.Code != policycode.CommandRevisionConflict || reject.Data["expected_revision"] == nil || reject.Data["observed_revision"] == nil {
 		t.Fatalf("reject=%+v", reject)
 	}
 	if !docs.docs["r1/a.txt"].Dirty {

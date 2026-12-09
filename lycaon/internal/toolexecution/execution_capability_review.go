@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"context"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 )
 
 func (e *ProcessAuthority) preflightExecutionCapability(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
@@ -33,7 +33,7 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 	fullReq := e.Boundary.actionConfineRequest(ctx, *tc)
 	fullAction := e.executionCapabilityAction(ctx, tool, args, *tc)
 	if (request.ProcessControl || request.CredentialStore) && !fullAction.Execution.Contained.FSJailed {
-		return []error{&toolrejection.ToolReject{Code: isolation.CodeExecutionBoundaryUnavailable}}
+		return []error{&toolrejection.ToolReject{Code: policycode.SandboxExecutionBoundaryUnavailable}}
 	}
 	var errs []error
 	for _, mode := range []string{"host_execution", "process_control", "credential_store"} {
@@ -62,7 +62,7 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 			return []error{err}
 		}
 		if result == nil {
-			return []error{&toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable}}
+			return []error{&toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable}}
 		}
 		if result.Denied {
 			return []error{e.Approvals.rejectBoundaryPolicyDeny(ctx, tool, args, subTC, result)}
@@ -146,7 +146,7 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 		return err
 	}
 	if !hitl.CheckpointAuthorizes(final) {
-		return isolationCheckpointReject(isolation.CodeExecutionCapabilityDenied, final)
+		return isolationCheckpointReject(policycode.SandboxExecutionCapabilityDenied, final)
 	}
 	approveCapabilitySecretPermission(ctx, tc, permission)
 	return nil

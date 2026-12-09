@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"gopkg.in/yaml.v3"
 )
@@ -270,7 +271,7 @@ func languageFormFixtures(c toolcontract.LanguageCatalog) []toolcontract.FormFix
 				fixtures = append(fixtures, toolcontract.FormFixture{ID: id, Kind: "option-fragment", Command: command.Name, Words: words, ExpectedForm: form.Spellings[0], Arity: form.Arity})
 			}
 			if form.Arity > 0 {
-				fixtures = append(fixtures, toolcontract.FormFixture{ID: form.FixtureID + "-missing-value", Kind: "option-fragment", Command: command.Name, Words: []string{form.Spellings[0]}, Diagnostic: "COMMAND_OPERAND_INVALID"})
+				fixtures = append(fixtures, toolcontract.FormFixture{ID: form.FixtureID + "-missing-value", Kind: "option-fragment", Command: command.Name, Words: []string{form.Spellings[0]}, Diagnostic: policycode.CommandOperandInvalid.String()})
 			}
 		}
 	}

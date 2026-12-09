@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	attachmentformat "github.com/lycaon/lycaon/internal/promptattach/format"
 	"image"
 	"image/png"
@@ -41,7 +42,7 @@ func TestVideoAdmissionDistinguishesMissingDirectoryEmptyOversizedAndUnsupported
 	}{{"missing.mp4", "VIDEO_NOT_FOUND", 100}, {"directory.mp4", "VIDEO_IS_DIRECTORY", 100}, {"empty.mp4", "VIDEO_FORMAT_UNSUPPORTED", 100}, {"large.mp4", "VIDEO_BYTES_EXCEEDED", 2}, {"text.txt", "VIDEO_FORMAT_UNSUPPORTED", 100}} {
 		out, err := ViewVideoHandler(ViewVideoDeps{MaxBytes: item.cap})(t.Context(), map[string]any{"path": item.path}, tc)
 		var reject *toolrejection.ToolReject
-		if out != "" || !errors.As(err, &reject) || reject.Code != item.code || reject.Data["path"] != item.path {
+		if out != "" || !errors.As(err, &reject) || reject.Code.String() != item.code || reject.Data["path"] != item.path {
 			t.Fatalf("video %s out=%q err=%v", item.path, out, err)
 		}
 	}
@@ -91,7 +92,7 @@ func TestScreenedRasterNormalizationCannotPublishCorruptPixels(t *testing.T) {
 	tc := tools.ToolContext{Effects: tools.InvocationEffects{Out: effect}}
 	raw, err := renderRasterView(tc, source.Bytes(), "fixture.png", screened{bytes: []byte("corrupt screen output"), mime: "image/png", perception: visualscreen.PerceptionOriginal})
 	var reject *toolrejection.ToolReject
-	if raw != "" || !errors.As(err, &reject) || reject.Code != "IMAGE_CORRUPTED" || effect.Visual != nil {
+	if raw != "" || !errors.As(err, &reject) || reject.Code != policycode.ImageCorrupted || effect.Visual != nil {
 		t.Fatalf("corrupt projected raster raw=%q err=%v visual=%+v", raw, err, effect.Visual)
 	}
 	raw, err = renderRasterView(tc, source.Bytes(), "fixture.png", screened{bytes: source.Bytes(), mime: "image/png", perception: visualscreen.PerceptionOriginal})
@@ -110,7 +111,7 @@ func TestRasterProjectionSupportsAbsentInvocationEffects(t *testing.T) {
 func TestPageCapacityRefusalPreservesSessionAndLivePageCoordinates(t *testing.T) {
 	err := capacityReject(&pagesession.CapacityError{Limit: 2, IDs: []string{"first", "second"}}, "session")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "PAGE_CAP_REACHED" || reject.Data["session_id"] != "session" || reject.Data["max_pages"] != 2 {
+	if !errors.As(err, &reject) || reject.Code != policycode.PageCapReached || reject.Data["session_id"] != "session" || reject.Data["max_pages"] != 2 {
 		t.Fatalf("capacity refusal=%v", err)
 	}
 	ids, ok := reject.Data["live_pages"].([]string)
@@ -131,7 +132,7 @@ func TestRenderRefusesUnsupportedMarkupWithoutCommittingHandle(t *testing.T) {
 		effects := &tools.ToolInvocationOut{}
 		raw, err := RenderViewHandler(&browser.Rasterizer{}, nil, store)(t.Context(), item.args, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}, Effects: tools.InvocationEffects{Out: effects}})
 		var reject *toolrejection.ToolReject
-		if raw != "" || !errors.As(err, &reject) || reject.Code != item.code || len(store.List("session")) != 0 || effects.Visual != nil {
+		if raw != "" || !errors.As(err, &reject) || reject.Code.String() != item.code || len(store.List("session")) != 0 || effects.Visual != nil {
 			t.Fatalf("render refusal raw=%q err=%v visual=%+v", raw, err, effects.Visual)
 		}
 		if item.code == "RENDER_KIT_UNKNOWN" && reject.Data["render_kit_kind"] != "font" {
@@ -169,10 +170,10 @@ func TestVideoSheetProjectionKeepsFrameCoordinatesAndRefusesCorruptPixels(t *tes
 	if raw != "" || err == nil || effect.Visual != nil {
 		t.Fatalf("corrupt sheet published: raw=%q err=%v visual=%+v", raw, err, effect.Visual)
 	}
-	original := &browserengine.RejectError{Code: "VIDEO_FORMAT_UNSUPPORTED", Data: map[string]any{"reason": "decode"}}
+	original := &browserengine.RejectError{Code: policycode.VideoFormatUnsupported, Data: map[string]any{"reason": "decode"}}
 	mapped := videoReject(original, "clip.mp4")
 	var reject *toolrejection.ToolReject
-	if !errors.As(mapped, &reject) || reject.Code != original.Code || reject.Data["path"] != "clip.mp4" || reject.Data["reason"] != "decode" {
+	if !errors.As(mapped, &reject) || reject.Code.String() != original.Code.String() || reject.Data["path"] != "clip.mp4" || reject.Data["reason"] != "decode" {
 		t.Fatalf("decoder facts lost: %v", mapped)
 	}
 	if _, exists := original.Data["path"]; exists {
@@ -192,7 +193,7 @@ func TestWorkspaceImageAdmissionUsesSharedFormatPolicy(t *testing.T) {
 		if supported {
 			want = "IMAGE_NOT_FOUND"
 		}
-		if reject == nil || reject.Code != want {
+		if reject == nil || reject.Code.String() != want {
 			t.Fatalf("%s admission = %v, want %s", ext, err, want)
 		}
 		if !supported && reject.Data["supported_formats"] != strings.Join(attachmentformat.WorkspaceImageExtensions(), ", ") {

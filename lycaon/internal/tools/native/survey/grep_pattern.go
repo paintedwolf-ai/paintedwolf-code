@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
@@ -19,7 +20,7 @@ func compileGrepPattern(opts grepOptions) (*regexp.Regexp, error) {
 		if errors.As(err, &toolReject) {
 			return nil, toolReject
 		}
-		return nil, safecmd.Reject("GREP_REGEX_INVALID", map[string]any{
+		return nil, safecmd.Reject(policycode.GrepRegexInvalid, map[string]any{
 			"pattern": opts.pattern,
 			"detail":  err.Error(),
 		})
@@ -37,7 +38,7 @@ func compileGrepRegex(pattern string, caseInsensitive bool) (*regexp.Regexp, err
 		return nil, err
 	}
 	if regexHasNestedRepeat(parsed) {
-		return nil, safecmd.Reject("GREP_MATCH_BUDGET", map[string]any{
+		return nil, safecmd.Reject(policycode.GrepMatchBudget, map[string]any{
 			"pattern":            pattern,
 			"detail":             "nested quantifiers exceed safe budget",
 			"grep_nested_repeat": true,

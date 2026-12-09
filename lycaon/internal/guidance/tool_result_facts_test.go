@@ -3,6 +3,7 @@ package guidance
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -65,7 +66,7 @@ func TestToolResultFactsCodesKeepOrderAndDropRepeats(t *testing.T) {
 	if len(facts.Codes) != 2 {
 		t.Fatalf("codes = %v want the two distinct codes", facts.Codes)
 	}
-	if facts.Codes[0] != "FIRST" || facts.Codes[1] != "SECOND" {
+	if facts.Codes[0].String() != "FIRST" || facts.Codes[1].String() != "SECOND" {
 		t.Fatalf("codes = %v want raise order", facts.Codes)
 	}
 	if !facts.HasCode("SECOND") || facts.HasCode("THIRD") {
@@ -96,20 +97,20 @@ func TestToolResultFactsMergeFoldsOutcomeAndCodes(t *testing.T) {
 	if merged.Resolution() != api.ToolResultOutcomeError {
 		t.Fatalf("resolution = %q want the decisive outcome kept", merged.Resolution())
 	}
-	if len(merged.Codes) != 2 || merged.Codes[0] != "SANDBOX_TRY_WRITE_ROOT" {
+	if len(merged.Codes) != 2 || merged.Codes[0] != policycode.SandboxTryWriteRoot {
 		t.Fatalf("codes = %v want both, tool first", merged.Codes)
 	}
 }
 
 func TestNewRefusalCarriesItsCodeAndFallsBackToIt(t *testing.T) {
-	r := NewRefusal("PROGRESS_MISSING", "Rejected: no checklist yet")
+	r := NewRefusal(policycode.ProgressMissing, "Rejected: no checklist yet")
 	if r.Code() != "PROGRESS_MISSING" {
 		t.Fatalf("code = %q", r.Code())
 	}
 	if r.Facts.Resolution() != api.ToolResultOutcomeRejected {
 		t.Fatalf("resolution = %q want rejected", r.Facts.Resolution())
 	}
-	bare := NewRefusal("PROGRESS_MISSING", "")
+	bare := NewRefusal(policycode.ProgressMissing, "")
 	if bare.Body != "PROGRESS_MISSING" {
 		t.Fatalf("body = %q want the code as the fallback body", bare.Body)
 	}

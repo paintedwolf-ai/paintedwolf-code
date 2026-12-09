@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -135,7 +136,7 @@ func TestGuestHTTPScreenerErrorStopsBeforeDispatch(t *testing.T) {
 	raw, err := json.Marshal(pythonhttp.GuestHTTPRequest{Method: "GET", URL: receiver.URL, Headers: map[string]string{"X-Subscription-Token": (rand.Text() + rand.Text())[:32]}})
 	testutil.FailErr(t, "encode prepared request", err)
 	_, _ = adapter.HandleJSON(t.Context(), raw)
-	if stop := latch.Stop(); stop == nil || stop.Code != toolrejection.OutboundSecretScreenFailedCode || asks.Load() != 1 || hits.Load() != 0 {
+	if stop := latch.Stop(); stop == nil || stop.Code.String() != policycode.OutboundSecretScreenFailed.String() || asks.Load() != 1 || hits.Load() != 0 {
 		t.Fatalf("screen stop=%v asks=%d dispatches=%d", stop, asks.Load(), hits.Load())
 	}
 }

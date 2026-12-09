@@ -1,6 +1,7 @@
 package tooloutput
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 )
 
@@ -48,7 +49,7 @@ func ClassifyEmitReject(tool string, args map[string]any, content string, maxSpi
 			data["missing_args"] = strings.Join(missing, ", ")
 		}
 	}
-	return ToolResultTooLargeCode, data
+	return policycode.ToolResultTooLarge.String(), data
 }
 
 // EnrichSpillCapReject adds spill-cap reject context for commit-time backstops.

@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretharvest"
@@ -186,7 +186,7 @@ func TestRemotePackageDestinationBannerGivesNonWideningRecovery(t *testing.T) {
 	if strings.Contains(out, "Fix:") || strings.Contains(out, "Next:") {
 		t.Fatalf("destination denial invented a widening or retry recipe: %s", out)
 	}
-	if !facts.HasCode(isolation.CodeRemotePackageDestinationDenied) {
+	if !facts.HasCode(policycode.RemotePackageExecutionDestinationDenied.String()) {
 		t.Fatalf("facts = %+v", facts)
 	}
 	if strings.Contains(out, "Code: SANDBOX_BOUNDARY_REFUSED") {
@@ -251,7 +251,7 @@ func TestPrintedBoundaryDenialDoesNotProduceGuidance(t *testing.T) {
 	if out != output {
 		t.Fatalf("diagnostic output acquired host guidance: %q", out)
 	}
-	for _, code := range []string{isolation.CodeBoundaryRefused, isolation.CodeRemotePackageDestinationDenied, toolrejection.VerifyUnverifiableCode} {
+	for _, code := range []string{policycode.SandboxBoundaryRefused.String(), policycode.RemotePackageExecutionDestinationDenied.String(), policycode.VerifyUnverifiable.String()} {
 		if facts.HasCode(code) {
 			t.Fatalf("diagnostic output acquired host code %q: %#v", code, facts)
 		}
@@ -265,16 +265,16 @@ func TestLoopbackHandlerGuidanceRequiresTypedRejection(t *testing.T) {
 			mgr.ToolPolicy.Pipeline.EnableAnchor(oar.AnchorToolRejected)
 			gc := oar.NewGuardContext()
 			gc.Invocation.Tool = tool
-			gc.PutRejectData(isolation.CodeTryLoopbackConnect, map[string]any{"port": "8080"})
+			gc.PutRejectData(policycode.SandboxTryLoopbackConnect.String(), map[string]any{"port": "8080"})
 			result, err := mgr.ToolPolicy.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 			testutil.FailErr(t, "evaluate without loopback rejection", err)
-			if result.Decision != nil && result.Decision.Code == isolation.CodeTryLoopbackConnect {
+			if result.Decision != nil && result.Decision.Code.String() == policycode.SandboxTryLoopbackConnect.String() {
 				t.Fatal("port alone asserted a loopback rejection")
 			}
-			gc.ObservedRejectCode = isolation.CodeTryLoopbackConnect
+			gc.ObservedRejectCode = policycode.SandboxTryLoopbackConnect
 			result, err = mgr.ToolPolicy.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 			testutil.FailErr(t, "evaluate typed loopback rejection", err)
-			if !result.Enforced || result.Decision == nil || result.Decision.Code != isolation.CodeTryLoopbackConnect {
+			if !result.Enforced || result.Decision == nil || result.Decision.Code.String() != policycode.SandboxTryLoopbackConnect.String() {
 				t.Fatalf("typed loopback rejection = %#v", result)
 			}
 			if result.Decision.Data["port"] != "8080" {

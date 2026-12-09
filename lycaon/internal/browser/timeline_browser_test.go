@@ -3,6 +3,7 @@ package browser
 import (
 	"bytes"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelinearchive/timelinearchivetest"
 	"image/png"
 	"testing"
@@ -87,7 +88,7 @@ func TestRecordingSurvivesTheStepThatFails(t *testing.T) {
 		{Type: "click", ActionLocator: ActionLocator{Selector: "#missing"}},
 	}, RecordOpts{Watch: []string{"#content"}, TailMS: &tail}, nil)
 	var rej *browserengine.RejectError
-	if !errors.As(err, &rej) || rej.Code != "CAPTURE_ACTION_FAILED" || rej.Data["index"] != 1 {
+	if !errors.As(err, &rej) || rej.Code != policycode.CaptureActionFailed || rej.Data["index"] != 1 {
 		t.Fatalf("a missing target did not reject the step: %v", err)
 	}
 	if !rec.Recorded() || rec.Summary.FrameCount == 0 || len(rec.Results) != 1 {

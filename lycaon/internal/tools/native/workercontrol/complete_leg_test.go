@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
@@ -44,7 +45,7 @@ func TestCompleteLegRejectsAddressedSession(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "child"},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "COMPLETE_LEG_ADDRESSED_SESSION" {
+	if !errors.As(err, &reject) || reject.Code != policycode.CompleteLegAddressedSession {
 		t.Fatalf("err = %v want COMPLETE_LEG_ADDRESSED_SESSION", err)
 	}
 }
@@ -116,7 +117,7 @@ func TestCompleteLegRejectsMissingStatus(t *testing.T) {
 			ParentSessionID: "parent"},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "COMPLETE_LEG_STATUS_REQUIRED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.CompleteLegStatusRequired {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -131,14 +132,14 @@ func TestCompleteLegRejectsAliasStatus(t *testing.T) {
 				ParentSessionID: "parent"},
 		})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "COMPLETE_LEG_STATUS_REQUIRED" {
+		if !errors.As(err, &reject) || reject.Code != policycode.CompleteLegStatusRequired {
 			t.Fatalf("status %q err = %v", status, err)
 		}
 	}
 }
 
 func TestCompleteLegPreservesHostContractRejection(t *testing.T) {
-	rejection := &toolrejection.ToolReject{Code: "COMPLETE_LEG_COVERAGE_INVALID", Data: map[string]any{"detail": "missing assessment"}}
+	rejection := &toolrejection.ToolReject{Code: policycode.CompleteLegCoverageInvalid, Data: map[string]any{"detail": "missing assessment"}}
 	handler := workertools.CompleteLegHandler(func(_ context.Context, _ map[string]any, tc tools.ToolContext) (*api.WorkerReportAcceptance, error) {
 		if tc.Identity.WorkerJobID != "job" {
 			t.Fatal("lost worker identity")

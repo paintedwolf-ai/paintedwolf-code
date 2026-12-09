@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -207,7 +208,7 @@ func (e *Executor) validateInvocation(
 		def, ok := e.definitionFor(qualifiedName)
 		if !ok {
 			return &toolrejection.ToolReject{
-				Code:         toolrejection.ToolOwnerFailedCode,
+				Code:         policycode.ToolOwnerFailed,
 				FailureClass: api.FailureClassOwnerError,
 				Data: map[string]any{
 					"tool":   qualifiedName,
@@ -247,14 +248,14 @@ func validateCommandCaptureArgs(args map[string]any) *toolrejection.ToolReject {
 	if hasCommandCaptureFlag(args, "terminal_capture") {
 		for _, key := range []string{"snapshot_capture", "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
 			if hasCommandCaptureFlag(args, key) {
-				return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "terminal_capture_incompatible", "field": key})
+				return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "terminal_capture_incompatible", "field": key})
 			}
 		}
 	}
 	if hasCommandCaptureFlag(args, "snapshot_capture") {
 		for _, key := range []string{"terminal_capture", "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
 			if hasCommandCaptureFlag(args, key) {
-				return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "snapshot_capture_incompatible", "field": key})
+				return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_incompatible", "field": key})
 			}
 		}
 	}
@@ -286,7 +287,7 @@ func (e *Executor) prepareWorkerBranch(ctx context.Context, tool, profileID stri
 	}
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil {
-		reject = &toolrejection.ToolReject{Code: "WORKER_BRANCH_CLAIM_FAILED", Data: map[string]any{"tool": tool, "reason": err.Error()}}
+		reject = &toolrejection.ToolReject{Code: policycode.WorkerBranchClaimFailed, Data: map[string]any{"tool": tool, "reason": err.Error()}}
 	}
 	reject = toolrejection.CompleteFailureMetadata(reject, tool, tc.Invocation.Contract.Owner)
 	return tc, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
@@ -301,7 +302,7 @@ func (e *Executor) ensureWorkerBranchIfNeeded(ctx context.Context, tool string, 
 	}
 	if tc.Source.WorkerCoord == nil {
 		return tc, &toolrejection.ToolReject{
-			Code: "WORKER_BRANCH_CLAIM_FAILED",
+			Code: policycode.WorkerBranchClaimFailed,
 			Data: map[string]any{"tool": tool, "reason": "worker branch coordinator not configured"},
 		}
 	}

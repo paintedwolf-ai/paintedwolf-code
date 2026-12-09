@@ -12,7 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/indexwatch"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -55,14 +56,14 @@ func TestRefusedWriteGuidanceNamesTheGrant(t *testing.T) {
 		}).Observation
 		out, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: "sess-route"}, "command",
 			map[string]any{"command": "touch -f AGENTS.md || true"}, `{"exit_code":0}`, 1, guidance.ToolResultFacts{Confine: obs})
-		fired := strings.Contains(out, "Code: "+isolation.CodeTryWriteRoot)
+		fired := strings.Contains(out, "Code: "+policycode.SandboxTryWriteRoot.String())
 		if fired != tc.fires {
 			t.Fatalf("%s: guidance fired=%v, want %v:\n%s", tc.name, fired, tc.fires, out)
 		}
 		if !tc.fires {
 			continue
 		}
-		if !strings.Contains(out, agents) || !facts.HasCode(isolation.CodeTryWriteRoot) {
+		if !strings.Contains(out, agents) || !facts.HasCode(policycode.SandboxTryWriteRoot.String()) {
 			t.Fatalf("%s: guidance did not name the grant, or state its code:\n%s\n%#v", tc.name, out, facts)
 		}
 	}
@@ -84,12 +85,12 @@ func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "command_stop"})), &api.Session{ID: "sess-host"}, "command",
 		map[string]any{"command": "colima start"}, `{"running":true}`, 1, guidance.ToolResultFacts{Confine: obs})
-	for _, want := range []string{"Code: " + isolation.CodeTryHostExecution, socket, "command_stop", "capability_request.host_execution"} {
+	for _, want := range []string{"Code: " + policycode.SandboxTryHostExecution.String(), socket, "command_stop", "capability_request.host_execution"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("guidance lacks %q:\n%s", want, out)
 		}
 	}
-	if !facts.HasCode(isolation.CodeTryHostExecution) {
+	if !facts.HasCode(policycode.SandboxTryHostExecution.String()) {
 		t.Fatalf("OAR must state the code on facts: %#v", facts)
 	}
 }
@@ -120,10 +121,10 @@ func TestWorktreeBehindIndexRoutesToNativeTools(t *testing.T) {
 			Confine:    confine.Observation{Applied: true},
 			IndexWatch: snapshot,
 		})
-	if !strings.Contains(out, "Code: "+isolation.CodeWorktreeBehindIndex) || !strings.Contains(out, "docs/AGENTS.md") {
+	if !strings.Contains(out, "Code: "+policycode.SandboxWorktreeBehindIndex.String()) || !strings.Contains(out, "docs/AGENTS.md") {
 		t.Fatalf("worktree divergence carried no route:\n%s", out)
 	}
-	if !facts.HasCode(isolation.CodeWorktreeBehindIndex) {
+	if !facts.HasCode(policycode.SandboxWorktreeBehindIndex.String()) {
 		t.Fatalf("OAR must state the code on facts: %#v", facts)
 	}
 	if snapshot.Active() {

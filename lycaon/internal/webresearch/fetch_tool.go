@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/fileoutline"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -90,7 +91,7 @@ type fetchURLToolArgs struct {
 func fetchURLTool(ctx context.Context, a fetchURLToolArgs) (string, *FetchURLResult, error) {
 	if a.Offset < 0 || a.Limit < 0 {
 		return "", nil, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
+			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"reason": "offset and limit must be at least 1"},
 		}
 	}
@@ -100,7 +101,7 @@ func fetchURLTool(ctx context.Context, a fetchURLToolArgs) (string, *FetchURLRes
 	}
 	if a.Offset > 0 && a.Limit == 0 {
 		return "", nil, &toolrejection.ToolReject{
-			Code: "TOOL_ARGS_INVALID",
+			Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"reason": "offset needs a limit — an open-ended range is the head-and-map default"},
 		}
 	}
@@ -133,7 +134,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	if hit {
 		res = fetchResultFromCache(entry)
 		if class, reason := classifyFetchMIME(res.ContentType, rawURLPath(res.URL), []byte(res.Text)); class != mimeTextual {
-			return "", nil, &toolrejection.ToolReject{Code: "FETCH_URL_TYPE_UNSUPPORTED", Data: map[string]any{"content_type": mediaTypeOnly(res.ContentType), "reason": reason}}
+			return "", nil, &toolrejection.ToolReject{Code: policycode.FetchUrlTypeUnsupported, Data: map[string]any{"content_type": mediaTypeOnly(res.ContentType), "reason": reason}}
 		}
 	} else {
 		release, err := acquireFetchBudget(ctx, a, rawURL)
@@ -149,7 +150,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 			return handleFetchVisual(ctx, a, body)
 		}
 		if class, reason := classifyFetchMIME(body.ContentType, rawURLPath(body.URL), body.Body); class != mimeTextual {
-			return "", nil, &toolrejection.ToolReject{Code: "FETCH_URL_TYPE_UNSUPPORTED", Data: map[string]any{"content_type": mediaTypeOnly(body.ContentType), "reason": reason}}
+			return "", nil, &toolrejection.ToolReject{Code: policycode.FetchUrlTypeUnsupported, Data: map[string]any{"content_type": mediaTypeOnly(body.ContentType), "reason": reason}}
 		}
 		res = fetchTextResult(body)
 		fetched = &res
@@ -209,7 +210,7 @@ func mapFetchToolErr(err error) error {
 	var tooLarge FetchBodyTooLargeError
 	if errors.As(err, &tooLarge) {
 		return &toolrejection.ToolReject{
-			Code: "FETCH_URL_BODY_TOO_LARGE",
+			Code: policycode.FetchUrlBodyTooLarge,
 			Data: map[string]any{
 				"bytes":          tooLarge.Actual,
 				"max_bytes":      tooLarge.Limit,
@@ -220,14 +221,14 @@ func mapFetchToolErr(err error) error {
 	var invalidURL *InvalidURLError
 	if errors.As(err, &invalidURL) {
 		return &toolrejection.ToolReject{
-			Code: "FETCH_URL_INVALID_URL",
+			Code: policycode.FetchUrlInvalidUrl,
 			Data: map[string]any{"detail": invalidURL.Error()},
 		}
 	}
 	var destinationDenied *egress.DestinationDeniedError
 	if errors.As(err, &destinationDenied) {
 		return &toolrejection.ToolReject{
-			Code: "FETCH_URL_BLOCKED",
+			Code: policycode.FetchUrlBlocked,
 			Data: map[string]any{"detail": destinationDenied.Error()},
 		}
 	}

@@ -3,6 +3,7 @@ package projectpaths_test
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ func TestProjectPathBoundariesRefuseUnsafeAttachedRoot(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					err := check()
 					var reject *toolrejection.ToolReject
-					if !errors.As(err, &reject) || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+					if !errors.As(err, &reject) || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 						t.Fatalf("error = %v, want SANDBOX_CAPABILITY_REQUEST_INVALID ToolReject", err)
 					}
 					if reject.Data["reason"] != root.code || reject.Data["path"] != filepath.ToSlash(root.path) {

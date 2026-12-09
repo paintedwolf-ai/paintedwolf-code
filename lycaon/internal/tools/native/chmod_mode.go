@@ -2,6 +2,7 @@ package native
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"sort"
@@ -29,7 +30,7 @@ func resolveChmodMode(current os.FileMode, spec string) (os.FileMode, error) {
 	}
 	if strings.ContainsAny(spec, "sStT") {
 		return 0, &toolrejection.ToolReject{
-			Code: "CHMOD_SPECIAL_BIT_DENIED",
+			Code: policycode.ChmodSpecialBitDenied,
 			Data: map[string]any{"mode": spec},
 		}
 	}
@@ -62,7 +63,7 @@ func parseOctalChmodMode(spec string) (os.FileMode, error) {
 		}
 		if special&0o7000 != 0 {
 			return 0, &toolrejection.ToolReject{
-				Code: "CHMOD_SPECIAL_BIT_DENIED",
+				Code: policycode.ChmodSpecialBitDenied,
 				Data: map[string]any{"mode": spec},
 			}
 		}
@@ -171,7 +172,7 @@ func validateChmodResult(mode os.FileMode) error {
 
 func chmodModeDenied(mode string) error {
 	return &toolrejection.ToolReject{
-		Code: "CHMOD_MODE_DENIED",
+		Code: policycode.ChmodModeDenied,
 		Data: map[string]any{"mode": mode, "chmod_allowed_modes": allowedChmodModes()},
 	}
 }

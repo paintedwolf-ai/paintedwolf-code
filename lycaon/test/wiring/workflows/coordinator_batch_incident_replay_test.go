@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
@@ -29,7 +29,7 @@ func TestInTurnLatchBlocksSecondSynthesis(t *testing.T) {
 
 	h.Sessions.Manager.Coordinator.Batch.BeginTurn(sess.ID)
 	h.Sessions.Manager.Coordinator.Runtime.BeginPromptTurn(sess.ID, anchor.InformRender(anchor.WorkerTaskFinished))
-	if code := batchClosedRefusal(t, h, ctx, sess); code == guard.CoordinatorBatchAlreadyClosedCode {
+	if code := batchClosedRefusal(t, h, ctx, sess); code == policycode.CoordinatorBatchAlreadyClosed.String() {
 		t.Fatal("the batch refused a report before any synthesis was accepted")
 	}
 
@@ -38,8 +38,8 @@ func TestInTurnLatchBlocksSecondSynthesis(t *testing.T) {
 	if first.BatchPhase != batch.PhaseClosed {
 		t.Fatalf("batch_phase = %q want closed after synthesis", first.BatchPhase)
 	}
-	if code := batchClosedRefusal(t, h, ctx, sess); code != guard.CoordinatorBatchAlreadyClosedCode {
-		t.Fatalf("second report in the same turn: refusal code = %q, want %s", code, guard.CoordinatorBatchAlreadyClosedCode)
+	if code := batchClosedRefusal(t, h, ctx, sess); code != policycode.CoordinatorBatchAlreadyClosed.String() {
+		t.Fatalf("second report in the same turn: refusal code = %q, want %s", code, policycode.CoordinatorBatchAlreadyClosed)
 	}
 
 	h.Sessions.Manager.Coordinator.Batch.AcceptSynthesis(ctx, sess.ID)

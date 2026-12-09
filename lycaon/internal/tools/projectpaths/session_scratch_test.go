@@ -3,6 +3,7 @@ package projectpaths_test
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
@@ -41,7 +42,7 @@ func scratchToolContext(t *testing.T) (tools.ToolContext, string, *mockMutationR
 func requireReject(t *testing.T, err error, code string) {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != code {
+	if !errors.As(err, &reject) || reject.Code.String() != code {
 		t.Fatalf("err = %v, want %s", err, code)
 	}
 }
@@ -114,7 +115,7 @@ func TestResolveSessionScratchUnavailable(t *testing.T) {
 	tctx, _, _ := scratchToolContext(t)
 	tctx.Host.SessionScratchDir = ""
 	_, err := projectpaths.ResolveRead(context.Background(), nil, tctx, "@scratch/file.txt")
-	requireReject(t, err, tools.SessionScratchUnavailableCode)
+	requireReject(t, err, policycode.SessionScratchUnavailable.String())
 }
 
 // A read-only worker has no branch to write project files into, but its own
@@ -199,7 +200,7 @@ func TestCommandCwdSessionScratch(t *testing.T) {
 	unavailable := tctx
 	unavailable.Host.SessionScratchDir = ""
 	_, _, err = projectpaths.CommandCwd(ctx, unavailable, "@scratch")
-	requireReject(t, err, tools.SessionScratchUnavailableCode)
+	requireReject(t, err, policycode.SessionScratchUnavailable.String())
 
 	worker := tctx
 	worker.Identity.WorkerJobID = "w1"

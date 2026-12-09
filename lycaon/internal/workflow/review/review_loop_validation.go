@@ -67,7 +67,7 @@ func (m *Verdicts) validateReviewSubmission(ctx context.Context, active *api.Wor
 			if evalErr != nil {
 				return reviewValidation{}, evalErr
 			}
-			if eval.Code != "" {
+			if !(eval.Code).IsZero() {
 				out.Valid = false
 				out.GroundingCode = eval.Code
 				out.UngroundedCount = eval.UngroundedCount

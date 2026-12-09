@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -88,7 +89,7 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if eval.SessionPosture == "" {
 		return &RuleOutcome{
 			Allowed: false,
-			Code:    "SPEC_POSTURE_UNRESOLVED",
+			Code:    policycode.SpecPostureUnresolved.String(),
 			Message: "session posture required before tool execution",
 		}, nil
 	}
@@ -99,7 +100,7 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 		if err != nil {
 			return &RuleOutcome{ //nolint:nilerr // err.Error() carried as RuleOutcome.Message
 				Allowed: false,
-				Code:    "POSTURE_UNKNOWN",
+				Code:    policycode.PostureUnknown.String(),
 				Message: err.Error(),
 			}, nil
 		}

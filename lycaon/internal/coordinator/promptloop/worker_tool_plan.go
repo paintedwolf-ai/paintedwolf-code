@@ -10,7 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
-	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -71,14 +72,14 @@ func surfaceAllowsTool(plan toolsurface.Plan, surfaceID, toolName string) bool {
 }
 
 func unofferedToolCode(_, _ string) string {
-	return "TOOL_NOT_OFFERED"
+	return policycode.ToolNotOffered.String()
 }
 
 func offSurfaceCode(toolName, _ string) string {
 	if toolcontract.MutatesContent(toolName) {
-		return "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
+		return policycode.CoordinatorOrchestrateWriteDenied.String()
 	}
-	return "COORDINATOR_TOOL_DENIED"
+	return policycode.CoordinatorToolDenied.String()
 }
 
 func (l *promptContext) coordinatorToolsForTurn(

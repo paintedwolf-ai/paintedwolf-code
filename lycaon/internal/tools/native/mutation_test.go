@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -66,7 +67,7 @@ func TestChmodToolRejects777(t *testing.T) {
 		"mode":  "777",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CHMOD_MODE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ChmodModeDenied {
 		t.Fatalf("err = %v want CHMOD_MODE_DENIED", err)
 	}
 	info, err := os.Stat(filepath.Join(tmpDir, "a.txt"))
@@ -87,7 +88,7 @@ func TestChmodToolRejectsSetuidOctal(t *testing.T) {
 		"mode":  "4755",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CHMOD_SPECIAL_BIT_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ChmodSpecialBitDenied {
 		t.Fatalf("err = %v want CHMOD_SPECIAL_BIT_DENIED", err)
 	}
 }
@@ -106,7 +107,7 @@ func TestChmodToolRejectsGitPath(t *testing.T) {
 		"mode":  "+x",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 		t.Fatalf("err = %v want GIT_INTERNALS_WRITE_DENIED", err)
 	}
 }
@@ -123,7 +124,7 @@ func TestChmodToolRejectsBulk(t *testing.T) {
 		"mode":  "+x",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CHMOD_BULK_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ChmodBulkDenied {
 		t.Fatalf("err = %v want CHMOD_BULK_DENIED", err)
 	}
 }
@@ -136,7 +137,7 @@ func TestChmodToolRejectsNotFound(t *testing.T) {
 		"mode":  "+x",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CHMOD_NOT_FOUND" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ChmodNotFound {
 		t.Fatalf("err = %v want CHMOD_NOT_FOUND", err)
 	}
 }
@@ -186,7 +187,7 @@ func TestDeleteToolFilesOnlyRejectsEmptyDir(t *testing.T) {
 		"paths": []any{"empty"}, "files_only": true,
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "DELETE_IS_DIRECTORY" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DeleteIsDirectory {
 		t.Fatalf("err = %v want DELETE_IS_DIRECTORY", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(tmpDir, "empty")); statErr != nil {
@@ -208,7 +209,7 @@ func TestDeleteToolRejectsNonEmptyDir(t *testing.T) {
 		"paths": []any{"pkg"},
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "DELETE_NOT_EMPTY" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DeleteNotEmpty {
 		t.Fatalf("err = %v want DELETE_NOT_EMPTY", err)
 	}
 	if reject.Data["entries"] != 257 {
@@ -256,7 +257,7 @@ func TestDeleteToolRejectsBulk(t *testing.T) {
 	tool := &DeleteTool{Boundary: nativefixture.Boundary(t)}
 	_, err := tool.Run(context.Background(), map[string]any{"paths": paths}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "DELETE_BULK_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DeleteBulkDenied {
 		t.Fatalf("err = %v want DELETE_BULK_DENIED", err)
 	}
 }
@@ -268,7 +269,7 @@ func TestDeleteToolRejectsNotFound(t *testing.T) {
 		"paths": []any{"missing.go"},
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "DELETE_NOT_FOUND" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DeleteNotFound {
 		t.Fatalf("err = %v want DELETE_NOT_FOUND", err)
 	}
 }
@@ -286,7 +287,7 @@ func TestDeleteToolRejectsGitPath(t *testing.T) {
 		"paths": []any{".git/HEAD"},
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" || reject.Data["class"] != "metadata" {
+	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied || reject.Data["class"] != "metadata" {
 		t.Fatalf("err = %v want GIT_INTERNALS_WRITE_DENIED for repository metadata", err)
 	}
 	head, err := os.ReadFile(filepath.Join(tmpDir, ".git", "HEAD"))
@@ -307,7 +308,7 @@ func TestDeleteToolRejectsPathOutsideRoot(t *testing.T) {
 		"paths": []any{"../outside.txt"},
 	}, nativefixture.Context(root))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "DELETE_PATH_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DeletePathDenied {
 		t.Fatalf("err = %v want DELETE_PATH_DENIED", err)
 	}
 	data, err := os.ReadFile(outside)
@@ -358,7 +359,7 @@ func TestChmodToolRefusesHardLinkedFile(t *testing.T) {
 	testutil.FailErr(t, "hard link", os.Link(other, filepath.Join(project, "linked.txt")))
 	tool := &ChmodTool{Boundary: nativefixture.Boundary(t)}
 	_, err := tool.Run(context.Background(), map[string]any{"paths": []any{"linked.txt"}, "mode": "600"}, nativefixture.Context(project))
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "METADATA_TARGET_HARD_LINKED" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.MetadataTargetHardLinked {
 		t.Fatalf("chmod of a hard-linked file = %v", err)
 	}
 	info, err := os.Stat(other)

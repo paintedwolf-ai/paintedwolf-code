@@ -26,7 +26,7 @@ func mustEdit(t *testing.T, path, text, query string) string {
 func wantReject(t *testing.T, err error, code string) *toolrejection.ToolReject {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != code {
+	if !errors.As(err, &reject) || reject.Code.String() != code {
 		t.Fatalf("err = %v, want %s", err, code)
 	}
 	return reject

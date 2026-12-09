@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"slices"
 	"strings"
@@ -145,7 +146,7 @@ func (m *Questions) AssertTask(ctx context.Context, run *api.WorkflowRun, def wo
 	}
 	if strings.HasSuffix(task.WorkflowWorkID, "/review") {
 		if task.ChildSessionID != "" || task.EffectiveScope().BaseOverlayID != "" {
-			return &toolrejection.ToolReject{Code: "TASK_REVIEW_FRESH_WORKSPACE_REQUIRED", Data: map[string]any{"workflow_work_id": task.WorkflowWorkID}}
+			return &toolrejection.ToolReject{Code: policycode.TaskReviewFreshWorkspaceRequired, Data: map[string]any{"workflow_work_id": task.WorkflowWorkID}}
 		}
 		if !slices.Contains(def.RequiredAgents, task.AgentType) {
 			return toolguard.RejectFanoutTask("review_question_requires_declared_reviewer", task)

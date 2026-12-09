@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -33,7 +34,7 @@ func TestWorkerReportSubmissionAcceptsOnlyValidatedReports(t *testing.T) {
 				return
 			}
 			reject := toolrejection.AsToolReject(err)
-			if receipt != nil || reject == nil || reject.Code != tc.code {
+			if receipt != nil || reject == nil || reject.Code.String() != tc.code {
 				t.Fatalf("receipt=%+v error=%v reject=%+v", receipt, err, reject)
 			}
 			refusal, ok := guidance.RefusalFromError(err)
@@ -68,7 +69,7 @@ func TestPartialWorkerReportDoesNotRequireCompletedImplementation(t *testing.T) 
 			receipt, err := workercompletion.AcceptWorkerReport(t.Context(), "job", input)
 			if status == "complete" {
 				rejection := toolrejection.AsToolReject(err)
-				if receipt != nil || rejection == nil || rejection.Code != "WORKER_SUMMARY_NO_ARTIFACT" {
+				if receipt != nil || rejection == nil || rejection.Code != policycode.WorkerSummaryNoArtifact {
 					t.Fatalf("unsupported completion accepted: receipt=%+v err=%v", receipt, err)
 				}
 				return

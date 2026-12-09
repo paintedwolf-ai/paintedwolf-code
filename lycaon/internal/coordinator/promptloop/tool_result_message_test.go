@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -170,14 +171,14 @@ func TestInvocationIsolationOfBindsPreOwnerAndAttemptedEffectOutcomes(t *testing
 		{
 			name: "pre-owner failure",
 			run: toolInvocation{failure: &api.InvocationFailure{
-				Code: isolation.CodeWriteRootDenied, Class: api.FailureClassIsolationRejection,
+				Code: policycode.SandboxWriteRootDenied.String(), Class: api.FailureClassIsolationRejection,
 			}},
-			code: isolation.CodeWriteRootDenied, disposition: isolation.DispositionHumanDecision,
+			code: policycode.SandboxWriteRootDenied.String(), disposition: isolation.DispositionHumanDecision,
 		},
 		{
 			name: "attempted effect",
-			run:  toolInvocation{facts: guidance.ToolResultFacts{}.WithCode(isolation.CodeTryWriteRoot)},
-			code: isolation.CodeTryWriteRoot, disposition: isolation.DispositionRetry,
+			run:  toolInvocation{facts: guidance.ToolResultFacts{}.WithCode(policycode.SandboxTryWriteRoot.String())},
+			code: policycode.SandboxTryWriteRoot.String(), disposition: isolation.DispositionRetry,
 		},
 	}
 	for _, test := range tests {
@@ -199,7 +200,7 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{})
 	runErr := toolrejection.RenderReject(&toolrejection.ToolReject{
-		Code: isolation.CodeControlPlaneDenied, Data: map[string]any{"path": "/state/approvals.yaml", "tool": "write"},
+		Code: policycode.SandboxControlPlaneDenied, Data: map[string]any{"path": "/state/approvals.yaml", "tool": "write"},
 	}, nil)
 	run := loop.Tools.finalizeToolRun(t.Context(), &api.Session{ID: "session"}, completedToolRun{
 		sessionID: "session", call: api.ToolCall{ID: "call", Name: "write"}, contract: contract,
@@ -209,12 +210,12 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 		runErr: runErr, startedAt: time.Now(),
 	})
 	if run.reject == nil || !run.invoked || run.failure == nil ||
-		run.failure.Code != isolation.CodeControlPlaneDenied ||
+		run.failure.Code != policycode.SandboxControlPlaneDenied.String() ||
 		run.failure.Class != api.FailureClassIsolationRejection || run.failure.Retryable {
 		t.Fatalf("owner-seam refusal = invoked %v failure %+v", run.invoked, run.failure)
 	}
 	got := invocationIsolationOf(run)
-	if got == nil || got.Code != isolation.CodeControlPlaneDenied ||
+	if got == nil || got.Code != policycode.SandboxControlPlaneDenied.String() ||
 		got.Disposition != string(isolation.DispositionControlPlane) {
 		t.Fatalf("isolation outcome = %+v", got)
 	}

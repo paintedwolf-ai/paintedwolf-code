@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -36,7 +37,7 @@ func TestCommandNotArgvRejectObservation(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_NOT_ARGV" {
+	if tr == nil || tr.Code != policycode.CommandNotArgv {
 		t.Fatalf("want COMMAND_NOT_ARGV ToolReject, got %v", err)
 	}
 }
@@ -84,7 +85,7 @@ func TestCommandNotArgvRejectsShellPipeline(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_NOT_ARGV" {
+	if tr == nil || tr.Code != policycode.CommandNotArgv {
 		t.Fatalf("want COMMAND_NOT_ARGV ToolReject, got %v", err)
 	}
 	if strings.Contains(err.Error(), "Allowed patterns") {
@@ -104,7 +105,7 @@ func TestCommandNotArgvRejectsInlineEnvironment(t *testing.T) {
 		Identity: tools.InvocationIdentity{Agent: "implement"},
 	})
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_NOT_ARGV" {
+	if tr == nil || tr.Code != policycode.CommandNotArgv {
 		t.Fatalf("want COMMAND_NOT_ARGV ToolReject, got %v", err)
 	}
 }
@@ -146,7 +147,7 @@ func TestCommandArgvRequiredRejectObservation(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_ARGV_REQUIRED" {
+	if tr == nil || tr.Code != policycode.CommandArgvRequired {
 		t.Fatalf("want COMMAND_ARGV_REQUIRED ToolReject, got %v", err)
 	}
 }
@@ -166,7 +167,7 @@ func TestCommandArgvConflictRejectObservation(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_ARGV_CONFLICT" {
+	if tr == nil || tr.Code != policycode.CommandArgvConflict {
 		t.Fatalf("want COMMAND_ARGV_CONFLICT ToolReject, got %v", err)
 	}
 }

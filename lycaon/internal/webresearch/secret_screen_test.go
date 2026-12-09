@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"net/http"
 	"net/http/httptest"
@@ -86,7 +87,7 @@ func TestWebSearchScreenAsksAndDenies(t *testing.T) {
 		t.Fatal("expected SecretScreenDenied")
 	}
 	rej := secretScreenRejectFromErr(denied)
-	if rej.Code != "OUTBOUND_SECRET_DENIED" {
+	if rej.Code != policycode.OutboundSecretDenied {
 		t.Fatalf("code=%s", rej.Code)
 	}
 	shape, _ := rej.Data["shape"].(string)

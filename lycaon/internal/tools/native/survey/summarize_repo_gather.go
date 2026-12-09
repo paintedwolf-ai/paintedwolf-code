@@ -3,6 +3,7 @@ package survey
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
@@ -51,7 +52,7 @@ func (g *summarizeGatherer) gatherRepo(ctx context.Context, req summarize.Reques
 			}
 			var scope *sandbox.ScopeError
 			if errors.As(rerr, &scope) || errors.Is(rerr, sandbox.ErrPathEscape) {
-				return repoGather{}, &toolrejection.ToolReject{Code: "SURVEY_PATH_ESCAPE", Data: map[string]any{"path": target, "reason": rerr.Error()}}
+				return repoGather{}, &toolrejection.ToolReject{Code: policycode.SurveyPathEscape, Data: map[string]any{"path": target, "reason": rerr.Error()}}
 			}
 			return repoGather{}, rerr
 		}
@@ -84,7 +85,7 @@ func (g *summarizeGatherer) gatherRepo(ctx context.Context, req summarize.Reques
 	}
 	if len(missing) > 0 {
 		return repoGather{}, &toolrejection.ToolReject{
-			Code: "SUMMARIZE_PATHS_MISSING",
+			Code: policycode.SummarizePathsMissing,
 			Data: map[string]any{"missing_paths": missing},
 		}
 	}

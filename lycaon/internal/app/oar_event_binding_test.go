@@ -32,7 +32,7 @@ func TestBuildPublishesDeclaredOAREventThroughAcquiredStream(t *testing.T) {
 	facts.Session.SessionID = session.ID
 	result, err := pipeline.Evaluate(t.Context(), oar.StagePostTurn, facts)
 	testutil.FailErr(t, "fire declared host event", err)
-	if len(result.PublishedEvents) != 1 || result.Decision == nil || result.Decision.Code != rule.ID || result.Decision.Rule != rule.Qualified() || result.Decision.Effect != oar.EffectWarn {
+	if len(result.PublishedEvents) != 1 || result.Decision == nil || result.Decision.Code.String() != rule.ID || result.Decision.Rule != rule.Qualified() || result.Decision.Effect != oar.EffectWarn {
 		t.Fatalf("declared event was not applied: %#v", result)
 	}
 	for {

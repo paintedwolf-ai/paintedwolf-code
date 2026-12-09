@@ -2,6 +2,7 @@ package toolrejection
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 
 	"path/filepath"
@@ -34,7 +35,7 @@ func CommandSurfaceObservation(
 	if toolName == "command" && capture && errors.Is(err, commandsurface.ErrSequenceUnsupported) {
 		vars["reason"] = "terminal_capture runs one program; `|`, `&&`, `||`, and `;` run several without terminal_capture"
 	}
-	return RejectInvalidArguments("COMMAND_NOT_ARGV", vars)
+	return RejectInvalidArguments(policycode.CommandNotArgv, vars)
 }
 
 // ScopeObservation maps coordinator sandbox scope failures to observation tokens.
@@ -57,7 +58,7 @@ func ScopeObservation(profileID, turnSurfaceID, toolName, path string, err error
 		"tool": toolName,
 		"path": path,
 	}
-	if code == "COORDINATOR_INVESTIGATE_DENIED_PATH" {
+	if code == policycode.CoordinatorInvestigateDeniedPath.String() {
 		for k, v := range coordinatorInvestigateDenyData(path) {
 			data[k] = v
 		}
@@ -72,11 +73,11 @@ func coordinatorScopeRejectCode(toolName, turnSurfaceID string, kind sandbox.Sco
 			return ""
 		}
 		if turnSurfaceID == toolcontract.SurfaceImplementInvestigate {
-			return "COORDINATOR_INVESTIGATE_DENIED_PATH"
+			return policycode.CoordinatorInvestigateDeniedPath.String()
 		}
 		return ""
 	case sandbox.ScopeRead:
-		return "COORDINATOR_READ_OUTSIDE_SCOPE"
+		return policycode.CoordinatorReadOutsideScope.String()
 	}
 	return ""
 }

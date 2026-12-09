@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -78,7 +79,7 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 				ctx,
 				sess.ProjectID,
 				sessionID,
-				guidance.EvidenceBodyUnavailableCode,
+				policycode.EvidenceBodyUnavailable.String(),
 				strings.Join(observation.citations.UnavailableBodyHandles, ","),
 				"",
 				false,
@@ -92,12 +93,12 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 	if err != nil {
 		return out, err
 	}
-	if decision != nil && decision.Code != "" {
+	if decision != nil && !(decision.Code).IsZero() {
 		out, err := l.rejectCloseoutGrounding(ctx, sessionID, st, history, assistantMsg.ID, decision, draft, read.Unread)
 		if err != nil {
 			return out, err
 		}
-		if observation.facts.Rejection.RejectObservation == "closeout_no_new_evidence" && decision.Code == guidance.CloseoutNoNewEvidenceCode(surfaceID) {
+		if observation.facts.Rejection.RejectObservation == "closeout_no_new_evidence" && decision.Code.String() == guidance.CloseoutNoNewEvidenceCode(surfaceID) {
 			out.retry = false
 			out.exhausted = false
 			out.endWithoutAssemble = true
@@ -185,16 +186,16 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 ) (closeoutCommitOutcome, error) {
 	out := closeoutCommitOutcome{drafted: draft}
 	code, hintData := decision.Code, decision.Data
-	if c := strings.TrimSpace(code); c != "" {
+	if c := strings.TrimSpace(code.String()); c != "" {
 		st.closeoutRetry.codes = append(st.closeoutRetry.codes, c)
 	}
-	retryEligible := l.Deps.HintConfig != nil && l.Deps.HintConfig.IsInSessionRetry(code)
-	key := guidance.GroundingOffenderKey(code, hintData)
-	stuck := key != "" && key == st.closeoutRetry.prevKey && !guidance.GroundingRetryBypassesStuckDetection(code)
-	budget := l.closeoutRetryBudget(ctx, sessionID, st, code, draft)
+	retryEligible := l.Deps.HintConfig != nil && l.Deps.HintConfig.IsInSessionRetry(code.String())
+	key := guidance.GroundingOffenderKey(code.String(), hintData)
+	stuck := key != "" && key == st.closeoutRetry.prevKey && !guidance.GroundingRetryBypassesStuckDetection(code.String())
+	budget := l.closeoutRetryBudget(ctx, sessionID, st, code.String(), draft)
 	// Retries retain their count and report across runs.
 	if l.Deps.NoteCloseoutGroundingReject != nil {
-		l.Deps.NoteCloseoutGroundingReject(ctx, sessionID, code, key, draft, unread)
+		l.Deps.NoteCloseoutGroundingReject(ctx, sessionID, code.String(), key, draft, unread)
 	}
 	exhausted := !retryEligible || stuck || budget.exhausted() || st.closeoutRetry.noFurtherTurn
 	renderDecision := *decision

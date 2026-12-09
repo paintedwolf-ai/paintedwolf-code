@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -351,7 +352,7 @@ func reviewedOptionArgument(option ReviewedOption) map[string]any {
 
 // ArgvError carries an existing public rejection code and the exact word span.
 type ArgvError struct {
-	Code     string
+	Code     policycode.Code
 	Command  string
 	Word     string
 	Expected string
@@ -361,11 +362,6 @@ type ArgvError struct {
 func (e *ArgvError) Error() string {
 	return fmt.Sprintf("%s: %s %q: %s", e.Code, e.Command, e.Word, e.Expected)
 }
-
-const (
-	argvOptionUnsupported = "COMMAND_OPTION_UNSUPPORTED"
-	argvOperandInvalid    = "COMMAND_OPERAND_INVALID"
-)
 
 // CatalogBinder implements the language option grammar over catalog forms:
 // exact spellings, --long[=value], clustered short flags with an attached or
@@ -430,7 +426,7 @@ func (b *argvBinding) global(subcommand []string) error {
 	for _, name := range subcommand {
 		for {
 			if b.index >= len(b.argv) {
-				return b.fail(argvOperandInvalid, Field{Span: b.argv[len(b.argv)-1].Span}, "subcommand "+name)
+				return b.fail(policycode.CommandOperandInvalid, Field{Span: b.argv[len(b.argv)-1].Span}, "subcommand "+name)
 			}
 			word := b.argv[b.index]
 			if word.Value == name {
@@ -438,7 +434,7 @@ func (b *argvBinding) global(subcommand []string) error {
 				break
 			}
 			if !optionWord(word.Value) {
-				return b.fail(argvOperandInvalid, word, "subcommand "+name)
+				return b.fail(policycode.CommandOperandInvalid, word, "subcommand "+name)
 			}
 			if err := b.option(word, "global"); err != nil {
 				return err
@@ -550,7 +546,7 @@ func (b *argvBinding) jobsOptions() error {
 			operandsOnly = true
 		case !operandsOnly && optionWord(word.Value):
 			if strings.TrimLeft(word.Value[1:], "lp") != "" {
-				return b.fail(argvOptionUnsupported, word, "catalogued option")
+				return b.fail(policycode.CommandOptionUnsupported, word, "catalogued option")
 			}
 			for i := 1; i < len(word.Value); i++ {
 				flag := "-" + word.Value[i:i+1]
@@ -575,7 +571,7 @@ func (b *argvBinding) psOptions() error {
 			operandsOnly = true
 		case !operandsOnly && optionWord(word.Value):
 			if strings.HasPrefix(word.Value, "--") {
-				return b.fail(argvOptionUnsupported, word, "catalogued option")
+				return b.fail(policycode.CommandOptionUnsupported, word, "catalogued option")
 			}
 			suffix := word.Value[1:]
 			for i := 0; i < len(suffix); i++ {
@@ -594,7 +590,7 @@ func (b *argvBinding) psOptions() error {
 						val = word.SliceFrom(i + 2)
 					} else {
 						if b.index >= len(b.argv) {
-							return b.fail(argvOperandInvalid, word, "value for "+flag)
+							return b.fail(policycode.CommandOperandInvalid, word, "value for "+flag)
 						}
 						val = b.argv[b.index]
 						b.index++
@@ -602,7 +598,7 @@ func (b *argvBinding) psOptions() error {
 					b.record(toolcontract.OptionForm{Spellings: []string{flag}, Arity: 1}, flag, word, Fields{val}, "")
 					i = len(suffix)
 				default:
-					return b.fail(argvOptionUnsupported, word, "catalogued option")
+					return b.fail(policycode.CommandOptionUnsupported, word, "catalogued option")
 				}
 			}
 		default:
@@ -633,7 +629,7 @@ func (b *argvBinding) option(word Field, scope string) error {
 		name, _, attached := strings.Cut(word.Value, "=")
 		form, ok := b.exact(name, scope)
 		if !ok || !attached {
-			return b.fail(argvOptionUnsupported, word, "catalogued option")
+			return b.fail(policycode.CommandOptionUnsupported, word, "catalogued option")
 		}
 		return b.consume(form, name, word, word.SliceFrom(len(name)+1), true)
 	}
@@ -642,19 +638,19 @@ func (b *argvBinding) option(word Field, scope string) error {
 		return b.shorthandValue(form, word, word.SliceFrom(1))
 	}
 	if b.wholeWordPrimaries(scope) {
-		return b.fail(argvOptionUnsupported, word, "catalogued primary")
+		return b.fail(policycode.CommandOptionUnsupported, word, "catalogued primary")
 	}
 	if _, ok := b.exact("-"+suffix[:1], scope); !ok {
 		if form, ok := b.shorthand(scope, "word"); ok {
 			return b.shorthandValue(form, word, word.SliceFrom(1))
 		}
-		return b.fail(argvOptionUnsupported, word, "catalogued option")
+		return b.fail(policycode.CommandOptionUnsupported, word, "catalogued option")
 	}
 	for i := 0; i < len(suffix); i++ {
 		spelling := "-" + suffix[i:i+1]
 		form, ok := b.exact(spelling, scope)
 		if !ok {
-			return b.fail(argvOptionUnsupported, word, "catalogued short option "+spelling)
+			return b.fail(policycode.CommandOptionUnsupported, word, "catalogued short option "+spelling)
 		}
 		if form.Arity == 0 {
 			b.record(form, spelling, word, nil, "")
@@ -720,27 +716,27 @@ func (b *argvBinding) consume(form toolcontract.OptionForm, spelling string, wor
 	switch form.Arity {
 	case 0:
 		if attached {
-			return b.fail(argvOperandInvalid, word, "no value for "+spelling)
+			return b.fail(policycode.CommandOperandInvalid, word, "no value for "+spelling)
 		}
 		b.record(form, spelling, word, nil, "")
 	case -1:
 		return b.optional(form, spelling, word, value, attached)
 	case -2:
 		if attached {
-			return b.fail(argvOperandInvalid, word, "separate words for "+spelling)
+			return b.fail(policycode.CommandOperandInvalid, word, "separate words for "+spelling)
 		}
 		return b.delimited(form, spelling, word)
 	default:
 		values := Fields{}
 		if attached {
 			if form.Arity != 1 || (!strings.HasPrefix(spelling, "--") && len(spelling) != 2) {
-				return b.fail(argvOperandInvalid, word, "separate value words for "+spelling)
+				return b.fail(policycode.CommandOperandInvalid, word, "separate value words for "+spelling)
 			}
 			values = append(values, value)
 		}
 		for len(values) < form.Arity {
 			if b.index >= len(b.argv) {
-				return b.fail(argvOperandInvalid, word, form.ValueRole+" value for "+spelling)
+				return b.fail(policycode.CommandOperandInvalid, word, form.ValueRole+" value for "+spelling)
 			}
 			values = append(values, b.argv[b.index])
 			b.index++
@@ -772,7 +768,7 @@ func (b *argvBinding) optional(form toolcontract.OptionForm, spelling string, wo
 		}
 		b.record(form, spelling, word, values, "")
 	default:
-		return b.fail(argvOptionUnsupported, word, "catalogued consumption for "+spelling)
+		return b.fail(policycode.CommandOptionUnsupported, word, "catalogued consumption for "+spelling)
 	}
 	return nil
 }
@@ -790,12 +786,12 @@ func (b *argvBinding) delimited(form toolcontract.OptionForm, spelling string, w
 			b.index++
 		}
 		if len(values) == 0 {
-			return b.fail(argvOperandInvalid, word, form.ValueRole+" values for "+spelling)
+			return b.fail(policycode.CommandOperandInvalid, word, form.ValueRole+" values for "+spelling)
 		}
 		b.record(form, spelling, word, values, "")
 		return nil
 	default:
-		return b.fail(argvOptionUnsupported, word, "catalogued consumption for "+spelling)
+		return b.fail(policycode.CommandOptionUnsupported, word, "catalogued consumption for "+spelling)
 	}
 	values := Fields{}
 	for b.index < len(b.argv) {
@@ -803,21 +799,21 @@ func (b *argvBinding) delimited(form toolcontract.OptionForm, spelling string, w
 		b.index++
 		if next.Value == ";" || (next.Value == "+" && len(values) > 0 && values[len(values)-1].Value == "{}") {
 			if len(values) == 0 {
-				return b.fail(argvOperandInvalid, word, form.ValueRole+" before terminator for "+spelling)
+				return b.fail(policycode.CommandOperandInvalid, word, form.ValueRole+" before terminator for "+spelling)
 			}
 			b.record(form, spelling, word, values, next.Value)
 			return nil
 		}
 		values = append(values, next)
 	}
-	return b.fail(argvOperandInvalid, word, "; or {} + terminator for "+spelling)
+	return b.fail(policycode.CommandOperandInvalid, word, "; or {} + terminator for "+spelling)
 }
 
 func (b *argvBinding) record(form toolcontract.OptionForm, spelling string, word Field, values Fields, terminator string) {
 	b.bound.Items = append(b.bound.Items, BoundItem{Option: &BoundOption{Key: form.Spellings[0], Spelling: spelling, Scope: form.Scope, ValueRole: form.ValueRole, Values: values, Terminator: terminator, Span: word.Span}})
 }
 
-func (b *argvBinding) fail(code string, word Field, expected string) error {
+func (b *argvBinding) fail(code policycode.Code, word Field, expected string) error {
 	return &ArgvError{Code: code, Command: b.spec.Name, Word: word.Value, Expected: expected, Span: word.Span}
 }
 

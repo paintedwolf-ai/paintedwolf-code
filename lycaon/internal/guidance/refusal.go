@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,17 +44,17 @@ func (r *Refusal) Unwrap() error {
 }
 
 // NewRefusal initializes rejected facts.
-func NewRefusal(code, body string) *Refusal {
+func NewRefusal(code policycode.Code, body string) *Refusal {
 	body = strings.TrimSpace(body)
-	code = strings.TrimSpace(code)
+	code = strings.TrimSpace(code.String())
 	if body == "" {
-		body = code
+		body = code.String()
 	}
 	return &Refusal{
 		Body: body,
 		Facts: ToolResultFacts{
 			Outcome: api.ToolResultOutcomeRejected,
-			Codes:   nonEmptyCodes(code),
+			Codes:   nonEmptyCodes(code.String()),
 		},
 	}
 }

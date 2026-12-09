@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -29,7 +30,7 @@ const (
 var truncationCodes = []string{"TOOL_OUTPUT_TRUNCATED", "TOOL_OUTPUT_SPILL_CAPPED", "TOOL_SURVEY_BYTE_CLAMPED", "OVERLAY_PROMOTE_SPILL"}
 
 // refusalCodes are the typed refusals a result past its limits may earn.
-var refusalCodes = []string{tooloutput.ToolResultTooLargeCode, tooloutput.ToolOutputSpillCapExceededCode, tooloutput.ToolOutputSpillUnavailableCode}
+var refusalCodes = []string{policycode.ToolResultTooLarge.String(), policycode.ToolOutputSpillCapExceeded.String(), policycode.ToolOutputSpillUnavailable.String()}
 
 // TestEveryCatalogToolResultIsFittedToItsCap drives every catalog tool's
 // result, under, at and over the session's result cap and past its spill
@@ -71,10 +72,10 @@ func TestEveryCatalogToolResultIsFittedToItsCap(t *testing.T) {
 func capPropertyViolation(tool, content string, got toolResultProjection, hostDir string) string {
 	if got.reject != nil {
 		if !slices.Contains(refusalCodes, got.reject.Code) {
-			return "refused with untyped code " + got.reject.Code
+			return "refused with untyped code " + got.reject.Code.String()
 		}
 		if len(content) <= capPropertyResultBytes {
-			return "refused a result within its cap: " + got.reject.Code
+			return "refused a result within its cap: " + got.reject.Code.String()
 		}
 		return ""
 	}

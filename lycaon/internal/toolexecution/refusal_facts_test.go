@@ -1,12 +1,13 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -14,7 +15,7 @@ func TestApplyRefusalFactsKeepsCompletedOutcome(t *testing.T) {
 	t.Parallel()
 	stamped := confine.StampedRefusal{
 		Attribution:   confine.AttributionSubject,
-		GuidanceCodes: []string{isolation.CodeRemotePackageDestinationDenied},
+		GuidanceCodes: []string{policycode.RemotePackageExecutionDestinationDenied.String()},
 		Observation:   confine.Observation{Applied: true, DenialSubject: confine.DenialSubjectPackageHost},
 	}
 	facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, stamped)
@@ -24,8 +25,8 @@ func TestApplyRefusalFactsKeepsCompletedOutcome(t *testing.T) {
 	if facts.UnstatedNonSuccess() {
 		t.Fatal("settled package refusal must state a code")
 	}
-	if facts.PrimaryCode() != isolation.CodeRemotePackageDestinationDenied {
-		t.Fatalf("primary = %q want %q", facts.PrimaryCode(), isolation.CodeRemotePackageDestinationDenied)
+	if facts.PrimaryCode() != policycode.RemotePackageExecutionDestinationDenied.String() {
+		t.Fatalf("primary = %q want %q", facts.PrimaryCode(), policycode.RemotePackageExecutionDestinationDenied)
 	}
 	if !facts.Confine.Applied || facts.Confine.DenialSubject != confine.DenialSubjectPackageHost {
 		t.Fatalf("confine observation not copied: %+v", facts.Confine)
@@ -41,8 +42,8 @@ func TestApplyRefusalFactsCopiesBoundaryCode(t *testing.T) {
 	if facts.Resolution() != api.ToolResultOutcomeCompleted {
 		t.Fatalf("outcome = %q want completed", facts.Resolution())
 	}
-	if facts.PrimaryCode() != isolation.CodeBoundaryRefused {
-		t.Fatalf("primary = %q want %s", facts.PrimaryCode(), isolation.CodeBoundaryRefused)
+	if facts.PrimaryCode() != policycode.SandboxBoundaryRefused.String() {
+		t.Fatalf("primary = %q want %s", facts.PrimaryCode(), policycode.SandboxBoundaryRefused)
 	}
 }
 
@@ -50,14 +51,14 @@ func TestApplyRefusalFactsCarriesRemotePackageDestinationDetails(t *testing.T) {
 	t.Parallel()
 	stamped := confine.StampedRefusal{
 		Attribution:   confine.AttributionSubject,
-		GuidanceCodes: []string{isolation.CodeRemotePackageDestinationDenied},
+		GuidanceCodes: []string{policycode.RemotePackageExecutionDestinationDenied.String()},
 		Observation: confine.Observation{
 			Applied: true, DenialSubject: confine.DenialSubjectPackageHost,
 			Destination: "gitea.example.com",
 		},
 	}
 	facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, stamped)
-	feedback := facts.FeedbackFor(isolation.CodeRemotePackageDestinationDenied)
+	feedback := facts.FeedbackFor(policycode.RemotePackageExecutionDestinationDenied.String())
 	if feedback.Details["destination"] != "gitea.example.com" {
 		t.Fatalf("feedback = %+v", feedback)
 	}

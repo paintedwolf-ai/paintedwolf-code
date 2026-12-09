@@ -3,6 +3,7 @@ package workercontrol
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
@@ -39,7 +40,7 @@ func DecisionHandler(deps RequestDecisionDeps) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		if tools.OutOfSessionScope(RequestDecisionTool, tctx) {
 			return "", &toolrejection.ToolReject{
-				Code: "REQUEST_DECISION_ADDRESSED_SESSION",
+				Code: policycode.RequestDecisionAddressedSession,
 				Data: map[string]any{"tool": RequestDecisionTool},
 			}
 		}
@@ -89,15 +90,15 @@ func DecisionHandler(deps RequestDecisionDeps) tools.ToolHandler {
 			switch {
 			case res.IsPresent():
 				if !visual.IsInteractivePreviewMime(res.Meta().Mime) {
-					return &toolrejection.ToolReject{Code: "REQUEST_DECISION_ARTIFACT_UNSUPPORTED", Data: map[string]any{
+					return &toolrejection.ToolReject{Code: policycode.RequestDecisionArtifactUnsupported, Data: map[string]any{
 						"artifact_id": id, "mime": res.Meta().Mime, "artifact_preview_mimes": visual.InteractivePreviewMIMEs(),
 					}}
 				}
 				return nil
 			case res.Reason() == visual.AbsenceForeign:
-				return &toolrejection.ToolReject{Code: "REQUEST_DECISION_ARTIFACT_FOREIGN", Data: map[string]any{"artifact_id": id}}
+				return &toolrejection.ToolReject{Code: policycode.RequestDecisionArtifactForeign, Data: map[string]any{"artifact_id": id}}
 			default:
-				return &toolrejection.ToolReject{Code: "REQUEST_DECISION_ARTIFACT_NOT_FOUND", Data: map[string]any{"artifact_id": id, "reason": string(res.Reason())}}
+				return &toolrejection.ToolReject{Code: policycode.RequestDecisionArtifactNotFound, Data: map[string]any{"artifact_id": id, "reason": string(res.Reason())}}
 			}
 		}
 		if artifactID != "" {

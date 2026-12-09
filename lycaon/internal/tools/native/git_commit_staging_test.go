@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
@@ -97,7 +98,7 @@ func TestCommitStagingRejectsWithoutSessionAuthorship(t *testing.T) {
 	if !errors.As(err, &reject) {
 		t.Fatalf("err = %v, want a structured reject", err)
 	}
-	if reject.Code != "GIT_COMMIT_NO_SESSION_AUTHORSHIP" {
+	if reject.Code != policycode.GitCommitNoSessionAuthorship {
 		t.Fatalf("Code = %q, want GIT_COMMIT_NO_SESSION_AUTHORSHIP", reject.Code)
 	}
 }
@@ -112,7 +113,7 @@ func TestCommitStagingRejectsWhenLedgerCannotAnswer(t *testing.T) {
 	}
 	_, err := sessionCommitStaging(context.Background(), gm, tctx, "/repo", nil)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "GIT_COMMIT_NO_SESSION_AUTHORSHIP" {
+	if !errors.As(err, &reject) || reject.Code != policycode.GitCommitNoSessionAuthorship {
 		t.Fatalf("err = %v, want GIT_COMMIT_NO_SESSION_AUTHORSHIP", err)
 	}
 }

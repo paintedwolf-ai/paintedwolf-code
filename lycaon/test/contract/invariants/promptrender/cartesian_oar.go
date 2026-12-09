@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -651,7 +652,7 @@ func runBoundedWorkerRejectionMatrix(
 						"direct_work_returns": dwr,
 					}
 					obs := harness.ObserveRejectedTool(ctx, cell, "edit", map[string]any{"path": "src/main.go"}, &toolrejection.ToolReject{
-						Code: "COORDINATOR_ORCHESTRATE_WRITE_DENIED",
+						Code: policycode.CoordinatorOrchestrateWriteDenied,
 						Data: data,
 					})
 					lbl := fmt.Sprintf("oar/COORDINATOR_ORCHESTRATE_WRITE_DENIED:in_flight=%d:pending=%d:dwr=%t (%s)", inFlight, pending, dwr, cell.Label)
@@ -685,7 +686,7 @@ func runBoundedWorkerRejectionMatrix(
 				"unhealthy_in_scope_count": pair[1],
 			}
 			obs := harness.ObserveRejectedTool(ctx, cell, "promote_overlay", map[string]any{"overlay_id": "ov-1"}, &toolrejection.ToolReject{
-				Code: "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY",
+				Code: policycode.OverlayPromoteSyntaxUnhealthy,
 				Data: data,
 			})
 			lbl := fmt.Sprintf("oar/OVERLAY_PROMOTE_SYNTAX_UNHEALTHY:unhealthy=%d:in_scope=%d (%s)", pair[0], pair[1], cell.Label)
@@ -704,7 +705,7 @@ func runBoundedWorkerRejectionMatrix(
 				"paths_omitted":  omitted,
 			}
 			obs := harness.ObserveRejectedTool(ctx, cell, "promote_overlay", map[string]any{"overlay_id": "result-conflict"}, &toolrejection.ToolReject{
-				Code: "OVERLAY_PROMOTE_CONFLICT",
+				Code: policycode.OverlayPromoteConflict,
 				Data: data,
 			})
 			lbl := fmt.Sprintf("oar/OVERLAY_PROMOTE_CONFLICT:paths_omitted=%d (%s)", omitted, cell.Label)

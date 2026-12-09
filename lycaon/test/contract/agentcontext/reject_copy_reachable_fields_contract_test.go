@@ -90,7 +90,7 @@ func TestCommandSurfaceRejectRoutesStayInsideTheirSelector(t *testing.T) {
 				continue
 			}
 			routed++
-			entry, ok := cfg.HintCodes[rej.Code]
+			entry, ok := cfg.HintCodes[rej.Code.String()]
 			if !ok {
 				violations = append(violations, fmt.Sprintf(
 					"%s routes %q to unknown code %s", label, tool, rej.Code))
@@ -107,7 +107,7 @@ func TestCommandSurfaceRejectRoutesStayInsideTheirSelector(t *testing.T) {
 				data = map[string]any{}
 			}
 			data["tool"] = tool
-			if _, err := formatter.Format(rej.Code, data); err != nil {
+			if _, err := formatter.Format(rej.Code.String(), data); err != nil {
 				violations = append(violations, fmt.Sprintf(
 					"%s routes %q to %s, which does not render: %v", label, tool, rej.Code, err))
 			}

@@ -3,6 +3,7 @@ package toolapi_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"strings"
 	"testing"
@@ -146,8 +147,8 @@ func TestNativeScanSummaryAndErrors(t *testing.T) {
 	if body == "" || strings.Contains(body, "sql:") {
 		t.Fatalf("missing scan error = %q want structured reject without sql leak", body)
 	}
-	if !strings.Contains(body, scanbase.DrilldownRejectNotFound) {
-		t.Fatalf("missing scan error = %q want %s", body, scanbase.DrilldownRejectNotFound)
+	if !strings.Contains(body, policycode.ScanNotFound.String()) {
+		t.Fatalf("missing scan error = %q want %s", body, policycode.ScanNotFound)
 	}
 
 	_, err = reg.Run(context.Background(), "scan_query", map[string]any{"scan_ids": []any{"missing-scan"}}, tctx)
@@ -157,8 +158,8 @@ func TestNativeScanSummaryAndErrors(t *testing.T) {
 	if body := err.Error(); strings.Contains(body, "sql:") {
 		t.Fatalf("missing scan query error leaked sql: %q", body)
 	}
-	if !strings.Contains(err.Error(), scanbase.DrilldownRejectNotFound) {
-		t.Fatalf("missing scan query error = %q want %s", err.Error(), scanbase.DrilldownRejectNotFound)
+	if !strings.Contains(err.Error(), policycode.ScanNotFound.String()) {
+		t.Fatalf("missing scan query error = %q want %s", err.Error(), policycode.ScanNotFound)
 	}
 
 	_, err = reg.Run(context.Background(), "scan_summary", map[string]any{
@@ -269,8 +270,8 @@ func TestNativeScanSummaryPackAndPassID(t *testing.T) {
 	_, err = reg.Run(t.Context(), "scan_summary", map[string]any{
 		"pass_id": "missing-pass",
 	}, tctx)
-	if err == nil || !strings.Contains(err.Error(), scanbase.DrilldownRejectPassNotFound) {
-		t.Fatalf("missing pass_id = %v, want %s", err, scanbase.DrilldownRejectPassNotFound)
+	if err == nil || !strings.Contains(err.Error(), policycode.ScanPassNotFound.String()) {
+		t.Fatalf("missing pass_id = %v, want %s", err, policycode.ScanPassNotFound)
 	}
 
 	if _, err := (scantoolapi.ResultViews{}).SummarizeFullPass(t.Context(), "p1", "", nil); err == nil {

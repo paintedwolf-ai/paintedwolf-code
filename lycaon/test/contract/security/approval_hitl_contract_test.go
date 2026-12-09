@@ -467,7 +467,7 @@ func TestDeniedMissingOutsidePathMatchesExistingPathByteForByte(t *testing.T) {
 		}
 		return transcript{
 			Body: refusal.Body, Outcome: refusal.Facts.Outcome, Codes: refusal.Facts.Codes,
-			Feedback: refusal.Facts.Feedback, RejectCode: reject.Code, Observation: reject.Observation,
+			Feedback: refusal.Facts.Feedback, RejectCode: reject.Code.String(), Observation: reject.Observation,
 			Data: reject.Data, FailureClass: reject.FailureClass, Retryable: reject.Retryable,
 			OwnerRef: reject.OwnerRef, ErrorText: text,
 		}

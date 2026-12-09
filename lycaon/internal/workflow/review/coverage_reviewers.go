@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"slices"
 
@@ -84,7 +85,7 @@ func (m *Assignments) ValidateCoverageCompletion(ctx context.Context, task *api.
 		phase, ok := manifest.PhaseByID(task.WorkflowPhase)
 		if ok && phase.ReviewLoop != nil && slices.Contains(phase.ReviewLoop.CoverageReviewers, task.AgentType) {
 			workID := reviewWorkID(task.AgentType)
-			return &toolrejection.ToolReject{Code: "COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING", Data: map[string]any{"action": "resolve_dependency", "work_id": workID, "workflow_work_id": workID}}
+			return &toolrejection.ToolReject{Code: policycode.CompleteLegReviewAssignmentMissing, Data: map[string]any{"action": "resolve_dependency", "work_id": workID, "workflow_work_id": workID}}
 		}
 		return nil
 	}
@@ -107,7 +108,7 @@ func (m *Assignments) ValidateCoverageCompletion(ctx context.Context, task *api.
 	if err != nil {
 		return err
 	}
-	return &toolrejection.ToolReject{Code: "COMPLETE_LEG_COVERAGE_INVALID", Data: map[string]any{"detail": detail, "assignment": string(raw)}}
+	return &toolrejection.ToolReject{Code: policycode.CompleteLegCoverageInvalid, Data: map[string]any{"detail": detail, "assignment": string(raw)}}
 }
 
 func (m *Assignments) priorRoundCoverageSatisfied(ctx context.Context, task *api.WorkerTask, binding *reviewcoverage.Binding) (bool, error) {

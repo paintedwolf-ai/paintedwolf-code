@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 )
@@ -156,7 +157,7 @@ type Rule struct {
 // Decision is the engine outcome for one occurrence ([OAR-EVAL-6]).
 type Decision struct {
 	Effect Effect
-	Code   string
+	Code   policycode.Code
 	// Rule is the qualified identifier ([OAR-DOC-22]): namespace/id, or the
 	// bare id when the document has no namespace.
 	Rule   string

@@ -28,7 +28,7 @@ func (b *ProgramPolicyBlock) Error() string { return b.reject.Error() }
 func (b *ProgramPolicyBlock) Unwrap() error { return &b.reject }
 
 func freezeProgramPolicyBlock(ctx context.Context, anchor string, decision *oar.Decision, operation *toolcontract.BoundOperation, retain func(context.Context, int64) error) error {
-	if decision == nil || decision.Effect != oar.EffectBlock || decision.Code == "" || retain == nil {
+	if decision == nil || decision.Effect != oar.EffectBlock || (decision.Code).IsZero() || retain == nil {
 		return fmt.Errorf("program policy requires actual block and frame retention")
 	}
 	// Include retained strings, the copy map and bounded rendered-copy storage.
@@ -42,7 +42,7 @@ func freezeProgramPolicyBlock(ctx context.Context, anchor string, decision *oar.
 		bytes += int64(len(value))*32 + 512
 		return true
 	}
-	for _, value := range []string{anchor, decision.Code, decision.Rule} {
+	for _, value := range []string{anchor, decision.Code.String(), decision.Rule} {
 		if !add(value) {
 			return fmt.Errorf("program policy retention overflow")
 		}
@@ -70,7 +70,7 @@ func freezeProgramPolicyBlock(ctx context.Context, anchor string, decision *oar.
 	for key, value := range decision.Copy {
 		copy[strings.Clone(key)] = strings.Clone(value)
 	}
-	code, rule := strings.Clone(decision.Code), strings.Clone(decision.Rule)
+	code, rule := strings.Clone(decision.Code.String()), strings.Clone(decision.Rule)
 	return &ProgramPolicyBlock{invocation: invocation, definition: definition, command: command, mode: mode, anchor: strings.Clone(anchor), decision: oar.Decision{Effect: oar.EffectBlock, Code: code, Rule: rule, Copy: copy}, reject: toolrejection.ToolReject{Code: code, Data: map[string]any{"policy_rule": rule, "policy_anchor": anchor}}}
 }
 

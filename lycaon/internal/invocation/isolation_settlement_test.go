@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -90,10 +91,10 @@ func TestIsolationSettlementStaysOnSelectedOwnerReceipt(t *testing.T) {
 	settled, err := recorder.Settle(t.Context(), receipt.ID, invocation.Settlement{
 		Status: api.InvocationStatusRejected, Invoked: false, EvidenceKind: "isolation",
 		Isolation: &api.InvocationIsolation{
-			Code: isolation.CodeWriteRootDenied, Disposition: string(isolation.DispositionHumanDecision),
+			Code: policycode.SandboxWriteRootDenied.String(), Disposition: string(isolation.DispositionHumanDecision),
 		},
 		Failure: &api.InvocationFailure{
-			Code: isolation.CodeWriteRootDenied, Class: api.FailureClassIsolationRejection,
+			Code: policycode.SandboxWriteRootDenied.String(), Class: api.FailureClassIsolationRejection,
 			Retryable: false, OwnerRef: contract.Owner,
 		},
 	})
@@ -104,11 +105,11 @@ func TestIsolationSettlementStaysOnSelectedOwnerReceipt(t *testing.T) {
 	if settled.Invoked {
 		t.Fatal("pre-owner isolation stop recorded the subsystem owner as invoked")
 	}
-	if settled.Failure == nil || settled.Failure.Code != isolation.CodeWriteRootDenied ||
+	if settled.Failure == nil || settled.Failure.Code != policycode.SandboxWriteRootDenied.String() ||
 		settled.Failure.Class != api.FailureClassIsolationRejection {
 		t.Fatalf("settled isolation failure = %+v", settled.Failure)
 	}
-	if settled.Isolation == nil || settled.Isolation.Code != isolation.CodeWriteRootDenied ||
+	if settled.Isolation == nil || settled.Isolation.Code != policycode.SandboxWriteRootDenied.String() ||
 		settled.Isolation.Disposition != string(isolation.DispositionHumanDecision) {
 		t.Fatalf("settled isolation outcome = %+v", settled.Isolation)
 	}
@@ -122,12 +123,12 @@ func TestIsolationSettlementStaysOnSelectedOwnerReceipt(t *testing.T) {
 	settled, err = recorder.Settle(t.Context(), receipt.ID, invocation.Settlement{
 		Status: api.InvocationStatusCompleted, Invoked: true, EvidenceKind: string(contract.Evidence()),
 		Isolation: &api.InvocationIsolation{
-			Code: isolation.CodeTryWriteRoot, Disposition: string(isolation.DispositionRetry),
+			Code: policycode.SandboxTryWriteRoot.String(), Disposition: string(isolation.DispositionRetry),
 		},
 	})
 	testutil.FailErr(t, "settle low-level isolation observation", err)
 	if settled.Owner != contract.Owner || !settled.Invoked || settled.Failure != nil ||
-		settled.Isolation == nil || settled.Isolation.Code != isolation.CodeTryWriteRoot {
+		settled.Isolation == nil || settled.Isolation.Code != policycode.SandboxTryWriteRoot.String() {
 		t.Fatalf("low-level isolation receipt = %+v", settled)
 	}
 }
@@ -149,7 +150,7 @@ func TestInvocationReceiptRejectsUntypedIsolationSettlement(t *testing.T) {
 	_, err = recorder.Settle(t.Context(), receipt.ID, invocation.Settlement{
 		Status: api.InvocationStatusRejected, EvidenceKind: "rejection",
 		Failure: &api.InvocationFailure{
-			Code: isolation.CodeTryWriteRoot, Class: api.FailureClassHostRejection, Retryable: true,
+			Code: policycode.SandboxTryWriteRoot.String(), Class: api.FailureClassHostRejection, Retryable: true,
 		},
 	})
 	assertIsolationSettlementRefused(t, recorder, receipt.ID, err, invocation.ErrIsolationClassMismatch)
@@ -172,7 +173,7 @@ func TestInvocationReceiptRejectsMalformedTerminalIsolation(t *testing.T) {
 	_, err = recorder.Settle(t.Context(), receipt.ID, invocation.Settlement{
 		Status: api.InvocationStatusCompleted, Invoked: true, EvidenceKind: string(contract.Evidence()),
 		Isolation: &api.InvocationIsolation{
-			Code: isolation.CodeControlPlaneDenied, Disposition: string(isolation.DispositionControlPlane),
+			Code: policycode.SandboxControlPlaneDenied.String(), Disposition: string(isolation.DispositionControlPlane),
 		},
 	})
 	assertIsolationSettlementRefused(t, recorder, receipt.ID, err, invocation.ErrIsolationRejectionMissing)
@@ -186,10 +187,10 @@ func TestInvocationReceiptRejectsMalformedTerminalIsolation(t *testing.T) {
 	_, err = recorder.Settle(t.Context(), receipt.ID, invocation.Settlement{
 		Status: api.InvocationStatusError, Invoked: true, EvidenceKind: "error",
 		Isolation: &api.InvocationIsolation{
-			Code: isolation.CodeControlPlaneDenied, Disposition: string(isolation.DispositionControlPlane),
+			Code: policycode.SandboxControlPlaneDenied.String(), Disposition: string(isolation.DispositionControlPlane),
 		},
 		Failure: &api.InvocationFailure{
-			Code: isolation.CodeControlPlaneDenied, Class: api.FailureClassIsolationRejection,
+			Code: policycode.SandboxControlPlaneDenied.String(), Class: api.FailureClassIsolationRejection,
 			Retryable: false, OwnerRef: contract.Owner,
 		},
 	})
@@ -207,8 +208,8 @@ func TestInvocationReceiptSettlesOwnerSeamTerminalRejection(t *testing.T) {
 		tool string
 		code string
 	}{
-		{"write", isolation.CodeControlPlaneDenied},
-		{"process_signal", isolation.CodeExecutionCapabilityDenied},
+		{"write", policycode.SandboxControlPlaneDenied.String()},
+		{"process_signal", policycode.SandboxExecutionCapabilityDenied.String()},
 	} {
 		contract, ok := toolcontract.Lookup(tc.tool)
 		if !ok {
@@ -226,16 +227,16 @@ func TestInvocationReceiptSettlesOwnerSeamTerminalRejection(t *testing.T) {
 		testutil.FailErr(t, "begin "+tc.tool+" receipt", err)
 		settled, err := recorder.Settle(t.Context(), receipt.ID, invocation.Settlement{
 			Status: api.InvocationStatusRejected, Invoked: true, EvidenceKind: "rejection",
-			Isolation: &api.InvocationIsolation{Code: outcome.Code, Disposition: string(outcome.Disposition)},
+			Isolation: &api.InvocationIsolation{Code: outcome.Code.String(), Disposition: string(outcome.Disposition)},
 			Failure: &api.InvocationFailure{
-				Code: outcome.Code, Class: api.FailureClassIsolationRejection,
+				Code: outcome.Code.String(), Class: api.FailureClassIsolationRejection,
 				Retryable: false, OwnerRef: contract.Owner,
 			},
 		})
 		testutil.FailErr(t, "settle "+tc.tool+" owner-seam rejection", err)
 		if settled.Status != api.InvocationStatusRejected || !settled.Invoked ||
-			settled.Isolation == nil || settled.Isolation.Code != outcome.Code ||
-			settled.Failure == nil || settled.Failure.Code != outcome.Code {
+			settled.Isolation == nil || settled.Isolation.Code != outcome.Code.String() ||
+			settled.Failure == nil || settled.Failure.Code != outcome.Code.String() {
 			t.Fatalf("%s owner-seam receipt = %+v", tc.tool, settled)
 		}
 	}
@@ -259,7 +260,7 @@ func assertIsolationSettlementRefused(t *testing.T, recorder *invocation.SQLReco
 		}
 	}
 	if settled == nil || settled.Status != api.InvocationStatusError || settled.Isolation != nil || settled.Failure == nil ||
-		settled.Failure.Code != invocation.SettlementRefusedCode || settled.Failure.Class != api.FailureClassHostFault {
+		settled.Failure.Code != policycode.InvocationSettlementRefused.String() || settled.Failure.Class != api.FailureClassHostFault {
 		t.Fatalf("refused receipt = %+v, want a host fault without isolation", settled)
 	}
 }

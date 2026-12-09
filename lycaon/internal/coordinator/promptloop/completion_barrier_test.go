@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -64,7 +65,7 @@ func TestCompletionBarrierRejectsOrdinaryAndAssembledProse(t *testing.T) {
 			name = "assembled"
 		}
 		t.Run(name, func(t *testing.T) {
-			refusal := guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "Open workflow requirements").WithCause(guidance.ErrCloseoutStopped)
+			refusal := guidance.NewRefusal(policycode.WorkflowGatesOpenBeforeCloseout, "Open workflow requirements").WithCause(guidance.ErrCloseoutStopped)
 			store := &inPlaceStore{}
 			draft := api.Message{ID: "draft", Role: api.MessageRoleAssistant, Content: "The host will advance.", DraftStatus: api.DraftStatusLive, Visibility: api.MessageVisibilityInternal}
 			store.Append(draft)

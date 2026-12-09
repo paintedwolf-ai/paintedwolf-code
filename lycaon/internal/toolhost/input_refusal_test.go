@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -79,7 +80,7 @@ func TestCommandInputResourceRefusalPreservesActualStopAndPriorEffects(t *testin
 			raw, err := env.Call(t, t.Context(), source)
 			testutil.FailErr(t, "env.Call failed", err)
 			result := decodePipeOutcome(t, raw)
-			if observed == nil || original == nil || original.Account != account || observed.Code != "COMMAND_LIMIT_EXCEEDED" || observed.ArgumentValidation {
+			if observed == nil || original == nil || original.Account != account || observed.Code != policycode.CommandLimitExceeded || observed.ArgumentValidation {
 				t.Fatalf("original capture failure lost: %+v %+v", observed, original)
 			}
 			maximum := limits.Working
@@ -91,8 +92,8 @@ func TestCommandInputResourceRefusalPreservesActualStopAndPriorEffects(t *testin
 			if observed.Data["limit_id"] != limitID || observed.Data["maximum"] != maximum || observed.Data["observed"] != maximum+1 || observed.Data["source_start_byte"] != strings.Index(source, "input") || observed.Data["source_line"] != 2 || observed.Data["source_column"] != 7 {
 				t.Fatalf("actual stop facts changed: %+v", observed.Data)
 			}
-			assertCommandRefusalDiagnostic(t, result.Stderr, "<", "input", observed.Code)
-			if result.Refusal == nil || result.Refusal.Code != observed.Code || result.StopCode != observed.Code || result.Status == 0 || result.State == "completed" || result.Stdout != "" || result.CompletedEffects != 1 || result.UncertainEffects != 0 {
+			assertCommandRefusalDiagnostic(t, result.Stderr, "<", "input", observed.Code.String())
+			if result.Refusal == nil || result.Refusal.Code != observed.Code.String() || result.StopCode != observed.Code.String() || result.Status == 0 || result.State == "completed" || result.Stdout != "" || result.CompletedEffects != 1 || result.UncertainEffects != 0 {
 				t.Fatalf("wire result lost actual refusal/effects: %+v", result)
 			}
 			if kept, err := os.ReadFile(filepath.Join(env.Dir, "kept")); err != nil || string(kept) != "before" {

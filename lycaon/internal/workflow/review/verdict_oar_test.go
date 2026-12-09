@@ -1,6 +1,7 @@
 package review
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -33,9 +34,9 @@ func TestWorkflowVerdictRefusalsRetainPolicyOccurrenceAndStructuredCause(t *test
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	plane := toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(hints), nil)}
 	for _, code := range []string{
-		workflowvalidation.ReviewLoopVerdictInvalidCode, SubmitVerdictUnavailableCode, SubmitVerdictIterationCapCode,
-		SubmitVerdictReviewerMissingCode, guidance.VerdictCitationsRequiredCode,
-		guidance.VerdictCitationUngroundedCode, guidance.VerdictReviewerUncitedCode,
+		policycode.SubmitVerdictInvalid.String(), policycode.SubmitVerdictUnavailable.String(), policycode.SubmitVerdictIterationCap.String(),
+		policycode.SubmitVerdictReviewerMissing.String(), policycode.SubmitVerdictCitationsRequired.String(),
+		policycode.SubmitVerdictCitationUngrounded.String(), policycode.SubmitVerdictReviewerUncited.String(),
 	} {
 		t.Run(code, func(t *testing.T) {
 			rule, ok := rules.Get(code)
@@ -53,7 +54,7 @@ func TestWorkflowVerdictRefusalsRetainPolicyOccurrenceAndStructuredCause(t *test
 			}
 			body, original := rejectSubmitVerdict(tools.ToolContext{Effects: tools.InvocationEffects{Out: out}}, code, "review-phase", details)
 			reject := toolrejection.AsToolReject(original)
-			if body != "" || reject == nil || reject.Code != code {
+			if body != "" || reject == nil || reject.Code.String() != code {
 				t.Fatalf("verdict refusal: output=%q error=%v want %s", body, original, code)
 			}
 			failure := plane.RejectObservation(ctx, "submit_verdict", "coordinator", nil, reject)
@@ -64,7 +65,7 @@ func TestWorkflowVerdictRefusalsRetainPolicyOccurrenceAndStructuredCause(t *test
 			if count := pipeline.Counters().Get(t.Name(), rule.Qualified(), oar.CounterFire); count != 1 {
 				t.Fatalf("refusal fired %d times", count)
 			}
-			if code == workflowvalidation.ReviewLoopVerdictInvalidCode && !strings.Contains(refusal.Copy["cause"], "invalid {{ literal }} field") {
+			if code == policycode.SubmitVerdictInvalid.String() && !strings.Contains(refusal.Copy["cause"], "invalid {{ literal }} field") {
 				t.Fatalf("host observation was lost or reinterpreted: %+v", refusal.Copy)
 			}
 			feedback := out.Facts.FeedbackFor(code)

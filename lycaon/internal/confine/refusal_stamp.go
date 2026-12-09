@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // FailureAttribution identifies the resource named by a host observation; empty names none.
@@ -85,7 +85,7 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 			continue
 		}
 		out.Attribution = AttributionSubject
-		out.GuidanceCodes = []string{isolation.CodeBoundaryRefused}
+		out.GuidanceCodes = []string{policycode.SandboxBoundaryRefused.String()}
 		out.Observation.add(SignalBoundaryRefused)
 		out.Observation.Destination = deniedDestination(host)
 		out.Observation.Port = int(host.Port)
@@ -110,7 +110,7 @@ func stampRemotePackageDestination(context RefusalContext, out *StampedRefusal) 
 	out.Observation.add(SignalRemotePackageDestinationDenied)
 	out.Observation.DenialSubject = DenialSubjectPackageHost
 	out.Observation.Destination = destination
-	out.GuidanceCodes = []string{isolation.CodeRemotePackageDestinationDenied}
+	out.GuidanceCodes = []string{policycode.RemotePackageExecutionDestinationDenied.String()}
 	return true
 }
 

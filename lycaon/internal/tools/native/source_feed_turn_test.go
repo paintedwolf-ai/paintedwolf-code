@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"os"
 	"path/filepath"
@@ -116,7 +117,7 @@ func TestCommandFailureLoopAdmitsRecordedSourceRepair(t *testing.T) {
 			repochange.Advance(dir)
 			_, err := runner.Run(t.Context(), args, tctx)
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != "COMMAND_FAILURE_LOOP" || reject.Data["failure_source_unchanged"] != true {
+			if !errors.As(err, &reject) || reject.Code != policycode.CommandFailureLoop || reject.Data["failure_source_unchanged"] != true {
 				t.Fatalf("watcher noise bypassed loop: %v", err)
 			}
 			write := &WriteTool{Boundary: nativefixture.Boundary(t)}

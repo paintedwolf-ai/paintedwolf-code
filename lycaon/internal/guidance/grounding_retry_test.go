@@ -4,15 +4,16 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestGroundingRetryBypassesStuckDetection(t *testing.T) {
 	t.Parallel()
 
 	for _, code := range []string{
-		InvestURLNotObservedCode,
-		SynthURLNotObservedCode,
-		WorkerURLNotObservedCode,
+		policycode.InvestUrlNotObserved.String(),
+		policycode.SynthUrlNotObserved.String(),
+		policycode.WorkerUrlNotObserved.String(),
 		ReportFenceUnreadableCode,
 		ReportDocumentInvalidCode,
 		ReportClaimUnreportedCode,
@@ -22,7 +23,7 @@ func TestGroundingRetryBypassesStuckDetection(t *testing.T) {
 			t.Fatalf("code %q should bypass stuck detection", code)
 		}
 	}
-	if GroundingRetryBypassesStuckDetection(InvestHandleNotObservedCode) {
+	if GroundingRetryBypassesStuckDetection(policycode.InvestHandleNotObserved.String()) {
 		t.Fatal("handle code must not bypass stuck detection")
 	}
 }
@@ -32,7 +33,7 @@ func TestGroundingRetryBypassesStuckDetection(t *testing.T) {
 func TestGroundingOffenderKeyCitationsRequiredCodeOnly(t *testing.T) {
 	t.Parallel()
 
-	for _, code := range []string{InvestCitationsRequiredCode, SynthCitationsRequiredCode} {
+	for _, code := range []string{policycode.InvestCitationsRequired.String(), policycode.SynthCitationsRequired.String()} {
 		a := GroundingOffenderKey(code, map[string]any{"offender_count": 106, "offenders_sample": "a.go, b.go"})
 		b := GroundingOffenderKey(code, map[string]any{"offender_count": 94, "offenders_sample": "c.go"})
 		if a != b || a != code {
@@ -40,8 +41,8 @@ func TestGroundingOffenderKeyCitationsRequiredCodeOnly(t *testing.T) {
 		}
 	}
 
-	handleA := GroundingOffenderKey(InvestHandleNotObservedCode, map[string]any{"offender_count": 3, "offenders_sample": "x"})
-	handleB := GroundingOffenderKey(InvestHandleNotObservedCode, map[string]any{"offender_count": 4, "offenders_sample": "y"})
+	handleA := GroundingOffenderKey(policycode.InvestHandleNotObserved.String(), map[string]any{"offender_count": 3, "offenders_sample": "x"})
+	handleB := GroundingOffenderKey(policycode.InvestHandleNotObserved.String(), map[string]any{"offender_count": 4, "offenders_sample": "y"})
 	if handleA == handleB {
 		t.Fatal("handle code must retain offender payload in its key (counts distinguish rejects)")
 	}
@@ -76,8 +77,8 @@ func TestGroundingOffenderKeyPreservesHandleAcrossForms(t *testing.T) {
 			draft := ParseCloseoutDraft("Finding "+tc.citation+".", opts)
 			resolved := ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate", draft, ev, nil)
 			eval := EvaluateDraftCitations(draft, resolved)
-			if eval.Code != InvestHandleNotObservedCode {
-				t.Fatalf("code = %q, want %q (eval=%+v)", eval.Code, InvestHandleNotObservedCode, eval)
+			if eval.Code != policycode.InvestHandleNotObserved.String() {
+				t.Fatalf("code = %q, want %q (eval=%+v)", eval.Code, policycode.InvestHandleNotObserved, eval)
 			}
 			if len(eval.Offenders) != 1 || eval.Offenders[0] != tc.wantOffender {
 				t.Fatalf("offenders = %v, want [%s]", eval.Offenders, tc.wantOffender)

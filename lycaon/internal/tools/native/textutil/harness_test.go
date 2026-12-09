@@ -251,7 +251,7 @@ func asMemoryLimit(err error, target **toolcontract.ProgramMemoryLimitError) boo
 func (r run) expectRefusal(t *testing.T, label, code string) *toolrejection.ToolReject {
 	t.Helper()
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != code {
+	if reject == nil || reject.Code.String() != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode.String() != code {
 		t.Fatalf("%s: result=%+v err=%v stdout=%q; want refusal %s", label, r.result, r.err, r.stdout, code)
 	}
 	return reject

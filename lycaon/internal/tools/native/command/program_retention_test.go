@@ -69,7 +69,7 @@ func TestProgramSessionDisposalDrainsAndRefusesRetainedAdmission(t *testing.T) {
 	if result, err := supervisor.RunProgram(admitted, root, func(context.Context) (toolcontract.ProducerResult, error) {
 		t.Error("pre-disposal admission reopened after index removal")
 		return toolcontract.ProducerResult{}, nil
-	}); !errors.Is(err, ErrProgramStopped) || result.Terminal != toolcontract.ProducerInterrupted || result.Status != 130 || result.StopCode == "" {
+	}); !errors.Is(err, ErrProgramStopped) || result.Terminal != toolcontract.ProducerInterrupted || result.Status != 130 || (result.StopCode).IsZero() {
 		t.Fatalf("stale admission token = %v, result=%+v", err, result)
 	}
 	if len(supervisor.sessions) != 1 || supervisor.sessions["sibling"] != sibling || len(supervisor.programs) != 0 {

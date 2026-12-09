@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"sort"
@@ -231,7 +232,7 @@ func argvSecretReject(
 		_, destination = argvSecretDestination(tc)
 	}
 	reject := &toolrejection.ToolReject{
-		Code: toolrejection.OutboundSecretDeniedCode,
+		Code: policycode.OutboundSecretDenied,
 		Data: map[string]any{
 			"surface": string(surface),
 			"rule_id": strings.TrimSpace(match.RuleID),
@@ -258,7 +259,7 @@ func argvSecretFaultReject(
 		stage = fault.Stage
 	}
 	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, nil, &toolrejection.ToolReject{
-		Code: toolrejection.OutboundSecretScreenFailedCode,
+		Code: policycode.OutboundSecretScreenFailed,
 		Data: map[string]any{
 			"surface":     string(surface),
 			"rule_id":     strings.TrimSpace(match.RuleID),

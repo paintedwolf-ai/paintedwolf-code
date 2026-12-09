@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -93,7 +94,7 @@ func TestHostileRepoGitJourney(t *testing.T) {
 	}
 	_, err = projectpaths.ResolveWrite(ctx, boundary, tctx, ".git/hooks/pre-commit")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 		t.Fatalf("ResolveWrite(.git/hooks/pre-commit) = %v, want GIT_INTERNALS_WRITE_DENIED", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -68,11 +69,11 @@ func (t requestTools) run(ctx context.Context, args map[string]any, tctx ToolCon
 	need, _ := args["need"].(string)
 	need = strings.TrimSpace(need)
 	if need == "" {
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "need is required"})
+		return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "need is required"})
 	}
 	need, cursor, err := turnload.ParseDiscoveryNeed(need)
 	if err != nil {
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error()})
+		return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": err.Error()})
 	}
 	if _, registered := t.reg.Definition(need); !registered {
 		if reject := CommandOperationReject(need); reject != nil {
@@ -230,7 +231,7 @@ func FormatRequestToolsReject(deps RequestToolsDeps, profileID, need string, ava
 		data["tool_discovery_status"] = discovery.Status
 		data["tool_discovery_has_more"] = discovery.NextNeed != ""
 	}
-	return toolrejection.FormatDecisionReject("TOOL_REQUEST_UNMATCHED", data, fmtr)
+	return toolrejection.FormatDecisionReject(policycode.ToolRequestUnmatched, data, fmtr)
 }
 
 func liveRequestableMetas(deps RequestToolsDeps, reg *DefaultRegistry, profileID string, access sandbox.ToolAccess, plan toolsurface.Plan, constrained bool) []ToolMeta {

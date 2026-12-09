@@ -9,8 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-const ProgressSynthesisReconcileOnlyCode = "PROGRESS_SYNTHESIS_RECONCILE_ONLY"
-
 // ObserveProgressReconcileOnSynthesis publishes synthesis progress-update facts.
 func ObserveProgressReconcileOnSynthesis(
 	surfaceID string,
