@@ -2,10 +2,12 @@
 import base64
 import hashlib
 from pathlib import Path
+import struct
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
+import zlib
 
 from linux_release.installed_cases import documents, workflow
 from linux_release.installed_cases.records import CaseUnavailable
@@ -14,7 +16,15 @@ SESSION = '11111111-1111-4111-8111-111111111111'
 CHECKPOINT = '22222222-2222-4222-8222-222222222222'
 PATH = Path('/owned/workspace/fixture.svg')
 CALLS = [{'id': 'fixture-call', 'name': 'view_image', 'args': {'path': PATH.name}}]
-PNG = b'\x89PNG\r\n\x1a\n'
+
+
+def png_header(width, height):
+    """A signature and valid IHDR chunk, which is all the bounded header check reads."""
+    ihdr = b'IHDR' + struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
+    return b'\x89PNG\r\n\x1a\n' + struct.pack('>I', 13) + ihdr + struct.pack('>I', zlib.crc32(ihdr) & 0xFFFFFFFF)
+
+
+PNG = png_header(1, 2)
 
 
 def checkpoint():
@@ -66,6 +76,7 @@ class GdkDecoderTests(unittest.TestCase):
 
     def test_svg_is_rendered_to_png_and_encoder_errors_fail_closed(self):
         image = MagicMock()
+        image.get_width.return_value, image.get_height.return_value = 1, 2
         modules, factory, loader = self.loader(image)
         with modules:
             image.save_to_bufferv.return_value = True, PNG
