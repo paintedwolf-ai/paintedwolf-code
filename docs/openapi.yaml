@@ -35931,11 +35931,11 @@ components:
             $ref: '#/components/schemas/CheckpointEvent'
     PresenceAuthenticator:
       type: string
+      description: User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
       enum:
         - macos_user_presence
         - windows_user_presence
         - linux_user_presence
-      description: User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
     PresenceProof:
       x-go-generate: true
       type: object
