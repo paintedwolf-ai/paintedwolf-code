@@ -41,7 +41,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
-	"github.com/lycaon/lycaon/pkg/api"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -396,7 +395,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	testutil.FailErr(t, "create worker child", err)
 	coordActor := workerrecords.Actor{SessionID: parentSess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: parentSess.ID}
 	_, err = app.Boards.WorkerRecords.CreateWorker(t.Context(), coordActor, workerrecords.Op{ID: "cw-1"}, workerrecords.WorkerSpec{
-		Name: "auth-fixer", AgentType: "implementer", ScopeMode: "write", Charter: api.WorkerTaskCharter{Goal: "Fix auth"}, ChildSessionID: workerChild.ID,
+		Name: "auth-fixer", AgentType: "implementer", ScopeMode: "write", Charter: wire.WorkerTaskCharter{Goal: "Fix auth"}, ChildSessionID: workerChild.ID,
 	})
 	testutil.FailErr(t, "create worker record", err)
 	rendered, err := composeWorkerTaskAssignment(

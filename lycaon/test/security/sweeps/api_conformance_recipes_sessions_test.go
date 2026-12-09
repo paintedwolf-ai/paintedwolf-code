@@ -27,7 +27,6 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
-	"github.com/lycaon/lycaon/pkg/api"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	openapi "github.com/lycaon/lycaon/test/openapi"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -1100,7 +1099,7 @@ func sessionRosterWorker(ctx context.Context, s *conformanceSweep, chat string) 
 	coordinator := workerrecords.Actor{SessionID: chat, Role: workerrecords.RoleCoordinator, PrincipalID: chat}
 	const name = "conformance-scout"
 	created, err := s.host.Workers.Records.CreateWorker(ctx, coordinator, workerrecords.Op{ID: uuid.NewString()}, workerrecords.WorkerSpec{
-		Name: name, AgentType: "implementer", ScopeMode: "read", Charter: api.WorkerTaskCharter{Goal: "conformance"}, ChildSessionID: child.ID,
+		Name: name, AgentType: "implementer", ScopeMode: "read", Charter: wire.WorkerTaskCharter{Goal: "conformance"}, ChildSessionID: child.ID,
 	})
 	if err != nil {
 		return "", err
