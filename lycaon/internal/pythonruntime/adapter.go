@@ -130,6 +130,27 @@ type DirEntry struct {
 	Mode      fs.FileMode
 }
 
+// Workspace operations a Python run publishes. PublishedChange, overlay
+// events and publication records name one of these.
+const (
+	WorkspaceCreate = "create"
+	WorkspaceWrite  = "write"
+	WorkspaceDelete = "delete"
+	WorkspaceMove   = "move"
+	WorkspaceMkdir  = "mkdir"
+)
+
+// WorkspaceOpLandsFile reports whether a landed operation changes one file
+// at its target: a create, write, delete or move does; mkdir does not.
+func WorkspaceOpLandsFile(op string) bool {
+	switch op {
+	case WorkspaceCreate, WorkspaceWrite, WorkspaceDelete, WorkspaceMove:
+		return true
+	default:
+		return false
+	}
+}
+
 // PublishedChange records one surviving workspace mutation committed during
 // clean-success settlement.
 type PublishedChange struct {
