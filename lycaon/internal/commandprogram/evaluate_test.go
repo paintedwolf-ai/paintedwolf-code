@@ -141,7 +141,7 @@ func TestEvaluateOwnerRefusalLatchesAndKeepsOwnerCode(t *testing.T) {
 	f := newEvalFixture(t)
 	out, err := f.run(t, t.Context(), "echo before; rm -- x || echo handled; echo after")
 	var coded *codedError
-	if !errors.As(err, &coded) || coded.code != "TOOL_NOT_OFFERED" {
+	if !errors.As(err, &coded) || coded.code != policycode.ToolNotOffered {
 		t.Fatalf("owner rejection lost: %v", err)
 	}
 	if out.Stop == nil || out.Stop.Kind != StopAuthority || out.Stop.Result.StopCode != policycode.ToolNotOffered {

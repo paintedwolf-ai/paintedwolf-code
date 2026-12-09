@@ -335,7 +335,7 @@ func rejectObservationActivation(gc *GuardContext) map[string]any {
 		"selector_empty":     gc.Rejection.SelectorEmpty,
 		"selector_ambiguous": gc.Rejection.SelectorAmbiguous,
 		"reject_observation": gc.Rejection.RejectObservation,
-		"rejection_code":     gc.ObservedRejectCode,
+		"rejection_code":     gc.ObservedRejectCode.String(),
 	}
 }
 

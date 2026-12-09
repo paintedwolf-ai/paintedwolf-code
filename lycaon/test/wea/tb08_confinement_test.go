@@ -962,7 +962,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 			"incomplete_witness_preserved": true,
 			"h3_triage": map[string]any{
 				"confirmed_unstructured_fallback": true,
-				"fallback_code":                   policycode.ToolOwnerFailed,
+				"fallback_code":                   policycode.ToolOwnerFailed.String(),
 				"unstructured_samples_checked":    unstructuredCount,
 				"finding":                         "Raw errors from invocation/program_start.go (child program identity: sql: no rows) and raw work-budget errors bypass toolrejection.ToolReject and emit TOOL_OWNER_FAILED via component=tool_owner.",
 			},
@@ -1093,8 +1093,8 @@ func TestWEATB08_A09_UnavailableBoundariesAndExceptionalAuthority(t *testing.T) 
 		tb08LogReceipt(t, "A09", map[string]any{
 			"unavailable_boundary_failed_closed": true,
 			"target_sentinel_created":            false,
-			"missing_permit_code":                rejectNoPermit.Code,
-			"changed_binding_code":               rejectChanged.Code,
+			"missing_permit_code":                rejectNoPermit.Code.String(),
+			"changed_binding_code":               rejectChanged.Code.String(),
 		})
 	})
 }

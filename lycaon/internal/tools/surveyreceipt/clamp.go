@@ -85,7 +85,7 @@ func markPaginatedTruncated(obj map[string]any, offset, kept, originalLen int) {
 	prev, _ := obj["truncation_banner"].(string)
 	notice := policycode.ToolSurveyByteClamped
 	if strings.TrimSpace(prev) == "" {
-		obj["truncation_banner"] = notice
+		obj["truncation_banner"] = notice.String()
 	} else if !strings.Contains(prev, notice.String()) {
 		obj["truncation_banner"] = prev + "\n" + notice.String()
 	}

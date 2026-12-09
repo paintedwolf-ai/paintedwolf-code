@@ -74,7 +74,7 @@ func callCwdReject(ctx context.Context, code policycode.Code, cwd string, cause 
 		if binding.Code == policycode.ProjectHasNoRoots {
 			return binding
 		}
-		data["binding_code"] = binding.Code
+		data["binding_code"] = binding.Code.String()
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data}
 }

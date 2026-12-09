@@ -48,7 +48,7 @@ func TestDeclaredNativeEvidenceToolsHaveADispatchArm(t *testing.T) {
 	binding, err := evidence.LoadBinding()
 	testutil.FailErr(t, "LoadBinding", err)
 	const path = "pkg/main.go"
-	args := map[string]any{"path": path, "paths": []any{path}, "dest": path, "url": "https://docs.example.test/page"}
+	args := map[string]any{"path": path, "paths": []any{path}, "path_a": path, "path_b": path, "dest": path, "url": "https://docs.example.test/page"}
 	content := `{"path":"pkg/main.go","outcome":"accepted"}`
 	for _, tool := range binding.DeclaredToolNames() {
 		if ingestion.IsMCPToolName(tool) {

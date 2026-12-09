@@ -196,7 +196,7 @@ func TestWatchAndWatchControlRejectCodesAndOARFeedback(t *testing.T) {
 		if rej == nil || rej.Code.String() != wantCode {
 			t.Fatalf("got reject %+v, want code %s", rej, wantCode)
 		}
-		data := map[string]any{"tool": toolName, "profile": profile, "rejection_code": rej.Code}
+		data := map[string]any{"tool": toolName, "profile": profile, "rejection_code": rej.Code.String()}
 		for k, v := range rej.Data {
 			data[k] = v
 		}
