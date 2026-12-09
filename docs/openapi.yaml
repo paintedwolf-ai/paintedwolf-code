@@ -32182,8 +32182,7 @@ components:
         - unknown
     ContentAuthority:
       type: string
-      description: |
-        Instruction authority assigned by the host. Trust never grants authority.
+      description: Instruction authority assigned by the host. Trust never grants authority.
       enum:
         - system
         - developer
