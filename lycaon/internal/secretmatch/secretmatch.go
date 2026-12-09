@@ -3,7 +3,9 @@
 package secretmatch
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -471,13 +473,23 @@ func SeverityRank(s string) int {
 	}
 }
 
-// dedupeOverlaps keeps the preferred match for each overlapping span.
+// dedupeOverlaps keeps the preferred match for each overlapping span. Hits
+// arrive in detector map order; merging in span order makes the result
+// independent of it.
 func dedupeOverlaps(hits []Match) []Match {
 	if len(hits) <= 1 {
 		return hits
 	}
-	kept := make([]Match, 0, len(hits))
-	for _, h := range hits {
+	ordered := slices.Clone(hits)
+	slices.SortFunc(ordered, func(a, b Match) int {
+		return cmp.Or(
+			cmp.Compare(a.Start, b.Start),
+			cmp.Compare(b.End, a.End),
+			cmp.Compare(a.RuleID, b.RuleID),
+		)
+	})
+	kept := make([]Match, 0, len(ordered))
+	for _, h := range ordered {
 		merged := false
 		for i := range kept {
 			if !overlaps(kept[i], h) {
