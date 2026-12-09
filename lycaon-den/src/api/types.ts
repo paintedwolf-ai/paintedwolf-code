@@ -11218,8 +11218,7 @@ export interface components {
             phase_surface_template?: string;
             phase_mode_refs?: string[];
             workflow_investigate_eligible?: boolean;
-            /** @enum {string} */
-            advance_when_gate_met?: "auto" | "coordinator";
+            advance_when_gate_met?: components["schemas"]["AdvanceWhenGateMet"];
             surface_profile?: string;
             /** @description The host holds the current phase until its obligations or topology legs settle; the coordinator only answers the person meanwhile. */
             phase_host_held?: boolean;
@@ -13077,6 +13076,11 @@ export interface components {
          * @enum {string}
          */
         CoordinatorBatchPhase: "dispatch" | "integrate" | "synthesize" | "closed";
+        /**
+         * @description Who advances a workflow phase once its gates are satisfied.
+         * @enum {string}
+         */
+        AdvanceWhenGateMet: "auto" | "coordinator";
         /**
          * @description Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
          * @enum {string}
@@ -34245,6 +34249,7 @@ export type TranscriptOrdBounds = components["schemas"]["TranscriptOrdBounds"];
 export type SessionTranscriptPage = components["schemas"]["SessionTranscriptPage"];
 export type WorkflowRequestState = components["schemas"]["WorkflowRequestState"];
 export type CoordinatorBatchPhase = components["schemas"]["CoordinatorBatchPhase"];
+export type AdvanceWhenGateMet = components["schemas"]["AdvanceWhenGateMet"];
 export type WorkerDependencyState = components["schemas"]["WorkerDependencyState"];
 export type WorkerDependency = components["schemas"]["WorkerDependency"];
 export type WorkerContextUsage = components["schemas"]["WorkerContextUsage"];

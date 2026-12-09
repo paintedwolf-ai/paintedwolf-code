@@ -29177,10 +29177,8 @@ components:
           x-go-pointer: true
           type: boolean
         advance_when_gate_met:
-          type: string
-          enum:
-            - auto
-            - coordinator
+          x-go-type: string
+          $ref: '#/components/schemas/AdvanceWhenGateMet'
         surface_profile:
           type: string
         phase_host_held:
@@ -34080,6 +34078,12 @@ components:
         - integrate
         - synthesize
         - closed
+    AdvanceWhenGateMet:
+      type: string
+      description: Who advances a workflow phase once its gates are satisfied.
+      enum:
+        - auto
+        - coordinator
     WorkerDependencyState:
       type: string
       description: Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
