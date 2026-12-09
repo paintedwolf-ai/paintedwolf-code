@@ -614,6 +614,7 @@
       "summary": "The user reviewed the proposed edit to `{{ paintedwolf.path }}` and rejected it at the edit-review checkpoint."
     },
     "COORDINATOR_APPROVAL_SEAL_FAILED": {
+      "category": "control-plane",
       "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Tell the user the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."
     },
     "COORDINATOR_BATCH_ALREADY_CLOSED": {
@@ -683,6 +684,7 @@
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read scope"
     },
     "COORDINATOR_SPEND_WIND_DOWN": {
+      "category": "policy",
       "summary": "[host:coordinator-spend-soft-stop]\n\nThis running session has reached the user's spend ceiling. This is one bounded wind-down round with tools. It withholds starting workers, instructing workers, and answering worker decisions; workers at the ceiling were fenced with reason `limit`, and you can preview, promote, reject, or shelve the changes they kept. If the requested result is nearly complete, use only the essential tool calls needed to resolve those changes or finish verification already in flight; after those calls, the host will request one prose-only closeout. Otherwise, use no tools and give the best usable result now, clearly naming what remains. Prefer a smaller honest result over an unfinished stub, placeholder, skipped test, or abrupt silence."
     },
     "COORDINATOR_SYNTHESIS_WRAPUP_ONLY": {
@@ -1927,9 +1929,11 @@
       "summary": "`{{ tool }}` cannot start workers while a question, workflow feedback request, or decision is still open."
     },
     "PLAN_FINAL_ITEM_COVERAGE": {
+      "category": "informational",
       "summary": "After this last step, what part of the user’s request, if any, will still need work or verification?"
     },
     "PLAN_OUTCOME_COVERAGE": {
+      "category": "informational",
       "summary": "Which planned outcomes does the evidence so far support?"
     },
     "POLICY_CONTEXT_CHANGED": {
@@ -3835,6 +3839,7 @@
       "summary": "This workflow phase uses host auto-advance when gates pass"
     },
     "WORKFLOW_COMPOSE_SUCCEEDED": {
+      "category": "expected_behavior",
       "summary": "Compose succeeded — paraphrase `coordinator_brief` from host context, then start the workflow run."
     },
     "WORKFLOW_DELEGATION_NOT_READY": {
@@ -3844,9 +3849,11 @@
       "summary": "The current workflow has not admitted this delegation."
     },
     "WORKFLOW_FEEDBACK_ANSWER_RECEIVED": {
+      "category": "expected_behavior",
       "summary": "User answered — read the answered question's tool result and continue. Prose is not the answer."
     },
     "WORKFLOW_FEEDBACK_CARD_PENDING": {
+      "category": "user-decision",
       "summary": "User feedback is pending — a host question card is already in the transcript. Read **pending_feedback** and wait for the card to resolve (host parks; do not re-ask in chat)."
     },
     "WORKFLOW_FEEDBACK_PENDING": {
@@ -3895,9 +3902,11 @@
       "summary": "Tried to deliver the workflow's completion report while the durable run is still in phase `{{ paintedwolf.phase }}`."
     },
     "WORKFLOW_REVIEW_CAP_REACHED": {
+      "category": "policy",
       "summary": "At this phase's review cap, weigh the required reviewer envelopes and any extra completed reviews, then submit a terminal verdict with `submit_verdict`. Another non-terminal verdict is rejected at the cap. Follow the phase's remaining gates and advancement rules."
     },
     "WORKFLOW_REVIEW_ROUND_CONTINUES": {
+      "category": "expected_behavior",
       "summary": "The review phase remains open. Continue its work and record the next verdict with `submit_verdict`."
     },
     "WORKFLOW_SESSION_COMPOSE_REQUIRED": {

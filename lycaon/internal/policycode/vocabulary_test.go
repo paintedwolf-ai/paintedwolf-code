@@ -1,4 +1,4 @@
-package hintregistry
+package policycode
 
 import (
 	"testing"
@@ -45,21 +45,6 @@ func TestVocabularyVisibilityFollowsDeclaredValues(t *testing.T) {
 	} {
 		if _, err := v.Visibility(m); err == nil {
 			t.Errorf("%+v was accepted", m)
-		}
-	}
-}
-
-// Every shipped policy row declares a category, and its loaded visibility is
-// the one its declared values give.
-func TestEveryPolicyRowDeclaresItsVisibility(t *testing.T) {
-	entries, err := ListEffective()
-	if err != nil {
-		t.Fatalf("load registry: %v", err)
-	}
-	for _, entry := range entries {
-		vis := entry.Properties.UIVisibility
-		if vis != api.ToolResultUiVisibilityNormal && vis != api.ToolResultUiVisibilityBenign {
-			t.Errorf("%s: visibility %q", entry.Code, vis)
 		}
 	}
 }

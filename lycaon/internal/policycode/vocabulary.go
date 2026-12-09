@@ -1,4 +1,4 @@
-package hintregistry
+package policycode
 
 import (
 	"fmt"

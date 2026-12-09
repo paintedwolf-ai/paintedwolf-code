@@ -11,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -112,12 +113,12 @@ func decodeProperties(body []byte) (Properties, error) {
 		return Properties{}, err
 	}
 	props := Properties{PrerequisiteTool: keys.FlatPrerequisiteTool, Families: keys.FlatFamilies}
-	meta := Metadata{Category: keys.FlatCategory, Severity: keys.Severity, Emit: keys.FlatEmit}
+	meta := policycode.Metadata{Category: keys.FlatCategory, Severity: keys.Severity, Emit: keys.FlatEmit}
 	if strings.TrimSpace(keys.SpecVersion) != "" {
 		props = Properties{PrerequisiteTool: keys.PrerequisiteTool, Families: keys.Families}
-		meta = Metadata{Category: keys.Category, Severity: keys.Severity, Emit: keys.Emit}
+		meta = policycode.Metadata{Category: keys.Category, Severity: keys.Severity, Emit: keys.Emit}
 	}
-	vocabulary, err := LoadVocabulary()
+	vocabulary, err := policycode.LoadVocabulary()
 	if err != nil {
 		return Properties{}, err
 	}
@@ -180,17 +181,6 @@ func effectiveProperties() (map[string]Properties, error) {
 	propertiesCache[key] = out
 	propertiesMu.Unlock()
 	return out, nil
-}
-
-// Lookup returns code's declared properties and whether the registry holds a
-// row for it.
-func Lookup(code string) (Properties, bool) {
-	all, err := effectiveProperties()
-	if err != nil {
-		return Properties{}, false
-	}
-	props, ok := all[strings.TrimSpace(code)]
-	return props, ok
 }
 
 // PropertiesOf returns code's declared properties. A code the registry does
