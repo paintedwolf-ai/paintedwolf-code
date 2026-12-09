@@ -15,6 +15,8 @@ var nouns = map[string]string{
 	"git_commit": "message", "git_merge": "message", "git_stash": "message",
 	"workflow_advance": "transition", "workflow_transition": "transition",
 	"skills_read": "skill", "request_tools": "need", "submit_verdict": "phase",
+	"task": "brief", "delegate_dispatch": "brief",
+	"instruct_worker": "message", "worker_cancel": "message", "answer_decision": "message",
 	"scan_summary": "scan", "scan_query": "scan", "scan_compare": "scan", "scan_list": "scan", "scan_pack": "scan",
 }
 

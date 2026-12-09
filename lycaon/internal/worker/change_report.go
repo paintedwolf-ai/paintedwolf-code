@@ -115,11 +115,15 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 			return "", err
 		}
 		result := map[string]any{}
+		outcome := "canceled"
 		cancel := func(ctx context.Context, jobID string) error {
 			captureWorkerSubject(tctx, deps.Cancel.Queue, jobID)
 			out, err := deps.Cancel.CancelForSession(ctx, tctx.Identity.SessionID, jobID, reason)
 			if err != nil {
 				return err
+			}
+			if !out.Status.IsTerminal() {
+				outcome = "cancellation_requested"
 			}
 			result["status"], result["change_report"], result["result"] = out.Status, out.Report, out.Result
 			return nil
@@ -127,6 +131,9 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		stop, err := deps.Workers.Stop(ctx, coordinatorActor(tctx), op, name, reason, cancel)
 		if err != nil {
 			return "", workerToolReject("worker_cancel", name, "", err)
+		}
+		if tctx.Effects.Out != nil {
+			tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: outcome})
 		}
 		result["worker"] = stop.Worker
 		if stop.Withdrawn {

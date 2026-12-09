@@ -26,7 +26,8 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 	if err != nil {
 		return page, err
 	}
-	page.Messages = messageview.TranscriptMessages(m.Streams.StampMessages(id, page.Messages))
+	stamped := m.Streams.StampMessages(id, page.Messages)
+	page.Messages = messageview.TranscriptMessagesWithOrigins(stamped, m.missingCallOrigins(ctx, id, stamped))
 	page, err = messageview.BoundTranscriptPage(page, q.After != nil, func(ord int64) (string, error) {
 		return store.MessagePages.Encode(pagecursor.Scope(id), store.MessagePosition{Ord: ord})
 	})
@@ -34,6 +35,41 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 		return page, err
 	}
 	return m.withPageTurnFacts(ctx, page)
+}
+
+// missingCallOrigins resolves the owning assistant message's origin for any
+// tool result whose call sits on an earlier transcript page in one batched query.
+func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs []api.Message) map[string]api.MessageOrigin {
+	if m == nil || m.transcriptStore == nil || len(msgs) == 0 {
+		return nil
+	}
+	present := make(map[string]bool)
+	for _, msg := range msgs {
+		if msg.Role == api.MessageRoleAssistant && msg.ID != "" {
+			present[msg.ID] = true
+		}
+	}
+	var missing []string
+	seen := make(map[string]bool)
+	for _, msg := range msgs {
+		if msg.ToolResult == nil {
+			continue
+		}
+		assistantID := msg.ToolResult.AssistantMessageID
+		if assistantID == "" || present[assistantID] || seen[assistantID] {
+			continue
+		}
+		seen[assistantID] = true
+		missing = append(missing, assistantID)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	origins, err := m.transcriptStore.MessageOrigins(ctx, sessionID, missing)
+	if err != nil {
+		return nil
+	}
+	return origins
 }
 
 // withPageTurnFacts keeps the clocks and receipts of the turns the bounded page

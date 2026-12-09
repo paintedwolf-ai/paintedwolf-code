@@ -77,12 +77,24 @@ func (m *Cards) Ensure(ctx context.Context, parentID string, in WorkerDispatchRo
 	if _, ok := EnqueuedTaskToolMessageForJob(msgs, jobID); ok {
 		return nil
 	}
-	if assistantOwnsToolCall(msgs, in.ToolCallID) {
-		return nil
-	}
 	pair, err := workerDispatchPairFrom(in)
 	if err != nil {
 		return err
+	}
+	if assistantID, call, ok := owningAssistantToolCall(msgs, in.ToolCallID); ok {
+		toolMsg := pair.Tool
+		if toolMsg.ToolResult != nil {
+			tr := *toolMsg.ToolResult
+			tr.AssistantMessageID = assistantID
+			if name := strings.TrimSpace(call.Name); name != "" && guidance.StartsWorkerRound(name) {
+				tr.Tool = name
+			}
+			if len(call.Args) > 0 {
+				tr.ToolArgs = call.Args
+			}
+			toolMsg.ToolResult = &tr
+		}
+		return m.transcript.Append(ctx, parentID, toolMsg)
 	}
 	return m.transcript.Append(ctx, parentID, pair.Assistant, pair.Tool)
 }
@@ -299,10 +311,10 @@ func EnqueuedTaskToolMessageForJob(msgs []api.Message, jobID string) (*api.Messa
 	return nil, false
 }
 
-func assistantOwnsToolCall(msgs []api.Message, toolCallID string) bool {
+func owningAssistantToolCall(msgs []api.Message, toolCallID string) (string, api.ToolCall, bool) {
 	toolCallID = strings.TrimSpace(toolCallID)
 	if toolCallID == "" {
-		return false
+		return "", api.ToolCall{}, false
 	}
 	for i := range msgs {
 		if msgs[i].Role != api.MessageRoleAssistant {
@@ -310,11 +322,11 @@ func assistantOwnsToolCall(msgs []api.Message, toolCallID string) bool {
 		}
 		for _, call := range msgs[i].ToolCalls {
 			if strings.TrimSpace(call.ID) == toolCallID {
-				return true
+				return msgs[i].ID, call, true
 			}
 		}
 	}
-	return false
+	return "", api.ToolCall{}, false
 }
 
 // isRoundDispatchRow reports a tool result that started a worker round: a
