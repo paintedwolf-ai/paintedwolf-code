@@ -66,14 +66,18 @@ func TestHistoryBusyProjectsFollowDeclaredGroups(t *testing.T) {
 	for _, status := range api.AllWorkflowRunStatusValues() {
 		t.Run("workflow run "+string(status), func(t *testing.T) {
 			projectID, sessionID := project(t)
-			var completedAt *string
+			var completedAt, failure *string
 			if status.IsTerminal() {
 				completedAt = &now
 			}
+			if status == api.WorkflowRunStatusFailed {
+				reason := `{"code":"test_failure","message":"test failure","retryable":false}`
+				failure = &reason
+			}
 			_, err := database.ExecContext(t.Context(), `
-				INSERT INTO workflow_runs (id, session_id, project_id, workflow_id, workflow_version, status, revision, current_phase, created_at, updated_at, completed_at)
-				VALUES (?, ?, ?, 'test-workflow', '1.0.0', ?, 1, 'test-phase', ?, ?, ?)`,
-				uuid.NewString(), sessionID, projectID, string(status), now, now, completedAt)
+				INSERT INTO workflow_runs (id, session_id, project_id, workflow_id, workflow_version, status, revision, current_phase, created_at, updated_at, completed_at, failure_json)
+				VALUES (?, ?, ?, 'test-workflow', '1.0.0', ?, 1, 'test-phase', ?, ?, ?, ?)`,
+				uuid.NewString(), sessionID, projectID, string(status), now, now, completedAt, failure)
 			testutil.FailErr(t, "insert workflow run", err)
 			assertBusy(t, projectID, status.IsActive())
 		})
