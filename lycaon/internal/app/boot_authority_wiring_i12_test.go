@@ -361,17 +361,23 @@ func verifyPathGrantI12(t *testing.T, rng *rand.Rand, unsealed *settings.Deferre
 	if _, found := app.capStore.FindGrantByID(grantID); !found {
 		t.Fatalf("FindGrantByID(%s) = false", grantID)
 	}
+	// Write runtimes carry tree writes; read runtimes carry reads, a tree
+	// marked by its trailing separator.
+	runtimeEntry := canonTarget
+	if access == pathgrant.AccessRead && tree {
+		runtimeEntry += string(filepath.Separator)
+	}
 	for name, rt := range app.pathRuntimes {
-		want := (name == "SandboxWriteRoot" && access == pathgrant.AccessWrite) ||
+		want := (name == "SandboxWriteRoot" && access == pathgrant.AccessWrite && tree) ||
 			(name == "SandboxReadPath" && access == pathgrant.AccessRead)
 		if name != "SandboxWriteRoot" && name != "SandboxReadPath" {
 			t.Fatalf("unhandled discovered path runtime %q", name)
 		}
-		if got := slices.Contains(rt.SessionWriteRoots(sessionID, projectID), canonTarget); got != want {
-			t.Fatalf("%s(%s,%s) contains %q = %v, want %v", name, sessionID, projectID, canonTarget, got, want)
+		if got := slices.Contains(rt.SessionWriteRoots(sessionID, projectID), runtimeEntry); got != want {
+			t.Fatalf("%s(%s,%s) contains %q = %v, want %v", name, sessionID, projectID, runtimeEntry, got, want)
 		}
-		if slices.Contains(rt.SessionWriteRoots(otherSession, otherProject), canonTarget) {
-			t.Fatalf("%s leaked %q to (%s,%s)", name, canonTarget, otherSession, otherProject)
+		if slices.Contains(rt.SessionWriteRoots(otherSession, otherProject), runtimeEntry) {
+			t.Fatalf("%s leaked %q to (%s,%s)", name, runtimeEntry, otherSession, otherProject)
 		}
 	}
 	for name, rt := range app.grantedPaths {
@@ -393,8 +399,8 @@ func verifyPathGrantI12(t *testing.T, rng *rand.Rand, unsealed *settings.Deferre
 		t.Fatalf("FindGrantByID(%s) still true after revoke", grantID)
 	}
 	for name, rt := range app.pathRuntimes {
-		if slices.Contains(rt.SessionWriteRoots(sessionID, projectID), canonTarget) {
-			t.Fatalf("%s still contains %q after revoke", name, canonTarget)
+		if slices.Contains(rt.SessionWriteRoots(sessionID, projectID), runtimeEntry) {
+			t.Fatalf("%s still contains %q after revoke", name, runtimeEntry)
 		}
 	}
 	for name, rt := range app.grantedPaths {

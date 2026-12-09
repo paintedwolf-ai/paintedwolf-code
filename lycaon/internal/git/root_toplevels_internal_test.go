@@ -110,3 +110,19 @@ func TestRepoSetCacheKeepsOnlySettledAnswers(t *testing.T) {
 		t.Fatalf("probes for an unsettled root = %d, want 2", probe.calls)
 	}
 }
+
+// Invalidating a project re-asks git for each of its roots, and only its own.
+func TestRepoSetCacheInvalidateReprobesProjectRoots(t *testing.T) {
+	const n = 3
+	probe := &countedProbe{settled: true}
+	c, _ := probedCache(t, probe)
+	roots, other := testRoots(t, n), testRoots(t, 1)
+	c.GetOrLoad(context.Background(), "p", 1, roots)
+	c.GetOrLoad(context.Background(), "q", 1, other)
+	c.Invalidate("p")
+	c.GetOrLoad(context.Background(), "p", 1, roots)
+	c.GetOrLoad(context.Background(), "q", 1, other)
+	if want := 2*n + 1; probe.calls != want {
+		t.Fatalf("probes after invalidating p = %d, want %d", probe.calls, want)
+	}
+}

@@ -59,7 +59,9 @@ Compose observations rather than echoing a validation code. A schema rule may te
 
 Conditions use the standard's closed expression language: typed comparisons, membership, boolean logic, string builtins and declared observation functions. Absent observations take their declared zero; unknown names and type mismatches are load errors. There are no regular expressions, and chat or transcript prose is never a fact. Text matching happens only on sanctioned event sources such as detection-pack command fields, outside this layer. Observation functions have declared names, argument types and costs, and cannot read the filesystem, network, database or transcript beyond facts captured for the anchor.
 
-MCP payloads vary by provider, so device bindings project registered call and result fields into a small generic fact set (identity, success, declared error code, subject, resource). Bindings read fields, never prose, and the facts grant nothing. Content-safety anchors publish per-segment role, origin, authority and trust facts; a rule may act on where content came from but cannot scan it to decide whether it "looks like instructions".
+MCP payloads vary by provider, so device bindings project registered call and result fields into a small generic fact set (identity, success, declared error code, subject, resource). Bindings read fields, never prose, and the facts grant nothing. Content-safety anchors publish one entry per segment, in segment order (`paintedwolf.content_roles`, `paintedwolf.content_origins`, `paintedwolf.content_authorities`, `paintedwolf.content_trust_tiers`, `paintedwolf.content_sources`), with `paintedwolf.content_segment_count`; a rule may act on where content came from but cannot scan it to decide whether it "looks like instructions".
+
+`paintedwolf.tool_arg_string`, `paintedwolf.tool_arg_int` and `paintedwolf.tool_arg_bool` read one tool argument by name with that type and return the type's zero value when the argument is absent or holds another type.
 
 ## Effects
 

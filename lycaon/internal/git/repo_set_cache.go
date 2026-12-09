@@ -167,7 +167,8 @@ func (c *RepoSetCache) GetOrLoad(ctx context.Context, projectID string, rootsGen
 	return v.([]RepoRef)
 }
 
-// Invalidate drops the cached set for projectID so the next GetOrLoad re-probes.
+// Invalidate drops the cached set and each root's settled repository for
+// projectID so the next GetOrLoad re-probes.
 func (c *RepoSetCache) Invalidate(projectID string) {
 	if c == nil {
 		return
@@ -180,6 +181,11 @@ func (c *RepoSetCache) Invalidate(projectID string) {
 	for key := range c.entries {
 		if key.projectID == projectID {
 			delete(c.entries, key)
+		}
+	}
+	for key := range c.toplevels {
+		if key.projectID == projectID {
+			delete(c.toplevels, key)
 		}
 	}
 	c.mu.Unlock()

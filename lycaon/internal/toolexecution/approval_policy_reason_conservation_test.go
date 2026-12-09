@@ -284,7 +284,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 		registry,
 		"ua06",
 	)
-	directIPRT := approvalstate.NewDirectIPCapabilityRuntime()
+	directIPRT := approvalstate.NewDirectIPCapabilityRuntime(approvalGate)
 	writeRootRT := approvalstate.NewSandboxPathGrantRuntime()
 	writeRootRT.SetPathGrantsSource(approvalGate.PathGrants, pathgrant.AccessWrite)
 	readPathRT := approvalstate.NewSandboxPathGrantRuntime()
