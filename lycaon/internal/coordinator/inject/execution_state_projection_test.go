@@ -457,7 +457,7 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 		digest:  "heredoc-2",
 		status:  api.InvocationStatusCompleted,
 		verdict: api.SourceVerdictPassed,
-		args:    map[string]any{"command": heredoc + "\n"},
+		args:    map[string]any{"command": heredoc},
 	})
 	oversizeRetry.ToolResult.CommandProgram = &api.CommandProgramReceipt{
 		ID:              "prog-3",
