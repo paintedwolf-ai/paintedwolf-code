@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/modelstore"
@@ -64,42 +63,6 @@ func (r *registryCatalog) projectLocalRuntime(in []api.ProviderMeta) []api.Provi
 		}
 	}
 	return out
-}
-
-// WithCoordinatorPreparation covers only an already-routed local foreground
-// request. Resolve worker pools at their normal dispatch point.
-func (s *Service) WithCoordinatorPreparation(ctx context.Context, sess *api.Session, roots []string) context.Context {
-	if modelcall.HasResidentPreparation(ctx) {
-		return ctx
-	}
-	if s == nil || s.Registry == nil || s.Registry.localRuntime == nil || s.Router == nil || sess == nil ||
-		sess.ParentSessionID != "" || MockOnlyFromEnv() || ManualOnlyFromEnv() || s.Preparation != nil {
-		return ctx
-	}
-	model, current := s.Router.WithOverlayRoots(roots).residentCoordinatorRoute(ctx, sess)
-	if current == nil {
-		return ctx
-	}
-	release := s.Registry.localRuntime.RetainForPreparation(ctx, model, current)
-	if release == nil {
-		return ctx
-	}
-	return modelcall.WithResidentPreparation(ctx, release)
-}
-
-func (router *StaticModelRouter) residentCoordinatorRoute(ctx context.Context, sess *api.Session) (string, func(context.Context) bool) {
-	route := api.Session{ProviderID: sess.ProviderID, Model: sess.Model}
-	selected, err := router.ResolveSession(ctx, &route)
-	if err != nil || selected == nil || selected.ProviderID != IncludedProviderID {
-		return "", nil
-	}
-	// During an idle check the runtime validates the installed revision itself.
-	// Recheck the live role policy without reentering discovery under its gate.
-	checkRouter := router.WithLocalDefault(func(context.Context) string { return selected.Model })
-	return selected.Model, func(check context.Context) bool {
-		now, err := checkRouter.ResolveSession(check, &route)
-		return err == nil && now != nil && now.ProviderID == selected.ProviderID && now.Model == selected.Model
-	}
 }
 
 // ErrNotBundledRuntime refuses a local runtime operation on a provider whose

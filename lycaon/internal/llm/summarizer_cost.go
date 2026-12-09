@@ -95,7 +95,6 @@ func (r *RegistrySummarizer) completeUtility(ctx context.Context, p modelcall.Pr
 		return nil, ErrLiteUnavailable
 	}
 	adm := r.newUtilityAdmission(p, class)
-	ctx = modelcall.WithoutResidentPreparation(ctx)
 	attempt := r.beginUtilityCall(ctx, p, model)
 	defer attempt.close()
 	callID, occupy := r.beginLaneCall(ctx, attempt.callID, attempt.provider, model)
