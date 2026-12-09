@@ -66,9 +66,8 @@ func SetHumanApprovalBlueprintPath(vars map[string]any, path string) map[string]
 	})
 }
 
-// StampHumanApprovalPhase records the active approval binding and the phase
-// that declares it.
-func StampHumanApprovalPhase(vars map[string]any, phaseID string, cfg *workflowdef.HumanApprovalConfig, runBlueprintPath string) map[string]any {
+// StampHumanApprovalPhase records the active approval binding.
+func StampHumanApprovalPhase(vars map[string]any, cfg *workflowdef.HumanApprovalConfig, runBlueprintPath string) map[string]any {
 	if cfg == nil {
 		return vars
 	}
@@ -78,8 +77,7 @@ func StampHumanApprovalPhase(vars map[string]any, phaseID string, cfg *workflowd
 	}
 	vars = ClearHumanApprovalHash(vars)
 	vars = approvalWrite(vars, func(vars map[string]any) map[string]any {
-		vars = SetHostVar(vars, "human_approval.active", true)
-		return SetHostVar(vars, conditions.HumanApprovalPhaseVar, strings.TrimSpace(phaseID))
+		return SetHostVar(vars, "human_approval.active", true)
 	})
 	if path == "" {
 		return vars

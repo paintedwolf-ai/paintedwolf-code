@@ -603,6 +603,7 @@ components:
       - approved
       - building
       - rejected
+      - unknown
     BlueprintMeta:
       x-go-generate: true
       type: object
@@ -633,7 +634,9 @@ components:
           description: >-
             Card chrome state. `rejected` is the terminal record for a run that
             ended with the blueprint still a draft — the human answered no, or the
-            run was superseded; status carries which.
+            run was superseded; status carries which. `unknown` is a run on a
+            phase that declares no role, such as a run pinned to a workflow
+            version from before roles were declared.
           $ref: "#/components/schemas/BlueprintCardPhase"
         phase_label:
           type: string

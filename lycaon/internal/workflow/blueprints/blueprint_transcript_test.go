@@ -77,7 +77,7 @@ func TestTriggerPhaseEnterSyncsBlueprintApprovalTranscriptForAnyPhaseName(t *tes
 	}
 	run.CurrentPhase = approvalPhase.ID
 	testutil.FailErr(t, "Store.Update select phase", mgr.Store.State.Update(ctx, run))
-	vars := runstate.SetHumanApprovalReady(runstate.StampHumanApprovalPhase(nil, approvalPhase.ID, approvalPhase.HumanApproval, run.BlueprintPath), true)
+	vars := runstate.SetHumanApprovalReady(runstate.StampHumanApprovalPhase(nil, approvalPhase.HumanApproval, run.BlueprintPath), true)
 	testutil.FailErr(t, "Store.UpdateVars approval ready", mgr.Store.State.UpdateVars(ctx, run, projectDir, vars))
 
 	mgr.Phases.Entries.Trigger(ctx, run, projectDir, approvalPhase)

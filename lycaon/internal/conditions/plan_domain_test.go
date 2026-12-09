@@ -140,10 +140,11 @@ func TestPlanAwaitingApproval(t *testing.T) {
 	})
 	testutil.FailErr(t, "build conditions registry", err)
 	ok, err := reg.Evaluate("plan_awaiting_approval", conditions.EvalContext{
-		BlueprintPath: "p1",
-		Phase:         "approve",
+		BlueprintPath:              "p1",
+		Phase:                      "approve",
+		PhaseDeclaresHumanApproval: true,
 		Vars: map[string]any{
-			"human_approval": map[string]any{"active": true, "phase": "approve"},
+			"human_approval": map[string]any{"active": true},
 		},
 	})
 	if err != nil || !ok {
@@ -159,13 +160,35 @@ func TestPlanAwaitingApprovalWithoutTasksMarker(t *testing.T) {
 	})
 	testutil.FailErr(t, "build conditions registry", err)
 	ok, err := reg.Evaluate("plan_awaiting_approval", conditions.EvalContext{
-		BlueprintPath: "p1",
-		Phase:         "approve",
+		BlueprintPath:              "p1",
+		Phase:                      "approve",
+		PhaseDeclaresHumanApproval: true,
 		Vars: map[string]any{
-			"human_approval": map[string]any{"active": true, "phase": "approve"},
+			"human_approval": map[string]any{"active": true},
 		},
 	})
 	if err != nil || !ok {
 		t.Fatalf("plan_awaiting_approval stub-only = %v err=%v", ok, err)
+	}
+}
+
+// The approval belongs to whichever phase the run's manifest declares it on:
+// a run saved while waiting needs no record of that phase, and the same vars
+// on a phase without a human_approval declaration are not awaiting.
+func TestPlanAwaitingApprovalFollowsThePhaseDeclaration(t *testing.T) {
+	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
+	testutil.FailErr(t, "build conditions registry", err)
+	vars := map[string]any{"human_approval": map[string]any{"active": true, "ready": true, "blueprint_path": "p1"}}
+	for _, declares := range []bool{true, false} {
+		ok, err := reg.Evaluate("plan_awaiting_approval", conditions.EvalContext{
+			BlueprintPath:              "p1",
+			Phase:                      "sign_off",
+			PhaseDeclaresHumanApproval: declares,
+			Vars:                       vars,
+		})
+		testutil.FailErr(t, "evaluate plan_awaiting_approval", err)
+		if ok != declares {
+			t.Fatalf("phase declares human_approval=%v: plan_awaiting_approval=%v", declares, ok)
+		}
 	}
 }
