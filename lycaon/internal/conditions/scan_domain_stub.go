@@ -29,21 +29,7 @@ func noCriticalFindings(deps CoreDeps, ec EvalContext) (bool, error) {
 	if scan.Status != api.CodeScanStatusComplete {
 		return false, nil
 	}
-	return !scanHasFindingAtOrAboveLevel(scan, minLevelFromEvalContext(ec)), nil
-}
-
-func minLevelFromEvalContext(ec EvalContext) api.FindingLevel {
-	if ec.Vars != nil {
-		if raw, ok := ec.Vars["min_level"].(string); ok && strings.TrimSpace(raw) != "" {
-			return api.ParseFindingLevel(raw)
-		}
-		if args, ok := ec.Vars["args"].(map[string]any); ok {
-			if raw, ok := args["min_level"].(string); ok && strings.TrimSpace(raw) != "" {
-				return api.ParseFindingLevel(raw)
-			}
-		}
-	}
-	return api.FindingLevelHigh
+	return !scanHasFindingAtOrAboveLevel(scan, api.FindingLevelHigh), nil
 }
 
 func scanHasFindingAtOrAboveLevel(scan *api.CodeScan, floor api.FindingLevel) bool {
@@ -52,7 +38,7 @@ func scanHasFindingAtOrAboveLevel(scan *api.CodeScan, floor api.FindingLevel) bo
 	}
 	if scan.FindingsByLevel != nil {
 		for level, count := range scan.FindingsByLevel {
-			if count > 0 && api.FindingLevelAtOrAbove(api.ParseFindingLevel(level), floor) {
+			if count > 0 && api.FindingLevelAtOrAbove(api.FindingLevel(level), floor) {
 				return true
 			}
 		}

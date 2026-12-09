@@ -180,7 +180,7 @@ describe("tool-part-model", () => {
       tool_result: {
         content: '{"board_chars":0}',
         outcome: "completed",
-        codes: ["BOARD_EMPTY_SKIP_TO_VERIFY"],
+        codes: ["REPO_MAP_EMPTY"],
         ui_visibility: "benign",
       },
       created_at: new Date().toISOString(),

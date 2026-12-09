@@ -113,7 +113,7 @@ The vet posture's read-only boundary is not a rule. A vet turn resolves to an `o
 
 ## Completion tool banners
 
-After completed host tool invocations, post-tool guidance may append `>>> Tool feedback` blocks to tool output. Codes include `SPEC_POSTURE_PROGRESS`, `SANDBOX_*` recovery (OAR `tool.post_invoke`), `VERIFY_UNVERIFIABLE`, `EDITORCONFIG_MISMATCH`, `DOOM_LOOP_REPEAT_WARN`, `BOARD_EMPTY_SKIP_TO_VERIFY`, and `WORKFLOW_GATE_BLOCKED`. The same branch-on-`Code:` rule applies. Catalog and dedup rules: [`agent-tool-feedback.md`](agent-tool-feedback.md).
+After completed host tool invocations, post-tool guidance may append `>>> Tool feedback` blocks to tool output. Codes include `SPEC_POSTURE_PROGRESS`, `SANDBOX_*` recovery (OAR `tool.post_invoke`), `VERIFY_UNVERIFIABLE`, `EDITORCONFIG_MISMATCH`, `DOOM_LOOP_REPEAT_WARN`, and `WORKFLOW_GATE_BLOCKED`. The same branch-on-`Code:` rule applies. Catalog and dedup rules: [`agent-tool-feedback.md`](agent-tool-feedback.md).
 
 Hints with `emit: banner` (for example `BANNER_TASK_QUEUED`, `BANNER_WORKER_INFLIGHT_ROSTER`) are informational and never block execution. Read them before proceeding.
 

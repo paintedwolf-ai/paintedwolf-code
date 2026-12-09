@@ -10,6 +10,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
@@ -228,9 +229,9 @@ var contributesKinds = []struct {
 	one, many string
 	counted   bool
 }{
-	{root: extpacks.ThemesKindRoot, one: "Theme", many: "themes"},
-	{root: extpacks.CommandsKindRoot, one: "command", many: "commands", counted: true},
-	{root: extpacks.KeybindingsKindRoot, one: "shortcut", many: "shortcuts", counted: true},
+	{root: contribution.KindTheme.UnitRoot(), one: "Theme", many: "themes"},
+	{root: contribution.KindCommand.UnitRoot(), one: "command", many: "commands", counted: true},
+	{root: contribution.KindKeybinding.UnitRoot(), one: "shortcut", many: "shortcuts", counted: true},
 	{root: extpacks.WorkflowsKindRoot, one: "Workflow", many: "workflows"},
 	{root: extpacks.AgentsKindRoot, one: "agent", many: "agents"},
 }

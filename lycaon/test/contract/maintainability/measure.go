@@ -197,6 +197,7 @@ func measureTree(ctx context.Context, files *workingTree, src source) (map[int]b
 	var visit func(*gotreesitter.Node) error
 	visit = func(node *gotreesitter.Node) error {
 		kind := node.Type(language)
+		// These node kinds are the size-budget measurement contract, kept apart from tsparse.NodeTextKind.
 		if kind == "comment" || kind == "line_comment" || kind == "block_comment" || kind == "hash_bang_line" {
 			return nil
 		}
