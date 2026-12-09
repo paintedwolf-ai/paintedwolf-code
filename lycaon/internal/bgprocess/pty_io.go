@@ -1,6 +1,7 @@
 package bgprocess
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -69,7 +70,7 @@ func (r *Terminal) ReadPTY(sessionID, handle string, opts PTYReadOpts) (PTYReadR
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(ptyReadPoll)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("bgprocess.Terminal.ReadPTY", ptyReadPoll)
+	tick := workcount.StartPoll(context.Background(), "bgprocess.Terminal.ReadPTY", ptyReadPoll)
 	defer tick.Stop()
 
 	r.jobs.mu.Lock()

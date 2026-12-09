@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // Each entry that runs counts once, failed or not; an entry blocked by a failed
@@ -28,5 +29,20 @@ func TestRunCountsStartupTasksThatRan(t *testing.T) {
 		if got := startupTasks.Count(name) - before[name]; got != runs {
 			t.Fatalf("%s counted %d runs, want %d", name, got, runs)
 		}
+	}
+}
+
+// Recovery entries wait and poll under the startup operation.
+func TestRunLabelsEntriesWithTheStartupOperation(t *testing.T) {
+	r := New()
+	var operation string
+	testutil.FailErr(t, "register entry", r.Register(journal("work-count-labelled", nil, func(ctx context.Context) error {
+		operation = workcount.OperationOf(ctx)
+		return nil
+	})))
+	_, err := r.Run(context.Background(), PhaseBuild)
+	testutil.FailErr(t, "run build phase", err)
+	if operation != startupOperation {
+		t.Fatalf("an entry ran under %q, want %q", operation, startupOperation)
 	}
 }

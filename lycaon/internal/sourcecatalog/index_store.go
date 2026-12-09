@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // indexSchema stores admitted paths for file queries. Secondary indexes use
@@ -178,7 +179,7 @@ func hiddenIndexPath(rel string) bool {
 }
 
 func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root) (*indexStore, error) {
-	c.treeLifecycle.RLock()
+	workcount.RLockCounted(ctx, &c.treeLifecycle)
 	defer c.treeLifecycle.RUnlock()
 	cleaned, err := cleanRoots([]Root{root})
 	if err != nil {
@@ -193,7 +194,7 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 		return nil, err
 	}
 	key := "index\x00" + rootKey(projectID, root)
-	c.mu.Lock()
+	workcount.LockCounted(ctx, &c.mu)
 	defer c.mu.Unlock()
 	if c.trees == nil {
 		c.trees = make(map[string]projectionStore)

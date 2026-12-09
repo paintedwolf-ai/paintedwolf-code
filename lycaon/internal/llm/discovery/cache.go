@@ -94,7 +94,10 @@ func (c *Cache) Load(ctx context.Context, key string, fetch func(context.Context
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	flight := c.start(ctx, key, fetch)
+	flight, fetching := c.start(ctx, key, fetch)
+	if fetching {
+		workcount.Waited(ctx, workcount.WaitDiscoveryFetch)
+	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -106,37 +109,39 @@ func (c *Cache) Load(ctx context.Context, key string, fetch func(context.Context
 // Refresh starts at most one bounded request and returns immediately.
 func (c *Cache) Refresh(ctx context.Context, key string, fetch func(context.Context) ([]modelinfo.Entry, error)) {
 	if ctx.Err() == nil {
-		c.start(ctx, key, fetch)
+		_, _ = c.start(ctx, key, fetch)
 	}
 }
 
-func (c *Cache) start(ctx context.Context, key string, fetch func(context.Context) ([]modelinfo.Entry, error)) *discoveryFlight {
+// start reports whether the returned flight is a fetch still running, which
+// a caller then waits on.
+func (c *Cache) start(ctx context.Context, key string, fetch func(context.Context) ([]modelinfo.Entry, error)) (*discoveryFlight, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return completedDiscovery(nil, context.Canceled)
+		return completedDiscovery(nil, context.Canceled), false
 	}
 	provider, _, _ := strings.Cut(key, "\x00")
 	if entry, ok := c.entries[key]; ok && c.now().Sub(entry.fetched) <= CacheTTL {
 		discoveryCacheHits.Inc(provider)
 		if entry.err != nil {
-			return completedDiscovery(nil, entry.err)
+			return completedDiscovery(nil, entry.err), false
 		}
-		return completedDiscovery(entry.models, nil)
+		return completedDiscovery(entry.models, nil), false
 	}
 	if flight := c.flights[key]; flight != nil {
 		discoveryJoins.Inc(provider)
-		return flight
+		return flight, true
 	}
 	discoveryFetches.Inc(provider)
 	// Discovery has provider-specific network deadlines. The cache owns its
 	// lifetime so a prompt's cancellation cannot strand another caller's refresh.
-	workCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	workCtx, cancel := context.WithCancel(workcount.Detached(context.WithoutCancel(ctx)))
 	flight := &discoveryFlight{done: make(chan struct{}), cancel: cancel}
 	c.flights[key] = flight
 	c.workers.Add(1)
 	go c.fetch(workCtx, key, flight, fetch)
-	return flight
+	return flight, true
 }
 
 func completedDiscovery(models []modelinfo.Entry, err error) *discoveryFlight {

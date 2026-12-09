@@ -61,7 +61,7 @@ func Acquire(ctx context.Context, root string) (func(), error) {
 	}
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("editoroutbox.Acquire", 25*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "editoroutbox.Acquire", 25*time.Millisecond)
 	defer tick.Stop()
 	for {
 		if contextErr := ctx.Err(); contextErr != nil {

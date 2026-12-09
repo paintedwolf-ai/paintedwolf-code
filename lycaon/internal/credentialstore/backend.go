@@ -1,6 +1,7 @@
 package credentialstore
 
 import (
+	"context"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const fileMode = 0o600
@@ -258,6 +260,7 @@ func (v *vaultFile) withExclusiveLock(fn func() error) error {
 		if time.Now().After(deadline) {
 			return errors.New("lock credential vault: timed out")
 		}
+		workcount.Polled(context.Background(), "credentialstore.vaultFile.withExclusiveLock")
 		time.Sleep(10 * time.Millisecond)
 	}
 }

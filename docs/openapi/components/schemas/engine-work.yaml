@@ -71,9 +71,17 @@ components:
             `background_runner_starts` and `background_runner_attempts` by
             task name; and `model_discovery_fetches`,
             `model_discovery_cache_hits`, `model_discovery_joins` and
-            `model_discovery_errors` by provider ID; and
+            `model_discovery_errors` by provider ID;
             `store_statements_by_loop` by periodic loop name, counting store
-            statements run under that loop.
+            statements run under that loop; `blocking_waits` by
+            `<operation>.<kind>`, counting each time a caller found a resource
+            or condition unavailable and blocked, with kinds `lease`, `lock`,
+            `catalog_readiness`, `watcher_settle` and `discovery_fetch`; and
+            `poll_iterations` by `<operation>.<loop>`, counting each recheck
+            after a sleep in a loop waiting on a condition. The operation is
+            the API operation ID of the request that waited, `startup` for
+            recovery work while the engine starts, `prompt_run` for a session
+            turn, or `background` for work outside any operation.
           type: object
           additionalProperties:
             type: object
@@ -86,14 +94,16 @@ components:
             Current amounts by family, then by name: `runtime` (goroutines),
             `periodic_period_ms` (each periodic loop's shortest declared
             period), `periodic_peak_instances` (each periodic loop's peak
-            number of concurrent instances) and `periodic_statements_per_wake`
+            number of concurrent instances), `periodic_statements_per_wake`
             (the fixed store statements each periodic loop declares one wake
-            runs when it finds no work, zero when it declares none) and
+            runs when it finds no work, zero when it declares none),
             `broker_capacity` (the host admission broker's configured capacity:
             each resource's total under its name, the share background
             requests compete for under `<resource>.background` where an
             interactive reserve holds some back, and each lane's bound under
-            `<resource>.per_lane` where lanes are bounded).
+            `<resource>.per_lane` where lanes are bounded) and
+            `declared_waits` (by `<operation>.<kind>`, the most blocking waits
+            of that kind one run of the operation makes by design).
           type: object
           additionalProperties:
             type: object

@@ -279,7 +279,7 @@ func acquirePromoteFileLock(ctx context.Context, dataDir string) (*promoteFileLo
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("worker.acquirePromoteFileLock", 10*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "worker.acquirePromoteFileLock", 10*time.Millisecond)
 	defer tick.Stop()
 	for {
 		held, lockErr := filelock.TryExclusive(file)
