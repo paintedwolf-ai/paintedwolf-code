@@ -12,7 +12,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
 
-func cancelRegistrationTx(ctx context.Context, tx *sql.Tx, reg Registration, outcome TerminalOutcome, now time.Time) (CancelReceipt, []wokeLease, error) {
+func cancelRegistrationTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, outcome TerminalOutcome, now time.Time) (CancelReceipt, []wokeLease, error) {
 	if reg.Lifecycle.FinalReceiptID != "" {
 		var saved string
 		err := tx.QueryRowContext(ctx,
@@ -103,7 +103,7 @@ func cancelRegistrationTx(ctx context.Context, tx *sql.Tx, reg Registration, out
 		return CancelReceipt{}, nil, err
 	}
 
-	woke, err := settleSelectedLeasesForWatchTx(ctx, tx, reg.WatchID, now)
+	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, reg.WatchID, now)
 	if err != nil {
 		return CancelReceipt{}, nil, err
 	}
@@ -155,7 +155,7 @@ func expireWatch(ctx context.Context, s *Store, watchID string, now time.Time) e
 		return err
 	}
 	publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
-	woke, err := settleSelectedLeasesForWatchTx(ctx, tx, reg.WatchID, now)
+	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, reg.WatchID, now)
 	if err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 		if reg.Lifecycle.State != StateLive {
 			continue
 		}
-		_, woke, cErr := cancelRegistrationTx(ctx, tx, reg, OutcomeCanceled, now)
+		_, woke, cErr := cancelRegistrationTx(ctx, s, tx, reg, OutcomeCanceled, now)
 		if cErr != nil {
 			return cErr
 		}
@@ -262,7 +262,7 @@ func settleDueLease(ctx context.Context, s *Store, leaseID string, now time.Time
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	owner := Owner{ProjectID: projectID, SessionID: sessionID, WorkerJobID: workerJobID}.Normalized()
 	if len(regs) > 0 {
-		res, ready, err := claimSelectedImmediateTx(ctx, tx, owner, regs, DestinationLease, leaseID, now)
+		res, ready, err := claimSelectedImmediateTx(ctx, s, tx, owner, regs, DestinationLease, leaseID, now)
 		if err != nil {
 			return err
 		}
@@ -366,7 +366,7 @@ func listDeliveryIDsForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) 
 
 func inspectMatchesSummaryTx(ctx context.Context, tx *sql.Tx, watchID string) (*RecordedMatch, []string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT match_id, watch_id, seq, source_kind, source_occurrence_id,
-		outcome, evidence_json, COALESCE(retained_ref, ''), restricted
+		outcome, evidence_json, COALESCE(retained_ref, ''), restricted, COALESCE(receipt_handle, '')
 		FROM watch_matches WHERE watch_id = ? ORDER BY seq DESC`, watchID)
 	if err != nil {
 		return nil, nil, err
@@ -380,7 +380,7 @@ func inspectMatchesSummaryTx(ctx context.Context, tx *sql.Tx, watchID string) (*
 		var evidenceStr string
 		var restricted int
 		if err := rows.Scan(&m.MatchID, &m.WatchID, &m.Seq, &m.SourceKind, &m.OccurrenceID,
-			&m.Outcome, &evidenceStr, &m.RetainedRef, &restricted); err != nil {
+			&m.Outcome, &evidenceStr, &m.RetainedRef, &restricted, &m.ReceiptHandle); err != nil {
 			return nil, nil, err
 		}
 		m.Evidence = json.RawMessage(evidenceStr)

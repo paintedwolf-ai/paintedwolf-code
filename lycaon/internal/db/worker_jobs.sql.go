@@ -1280,6 +1280,129 @@ func (q *Queries) ListReadyWaitingWorkerJobIDs(ctx context.Context) ([]sql.NullS
 	return items, nil
 }
 
+const listSessionFamilyWorkerPage = `-- name: ListSessionFamilyWorkerPage :many
+WITH RECURSIVE family(id) AS (
+    SELECT CAST(?7 AS TEXT)
+    UNION
+    SELECT s.id
+    FROM sessions s
+    JOIN family f ON (
+        s.parent_session_id = f.id
+        OR EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.parent_session_id = f.id
+              AND j.child_session_id = s.id
+              AND j.project_id = ?1
+        )
+    )
+    WHERE s.project_id = ?1
+)
+SELECT w.id, w.project_id, w.workspace_root_id, w.workspace_path, w.workspace_key, w.delegation_id, w.leg_id, w.parent_session_id, w.source_tool_call_id, w.source_args_digest, w.child_session_id, w.workflow_run_id, w.workflow_phase, w.workflow_work_id,
+       w.execution_target, w.runner_id, w.claimed_by, w.claim_token, w.attempt, w.heartbeat_at, w.lease_expires_at,
+       w.agent_type, w.status, w.spawn_reason, w.prompt, w.brief, w.files_json, w.scope_json, w.result_json,
+       w.error, w.failure_json, w.created_at, w.started_at, w.completed_at, w.workspace_baseline_id, w.workspace_overlay_id, w.workspace_relpath, w.merge_status,
+       w.overlay_id, w.max_tool_loops, w.budget_request_json, w.tool_loops_used, w.tool_calls_used,
+       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at
+FROM worker_jobs w
+WHERE w.project_id = ?1
+  AND w.parent_session_id IN (SELECT id FROM family)
+  AND (CAST(?2 AS TEXT) = '' OR w.status = ?2)
+  AND w.created_at <= CAST(?3 AS TEXT)
+  AND (w.created_at > CAST(?4 AS TEXT)
+    OR (w.created_at = ?4 AND w.id > CAST(?5 AS TEXT)))
+ORDER BY w.created_at, w.id
+LIMIT ?6
+`
+
+type ListSessionFamilyWorkerPageParams struct {
+	ProjectID       string `json:"project_id"`
+	Status          string `json:"status"`
+	BeforeCreatedAt string `json:"before_created_at"`
+	AfterCreatedAt  string `json:"after_created_at"`
+	AfterID         string `json:"after_id"`
+	PageLimit       int64  `json:"page_limit"`
+	RootSessionID   string `json:"root_session_id"`
+}
+
+func (q *Queries) ListSessionFamilyWorkerPage(ctx context.Context, arg ListSessionFamilyWorkerPageParams) ([]WorkerJobs, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionFamilyWorkerPage,
+		arg.ProjectID,
+		arg.Status,
+		arg.BeforeCreatedAt,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.PageLimit,
+		arg.RootSessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerJobs
+	for rows.Next() {
+		var i WorkerJobs
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.WorkspaceRootID,
+			&i.WorkspacePath,
+			&i.WorkspaceKey,
+			&i.DelegationID,
+			&i.LegID,
+			&i.ParentSessionID,
+			&i.SourceToolCallID,
+			&i.SourceArgsDigest,
+			&i.ChildSessionID,
+			&i.WorkflowRunID,
+			&i.WorkflowPhase,
+			&i.WorkflowWorkID,
+			&i.ExecutionTarget,
+			&i.RunnerID,
+			&i.ClaimedBy,
+			&i.ClaimToken,
+			&i.Attempt,
+			&i.HeartbeatAt,
+			&i.LeaseExpiresAt,
+			&i.AgentType,
+			&i.Status,
+			&i.SpawnReason,
+			&i.Prompt,
+			&i.Brief,
+			&i.FilesJson,
+			&i.ScopeJson,
+			&i.ResultJson,
+			&i.Error,
+			&i.FailureJson,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.WorkspaceBaselineID,
+			&i.WorkspaceOverlayID,
+			&i.WorkspaceRelpath,
+			&i.MergeStatus,
+			&i.OverlayID,
+			&i.MaxToolLoops,
+			&i.BudgetRequestJson,
+			&i.ToolLoopsUsed,
+			&i.ToolCallsUsed,
+			&i.CancelRequestedAt,
+			&i.MergeClaimToken,
+			&i.MergeHeartbeatAt,
+			&i.MergeLeaseExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessionWorkerJobs = `-- name: ListSessionWorkerJobs :many
 WITH filter AS (SELECT CAST(?2 AS TEXT) AS statuses)
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,

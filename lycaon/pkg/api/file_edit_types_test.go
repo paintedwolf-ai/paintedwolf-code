@@ -103,3 +103,50 @@ func TestRecordFileEditBoundsFilesAndText(t *testing.T) {
 		t.Fatalf("held %d edits and omitted %d past the text bound, want 2 and 1", len(large), omitted)
 	}
 }
+
+func heldFileEditBytes(edits []api.FileEditSnapshot) int {
+	total := 0
+	for _, edit := range edits {
+		total += len(edit.After)
+		if edit.Before != nil {
+			total += len(*edit.Before)
+		}
+	}
+	return total
+}
+
+// Named boundary example: two coalescing edits to the same path that cross
+// MaxFileEditBytes by one byte must evict the coalesced edit, report not held,
+// and count the file as omitted once even if further edits arrive.
+func TestRecordFileEditCoalescingAtBoundaryEvictsAndCountsOnce(t *testing.T) {
+	halfBefore := strings.Repeat("a", api.MaxFileEditBytes/2)
+	halfAfter := strings.Repeat("b", api.MaxFileEditBytes-len(halfBefore))
+	overAfter := strings.Repeat("c", api.MaxFileEditBytes-len(halfBefore)+1)
+
+	var edits []api.FileEditSnapshot
+	var held bool
+	edits, held = api.RecordFileEdit(edits, write("boundary.txt", halfBefore, halfAfter))
+	if !held || len(edits) != 1 || heldFileEditBytes(edits) != api.MaxFileEditBytes {
+		t.Fatalf("after first edit: held=%v count=%d bytes=%d, want true, 1, %d", held, len(edits), heldFileEditBytes(edits), api.MaxFileEditBytes)
+	}
+
+	// Second edit continues the first and pushes before+after to MaxFileEditBytes+1.
+	edits, held = api.RecordFileEdit(edits, write("boundary.txt", halfAfter, overAfter))
+	if held {
+		t.Fatalf("second coalescing edit past MaxFileEditBytes was held: bytes=%d limit=%d", heldFileEditBytes(edits), api.MaxFileEditBytes)
+	}
+	if len(edits) != 0 || heldFileEditBytes(edits) != 0 {
+		t.Fatalf("coalesced overflow left %d edits (%d bytes), want 0", len(edits), heldFileEditBytes(edits))
+	}
+
+	// Reverse-order coalescing (earlier write recorded later) also enforces MaxFileEditBytes.
+	var reverse []api.FileEditSnapshot
+	reverse, held = api.RecordFileEdit(reverse, write("rev.txt", "b", "c"))
+	if !held {
+		t.Fatal("small edit not held")
+	}
+	reverse, held = api.RecordFileEdit(reverse, write("rev.txt", strings.Repeat("a", api.MaxFileEditBytes), "b"))
+	if held || len(reverse) != 0 || heldFileEditBytes(reverse) != 0 {
+		t.Fatalf("reverse coalescing overflow: held=%v len=%d bytes=%d, want false, 0, 0", held, len(reverse), heldFileEditBytes(reverse))
+	}
+}
