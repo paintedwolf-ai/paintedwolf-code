@@ -28,15 +28,7 @@ func ContactsFromLedger(ev Ledger) map[string]Contact {
 		if record.SourceTool != DialedHostSourceTool {
 			continue
 		}
-		contact := ContactNone
-		switch {
-		case strings.HasPrefix(handle, DialedHostHandlePrefix):
-			contact = ContactOwn
-		case strings.HasPrefix(handle, AuditedHostHandlePrefix):
-			contact = ContactAudited
-		case strings.HasPrefix(handle, RetrievedHostHandlePrefix):
-			contact = ContactRetrieval
-		}
+		contact := contactOfHandle(handle)
 		if h := HostKey(record.URL); h != "" && contact > out[h] {
 			out[h] = contact
 		}

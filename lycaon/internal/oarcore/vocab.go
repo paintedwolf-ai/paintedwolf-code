@@ -1,6 +1,8 @@
 // Package oarcore implements Open Agent Rules 1.0 core evaluation.
 package oarcore
 
+import "slices"
+
 // This file transcribes the vendored schemas/oar/vocabulary.yaml;
 // TestVocabularyMatchesPublished fails when the two drift.
 
@@ -225,6 +227,9 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+// Effects returns the rule effect vocabulary ([OAR-DOC-8]).
+func Effects() []string { return slices.Clone(effects) }
 
 // CoreFacts returns the core fact names and types.
 func CoreFacts() map[string]FactType {

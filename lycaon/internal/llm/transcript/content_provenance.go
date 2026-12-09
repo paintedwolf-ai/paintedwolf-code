@@ -286,12 +286,14 @@ func checkpointReceiptParts(decision api.CheckpointDecisionMeta) []api.MessageCo
 	}}
 }
 
+// ProjectContentParts renders parts as model text. Policy feedback entries are
+// host data read for retention, so the model sees only their rendered guidance.
 func ProjectContentParts(role api.MessageRole, parts []api.MessageContentPart) string {
 	var out []string
 	for _, raw := range parts {
 		part := raw
 		content := strings.TrimSpace(part.Content)
-		if content == "" {
+		if content == "" || part.Source == api.ContentSourcePolicyFeedback {
 			continue
 		}
 		if contentPartIsInstruction(part.Authority) {

@@ -10,12 +10,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const agentModeEnabledSignalID = "session.mode.agent_enabled"
+// agentEnabledMessageName names the notice in its derived message ID. Stored
+// notices carry IDs derived from it, so it never changes.
+const agentEnabledMessageName = "session.mode.agent_enabled"
 
 // AgentEnabledMessageID returns the deterministic message identity for a root
-// session's one-time Ask-to-Agent transition notice.
+// session's one-time Ask-to-Agent transition notice. Persisting the message
+// with this ID is what marks the notice delivered.
 func AgentEnabledMessageID(sessionID string) string {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(agentModeEnabledSignalID+":"+strings.TrimSpace(sessionID))).String()
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(agentEnabledMessageName+":"+strings.TrimSpace(sessionID))).String()
 }
 
 var (

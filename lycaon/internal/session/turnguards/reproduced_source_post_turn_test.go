@@ -174,7 +174,7 @@ func extractPolicyFeedbackByCode(t *testing.T, msgs []api.Message, code string) 
 	var matched []guidance.PolicyFeedback
 	for _, msg := range msgs {
 		for _, part := range msg.ContentParts {
-			if part.Source != "policy_feedback" {
+			if part.Source != api.ContentSourcePolicyFeedback {
 				continue
 			}
 			var fb guidance.PolicyFeedback
