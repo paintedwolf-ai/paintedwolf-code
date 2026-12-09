@@ -87,7 +87,11 @@ func renderGo(e EnumDef) ([]byte, error) {
 		fmt.Fprintf(&b, "\t%s,\n", name)
 	}
 	b.WriteString("}\n\n")
-	fmt.Fprintf(&b, "// %s returns every %s a current build writes, in vocab order.\n", allFn, e.Name)
+	if len(e.wireValues()) < len(e.Values) {
+		fmt.Fprintf(&b, "// %s returns every %s a current build writes, in vocab order.\n", allFn, e.Name)
+	} else {
+		fmt.Fprintf(&b, "// %s returns every %s in vocab order.\n", allFn, e.Name)
+	}
 	fmt.Fprintf(&b, "func %s() []%s {\n", allFn, e.Name)
 	fmt.Fprintf(&b, "\treturn append([]%s(nil), %s...)\n", e.Name, allVar)
 	b.WriteString("}\n")
