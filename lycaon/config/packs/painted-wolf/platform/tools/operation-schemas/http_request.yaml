@@ -1,7 +1,9 @@
 # Each argument declares x-paintedwolf-egress: whether its value leaves the host,
 # with x-paintedwolf-egress-part (head or body) and an optional
 # x-paintedwolf-egress-when sibling condition (present, equals a value, or
-# empty). Parsing removes these keys from the model's schema;
+# empty). x-paintedwolf-egress-secret-slot: true marks an egress argument a
+# guest program's request may fill with a secret reference the host resolves.
+# Parsing removes these keys from the model's schema;
 # ./task codegen:native-tool-contracts derives the request screening table in
 # internal/secretmatch from them and refuses an undeclared argument.
 tags: [network, http]
@@ -39,7 +41,7 @@ schema:
         type: object
         properties:
           name: {type: string, minLength: 1, maxLength: 128, description: Header name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head}
-          value: {type: string, maxLength: 8192, description: Header value., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head}
+          value: {type: string, maxLength: 8192, description: Header value., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-secret-slot: true}
         required: [name, value]
         additionalProperties: false
     auth:
@@ -47,20 +49,22 @@ schema:
       description: Host authorization; supports {{paintedwolf-secret:…}}. Excludes Authorization header.
       properties:
         scheme: {type: string, enum: [basic, bearer], description: basic encodes username:password; bearer sends token., x-paintedwolf-egress: false}
-        username: {type: string, maxLength: 512, description: "Basic username, no colon.", x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: basic}}
-        password: {type: string, maxLength: 8192, description: Basic password., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: basic}}
+        username: {type: string, maxLength: 512, description: "Basic username, no colon.", x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: basic}, x-paintedwolf-egress-secret-slot: true}
+        password: {type: string, maxLength: 8192, description: Basic password., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: basic}, x-paintedwolf-egress-secret-slot: true}
         token: {type: string, maxLength: 8192, description: Bearer token., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: bearer}}
       required: [scheme]
       additionalProperties: false
     body_text:
       x-paintedwolf-egress: true
       x-paintedwolf-egress-part: body
+      x-paintedwolf-egress-secret-slot: true
       type: string
       maxLength: 5242880
       description: UTF-8 request body. One body source per request.
     body_json:
       x-paintedwolf-egress: true
       x-paintedwolf-egress-part: body
+      x-paintedwolf-egress-secret-slot: true
       oneOf:
         - type: object
           additionalProperties: true
@@ -79,7 +83,7 @@ schema:
         type: object
         properties:
           name: {type: string, minLength: 1, maxLength: 256, description: Field name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body}
-          value: {type: string, maxLength: 5242880, description: "Literal field value, unencoded.", x-paintedwolf-egress: true, x-paintedwolf-egress-part: body}
+          value: {type: string, maxLength: 5242880, description: "Literal field value, unencoded.", x-paintedwolf-egress: true, x-paintedwolf-egress-part: body, x-paintedwolf-egress-secret-slot: true}
         required: [name, value]
         additionalProperties: false
     form:
