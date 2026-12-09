@@ -159,9 +159,6 @@ func (m *Summaries) completeWorkerSummary(
 		draft.hintCode = ""
 		draft.summary, draft.body = FormatWorkerDecision(draft.input.AgentType, *decisionReq)
 	}
-	if _, ok := api.ParseWorkerSummaryStatus(draft.status); !ok {
-		return "", fmt.Errorf("worker summary status %q is not a settlement status", draft.status)
-	}
 	proof := draft.proof
 	draft.report = workercompletion.EnrichWorkerCompletionReport(draft.report, proof, draft.status)
 	if decisionReq == nil {
