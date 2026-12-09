@@ -32,6 +32,8 @@ mod native {
         autoreleasepool(|_| {
             let page = open(mtm);
             page.load(&generated_spinners());
+            // A locked screen or covered window hides the page, and WebKit then composites no animation.
+            assert_eq!(page.eval("document.visibilityState"), "visible", "the test window must be on screen");
             let rects = page.spinner_rects();
             if rects.iter().any(|rect| rotation_at(&page.web, *rect, None) == SpinnerRotation::OutOfProcess) {
                 let virtual_machine = composite_layers::virtual_machine().expect("read kern.hv_vmm_present");
