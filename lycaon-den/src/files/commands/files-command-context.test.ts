@@ -9,7 +9,7 @@ import { beginFilesEditorAttach, completeFilesEditorAttach, mountedFilesEditorVi
   softDetachFilesEditor } from "../editor/files-editor-host.ts";
 import { createSourceEditorState } from "../../components/source/editor/codemirror-theme.ts";
 
-const buffer = { key: "file", rootId: "root", path: "orchard.ts", documentRevision: 7, writable: true };
+const buffer = { key: "file", kind: "text" as const, rootId: "root", path: "orchard.ts", documentRevision: 7, writable: true };
 afterEach(() => resetFilesEditorHostForTests());
 
 function attach(doc: string) {

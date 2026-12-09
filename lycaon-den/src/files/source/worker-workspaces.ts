@@ -246,15 +246,12 @@ export function clearWorkerWorkspacesForTests(): void {
   bump();
 }
 
-/** Human label for a worker workspace row or document chrome. */
+/** The host's label for a worker workspace; `fallback` names it before its descriptor arrives. */
 export function workerWorkspaceLabel(
-  descriptor: Pick<WorkerWorkspaceDescriptor, "worker_name" | "workspace_key"> | undefined,
-  fallbackName?: string,
+  descriptor: Pick<WorkerWorkspaceDescriptor, "label"> | undefined,
+  fallback?: string,
 ): string {
-  const name = descriptor?.worker_name?.trim() || fallbackName?.trim();
-  if (name) return name;
-  const key = descriptor?.workspace_key?.trim();
-  return key && key.length >= 8 ? `worker-${key.slice(0, 8)}` : "Worker";
+  return descriptor?.label.trim() || fallback?.trim() || "Worker";
 }
 
 /** Full state copy for non-ready workspace rows (aria-label, data-tip, and banner). */

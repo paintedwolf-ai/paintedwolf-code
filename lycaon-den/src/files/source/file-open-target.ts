@@ -42,14 +42,12 @@ type VerifiedLiveFileOpenTarget = {
   selectCheckout?: boolean;
 };
 
-/** True for a file from a worker's own workspace, as opposed to a project, outside or trust file. */
+/** True for a file from a worker's own workspace. Composed panes, such as a trust review's diffs, are not files. */
 export function isWorkerFileBuffer(
-  buffer: Pick<FileBuffer, "workspaceKey" | "jobId"> | null | undefined,
+  buffer: Pick<FileBuffer, "kind" | "workspaceKey" | "jobId"> | null | undefined,
 ): boolean {
-  if (!buffer) return false;
-  if (buffer.workspaceKey?.trim()) return true;
-  const jobId = buffer.jobId?.trim() ?? "";
-  return Boolean(jobId && !jobId.startsWith("trust:"));
+  if (!buffer || isComposedBufferKind(buffer.kind)) return false;
+  return Boolean(buffer.workspaceKey?.trim() || buffer.jobId?.trim());
 }
 
 type HistoricalRevisionBinding =

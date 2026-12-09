@@ -4,9 +4,10 @@ import type { ShellEditorFacts } from "../../contributions/shell-facts.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { editorSymbolTarget } from "../editor/editor-symbol-target.ts";
 import { findingOverlappingRange } from "../editor/files-editor-findings.ts";
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 
 /** Command coordinates follow the visible editor selection. */
-export function filesCommandContext(buffer: Pick<FileBuffer, "key" | "rootId" | "path" | "documentRevision" | "writable" | "language"> & Partial<Pick<FileBuffer, "workspaceKey" | "jobId">>, view: EditorView): {
+export function filesCommandContext(buffer: Pick<FileBuffer, "key" | "kind" | "rootId" | "path" | "documentRevision" | "writable" | "language"> & Partial<Pick<FileBuffer, "workspaceKey" | "jobId">>, view: EditorView): {
   facts: ShellEditorFacts;
   context: CommandInvokeContext;
 } {
@@ -17,7 +18,7 @@ export function filesCommandContext(buffer: Pick<FileBuffer, "key" | "rootId" | 
   const target = editorSymbolTarget(view.state, { source: "caret" });
   const symbol = target.kind === "symbol" ? target.symbol : null;
   const findingId = findingOverlappingRange(buffer.key, startLine, endLine)?.fingerprints.primary ?? null;
-  const isWorker = Boolean(buffer.workspaceKey || (buffer.jobId && !buffer.jobId.startsWith("trust:")));
+  const isWorker = isWorkerFileBuffer(buffer);
   return {
     facts: {
       active: true,
