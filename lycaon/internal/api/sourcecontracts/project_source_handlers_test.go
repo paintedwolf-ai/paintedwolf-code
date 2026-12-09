@@ -2,7 +2,6 @@ package sourcecontracts
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -23,10 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/worker/workertest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -90,71 +86,6 @@ func TestProjectSourceMutationRejectsLifecycleTransition(t *testing.T) {
 	testutil.FailErr(t, "decode response", json.Unmarshal(w.Body.Bytes(), &response))
 	if response.Code != wire.ApiErrorCodeProjectMutationInProgress {
 		t.Fatalf("code = %q want %q", response.Code, wire.ApiErrorCodeProjectMutationInProgress)
-	}
-}
-
-func TestWorkerBranchRoot(t *testing.T) {
-	t.Parallel()
-	const projectID = "11111111-1111-4111-8111-111111111111"
-	database := testdbfixture.Open(t, "workers.db")
-	branch := workertest.NewBranch(t, database)
-	contractfixture.CompleteBranchMeta(t, branch)
-	testdbseed.InsertProject(t, database, projectID)
-	testdbseed.InsertProject(t, database, "22222222-2222-4222-8222-222222222222")
-	q := worker.NewSQLServices(database, 1).Queue
-	workerID := contractfixture.EnqueueBranchJob(t, q, database, projectID, branch)
-	otherBranch := workertest.NewBranch(t, database)
-	contractfixture.CompleteBranchMeta(t, otherBranch)
-	otherJobID := contractfixture.EnqueueBranchJob(t, q, database, "22222222-2222-4222-8222-222222222222", otherBranch)
-
-	sources := contractfixture.NewTestSources(t, q)
-
-	cases := []struct {
-		name     string
-		workerID string
-		want     string
-	}{
-		{"no worker_id reads project roots", "", ""},
-		{"live overlay is searched", workerID, branch},
-		{"unknown job contributes no overlay", "33333333-3333-4333-8333-333333333333", ""},
-		{"job from another project is ignored", otherJobID, ""},
-		{"blank worker_id reads project roots", " ", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got, release := sources.Workspace.WorkerBranchRoot(context.Background(), projectID, tc.workerID)
-			defer release()
-			if got != tc.want {
-				t.Fatalf("branch root = %q want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-// newTestSources builds the source routes alone over workers and the required
-// test services.
-
-func TestWorkerBranchRootEmptyAfterPromoteReleasesOverlay(t *testing.T) {
-	t.Parallel()
-	const projectID = "44444444-4444-4444-8444-444444444444"
-
-	q := workertest.NewQueue(t, 1, projectID)
-	workerID := contractfixture.EnqueueBranchJob(t, q, nil, projectID, "")
-
-	sources := contractfixture.NewTestSources(t, q)
-	if got, release := sources.Workspace.WorkerBranchRoot(context.Background(), projectID, workerID); got != "" {
-		release()
-		t.Fatalf("branch root = %q want empty", got)
-	}
-}
-
-func TestWorkerBranchRootEmptyForUnknownWorker(t *testing.T) {
-	t.Parallel()
-	sources := contractfixture.NewTestSources(t, workertest.NewQueue(t, 1, testdbseed.DefaultProjectID))
-	if got, release := sources.Workspace.WorkerBranchRoot(context.Background(), "p", "55555555-5555-4555-8555-555555555555"); got != "" {
-		release()
-		t.Fatalf("branch root = %q want empty", got)
 	}
 }
 

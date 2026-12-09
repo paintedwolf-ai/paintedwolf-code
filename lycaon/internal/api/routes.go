@@ -36,6 +36,7 @@ func (s *Server) setupRoutes() {
 		s.registerV1Operation(r, operationGetChatContent, s.Admin.Prompt.Content.HandleGetChatContent)
 		s.registerV1Operation(r, operationSearchChatContent, s.Admin.Prompt.Content.HandleSearchChatContent)
 		s.registerV1Operation(r, operationResolveMessageNavigation, s.Admin.SessionAdmin.Navigation.HandleResolveMessageNavigation)
+		s.registerV1Operation(r, operationRestoreWorkerWorkspace, s.Admin.SessionAdmin.WorkerWorkspaces.HandleRestoreWorkerWorkspace)
 		s.registerV1Operation(r, operationListSessionInvocations, s.Admin.SessionAdmin.Transcript.HandleListSessionInvocations)
 		s.registerV1Operation(r, operationGetCommandProgramReceipt, s.Admin.SessionAdmin.Transcript.HandleGetCommandProgramReceipt)
 		s.registerV1Operation(r, operationGetCommandReceiptDocument, s.Admin.SessionAdmin.Transcript.HandleGetCommandReceiptDocument)

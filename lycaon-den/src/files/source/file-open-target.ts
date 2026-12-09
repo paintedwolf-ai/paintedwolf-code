@@ -33,6 +33,8 @@ type VerifiedLiveFileOpenTarget = {
   path: string;
   fileId?: string;
   workerId?: string;
+  workspaceKey?: string;
+  expectedIncarnation?: string;
   entryKind?: "file" | "folder" | "unknown";
   line?: number;
   column?: number;
@@ -441,6 +443,8 @@ export function activityFileOpenTarget(args: {
       path: loc.path,
       fileId: loc.file_id,
       workerId: loc.worker_id,
+      workspaceKey: loc.workspace_key,
+      expectedIncarnation: loc.incarnation,
       entryKind: loc.entry_kind,
       line: args.line,
       endLine: args.endLine,
@@ -467,6 +471,8 @@ export function activityFileOpenTarget(args: {
         path: loc.path,
         fileId: loc.file_id,
         workerId: loc.worker_id,
+        workspaceKey: loc.workspace_key,
+        expectedIncarnation: loc.incarnation,
         entryKind: loc.entry_kind,
         line: args.line,
         endLine: args.endLine,
@@ -742,6 +748,8 @@ export async function openVerifiedFileTarget(
         path: target.path,
         fileId: target.fileId,
         jobId: target.workerId,
+        workspaceKey: target.workspaceKey,
+        expectedIncarnation: target.expectedIncarnation,
         repoId: target.repoId,
         worktreeId: target.worktreeId,
         selectCheckout: target.selectCheckout ?? Boolean(target.worktreeId),

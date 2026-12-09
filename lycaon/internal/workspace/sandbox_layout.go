@@ -310,6 +310,9 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 		})
 		m.recordBranchViews(binding.Root, choice, view)
 		err = markSnapshotCompleteWithClaim(binding.Root, choice, view, cv, hints)
+		if err == nil {
+			m.advanceIncarnation(binding.Root)
+		}
 		parkIdleView(view)
 		return err
 	}
