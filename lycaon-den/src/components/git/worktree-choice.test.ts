@@ -218,7 +218,9 @@ describe("worktree choice per chat", () => {
     };
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
       resetWorktreeInventoryForTests();
-      const client = inventoryClient(shape);
+      const client = stubClient({
+        listGitWorktrees: vi.fn(async (_p: string, repoId: string, chatId?: string) => catalogView(shape, repoId, chatId ?? "")),
+      });
       const appStore = createAppStore();
       appStore.actions.setCurrentSession(catalogSession("chat-a"));
       const entries = shape.repos.map((r) => ({ repo_id: r.repoId, label: r.repoId, root_ids: [], available: true,
