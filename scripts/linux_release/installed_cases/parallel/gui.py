@@ -45,10 +45,9 @@ class AtspiSurface:
                     raise
 
     def fill_search(self, text: str) -> None:
-        # The query field is an editable combo box that refuses AT-SPI text replacement. The query is pasted:
-        # typing a filter value one key at a time splits it at the filter boundary ("kind:f ile").
+        # The query field is an editable combo box that refuses AT-SPI text replacement, so the query is typed.
         try:
-            self.ui.fill(self.ui.api.ROLE_COMBO_BOX, 'Search query', text, prefer_keyboard=True, paste=True)
+            self.ui.fill(self.ui.api.ROLE_COMBO_BOX, 'Search query', text, prefer_keyboard=True)
         except CaseUnavailable as error:
             focused = [[str(node.getRoleName()), (node.name or '').strip()]
                        for _, window in self.ui.windows() for node in self._showing(window)
