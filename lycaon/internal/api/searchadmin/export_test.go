@@ -119,8 +119,8 @@ func TestSearchHitsToSecurityFindingsMapsTrustAndLocation(t *testing.T) {
 	}
 }
 
-// A finding row exports the level it recorded; every other row, and any
-// value outside the level vocabulary, exports as info.
+// A finding row exports the level it recorded, or unknown outside the level
+// vocabulary; every other row exports as info.
 func TestSearchHitsToSecurityFindingsLevelFollowsRecordedLevel(t *testing.T) {
 	trusts := []string{"", "structured", "Critical", "error", "warning"}
 	for _, level := range wire.AllFindingLevelValues() {
@@ -130,8 +130,11 @@ func TestSearchHitsToSecurityFindingsLevelFollowsRecordedLevel(t *testing.T) {
 		for _, trust := range trusts {
 			got := searchHitsToSecurityFindings([]search.Hit{{HitKind: kind, Handle: "r", Path: "p", Trust: trust}})[0].Level
 			want := wire.FindingLevelInfo
-			if kind == search.HitKindFinding && slices.Contains(wire.AllFindingLevelValues(), wire.FindingLevel(trust)) {
-				want = wire.FindingLevel(trust)
+			if kind == search.HitKindFinding {
+				want = wire.FindingLevelUnknown
+				if slices.Contains(wire.AllFindingLevelValues(), wire.FindingLevel(trust)) {
+					want = wire.FindingLevel(trust)
+				}
 			}
 			if got != want {
 				t.Errorf("%s row with trust %q: level %q, want %q", kind, trust, got, want)

@@ -234,7 +234,7 @@ func emitFanoutTail(
 			continue
 		}
 		if c.Rollup {
-			n += max(c.RollupChildren, 1)
+			n += c.RollupChildren
 			sum.Defs += c.Material.Defs
 			sum.SourceFiles += c.Material.SourceFiles
 			sum.Bytes += c.Material.Bytes

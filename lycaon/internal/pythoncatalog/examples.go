@@ -207,19 +207,10 @@ func OnDemandExamples() []CapabilityExample {
 const managedRequestExample = "The environment holds the reference. Pass it to requests:\n```python\nimport os, requests\nrequests.get(url, auth=(\"admin\", os.environ[\"NAME\"]))\n```\n"
 
 // RenderPackageExamples renders concise on-demand usage examples filtered to
-// capabilities actually installed in manifest. When query is non-empty, only
-// examples matching query (by ID, distribution, stdlib module, title, or task
-// phrase) are included.
-func RenderPackageExamples(manifest ImageManifest, query string) string {
-	examples, matched := renderMatchedExamples(manifest, query)
-	if matched == 0 {
-		return "No matching on-demand examples found for the active Portable Python image.\n"
-	}
-	return examples
-}
-
-// renderMatchedExamples renders the available examples matching query and counts them.
-func renderMatchedExamples(manifest ImageManifest, query string) (string, int) {
+// capabilities actually installed in manifest, and counts them. When query is
+// non-empty, only examples matching query (by ID, distribution, stdlib module,
+// title, or task phrase) are included.
+func RenderPackageExamples(manifest ImageManifest, query string) (string, int) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	var b strings.Builder
 	matched := 0

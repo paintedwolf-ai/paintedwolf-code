@@ -190,7 +190,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 			// The query identifies a search result spanning multiple hosts.
 			tctx.Effects.Out.RetrievedFrom = strings.Join(strings.Fields(query), " ")
 			if result.RepeatSearch {
-				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(webSearchDuplicateQueryCode, map[string]any{"tool": "web_search"}, nil)
+				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(webSearchDuplicateQueryCode, map[string]any{"tool": SearchToolName}, nil)
 			}
 		}
 		return appendPeriodHint(appendSecretReceipt(ctx, string(out)), query, period), nil

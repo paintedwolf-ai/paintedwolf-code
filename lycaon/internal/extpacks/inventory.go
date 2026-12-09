@@ -276,7 +276,7 @@ func isYAMLPath(rel string) bool {
 
 func packYAMLConsumed(packID, rel string) bool {
 	rel = filepath.ToSlash(strings.TrimSpace(rel))
-	if rel == config.PackManifestName || rel == filepath.ToSlash(filepath.Join("agents", "prompts", config.PersonaContractFile)) {
+	if rel == config.PackManifestName || rel == filepath.ToSlash(filepath.Join(AgentsKindRoot, "prompts", config.PersonaContractFile)) {
 		return true
 	}
 	if strings.HasPrefix(filepath.Base(rel), "_") {
@@ -336,10 +336,10 @@ func UnitIDFor(packID, rel string) string {
 		return kindRoot + "/" + packID + ProviderSeparator + stem
 	}
 	switch kindRoot {
-	case "workflows":
+	case WorkflowsKindRoot:
 		// workflows/<id>/workflow.yaml → workflows/<id>
 		if len(parts) >= 2 && parts[len(parts)-1] == "workflow.yaml" {
-			return "workflows/" + parts[1]
+			return WorkflowUnitIDPrefix + parts[1]
 		}
 		// workflows/_templates/name.yaml → workflows/_templates/name (same for _topologies)
 		if len(parts) >= 3 && strings.HasPrefix(parts[1], "_") {
@@ -348,7 +348,7 @@ func UnitIDFor(packID, rel string) string {
 			if stem == "" || stem == leaf {
 				return ""
 			}
-			return "workflows/" + parts[1] + "/" + stem
+			return WorkflowUnitIDPrefix + parts[1] + "/" + stem
 		}
 		return ""
 	case ArchiveKindRoot:
@@ -394,7 +394,7 @@ func UnitIDFor(packID, rel string) string {
 			return ""
 		}
 		return kindRoot + "/" + packID + ProviderSeparator + stem
-	case "agents":
+	case AgentsKindRoot:
 		if strings.HasSuffix(rel, ".md") || strings.HasSuffix(rel, ".yaml") {
 			return strings.TrimSuffix(strings.TrimSuffix(rel, ".md"), ".yaml")
 		}

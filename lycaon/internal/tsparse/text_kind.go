@@ -4,7 +4,8 @@ package tsparse
 type TextKind uint8
 
 const (
-	// TextCode is executable text, and every node kind not listed below.
+	// TextCode is executable text. It is also every node kind not listed
+	// below, so an unlisted kind is never hidden as comment or literal.
 	TextCode TextKind = iota
 	// TextComment is a comment; nothing inside it executes.
 	TextComment

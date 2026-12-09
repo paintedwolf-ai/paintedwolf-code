@@ -289,7 +289,7 @@ func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp
 			matchedDists = append(matchedDists, d)
 		}
 	}
-	examples, matchedExamples := renderMatchedExamples(manifest, q)
+	examples, matchedExamples := RenderPackageExamples(manifest, q)
 	hasExamples := matchedExamples > 0
 
 	if len(matchedDists) == 0 && !hasExamples {
