@@ -5,6 +5,7 @@ import {
   expect,
   type APIRequestContext,
   type BrowserContext,
+  type Locator,
   type Page,
   type TestInfo,
 } from "@playwright/test";
@@ -83,19 +84,25 @@ async function openGitPanel(page: Page) {
   await dismissTips(page);
 }
 
-async function showRepository(page: Page, label: string) {
-  if (!(await page.getByTestId("git-strip").isVisible().catch(() => false))) await openGitPanel(page);
-  const scope = page.getByTestId("git-scope");
+/** The Git panel of the expanded Git tab; a chat may show more than one Git tab. */
+async function shownGitPanel(page: Page, label: string): Promise<Locator> {
+  const expanded = page.locator('[data-testid="tab-git"][aria-expanded="true"]');
+  if ((await expanded.count()) === 0) await page.getByTestId("tab-git").first().click();
+  await expect(expanded.first()).toBeVisible({ timeout: 20_000 });
+  const panelId = await expanded.first().getAttribute("aria-controls");
+  const panel = page.locator(`[id="${panelId}"]`);
+  const scope = panel.getByTestId("git-scope");
   await expect(scope).toBeVisible({ timeout: 20_000 });
   if (!((await scope.textContent()) ?? "").includes(label)) {
     await scope.click();
     await page.getByTestId("git-scope-item").filter({ hasText: label }).first().click();
   }
   await expect(scope).toContainText(label);
+  return panel;
 }
 
-async function setBranchMenuOpen(page: Page, open: boolean) {
-  const trigger = page.getByTestId("git-branch");
+async function setBranchMenuOpen(root: Page | Locator, open: boolean) {
+  const trigger = root.getByTestId("git-branch");
   await expect(trigger).toBeVisible({ timeout: 20_000 });
   if (((await trigger.getAttribute("aria-expanded")) === "true") !== open) {
     await trigger.click();
@@ -283,21 +290,21 @@ export async function runWorktreeInspectionQualificationJourney(args: {
     await expect(page.getByTestId("new-chat-btn")).toBeEnabled({ timeout: 30_000 });
     const chatB = await openNewChatSession(page);
     expect(chatB).not.toBe(sessionId);
-    await showRepository(page, "repo-alpha");
-    await expect(page.getByTestId("git-branch")).toContainText("main");
-    await setBranchMenuOpen(page, true);
+    let panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("main");
+    await setBranchMenuOpen(panel, true);
     await page.getByTestId("git-worktree-bind-open").click();
     await page.getByTestId("git-worktree-branch").fill("session/e2e-chat-b");
     await page.getByTestId("git-worktree-create").click();
     await expect(page.getByTestId("git-checkout-create-modal")).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.getByTestId("git-branch")).toContainText("session/e2e-chat-b", { timeout: 30_000 });
+    await expect(panel.getByTestId("git-branch")).toContainText("session/e2e-chat-b", { timeout: 30_000 });
 
     await openSessionRow(page, sessionId);
-    await showRepository(page, "repo-alpha");
-    await expect(page.getByTestId("git-branch")).toContainText("feat/worker-one", { timeout: 20_000 });
+    panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("feat/worker-one", { timeout: 20_000 });
     await openSessionRow(page, chatB);
-    await showRepository(page, "repo-alpha");
-    await expect(page.getByTestId("git-branch")).toContainText("session/e2e-chat-b", { timeout: 20_000 });
+    panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("session/e2e-chat-b", { timeout: 20_000 });
 
     await page.screenshot({ path: testInfo.outputPath("worktree-qualification-win1.png") });
     await secondWindow.screenshot({ path: testInfo.outputPath("worktree-qualification-win2.png") });
