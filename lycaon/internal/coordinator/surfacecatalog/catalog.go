@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -54,6 +55,8 @@ type Surface struct {
 	Card           Card                              `yaml:"card"`
 	Exit           ExitClass                         `yaml:"exit"`
 	RequiresAgent  bool                              `yaml:"requires_agent"`
+	// TurnClass sets request controls for turns on this surface that offer tools.
+	TurnClass turnclass.Class `yaml:"turn_class"`
 	// ProseFinish lets a turn on this surface end with grounded prose to the person.
 	ProseFinish bool `yaml:"prose_finish"`
 	// PublishesMidTurnText publishes valid text accompanying tool calls as a note.
@@ -152,6 +155,9 @@ func validate(rows map[string]Surface) (Catalog, error) {
 		}
 		if row.Exit, err = ParseExitClass(string(row.Exit)); err != nil {
 			return Catalog{}, fmt.Errorf("coordinator surface %q: %w", id, err)
+		}
+		if !turnclass.Valid(row.TurnClass) {
+			return Catalog{}, fmt.Errorf("coordinator surface %q: turn_class %q is not %v", id, row.TurnClass, turnclass.All())
 		}
 		floor := nameSet(toolcontract.ExpandFamilies(row.Floor))
 		for _, name := range row.NativeDeferred {

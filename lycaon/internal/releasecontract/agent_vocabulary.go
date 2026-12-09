@@ -3,7 +3,9 @@ package releasecontract
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"gopkg.in/yaml.v3"
@@ -88,7 +90,13 @@ func checkAgentVocabulary(release releaseSource, current releaseSource) error {
 	if err := checkContractIdentities(retired.ContentContracts, beforePublic["tools"], afterPublic["tools"], retired.Vocabularies["tools"]); err != nil {
 		return err
 	}
-	for _, kind := range []string{"tools", "workflow_terms", "anchors", "themes", "theme_keys", "virtual_roots"} {
+	kinds := slices.Sorted(maps.Keys(afterPublic))
+	for kind := range beforePublic {
+		if _, ok := afterPublic[kind]; !ok {
+			kinds = append(kinds, kind)
+		}
+	}
+	for _, kind := range kinds {
 		if err := checkVocabulary(kind, beforePublic[kind], afterPublic[kind], retired.Vocabularies[kind], nil); err != nil {
 			return err
 		}

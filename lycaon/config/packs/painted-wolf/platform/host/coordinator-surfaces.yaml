@@ -12,11 +12,14 @@
 # publishes_mid_turn_text publishes valid assistant text that accompanies tool
 # calls as a note. Elsewhere that text is private working context.
 # mode_ref selects the base coordinator prompt.
+# turn_class sets request controls for a turn that offers tools: open for
+# user-facing prose turns, orchestration for tool-driven turns.
 
 implement_routing:
   command_effects: [read_only]
   activity_label: Planning next steps
   mode_ref: implement-routing
+  turn_class: open
   card:
     label: orchestrate
     rule: No product writes this turn.
@@ -32,6 +35,7 @@ implement_dispatch:
   command_effects: [read_only]
   activity_label: Starting workers
   mode_ref: implement-dispatch
+  turn_class: orchestration
   card:
     label: orchestrate
     rule: No product writes this turn.
@@ -45,6 +49,7 @@ implement_synthesis:
   command_effects: [read_only]
   activity_label: Putting it together
   mode_ref: implement-synthesis
+  turn_class: open
   card:
     label: wrapup
     rule: One user report from receipts in this chat.
@@ -56,6 +61,7 @@ orchestrate_plan:
   command_effects: [read_only]
   activity_label: Planning worker legs
   mode_ref: workflow-orchestrate
+  turn_class: orchestration
   exit: plan
   publishes_mid_turn_text: true
   floor: [recall, command, python, web_search, fetch_url, scan_pack, scan_query, scan_summary, scan_list, scan_compare, fanout_plan, workflow_advance, ask_user, request_tools, summarize, survey_repo]
@@ -66,6 +72,7 @@ recon_reconcile:
   command_effects: [read_only]
   activity_label: Reconciling scout findings
   mode_ref: workflow-orchestrate
+  turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
   floor: [recall, command, python, command_output, command_stop, pack_board, read_findings, read_review, workflow_transition, ask_user, summarize]
@@ -76,6 +83,7 @@ implement_overlay_promote:
   command_effects: [read_only, mutation, external_exec, network_egress]
   activity_label: Combining results
   mode_ref: implement-overlay-promote
+  turn_class: orchestration
   card:
     label: integrate
     rule: Review pending results; instruct workers that need another round.
@@ -96,6 +104,7 @@ implement_overlay_review:
   command_effects: [read_only]
   activity_label: Reviewing results
   mode_ref: implement-overlay-promote
+  turn_class: orchestration
   card:
     label: integrate
     rule: Review pending results; instruct workers that need another round.
@@ -111,6 +120,7 @@ implement_investigate:
   command_effects: [read_only, mutation, external_exec, network_egress]
   activity_label: Exploring the project
   mode_ref: implement-investigate
+  turn_class: orchestration
   card:
     label: investigate
     rule: Text alongside tool calls reaches the user when valid.
@@ -183,6 +193,7 @@ implement_park:
   command_effects: [read_only]
   activity_label: Waiting for workers
   mode_ref: implement-park
+  turn_class: orchestration
   card:
     label: waiting on workers
   exit: none
@@ -195,6 +206,7 @@ workflow_compose:
   command_effects: [read_only]
   activity_label: Setting up the workflow
   mode_ref: compose
+  turn_class: orchestration
   card:
     label: compose
     rule: Author the workflow.
@@ -207,6 +219,7 @@ plan_stub:
   command_effects: [read_only, mutation]
   activity_label: Writing the plan
   mode_ref: plan-stub
+  turn_class: orchestration
   exit: plan
   publishes_mid_turn_text: true
   floor: [recall, command, python, command_output, command_stop, restore_version, update_progress, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke, ask_user]
@@ -217,6 +230,7 @@ plan_research:
   command_effects: [read_only, mutation]
   activity_label: Researching the project
   mode_ref: plan-research
+  turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
   watch_management: true
@@ -228,6 +242,7 @@ plan_approve:
   command_effects: [read_only, mutation]
   activity_label: Getting the plan ready
   mode_ref: workflow-orchestrate
+  turn_class: orchestration
   exit: plan
   publishes_mid_turn_text: true
   floor: [recall, command, python, command_output, command_stop, restore_version, update_progress, skills_read, web_search, fetch_url, secret_generate, secret_list, secret_revoke, workflow_transition]
@@ -238,6 +253,7 @@ plan_review:
   command_effects: [read_only, mutation]
   activity_label: Reviewing the plan
   mode_ref: review-adjudicate
+  turn_class: orchestration
   exit: verdict
   publishes_mid_turn_text: true
   watch_management: true
@@ -248,6 +264,7 @@ survey_execute:
   command_effects: [read_only]
   activity_label: Dispatching survey legs
   mode_ref: workflow-orchestrate
+  turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
   watch_management: true
@@ -258,6 +275,7 @@ review_adjudicate:
   command_effects: [read_only]
   activity_label: Weighing the evidence
   mode_ref: review-adjudicate
+  turn_class: orchestration
   exit: verdict
   publishes_mid_turn_text: true
   watch_management: true
@@ -269,6 +287,7 @@ decision_adjudicate:
   command_effects: [read_only, mutation]
   activity_label: Recording the decision
   mode_ref: review-adjudicate
+  turn_class: orchestration
   exit: verdict
   publishes_mid_turn_text: true
   watch_management: true
@@ -279,6 +298,7 @@ await_user:
   command_effects: [read_only]
   activity_label: Waiting for your answer
   mode_ref: await-user-input
+  turn_class: orchestration
   card:
     label: waiting for your answer
   exit: none
@@ -291,6 +311,7 @@ await_host:
   command_effects: [read_only]
   activity_label: Answering while the host works
   mode_ref: await-host
+  turn_class: orchestration
   card:
     label: host at work
     rule: Answer the person; the host moves the phase on.
@@ -303,6 +324,7 @@ plan_execute:
   command_effects: [read_only, mutation]
   activity_label: Building the changes
   mode_ref: plan-execute
+  turn_class: orchestration
   exit: none
   publishes_mid_turn_text: true
   watch_management: true
@@ -316,6 +338,7 @@ observe_investigate:
   command_effects: [read_only]
   activity_label: Inspecting the project
   mode_ref: observe-investigate
+  turn_class: orchestration
   card:
     label: investigate
     rule: Read the project and report; nothing here changes it.
@@ -357,6 +380,7 @@ observe_plan:
   command_effects: [read_only]
   activity_label: Reviewing worker legs
   mode_ref: workflow-orchestrate
+  turn_class: orchestration
   exit: plan
   publishes_mid_turn_text: true
   floor: [recall, command, python, command_output, command_stop, web_search, scan_pack, scan_query, scan_summary, scan_list, scan_compare, fanout_plan, workflow_advance, ask_user, request_tools, summarize, survey_repo]
@@ -365,6 +389,7 @@ observe_synthesis:
   command_effects: [read_only]
   activity_label: Reviewing findings
   mode_ref: implement-synthesis
+  turn_class: orchestration
   card:
     label: wrapup
     rule: One user report from receipts in this chat.

@@ -13,12 +13,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/helperprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 // helperFlag marks the confined re-exec path.
-const helperFlag = "__confine-exec"
+const helperFlag = helperprocess.ConfineExec
 
 // helperProfileFD receives the inherited profile stream.
 const (

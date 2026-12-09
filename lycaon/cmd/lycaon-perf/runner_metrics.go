@@ -35,27 +35,62 @@ func (s *runState) buildReport(resources resourceSummary) (report, error) {
 	return value, nil
 }
 
-// measuredScenarios must each report at least one latency sample.
-var measuredScenarios = []string{
-	"prompt.accept", "prompt.settle", "prompt.stream_replay", "project.create", "restart.ready",
-	"session.accept", "session.bootstrap.cold", "session.bootstrap.concurrent", "session.bootstrap.warm",
-	"session.prepare", "source.tree", "source.tree.first_page", "startup.ready",
+// Latency scenarios the runner measures.
+const (
+	scenarioPromptAccept               = "prompt.accept"
+	scenarioPromptSettle               = "prompt.settle"
+	scenarioPromptStreamReplay         = "prompt.stream_replay"
+	scenarioProjectCreate              = "project.create"
+	scenarioRestartReady               = "restart.ready"
+	scenarioSessionAccept              = "session.accept"
+	scenarioSessionBootstrapCold       = "session.bootstrap.cold"
+	scenarioSessionBootstrapConcurrent = "session.bootstrap.concurrent"
+	scenarioSessionBootstrapWarm       = "session.bootstrap.warm"
+	scenarioSessionPrepare             = "session.prepare"
+	scenarioSourceTree                 = "source.tree"
+	scenarioSourceTreeFirstPage        = "source.tree.first_page"
+	scenarioStartupReady               = "startup.ready"
+)
+
+// measuredScenario is a scenario that must report at least one latency sample.
+type measuredScenario struct {
+	name string
+	// soakOnly scenarios are measured only by a soak run.
+	soakOnly bool
+	// mockProvider scenarios need the mock model provider, which an installed
+	// engine lacks; they are another run's scope there.
+	mockProvider bool
+}
+
+var measuredScenarios = []measuredScenario{
+	{name: scenarioPromptAccept, mockProvider: true},
+	{name: scenarioPromptSettle, mockProvider: true},
+	{name: scenarioPromptStreamReplay, mockProvider: true},
+	{name: scenarioProjectCreate},
+	{name: scenarioRestartReady, soakOnly: true},
+	{name: scenarioSessionAccept},
+	{name: scenarioSessionBootstrapCold},
+	{name: scenarioSessionBootstrapConcurrent},
+	{name: scenarioSessionBootstrapWarm},
+	{name: scenarioSessionPrepare},
+	{name: scenarioSourceTree},
+	{name: scenarioSourceTreeFirstPage},
+	{name: scenarioStartupReady},
 }
 
 func evaluateBudgets(value report) []string {
 	var violations []string
-	for _, name := range measuredScenarios {
-		if _, ok := value.Metrics[name]; ok {
+	for _, scenario := range measuredScenarios {
+		if _, ok := value.Metrics[scenario.name]; ok {
 			continue
 		}
-		if name == "restart.ready" && value.SoakSeconds == 0 {
+		if scenario.soakOnly && value.SoakSeconds == 0 {
 			continue
 		}
-		// An installed engine has no mock provider, so prompts are another run's scope.
-		if value.Mode == "installed" && strings.HasPrefix(name, "prompt.") {
+		if scenario.mockProvider && value.Mode == "installed" {
 			continue
 		}
-		violations = append(violations, fmt.Sprintf("%s was not measured", name))
+		violations = append(violations, fmt.Sprintf("%s was not measured", scenario.name))
 	}
 	actual := map[string]float64{
 		"peak_rss_bytes": float64(value.Resources.PeakRSSBytes), "rss_growth_bytes": float64(value.Resources.RSSGrowthBytes),

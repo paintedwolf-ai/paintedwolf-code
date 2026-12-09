@@ -16,6 +16,10 @@ const (
 	maxDiagnosticValueDepth   = 10
 )
 
+// programEffectDetailFields are the effect detail lists whose truncation sets
+// program_effect_details_omitted.
+var programEffectDetailFields = [3]string{"program_stopped_details", "program_completed_details", "program_unknown_details"}
+
 // Order preserves effect certainty, identities and parser locations before
 // larger inventories.
 // Whole replacement observations remain data for explicit submission.
@@ -37,7 +41,7 @@ var diagnosticFields = []string{
 	"program_progress_state", "program_progress_ref", "program_progress_ref_omitted",
 	"program_progress_owner_invoked", "program_progress_execution_id", "program_progress_detail_ref",
 	"program_completed_details_retained_omitted", "program_unknown_details_retained_omitted", "program_stopped_details_omitted",
-	"program_stopped_details", "program_completed_details", "program_unknown_details",
+	programEffectDetailFields[0], programEffectDetailFields[1], programEffectDetailFields[2],
 	"action", "work_id", "question_id", "revision", "workflow_phase", "agent",
 	"env_var", "field", "field_path", "path", "expected_type", "json_malformed", "json_encoded",
 	"json_unexpected_token_at", "json_unterminated_string_at", "json_trailing_text_at",
@@ -63,7 +67,7 @@ func boundedHostDiagnostics(details map[string]any, limit int) map[string]any {
 		return nil
 	}
 	out := projectDiagnosticFields(source, limit, 0)
-	for _, name := range []string{"program_completed_details", "program_unknown_details", "program_stopped_details"} {
+	for _, name := range programEffectDetailFields {
 		rows, _ := source[name].([]any)
 		kept, _ := out[name].([]any)
 		if _, present := out["program_effect_details_omitted"]; present && len(kept) < len(rows) {

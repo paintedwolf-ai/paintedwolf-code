@@ -7,13 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
 
-// effectSteps are the drive steps that send input; their results report what
-// the page did in response.
-var effectSteps = map[string]bool{
-	"click": true, "hover": true, "drag": true, "scroll": true,
-	"fill": true, "type": true, "select": true, "press": true,
-}
-
 // actionEffect is one step's recording in the page driver.
 type actionEffect struct {
 	id       int

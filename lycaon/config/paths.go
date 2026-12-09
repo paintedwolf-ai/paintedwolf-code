@@ -109,6 +109,8 @@ const (
 	// SecretPlaceholders lists documented example credentials the outbound
 	// screen never treats as a secret.
 	SecretPlaceholders = SecurityHost + "/secret-placeholders.yaml"
+	// CredentialFiles lists the project file globs that hold credentials.
+	CredentialFiles = SecurityHost + "/credential-files.yaml"
 	// SecretOCRConfusions lists character equivalence classes tolerated when
 	// screening OCR-recognized text for secrets.
 	SecretOCRConfusions = SecurityHost + "/secret-ocr-confusions.yaml"

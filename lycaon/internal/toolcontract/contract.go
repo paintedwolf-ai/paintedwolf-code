@@ -172,6 +172,17 @@ func CapabilityRequestFields() []string {
 	return fields
 }
 
+// CapabilityForRequestField returns the capability a capability_request key
+// requests.
+func CapabilityForRequestField(name string) (Capability, bool) {
+	for _, entry := range capabilityRequestFieldTable {
+		if entry.field == name {
+			return entry.capability, true
+		}
+	}
+	return 0, false
+}
+
 // IsCapabilityRequestField reports whether name is a capability_request key.
 func IsCapabilityRequestField(name string) bool {
 	for _, entry := range capabilityRequestFieldTable {
@@ -222,9 +233,9 @@ const (
 	// SessionScopeAny admits either shape.
 	SessionScopeAny SessionScope = ""
 	// SessionScopeWorkerChild requires a spawned worker session.
-	SessionScopeWorkerChild SessionScope = "worker_child"
+	SessionScopeWorkerChild SessionScope = nativemanifest.SessionScopeWorkerChild
 	// SessionScopeAddressed requires a user-addressed session.
-	SessionScopeAddressed SessionScope = "addressed_session"
+	SessionScopeAddressed SessionScope = nativemanifest.SessionScopeAddressed
 )
 
 // AdmitsSession reports whether this contract runs in a session of the given shape.

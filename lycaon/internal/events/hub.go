@@ -31,31 +31,63 @@ const (
 	DebounceImmediate     = 0
 )
 
-// DebounceForTopic returns the trailing-edge debounce window for a topic.
+// topicProperties declares each event topic's delivery. Transition topics
+// deliver immediately so every state change survives; agent presence does too,
+// since a trailing window would drop a short call's start.
+type topicProperties struct {
+	// debounce is the trailing-edge coalescing window.
+	debounce time.Duration
+	// attentionLifecycle topics change the attention view when delivered.
+	attentionLifecycle bool
+}
+
+var topicTable = map[api.EventTopic]topicProperties{
+	api.EventTopicSession:            {debounce: DebounceSession, attentionLifecycle: true},
+	api.EventTopicMessage:            {debounce: DebounceImmediate},
+	api.EventTopicWorker:             {debounce: DebounceImmediate},
+	api.EventTopicCheckpoint:         {debounce: DebounceImmediate, attentionLifecycle: true},
+	api.EventTopicBoard:              {debounce: DebounceBoard},
+	api.EventTopicCost:               {debounce: DebounceCost},
+	api.EventTopicLLM:                {debounce: DebounceLLM},
+	api.EventTopicContinuationNotice: {debounce: DebounceImmediate},
+	api.EventTopicContinuation:       {debounce: DebounceImmediate},
+	api.EventTopicActivity:           {debounce: DebounceImmediate},
+	api.EventTopicOAR:                {debounce: DebounceImmediate},
+	api.EventTopicScan:               {debounce: DebounceImmediate},
+	api.EventTopicProviders:          {debounce: DebounceLLM},
+	api.EventTopicModelPolicy:        {debounce: DebounceLLM},
+	api.EventTopicSettings:           {debounce: DebounceLLM},
+	api.EventTopicWorkflow:           {debounce: DebounceImmediate, attentionLifecycle: true},
+	api.EventTopicGrounding:          {debounce: DebounceImmediate},
+	api.EventTopicFindings:           {debounce: DebounceImmediate},
+	api.EventTopicProgress:           {debounce: DebounceImmediate},
+	api.EventTopicQueue:              {debounce: DebounceImmediate},
+	api.EventTopicProject:            {debounce: DebounceImmediate, attentionLifecycle: true},
+	api.EventTopicProjectBackground:  {debounce: DebounceImmediate},
+	api.EventTopicProcess:            {debounce: DebounceImmediate},
+	api.EventTopicPreview:            {debounce: DebounceImmediate},
+	api.EventTopicAttention:          {debounce: DebounceImmediate},
+	api.EventTopicCLIOpen:            {debounce: DebounceImmediate},
+	api.EventTopicSourceChanged:      {debounce: DebounceSourceChanged},
+	api.EventTopicSourceOperation:    {debounce: DebounceImmediate},
+	api.EventTopicFileBriefing:       {debounce: DebounceImmediate},
+	api.EventTopicBriefing:           {debounce: DebounceImmediate},
+	api.EventTopicArtifact:           {debounce: DebounceImmediate},
+	api.EventTopicAgentPresence:      {debounce: DebounceImmediate},
+	api.EventTopicEditorDocument:     {debounce: DebounceImmediate},
+	api.EventTopicPreflight:          {debounce: DebounceImmediate},
+	api.EventTopicTurnClock:          {debounce: DebounceImmediate},
+	api.EventTopicTurnLoad:           {debounce: DebounceImmediate},
+	api.EventTopicChatVault:          {debounce: DebounceImmediate},
+	api.EventTopicSourceView:         {debounce: DebounceImmediate},
+	api.EventTopicWatchUpdated:       {debounce: DebounceImmediate},
+	api.EventTopicWatchRunUpdated:    {debounce: DebounceImmediate},
+}
+
+// DebounceForTopic returns the trailing-edge debounce window for a topic. An
+// undeclared topic is delivered immediately, which never drops a change.
 func DebounceForTopic(topic api.EventTopic) time.Duration {
-	switch topic {
-	case api.EventTopicBoard:
-		return DebounceBoard
-	case api.EventTopicSession:
-		return DebounceSession
-	case api.EventTopicCost:
-		return DebounceCost
-	case api.EventTopicLLM:
-		return DebounceLLM
-	case api.EventTopicProviders, api.EventTopicModelPolicy, api.EventTopicSettings:
-		return DebounceLLM
-	// Transition events must preserve every state change.
-	// Agent presence is too: a trailing window would drop a short call's start
-	// and hold delivery while calls keep arriving.
-	case api.EventTopicMessage, api.EventTopicContinuation, api.EventTopicContinuationNotice, api.EventTopicActivity, api.EventTopicWorkflow, api.EventTopicGrounding,
-		api.EventTopicFindings, api.EventTopicProgress, api.EventTopicTurnClock, api.EventTopicAgentPresence,
-		api.EventTopicWatchUpdated, api.EventTopicWatchRunUpdated:
-		return DebounceImmediate
-	case api.EventTopicSourceChanged:
-		return DebounceSourceChanged
-	default:
-		return DebounceImmediate
-	}
+	return topicTable[topic].debounce
 }
 
 // PublishKey scopes an event's delivery and its debounce coalescing.
