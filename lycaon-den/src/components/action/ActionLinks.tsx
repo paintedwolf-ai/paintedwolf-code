@@ -164,11 +164,14 @@ function Opener(props: { opener: ActionOpener; part: ToolPartView; projectId?: s
           const uniqueTarget = () => {
             const target = resolved();
             if (!target || target.kind !== "live" || !target.rootId) return undefined;
+            // Only a host-recorded kind makes a navigation target; otherwise the link asks the host.
+            const entryKind = target.entryKind;
+            if (!entryKind || entryKind === "unknown") return undefined;
             return {
               project_id: target.projectId,
               root_id: target.rootId,
               path: target.path,
-              entry_kind: (target.entryKind === "folder" ? "folder" : "file") as "file" | "folder",
+              entry_kind: entryKind,
               ...(target.fileId ? { file_id: target.fileId } : {}),
               ...(target.workerId ? { worker_id: target.workerId } : {}),
               ...(target.repoId ? { repo_id: target.repoId } : {}),

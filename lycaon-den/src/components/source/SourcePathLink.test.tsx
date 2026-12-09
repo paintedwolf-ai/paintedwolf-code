@@ -117,6 +117,31 @@ describe("SourcePathLink", () => {
     expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({ path: "folder", rootId: "r", action: "reveal", entryKind: "folder" }));
   });
 
+  it("reports an untyped path the host listing lacks instead of opening it", async () => {
+    const reportError = vi.fn();
+    browseProjectSource.mockResolvedValue({ entries: [] });
+    openSourceLocation.mockResolvedValue({ status: "noop", reason: "missing" });
+    render(() => <NoticeReporterProvider reporter={{ reportError, publish: vi.fn() }}>
+      <SourcePathLink projectId="p1" path="docs.v2" entryKind="unknown" rootRefs={[{ id: "r", path: "/repo" }]} />
+    </NoticeReporterProvider>);
+    fireEvent.click(screen.getByTestId("source-path-link"));
+    await vi.waitFor(() => expect(reportError).toHaveBeenCalledOnce());
+    fireEvent.contextMenu(screen.getByTestId("source-path-link"));
+    await vi.waitFor(() => expect(reportError).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("path-menu-open")).toBeNull();
+  });
+
+  it("offers no menu for an untyped worker path, which has no host listing", async () => {
+    const reportError = vi.fn();
+    render(() => <NoticeReporterProvider reporter={{ reportError, publish: vi.fn() }}>
+      <SourcePathLink projectId="p1" path="docs.v2" entryKind="unknown" jobId="job-1" rootRefs={[{ id: "r", path: "/repo" }]} />
+    </NoticeReporterProvider>);
+    fireEvent.contextMenu(screen.getByTestId("source-path-link"));
+    await vi.waitFor(() => expect(reportError).toHaveBeenCalledOnce());
+    expect(browseProjectSource).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("path-menu-open")).toBeNull();
+  });
+
   it("opens the menu's resolved directory after the displayed path changes", async () => {
     browseProjectSource.mockResolvedValue({ entries: [{ name: "folder", is_dir: true }] });
     const [path, setPath] = createSignal("folder");

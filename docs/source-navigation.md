@@ -29,6 +29,8 @@ A source location holds a stable project and root identity, a normalized relativ
 
 **Reads resolve in the host**, which owns the roots: load the project and root by id, select the project tree or an admitted worker workspace, normalize without following an escaping segment, resolve symlinks under the root policy, and return a typed openable or non-openable result. The host never searches every root for a textual path and picks the first match; ambiguity is represented, not guessed.
 
+A path's kind comes from the host, never from how its name looks. A project path of unknown kind is checked against the host's listing before an open or reveal, and a path the listing lacks reports as missing rather than opening as a file. A worker path of unknown kind is refused, because a worker workspace offers no listing to ask. A tool's declared `path_entry` in the presentation catalog supplies the kind for its own path argument.
+
 **External opens resolve in Den and are jailed in Den**, because no host call is involved. Den computes an absolute path from its map of attached roots and passes both the path and that root list to the native command, which refuses a path that does not canonicalize under one of them. That check catches a Den arithmetic bug; it is not a boundary against a compromised renderer, which supplies the roots. What bounds an external open is that launch arguments come from a fixed catalog, not from the target.
 
 ## Worker workspaces

@@ -7,12 +7,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const configPath = "config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
@@ -51,19 +53,6 @@ var validKind = map[Kind]bool{
 	KindWrite:   true,
 	KindCommand: true,
 	KindSkill:   true,
-}
-
-// PathEntry names what a tool's `path` argument addresses.
-type PathEntry string
-
-const (
-	PathEntryFile   PathEntry = "file"
-	PathEntryFolder PathEntry = "folder"
-)
-
-var validPathEntry = map[PathEntry]bool{
-	PathEntryFile:   true,
-	PathEntryFolder: true,
 }
 
 // ChatItem is how a coordination tool's call reads in the chat: a note keeps
@@ -170,15 +159,15 @@ type ActivityPresentation struct {
 // Entry is one tool's transcript presentation metadata.
 type Entry struct {
 	// Label is the action card's verb-first name.
-	Label         string               `yaml:"label"`
-	Kind          Kind                 `yaml:"kind"`
-	TitleKeys     []string             `yaml:"title_keys"`
-	TitleFallback string               `yaml:"title_fallback"`
-	RunningLabel  string               `yaml:"running_label"`
-	Visibility    Visibility           `yaml:"visibility"`
-	PathEntry     PathEntry            `yaml:"path_entry"`
-	ChatItem      ChatItem             `yaml:"chat_item"`
-	Activity      ActivityPresentation `yaml:"activity"`
+	Label         string                  `yaml:"label"`
+	Kind          Kind                    `yaml:"kind"`
+	TitleKeys     []string                `yaml:"title_keys"`
+	TitleFallback string                  `yaml:"title_fallback"`
+	RunningLabel  string                  `yaml:"running_label"`
+	Visibility    Visibility              `yaml:"visibility"`
+	PathEntry     api.NavigationEntryKind `yaml:"path_entry"`
+	ChatItem      ChatItem                `yaml:"chat_item"`
+	Activity      ActivityPresentation    `yaml:"activity"`
 }
 
 // Config is the parsed tool-presentation.yaml.
@@ -285,7 +274,7 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 
 		args := argNames(schema)
 		if entry.PathEntry != "" {
-			if !validPathEntry[entry.PathEntry] {
+			if !slices.Contains(api.AllNavigationEntryKindValues(), entry.PathEntry) {
 				problems = append(problems, fmt.Sprintf("tool %q: unknown path_entry %q", name, entry.PathEntry))
 			} else if _, ok := titleKeyProperty(schema, "path"); !ok {
 				problems = append(problems, fmt.Sprintf(
@@ -474,8 +463,8 @@ func (c Config) Kinds() map[string]Kind {
 }
 
 // PathEntries is tool → the entry kind its path argument addresses.
-func (c Config) PathEntries() map[string]PathEntry {
-	out := map[string]PathEntry{}
+func (c Config) PathEntries() map[string]api.NavigationEntryKind {
+	out := map[string]api.NavigationEntryKind{}
 	for name, entry := range c.Tools {
 		if entry.PathEntry != "" {
 			out[name] = entry.PathEntry

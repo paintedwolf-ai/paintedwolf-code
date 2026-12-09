@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func loadBundled(t *testing.T) (Config, *toolschema.Config) {
@@ -145,7 +146,7 @@ func TestValidateRejectsUnknownActivityRole(t *testing.T) {
 func TestValidateRejectsPathEntryWithoutPathArg(t *testing.T) {
 	cfg, schemas := loadBundled(t)
 	entry := cfg.Tools["git_commit"]
-	entry.PathEntry = PathEntryFile
+	entry.PathEntry = api.NavigationEntryKindFile
 	cfg.Tools["git_commit"] = entry
 
 	err := cfg.Validate(schemas)
@@ -170,11 +171,11 @@ func TestFileMutationToolsDeclareFilePathEntry(t *testing.T) {
 	cfg, _ := loadBundled(t)
 	entries := cfg.PathEntries()
 	for _, name := range cfg.ToolsWithKind(KindWrite) {
-		if entries[name] != PathEntryFile {
+		if entries[name] != api.NavigationEntryKindFile {
 			t.Errorf("write-card tool %q path_entry = %q, want file", name, entries[name])
 		}
 	}
-	if entries["list_dir"] != PathEntryFolder {
+	if entries["list_dir"] != api.NavigationEntryKindFolder {
 		t.Errorf("list_dir path_entry = %q, want folder", entries["list_dir"])
 	}
 }
