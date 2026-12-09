@@ -1,10 +1,9 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
-
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
 
 	"context"
 	"fmt"

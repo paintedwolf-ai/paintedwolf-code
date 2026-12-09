@@ -3,14 +3,14 @@ package browser
 import (
 	"bytes"
 	"errors"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/timelinearchive/timelinearchivetest"
 	"image/png"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
+	"github.com/lycaon/lycaon/internal/timelinearchive/timelinearchivetest"
 )
 
 // A click that inserts a notice at once, then 800 ms later a banner that pushes the content

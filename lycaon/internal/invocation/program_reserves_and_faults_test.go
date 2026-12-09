@@ -115,13 +115,13 @@ func TestProgramTraceReservesProtectTerminalSettlementUnderExhaustion(t *testing
 	completed := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect, Evidence: toolcontract.OperationEvidence{Owner: "filesystem", Kind: "result"}}
 	testutil.FailErr(t, "settle running child from reserve", f.recorder.SettleChild(t.Context(), runningChild.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: completed, OwnerInvoked: true, OutputPublishable: true, DetailReference: "output:running-done"}))
 
-	denied := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "APPROVAL_DENIED", EffectCertainty: toolcontract.NoEffect}
+	denied := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: policycode.ApprovalDenied, EffectCertainty: toolcontract.NoEffect}
 	testutil.FailErr(t, "settle held child from reserve", f.recorder.SettleChild(t.Context(), heldChild.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: denied, OwnerInvoked: false, DetailReference: "output:approval-denied"}))
 
 	testutil.FailErr(t, "settle live progress from reserve", f.recorder.SettleProgramProgress(t.Context(), invocation.ProgressSettlement{Identity: progressID, OwnerInvoked: true, State: "committed", DetailReference: "output:progress-done"}))
 
 	status := 1
-	testutil.FailErr(t, "settle parent program from reserve", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: "rejected", Status: &status, StopCode: "APPROVAL_DENIED", DetailReference: "output:program-done"}))
+	testutil.FailErr(t, "settle parent program from reserve", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: "rejected", Status: &status, StopCode: policycode.ApprovalDenied.String(), DetailReference: "output:program-done"}))
 }
 
 func TestProgramApprovalWaitDenialAndHeldVersionFaults(t *testing.T) {
@@ -138,7 +138,7 @@ func TestProgramApprovalWaitDenialAndHeldVersionFaults(t *testing.T) {
 	}
 
 	// Approval denial settles the waiting child without owner_started or owner_invoked.
-	refused := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "APPROVAL_DENIED", EffectCertainty: toolcontract.NoEffect}
+	refused := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: policycode.ApprovalDenied, EffectCertainty: toolcontract.NoEffect}
 	testutil.FailErr(t, "settle denied approval child", f.recorder.SettleChild(t.Context(), deniedChild.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: refused, OwnerInvoked: false, DetailReference: "output:denied"}))
 
 	// Second child waits for approval, resumes to owner seam, and is refused on held-version conflict.

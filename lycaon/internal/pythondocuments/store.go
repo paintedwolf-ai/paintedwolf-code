@@ -19,7 +19,7 @@ import (
 
 // ErrRevisionConflict indicates that a canonical workspace target's revision
 // changed between its earliest pinned base and settlement publication.
-var ErrRevisionConflict = errors.New(string(policycode.CommandRevisionConflict))
+var ErrRevisionConflict = errors.New(policycode.CommandRevisionConflict.String())
 
 // RevisionConflictError wraps ErrRevisionConflict with structured conflict
 // details for host settlement and receipts.

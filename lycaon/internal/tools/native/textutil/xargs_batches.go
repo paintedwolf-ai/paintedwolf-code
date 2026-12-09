@@ -3,12 +3,12 @@ package textutil
 import (
 	"bytes"
 	"context"
-	"github.com/lycaon/lycaon/internal/tools"
 	"io"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func (plan xargsPlan) replaced(inv *invocation, command commandprogram.Fields, lines [][]string) ([]commandprogram.Fields, error) {

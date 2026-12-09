@@ -181,7 +181,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 	// surface (`implement_investigate`) via `command` stops workspace write.
 	blockedWrite, err := runCmd("worker_readonly", "implement_investigate", []string{"command"}, "echo nope > blocked_via_cmd.txt")
 	testutil.FailErr(t, "run read-only command write", err)
-	if !strings.Contains(blockedWrite, string(policycode.CommandEffectNotAllowed)) {
+	if !strings.Contains(blockedWrite, policycode.CommandEffectNotAllowed.String()) {
 		t.Fatalf("read-only command write returned no effect refusal: %s", blockedWrite)
 	}
 	if _, statErr := os.Stat(filepath.Join(wsDir, "blocked_via_cmd.txt")); !os.IsNotExist(statErr) {
@@ -357,7 +357,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 					t.Fatalf("denied path %s leaked its contents: %s", name, out)
 				}
 			}
-			if out := invoke(`open("blocked.txt", "w").write("blocked")`, "echo blocked > blocked.txt"); !strings.Contains(out, string(policycode.CommandEffectNotAllowed)) {
+			if out := invoke(`open("blocked.txt", "w").write("blocked")`, "echo blocked > blocked.txt"); !strings.Contains(out, policycode.CommandEffectNotAllowed.String()) {
 				t.Fatalf("read-only write returned no effect refusal: %s", out)
 			}
 			if _, err := os.Stat(filepath.Join(fixture.Dir, "blocked.txt")); !os.IsNotExist(err) {
@@ -597,7 +597,7 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 		},
 	})
 	testutil.FailErr(t, "execute denied redirect HTTPS", err)
-	if respRedirDeny.CleanCompletion || respRedirDeny.Stop == nil || respRedirDeny.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" {
+	if respRedirDeny.CleanCompletion || respRedirDeny.Stop == nil || respRedirDeny.Stop.Code != policycode.SandboxTryLoopbackConnect {
 		t.Fatalf("redirect deny = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respRedirDeny)
 	}
 	if got := redirTargetLn.accepts.Load(); got != 0 {
@@ -641,7 +641,7 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 		Policy:      allowAll,
 	})
 	testutil.FailErr(t, "execute direct cross-recipient credential request to B", err)
-	if respDirectB.CleanCompletion || respDirectB.Stop == nil || respDirectB.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || recBGotAuth != "" || recBLn.accepts.Load() != 0 || recBHits.Load() != 0 {
+	if respDirectB.CleanCompletion || respDirectB.Stop == nil || respDirectB.Stop.Code != policycode.HttpRequestHostDenied || recBGotAuth != "" || recBLn.accepts.Load() != 0 || recBHits.Load() != 0 {
 		t.Fatalf("direct B leaked credential or connected: clean=%v stop=%v tcpAccepts=%d hits=%d", respDirectB.CleanCompletion, respDirectB.Stop, recBLn.accepts.Load(), recBHits.Load())
 	}
 

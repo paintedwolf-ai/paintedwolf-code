@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/pkg/api"
 	"net/url"
 	"path"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {

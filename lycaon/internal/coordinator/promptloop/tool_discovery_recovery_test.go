@@ -120,7 +120,7 @@ func TestUnknownToolRecoveryPagesAndLoadsThroughProductionLoader(t *testing.T) {
 		}
 	}
 	withEscalation := *rejected
-	withEscalation.Facts = rejected.Facts.Merge(guidance.ToolResultFacts{}.WithFeedback("REPEATED_REJECTION", map[string]any{"detail": strings.Repeat("x", 40<<10)}, nil))
+	withEscalation.Facts = rejected.Facts.Merge(guidance.ToolResultFacts{}.WithFeedback(policycode.ToolArgsInvalid, map[string]any{"detail": strings.Repeat("x", 40<<10)}, nil))
 	escalated := loop.Tools.toolRejectMessage("create_file", "call", "assistant", nil, &withEscalation)
 	if escalated.ToolResult.Feedback[0].Code != "TOOL_NOT_OFFERED" {
 		t.Fatal("escalation displaced primary recovery")

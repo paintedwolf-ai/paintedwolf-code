@@ -3,9 +3,9 @@ package preflight
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/ocrengine"
 	"github.com/lycaon/lycaon/internal/userpath"

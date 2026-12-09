@@ -106,7 +106,7 @@ func TestCloseoutToolRecoveryRetiresBeforeEveryOutcome(t *testing.T) {
 					t.Fatal("admission saw active pin")
 				}
 				if outcome == "rejected" || outcome == "blocked" {
-					return "", false, guidance.NewRefusal("COMMAND_REPEAT_FAILURE", "failed prior observation")
+					return "", false, guidance.NewRefusal(policycode.ToolArgsInvalid, "failed prior observation")
 				}
 				return "", false, nil
 			}}, Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }, CheckpointTurn: func(context.Context, string, string, store.TurnPhase, string) error {
@@ -183,7 +183,7 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 		offer    string
 	}{
 		{code: policycode.InvestHandleNotObserved, contract: "Keep the answer and its valid citations", offer: "use a tool with effects"},
-		{code: guidance.ReportFenceUnreadableCode, contract: "emit only the report fence", offer: "use an offered tool"},
+		{code: policycode.ReportFenceUnreadable, contract: "emit only the report fence", offer: "use an offered tool"},
 	} {
 		for _, tc := range []struct {
 			name          string
@@ -203,7 +203,7 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 					HintConfig: loadCoordinatorTestHintConfig(t),
 					CloseoutStallState: func(context.Context, string) guidance.RetainedCloseout {
 						if tc.priorDocument {
-							return guidance.RetainedCloseout{Active: true, ForcedBy: []string{guidance.ReportDocumentInvalidCode}}
+							return guidance.RetainedCloseout{Active: true, ForcedBy: []string{policycode.ReportDocumentInvalid.String()}}
 						}
 						return guidance.RetainedCloseout{}
 					},

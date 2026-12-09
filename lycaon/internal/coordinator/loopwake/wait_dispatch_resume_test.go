@@ -3,8 +3,8 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
-	awaitstore "github.com/lycaon/lycaon/internal/await"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"

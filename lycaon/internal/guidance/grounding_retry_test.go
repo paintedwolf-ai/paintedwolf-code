@@ -14,10 +14,10 @@ func TestGroundingRetryBypassesStuckDetection(t *testing.T) {
 		policycode.InvestUrlNotObserved.String(),
 		policycode.SynthUrlNotObserved.String(),
 		policycode.WorkerUrlNotObserved.String(),
-		ReportFenceUnreadableCode,
-		ReportDocumentInvalidCode,
-		ReportClaimUnreportedCode,
-		ReportInventoryUnaccountedCode,
+		policycode.ReportFenceUnreadable.String(),
+		policycode.ReportDocumentInvalid.String(),
+		policycode.ReportClaimUnreported.String(),
+		policycode.ReportInventoryUnaccounted.String(),
 	} {
 		if !GroundingRetryBypassesStuckDetection(code) {
 			t.Fatalf("code %q should bypass stuck detection", code)

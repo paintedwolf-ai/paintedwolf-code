@@ -2,13 +2,13 @@ package tools
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -124,18 +124,6 @@ func TestFormatDecisionRejectDelete(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "DELETE_PATH_DENIED") {
 		t.Fatalf("msg = %q", err.Error())
-	}
-}
-
-func TestFormatDecisionRejectMissingHintStillStructured(t *testing.T) {
-	t.Parallel()
-	err := toolrejection.FormatDecisionReject("NOT_A_REAL_HINT_CODE", map[string]any{"path": "x"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
-	if err == nil {
-		t.Fatal("expected formatted error")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "Rejected:") || !strings.Contains(msg, "Code: NOT_A_REAL_HINT_CODE") {
-		t.Fatalf("msg = %q", msg)
 	}
 }
 

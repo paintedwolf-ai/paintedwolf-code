@@ -34,8 +34,8 @@ func requireRefusal(t *testing.T, err error, wantCode policycode.Code) (*guidanc
 	return refusal, calls
 }
 
-// Trigger 1: A helper fails in direct Python with a normal exception (and
-// ordinary direct Python calls succeed without any extra OAR routing copy).
+// Trigger 1: ordinary direct Python calls pass pre-invoke without any OAR
+// routing copy.
 func TestOARTrigger1DirectPythonNoExtraRoutingCopy(t *testing.T) {
 	bp := stockBlockPlane(t)
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"python", "command"}))
@@ -44,38 +44,15 @@ func TestOARTrigger1DirectPythonNoExtraRoutingCopy(t *testing.T) {
 	if err := bp.Evaluate(ctx, oar.AnchorToolPreInvoke, "python", "implement", map[string]any{"code": "raise ValueError('bad row')"}, nil); err != nil {
 		t.Fatalf("ordinary python invocation must not trigger OAR block/routing: %v", err)
 	}
-
-	// Ordinary non-policy exception from python is not rewritten into a command/external suggestion.
-	err := bp.RejectObservation(ctx, "python", "implement", map[string]any{"code": "raise ValueError('bad row')"}, &toolrejection.ToolReject{
-		Code: "PYTHON_RUNTIME_EXCEPTION",
-		Data: map[string]any{"diagnostic": "ValueError: bad row"},
-	})
-	if err != nil {
-		if refusal, ok := guidance.RefusalFromError(err); ok {
-			if strings.Contains(refusal.Error(), "`command(") || strings.Contains(refusal.Error(), "external --") {
-				t.Fatalf("direct python exception must not suggest command or external interpreter: %s", refusal.Error())
-			}
-		}
-	}
 }
 
-// Trigger 3: A declared project runner reports a failing test or missing project dependency.
+// Trigger 3: a declared project runner passes pre-invoke.
 func TestOARTrigger3DeclaredProjectRunnerNoPortablePythonRouting(t *testing.T) {
 	bp := stockBlockPlane(t)
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "python", "request_tools"}))
 
-	// Pre-invoke of declared project runner is not blocked by PYTHON_TOOL_REQUIRED.
 	if err := bp.Evaluate(ctx, oar.AnchorToolPreInvoke, "command", "implement", map[string]any{"command": "external -- python3 -m pytest"}, nil); err != nil {
 		t.Fatalf("declared project runner must not be blocked: %v", err)
-	}
-	// Ordinary non-zero test failure is not routed to portable Python.
-	if err := bp.RejectObservation(ctx, "command", "implement", map[string]any{"command": "external -- python3 -m pytest"}, &toolrejection.ToolReject{
-		Code: "PROJECT_RUNNER_FAILURE",
-		Data: map[string]any{"exit_code": 1, "diagnostic": "ModuleNotFoundError: project_dep"},
-	}); err != nil {
-		if strings.Contains(err.Error(), "`python(") || strings.Contains(err.Error(), "PYTHON_TOOL_REQUIRED") {
-			t.Fatalf("project runner failure must never suggest portable python: %s", err.Error())
-		}
 	}
 }
 

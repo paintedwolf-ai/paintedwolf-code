@@ -3,13 +3,13 @@
 package capabilitydrift
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/pkg/api"

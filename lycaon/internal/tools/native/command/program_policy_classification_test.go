@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -35,7 +36,7 @@ func TestReadOnlyNativeInvestigationSurvivesPolicyMutationBarriers(t *testing.T)
 				for _, target := range targets {
 					if target.Mutation {
 						mutations++
-						return &toolrejection.ToolReject{Code: code}
+						return &toolrejection.ToolReject{Code: policycodetest.Resolve(t, code)}
 					}
 					reads++
 				}

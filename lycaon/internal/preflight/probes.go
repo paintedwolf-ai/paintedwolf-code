@@ -5,18 +5,18 @@ import (
 	"debug/elf"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/descriptors"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/dotversion"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/ocrengine"
 	"github.com/lycaon/lycaon/internal/platformfloor"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/userpath"
 )
 

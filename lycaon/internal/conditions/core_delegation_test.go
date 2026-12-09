@@ -3,11 +3,11 @@ package conditions_test
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 )
 
 func TestCoreToolPredicates(t *testing.T) {

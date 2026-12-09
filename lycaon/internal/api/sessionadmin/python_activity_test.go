@@ -160,7 +160,7 @@ func assertPythonProgramReceipt(t *testing.T, rec *httptest.ResponseRecorder, st
 			!execution.OwnerStarted || !execution.OwnerInvoked || event.CompletedEffects != 1 {
 			t.Fatalf("expected a committed publication and observed owner: %+v", page)
 		}
-	} else if *page.Program.StatusCode != 1 || page.Program.StopCode != string(policycode.CommandEffectNotAllowed) ||
+	} else if *page.Program.StatusCode != 1 || page.Program.StopCode != policycode.CommandEffectNotAllowed.String() ||
 		event.ID != "refused-open" || event.Subject != "restricted.txt" || execution.OwnerStarted || execution.OwnerInvoked {
 		t.Fatalf("refused operation reported host activity or lost its refusal: %+v", page)
 	}

@@ -113,7 +113,7 @@ func (l *turnCloseout) unobservedImageSources(ctx context.Context, sess *api.Ses
 // The first defect selects policy; every defect accompanies the repair.
 func putReportFieldRefusals(gc *oar.GuardContext, issues []guidance.ReportDocumentIssue) {
 	issue := issues[0]
-	gc.Rejection.RejectObservation = guidance.ReportDocumentObservation(issue.Code)
+	gc.Rejection.RejectObservation = guidance.ReportDocumentObservation(issue.Code.String())
 	data := guidance.OffenderHintData(issue.Offenders)
 	// The issue samples its subjects; the refusal counts every one of them.
 	if extra := issue.Count - len(issue.Offenders); extra > 0 {
@@ -126,5 +126,5 @@ func putReportFieldRefusals(gc *oar.GuardContext, issues []guidance.ReportDocume
 		listed = append(listed, map[string]any{"reason": each.Reason, "offenders": each.Offenders})
 	}
 	data["document_issues"] = listed
-	gc.PutRejectData(issue.Code, data)
+	gc.PutRejectData(issue.Code.String(), data)
 }

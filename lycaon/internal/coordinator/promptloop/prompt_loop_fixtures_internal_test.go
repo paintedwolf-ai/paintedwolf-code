@@ -328,7 +328,7 @@ func refusalForTest(block string) *guidance.Refusal {
 	code := policycode.Code{}
 	for _, line := range strings.Split(block, "\n") {
 		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Code:"); ok {
-			code = strings.TrimSpace(rest)
+			code, _ = policycode.Resolve(strings.TrimSpace(rest))
 			break
 		}
 	}

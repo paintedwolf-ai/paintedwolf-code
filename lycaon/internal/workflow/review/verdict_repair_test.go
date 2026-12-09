@@ -26,9 +26,9 @@ func TestVerdictRepairReportsIndependentShapeErrors(t *testing.T) {
 
 func TestVerdictRepairsRetainEveryStructuredCode(t *testing.T) {
 	out := runstate.ReviewOutcome{
-		InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.SubmitVerdictScansPending.String()}},
+		InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.SubmitVerdictScansPending}},
 		MissingAgents:  []string{"skeptic"},
-		GroundingCode:  "SUBMIT_VERDICT_UNGROUNDED",
+		GroundingCode:  policycode.SubmitVerdictCitationUngrounded,
 		QuestionIssue:  toolrejection.AsToolReject(rejectReviewQuestion("current_review_required", "question/c1")),
 		CoverageIssue:  &toolrejection.ToolReject{Code: policycode.SubmitVerdictInvalid, Data: map[string]any{"reason": "stale coverage revision"}},
 	}
@@ -52,7 +52,7 @@ func TestVerdictRepairsRetainEveryStructuredCode(t *testing.T) {
 
 func TestVerdictRepairsStateEachCodeOnce(t *testing.T) {
 	out := runstate.ReviewOutcome{
-		InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.SubmitVerdictScansPending.String()}},
+		InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.SubmitVerdictScansPending}},
 		CoverageIssue:  &toolrejection.ToolReject{Code: policycode.SubmitVerdictScansPending, Data: map[string]any{}},
 	}
 	repairs := verdictRepairs("", out)
@@ -62,7 +62,7 @@ func TestVerdictRepairsStateEachCodeOnce(t *testing.T) {
 }
 
 func TestVerdictInventoryRepairUsesToolCode(t *testing.T) {
-	repairs := verdictRepairs("", runstate.ReviewOutcome{InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: guidance.ReportInventoryUnaccountedCode}}})
+	repairs := verdictRepairs("", runstate.ReviewOutcome{InventoryIssue: &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.ReportInventoryUnaccounted}}})
 	if len(repairs) != 1 || repairs[0].Code.String() != policycode.SubmitVerdictInventoryUnaccounted.String() {
 		t.Fatalf("report code escaped into verdict rejection: %+v", repairs)
 	}

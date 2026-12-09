@@ -1,10 +1,10 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolfeedback"
-
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
@@ -148,7 +148,7 @@ func TestCatalogMCPHostRefusalsAreNotServerFailures(t *testing.T) {
 		t.Run(code, func(t *testing.T) {
 			gc := oar.NewGuardContext()
 			gc.ObserveToolCall("mcp_fixture_action", nil)
-			toolfeedback.ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: code})
+			toolfeedback.ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: policycodetest.Resolve(t, code)})
 			if gc.ObservedRejectCode.String() != code {
 				t.Fatalf("host refusal changed to %s", gc.ObservedRejectCode)
 			}
@@ -199,7 +199,7 @@ func TestCatalogEveryIntrinsicRejectionResolvesBeforeFallback(t *testing.T) {
 							gc.Session.SessionID = t.Name()
 							gc.ObserveToolCall(tool, nil)
 							gc.Published["paintedwolf.native_operation"] = operation
-							toolfeedback.ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: rule.ID, Data: scenario.Vars})
+							toolfeedback.ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: policycodetest.Resolve(t, rule.ID), Data: scenario.Vars})
 							result, err := bp.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 							testutil.FailErr(t, "evaluate intrinsic rejection", err)
 							if result.Decision == nil || result.Decision.Code.String() != rule.ID || result.Decision.Effect != rule.Effect {

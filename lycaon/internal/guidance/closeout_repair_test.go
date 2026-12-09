@@ -87,7 +87,7 @@ func TestRetainedFallbackKeepsResolvableCitationsAndNeverAddsUnrelatedOnes(t *te
 }
 
 func TestRepairsReportDocumentFollowsTheCycleCodes(t *testing.T) {
-	if !RepairsReportDocument([]string{"SYNTH_HANDLE_NOT_IN_LEGS", ReportInventoryUnaccountedCode}) || RepairsReportDocument([]string{"SYNTH_HANDLE_NOT_IN_LEGS"}) {
+	if !RepairsReportDocument([]string{"SYNTH_HANDLE_NOT_IN_LEGS", policycode.ReportInventoryUnaccounted.String()}) || RepairsReportDocument([]string{"SYNTH_HANDLE_NOT_IN_LEGS"}) {
 		t.Fatal("document repair must follow the rejection codes on the cycle")
 	}
 	if PresentationObservation(policycode.PresentMarkdownEmbed.String()) == "" || PresentationObservation(policycode.PresentImageUnobserved.String()) == "" || PresentationObservation("SYNTH_HANDLE_NOT_IN_LEGS") != "" {

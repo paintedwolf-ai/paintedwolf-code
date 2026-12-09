@@ -57,7 +57,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 			t.Fatalf("host stop result fact = %+v", out.CardFacts)
 		}
 		sf, ok := findFact(out.CardFacts, api.ActionFactStoppedBy)
-		if !ok || sf.By != "host_stop" || sf.Code != string(policycode.PythonWorkLimitExceeded) {
+		if !ok || sf.By != "host_stop" || sf.Code != policycode.PythonWorkLimitExceeded.String() {
 			t.Fatalf("host stop stopped_by fact = %+v", out.CardFacts)
 		}
 	})

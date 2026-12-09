@@ -2,13 +2,13 @@
 package approvaloutcome
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 

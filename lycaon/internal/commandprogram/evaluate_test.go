@@ -250,7 +250,7 @@ func TestEvaluateSettlementStates(t *testing.T) {
 			t.Fatalf("settlement %+v", got)
 		}
 	}
-	if !strings.Contains((&EvaluationRefusal{Code: "X", Expected: "y", Cause: errors.New("z")}).Error(), "z") {
+	if !strings.Contains((&EvaluationRefusal{Code: policycode.ToolArgsInvalid, Expected: "y", Cause: errors.New("z")}).Error(), "z") {
 		t.Fatal("refusal lost its cause")
 	}
 }

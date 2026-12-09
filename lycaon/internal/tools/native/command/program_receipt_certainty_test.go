@@ -103,7 +103,7 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	}
 	already := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: map[string]any{"secret_other_references_resolve": true}}
 	annotateOtherResolvingReferences(already, "echo hi", toolcontract.SourceSpan{}, catalog)
-	annotateOtherResolvingReferences(&toolrejection.ToolReject{Code: "OTHER_CODE"}, "echo "+ref, toolcontract.SourceSpan{}, catalog)
+	annotateOtherResolvingReferences(&toolrejection.ToolReject{Code: policycode.WritePathDenied}, "echo "+ref, toolcontract.SourceSpan{}, catalog)
 }
 
 func TestAnnotateLiveSecretVariables(t *testing.T) {

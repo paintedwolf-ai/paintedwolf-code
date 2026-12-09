@@ -2,8 +2,6 @@ package execution_test
 
 import (
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,9 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -130,7 +130,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			typed := toolrejection.AsToolReject(got.err)
 			var resp portablepython.ToolResponse
 			testutil.FailErr(t, "decode settled receipt", json.Unmarshal([]byte(got.raw), &resp))
-			if !ok || typed == nil || resp.Stop == nil || refusal.Code().String() != string(resp.Stop.Code) {
+			if !ok || typed == nil || resp.Stop == nil || refusal.Code().String() != resp.Stop.Code.String() {
 				t.Fatalf("settled receipt stop=%+v, refusal=%v", resp.Stop, got.err)
 			}
 			switch kind {

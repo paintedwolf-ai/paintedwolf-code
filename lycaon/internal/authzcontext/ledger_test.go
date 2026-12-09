@@ -1,11 +1,9 @@
 package authzcontext_test
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,8 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 func TestLedger_appendGateFailClosed(t *testing.T) {

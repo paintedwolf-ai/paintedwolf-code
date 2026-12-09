@@ -2,9 +2,8 @@ package toolexecution
 
 import (
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
-	"github.com/lycaon/lycaon/internal/policycode"
-
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"context"
 	"github.com/lycaon/lycaon/internal/toolrejection"

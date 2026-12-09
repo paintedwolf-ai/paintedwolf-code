@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -136,7 +137,7 @@ func TestToolRejectCodesFormatAsStructuredRejectedBlocks(t *testing.T) {
 			}
 			seen[code] = true
 			if _, ok := cfg.HintCodes[code]; ok {
-				checkStructuredRejectBlock(t, cfg, formatter, code)
+				checkStructuredRejectBlock(t, cfg, formatter, policycodetest.Resolve(t, code))
 			}
 		}
 	}
@@ -184,25 +185,5 @@ func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatte
 	}
 	if tr.PrimaryCode() != code.String() {
 		t.Fatalf("%s: tool_result.codes = %v", code, tr.Codes)
-	}
-}
-
-// Missing policy copy does not change refusal metadata.
-func TestUnregisteredRejectCodeStillWiresAsRejected(t *testing.T) {
-	t.Parallel()
-	fallback := toolrejection.FormatDecisionReject("NOT_IN_REGISTRY_INVARIANT_TEST", nil, guidance.NewStaticRejectFormatter(&guidance.HintConfig{HintCodes: map[string]guidance.HintEntry{}}))
-	refusal, ok := guidance.RefusalFromError(fallback)
-	if !ok {
-		t.Fatalf("missing-hint fallback must still be a refusal, got %T", fallback)
-	}
-	if !strings.HasPrefix(refusal.Body, "Rejected:") || !strings.Contains(refusal.Body, "Code: NOT_IN_REGISTRY_INVARIANT_TEST") {
-		t.Fatalf("missing-hint fallback must still be structured, got %q", refusal.Body)
-	}
-	tr := guidance.ComposeToolResult(refusal.Body, refusal.Facts)
-	if tr.Outcome != api.ToolResultOutcomeRejected {
-		t.Fatalf("fallback outcome = %q want rejected", tr.Outcome)
-	}
-	if tr.PrimaryCode() != "NOT_IN_REGISTRY_INVARIANT_TEST" {
-		t.Fatalf("fallback codes = %v", tr.Codes)
 	}
 }

@@ -161,7 +161,7 @@ func TestMarkdownCloseoutRulesFireOnTheirTriggers(t *testing.T) {
 	for _, tc := range []struct {
 		name, code, surface, content string
 		reportPhase, document        bool
-		issue                        string
+		issue                        policycode.Code
 	}{
 		{name: "unobserved handle", code: policycode.SynthHandleNotInLegs.String(), surface: "implement_synthesis", content: "Done [read#9:1]."},
 		{name: "unobserved handle", code: policycode.InvestHandleNotObserved.String(), surface: "implement_investigate", content: "Done [read#9:1]."},
@@ -180,15 +180,15 @@ func TestMarkdownCloseoutRulesFireOnTheirTriggers(t *testing.T) {
 		{name: "invalid verification", code: policycode.CitationSyntaxInvalid.String(), surface: "implement_synthesis", content: "Done [read#1:2].\n[verify: thoroughly - Looked]"},
 		{name: "unobserved where entry", code: policycode.SynthHandleNotInLegs.String(), surface: "implement_synthesis", reportPhase: true,
 			content: "Done [read#1:2].\n\n```json\n{\"findings\":[{\"id\":\"f\",\"title\":\"T\",\"where\":[{\"path\":\"phantom.go\",\"line\":1}]}]}\n```"},
-		{name: "misplaced fence member", code: guidance.ReportFenceUnreadableCode, surface: "implement_synthesis", reportPhase: true, document: true,
+		{name: "misplaced fence member", code: policycode.ReportFenceUnreadable.String(), surface: "implement_synthesis", reportPhase: true, document: true,
 			content: "Done [read#1:2].\n\n```json\n{\"findings\":[{\"id\":\"f\",\"title\":\"T\",\"ask\":{\"do\":\"x\"}}]}\n```"},
-		{name: "document invalid", code: guidance.ReportDocumentInvalidCode, surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: guidance.ReportDocumentInvalidCode},
-		{name: "claim unreported", code: guidance.ReportClaimUnreportedCode, surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: guidance.ReportClaimUnreportedCode},
-		{name: "inventory unaccounted", code: guidance.ReportInventoryUnaccountedCode, surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: guidance.ReportInventoryUnaccountedCode},
+		{name: "document invalid", code: policycode.ReportDocumentInvalid.String(), surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: policycode.ReportDocumentInvalid},
+		{name: "claim unreported", code: policycode.ReportClaimUnreported.String(), surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: policycode.ReportClaimUnreported},
+		{name: "inventory unaccounted", code: policycode.ReportInventoryUnaccounted.String(), surface: "implement_synthesis", reportPhase: true, document: true, content: "Done [read#1:2].", issue: policycode.ReportInventoryUnaccounted},
 	} {
 		t.Run(tc.code+"/"+tc.name, func(t *testing.T) {
 			c := newCloseoutContract(t)
-			if tc.issue != "" {
+			if !tc.issue.IsZero() {
 				c.issues = []guidance.ReportDocumentIssue{{Code: tc.issue, Reason: "a named requirement", Offenders: []string{"f1"}, Count: 1}}
 			}
 			out, st := c.drive(t, tc.surface, tc.content, tc.reportPhase, contractHistory(tc.content))
@@ -343,7 +343,7 @@ func TestRetiredFenceMembersSpendOnlyTheDocumentBudget(t *testing.T) {
 	c := newCloseoutContract(t)
 	content := "Done [read#1:2].\n\n```json\n{\"headline\":\"H\",\"cited_evidence\":[{\"evidence\":\"read#1\"}],\"verification\":{\"method\":\"targeted\",\"reason\":\"r\"}}\n```"
 	out, st := c.drive(t, "implement_synthesis", content, true, contractHistory(content))
-	if c.selected == nil || c.selected.Code.String() != guidance.ReportFenceUnreadableCode || !out.retry {
+	if c.selected == nil || c.selected.Code != policycode.ReportFenceUnreadable || !out.retry {
 		t.Fatalf("selected = %+v outcome = %+v", c.selected, out)
 	}
 	if st.closeoutRetry.documentAttempt != 1 || st.closeoutRetry.attempt != 0 || c.friction != 0 {
@@ -561,17 +561,17 @@ func TestCloseoutDocumentDefectRefusedBeforeCitations(t *testing.T) {
 			EvidenceLedger: closeoutLedgerReader{ledger: ledger},
 			CheckRunReportDocument: func(_ context.Context, _ string, _ guidance.CoordinatorCompletionReport) ([]guidance.ReportDocumentIssue, error) {
 				return []guidance.ReportDocumentIssue{{
-					Code:   guidance.ReportClaimUnreportedCode,
+					Code:   policycode.ReportClaimUnreported,
 					Reason: `finding "c9" has no answers`,
 					Count:  1,
 				}}, nil
 			},
 			EvaluateCloseoutBlock: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
-				code := guidance.ReportClaimUnreportedCode
-				if gc.Rejection.RejectObservation != guidance.ReportDocumentObservation(code) {
+				code := policycode.ReportClaimUnreported
+				if gc.Rejection.RejectObservation != guidance.ReportDocumentObservation(code.String()) {
 					t.Fatalf("observation = %q, want the document defect refused before the citation check", gc.Rejection.RejectObservation)
 				}
-				return &oar.Decision{Code: code, Data: gc.RejectData[code]}, nil
+				return &oar.Decision{Code: code, Data: gc.RejectData[code.String()]}, nil
 			},
 			AssembleLedgerCloseout: func(_ context.Context, _, _ string, _ []string, _ guidance.CloseoutDraft, _ int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 				assembled = true
@@ -604,7 +604,7 @@ func TestCloseoutDocumentDefectRefusedBeforeCitations(t *testing.T) {
 		t.Fatalf("outcome = %+v, want a document refusal with a repair retry", out)
 	}
 	codes := st.closeoutRetry.codes
-	if len(codes) != 1 || codes[0] != guidance.ReportClaimUnreportedCode {
+	if len(codes) != 1 || codes[0] != policycode.ReportClaimUnreported.String() {
 		t.Fatalf("refusal codes = %v, want the document defect refused first", codes)
 	}
 }

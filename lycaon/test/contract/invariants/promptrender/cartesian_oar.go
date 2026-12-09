@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -502,8 +503,9 @@ func EvaluateOARRuleWithReachForTest(
 		return "", err
 	}
 	cctx := toolreach.WithRequest(ctx, reach)
+	code, _ := registered.Lookup(ruleID)
 	rErr := harness.BlockPlane.RejectObservation(cctx, need, prompts.CoordinatorProfileID, nil, &toolrejection.ToolReject{
-		Code: ruleID,
+		Code: code,
 		Data: map[string]any{"need": need},
 	})
 	ref, ok := guidance.RefusalFromError(rErr)
@@ -518,7 +520,7 @@ func EvaluateOARRuleWithReachForTest(
 		gc.Session.SessionMode = string(mode)
 		gc.Session.SessionPosture = string(posture)
 		gc.Invocation.Tool = need
-		gc.ObservedRejectCode = ruleID
+		gc.ObservedRejectCode = code
 		gc.ObservationData = map[string]any{"need": need}
 		tools.RegisterRecoveryFacts(cctx, gc)
 		res, eErr := harness.Pipeline.EvaluateBlock(cctx, rule.Anchor, gc)

@@ -27,10 +27,10 @@ const (
 )
 
 // truncationCodes are the receipts a fitted result may carry.
-var truncationCodes = []string{"TOOL_OUTPUT_TRUNCATED", "TOOL_OUTPUT_SPILL_CAPPED", "TOOL_SURVEY_BYTE_CLAMPED", "OVERLAY_PROMOTE_SPILL"}
+var truncationCodes = []policycode.Code{policycode.ToolOutputTruncated, policycode.ToolOutputSpillCapped, policycode.ToolSurveyByteClamped, policycode.OverlayPromoteSpill}
 
 // refusalCodes are the typed refusals a result past its limits may earn.
-var refusalCodes = []string{policycode.ToolResultTooLarge.String(), policycode.ToolOutputSpillCapExceeded.String(), policycode.ToolOutputSpillUnavailable.String()}
+var refusalCodes = []policycode.Code{policycode.ToolResultTooLarge, policycode.ToolOutputSpillCapExceeded, policycode.ToolOutputSpillUnavailable}
 
 // TestEveryCatalogToolResultIsFittedToItsCap drives every catalog tool's
 // result, under, at and over the session's result cap and past its spill
@@ -83,7 +83,7 @@ func capPropertyViolation(tool, content string, got toolResultProjection, hostDi
 	if tooloutput.IsOverlayPromoteTool(tool) {
 		limit = tooloutput.OverlayToolResultMaxBytes(capPropertyResultBytes)
 	}
-	code := ""
+	code := policycode.Code{}
 	for _, candidate := range truncationCodes {
 		if got.facts.HasCode(candidate) {
 			code = candidate
@@ -91,13 +91,13 @@ func capPropertyViolation(tool, content string, got toolResultProjection, hostDi
 	}
 	body, _, _ := strings.Cut(got.content, "\n\n"+hostmarker.GuidanceBlockOpen)
 	switch {
-	case code == "" && got.content != content:
+	case code.IsZero() && got.content != content:
 		return "changed a result without a receipt"
-	case code == "" && len(content) > limit:
+	case code.IsZero() && len(content) > limit:
 		return "delivered past the cap without a receipt"
-	case code != "" && len(body) > limit:
-		return code + " delivered " + strconv.Itoa(len(body)) + " bytes past the cap"
-	case code == "TOOL_OUTPUT_TRUNCATED" && !spillHolds(hostDir, content):
+	case !code.IsZero() && len(body) > limit:
+		return code.String() + " delivered " + strconv.Itoa(len(body)) + " bytes past the cap"
+	case code == policycode.ToolOutputTruncated && !spillHolds(hostDir, content):
 		return "truncated without spilling the whole result; spill files: " + spillFiles(hostDir)
 	}
 	return ""

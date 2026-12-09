@@ -29,7 +29,7 @@ type EnumDef struct {
 	// PolicyFamily makes the enum the codes of one policy code family, in
 	// place of listed values.
 	PolicyFamily string `yaml:"policy_family"`
-	sourcePath    string
+	sourcePath   string
 }
 
 type StateMachine struct {

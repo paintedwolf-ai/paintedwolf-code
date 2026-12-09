@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -466,7 +467,7 @@ func TestDeniedMissingOutsidePathMatchesExistingPathByteForByte(t *testing.T) {
 			t.Fatalf("refusal lost its structured cause: %q", text)
 		}
 		return transcript{
-			Body: refusal.Body, Outcome: refusal.Facts.Outcome, Codes: refusal.Facts.Codes,
+			Body: refusal.Body, Outcome: refusal.Facts.Outcome, Codes: policycode.Strings(refusal.Facts.Codes),
 			Feedback: refusal.Facts.Feedback, RejectCode: reject.Code.String(), Observation: reject.Observation,
 			Data: reject.Data, FailureClass: reject.FailureClass, Retryable: reject.Retryable,
 			OwnerRef: reject.OwnerRef, ErrorText: text,

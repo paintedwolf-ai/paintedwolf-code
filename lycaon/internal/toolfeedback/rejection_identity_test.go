@@ -2,11 +2,12 @@ package toolfeedback
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestObservedFailureIdentitySurvivesSharedTokensAndNewTools(t *testing.T) {
@@ -15,13 +16,10 @@ func TestObservedFailureIdentitySurvivesSharedTokensAndNewTools(t *testing.T) {
 	for _, tool := range []string{"git_commit", "git_restore", "read", "write", "future_tool"} {
 		for _, code := range []string{
 			"GIT_SIGNING_UNSUPPORTED", "GIT_REPO_CONFIG_UNSAFE",
-			"GIT_COMMIT_PATH_DENIED", "GIT_RESTORE_PATH_DENIED", "READ_PATH_NOT_FOUND", "FUTURE_TOOL_FAILURE",
+			"GIT_COMMIT_PATH_DENIED", "GIT_RESTORE_PATH_DENIED", "READ_PATH_NOT_FOUND",
 		} {
 			t.Run(tool+"/"+code, func(t *testing.T) {
-				reject := &toolrejection.ToolReject{Code: code, Data: map[string]any{"path": "AGENTS.md", "reason": "fixture failure"}}
-				if code == "FUTURE_TOOL_FAILURE" {
-					reject.Observation = "policy_denied"
-				}
+				reject := &toolrejection.ToolReject{Code: policycodetest.Resolve(t, code), Data: map[string]any{"path": "AGENTS.md", "reason": "fixture failure"}}
 				err := bp.RejectObservation(t.Context(), tool, "coordinator", nil, reject)
 				if err == nil {
 					err = toolrejection.RenderReject(reject, formatter)

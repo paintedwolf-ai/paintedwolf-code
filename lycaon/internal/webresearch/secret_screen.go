@@ -3,8 +3,6 @@ package webresearch
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"net/url"
 	"sort"
 	"strconv"
@@ -12,7 +10,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 type secretScreenKey struct{}

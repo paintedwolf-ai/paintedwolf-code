@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -75,7 +76,7 @@ func (b *batchLog) RunNested(_ context.Context, _ commandprogram.OperationReques
 	b.batches = append(b.batches, values)
 	b.mu.Unlock()
 	if b.stop != "" && values[len(values)-1] == b.stop {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "PERMISSION_DENIED", EffectCertainty: toolcontract.NoEffect}, errors.New("refused batch")
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.WritePathDenied, EffectCertainty: toolcontract.NoEffect}, errors.New("refused batch")
 	}
 	_, err := io.WriteString(streams.Output, strings.Join(values, "|")+"\n")
 	status := b.status[values[len(values)-1]]

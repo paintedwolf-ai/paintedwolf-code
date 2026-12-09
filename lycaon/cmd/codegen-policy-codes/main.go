@@ -68,7 +68,7 @@ func run(root string, check bool) error {
 		return err
 	}
 	for path, src := range map[string][]byte{
-		filepath.Join(root, "internal", "policycode", "codes.generated.go"):                     named,
+		filepath.Join(root, "internal", "policycode", "codes.generated.go"):                          named,
 		filepath.Join(root, "internal", "policycode", "internal", "codevalue", "stock.generated.go"): table,
 	} {
 		if err := emit(path, src, check); err != nil {

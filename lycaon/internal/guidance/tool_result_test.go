@@ -30,16 +30,16 @@ func TestComposeToolResultCompleted(t *testing.T) {
 // Every raised code reaches the wire in raise order.
 func TestComposeToolResultCarriesEveryRaisedCode(t *testing.T) {
 	facts := ToolResultFacts{}.
-		WithCode("BANNER_TASK_QUEUED").
-		WithCode("BANNER_WORKER_INFLIGHT_ROSTER")
+		WithCode(policycode.BoardEmptySkipToVerify).
+		WithCode(policycode.OverlayPromoteSpill)
 	tr := ComposeToolResult("body", facts)
 	if len(tr.Codes) != 2 {
 		t.Fatalf("codes = %v want both raised codes", tr.Codes)
 	}
-	if tr.Codes[0] != "BANNER_TASK_QUEUED" || tr.Codes[1] != "BANNER_WORKER_INFLIGHT_ROSTER" {
+	if tr.Codes[0] != policycode.BoardEmptySkipToVerify.String() || tr.Codes[1] != policycode.OverlayPromoteSpill.String() {
 		t.Fatalf("codes = %v want raise order preserved", tr.Codes)
 	}
-	if tr.PrimaryCode() != "BANNER_TASK_QUEUED" {
+	if tr.PrimaryCode() != policycode.BoardEmptySkipToVerify.String() {
 		t.Fatalf("primary = %q want the first raised", tr.PrimaryCode())
 	}
 }
@@ -169,7 +169,7 @@ func TestComposeToolResultTakesDeclaredVisibility(t *testing.T) {
 		t.Fatalf("load approval outcomes: %v", err)
 	}
 	for id, entry := range outcomes.Outcomes {
-		code, ok := policycode.Lookup(id)
+		code, ok := policycode.Resolve(id)
 		if !ok {
 			t.Errorf("%s: approval outcome has no generated code", id)
 			continue

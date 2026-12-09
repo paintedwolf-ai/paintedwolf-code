@@ -2,15 +2,15 @@ package scan
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"

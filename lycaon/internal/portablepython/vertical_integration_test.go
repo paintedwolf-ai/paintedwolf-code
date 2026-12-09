@@ -881,7 +881,7 @@ print("SHOULD_NOT_PRINT")
 	if resp.CleanCompletion {
 		t.Fatal("expected CleanCompletion=false when redirect is refused")
 	}
-	if resp.Stop == nil || resp.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" {
+	if resp.Stop == nil || resp.Stop.Code != policycode.SandboxTryLoopbackConnect {
 		t.Fatalf("expected StopEffectNotAllowed, got %+v (stderr=%q)", resp.Stop, resp.Stderr)
 	}
 	if strings.Contains(resp.Stdout, "SHOULD_NOT_PRINT") {

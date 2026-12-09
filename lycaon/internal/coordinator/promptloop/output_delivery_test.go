@@ -33,20 +33,20 @@ func TestOutputDeliveryRefusalRetainsExecutionAndEvaluatesOnce(t *testing.T) {
 			BlockPlane: &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)},
 		},
 	})
-	for _, code := range []string{policycode.ToolResultTooLarge.String(), policycode.ToolOutputSpillCapExceeded.String(), policycode.ToolOutputSpillUnavailable.String()} {
-		rule, _ := rules.Get(code)
+	for _, code := range []policycode.Code{policycode.ToolResultTooLarge, policycode.ToolOutputSpillCapExceeded, policycode.ToolOutputSpillUnavailable} {
+		rule, _ := rules.Get(code.String())
 		rule.OnFire = []oar.OnFireAction{oar.OnFireIncrementCounter}
 		for _, outcome := range []api.ToolResultOutcome{api.ToolResultOutcomeCompleted, api.ToolResultOutcomeError} {
-			t.Run(code+"/"+string(outcome), func(t *testing.T) {
+			t.Run(code.String()+"/"+string(outcome), func(t *testing.T) {
 				sess := &api.Session{ID: t.Name()}
-				run := toolInvocation{invoked: true, facts: (guidance.ToolResultFacts{Outcome: outcome}).WithCode("PRIOR_ADVISORY"), captures: toolCaptures{ownerRef: "existing-operation"}}
+				run := toolInvocation{invoked: true, facts: (guidance.ToolResultFacts{Outcome: outcome}).WithCode(policycode.ToolOutputTruncated), captures: toolCaptures{ownerRef: "existing-operation"}}
 				if outcome == api.ToolResultOutcomeError {
 					run.failure = &api.InvocationFailure{Code: "ORIGINAL_FAILURE", Class: api.FailureClassOwnerError}
 				}
 				data := map[string]any{"bytes": 2048, "cap": 1024}
 				got := loop.Tools.refuseOutputDelivery(t.Context(), sess, api.ToolCall{Name: "command"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator"}}, run, code, data)
 				details := got.facts.FeedbackFor(code).Details
-				if got.facts.PrimaryCode().String() != code || !got.facts.HasCode("PRIOR_ADVISORY") {
+				if got.facts.PrimaryCode() != code || !got.facts.HasCode(policycode.ToolOutputTruncated) {
 					t.Fatalf("settled refusal identity or prior advisory lost: %+v", got.facts)
 				}
 				if !got.invoked || got.captures.ownerRef != run.captures.ownerRef || details["execution_outcome"] != string(outcome) {

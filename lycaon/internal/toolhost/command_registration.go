@@ -159,7 +159,7 @@ func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepy
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed"})
 		code := strings.TrimSpace(overrideStopCode)
 		if code == "" {
-			code = strings.TrimSpace(string(resp.Stop.Code))
+			code = resp.Stop.Code.String()
 		}
 		if code != "" {
 			out.StateCardFact(api.ActionFact{Kind: api.ActionFactStoppedBy, By: "host_stop", Code: code})

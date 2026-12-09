@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -689,7 +690,7 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 		case name == "tool":
 			o.tool = v.(string)
 		case name == "code":
-			o.code = v.(string)
+			o.code, _ = registered.Lookup(v.(string))
 		case name == "surface":
 			o.cell.SurfaceID = v.(string)
 		case name == "mode":

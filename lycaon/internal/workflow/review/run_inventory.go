@@ -208,7 +208,7 @@ func (m *Coverage) checkReviewInventory(ctx context.Context, run *api.WorkflowRu
 	issue, unaccounted := inventoryAccounting(guidance.CoordinatorCompletionReport{}, ReportDocumentFacts{
 		Claims: workflowpresentation.ReconcileClaims(phases), SetAsides: workflowpresentation.RunSetAsides(phases), Inventory: inventory,
 	})
-	if issue.Code == "" {
+	if issue.Code.IsZero() {
 		return nil, nil
 	}
 	out := &runstate.InventoryIssue{ReportDocumentIssue: issue, Unaccounted: unaccounted}

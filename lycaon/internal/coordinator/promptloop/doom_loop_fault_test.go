@@ -83,7 +83,7 @@ func TestCallerRejectionIsStillCharged(t *testing.T) {
 
 func TestRenderedOwnerFailureKeepsOwnershipClassification(t *testing.T) {
 	rendered := guidance.NewRefusal(policycode.HttpRequestFailed, "request failed").WithCause(&toolrejection.ToolReject{
-		Code: "HTTP_TRANSPORT_ENDED", FailureClass: api.FailureClassOwnerError, Retryable: true,
+		Code: policycode.McpToolError, FailureClass: api.FailureClassOwnerError, Retryable: true,
 		Data: map[string]any{"reason": "remote ended the response"},
 	})
 	registry := toolstest.NewRegistry()
@@ -109,7 +109,7 @@ func TestRenderedOwnerFailureKeepsOwnershipClassification(t *testing.T) {
 	}
 
 	guard := &recordingDoomLoop{}
-	settleFailure(t, guard, failure, failure.Code)
+	settleFailure(t, guard, failure, policycode.McpToolError)
 	if len(guard.codes) != 0 {
 		t.Errorf("recorded %v against the caller, want nothing for a rendered owner failure", guard.codes)
 	}
@@ -118,7 +118,7 @@ func TestRenderedOwnerFailureKeepsOwnershipClassification(t *testing.T) {
 // A rejection with no typed failure is a plain rejection and keeps counting.
 func TestUntypedRejectionKeepsCounting(t *testing.T) {
 	guard := &recordingDoomLoop{}
-	settleFailure(t, guard, nil, "SOME_CODE")
+	settleFailure(t, guard, nil, policycode.ToolArgsInvalid)
 	if len(guard.codes) != 1 {
 		t.Errorf("recorded %v, want the rejection counted", guard.codes)
 	}

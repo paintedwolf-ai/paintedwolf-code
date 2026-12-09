@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -129,7 +130,7 @@ func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {
 	testutil.FailErr(t, "enqueue worker", err)
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim worker", err)
-	evaluation := workercompletion.WorkerSummaryEvalResult{HintCode: "REPORT_PROBE", HintEffect: oar.EffectBlock, HintCopy: map[string]string{"what": "Literal {{ value }}", "cause": "original observation", "why": "retain evidence", "fix": "inspect retained result", "instead": "report uncertainty"}, HintData: map[string]any{"observed": []any{"before"}}}
+	evaluation := workercompletion.WorkerSummaryEvalResult{HintCode: policycode.ToolArgsInvalid, HintEffect: oar.EffectBlock, HintCopy: map[string]string{"what": "Literal {{ value }}", "cause": "original observation", "why": "retain evidence", "fix": "inspect retained result", "instead": "report uncertainty"}, HintData: map[string]any{"observed": []any{"before"}}}
 	feedback := evaluation.PolicyFeedback()
 	evaluation.HintCopy["what"] = "changed copy"
 	evaluation.HintData["observed"].([]any)[0] = "after"

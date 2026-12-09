@@ -95,7 +95,7 @@ func runAskFirstAndResumedScenario(t *testing.T, oracle *reachOracle) {
 			t.Fatalf("Ask request %d failed reach check:\n%s", i, strings.Join(viols, "\n"))
 		}
 	}
-	if !slices.Contains(codes, "DISALLOWED_AGENT") && !slices.Contains(codes, policycode.SessionAskModeActive) {
+	if !slices.Contains(codes, "DISALLOWED_AGENT") && !slices.Contains(codes, policycode.SessionAskModeActive.String()) {
 		t.Fatalf("expected DISALLOWED_AGENT or %s among Ask refusal codes, got %v", policycode.SessionAskModeActive, codes)
 	}
 }

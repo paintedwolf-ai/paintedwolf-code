@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/summarize"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func (g *summaryPatterns) structureFromPathPattern(ctx context.Context, display, pattern string, matches []grepMatch) (summarize.StructureCandidate, int, error) {

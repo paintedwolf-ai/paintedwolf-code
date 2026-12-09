@@ -208,7 +208,7 @@ func askRejectedSinceAgentEnabled(history []api.Message) bool {
 		if msg.HostSignalID == enabled {
 			return false
 		}
-		if msg.ToolResult != nil && slices.Contains(msg.ToolResult.Codes, policycode.SessionAskModeActive) {
+		if msg.ToolResult != nil && slices.Contains(msg.ToolResult.Codes, policycode.SessionAskModeActive.String()) {
 			return true
 		}
 	}

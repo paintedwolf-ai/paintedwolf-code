@@ -3,7 +3,6 @@ package toolexecution
 import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/policycode"
-
 	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 	"testing"

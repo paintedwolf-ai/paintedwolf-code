@@ -18,7 +18,7 @@ func TestSettlementIsolationIgnoresTerminalObservedOutcomes(t *testing.T) {
 	// A terminal isolation code observed inside an attempted run stays structured
 	// feedback and does not bind the receipt as an isolation outcome without a
 	// rejection failure.
-	iso := invocation.SettlementIsolation(nil, []string{"SANDBOX_TERMINAL_PATH_REFUSED"})
+	iso := invocation.SettlementIsolation(nil, []policycode.Code{policycode.SandboxTerminalPathRefused})
 	if iso != nil {
 		t.Fatalf("SettlementIsolation returned %+v, want nil", iso)
 	}
@@ -26,7 +26,7 @@ func TestSettlementIsolationIgnoresTerminalObservedOutcomes(t *testing.T) {
 
 func TestSettlementIsolationRecordsRetryableObservedOutcomes(t *testing.T) {
 	// Retryable outcomes observed during execution bind the receipt for caller retry.
-	iso := invocation.SettlementIsolation(nil, []string{"SANDBOX_TRY_READ_PATH"})
+	iso := invocation.SettlementIsolation(nil, []policycode.Code{policycode.SandboxTryReadPath})
 	if iso == nil || iso.Code != "SANDBOX_TRY_READ_PATH" || iso.Disposition != "retry" {
 		t.Fatalf("SettlementIsolation returned %+v, want SANDBOX_TRY_READ_PATH retry", iso)
 	}
@@ -60,7 +60,7 @@ func TestSQLRecorderSettlesCommandWithTerminalObservedFeedback(t *testing.T) {
 	})
 	testutil.FailErr(t, "begin receipt", err)
 
-	iso := invocation.SettlementIsolation(nil, []string{"SANDBOX_TERMINAL_PATH_REFUSED"})
+	iso := invocation.SettlementIsolation(nil, []policycode.Code{policycode.SandboxTerminalPathRefused})
 	settled, err := recorder.Settle(t.Context(), receipt.ID, invocation.Settlement{
 		Status:       api.InvocationStatusCompleted,
 		Invoked:      true,

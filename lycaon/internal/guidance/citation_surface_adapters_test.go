@@ -210,7 +210,7 @@ func workflowRunReportCitationSurface() citationSurface {
 			opts := guidance.DraftParseOptions(roots, ev)
 			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, true, opts)
 			if issue, ok := guidance.ReportFenceUnreadable(read.Unread); ok {
-				return surfaceVerdict{Applicable: true, Grounded: false, Code: issue.Code}
+				return surfaceVerdict{Applicable: true, Grounded: false, Code: issue.Code.String()}
 			}
 			resolved := guidance.ResolveDraftCitations(roots, "synthesis", read.Draft, guidance.CloseoutEvidence{Ledger: ev}, nil)
 			eval := guidance.EvaluateDraftCitations(read.Draft, resolved)
@@ -220,7 +220,7 @@ func workflowRunReportCitationSurface() citationSurface {
 			opts := guidance.DraftParseOptions(roots, ev)
 			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, true, opts)
 			if issue, ok := guidance.ReportFenceUnreadable(read.Unread); ok {
-				return rawClaimOutcome{RefusalCode: issue.Code}
+				return rawClaimOutcome{RefusalCode: issue.Code.String()}
 			}
 			if len(read.RepairDefects) > 0 {
 				return rawClaimOutcome{RefusalCode: policycode.CitationRepairInvalid.String()}

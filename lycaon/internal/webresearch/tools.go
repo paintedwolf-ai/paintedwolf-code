@@ -3,7 +3,6 @@ package webresearch
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SearchWarmHook starts attributed index expansion after a search.

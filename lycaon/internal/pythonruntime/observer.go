@@ -100,7 +100,7 @@ type TerminalStop struct {
 	Redirects                httpevidence.RedirectHops `json:"redirects,omitempty"`
 	RedirectSecretReferences []string                  `json:"redirect_secret_references,omitempty"`
 	SecretRequestPosition    string                    `json:"secret_request_position,omitempty"`
-	Code                     StopCode                  `json:"code"`
+	Code                     policycode.Code           `json:"code"`
 	Reason                   string                    `json:"reason,omitempty"`
 	OperationID              string                    `json:"operation_id,omitempty"`
 	LatchedAt                time.Time                 `json:"latched_at"`

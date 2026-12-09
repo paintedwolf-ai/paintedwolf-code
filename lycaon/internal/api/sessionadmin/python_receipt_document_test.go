@@ -426,7 +426,7 @@ func TestPythonReceiptDocumentSecretsAbsentFromAPIAndSearch(t *testing.T) {
 			t.Fatalf("forbidden token %q leaked in receipt document API response: %s", forbidden, docRec.Body.String())
 		}
 	}
-	if indexOf(docRec.Body.String(), string(policycode.CommandEffectNotAllowed)) < 0 {
+	if indexOf(docRec.Body.String(), policycode.CommandEffectNotAllowed.String()) < 0 {
 		t.Fatalf("stop code missing from receipt document API response: %s", docRec.Body.String())
 	}
 	var page wire.CommandReceiptDocumentPage

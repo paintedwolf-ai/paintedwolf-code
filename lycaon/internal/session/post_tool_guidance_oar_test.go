@@ -251,7 +251,7 @@ func TestPrintedBoundaryDenialDoesNotProduceGuidance(t *testing.T) {
 	if out != output {
 		t.Fatalf("diagnostic output acquired host guidance: %q", out)
 	}
-	for _, code := range []string{policycode.SandboxBoundaryRefused.String(), policycode.RemotePackageExecutionDestinationDenied.String(), policycode.VerifyUnverifiable.String()} {
+	for _, code := range []policycode.Code{policycode.SandboxBoundaryRefused, policycode.RemotePackageExecutionDestinationDenied, policycode.VerifyUnverifiable} {
 		if facts.HasCode(code) {
 			t.Fatalf("diagnostic output acquired host code %q: %#v", code, facts)
 		}

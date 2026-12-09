@@ -23,13 +23,13 @@ func TestPythonManagedHTTPStopFacts(t *testing.T) {
 		stop pythonruntime.TerminalStop
 		want map[string]any
 	}{
-		{"protected redirect", pythonruntime.TerminalStop{Code: "HTTP_REQUEST_FAILED", Redirects: hops, RedirectSecretReferences: refs}, map[string]any{"redirects": wantHops, "redirect_secret_references": refs}},
-		{"outside slot", pythonruntime.TerminalStop{Code: policycode.SecretReferenceOutsideSink.String(), SecretRequestPosition: "json_key"}, map[string]any{"secret_request_position": "json_key"}},
+		{"protected redirect", pythonruntime.TerminalStop{Code: policycode.HttpRequestFailed, Redirects: hops, RedirectSecretReferences: refs}, map[string]any{"redirects": wantHops, "redirect_secret_references": refs}},
+		{"outside slot", pythonruntime.TerminalStop{Code: policycode.SecretReferenceOutsideSink, SecretRequestPosition: "json_key"}, map[string]any{"secret_request_position": "json_key"}},
 		{"unrelated stop", pythonruntime.TerminalStop{Code: policycode.CommandRevisionConflict}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reject := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &tc.stop}, tools.ToolContext{})
-			if reject.Code.String() != string(tc.stop.Code) || reject.Data["python_guest"] != true {
+			if reject.Code.String() != tc.stop.Code.String() || reject.Data["python_guest"] != true {
 				t.Fatal("terminal refusal lost its code or Python provenance")
 			}
 			for _, key := range []string{"redirects", "redirect_secret_references", "secret_request_position"} {
@@ -48,7 +48,7 @@ func TestWorkerHTTPFailureMatchesPythonOwner(t *testing.T) {
 	evidence.RecordAdmission(pythonadmission.AdmissionRecord{OperationID: "request-1", Family: pythonruntime.EffectHTTP, Operation: "http.request"})
 	response := &portablepython.ToolResponse{
 		ExecutionID: "worker-execution", Backend: pythonruntime.BackendNativeAOT, ExitCode: 1, AdmissionEvidence: evidence,
-		Stop: &pythonruntime.TerminalStop{OperationID: "request-1", Code: "HTTP_REQUEST_FAILED", Reason: "response ended before completion"},
+		Stop: &pythonruntime.TerminalStop{OperationID: "request-1", Code: policycode.HttpRequestFailed, Reason: "response ended before completion"},
 	}
 	got := pythonTerminalRejectionForTurn(response, tools.ToolContext{})
 	if !reflect.DeepEqual(got, pyhttpfixture.WorkerHTTPFailure()) {

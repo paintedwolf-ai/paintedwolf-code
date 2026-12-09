@@ -428,13 +428,13 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			}
 		}
 		if hasCmd || cell.IsBoundary {
-			for _, code := range []string{policycode.GitNoRepositoryOnWriteLeg.String(), policycode.HttpRequestWebPage.String(), policycode.SourceAnalysisUnavailable.String()} {
+			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.SourceAnalysisUnavailable} {
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
-					Codes: []string{code}, Feedback: []api.ToolFeedback{{Code: code, Details: map[string]any{"url": "https://example.com"}}},
+					Codes: []policycode.Code{code}, Feedback: []api.ToolFeedback{{Code: code.String(), Details: map[string]any{"url": "https://example.com"}}},
 				})
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+code, cell, hasCmd)
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+code.String(), cell, hasCmd)
 			}
 			_ = h.takeAdvisories()
 			_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 4, guidance.ToolResultFacts{})

@@ -1,8 +1,6 @@
 package contract
 
 import (
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -12,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )

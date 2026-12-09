@@ -53,7 +53,7 @@ func TestGuestHTTPHostErrorsLatchBeforeReply(t *testing.T) {
 		{"observer stop", `{"url":"http://127.0.0.1"}`, admissionResult{decision: pythonruntime.OperationDecision{Kind: pythonruntime.DecisionStop, Stop: &pythonruntime.TerminalStop{Code: policycode.PythonWorkLimitExceeded}}}, nil, policycode.PythonWorkLimitExceeded},
 		{"untyped policy error", `{"url":"http://127.0.0.1"}`, allow, errors.New("unpublished decision failure"), policycode.CommandEffectNotAllowed},
 		{"cancelled approval", `{"url":"http://127.0.0.1"}`, allow, context.Canceled, policycode.PythonCancelled},
-		{"typed policy error", `{"url":"http://127.0.0.1"}`, allow, toolrejection.RefuseControlledHeader("Upgrade"), "HTTP_REQUEST_HEADER_CONTROLLED"},
+		{"typed policy error", `{"url":"http://127.0.0.1"}`, allow, toolrejection.RefuseControlledHeader("Upgrade"), policycode.HttpRequestHeaderControlled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			authority := pyhttpfixture.Authority(t)

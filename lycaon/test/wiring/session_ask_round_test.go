@@ -389,7 +389,7 @@ func verifyAskUpgradeTranscript(t *testing.T, messages []api.Message) {
 					t.Fatalf("already-upgraded round-1 redirect refusal still directed switching to Agent mode:\n%s", body)
 				}
 			case "blocked-external":
-				externalRefused = slices.Contains(res.Codes, policycode.SessionAskModeActive) || strings.Contains(body, policycode.SessionAskModeActive.String())
+				externalRefused = slices.Contains(res.Codes, policycode.SessionAskModeActive.String()) || strings.Contains(body, policycode.SessionAskModeActive.String())
 				if strings.Contains(body, "switch to Agent mode") {
 					t.Fatalf("already-upgraded round-1 external refusal still directed switching to Agent mode:\n%s", body)
 				}

@@ -1,7 +1,6 @@
 package bgprocess
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"errors"
 	"time"
@@ -9,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // JobMode describes how a command enters the process registry.

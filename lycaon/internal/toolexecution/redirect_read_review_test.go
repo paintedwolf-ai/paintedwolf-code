@@ -51,7 +51,7 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 		wantCard  bool
 	}{
 		{name: "no approval gate", noGate: true, preflight: allow, wantCode: policycode.SandboxApprovalUnavailable.String()},
-		{name: "enforcement block", result: &hitl.ApprovalResult{Denied: true, DenyCode: "SANDBOX_READ_DENIED"}, preflight: allow, wantCode: "SANDBOX_READ_DENIED"},
+		{name: "enforcement block", result: &hitl.ApprovalResult{Denied: true, DenyCode: policycode.SandboxReadPathDenied}, preflight: allow, wantCode: policycode.SandboxReadPathDenied.String()},
 		{name: "declined card", result: &hitl.ApprovalResult{Decision: ask}, preflight: allow, wantCard: true, wantCode: "*"},
 		{name: "protected read declined", result: &hitl.ApprovalResult{}, preflight: decline, wantCode: policycode.SandboxReadPathDenied.String()},
 		{name: "allowed", result: &hitl.ApprovalResult{}, preflight: allow},

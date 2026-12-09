@@ -2,16 +2,16 @@ package integration
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestFormatPackReject(t *testing.T) {
@@ -55,7 +55,7 @@ func TestScanRefusalsRetainCodeAndDetailsWithoutFormatter(t *testing.T) {
 	for _, err := range []error{
 		scan.FormatPackReject(&scan.PackReject{Code: policycode.ScanPackNoHostEngine, Data: map[string]any{"count": 7}}, nil),
 		scan.FormatDrilldownReject(&scan.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"count": 7}}, nil),
-		scantoolapi.FormatCompareReject(&scan.CompareReject{Code: "SCAN_COMPARE_TOO_LARGE", Data: map[string]any{"count": 7}}, nil),
+		scantoolapi.FormatCompareReject(&scan.CompareReject{Code: policycode.ScanCompareSameScan, Data: map[string]any{"count": 7}}, nil),
 	} {
 		var reject *toolrejection.ToolReject
 		if !errors.As(err, &reject) || reject.Code.IsZero() || reject.Data["count"] != 7 {

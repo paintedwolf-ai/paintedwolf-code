@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -251,7 +250,7 @@ func verifyAuthorizedPythonAPI(
 	testutil.FailErr(t, "decode deny program receipt page", json.Unmarshal(body, &denyPage))
 	sawRefusal := false
 	for _, act := range denyPage.Activities {
-		if act.Group == "refusal" && act.Label == string(policycode.CommandEffectNotAllowed) {
+		if act.Group == "refusal" && act.Label == policycode.CommandEffectNotAllowed.String() {
 			sawRefusal = true
 		}
 	}

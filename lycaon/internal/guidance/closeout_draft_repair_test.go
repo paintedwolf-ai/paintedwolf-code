@@ -205,7 +205,7 @@ func TestRetainedRevisionTracksSourceChanges(t *testing.T) {
 func TestDocumentOnlyRepair(t *testing.T) {
 	const body = "The answer [read#1:2]."
 	content := body + "\n\n```json\n{\"headline\":\"Old\",\"rating\":{\"level\":\"low\",\"why\":\"w\"},\"findings\":[{\"id\":\"f1\",\"title\":\"T\",\"disposition\":\"act\"}]}\n```"
-	retained := retainedFor(content, true, ReportDocumentInvalidCode)
+	retained := retainedFor(content, true, policycode.ReportDocumentInvalid.String())
 	read := repair(retained, "```json\n{\"headline\":\"New\",\"rating\":{\"level\":\"high\",\"why\":\"better\"},\"findings\":[{\"id\":\"f1\",\"title\":\"T\",\"disposition\":\"held\"}]}\n```", true)
 	if len(read.RepairDefects) > 0 || len(read.Unread) > 0 {
 		t.Fatalf("read = %+v", read)
@@ -221,7 +221,7 @@ func TestDocumentOnlyRepair(t *testing.T) {
 
 func TestDocumentRepairKeepsThePinnedNarrative(t *testing.T) {
 	const body = "The answer [read#1:2]."
-	retained := retainedFor(body+"\n\n```json\n{\"headline\":\"Old\"}\n```", true, ReportDocumentInvalidCode)
+	retained := retainedFor(body+"\n\n```json\n{\"headline\":\"Old\"}\n```", true, policycode.ReportDocumentInvalid.String())
 	read := repair(retained, "A rewritten answer.\n\n```json\n{\"headline\":\"New\"}\n```", true)
 	if len(read.RepairDefects) > 0 || read.Draft.Synthesis != body || read.Draft.Document.Headline != "New" {
 		t.Fatalf("read = %+v", read)

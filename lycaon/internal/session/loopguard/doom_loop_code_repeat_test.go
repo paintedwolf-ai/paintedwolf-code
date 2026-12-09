@@ -2,7 +2,6 @@ package loopguard
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 
 	"github.com/google/uuid"
@@ -10,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // One tool rejected under one Code while the args keep changing: the arc the

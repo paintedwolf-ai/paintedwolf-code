@@ -4,18 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"maps"
 	"net/url"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflow/verdictcall"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -444,7 +444,7 @@ func verdictRepairs(outline string, out runstate.ReviewOutcome) []runstate.Verdi
 	if issue := out.InventoryIssue; issue != nil {
 		details := issue.Details()
 		code := policycode.SubmitVerdictInventoryUnaccounted
-		if issue.Code == policycode.SubmitVerdictScansPending.String() {
+		if issue.Code == policycode.SubmitVerdictScansPending {
 			code = policycode.SubmitVerdictScansPending
 		}
 		repairs = append(repairs, runstate.VerdictRepair{Code: code, Details: details})

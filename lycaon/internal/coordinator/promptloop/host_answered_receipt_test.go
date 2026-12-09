@@ -257,7 +257,7 @@ func TestGuidanceRejectedCallCarriesItsReceiptToTheCard(t *testing.T) {
 	rec := newRecordingRecorder()
 	deps, sessionStore := readCallDeps(t, rec)
 	deps.Tools.BeforeToolRun = func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
-		return "", false, guidance.NewRefusal("TOOL_TEST_REFUSED", "Rejected: no.\nCode: TOOL_TEST_REFUSED")
+		return "", false, guidance.NewRefusal(policycode.ToolArgsInvalid, "Rejected: no.\nCode: TOOL_ARGS_INVALID")
 	}
 
 	loop := promptloop.NewPromptLoopForTest(deps)

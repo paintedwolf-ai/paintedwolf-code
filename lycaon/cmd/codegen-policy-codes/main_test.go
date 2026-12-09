@@ -98,7 +98,7 @@ func TestRetiredCodesStayOutOfTheLiveCatalog(t *testing.T) {
 	}
 	liveRow := live[0].id
 	for name, doc := range map[string]string{
-		"still live":           "retired_codes:\n  " + liveRow + ": {ui_visibility: normal}\n",
+		"still live":            "retired_codes:\n  " + liveRow + ": {ui_visibility: normal}\n",
 		"undeclared visibility": "retired_codes:\n  GONE_CODE: {ui_visibility: loud}\n",
 	} {
 		if _, err := retiredCodes([]byte(doc), live); err == nil {

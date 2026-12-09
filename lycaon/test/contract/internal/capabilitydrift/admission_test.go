@@ -104,7 +104,7 @@ func TestAvailabilityComparedAtItsAdmissionStage(t *testing.T) {
 			t.Fatalf("receipts = %+v, want one", res.receipts)
 		}
 		r := res.receipts[0]
-		if r.Invoked || r.Failure == nil || r.Failure.Code != fixture.RefusalCode || r.Failure.Class != api.FailureClassPolicyRejection {
+		if r.Invoked || r.Failure == nil || r.Failure.Code != fixture.RefusalCode.String() || r.Failure.Class != api.FailureClassPolicyRejection {
 			t.Errorf("owner denial receipt = %+v, want a policy refusal before effect", r)
 		}
 		if !AdmissionDenial(receiptWitness(restricted, r)) {

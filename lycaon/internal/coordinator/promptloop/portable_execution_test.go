@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -99,7 +100,7 @@ func TestPortableRecoveryExecution(t *testing.T) {
 				if r == nil || r.ModelTier != "stock_gemma4_12b" {
 					return nil, false
 				}
-				return guidance.NewRefusal("PORTABLE_RECOVERY_"+strings.ToUpper(r.Stage), "Recovery instruction from rule"), true
+				return guidance.NewRefusal(policycode.ToolArgsInvalid, "Recovery instruction from rule"), true
 			}
 			result, err := promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{Session: sess, SessionID: sess.ID, TurnID: turn.Turn.ID, AttemptID: turn.Attempt.ID, ProfileID: "coordinator", History: userHistory("Write the requested result into sample.txt.")})
 			testutil.FailErr(t, "run", err)

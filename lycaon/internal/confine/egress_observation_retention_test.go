@@ -54,7 +54,7 @@ func TestEndpointObservationCapPreservesRefusals(t *testing.T) {
 			}
 			stamped := StampRefusal("command", command.SessionID,
 				Boundary{Applied: true, Network: NetworkProxyOnly}, context)
-			if !slices.Equal(stamped.GuidanceCodes, []string{tc.code}) || stamped.Observation.Destination != "blocked.test:8443" {
+			if !slices.Equal(policycode.Strings(stamped.GuidanceCodes), []string{tc.code}) || stamped.Observation.Destination != "blocked.test:8443" {
 				t.Fatalf("retained refusal = %+v, want %s for blocked.test:8443", stamped, tc.code)
 			}
 		})

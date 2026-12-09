@@ -1,7 +1,6 @@
 package bgprocess
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"strings"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )

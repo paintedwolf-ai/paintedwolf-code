@@ -1,13 +1,13 @@
 package hitl
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"database/sql"
-	"github.com/lycaon/lycaon/internal/authzledger"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 

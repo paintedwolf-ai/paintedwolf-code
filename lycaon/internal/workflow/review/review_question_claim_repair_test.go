@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 )
 
 func TestMissingClaimOutcomeReturnsExactClaimIDsWithoutInventingWork(t *testing.T) {

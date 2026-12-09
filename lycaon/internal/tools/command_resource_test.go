@@ -18,7 +18,7 @@ func TestResourceRejectionPreservesActualAdmissionAndExistingCause(t *testing.T)
 		if !errors.Is(err, original) || reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.ArgumentValidation || reject.Data["limit_id"] != id || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(123) || reject.Data["observed"] != int64(456) {
 			t.Fatalf("account %s cause %v reject %+v", account, err, reject)
 		}
-		existing := &toolrejection.ToolReject{Code: "EXACT_OWNER_REFUSAL"}
+		existing := &toolrejection.ToolReject{Code: policycode.WritePathDenied}
 		wrapped := errors.Join(existing, original)
 		if !errors.Is(CommandResourceRejection(wrapped), wrapped) {
 			t.Fatal("existing refusal replaced")

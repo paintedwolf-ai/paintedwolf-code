@@ -19,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -509,9 +511,8 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 	slices.Sort(sortedNeg)
 	for _, t := range sortedNeg {
 		cctx := negCell.Context(ctx, "neg-rej-"+t)
-		_ = h.BlockPlane.RejectObservation(cctx, t, "coordinator", nil, &toolrejection.ToolReject{
-			Code: "UNMATCHED_NEGATIVE_WITNESS_CODE",
-		})
+		// A reject that carries no code matches no code-selected rule.
+		_ = h.BlockPlane.RejectObservation(cctx, t, "coordinator", nil, &toolrejection.ToolReject{})
 		h.EvalCount++
 	}
 
@@ -560,7 +561,7 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 				_ = h.takeAdvisories()
 				h.resetExercisedEdges()
 				rErr := RejectObservation(cctx, h.BlockPlane, invokedTool, cell.ProfileID, sessID, args, &toolrejection.ToolReject{
-					Code: codes[0],
+					Code: ruleCode(codes[0]),
 					Data: data,
 				})
 				h.EvalCount++
@@ -870,4 +871,10 @@ func defaultOccurrenceSample(rule *oar.Rule) map[string]any {
 		"code":                    rule.ID,
 		"allowed":                 "[auto json yaml toml]",
 	}
+}
+
+// ruleCode resolves a compiled rule's code against the effective registry.
+func ruleCode(id string) policycode.Code {
+	code, _ := registered.Lookup(id)
+	return code
 }

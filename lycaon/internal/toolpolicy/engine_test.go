@@ -1,11 +1,10 @@
 package toolpolicy
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolfeedback"
-
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"reflect"
@@ -38,12 +37,12 @@ func TestEngineEvaluateInvokeDeniedUsesMessage(t *testing.T) {
 	eng := NewEngine(EngineDeps{
 		Rules: staticRuleEvaluator{outcome: &rules.RuleOutcome{
 			Allowed: false,
-			Code:    "RULE_DENY",
+			Code:    policycode.ApprovalRuleDenied,
 			Message: "not allowed",
 		}},
 	})
 	err := eng.EvaluateInvoke(context.Background(), &api.Session{ID: "s1"}, "write", nil)
-	if refusal, ok := guidance.RefusalFromError(err); !ok || refusal.Code().String() != "RULE_DENY" || toolrejection.AsToolReject(err).Data["reason"] != "not allowed" {
+	if refusal, ok := guidance.RefusalFromError(err); !ok || refusal.Code() != policycode.ApprovalRuleDenied || toolrejection.AsToolReject(err).Data["reason"] != "not allowed" {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -52,11 +51,11 @@ func TestEngineEvaluateInvokeDeniedUsesCodeWhenMessageEmpty(t *testing.T) {
 	eng := NewEngine(EngineDeps{
 		Rules: staticRuleEvaluator{outcome: &rules.RuleOutcome{
 			Allowed: false,
-			Code:    "RULE_DENY",
+			Code:    policycode.ApprovalRuleDenied,
 		}},
 	})
 	err := eng.EvaluateInvoke(context.Background(), &api.Session{ID: "s1"}, "write", nil)
-	if refusal, ok := guidance.RefusalFromError(err); !ok || refusal.Code().String() != "RULE_DENY" || toolrejection.AsToolReject(err) == nil {
+	if refusal, ok := guidance.RefusalFromError(err); !ok || refusal.Code() != policycode.ApprovalRuleDenied || toolrejection.AsToolReject(err) == nil {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -197,7 +196,7 @@ type denyMCPInvoke struct{}
 
 func (denyMCPInvoke) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
 	if strings.HasPrefix(eval.ToolName, "mcp_") {
-		return &rules.RuleOutcome{Allowed: false, Code: "RULE_DENY"}, nil
+		return &rules.RuleOutcome{Allowed: false, Code: policycode.ApprovalRuleDenied}, nil
 	}
 	return &rules.RuleOutcome{Allowed: true}, nil
 }
@@ -227,7 +226,7 @@ type toolNameRuleEvaluator struct{}
 
 func (toolNameRuleEvaluator) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
 	if eval.ToolName == "write" {
-		return &rules.RuleOutcome{Allowed: false, Code: "RULE_DENY"}, nil
+		return &rules.RuleOutcome{Allowed: false, Code: policycode.ApprovalRuleDenied}, nil
 	}
 	return &rules.RuleOutcome{Allowed: true}, nil
 }
@@ -259,7 +258,7 @@ func TestListSpecHidesPlanFromBlueprint(t *testing.T) {
 		ToolLister: inv,
 		Rules: staticRuleEvaluator{outcome: &rules.RuleOutcome{
 			Allowed: false,
-			Code:    "DENY",
+			Code:    policycode.ApprovalRuleDenied,
 		}},
 	})
 	listed := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1", Posture: api.SessionPostureSpec}, "coordinator")
@@ -291,7 +290,7 @@ func TestPromptListingDoesNotFireRejectionRules(t *testing.T) {
 	rule.OnFire = []oar.OnFireAction{oar.OnFireIncrementCounter}
 	eng := NewEngine(EngineDeps{
 		ToolLister: listInvoker{metas: []tools.ToolMeta{{Name: "state_start"}}},
-		Rules:      staticRuleEvaluator{outcome: &rules.RuleOutcome{Code: code}},
+		Rules:      staticRuleEvaluator{outcome: &rules.RuleOutcome{Code: policycode.SpecPostureStateForbidden}},
 		BlockPlane: bp,
 	})
 	sess := &api.Session{ID: "listing", AgentType: "coordinator", Posture: api.SessionPostureSpec}

@@ -32,11 +32,11 @@ type ToolReject struct {
 	// error. It is diagnostic: Code is the policy code the error raises.
 	MCPServerCode string `json:"-"`
 	Code          policycode.Code
-	Observation  string // snake_case observation token (≠ Decision hint id)
-	Data         map[string]any
-	FailureClass string
-	Retryable    bool
-	OwnerRef     string
+	Observation   string // snake_case observation token (≠ Decision hint id)
+	Data          map[string]any
+	FailureClass  string
+	Retryable     bool
+	OwnerRef      string
 }
 
 // ProtectedRedirect carries the already screened facts for a refused redirect.

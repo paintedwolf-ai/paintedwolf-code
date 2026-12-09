@@ -1,18 +1,18 @@
 package review
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
-	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func challengeWithSetAsides() workflowdef.ReviewLoopDef {
@@ -94,12 +94,12 @@ func TestRunSetAsidesAccountForGroupsInTheReportDocument(t *testing.T) {
 		inventoryGroup("group:a", "sca", "go.mod"),
 		inventoryGroup("group:b", "secrets", "internal/x_test.go"),
 	}}
-	if issue := firstIssue(validDocument(), facts); issue.Code != "" {
+	if issue := firstIssue(validDocument(), facts); !issue.Code.IsZero() {
 		t.Fatalf("issue = %+v, want the review's set-aside to account for the fixture group", issue)
 	}
 	doc := validDocument()
 	doc.SetAsides = []guidance.CoordinatorSetAside{{Scanner: "sast", Paths: []string{"**"}, Reason: "unused"}}
-	if issue := firstIssue(doc, facts); issue.Code != guidance.ReportDocumentInvalidCode || !strings.Contains(issue.Reason, "set_asides[0]") {
+	if issue := firstIssue(doc, facts); issue.Code != policycode.ReportDocumentInvalid || !strings.Contains(issue.Reason, "set_asides[0]") {
 		t.Fatalf("issue = %+v, want the closeout's own empty set-aside named by its index", issue)
 	}
 }

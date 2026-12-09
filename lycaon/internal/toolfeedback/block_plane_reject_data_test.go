@@ -1,11 +1,10 @@
 package toolfeedback
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/tools"
-
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -84,8 +83,9 @@ func TestRejectFromObservationMCPDeclaredCodeUsesMCPCallFailed(t *testing.T) {
 	bp := stockBlockPlane(t)
 
 	err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "mcp_fixture_fail_coded", "coordinator", nil, &toolrejection.ToolReject{
-		Code: "MCP_SERVER_FIXTURE_MCP_DENIED",
-		Data: map[string]any{"detail": "fixture denied", "provider": "fixture", "tool": "fail_coded"},
+		Code:          policycode.McpToolError,
+		MCPServerCode: "MCP_SERVER_FIXTURE_MCP_DENIED",
+		Data:          map[string]any{"detail": "fixture denied", "provider": "fixture", "tool": "fail_coded"},
 	})
 	if err == nil {
 		t.Fatal("expected MCP_CALL_FAILED reject")

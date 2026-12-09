@@ -12455,10 +12455,10 @@ export interface components {
             reason: string;
         };
         /**
-         * @description The closeout rejection code of the failed requirement. `REPORT_FENCE_UNREADABLE`: the coordinator's report JSON had members the report does not declare, or of the wrong type; the host stored the members it could read and names the rest. `REPORT_DOCUMENT_INVALID`: a field broke the report schema's rules. `REPORT_CLAIM_UNREPORTED`: a claim the review left open or overturned has no finding. `REPORT_INVENTORY_UNACCOUNTED`: scanner groups have neither an assessment nor a set-aside.
+         * @description The closeout rejection code of a document requirement a stored run report failed. The values are the policy codes that declare the report_document family; each code's policy describes the requirement.
          * @enum {string}
          */
-        CompletionReportDefectCode: "REPORT_FENCE_UNREADABLE" | "REPORT_DOCUMENT_INVALID" | "REPORT_CLAIM_UNREPORTED" | "REPORT_INVENTORY_UNACCOUNTED";
+        CompletionReportDefectCode: "REPORT_CLAIM_UNREPORTED" | "REPORT_DOCUMENT_INVALID" | "REPORT_FENCE_UNREADABLE" | "REPORT_INVENTORY_UNACCOUNTED";
         /** @description One document requirement a stored run report failed. */
         CompletionReportDefect: {
             code: components["schemas"]["CompletionReportDefectCode"];

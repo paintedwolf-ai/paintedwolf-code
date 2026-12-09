@@ -50,7 +50,7 @@ func TestCloseoutWorkRetiresDraftWithoutReplenishingBudgets(t *testing.T) {
 	ctx := t.Context()
 	mgr.RecordGroundingFriction(ctx, sess.ID)
 	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestHandleNotObserved.String(), "old", draftOf("old conclusion"), nil)
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.ReportClaimUnreportedCode, "document", draftOf("old conclusion"), nil)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.ReportClaimUnreported.String(), "document", draftOf("old conclusion"), nil)
 	promptBefore, cycleBefore := closeoutState(mgr, sess.ID, sess.ID)
 	for i := 0; i < 7; i++ {
 		mgr.ResumeWork(ctx, sess.ID)
@@ -93,7 +93,7 @@ func TestCloseoutStallKeepsDocumentRepairApart(t *testing.T) {
 	ctx := context.Background()
 	unread := []jsonshape.Issue{{Path: "findings[0].ask", Pattern: "findings[].ask", Parent: "findings[]", Name: "ask", Kind: jsonshape.Unknown}}
 
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.ReportFenceUnreadableCode, "k1", draftOf("Body."), unread)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.ReportFenceUnreadable.String(), "k1", draftOf("Body."), unread)
 	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.InvestCitationsRequired.String(), "k2", guidance.CloseoutDraft{}, nil)
 	retained := mgr.CloseoutStallState(ctx, sess.ID)
 	if retained.Attempt != 1 || retained.DocumentAttempt != 1 {
@@ -102,7 +102,7 @@ func TestCloseoutStallKeepsDocumentRepairApart(t *testing.T) {
 	if len(retained.Unread) != 0 {
 		t.Fatalf("unread = %+v, want the latest refusal's (none)", retained.Unread)
 	}
-	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, guidance.ReportFenceUnreadableCode, "k3", guidance.CloseoutDraft{}, unread)
+	mgr.NoteCloseoutGroundingReject(ctx, sess.ID, policycode.ReportFenceUnreadable.String(), "k3", guidance.CloseoutDraft{}, unread)
 	if got := mgr.CloseoutStallState(ctx, sess.ID); got.DocumentAttempt != 2 || len(got.Unread) != 1 {
 		t.Fatalf("state = %+v, want the second document refusal and its unread member", got)
 	}

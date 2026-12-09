@@ -1,8 +1,6 @@
 package tools_test
 
 import (
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
 	"errors"
 	"fmt"
 	"reflect"
@@ -11,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestGitSerializedFailuresKeepPolicyIdentity(t *testing.T) {

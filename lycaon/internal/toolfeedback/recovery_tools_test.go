@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -213,7 +214,7 @@ func TestRecoveryCatalogueUsesOnlyOfferedRemedies(t *testing.T) {
 						for _, name := range names {
 							data["can_"+name] = spoof
 						}
-						err := rejectScenarioObservation(t, bp, ctx, tool, vars, code, data)
+						err := rejectScenarioObservation(t, bp, ctx, tool, vars, policycodetest.Resolve(t, code), data)
 						refusal, ok := guidance.RefusalFromError(err)
 						if !ok || refusal.Code().String() != code || len(refusal.Copy) == 0 {
 							t.Fatalf("missing evaluated %s recovery: %v", code, err)

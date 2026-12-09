@@ -467,7 +467,7 @@ func TestSinglePerAttemptIterationAllocatorAcrossMultiCallPaths(t *testing.T) {
 		})
 		h.deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
 			if client.index == 2 {
-				return guidance.NewRefusal("INCOMPLETE_SUMMARY", "Provide a complete summary"), true
+				return guidance.NewRefusal(policycode.ToolArgsInvalid, "Provide a complete summary"), true
 			}
 			return nil, false
 		}

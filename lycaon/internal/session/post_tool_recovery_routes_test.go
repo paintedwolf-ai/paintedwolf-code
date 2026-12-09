@@ -156,7 +156,7 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 
 func TestOptionalProtectedReadNoticePreservesSuccessfulCommand(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
-	const code = "OPTIONAL_PROTECTED_READ_WITHHELD"
+	code := policycode.OptionalProtectedReadWithheld
 	const original = `{"exit":0}`
 	const path = "/fixture/preferences"
 	sess := &api.Session{ID: t.Name()}
@@ -168,7 +168,7 @@ func TestOptionalProtectedReadNoticePreservesSuccessfulCommand(t *testing.T) {
 	}}
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}))
 	out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", nil, original, 1, raised)
-	if !facts.Succeeded() || !slices.Equal(facts.Codes, []string{code}) || invocation.SettlementIsolation(nil, facts.Codes) != nil {
+	if !facts.Succeeded() || !slices.Equal(facts.Codes, []policycode.Code{code}) || invocation.SettlementIsolation(nil, facts.Codes) != nil {
 		t.Fatalf("successful command became an isolation stop: %+v", facts)
 	}
 	paths, _ := facts.FeedbackFor(code).Details["paths"].([]string)

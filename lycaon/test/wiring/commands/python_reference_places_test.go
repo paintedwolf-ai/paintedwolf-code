@@ -238,7 +238,7 @@ func TestPythonScreensManagedTextInHostStop(t *testing.T) {
 	code := fmt.Sprintf("import requests\nv=%q\nrequests.get(%q+v,data='plain')", sinkSentinel, server.URL+"/catalog/")
 	runRecordSteps(t, run, recordScript(code))
 	out := lastPythonResponse(t, run)
-	if hits.Load() != 0 || out.Stop == nil || out.Stop.Code != "TOOL_ARGS_INVALID" {
+	if hits.Load() != 0 || out.Stop == nil || out.Stop.Code != policycode.ToolArgsInvalid {
 		t.Fatal("expected a host validation stop before transport")
 	}
 	dest, cause, found := strings.Cut(out.Stop.Reason, ": ")
