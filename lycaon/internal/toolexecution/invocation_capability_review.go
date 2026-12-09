@@ -157,10 +157,7 @@ func buildComposedApprovalRaise(
 	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == "secret" })
 	if len(collected.reviews) == 1 {
 		req := collected.reviews[0].Request
-		singleAction := action
-		if req.ProposedAction != nil {
-			singleAction = *req.ProposedAction
-		}
+		singleAction := hitl.ComposedApprovalAction(action, collected.reviews)
 		title := req.Title
 		if title == "" {
 			title = plan.Subject.Title

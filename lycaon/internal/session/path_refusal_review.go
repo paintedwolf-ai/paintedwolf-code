@@ -101,6 +101,7 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 		return
 	}
 	req.Title = "Review file access for a later command"
+	action = hitl.ComposedApprovalAction(action, approvals)
 	req.ProposedAction, req.ApprovalPlan, req.Decision = &action, plan, decision
 	req.ApprovalMatches = plan.Presentation.ApprovalRules
 	req.ReviewKeys = hitl.PreparedReviewKeys(approvals)
