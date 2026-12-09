@@ -46,13 +46,14 @@ var sourcePlanKinds = map[sourcePlanKind]sourcePlanTraits{
 
 func (k sourcePlanKind) traits() sourcePlanTraits { return sourcePlanKinds[k] }
 
-// UnmarshalJSON refuses a plan kind nothing declares.
+// UnmarshalJSON refuses a plan kind nothing declares. The empty kind is a
+// plan's zero value, which durable rows hold before planning; it has no traits.
 func (k *sourcePlanKind) UnmarshalJSON(raw []byte) error {
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return err
 	}
-	if _, ok := sourcePlanKinds[sourcePlanKind(s)]; !ok {
+	if _, ok := sourcePlanKinds[sourcePlanKind(s)]; !ok && s != "" {
 		return fmt.Errorf("unknown source mutation plan kind %q", s)
 	}
 	*k = sourcePlanKind(s)
