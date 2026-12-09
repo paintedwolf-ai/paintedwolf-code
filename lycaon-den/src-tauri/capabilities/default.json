@@ -78,6 +78,7 @@
     "allow-linux-window-frame",
     "allow-accessibility-preferred-text-size",
     "allow-den-web-engine",
+    "allow-host-conditions",
     "allow-spinner-rotation",
     "allow-den-announce",
     "allow-system-appearance",

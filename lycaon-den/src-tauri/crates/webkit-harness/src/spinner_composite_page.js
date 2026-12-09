@@ -66,6 +66,24 @@ window.__spinnerComposite = {
     });
   },
 
+  // Harness-only load: blocks this page's main thread `onMs` at a time.
+  busy(onMs, offMs) {
+    const cycle = () => {
+      const end = performance.now() + onMs;
+      while (performance.now() < end) {
+        // Spin.
+      }
+      this.busyTimer = setTimeout(cycle, offMs);
+    };
+    this.busyTimer = setTimeout(cycle, 0);
+    return true;
+  },
+
+  stopBusy() {
+    clearTimeout(this.busyTimer);
+    return true;
+  },
+
   fillComposer(text) {
     window.__harness.fill("chat-composer", text);
     return true;

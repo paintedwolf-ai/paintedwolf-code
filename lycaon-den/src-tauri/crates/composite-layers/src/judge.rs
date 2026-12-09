@@ -1,4 +1,7 @@
-use crate::{PageRect, SpinnerRotation, ANGLE_TOLERANCE_DEG, RECT_TOLERANCE_PX};
+use crate::{
+    NearestLayer, PageRect, Previous, SpinnerRotation, ANGLE_TOLERANCE_DEG, INTERVAL_TOLERANCE_MS,
+    RECT_TOLERANCE_PX,
+};
 
 /// One layer carrying an animation, as the walk found it.
 pub(crate) struct AnimatedLayer {
@@ -35,7 +38,7 @@ fn moved(before: f64, after: f64) -> bool {
     delta.min(360.0 - delta) > ANGLE_TOLERANCE_DEG
 }
 
-pub(crate) fn judge(layers: &Layers, rect: &PageRect, previous: Option<f64>) -> SpinnerRotation {
+pub(crate) fn judge(layers: &Layers, rect: &PageRect, previous: Option<Previous>) -> SpinnerRotation {
     let Layers::InProcess(layers) = layers else {
         return SpinnerRotation::OutOfProcess;
     };
@@ -46,13 +49,20 @@ pub(crate) fn judge(layers: &Layers, rect: &PageRect, previous: Option<f64>) -> 
     else {
         let nearest = layers
             .iter()
-            .map(|layer| layer.frame)
-            .min_by(|a, b| centre_distance(a, rect).total_cmp(&centre_distance(b, rect)));
-        return SpinnerRotation::Missing { nearest };
+            .map(|layer| NearestLayer {
+                frame: layer.frame,
+                distance: centre_distance(&layer.frame, rect),
+                degrees: layer.rotation_degrees,
+            })
+            .min_by(|a, b| a.distance.total_cmp(&b.distance));
+        return SpinnerRotation::Missing { nearest, animated_layers: layers.len() };
     };
     match previous {
         None => SpinnerRotation::First { degrees },
-        Some(before) if moved(before, degrees) => SpinnerRotation::Advanced { degrees },
+        Some(previous) if (previous.interval_ms - previous.cadence_ms).abs() > INTERVAL_TOLERANCE_MS => {
+            SpinnerRotation::Unjudged { degrees }
+        }
+        Some(previous) if moved(previous.degrees, degrees) => SpinnerRotation::Advanced { degrees },
         Some(_) => SpinnerRotation::Frozen { degrees },
     }
 }

@@ -7,7 +7,7 @@ const capture = vi.hoisted(() => ({
 }));
 
 const shell = vi.hoisted(() => ({
-  invoke: vi.fn<(command: string, args: unknown) => Promise<unknown>>(),
+  invoke: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: shell.invoke }));
@@ -24,16 +24,27 @@ import {
   SPINNER_WATCH_START,
   judgeSpinnerSample,
   registerComposerSpinner,
+  type HostConditions,
   type PageRect,
+  type PreviousRead,
   type SpinnerRotation,
   type SpinnerSample,
+  type SpinnerWatchDeps,
 } from "./spinner-composite-watch.ts";
 
 const RECT: PageRect = { x: 40, y: 600, width: 12, height: 12 };
 
-type Segment =
-  | { kind: "rotating" | "frozen" | "missing" | "idle" | "hidden" | "outOfProcess"; length: number }
-  | { kind: "split"; before: number; after: number };
+const HOST: HostConditions = {
+  kind: "macos",
+  window_visible: true,
+  miniaturized: false,
+  key_window: true,
+  app_active: true,
+  screen_locked: false,
+  thermal_state: "nominal",
+  low_power_mode: false,
+  memory_pressure: "normal",
+};
 
 function random(seed: number) {
   let state = seed;
@@ -43,105 +54,124 @@ function random(seed: number) {
   };
 }
 
-const turning = (kind: "first" | "advanced" | "frozen", degrees: number): SpinnerSample => ({
-  cssRunning: true, visible: true, rotation: { kind, degrees },
+const turning = (kind: "first" | "advanced" | "unjudged" | "frozen", degrees: number): SpinnerSample => ({
+  cssRunning: true, visible: true, rotation: { kind, degrees }, roundTripMs: 4,
 });
-const read = (rotation: SpinnerRotation): SpinnerSample => ({ cssRunning: true, visible: true, rotation });
-const IDLE: SpinnerSample = { cssRunning: false, visible: true, rotation: null };
-const HIDDEN: SpinnerSample = { cssRunning: true, visible: false, rotation: null };
-const MISSING = read({ kind: "missing", nearest: null });
+const read = (rotation: SpinnerRotation): SpinnerSample => ({ cssRunning: true, visible: true, rotation, roundTripMs: 4 });
+const IDLE: SpinnerSample = { cssRunning: false, visible: true, rotation: null, roundTripMs: null };
+const HIDDEN: SpinnerSample = { cssRunning: true, visible: false, rotation: null, roundTripMs: null };
+const MISSING = read({ kind: "missing", nearest: null, animated_layers: 0 });
 
-/** Verdict sequences the shell could return, and the stalls they hold. */
-function generate(seed: number): { samples: SpinnerSample[]; stalls: number; firstStallAt: number | null } {
+type Generated = { samples: SpinnerSample[]; losses: number[]; recoveries: number[] };
+
+/** Verdict sequences the shell could return, with the sample of each due loss and recovery record. */
+function generate(seed: number): Generated {
   const next = random(seed);
-  const kinds = ["frozen", "missing", "idle", "hidden", "outOfProcess", "split"] as const;
-  const segments: Segment[] = [];
-  for (let i = 0, count = 1 + next(6); i < count; i++) {
-    segments.push({ kind: "rotating", length: 2 + next(5) });
-    const kind = kinds[next(kinds.length)]!;
-    segments.push(kind === "split"
-      ? { kind, before: 1 + next(4), after: 1 + next(4) }
-      : { kind, length: 1 + next(6) });
-  }
-  segments.push({ kind: "rotating", length: 2 });
-
+  const kinds = ["frozen", "missing", "idle", "hidden", "outOfProcess", "unjudged", "split"] as const;
   const samples: SpinnerSample[] = [];
+  const losses: number[] = [];
+  const recoveries: number[] = [];
   let angle: number | null = null;
-  let stalls = 0;
-  let firstStallAt: number | null = null;
+  let pending = false;
   const repeat = (sample: SpinnerSample, length: number) => {
     for (let i = 0; i < length; i++) samples.push(sample);
   };
-  const noteStall = (start: number, length: number) => {
-    if (length < SPINNER_LOST_SAMPLES) return false;
-    stalls++;
-    firstStallAt ??= start + SPINNER_LOST_SAMPLES - 1;
-    return true;
+  const stall = (start: number, length: number) => {
+    if (pending || length < SPINNER_LOST_SAMPLES) return;
+    losses.push(start + SPINNER_LOST_SAMPLES - 1);
+    pending = true;
   };
-  for (const segment of segments) {
+  const rotate = (length: number) => {
+    for (let i = 0; i < length; i++) {
+      // The shell answers `first` when it was given no previous angle.
+      const kind = angle === null ? "first" : "advanced";
+      if (kind === "advanced" && pending) {
+        recoveries.push(samples.length);
+        pending = false;
+      }
+      angle = next(360) - 179;
+      samples.push(turning(kind, angle));
+    }
+  };
+  for (let i = 0, count = 1 + next(6); i < count; i++) {
+    rotate(2 + next(5));
+    const kind = kinds[next(kinds.length)]!;
+    const length = 1 + next(6);
     const start = samples.length;
-    switch (segment.kind) {
-      case "rotating":
-        for (let i = 0; i < segment.length; i++) {
-          // The shell answers `first` when it was given no previous angle.
-          const kind = angle === null ? "first" : "advanced";
-          angle = next(360) - 179;
-          samples.push(turning(kind, angle));
-        }
-        break;
+    switch (kind) {
       case "frozen":
-        repeat(turning("frozen", angle ?? 0), segment.length);
-        noteStall(start, segment.length);
+        repeat(turning("frozen", angle ?? 0), length);
+        stall(start, length);
         break;
       case "missing":
-        repeat(MISSING, segment.length);
+        repeat(MISSING, length);
         angle = null;
-        noteStall(start, segment.length);
+        stall(start, length);
         break;
-      case "idle":
-      case "hidden":
-      case "outOfProcess":
-        repeat(segment.kind === "idle" ? IDLE : segment.kind === "hidden" ? HIDDEN : read({ kind: "outOfProcess" }), segment.length);
-        angle = null;
+      case "unjudged":
+        // Reads off the cadence are fresh references; they neither stall nor recover.
+        angle = next(360) - 179;
+        repeat(turning("unjudged", angle), length);
         break;
-      case "split":
+      case "split": {
         // A pause between two short runs is not one stall; without rotation between them, one stall records once.
-        repeat(MISSING, segment.before);
+        const after = 1 + next(4);
+        repeat(MISSING, length);
         samples.push(IDLE);
-        repeat(MISSING, segment.after);
+        repeat(MISSING, after);
         angle = null;
-        if (!noteStall(start, segment.before)) noteStall(start + segment.before + 1, segment.after);
+        stall(start, length);
+        stall(start + length + 1, after);
         break;
+      }
+      default:
+        repeat(kind === "idle" ? IDLE : kind === "hidden" ? HIDDEN : read({ kind: "outOfProcess" }), length);
+        angle = null;
     }
   }
-  return { samples, stalls, firstStallAt };
+  // Some sequences end in a stall that never recovers.
+  if (next(3) === 0) {
+    const start = samples.length;
+    repeat(turning("frozen", angle ?? 0), SPINNER_LOST_SAMPLES + next(3));
+    stall(start, SPINNER_LOST_SAMPLES);
+  } else {
+    rotate(2);
+  }
+  return { samples, losses, recoveries };
 }
 
 function fold(samples: readonly SpinnerSample[]) {
   let state = SPINNER_WATCH_START;
-  const records: number[] = [];
+  const losses: number[] = [];
+  const recoveries: number[] = [];
   const previous: (number | null)[] = [];
   samples.forEach((sample, index) => {
     previous.push(state.previousAngle);
     const step = judgeSpinnerSample(state, sample);
     state = step.state;
-    if (step.record) records.push(index);
+    if (step.record === "spinner-composite-lost") losses.push(index);
+    if (step.record === "spinner-composite-recovered") recoveries.push(index);
   });
-  return { records, previous };
+  return { losses, recoveries, previous };
 }
 
+const SEEDS = Array.from({ length: 400 }, (_, i) => i + 1);
+
 describe("spinner composite judgment", () => {
-  it("records once per run of lost verdicts reaching the threshold, and never otherwise", () => {
-    for (let seed = 1; seed <= 400; seed++) {
-      const { samples, stalls, firstStallAt } = generate(seed);
-      const { records } = fold(samples);
-      expect(records.length, `seed ${seed}`).toBe(stalls);
-      expect(records[0] ?? null, `seed ${seed}`).toBe(firstStallAt);
+  it("records one loss per run of lost verdicts reaching the threshold, and one recovery when rotation resumes", () => {
+    for (const seed of SEEDS) {
+      const generated = generate(seed);
+      const { losses, recoveries } = fold(generated.samples);
+      expect({ losses, recoveries }, `seed ${seed}`).toEqual({
+        losses: generated.losses,
+        recoveries: generated.recoveries,
+      });
+      expect(recoveries.length, `seed ${seed}`).toBeLessThanOrEqual(losses.length);
     }
   });
 
   it("passes the shell back the angle it presented last, and none after a reset or a missing layer", () => {
-    for (let seed = 1; seed <= 100; seed++) {
+    for (const seed of SEEDS.slice(0, 100)) {
       const { samples } = generate(seed);
       const { previous } = fold(samples);
       previous.forEach((angle, index) => {
@@ -151,27 +181,22 @@ describe("spinner composite judgment", () => {
     }
   });
 
-  it("re-arms only when rotation resumes", () => {
-    const stall = Array<SpinnerSample>(SPINNER_LOST_SAMPLES).fill(MISSING);
-    expect(fold([...stall, IDLE, ...stall, IDLE, ...stall]).records).toHaveLength(1);
-    expect(fold([...stall, turning("first", 0), turning("advanced", 168), ...stall]).records).toHaveLength(2);
-  });
-
   it("stops judging where the shell reads no composited layers", () => {
     const step = judgeSpinnerSample(SPINNER_WATCH_START, read({ kind: "unsupported" }));
-    expect(step).toMatchObject({ verdict: "unsupported", record: false });
+    expect(step).toMatchObject({ verdict: "unsupported", record: null });
   });
 });
 
 describe("registered composer spinner", () => {
   let ticks: (() => void) | null;
   let stops: number;
-  let reads: { rect: PageRect; previous: number | null }[];
+  let clock: number;
+  let reads: { rect: PageRect; previous: PreviousRead | null }[];
   let answers: SpinnerRotation[];
   let running: boolean;
 
-  const deps = {
-    every: (ms: number, tick: () => void) => {
+  const deps: SpinnerWatchDeps = {
+    every: (ms, tick) => {
       expect(ms).toBe(SPINNER_SAMPLE_MS);
       ticks = tick;
       return () => {
@@ -179,17 +204,24 @@ describe("registered composer spinner", () => {
         ticks = null;
       };
     },
-    read: (rect: PageRect, previous: number | null) => {
+    now: () => clock,
+    read: (rect, previous) => {
       reads.push({ rect, previous });
-      return Promise.resolve(answers.shift() ?? { kind: "missing" as const, nearest: null });
+      clock += 7;
+      return Promise.resolve(answers.shift() ?? { kind: "missing", nearest: null, animated_layers: 0 });
     },
+    hostConditions: () => Promise.resolve(HOST),
   };
+
+  async function settle() {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+  }
 
   async function sampleTicks(count: number) {
     for (let i = 0; i < count; i++) {
+      clock += SPINNER_SAMPLE_MS;
       ticks?.();
-      await Promise.resolve();
-      await Promise.resolve();
+      await settle();
     }
   }
 
@@ -199,9 +231,13 @@ describe("registered composer spinner", () => {
       <div class="den-composer-chrome-slot" data-slot="checkpoint"></div>
       <p data-testid="composer-pause-hint"></p></div></footer>`;
     const el = document.getElementById("spinner")!;
-    el.getAnimations = () => (running ? [{ playState: "running" } as unknown as Animation] : []);
+    el.getAnimations = () => (running ? [{ playState: "running", currentTime: clock * 0.5 } as unknown as Animation] : []);
     el.getBoundingClientRect = () => ({ ...RECT }) as DOMRect;
     return el;
+  }
+
+  function setVisible(visible: boolean) {
+    Object.defineProperty(document, "visibilityState", { value: visible ? "visible" : "hidden", configurable: true });
   }
 
   beforeEach(() => {
@@ -209,43 +245,90 @@ describe("registered composer spinner", () => {
     capture.record.mockClear();
     ticks = null;
     stops = 0;
+    clock = 1000;
     reads = [];
     answers = [];
     running = true;
-    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    setVisible(true);
   });
 
-  it("records one stall with its page and composer context, and samples until unregistered", async () => {
-    const el = spinner();
-    const unregister = registerComposerSpinner(el, deps);
-    answers = [
-      { kind: "first", degrees: 0 },
-      { kind: "advanced", degrees: 168 },
-      ...Array<SpinnerRotation>(SPINNER_LOST_SAMPLES + 3).fill({ kind: "frozen", degrees: 168 }),
-      { kind: "advanced", degrees: -24 },
-    ];
-    const sampled = answers.length;
-    await sampleTicks(sampled);
+  it("records every loss and recovery of generated sequences with the element, verdict, host and round trip facts", async () => {
+    let lastMount = 0;
+    for (const seed of SEEDS.slice(0, 60)) {
+      const generated = generate(seed);
+      capture.record.mockClear();
+      const unregister = registerComposerSpinner(spinner(), deps);
+      for (const sample of generated.samples) {
+        running = sample.cssRunning;
+        setVisible(sample.visible);
+        if (sample.rotation) answers.push(sample.rotation);
+        await sampleTicks(1);
+      }
+      unregister();
+      const events = capture.record.mock.calls.map(([event]) => event);
+      expect(events.filter((event) => event === "spinner-composite-lost"), `seed ${seed}`)
+        .toHaveLength(generated.losses.length);
+      expect(events.filter((event) => event === "spinner-composite-recovered"), `seed ${seed}`)
+        .toHaveLength(generated.recoveries.length);
+      for (const [event, detail] of capture.record.mock.calls) {
+        expect(detail, `seed ${seed} ${event}`).toMatchObject({
+          lost_samples: expect.any(Number),
+          rotation: event === "spinner-composite-recovered" ? "advanced" : expect.stringMatching(/^(frozen|missing)$/),
+          mount: expect.any(Number),
+          element_samples: expect.any(Number),
+          running_animations: 1,
+          animation_time: expect.any(Number),
+          round_trip_max_ms: 7,
+          round_trip_last_ms: 7,
+          host: "macos",
+          thermal_state: "nominal",
+          memory_pressure: "normal",
+          window_visible: true,
+        });
+        expect(detail.lost_samples as number, `seed ${seed}`).toBeGreaterThanOrEqual(SPINNER_LOST_SAMPLES);
+        expect(detail.mount as number, `seed ${seed}`).toBeGreaterThan(lastMount);
+      }
+      if (capture.record.mock.calls.length) lastMount = capture.record.mock.calls[0]![1].mount as number;
+    }
+  });
 
-    expect(reads.map((r) => r.previous)).toEqual([null, 0, ...Array<number>(SPINNER_LOST_SAMPLES + 4).fill(168)]);
+  it("tells the shell the interval since its last read and the cadence it meant", async () => {
+    registerComposerSpinner(spinner(), deps);
+    answers = [{ kind: "first", degrees: 0 }, { kind: "advanced", degrees: 168 }, { kind: "advanced", degrees: -24 }];
+    await sampleTicks(2);
+    clock += 900;
+    await sampleTicks(1);
+    expect(reads.map((r) => r.previous)).toEqual([
+      null,
+      { degrees: 0, interval_ms: SPINNER_SAMPLE_MS + 7, cadence_ms: SPINNER_SAMPLE_MS },
+      { degrees: 168, interval_ms: SPINNER_SAMPLE_MS + 900, cadence_ms: SPINNER_SAMPLE_MS },
+    ]);
     expect(reads.every((r) => r.rect.x === RECT.x && r.rect.width === RECT.width)).toBe(true);
+  });
+
+  it("records the composer context once per stall and samples until unregistered", async () => {
+    const unregister = registerComposerSpinner(spinner(), deps);
+    answers = [{ kind: "first", degrees: 0 }, ...Array<SpinnerRotation>(SPINNER_LOST_SAMPLES + 2).fill({ kind: "frozen", degrees: 0 })];
+    await sampleTicks(answers.length);
     expect(capture.record).toHaveBeenCalledTimes(1);
-    expect(capture.record.mock.calls[0]).toEqual(["spinner-composite-lost", expect.objectContaining({
-      lost_samples: SPINNER_LOST_SAMPLES,
-      rotation: "frozen",
+    expect(capture.record.mock.calls[0]![1]).toMatchObject({
       visibility: "visible",
       focused: document.hasFocus(),
       chrome: "checkpoint,composer-pause-hint",
+      activity: "Waiting",
       recent: "composer-resize@-40",
-    })]);
-
-    answers = Array<SpinnerRotation>(SPINNER_LOST_SAMPLES).fill({ kind: "missing", nearest: null });
-    ticks?.();
+    });
     unregister();
     await sampleTicks(SPINNER_LOST_SAMPLES);
     expect(stops).toBe(1);
-    expect(reads).toHaveLength(sampled + 1);
     expect(capture.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("records the host as unreadable when the shell cannot read it", async () => {
+    registerComposerSpinner(spinner(), { ...deps, hostConditions: () => Promise.reject(new Error("closed")) });
+    await sampleTicks(SPINNER_LOST_SAMPLES);
+    await settle();
+    expect(capture.record.mock.calls[0]![1]).toMatchObject({ host: "unreadable" });
   });
 
   it("does not ask the shell while the CSS animation is idle", async () => {
@@ -292,6 +375,24 @@ describe("registered composer spinner", () => {
       await vi.advanceTimersByTimeAsync(SPINNER_SAMPLE_MS * 4);
       expect(shell.invoke.mock.calls).toEqual([["spinner_rotation", { rect: RECT, previous: null }]]);
       expect(capture.record).not.toHaveBeenCalled();
+    } finally {
+      delete tauri.__TAURI_INTERNALS__;
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the host conditions through the shell when it records", async () => {
+    vi.useFakeTimers();
+    const tauri = window as unknown as { __TAURI_INTERNALS__?: object };
+    tauri.__TAURI_INTERNALS__ = {};
+    shell.invoke.mockReset();
+    shell.invoke.mockImplementation((command) =>
+      Promise.resolve(command === "host_conditions" ? { kind: "unsupported" } : { kind: "missing", nearest: null, animated_layers: 2 }));
+    try {
+      registerComposerSpinner(spinner());
+      await vi.advanceTimersByTimeAsync(SPINNER_SAMPLE_MS * SPINNER_LOST_SAMPLES);
+      expect(shell.invoke.mock.calls.filter(([command]) => command === "host_conditions")).toHaveLength(1);
+      expect(capture.record.mock.calls[0]![1]).toMatchObject({ host: "unsupported", animated_layers: 2 });
     } finally {
       delete tauri.__TAURI_INTERNALS__;
       vi.useRealTimers();

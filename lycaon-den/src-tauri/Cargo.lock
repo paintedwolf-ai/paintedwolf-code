@@ -1812,6 +1812,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "host-conditions"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "html5ever"
 version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2933,6 +2947,7 @@ dependencies = [
  "gdkx11",
  "gtk",
  "hex",
+ "host-conditions",
  "libc",
  "minisign",
  "minisign-verify",
@@ -5324,6 +5339,7 @@ version = "0.1.0"
 dependencies = [
  "block2",
  "composite-layers",
+ "host-conditions",
  "libc",
  "objc2",
  "objc2-app-kit",

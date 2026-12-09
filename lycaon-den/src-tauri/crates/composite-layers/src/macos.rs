@@ -3,11 +3,11 @@ use objc2_quartz_core::CALayer;
 use objc2_web_kit::WKWebView;
 
 use crate::judge::{judge, AnimatedLayer, Layers};
-use crate::{PageRect, SpinnerRotation};
+use crate::{PageRect, Previous, SpinnerRotation};
 
 /// The composited rotation at `rect` in `web`'s page, against the `previous`
 /// angle the caller saw there. Runs on the main thread, which owns the web view.
-pub fn rotation_at(web: &WKWebView, rect: PageRect, previous: Option<f64>) -> SpinnerRotation {
+pub fn rotation_at(web: &WKWebView, rect: PageRect, previous: Option<Previous>) -> SpinnerRotation {
     judge(&read(web), &rect, previous)
 }
 
