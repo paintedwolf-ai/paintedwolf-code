@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"io/fs"
 	"maps"
 	"regexp"
 	"slices"
@@ -12,7 +11,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -435,7 +433,7 @@ func StockCatalog() *Catalog {
 // catalog: NewCatalog merges the native manifest with the pack's tool and
 // operation schemas.
 var bundledStockCatalog = sync.OnceValue(func() *Catalog {
-	schemas, err := loadBundledToolSchemas()
+	schemas, err := toolschema.LoadBundled()
 	if err != nil {
 		return nil
 	}
@@ -445,57 +443,6 @@ var bundledStockCatalog = sync.OnceValue(func() *Catalog {
 	}
 	return c
 })
-
-// loadBundledToolSchemas reads the stock pack's tool and operation schema
-// directories from the bundled configuration tree.
-func loadBundledToolSchemas() (*toolschema.Config, error) {
-	callable, err := readBundledSchemaDir(config.ToolSchemasDir)
-	if err != nil {
-		return nil, err
-	}
-	operations, err := readBundledSchemaDir(config.PlatformTools.Join("operation-schemas"))
-	if err != nil {
-		return nil, err
-	}
-	return toolschema.Merge(callable, operations)
-}
-
-// readBundledSchemaDir walks a bundled schema directory for *.yaml
-// Entry-at-root files, mirroring toolschema.LoadSchemaDir on an fs.FS.
-func readBundledSchemaDir(dir config.Rel) (*toolschema.Config, error) {
-	fsys := config.Source()
-	ents, err := fs.ReadDir(fsys, dir.String())
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]toolschema.Entry)
-	for _, ent := range ents {
-		if ent.IsDir() {
-			continue
-		}
-		name := ent.Name()
-		if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
-			continue
-		}
-		stem := strings.TrimSuffix(strings.TrimSuffix(name, ".yaml"), ".yml")
-		if !toolschema.ValidToolName(stem) {
-			return nil, fmt.Errorf("invalid tool schema stem %q in %s", stem, dir)
-		}
-		data, err := fs.ReadFile(fsys, dir.Join(name).String())
-		if err != nil {
-			return nil, err
-		}
-		entry, err := toolschema.ParseEntry(stem, data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-		if _, dup := out[stem]; dup {
-			return nil, fmt.Errorf("duplicate tool schema stem %q in %s", stem, dir)
-		}
-		out[stem] = entry
-	}
-	return toolschema.ConfigFromEntries(out), nil
-}
 
 // fallbackStockCatalog is the host-produced vocabulary for processes with no
 // active pack set: host tools and command-language operations only.
