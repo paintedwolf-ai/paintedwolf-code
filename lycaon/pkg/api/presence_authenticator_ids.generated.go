@@ -3,16 +3,17 @@
 
 package api
 
-// PresenceAuthenticator — User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
+// PresenceAuthenticator — User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation. A retired authenticator is refused.
 type PresenceAuthenticator string
 
 const (
 	PresenceAuthenticatorMacOS   PresenceAuthenticator = "macos_user_presence"
 	PresenceAuthenticatorWindows PresenceAuthenticator = "windows_user_presence"
 	PresenceAuthenticatorLinux   PresenceAuthenticator = "linux_user_presence"
-	// PresenceAuthenticatorLinuxAppPassword is retired: stored rows may hold it
-	// and nothing writes it. an app-specific vault password, which builds through
-	// 1.0.3-rc1 accepted. Audit rows recorded with it keep it.
+	// PresenceAuthenticatorLinuxAppPassword names an app-specific vault password,
+	// which builds through 1.0.3-rc1 accepted. Audit rows recorded with it keep
+	// it.
+	// Retired: nothing writes it; stored values stay readable.
 	PresenceAuthenticatorLinuxAppPassword PresenceAuthenticator = "linux_app_password"
 )
 
@@ -20,9 +21,25 @@ var allPresenceAuthenticatorValues = []PresenceAuthenticator{
 	PresenceAuthenticatorMacOS,
 	PresenceAuthenticatorWindows,
 	PresenceAuthenticatorLinux,
+	PresenceAuthenticatorLinuxAppPassword,
 }
 
-// AllPresenceAuthenticatorValues returns every PresenceAuthenticator a current build writes, in vocab order.
+// AllPresenceAuthenticatorValues returns every PresenceAuthenticator in vocab order.
 func AllPresenceAuthenticatorValues() []PresenceAuthenticator {
 	return append([]PresenceAuthenticator(nil), allPresenceAuthenticatorValues...)
+}
+
+// IsAccepted reports whether the value is in the accepted group:
+// authenticators a current build verifies.
+func (v PresenceAuthenticator) IsAccepted() bool {
+	switch v {
+	case PresenceAuthenticatorMacOS, PresenceAuthenticatorWindows, PresenceAuthenticatorLinux:
+		return true
+	}
+	return false
+}
+
+// PresenceAuthenticatorAcceptedValues returns the accepted group in vocab order.
+func PresenceAuthenticatorAcceptedValues() []PresenceAuthenticator {
+	return []PresenceAuthenticator{PresenceAuthenticatorMacOS, PresenceAuthenticatorWindows, PresenceAuthenticatorLinux}
 }

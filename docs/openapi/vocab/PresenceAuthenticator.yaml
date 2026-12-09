@@ -22,4 +22,4 @@ values:
   - id: linux_app_password
     go: LinuxAppPassword
     retired: true
-    comment: "an app-specific vault password, which builds through 1.0.3-rc1 accepted. Audit rows recorded with it keep it."
+    comment: "names an app-specific vault password, which builds through 1.0.3-rc1 accepted. Audit rows recorded with it keep it."
