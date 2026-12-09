@@ -97,8 +97,20 @@ var (
 // IsVirtualRootLabel reports whether label names a host namespace. Labels
 // compare case-insensitively, as attached root labels do.
 func IsVirtualRootLabel(label string) bool {
+	_, ok := CanonicalVirtualRootLabel(label)
+	return ok
+}
+
+// CanonicalVirtualRootLabel returns the declared spelling of a virtual root
+// label, matched without regard to case.
+func CanonicalVirtualRootLabel(label string) (string, bool) {
 	label = strings.TrimSpace(label)
-	return strings.EqualFold(label, VirtualScratchLabel) || strings.EqualFold(label, VirtualOutputLabel)
+	for _, virtual := range []string{VirtualScratchLabel, VirtualOutputLabel} {
+		if strings.EqualFold(label, virtual) {
+			return virtual, true
+		}
+	}
+	return "", false
 }
 
 // BranchDirForID derives a stable host-only directory from a root ID.

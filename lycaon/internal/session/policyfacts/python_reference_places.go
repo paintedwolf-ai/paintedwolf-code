@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
@@ -25,7 +26,7 @@ func projectPythonReferencePlaces(observations []guidance.PythonReferencePlaces)
 	streams, files := map[string]int{}, map[filePlace]int{}
 	for _, obs := range observations {
 		for _, place := range obs.Places {
-			if place.Kind == "file" {
+			if place.Kind == pythonruntime.ReferencePlaceFile {
 				files[filePlace{place.Path, place.PathID}] += place.Count
 			} else {
 				streams[place.Kind] += place.Count

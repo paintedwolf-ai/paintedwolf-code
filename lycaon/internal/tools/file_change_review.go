@@ -12,6 +12,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// FileChangeTargetIndex is the file-change target naming a Git staging change.
+const FileChangeTargetIndex = "index"
+
 // FileChange binds a display preview to the resolved mutation paths.
 type FileChange struct {
 	// RecoveryLoss requires consent for a removal the host cannot undo.
@@ -48,7 +51,7 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 		if change.RecoveryLoss {
 			return &toolrejection.ToolReject{Code: "SOURCE_RECOVERY_APPROVAL_UNAVAILABLE", Data: map[string]any{"path": change.Path}}
 		}
-		if change.Preview.Target == "index" {
+		if change.Preview.Target == FileChangeTargetIndex {
 			continue
 		}
 		for _, path := range []string{change.Path, change.FromPath} {
@@ -137,7 +140,7 @@ func (r *contentReviews) consume(changes []FileChange) bool {
 	keys := make([]contentReviewKey, 0, len(changes))
 	for _, change := range changes {
 		p := change.Preview
-		if p.Target == "index" || change.FromPath != "" || p.PreviewNote != "" || (p.Operation != "write" && p.Operation != "create") {
+		if p.Target == FileChangeTargetIndex || change.FromPath != "" || p.PreviewNote != "" || (p.Operation != "write" && p.Operation != "create") {
 			return false
 		}
 		key := contentReview(change.Path, p.Before, p.After)

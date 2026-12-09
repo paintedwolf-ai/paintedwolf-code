@@ -298,7 +298,7 @@ func unresolvedPlaces(stdout, stderr string, docs *pythondocuments.EvidenceLog, 
 		for _, pub := range docs.Publications() {
 			if pub.ReferenceCount > 0 {
 				path, _ := pythonevidence.ScreenText(scr, pub.Target.RelPath)
-				out = append(out, pythonruntime.ReferencePlace{Kind: "file", Path: path, PathID: sha256.Sum256([]byte(pub.Target.RelPath)), Count: pub.ReferenceCount})
+				out = append(out, pythonruntime.ReferencePlace{Kind: pythonruntime.ReferencePlaceFile, Path: path, PathID: sha256.Sum256([]byte(pub.Target.RelPath)), Count: pub.ReferenceCount})
 			}
 		}
 	}

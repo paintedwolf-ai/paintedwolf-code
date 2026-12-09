@@ -94,6 +94,10 @@ const (
 	StopCancelled           StopCode = "PYTHON_CANCELLED"
 )
 
+// ReferencePlaceFile is the place kind of a published file; other kinds name
+// output streams.
+const ReferencePlaceFile = "file"
+
 // ReferencePlace records the number of complete managed references in a finished output or published file.
 type ReferencePlace struct {
 	// PathID distinguishes distinct published files with the same screened label. It stays host-side.
