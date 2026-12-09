@@ -1,9 +1,9 @@
 package inputs_test
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"context"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
+	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"

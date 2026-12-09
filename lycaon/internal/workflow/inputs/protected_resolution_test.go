@@ -1,10 +1,10 @@
 package inputs_test
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 

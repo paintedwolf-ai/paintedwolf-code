@@ -20,11 +20,11 @@ type AskUserAnswerBody struct {
 	Usage    string   `json:"usage,omitempty"`
 	Choices  []string `json:"choices,omitempty"`
 	// OffMenu marks a choice outside the offered options.
-	OffMenu      bool   `json:"off_menu,omitempty"`
+	OffMenu      bool                     `json:"off_menu,omitempty"`
 	ResponseType api.FeedbackResponseType `json:"response_type,omitempty"`
-	Purpose      string `json:"purpose,omitempty"`
-	ResolvedBy   string `json:"resolved_by"`
-	AnsweredAt   string `json:"answered_at,omitempty"`
+	Purpose      string                   `json:"purpose,omitempty"`
+	ResolvedBy   string                   `json:"resolved_by"`
+	AnsweredAt   string                   `json:"answered_at,omitempty"`
 }
 
 // PersistCoordinatorAskAnswer writes the answer to its tool row.

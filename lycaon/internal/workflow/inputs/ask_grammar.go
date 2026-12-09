@@ -13,12 +13,12 @@ import (
 
 func askUserInputDigest(norm normalizedAskUser) (string, error) {
 	return runstate.CommandDigest("ask_user", struct {
-		Prompt    string                           `json:"prompt"`
-		Purpose   string                           `json:"purpose"`
-		Type      api.FeedbackResponseType `json:"response_type"`
-		Options   []string                         `json:"options"`
-		Artifacts []string                         `json:"artifacts"`
-		Secret    *workflowdef.SecretInputSpec     `json:"secret,omitempty"`
+		Prompt    string                       `json:"prompt"`
+		Purpose   string                       `json:"purpose"`
+		Type      api.FeedbackResponseType     `json:"response_type"`
+		Options   []string                     `json:"options"`
+		Artifacts []string                     `json:"artifacts"`
+		Secret    *workflowdef.SecretInputSpec `json:"secret,omitempty"`
 	}{
 		Prompt: norm.prompt, Purpose: norm.purpose, Type: norm.rt,
 		Options: append([]string(nil), norm.options...), Artifacts: append([]string(nil), norm.artifactRefs...), Secret: norm.secret,

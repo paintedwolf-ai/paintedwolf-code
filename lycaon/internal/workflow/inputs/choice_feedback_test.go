@@ -1,10 +1,10 @@
 package inputs_test
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"

@@ -1,9 +1,9 @@
 package inputs
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 

@@ -31,20 +31,20 @@ type CoordinatorAsk struct {
 	ResponseType api.FeedbackResponseType `json:"response_type"`
 	// AnswerType is the form the person answered in, set at resolution: a
 	// secure question may receive an ordinary text answer.
-	AnswerType     api.FeedbackResponseType `json:"answer_type,omitempty"`
-	Options        []string                         `json:"options,omitempty"`
-	AllowOther     bool                             `json:"allow_other"`
-	ArtifactID     string                           `json:"artifact_id,omitempty"`
-	ArtifactIDs    []string                         `json:"artifact_ids,omitempty"`
-	Purpose        string                           `json:"purpose"`
-	ToolCallID     string                           `json:"tool_call_id"`
-	InputDigest    string                           `json:"input_digest"`
-	Secret         *workflowdef.SecretInputSpec     `json:"secret,omitempty"`
-	SecretVariable string                           `json:"secret_variable,omitempty"`
-	State          CoordinatorAskState              `json:"state"`
-	Response       string                           `json:"response,omitempty"`
-	Choices        []string                         `json:"choices,omitempty"`
-	ResolvedBy     string                           `json:"resolved_by,omitempty"`
+	AnswerType     api.FeedbackResponseType     `json:"answer_type,omitempty"`
+	Options        []string                     `json:"options,omitempty"`
+	AllowOther     bool                         `json:"allow_other"`
+	ArtifactID     string                       `json:"artifact_id,omitempty"`
+	ArtifactIDs    []string                     `json:"artifact_ids,omitempty"`
+	Purpose        string                       `json:"purpose"`
+	ToolCallID     string                       `json:"tool_call_id"`
+	InputDigest    string                       `json:"input_digest"`
+	Secret         *workflowdef.SecretInputSpec `json:"secret,omitempty"`
+	SecretVariable string                       `json:"secret_variable,omitempty"`
+	State          CoordinatorAskState          `json:"state"`
+	Response       string                       `json:"response,omitempty"`
+	Choices        []string                     `json:"choices,omitempty"`
+	ResolvedBy     string                       `json:"resolved_by,omitempty"`
 	// ResolvedByPersonID names the person who answered.
 	ResolvedByPersonID string     `json:"resolved_by_person_id,omitempty"`
 	ClosedReason       string     `json:"closed_reason,omitempty"`
