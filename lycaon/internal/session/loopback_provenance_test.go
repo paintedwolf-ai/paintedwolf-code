@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -563,7 +564,7 @@ func TestLoopbackProvenanceDockerContextDiscovery(t *testing.T) {
 			// Podman's runtime directory defaults to the account's.
 			env["XDG_RUNTIME_DIR"] = "/run/user/1000"
 		}
-		got := dockerSockets(func(key string) string { return env[key] }, 1000)
+		got := containerEngines(t.Context(), func(key string) string { return env[key] }, 1000, nil).sockets
 		if len(got) != 6 || got[0] != "/named/docker.sock" || got[3] != "/var/run/docker.sock" || got[4] != "/run/user/1000/podman/podman.sock" || got[5] != "/run/podman/podman.sock" {
 			t.Fatalf("current %q: sockets %q", current, got)
 		}
@@ -592,12 +593,11 @@ uri = "ssh://core@127.0.0.1:2222/run/user/1000/podman/podman.sock"
 	testutil.FailErr(t, "create podman config dir", os.MkdirAll(filepath.Dir(connections), 0o755))
 	for _, uid := range []int{0, 1000} {
 		for fileDefault, want := range map[string][]string{
-			"":                       {"/conf/rootful.sock", "/file/local.sock", "/file/shadowed.sock"},
-			"local":                  {"/file/local.sock", "/conf/rootful.sock", "/file/shadowed.sock"},
-			"podman-machine-default": {"/file/local.sock", "/conf/rootful.sock", "/file/shadowed.sock"},
+			"":       {"/conf/rootful.sock", "/file/local.sock", "/file/shadowed.sock"},
+			"local":  {"/file/local.sock", "/conf/rootful.sock", "/file/shadowed.sock"},
+			"remote": {"/file/local.sock", "/conf/rootful.sock", "/file/shadowed.sock"},
 		} {
 			file := fmt.Sprintf(`{"Connection":{"Default":%q,"Connections":{
-				"podman-machine-default":{"URI":"ssh://core@127.0.0.1:50000/run/user/501/podman/podman.sock","IsMachine":true},
 				"shadowed":{"URI":"unix:///file/shadowed.sock"},
 				"local":{"URI":"unix:///file/local.sock"}}}}`, fileDefault)
 			testutil.FailErr(t, "write podman connections", os.WriteFile(connections, []byte(file), 0o644))
@@ -606,13 +606,56 @@ uri = "ssh://core@127.0.0.1:2222/run/user/1000/podman/podman.sock"
 				env["PODMAN_CONNECTIONS_CONF"] = connections
 			}
 			getenv := func(key string) string { return env[key] }
-			if got := podmanConnectionSockets(getenv, uid); !slices.Equal(got, want) {
-				t.Fatalf("uid %d default %q: sockets %q, want %q", uid, fileDefault, got, want)
+			got, machine := podmanConnectionSockets(getenv, uid)
+			if !slices.Equal(got, want) || machine {
+				t.Fatalf("uid %d default %q: sockets %q machine %v, want %q and no machine", uid, fileDefault, got, machine, want)
 			}
-			all := dockerSockets(getenv, uid)
+			all := containerEngines(t.Context(), getenv, uid, nil).sockets
 			if i := slices.Index(all, "/var/run/docker.sock"); i < len(want) || !slices.Equal(all[i-len(want):i], want) {
 				t.Fatalf("uid %d default %q: podman sockets not ahead of the default sockets: %q", uid, fileDefault, all)
 			}
+		}
+	}
+}
+
+// A declared Podman machine is inspected once, and its reported host socket is
+// discovered; a failed inspection finds nothing, and with no machine declared
+// nothing is inspected.
+func TestLoopbackProvenancePodmanMachineInspection(t *testing.T) {
+	const (
+		podman5 = `[{"ConfigDir":{"Path":"/home/u/.config/containers/podman/machine/applehv"},"ConnectionInfo":{"PodmanSocket":{"Path":"/tmp/podman/podman-machine-default-api.sock"},"PodmanPipe":null},"Name":"podman-machine-default","Rootful":false,"State":"running","UserModeNetworking":true}]`
+		podman4 = `[{"ConfigPath":{"Path":"/home/u/.config/containers/podman/machine/qemu/podman-machine-default.json"},"ConnectionInfo":{"PodmanSocket":{"Path":"/home/u/.local/share/containers/podman/machine/qemu/podman.sock"},"PodmanPipe":null},"Name":"podman-machine-default","State":"running"}]`
+		noSocket = `[{"ConnectionInfo":{"PodmanSocket":null,"PodmanPipe":null},"Name":"podman-machine-default","State":"stopped"}]`
+	)
+	machineConnection := `{"Connection":{"Default":"podman-machine-default","Connections":{"podman-machine-default":{"URI":"ssh://core@127.0.0.1:50000/run/user/501/podman/podman.sock","IsMachine":true}}}}`
+	plainConnection := `{"Connection":{"Connections":{"local":{"URI":"unix:///file/local.sock"}}}}`
+	for name, tc := range map[string]struct {
+		connections string
+		output      string
+		err         error
+		calls       int
+		want        []string
+		fact        podmanMachineDiscovery
+	}{
+		"podman 5":       {connections: machineConnection, output: podman5, calls: 1, want: []string{"/tmp/podman/podman-machine-default-api.sock"}, fact: podmanMachineFound},
+		"podman 4":       {connections: machineConnection, output: podman4, calls: 1, want: []string{"/home/u/.local/share/containers/podman/machine/qemu/podman.sock"}, fact: podmanMachineFound},
+		"no socket":      {connections: machineConnection, output: noSocket, calls: 1, fact: podmanMachineNoSocket},
+		"failed inspect": {connections: machineConnection, err: exec.ErrTimeout, calls: 1, fact: podmanMachineUnavailable},
+		"no machine":     {connections: plainConnection, output: podman5, calls: 0, want: []string{"/file/local.sock"}, fact: podmanMachineUndeclared},
+	} {
+		home := t.TempDir()
+		connections := filepath.Join(home, "podman-connections.json")
+		testutil.FailErr(t, "write podman connections", os.WriteFile(connections, []byte(tc.connections), 0o644))
+		env := map[string]string{"HOME": home, "CONTAINERS_CONF": filepath.Join(home, "absent.conf"), "PODMAN_CONNECTIONS_CONF": connections}
+		calls := 0
+		inspect := func(context.Context) ([]byte, error) {
+			calls++
+			return []byte(tc.output), tc.err
+		}
+		got := containerEngines(t.Context(), func(key string) string { return env[key] }, 1000, inspect)
+		want := append(slices.Clone(tc.want), "/var/run/docker.sock", "/run/user/1000/podman/podman.sock", "/run/podman/podman.sock")
+		if calls != tc.calls || got.podmanMachine != tc.fact || !slices.Equal(got.sockets, want) {
+			t.Fatalf("%s: calls %d fact %q sockets %q, want %d %q %q", name, calls, got.podmanMachine, got.sockets, tc.calls, tc.fact, want)
 		}
 	}
 }

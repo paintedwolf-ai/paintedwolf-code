@@ -134,6 +134,7 @@ var approvedHostLaunches = []invariants.Exemption{
 	{Key: "fuse_barrier_flush", Reason: "re-executes the engine to flush a view's mount from a process that is not serving it, so the flush cannot deadlock on its server"},
 	{Key: "nfs_barrier_flush", Reason: "re-executes the engine to flush a view's mount from a process that is not serving it, so the flush cannot deadlock on its server"},
 	{Key: "nfs_probe", Reason: "proves a process outside the engine sees a probe mount coherently before selection trusts it"},
+	{Key: "podman_machine_inspect", Reason: "reads a declared Podman machine's host API socket, which Podman computes from its runtime directory and records in no file"},
 	{Key: "nix_generation_retention", Reason: "registers the running Nix store closure as an indirect GC root via the package-owned nix-store binary"},
 }
 

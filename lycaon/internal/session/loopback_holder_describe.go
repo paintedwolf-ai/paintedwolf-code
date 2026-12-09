@@ -20,6 +20,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -133,16 +135,84 @@ func describeSingleHolder(port uint16, h LoopbackHolder, includeAddr bool) strin
 	}
 }
 
-// discoverDockerSockets returns the container engine sockets the Docker and
-// Podman clients reach: the endpoints their environment names, every
-// registered Docker context (Docker Desktop, Colima, OrbStack and Rancher
-// Desktop each register one), every local Podman connection, and each
-// client's default service socket.
-func discoverDockerSockets() []string {
-	return dockerSockets(os.Getenv, os.Getuid())
+// podmanMachineDiscovery is what Podman's machine inspection contributed.
+type podmanMachineDiscovery string
+
+const (
+	// podmanMachineUndeclared: no machine connection is declared, so
+	// nothing was inspected.
+	podmanMachineUndeclared podmanMachineDiscovery = "undeclared"
+	// podmanMachineFound: inspection reported a host API socket.
+	podmanMachineFound podmanMachineDiscovery = "found"
+	// podmanMachineNoSocket: inspection succeeded and reported none.
+	podmanMachineNoSocket podmanMachineDiscovery = "no_socket"
+	// podmanMachineUnavailable: inspection failed or timed out, so this
+	// source found no socket.
+	podmanMachineUnavailable podmanMachineDiscovery = "unavailable"
+)
+
+// containerEngineDiscovery is the engine sockets found at engine start and
+// how the Podman machine source fared.
+type containerEngineDiscovery struct {
+	sockets       []string
+	podmanMachine podmanMachineDiscovery
 }
 
-func dockerSockets(getenv func(string) string, uid int) []string {
+// podmanMachineInspector reports `podman machine inspect` JSON for Podman's
+// default machine.
+type podmanMachineInspector func(ctx context.Context) ([]byte, error)
+
+// discoverContainerEngines returns the container engine sockets the Docker
+// and Podman clients reach: the endpoints their environment names, every
+// registered Docker context (Docker Desktop, Colima, OrbStack and Rancher
+// Desktop each register one), every local Podman connection, the host socket
+// of a declared Podman machine, and each client's default service socket.
+func discoverContainerEngines(ctx context.Context) containerEngineDiscovery {
+	return containerEngines(ctx, os.Getenv, os.Getuid(), inspectPodmanMachine)
+}
+
+func inspectPodmanMachine(ctx context.Context) ([]byte, error) {
+	stdout, _, code, err := exec.RunSeparate(ctx, "podman", []string{"machine", "inspect"}, exec.ExecOpts{
+		Launch:         exec.HostLaunch("podman_machine_inspect"),
+		Timeout:        hostresources.SnapshotTimeout,
+		MaxOutputBytes: exec.DefaultMaxOutputBytes,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("podman machine inspect exited %d", code)
+	}
+	return stdout, nil
+}
+
+// podmanMachineSockets reads each inspected machine's host API socket.
+func podmanMachineSockets(ctx context.Context, inspect podmanMachineInspector) ([]string, podmanMachineDiscovery) {
+	out, err := inspect(ctx)
+	if err != nil {
+		return nil, podmanMachineUnavailable
+	}
+	var machines []struct {
+		ConnectionInfo struct {
+			PodmanSocket *struct{ Path string }
+		}
+	}
+	if json.Unmarshal(out, &machines) != nil {
+		return nil, podmanMachineUnavailable
+	}
+	var sockets []string
+	for _, machine := range machines {
+		if socket := machine.ConnectionInfo.PodmanSocket; socket != nil && socket.Path != "" {
+			sockets = append(sockets, socket.Path)
+		}
+	}
+	if len(sockets) == 0 {
+		return nil, podmanMachineNoSocket
+	}
+	return sockets, podmanMachineFound
+}
+
+func containerEngines(ctx context.Context, getenv func(string) string, uid int, inspect podmanMachineInspector) containerEngineDiscovery {
 	var sockets []string
 	seen := make(map[string]bool)
 	addSocket := func(sock string) {
@@ -159,8 +229,17 @@ func dockerSockets(getenv func(string) string, uid int) []string {
 			addSocket(sock)
 		}
 	}
-	for _, sock := range podmanConnectionSockets(getenv, uid) {
+	podmanSockets, machineDeclared := podmanConnectionSockets(getenv, uid)
+	for _, sock := range podmanSockets {
 		addSocket(sock)
+	}
+	machine := podmanMachineUndeclared
+	if machineDeclared {
+		var machineSockets []string
+		machineSockets, machine = podmanMachineSockets(ctx, inspect)
+		for _, sock := range machineSockets {
+			addSocket(sock)
+		}
 	}
 	addSocket("/var/run/docker.sock")
 	runtimeDir := getenv("XDG_RUNTIME_DIR")
@@ -169,7 +248,7 @@ func dockerSockets(getenv func(string) string, uid int) []string {
 	}
 	addSocket(filepath.Join(runtimeDir, "podman", "podman.sock"))
 	addSocket("/run/podman/podman.sock")
-	return sockets
+	return containerEngineDiscovery{sockets: sockets, podmanMachine: machine}
 }
 
 // dockerContextSockets lists the Docker endpoint of every registered context,
@@ -204,17 +283,18 @@ func dockerContextSockets(homeDir string) []string {
 var containersSystemConf = []string{"/usr/share/containers/containers.conf", "/etc/containers/containers.conf"}
 
 // podmanConnectionSockets lists the unix endpoints of Podman's declared
-// connections, the default first. The connections file overrides
-// containers.conf destinations of the same name. A machine connection reaches
-// its guest's socket over SSH, which names no socket on this host.
-func podmanConnectionSockets(getenv func(string) string, uid int) []string {
+// connections, the default first, and whether any connection is a Podman
+// machine. The connections file overrides containers.conf destinations of the
+// same name. A machine connection reaches its guest's socket over SSH, which
+// names no socket on this host.
+func podmanConnectionSockets(getenv func(string) string, uid int) ([]string, bool) {
 	configDir := podmanConfigDir(getenv, uid)
-	uris, preferred := containersConfDestinations(getenv, uid, configDir)
+	uris, machines, preferred := containersConfDestinations(getenv, uid, configDir)
 	connectionsFile := getenv("PODMAN_CONNECTIONS_CONF")
 	if connectionsFile == "" && configDir != "" {
 		connectionsFile = filepath.Join(configDir, "podman-connections.json")
 	}
-	if fileDefault := readPodmanConnections(connectionsFile, uris); fileDefault != "" {
+	if fileDefault := readPodmanConnections(connectionsFile, uris, machines); fileDefault != "" {
 		preferred = fileDefault
 	}
 	names := slices.Sorted(maps.Keys(uris))
@@ -227,7 +307,7 @@ func podmanConnectionSockets(getenv func(string) string, uid int) []string {
 			sockets = append(sockets, sock)
 		}
 	}
-	return sockets
+	return sockets, slices.Contains(slices.Collect(maps.Values(machines)), true)
 }
 
 // podmanConfigDir is where Podman keeps the account's configuration: the
@@ -246,10 +326,10 @@ func podmanConfigDir(getenv func(string) string, uid int) string {
 	return filepath.Join(home, "containers")
 }
 
-// containersConfDestinations reads service destinations and the active one
-// from containers.conf: CONTAINERS_CONF alone when set, otherwise the system
-// files and then the account's.
-func containersConfDestinations(getenv func(string) string, uid int, configDir string) (map[string]string, string) {
+// containersConfDestinations reads service destinations, which of them are
+// machines, and the active one from containers.conf: CONTAINERS_CONF alone
+// when set, otherwise the system files and then the account's.
+func containersConfDestinations(getenv func(string) string, uid int, configDir string) (map[string]string, map[string]bool, string) {
 	files := []string{getenv("CONTAINERS_CONF")}
 	if files[0] == "" {
 		files = slices.Clone(containersSystemConf)
@@ -258,13 +338,15 @@ func containersConfDestinations(getenv func(string) string, uid int, configDir s
 		}
 	}
 	uris := map[string]string{}
+	machines := map[string]bool{}
 	var active string
 	for _, path := range files {
 		var conf struct {
 			Engine struct {
 				ActiveService       string `toml:"active_service"`
 				ServiceDestinations map[string]struct {
-					URI string `toml:"uri"`
+					URI       string `toml:"uri"`
+					IsMachine bool   `toml:"is_machine"`
 				} `toml:"service_destinations"`
 			} `toml:"engine"`
 		}
@@ -276,14 +358,15 @@ func containersConfDestinations(getenv func(string) string, uid int, configDir s
 		}
 		for name, destination := range conf.Engine.ServiceDestinations {
 			uris[name] = destination.URI
+			machines[name] = destination.IsMachine
 		}
 	}
-	return uris, active
+	return uris, machines, active
 }
 
-// readPodmanConnections merges the connections file's URIs into uris and
-// returns its default connection.
-func readPodmanConnections(path string, uris map[string]string) string {
+// readPodmanConnections merges the connections file's URIs and machine marks
+// into uris and machines and returns its default connection.
+func readPodmanConnections(path string, uris map[string]string, machines map[string]bool) string {
 	if path == "" {
 		return ""
 	}
@@ -294,7 +377,10 @@ func readPodmanConnections(path string, uris map[string]string) string {
 	var file struct {
 		Connection struct {
 			Default     string
-			Connections map[string]struct{ URI string }
+			Connections map[string]struct {
+				URI       string
+				IsMachine bool
+			}
 		}
 	}
 	if json.Unmarshal(data, &file) != nil {
@@ -302,6 +388,7 @@ func readPodmanConnections(path string, uris map[string]string) string {
 	}
 	for name, destination := range file.Connection.Connections {
 		uris[name] = destination.URI
+		machines[name] = destination.IsMachine
 	}
 	return file.Connection.Default
 }
