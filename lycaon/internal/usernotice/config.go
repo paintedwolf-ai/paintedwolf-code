@@ -22,7 +22,6 @@ var allowedSurfaces = map[string]struct{}{
 	"preflight":      {},
 }
 
-
 // ContextTurnProgress is stamped by the host only on prompt notices, so
 // actions conditioned on it never render for other delivery surfaces.
 const ContextTurnProgress = "turn_progress"

@@ -29,4 +29,3 @@ func TestOverlayReleaseDrainsEveryOverlayTable(t *testing.T) {
 		t.Fatalf("overlay tables %v, released %v", created, sortedReleased)
 	}
 }
-
