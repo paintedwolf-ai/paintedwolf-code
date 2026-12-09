@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandprogram/commandprogramtest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/egressgate"
@@ -231,7 +231,7 @@ var ua06HandlerTools = []string{"command", "http_request"}
 func catalogOperationRegistry(t *testing.T, handlers ...string) *tools.DefaultRegistry {
 	t.Helper()
 	registry := tools.NewDefaultRegistry()
-	programs, err := commandprogram.CatalogNativePrograms()
+	programs, err := commandprogramtest.NativePrograms()
 	testutil.FailErr(t, "catalog native programs", err)
 	offered := map[string]bool{}
 	for _, p := range programs {
@@ -259,7 +259,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 		"http_request": true,
 		"read":         true,
 	}
-	if catalogProgs, cErr := commandprogram.CatalogNativePrograms(); cErr == nil {
+	if catalogProgs, cErr := commandprogramtest.NativePrograms(); cErr == nil {
 		for _, p := range catalogProgs {
 			if p.Tool != "" {
 				ua06Tools[p.Tool] = true
@@ -409,10 +409,10 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		seed = parsed
 	}
 	rng := rand.New(rand.NewSource(seed))
-	catalogPrograms, err := commandprogram.CatalogNativePrograms()
-	testutil.FailErr(t, "CatalogNativePrograms", err)
+	catalogPrograms, err := commandprogramtest.NativePrograms()
+	testutil.FailErr(t, "NativePrograms", err)
 	if len(catalogPrograms) == 0 {
-		t.Fatal("CatalogNativePrograms returned no cataloged native programs")
+		t.Fatal("NativePrograms returned no cataloged native programs")
 	}
 
 	for iter := 0; iter < 32; iter++ {

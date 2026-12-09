@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandprogram/commandprogramtest"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -467,7 +468,7 @@ func TestI5LoweredToolPolicyOneCardProperty(t *testing.T) {
 		seed = parsed
 	}
 	rng := rand.New(rand.NewSource(seed))
-	programs, err := commandprogram.CatalogNativePrograms()
+	programs, err := commandprogramtest.NativePrograms()
 	testutil.FailErr(t, "catalog native programs", err)
 	var identities []string
 	seen := map[string]bool{}
@@ -510,7 +511,7 @@ func TestI5LoweredToolPolicyOneCardProperty(t *testing.T) {
 type loweredPolicyDraw struct {
 	index      int
 	seed       int64
-	prog       commandprogram.CatalogNativeProgram
+	prog       commandprogramtest.NativeProgram
 	form       string
 	effect     settings.ApprovalEffect
 	patterns   []string

@@ -3,7 +3,6 @@ package sessions
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -32,5 +31,4 @@ type Runtime struct {
 	SandboxReadPath  *approvalstate.SandboxPathGrantRuntime
 	SandboxListen    *approvalstate.SandboxPortGrantRuntime
 	SandboxLoopback  *approvalstate.SandboxPortGrantRuntime
-	GrantedPath      *grantedpath.Runtime
 }

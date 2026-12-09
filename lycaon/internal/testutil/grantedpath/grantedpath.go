@@ -1,5 +1,5 @@
-// Package grantedpath reads approved filesystem access outside project roots
-// from the unified path grant store.
+// Package grantedpath lets tests ask whether the unified path grant store
+// covers a path outside project roots.
 package grantedpath
 
 import (

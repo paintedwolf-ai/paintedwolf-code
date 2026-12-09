@@ -12,14 +12,10 @@ import (
 // PathGrantsSource returns active path grants for a chat session and project.
 type PathGrantsSource func(session, project string) []pathgrant.Path
 
-type noPathGrant struct{}
-
-func (noPathGrant) grantID() string { return "" }
-
 // SandboxPathGrantRuntime coordinates pending path reviews, reads live path
 // grants from the gate's unified store, and holds one-use control-plane permits.
 type SandboxPathGrantRuntime struct {
-	guard        sandboxAskGuard[noPathGrant]
+	guard        sandboxAskGuard
 	pathGrantsMu sync.RWMutex
 	pathGrants   PathGrantsSource
 	pathAccess   pathgrant.Access
@@ -39,7 +35,7 @@ func (r *SandboxPathGrantRuntime) SetPathGrantsSource(fn PathGrantsSource, acces
 
 // NewSandboxPathGrantRuntime constructs empty guard state.
 func NewSandboxPathGrantRuntime() *SandboxPathGrantRuntime {
-	return &SandboxPathGrantRuntime{guard: sandboxAskGuard[noPathGrant]{
+	return &SandboxPathGrantRuntime{guard: sandboxAskGuard{
 		normalizeKey: pathgrant.Canonical,
 	}}
 }

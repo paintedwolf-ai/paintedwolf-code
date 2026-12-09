@@ -24,6 +24,11 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 			continue
 		}
 		grantedAt := grant.GrantedAt.UTC()
+		var expiresAt *time.Time
+		if grant.ExpiresAt != nil {
+			expires := grant.ExpiresAt.UTC()
+			expiresAt = &expires
+		}
 		row := wire.ApprovalGrant{
 			ElevatedEffects: hitl.ElevatedGrantEffects(grant),
 			ID:              grant.ID,
@@ -32,6 +37,7 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 			Title:           grant.Title,
 			Coverage:        grant.Coverage,
 			GrantedAt:       grantedAt,
+			ExpiresAt:       expiresAt,
 			ExpiresWhen:     grant.ExpiresWhen,
 			ReaskWhen:       grant.ReaskWhen,
 			ProjectID:       grant.ProjectID,
@@ -40,13 +46,7 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 			Source:          grant.Source,
 			Unavailable:     grant.Unavailable,
 		}
-		if grant.ExpiresAt != nil {
-			expires := grant.ExpiresAt.UTC()
-			row.ExpiresAt = &expires
-			if !expires.After(now) {
-				row.Expired = true
-			}
-		}
+		row.Expired = expiresAt != nil && !expiresAt.After(now)
 		populateGrantSubject(&row, grant)
 		out = append(out, row)
 	}

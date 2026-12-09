@@ -65,7 +65,11 @@ func TestEffectPermitMigrationPreservesDeclaredAuthorityVocabulary(t *testing.T)
 			if fixture.subject == hitl.ApprovalSubjectDestinationSet {
 				stage = hitl.ApprovalStagePreDial
 			}
-			plan, err := hitl.NewApprovalPlan(action, stage, hitl.ApprovalSubject{Kind: fixture.subject, Title: "Fixture action", Targets: []hitl.ApprovalTarget{{Kind: "fixture", Label: "fixture"}}}, hitl.ApprovalPresentation{Action: "Use fixture", Impact: "Use fixture authority", Gate: primary, Cited: cited}, reasons, fixture.options, hitl.FaceContext{})
+			var pathSubjects []hitl.ApprovalPathSubject
+			if fixture.subject == hitl.ApprovalSubjectPathAccess {
+				pathSubjects = []hitl.ApprovalPathSubject{{Path: pathGrant.Predicate.Path.Path, Access: pathGrant.Predicate.Path.Access, Folder: true}}
+			}
+			plan, err := hitl.NewApprovalPlanWithPathSubjects(action, stage, hitl.ApprovalSubject{Kind: fixture.subject, Title: "Fixture action", Targets: []hitl.ApprovalTarget{{Kind: "fixture", Label: "fixture"}}}, hitl.ApprovalPresentation{Action: "Use fixture", Impact: "Use fixture authority", Gate: primary, Cited: cited}, reasons, fixture.options, pathSubjects, hitl.FaceContext{})
 			testutil.FailErr(t, "prepare actual owner plan", err)
 			testutil.FailErr(t, "validate original owner plan", plan.Validate())
 			for _, option := range plan.Options {

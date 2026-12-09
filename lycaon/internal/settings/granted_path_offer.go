@@ -61,9 +61,9 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 			Subject:     gate.ReusePredicate,
 			Grant:       grant,
 			Authority:   opt.Authority,
-		}
-		if opt.Disabled {
-			offer = hitl.DisabledOffer(offer, opt.Note)
+			Group:       opt.Group,
+			Disabled:    opt.Disabled,
+			Note:        opt.Note,
 		}
 		offers = append(offers, offer)
 	}

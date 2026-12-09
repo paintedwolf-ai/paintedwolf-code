@@ -2,20 +2,12 @@ package commandprogram
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
-
-// CatalogNativeProgram pairs one cataloged command form with the tool identity
-// it runs as when executed natively.
-type CatalogNativeProgram struct {
-	Command string
-	Tool    string
-}
 
 // ResolvedNativeOperation is one cataloged native operation resolved from a
 // command plan using the same parser, ResolveCommand lookup, and CatalogBinder
@@ -36,7 +28,6 @@ type NativeResolutionResult struct {
 
 type catalogFormIndex struct {
 	byForm map[string]string
-	list   []CatalogNativeProgram
 }
 
 var catalogFormTools = sync.OnceValues(func() (catalogFormIndex, error) {
@@ -45,7 +36,6 @@ var catalogFormTools = sync.OnceValues(func() (catalogFormIndex, error) {
 		return catalogFormIndex{}, err
 	}
 	byForm := make(map[string]string, len(catalog.Commands))
-	var list []CatalogNativeProgram
 	for _, disposition := range catalog.Tools {
 		tool := strings.TrimSpace(disposition.Tool)
 		if tool == "" {
@@ -57,21 +47,10 @@ var catalogFormTools = sync.OnceValues(func() (catalogFormIndex, error) {
 				continue
 			}
 			byForm[form] = tool
-			list = append(list, CatalogNativeProgram{Command: form, Tool: tool})
 		}
 	}
-	return catalogFormIndex{byForm: byForm, list: list}, nil
+	return catalogFormIndex{byForm: byForm}, nil
 })
-
-// CatalogNativePrograms returns every (command form, tool identity) pair
-// declared in the product's command language catalog.
-func CatalogNativePrograms() ([]CatalogNativeProgram, error) {
-	idx, err := catalogFormTools()
-	if err != nil {
-		return nil, err
-	}
-	return slices.Clone(idx.list), nil
-}
 
 // ResolveNativeOperations resolves every cataloged native operation in
 // commandLine using the same AST traversal, ResolveCommand lookup, and
