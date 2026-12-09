@@ -194,12 +194,14 @@ export function createWorktreeChoiceScope(options: {
     publishListeners.add(onPublish);
     onCleanup(() => publishListeners.delete(onPublish));
 
-    createEffect(() => {
+    // Repository-set publishes that keep the same repositories leave the inventories as they are.
+    const scopeKey = createMemo(() => {
       const pid = options.activeProjectId()?.trim() ?? "";
       const chatId = pid ? currentChatId(appStore.state, pid) : "";
       const repos = chatId ? availableRepoIds(appStore.state.gitRepos).join("\u0000") : "";
       return { c: client(), pid, chatId, repos };
-    }, ({ c, pid }) => {
+    }, { equals: (a, b) => a.c === b.c && a.pid === b.pid && a.chatId === b.chatId && a.repos === b.repos });
+    createEffect(scopeKey, ({ c, pid }) => {
       if (c && pid) void refresh(pid);
     });
 
