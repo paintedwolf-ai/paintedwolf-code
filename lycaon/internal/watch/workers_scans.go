@@ -48,7 +48,7 @@ type ScanDoneFact struct {
 
 // WorkerWatchEvent describes a live worker lifecycle event delivered to a coordinator session.
 type WorkerWatchEvent struct {
-	Kind                  string
+	Kind                  watchkind.WorkerEvent
 	WorkerHandle          string
 	JobID                 string
 	Outcome               string
@@ -394,7 +394,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 		for altIdx, cond := range reg.Conditions {
 			switch cond.Kind {
 			case "next_worker_done":
-				if (ev.Kind == "terminal" || ev.Kind == "notice" || ev.Kind == "message") &&
+				if ev.Kind.SettlesNextWorkerDone() &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					outcome := awaitstore.Outcome(ev.Outcome)
 					if outcome == "" {
@@ -419,7 +419,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					}
 				}
 			case "worker_failed":
-				if ev.Kind == "terminal" && (awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed) &&
+				if ev.Kind.ReportsFailure() && (awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed) &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					failOcc := occ
 					if failOcc == "" {
