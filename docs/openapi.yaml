@@ -3750,7 +3750,7 @@ paths:
         never rebuild an evicted tree. Pass expected_incarnation to detect a
         replaced workspace (409 worker_workspace_replaced). Combining
         workspace_key with file_id, worktree_id, or include_deleted, or passing
-        the retired worker_id parameter, is rejected with 400 invalid_request.
+        the removed worker_id parameter, is rejected with 400 invalid_request.
 
         Pass root_id to pin the read to one attached root. Omitted, every root
         is searched primary-first — ambiguous when two roots hold the same
@@ -3779,24 +3779,8 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: workspace_key
-          in: query
-          required: false
-          description: |
-            Worker workspace key (UUIDv5) for a worker's own copy of the project in the
-            request's session family. Strict resolution with no project fallback.
-          schema:
-            type: string
-            format: uuid
-        - name: expected_incarnation
-          in: query
-          required: false
-          description: |
-            Expected opaque incarnation token for workspace_key. Returns 409
-            worker_workspace_replaced if the workspace was replaced.
-          schema:
-            type: string
-            minLength: 1
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
         - name: include_deleted
           in: query
           description: Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths.
@@ -5592,20 +5576,8 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: workspace_key
-          in: query
-          required: false
-          description: Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family
-          schema:
-            type: string
-            format: uuid
-        - name: expected_incarnation
-          in: query
-          required: false
-          description: Expected opaque incarnation token for workspace_key
-          schema:
-            type: string
-            minLength: 1
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
       responses:
         '200':
           description: Image bytes
@@ -7098,7 +7070,7 @@ paths:
       operationId: getFileBriefing
       x-read-starts-work: file_briefing
       summary: Get the AI briefing for one exact source presentation
-      description: current accepts worker_id; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
+      description: current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - name: root_id
@@ -7121,11 +7093,9 @@ paths:
               - current
               - document
               - version
-        - name: worker_id
-          in: query
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
         - name: document_id
           in: query
           schema:
@@ -7178,6 +7148,7 @@ paths:
       summary: Request an AI briefing for one exact source presentation
       parameters:
         - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/SourceSessionIdQuery'
       requestBody:
         required: true
         content:
@@ -16280,6 +16251,28 @@ components:
           type: string
           format: uuid
       description: Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations
+    WorkerWorkspaceKeyQuery:
+      name: workspace_key
+      in: query
+      required: false
+      description: |
+        Worker workspace key (UUIDv5) for a worker's own copy of the project in
+        the session family of session_id. Resolution is strict: the read never
+        falls back to the project's copy. The removed worker_id selector is
+        refused with 400 invalid_request.
+      schema:
+        type: string
+        format: uuid
+    WorkerExpectedIncarnationQuery:
+      name: expected_incarnation
+      in: query
+      required: false
+      description: |
+        Expected opaque incarnation token for workspace_key. Returns 409
+        worker_workspace_replaced if the workspace was replaced.
+      schema:
+        type: string
+        minLength: 1
     SourceRootIdQuery:
       name: root_id
       in: query
@@ -19632,9 +19625,14 @@ components:
           enum:
             - automatic
             - manual
-        worker_id:
+        workspace_key:
           type: string
           format: uuid
+          description: A worker's own copy of the project, for the current presentation.
+        expected_incarnation:
+          type: string
+          minLength: 1
+          description: Expected incarnation token for workspace_key.
         document_id:
           type: string
           format: uuid
@@ -35149,6 +35147,7 @@ components:
       required:
         - workspace_key
         - binding_job_id
+        - label
         - state
         - roots
       description: Summary of one worker's own copy of the project in a session family.
@@ -35156,6 +35155,10 @@ components:
         workspace_key:
           type: string
           format: uuid
+        label:
+          type: string
+          minLength: 1
+          description: Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
         worker_record_id:
           type: string
           format: uuid

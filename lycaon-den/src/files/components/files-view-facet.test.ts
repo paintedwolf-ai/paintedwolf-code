@@ -39,6 +39,7 @@ describe("offerFilesViewFacet", () => {
       {
         workspace_key: "ws-1",
         binding_job_id: "job-1",
+        label: "worker-a",
         worker_name: "worker-a",
         state: "ready",
         incarnation: "inc-1",
@@ -138,6 +139,7 @@ describe("offerFilesViewFacet", () => {
       {
         workspace_key: "ws-1",
         binding_job_id: "job-1",
+        label: "worker-a",
         state: "ready",
         incarnation: "inc-2",
         worker_name: "worker-a",
@@ -193,6 +195,7 @@ describe("offerFilesViewFacet", () => {
       {
         workspace_key: "ws-1",
         binding_job_id: "job-1",
+        label: "worker-a",
         state: "ready",
         incarnation: "inc-1",
         worker_name: "worker-a",
@@ -251,6 +254,7 @@ describe("offerFilesViewFacet", () => {
         {
           workspace_key: "ws-1",
           binding_job_id: "job-1",
+          label: "worker-a",
           state: "ready",
           incarnation: "inc-2",
           worker_name: "worker-a",

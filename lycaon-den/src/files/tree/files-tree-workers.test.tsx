@@ -115,6 +115,7 @@ function workerDescriptor(overrides: Partial<WorkerWorkspaceDescriptor> = {}): W
     workspace_key: "ws-1",
     worker_record_id: "rec-1",
     binding_job_id: "job-1",
+    label: "Audit imports",
     worker_name: "Audit imports",
     state: "ready",
     incarnation: "inc-1",
@@ -200,6 +201,7 @@ describe("FilesTree Workers section UI", () => {
     const readyWs = workerDescriptor({
       workspace_key: "ws-ready",
       binding_job_id: "job-ready",
+      label: "Audit imports",
       worker_name: "Audit imports",
       state: "ready",
       incarnation: "inc-1",
@@ -208,18 +210,21 @@ describe("FilesTree Workers section UI", () => {
     const clearedWs = workerDescriptor({
       workspace_key: "ws-cleared",
       binding_job_id: "job-cleared",
+      label: "Update parser",
       worker_name: "Update parser",
       state: "cleared",
     });
     const recoveringWs = workerDescriptor({
       workspace_key: "ws-rec",
       binding_job_id: "job-rec",
+      label: "Fix lint",
       worker_name: "Fix lint",
       state: "recovering",
     });
     const unavailWs = workerDescriptor({
       workspace_key: "ws-vol",
       binding_job_id: "job-vol",
+      label: "External drive",
       worker_name: "External drive",
       state: "volume_unavailable",
     });
@@ -378,6 +383,7 @@ describe("FilesTree Workers section UI", () => {
     const readyWs = workerDescriptor({
       workspace_key: "ws-replay",
       binding_job_id: "job-replay",
+      label: "Audit imports",
       worker_name: "Audit imports",
       state: "ready",
       incarnation: "inc-1",
@@ -459,6 +465,7 @@ describe("FilesTree Workers section UI", () => {
     const readyWs = workerDescriptor({
       workspace_key: "ws-nav",
       binding_job_id: "job-nav",
+      label: "Audit imports",
       worker_name: "Audit imports",
       state: "ready",
       incarnation: "inc-1",
@@ -579,6 +586,7 @@ describe("FilesTree Workers section UI", () => {
     const clearedWs = workerDescriptor({
       workspace_key: "ws-single-flight",
       binding_job_id: "job-sf",
+      label: "Update parser",
       worker_name: "Update parser",
       state: "cleared",
     });
@@ -790,6 +798,7 @@ describe("FilesTree Workers section UI", () => {
       workspace_key: "ws-show",
       worker_record_id: "rec-show",
       binding_job_id: "job-show",
+      label: "Audit imports",
       worker_name: "Audit imports",
       state: "ready",
       incarnation: "inc-1",
@@ -949,6 +958,7 @@ describe("FilesTree Workers section UI", () => {
       workspace_key: "ws-show-cleared",
       worker_record_id: "rec-show-cleared",
       binding_job_id: "job-show-cleared",
+      label: "Cleared worker",
       worker_name: "Cleared worker",
       state: "cleared",
     });
@@ -1093,6 +1103,7 @@ describe("FilesTree Workers section UI", () => {
     const readyWs = workerDescriptor({
       workspace_key: "ws-recovered",
       binding_job_id: "job-recovered",
+      label: "Audit imports",
       worker_name: "Audit imports",
       state: "ready",
       incarnation: "inc-1",
@@ -1214,12 +1225,14 @@ describe("FilesTree Workers section UI", () => {
     const clearedWs = workerDescriptor({
       workspace_key: "ws-narrow-cleared",
       binding_job_id: "job-narrow-cleared",
+      label: "Migrate schema",
       worker_name: "Migrate schema",
       state: "cleared",
     });
     const volWs = workerDescriptor({
       workspace_key: "ws-narrow-vol",
       binding_job_id: "job-narrow-vol",
+      label: "External drive",
       worker_name: "External drive",
       state: "volume_unavailable",
     });
