@@ -342,6 +342,9 @@ func TestProviderWritesAndListingsDoNotWaitOnStaleListings(t *testing.T) {
 	now := time.Now()
 	reg.discovery = discovery.NewCache(func() time.Time { return now }, lastingDiscovery)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", reg.discovery.Close(context.Background())) })
+	// Every provider's listing exists before this one's ages.
+	testutil.FailErr(t, "warm the listings", reg.rebuild(t.Context()))
+	fetched := calls.Load()
 	reg.discovery.Put(key, nil, errors.New("endpoint unavailable"))
 	now = now.Add(time.Hour)
 
@@ -355,7 +358,7 @@ func TestProviderWritesAndListingsDoNotWaitOnStaleListings(t *testing.T) {
 	// The refresh is in flight or done: joining it reads its result.
 	models, err := reg.discovery.Load(t.Context(), key, nil)
 	testutil.FailErr(t, "join the refresh", err)
-	if got := calls.Load(); got != 2 || len(models) != 1 {
-		t.Fatalf("aged listing refreshed by %d fetches to %+v, want one fetch of one model", got-1, models)
+	if got := calls.Load() - fetched; got != 1 || len(models) != 1 {
+		t.Fatalf("aged listing refreshed by %d fetches to %+v, want one fetch of one model", got, models)
 	}
 }

@@ -70,8 +70,14 @@ func TestIndexReadsCountReadinessWaitsPerOperation(t *testing.T) {
 	c, root := indexFixture(t)
 	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
 	// Index builds observe directories through directory leases; holding
-	// every one keeps the build from finishing.
-	c.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceDirectory: {Total: 2, PerLane: 2}})
+	// every one keeps the build from finishing. Every other resource the
+	// build uses needs capacity of its own.
+	c.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+		backgroundwork.ResourceDirectory: {Total: 2, PerLane: 2},
+		backgroundwork.ResourceMetadata:  {Total: 4, PerLane: 1},
+		backgroundwork.ResourceIO:        {Total: 1},
+		backgroundwork.ResourceCPU:       {Total: 2},
+	})
 	var holds []func()
 	for _, key := range []string{"hold-a", "hold-b"} {
 		hold, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Key: key, Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}})
