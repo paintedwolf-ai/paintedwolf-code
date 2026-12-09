@@ -43,9 +43,12 @@ func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) er
 	if err := s.ScanCadence.RetireRoot(ctx, path, s.rootStillAttached); err != nil {
 		return err
 	}
+	// Releasing the stores first waits out any catalog call that opened the
+	// watch while the root was attached; closing the watch then covers it.
+	releaseErr := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path)
 	repochange.CloseRoot(path)
-	if err := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path); err != nil {
-		return err
+	if releaseErr != nil {
+		return releaseErr
 	}
 	if s.sourceWorkspace.SourceLedger == nil || s.sourceWorkspace.SourceLedger.Snapshots == nil {
 		return nil
