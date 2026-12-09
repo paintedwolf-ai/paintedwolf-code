@@ -62,7 +62,7 @@ export type SpinnerWatchState = {
   lostRun: number;
   /** A loss was recorded and rotation has not been seen since. */
   recorded: boolean;
-  /** The length of the latest recorded lost run, kept for its recovery record. */
+  /** The longest lost run since the loss was recorded, kept for its recovery record. */
   lastLostRun: number;
   /** The round trips over the latest lost run. */
   roundTripMax: number;
@@ -120,7 +120,7 @@ export function judgeSpinnerSample(
           previousAngle: rotation.kind === "frozen" ? rotation.degrees : null,
           lostRun,
           recorded: state.recorded || record,
-          lastLostRun: state.recorded || record ? lostRun : state.lastLostRun,
+          lastLostRun: record ? lostRun : state.recorded ? Math.max(state.lastLostRun, lostRun) : state.lastLostRun,
           roundTripMax,
           roundTripLast: roundTrip,
         },

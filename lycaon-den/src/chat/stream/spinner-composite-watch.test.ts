@@ -131,6 +131,7 @@ function generate(seed: number): Generated {
   }
   // Some sequences end in a stall that never recovers.
   if (next(3) === 0) {
+    rotate(2);
     const start = samples.length;
     repeat(turning("frozen", angle ?? 0), SPINNER_LOST_SAMPLES + next(3));
     stall(start, SPINNER_LOST_SAMPLES);
@@ -301,7 +302,7 @@ describe("registered composer spinner", () => {
     expect(reads.map((r) => r.previous)).toEqual([
       null,
       { degrees: 0, interval_ms: SPINNER_SAMPLE_MS + 7, cadence_ms: SPINNER_SAMPLE_MS },
-      { degrees: 168, interval_ms: SPINNER_SAMPLE_MS + 900, cadence_ms: SPINNER_SAMPLE_MS },
+      { degrees: 168, interval_ms: SPINNER_SAMPLE_MS + 7 + 900, cadence_ms: SPINNER_SAMPLE_MS },
     ]);
     expect(reads.every((r) => r.rect.x === RECT.x && r.rect.width === RECT.width)).toBe(true);
   });
