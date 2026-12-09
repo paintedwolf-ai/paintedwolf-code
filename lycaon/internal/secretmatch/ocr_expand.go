@@ -4,7 +4,6 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"sort"
-	"strings"
 	"unicode"
 
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
@@ -239,6 +238,9 @@ func addRunesToCharClass(existing, added []rune) []rune {
 	return out
 }
 
+// expandOCRKeywords takes words already normalized for their matcher: rule
+// keywords folded by rebuildConfigIndexes, stop words lowercased by
+// Allowlist.Validate.
 func expandOCRKeywords(keywords []string, c ocrConfusionCatalog) []string {
 	seen := map[string]struct{}{}
 	var out []string
@@ -252,9 +254,8 @@ func expandOCRKeywords(keywords []string, c ocrConfusionCatalog) []string {
 		}
 	}
 	for _, kw := range keywords {
-		lower := strings.ToLower(kw)
-		variants := keywordVariants(lower, c)
-		if len(variants) == 0 && lower != "" {
+		variants := keywordVariants(kw, c)
+		if len(variants) == 0 && kw != "" {
 			// A partial keyword prefilter would hide regex matches. Run the
 			// bounded regex without that prefilter when expansion is too large.
 			return nil

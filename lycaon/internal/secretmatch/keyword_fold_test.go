@@ -2,7 +2,6 @@ package secretmatch
 
 import (
 	"context"
-	"io/fs"
 	"slices"
 	"sort"
 	"strings"
@@ -10,12 +9,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/testutil"
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
 	"github.com/zricethezav/gitleaks/v8/detect"
 	"github.com/zricethezav/gitleaks/v8/regexp"
-	"gopkg.in/yaml.v3"
 )
 
 // asciiFoldMember returns the lowercase ASCII letter in r's simple fold orbit.
@@ -52,35 +49,10 @@ func TestKeywordFoldReachesTheASCIIMemberOfEveryFoldOrbit(t *testing.T) {
 				t.Fatalf("(?i)%s does not match U+%04X; fold orbit and regex disagree", want, r)
 			}
 		}
-		if got := detect.FoldKeywordText(string(r)); got != want {
-			t.Fatalf("FoldKeywordText(U+%04X) = %q, want %q", r, got, want)
+		if got := gconfig.FoldKeyword(string(r)); got != want {
+			t.Fatalf("FoldKeyword(U+%04X) = %q, want %q", r, got, want)
 		}
 	}
-}
-
-// kingfisherPositiveExamples returns each vendored rule's positive examples by rule ID.
-func kingfisherPositiveExamples(t testing.TB) map[string][]string {
-	t.Helper()
-	out := map[string][]string{}
-	err := config.Walk(config.KingfisherCatalogDir, func(path config.Rel, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yml") {
-			return walkErr
-		}
-		raw, err := config.Read(path)
-		if err != nil {
-			return err
-		}
-		var doc kingfisherDocument
-		if err := yaml.Unmarshal(raw, &doc); err != nil {
-			return err
-		}
-		for _, rule := range doc.Rules {
-			out[rule.ID] = append(out[rule.ID], rule.Examples...)
-		}
-		return nil
-	})
-	testutil.FailErr(t, "read Kingfisher examples", err)
-	return out
 }
 
 // foldSubstitutes maps each ASCII letter to the non-ASCII runes (?i) matches as it.
@@ -126,7 +98,7 @@ func TestFoldedKeywordOccurrencesStillGateTheirRules(t *testing.T) {
 	gated := detect.NewDetector(cfg)
 	ungated := detect.NewDetector(ungatedConfig(cfg))
 	substitutes := foldSubstitutes()
-	examples := kingfisherPositiveExamples(t)
+	examples := kingfisherExamplesByRule(t)
 
 	ids := make([]string, 0, len(cfg.Rules))
 	for id := range cfg.Rules {
@@ -136,13 +108,12 @@ func TestFoldedKeywordOccurrencesStillGateTheirRules(t *testing.T) {
 	tried := 0
 	for _, id := range ids {
 		rule := cfg.Rules[id]
-		for _, example := range examples[id] {
+		for _, example := range examples[id].Positive {
 			lower := strings.ToLower(example)
 			if len(lower) != len(example) {
 				continue
 			}
 			for _, keyword := range rule.Keywords {
-				keyword = strings.ToLower(keyword)
 				at := strings.Index(lower, keyword)
 				if at < 0 {
 					continue

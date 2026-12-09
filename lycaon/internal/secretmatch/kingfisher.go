@@ -489,7 +489,7 @@ func requiredRegexKeywords(pattern string) []string {
 	out := make([]string, 0, len(set))
 	for literal := range set {
 		if utf8.RuneCountInString(literal) >= 3 {
-			out = append(out, strings.ToLower(literal))
+			out = append(out, gconfig.FoldKeyword(literal))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
