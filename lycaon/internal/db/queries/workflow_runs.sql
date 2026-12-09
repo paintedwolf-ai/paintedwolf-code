@@ -51,7 +51,11 @@ SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
        created_at, updated_at, paused_at, completed_at, review_revision
 FROM workflow_runs
-WHERE session_id = ? AND status IN ('running','paused','paused_on_child')
+WHERE session_id = ? AND status IN (
+    -- codegen:WorkflowRunStatus.active:start
+    'running', 'paused', 'paused_on_child'
+    -- codegen:WorkflowRunStatus.active:end
+)
 ORDER BY CASE WHEN parent_run_id IS NOT NULL AND TRIM(parent_run_id) != '' THEN 0 ELSE 1 END,
     created_at DESC, id DESC
 LIMIT 1;
@@ -62,7 +66,11 @@ SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy,
        created_at, updated_at, paused_at, completed_at, review_revision
 FROM workflow_runs
 WHERE project_id = ? AND blueprint_path = ?
-  AND status IN ('running','paused','paused_on_child')
+  AND status IN (
+      -- codegen:WorkflowRunStatus.active:start
+      'running', 'paused', 'paused_on_child'
+      -- codegen:WorkflowRunStatus.active:end
+  )
 ORDER BY CASE WHEN parent_run_id IS NOT NULL AND TRIM(parent_run_id) != '' THEN 0 ELSE 1 END,
     created_at DESC, rowid DESC
 LIMIT 1;
@@ -176,7 +184,11 @@ WHERE workflow_run_id = ? AND status = 'pending' AND cancel_requested_at IS NULL
 -- name: RequestWorkflowWorkerCancellation :exec
 UPDATE worker_jobs
 SET cancel_requested_at = COALESCE(cancel_requested_at, sqlc.arg(requested_at))
-WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND status IN ('pending', 'running', 'waiting', 'held');
+WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+);
 
 -- name: RequestRunningWorkflowWorkerCancellation :exec
 UPDATE worker_jobs
@@ -286,13 +298,21 @@ UPDATE workflow_runs
 SET status = 'canceled', pause_reason = sqlc.arg(reason), completed_at = sqlc.arg(completed_at),
     updated_at = sqlc.arg(updated_at), revision = revision + 1
 WHERE workflow_runs.session_id = sqlc.arg(target_session_id)
-  AND workflow_runs.status IN ('running', 'paused', 'paused_on_child')
+  AND workflow_runs.status IN (
+      -- codegen:WorkflowRunStatus.active:start
+      'running', 'paused', 'paused_on_child'
+      -- codegen:WorkflowRunStatus.active:end
+  )
   AND EXISTS (
       SELECT 1 FROM workflow_runs expected
       WHERE expected.id = sqlc.arg(expected_id)
         AND expected.session_id = sqlc.arg(target_session_id)
         AND expected.revision = sqlc.arg(expected_revision)
-        AND expected.status IN ('running', 'paused', 'paused_on_child')
+        AND expected.status IN (
+            -- codegen:WorkflowRunStatus.active:start
+            'running', 'paused', 'paused_on_child'
+            -- codegen:WorkflowRunStatus.active:end
+        )
   );
 
 -- name: CancelActiveRootWorkflowLineage :execrows
@@ -300,14 +320,22 @@ UPDATE workflow_runs
 SET status = 'canceled', pause_reason = sqlc.arg(reason), completed_at = sqlc.arg(completed_at),
     updated_at = sqlc.arg(updated_at), revision = revision + 1
 WHERE workflow_runs.session_id = sqlc.arg(target_session_id)
-  AND workflow_runs.status IN ('running', 'paused', 'paused_on_child')
+  AND workflow_runs.status IN (
+      -- codegen:WorkflowRunStatus.active:start
+      'running', 'paused', 'paused_on_child'
+      -- codegen:WorkflowRunStatus.active:end
+  )
   AND EXISTS (
       SELECT 1 FROM workflow_runs expected
       WHERE expected.id = sqlc.arg(expected_id)
         AND expected.session_id = sqlc.arg(target_session_id)
         AND expected.revision = sqlc.arg(expected_revision)
         AND expected.parent_run_id IS NULL
-        AND expected.status IN ('running', 'paused', 'paused_on_child')
+        AND expected.status IN (
+            -- codegen:WorkflowRunStatus.active:start
+            'running', 'paused', 'paused_on_child'
+            -- codegen:WorkflowRunStatus.active:end
+        )
   );
 
 -- name: GetLatestWorkflowResumeAt :one

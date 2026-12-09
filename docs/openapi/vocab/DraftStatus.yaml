@@ -1,8 +1,12 @@
 name: DraftStatus
 go_const_prefix: DraftStatus
+groups:
+  discarded: The draft did not become the reply, so its tool calls settle without a result.
 values:
   - id: live
   - id: committed
   - id: withdrawn
+    groups: [discarded]
   - id: rejected
+    groups: [discarded]
     comment: "retains rejected coordinator attempts with internal visibility."

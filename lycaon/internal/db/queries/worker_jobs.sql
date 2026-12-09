@@ -115,7 +115,11 @@ RETURNING worker_jobs.id;
 -- Cancellation intent fences execution outcomes before runtime interruption.
 -- name: RequestWorkerCancellation :execrows
 UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, sqlc.arg(requested_at))
-WHERE id = sqlc.arg(id) AND status IN ('pending', 'running', 'waiting', 'held');
+WHERE id = sqlc.arg(id) AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+);
 
 -- name: ListInterruptedWorkerCancellationIDs :many
 SELECT id FROM worker_jobs
@@ -204,7 +208,11 @@ SET status = 'canceled', result_json = sqlc.arg(result_json), error = NULL, fail
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
     workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = sqlc.arg(id) AND status IN ('pending', 'running', 'waiting', 'held');
+WHERE id = sqlc.arg(id) AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+);
 
 -- name: HoldWorkerJob :execrows
 UPDATE worker_jobs SET status = 'held' WHERE id = ? AND status = 'pending' AND cancel_requested_at IS NULL;
@@ -379,7 +387,11 @@ ORDER BY created_at, id;
 -- name: ListPendingWorkerOutcomeIDs :many
 SELECT id FROM worker_jobs
 WHERE (
-    status IN ('complete', 'failed', 'canceled') OR
+    status IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    ) OR
     (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
 )
   AND NOT EXISTS (
