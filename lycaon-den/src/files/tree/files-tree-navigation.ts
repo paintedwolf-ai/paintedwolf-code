@@ -10,7 +10,7 @@ import { stickyStackFromIndex, treeLayoutRange } from "./files-tree-sticky.ts";
 export type TreePresentation = ReturnType<FilesTreeSession["presentation"]>;
 export type TreeNavigationViewport = { presentation: TreePresentation; offset: number };
 
-/** A reveal target can be outside the tree: filtered, out of review scope, or deleted. */
+/** A reveal target can be outside the tree: out of review scope, or deleted. */
 export class FilesTreePathAbsentError extends Error {
   constructor(path: string) { super(`This path is not in the current tree: ${path}`); }
 }

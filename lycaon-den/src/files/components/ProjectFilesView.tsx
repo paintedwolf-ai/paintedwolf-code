@@ -89,7 +89,7 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
   });
   const {
     selectedEntry, setSelectedEntry, selectedProjectRoot, selectedFolder,
-    filterOpen, setFilterOpen, filterQuery, setFilterQuery, renaming, setRenaming,
+    renaming, setRenaming,
     mutations, trashConfirm, commitRename, onMovePath, sourceHistory, runSourceHistory,
     tree, setTreeHandle, browse, treeReveal, lifecycleHooks, createTargetDir,
     explicitTreeReveal, revealInTree, copyAbsolutePathRef, copyRelativePathRef,
@@ -256,10 +256,6 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
                 onOpenFile={openFile}
                 onRevertFile={(rootId, path) => void runFileRevert(rootId, path)}
                 createEntry={createEntry}
-                filterQuery={filterQuery()}
-                onFilterQueryChange={setFilterQuery}
-                filterOpen={filterOpen()}
-                onFilterClose={() => setFilterOpen(false)}
                 renaming={renaming()}
                 onCommitRename={commitRename}
                 onCancelRename={() => setRenaming(null)}

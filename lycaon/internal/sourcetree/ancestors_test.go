@@ -30,15 +30,6 @@ func TestFramesKeepCompleteDeepAncestorChain(t *testing.T) {
 	frame, err := frameForTest(t, view, t.Context(), FrameRequest{Anchor: &anchor, Limit: 1})
 	testutil.FailErr(t, "read deep frame", err)
 	assertDeepAncestors(t, frame, all.Rows, paths)
-
-	filtered, err := view.Filter(t.Context(), "target.txt")
-	testutil.FailErr(t, "filter deep tree", err)
-	defer filtered.Close()
-	all, err = filtered.Frame(t.Context(), FrameRequest{Limit: 200})
-	testutil.FailErr(t, "read filtered fixture", err)
-	frame, err = filtered.Frame(t.Context(), FrameRequest{Anchor: &anchor, Limit: 1})
-	testutil.FailErr(t, "read deep filtered frame", err)
-	assertDeepAncestors(t, frame, all.Rows, paths)
 }
 
 func assertDeepAncestors(t *testing.T, frame Frame, rows []Row, paths []string) {

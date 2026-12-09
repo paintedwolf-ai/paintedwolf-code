@@ -13441,6 +13441,15 @@ export interface components {
             captured_root_id: string;
             label: string;
             is_primary: boolean;
+            /** @description Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath. */
+            display_prefix?: string;
+        };
+        /** @description Summary of changed and deleted files in a disclosed worker workspace. */
+        WorkerWorkspaceChangeSummary: {
+            changed: number;
+            deleted: number;
+            /** @description Changed paths that could not be mapped to any captured root. */
+            unmapped_changes?: number;
         };
         /** @description Summary of one worker's own copy of the project in a session family. */
         WorkerWorkspaceDescriptor: {
@@ -13456,6 +13465,8 @@ export interface components {
             state: components["schemas"]["WorkerWorkspaceState"];
             incarnation?: string;
             roots: components["schemas"]["WorkerWorkspaceRoot"][];
+            change_summary?: components["schemas"]["WorkerWorkspaceChangeSummary"];
+            changes_unavailable?: boolean;
         };
         /** @description Outcome of an explicit person-initiated worker workspace restore. */
         RestoreWorkerWorkspaceResponse: {
@@ -18209,6 +18220,11 @@ export interface components {
             access?: components["schemas"]["HostResourceAccessSetting"];
         };
         SourceTreeAddress: {
+            /**
+             * Format: uuid
+             * @description Worker workspace key for addresses inside a private worker workspace. Omit for project and outside locations.
+             */
+            workspace_key?: string;
             /** Format: uuid */
             root_id: string;
             path: string;
@@ -18224,13 +18240,14 @@ export interface components {
         };
         SourceTreeIntent: {
             disclosures?: components["schemas"]["SourceTreeDisclosure"][];
-            filter?: string;
             review?: components["schemas"]["SourceTreeReviewScope"];
             /**
              * Format: uuid
              * @description Chat whose outside locations are shown. Omit for project folders only.
              */
             chat_id?: string;
+            /** @description Include the selected chat family's private worker workspaces in the tree. */
+            include_workers?: boolean;
         };
         SourceTreeViewCreate: {
             /**
@@ -18484,6 +18501,10 @@ export interface components {
             roots: components["schemas"]["ProjectRoot"][];
             /** @description The view's chat's visible locations outside the project, in tree order after the roots. Each is also a tree root whose id is the location id. */
             outside_locations: components["schemas"]["SourceChatLocation"][];
+            /** @description The view's chat family's visible worker workspaces, in tree order after outside locations. Populated when include_workers is enabled on the tree intent. */
+            worker_workspaces?: components["schemas"]["WorkerWorkspaceDescriptor"][];
+            /** @description True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh. */
+            workers_unavailable?: boolean;
             /** @description Directory reads still pending for this view. */
             loading_directories: number;
         };
@@ -18604,14 +18625,6 @@ export interface components {
             kind: "reveal";
             address: components["schemas"]["SourceTreeAddress"];
         };
-        SourceTreeFilter: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "filter";
-            query: string;
-        };
         SourceTreeReview: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18620,7 +18633,7 @@ export interface components {
             kind: "review";
             scope?: components["schemas"]["SourceTreeReviewScope"];
         };
-        SourceTreeCommand: components["schemas"]["SourceTreeToggle"] | components["schemas"]["SourceTreeDisclose"] | components["schemas"]["SourceTreeReveal"] | components["schemas"]["SourceTreeFilter"] | components["schemas"]["SourceTreeReview"] | components["schemas"]["SourceTreeSelectChat"];
+        SourceTreeCommand: components["schemas"]["SourceTreeToggle"] | components["schemas"]["SourceTreeDisclose"] | components["schemas"]["SourceTreeReveal"] | components["schemas"]["SourceTreeReview"] | components["schemas"]["SourceTreeSelectChat"];
         SourceTreeViewUpdate: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18666,6 +18679,16 @@ export interface components {
             end: number;
             direction: number;
         };
+        /** @enum {string} */
+        SourceTreeSectionKind: "project" | "outside" | "workers";
+        SourceTreeSection: {
+            kind: components["schemas"]["SourceTreeSectionKind"];
+            /**
+             * Format: int64
+             * @description Host row index where this section begins.
+             */
+            start: number;
+        };
         SourceViewSpan: {
             /** Format: int64 */
             start: number;
@@ -18681,11 +18704,16 @@ export interface components {
             /** @description Opaque fingerprint of the intent, root order, and preceding tree rows. */
             fingerprint: string;
         };
+        /**
+         * @description Structured change kind for a file in a worker workspace.
+         * @enum {string}
+         */
+        WorkerWorkspaceChangeKind: "added" | "changed" | "renamed";
         SourceTreeRow: {
             address: components["schemas"]["SourceTreeAddress"];
             name: string;
             /** @enum {string} */
-            kind: "file" | "directory" | "loading" | "empty" | "error";
+            kind: "file" | "directory" | "workspace" | "loading" | "empty" | "error";
             depth: number;
             expanded: boolean;
             symlink?: boolean;
@@ -18693,6 +18721,22 @@ export interface components {
             /** Format: uuid */
             file_id?: string;
             error?: string;
+            /**
+             * Format: uuid
+             * @description Worker workspace key for kind: workspace rows.
+             */
+            workspace_key?: string;
+            workspace_state?: components["schemas"]["WorkerWorkspaceState"];
+            /** @description Current opaque incarnation token for a ready workspace row. */
+            incarnation?: string;
+            change_summary?: components["schemas"]["WorkerWorkspaceChangeSummary"];
+            /** @description True when structured change marks could not be computed for a disclosed workspace. */
+            changes_unavailable?: boolean;
+            worker_change?: components["schemas"]["WorkerWorkspaceChangeKind"];
+            /** @description Previous root-relative path when worker_change is renamed and known. */
+            renamed_from?: string;
+            /** @description True on ancestor directories inside a worker workspace that contain changed files. */
+            contains_changes?: boolean;
         };
         SourceTreeAncestor: {
             row: components["schemas"]["SourceTreeRow"];
@@ -18712,11 +18756,10 @@ export interface components {
             /** Format: uuid */
             intent_revision: string;
             projection_revision: string;
-            /**
-             * Format: int64
-             * @description Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
-             */
-            outside_start?: number;
+            /** @description Ordered section boundaries for this frame's revision, in host row coordinates. */
+            sections: components["schemas"]["SourceTreeSection"][];
+            /** @description True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh. */
+            workers_unavailable?: boolean;
             extent: components["schemas"]["SourceViewExtent"];
             span: components["schemas"]["SourceViewSpan"];
             /**
@@ -18724,7 +18767,7 @@ export interface components {
              * @description Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
              */
             target?: number;
-            /** @description Reusable prefix proof for this frame. May be absent for filtered or review projections. */
+            /** @description Reusable prefix proof for this frame. May be absent for review projections. */
             prefix?: components["schemas"]["SourceTreeFramePrefix"];
             /** @description Largest supplied prefix proven unchanged in this snapshot. Cached rows below end retain their positions; ancestor bounds beyond end require fresh context. */
             retained_prefix?: components["schemas"]["SourceTreeFramePrefix"];
@@ -34395,6 +34438,7 @@ export type ResolveMessageNavigationRequest = components["schemas"]["ResolveMess
 export type MessageNavigationResponse = components["schemas"]["MessageNavigationResponse"];
 export type WorkerWorkspaceState = components["schemas"]["WorkerWorkspaceState"];
 export type WorkerWorkspaceRoot = components["schemas"]["WorkerWorkspaceRoot"];
+export type WorkerWorkspaceChangeSummary = components["schemas"]["WorkerWorkspaceChangeSummary"];
 export type WorkerWorkspaceDescriptor = components["schemas"]["WorkerWorkspaceDescriptor"];
 export type RestoreWorkerWorkspaceResponse = components["schemas"]["RestoreWorkerWorkspaceResponse"];
 export type ChatContentPage = components["schemas"]["ChatContentPage"];
@@ -34856,15 +34900,17 @@ export type SourceTreeSelectChat = components["schemas"]["SourceTreeSelectChat"]
 export type SourceTreeToggle = components["schemas"]["SourceTreeToggle"];
 export type SourceTreeDisclose = components["schemas"]["SourceTreeDisclose"];
 export type SourceTreeReveal = components["schemas"]["SourceTreeReveal"];
-export type SourceTreeFilter = components["schemas"]["SourceTreeFilter"];
 export type SourceTreeReview = components["schemas"]["SourceTreeReview"];
 export type SourceTreeCommand = components["schemas"]["SourceTreeCommand"];
 export type SourceTreeViewUpdate = components["schemas"]["SourceTreeViewUpdate"];
 export type SourceComparisonViewUpdate = components["schemas"]["SourceComparisonViewUpdate"];
 export type SourceViewUpdate = components["schemas"]["SourceViewUpdate"];
 export type SourceViewportInterest = components["schemas"]["SourceViewportInterest"];
+export type SourceTreeSectionKind = components["schemas"]["SourceTreeSectionKind"];
+export type SourceTreeSection = components["schemas"]["SourceTreeSection"];
 export type SourceViewSpan = components["schemas"]["SourceViewSpan"];
 export type SourceTreeFramePrefix = components["schemas"]["SourceTreeFramePrefix"];
+export type WorkerWorkspaceChangeKind = components["schemas"]["WorkerWorkspaceChangeKind"];
 export type SourceTreeRow = components["schemas"]["SourceTreeRow"];
 export type SourceTreeAncestor = components["schemas"]["SourceTreeAncestor"];
 export type SourceTreeFrame = components["schemas"]["SourceTreeFrame"];

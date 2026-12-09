@@ -47,7 +47,7 @@ export function buildPagedTreeModel(roots: readonly TreeRoot[], count: number,
     frame.rows.forEach((row, offset) => source.set(frame.span.start + offset, row));
   }
   if (roots.length === 1 && source.get(0)?.address.path === ".") ends.set(0, count);
-  const outsideStart = frames.find(frame => frame.outside_start !== undefined)?.outside_start;
+  const outsideStart = frames.flatMap(frame => frame.sections).find(section => section.kind === "outside")?.start;
   return buildTreeRowsModel(roots, count, source, ends, drafts, outsideStart);
 }
 
@@ -98,7 +98,7 @@ function buildTreeRowsModel(roots: readonly TreeRoot[], count: number, source: M
   };
   const rows = new Map<number, DisplayRow>();
   for (const [index, row] of source) {
-    if (row.kind === "loading") continue;
+    if (row.kind === "loading" || row.kind === "workspace") continue;
     const key = `${row.address.root_id}\0${row.address.path}`;
     rows.set(displayIndex(index), row.kind === "directory" || row.kind === "file"
       ? { kind: "entry", key, entry: treeEntry(row, labels) }

@@ -83,10 +83,48 @@ func rulesAvailableInNavigation(ctx context.Context, root string, rules *Rules, 
 	return true, nil
 }
 
+// openPreparedNavigationForWorker opens a surrogate worker catalog root's
+// navigation using the worker workspace's disclosure rules.
+func (v *View) openPreparedNavigationForWorker(ctx context.Context, surrogate sourcecatalog.Root, workspaceKey, capturedRootID string, singleRoot bool, rules *Rules) (*sourcecatalog.Navigation, error) {
+	navigation, err := v.catalog.Directories.OpenNavigation(ctx, v.scope.Project, surrogate)
+	if err != nil {
+		return nil, err
+	}
+	projection := Projection{
+		WorkspaceKey:    workspaceKey,
+		Root:            capturedRootID,
+		RootOpenDefault: singleRoot,
+		Navigation:      navigation,
+		Rules:           rules,
+	}
+	pending, err := projection.unresolved(ctx, ".")
+	if err != nil {
+		_ = navigation.Close()
+		return nil, err
+	}
+	if pending == 0 {
+		return navigation, nil
+	}
+	return navigation, nil
+}
+
 func (v *View) coverageDemand(ctx context.Context) ([]directoryDemand, Rules, error) {
 	v.mu.Lock()
 	rules := v.rules.Clone()
 	roots := v.rootOrder
+	type mountedInput struct {
+		workspaceKey string
+		roots        []mountedWorkerRoot
+	}
+	var mounted []mountedInput
+	for _, ws := range v.workerOrder {
+		if m := v.workerMounts[ws.WorkspaceKey]; m != nil {
+			mounted = append(mounted, mountedInput{
+				workspaceKey: ws.WorkspaceKey,
+				roots:        append([]mountedWorkerRoot(nil), m.roots...),
+			})
+		}
+	}
 	v.mu.Unlock()
 	demands := make([]directoryDemand, 0, sourcecatalog.DirectoryBatchLimit)
 	for _, root := range roots {
@@ -102,6 +140,33 @@ func (v *View) coverageDemand(ctx context.Context) ([]directoryDemand, Rules, er
 		}
 		if len(demands) >= sourcecatalog.DirectoryBatchLimit {
 			break
+		}
+	}
+	for _, mi := range mounted {
+		if len(demands) >= sourcecatalog.DirectoryBatchLimit {
+			break
+		}
+		singleRoot := len(mi.roots) == 1
+		for _, mr := range mi.roots {
+			nav, err := v.openPreparedNavigationForWorker(ctx, mr.surrogate, mi.workspaceKey, mr.captured.ID, singleRoot, &rules)
+			if err != nil {
+				return nil, rules, err
+			}
+			projection := Projection{
+				WorkspaceKey:    mi.workspaceKey,
+				Root:            mr.captured.ID,
+				RootOpenDefault: singleRoot,
+				Navigation:      nav,
+				Rules:           &rules,
+			}
+			err = projection.collectDemand(ctx, ".", mr.surrogate, &demands)
+			_ = nav.Close()
+			if err != nil {
+				return nil, rules, err
+			}
+			if len(demands) >= sourcecatalog.DirectoryBatchLimit {
+				break
+			}
 		}
 	}
 	return demands, rules, nil
@@ -122,7 +187,7 @@ func (p *Projection) collectDemand(ctx context.Context, dir string, root sourcec
 	if rule.Recursive {
 		// Explicit child disclosures must settle before the inherited parent demand;
 		// background coverage deliberately stops at lazy boundaries.
-		for _, child := range p.Rules.Branches(Address{Root: p.Root, Path: dir}) {
+		for _, child := range p.Rules.Branches(p.addr(dir)) {
 			if err := p.collectDemand(ctx, child, root, demands); err != nil && !errors.Is(err, pagedview.ErrMissing) {
 				return err
 			}
@@ -140,7 +205,7 @@ func (p *Projection) collectDemand(ctx context.Context, dir string, root sourcec
 		*demands = append(*demands, directoryDemand{root: root, path: dir})
 		return nil
 	}
-	for _, child := range p.Rules.Branches(Address{Root: p.Root, Path: dir}) {
+	for _, child := range p.Rules.Branches(p.addr(dir)) {
 		if err := p.collectDemand(ctx, child, root, demands); err != nil && !errors.Is(err, pagedview.ErrMissing) {
 			return err
 		}
