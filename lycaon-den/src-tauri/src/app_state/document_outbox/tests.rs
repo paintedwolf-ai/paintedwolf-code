@@ -533,3 +533,22 @@ fn orphan_sweep_releases_windows_absent_from_native_inventory() {
         3
     );
 }
+
+#[test]
+fn every_record_kind_declares_the_address_and_a_batch_names_one_document() {
+    for kind in ["checkpoint", "update", "command", "format"] {
+        let named = address(&[record(kind)], None).expect("record declares the address");
+        assert_eq!(named["documentId"], "document");
+    }
+    let mut other = record("update");
+    other["path"] = Value::String("b.txt".into());
+    for records in [
+        vec![record("checkpoint"), other.clone()],
+        vec![other.clone(), record("update")],
+    ] {
+        address(&records, None).expect_err("records naming two documents are refused");
+    }
+    let previous = address(&[record("checkpoint")], None).expect("previous address");
+    assert_eq!(address(&[], Some(previous.clone())).expect("kept"), previous);
+    address(&[], None).expect_err("a new outbox needs an address");
+}

@@ -15,7 +15,24 @@ pub(super) const STARTUP_RECORD_MAX_BYTES: usize = 16 * 1024;
 pub(super) const STARTUP_RECV_POLL: Duration = Duration::from_millis(100);
 pub(super) const STARTUP_STALL_AFTER: Duration = Duration::from_secs(5);
 pub(super) const STARTUP_STALL_UPDATE: Duration = Duration::from_secs(1);
-pub(super) const STORE_INSTANCE_LOCKED_EXIT: i32 = 69;
+
+/// Values the engine and shell agree on; the engine embeds the same file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ShellContract {
+    pub(super) store_instance_locked_exit: i32,
+    pub(super) shutdown_budget_seconds: u64,
+}
+
+pub(super) fn shell_contract() -> &'static ShellContract {
+    static CONTRACT: std::sync::OnceLock<ShellContract> = std::sync::OnceLock::new();
+    CONTRACT.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../../../lycaon/internal/shellcontract/contract.json"
+        ))
+        .expect("embedded engine shell contract")
+    })
+}
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -220,7 +237,7 @@ pub(super) fn validate_startup_record(
 }
 
 pub(super) fn startup_exit_error(code: Option<i32>) -> SidecarStartError {
-    if code == Some(STORE_INSTANCE_LOCKED_EXIT) {
+    if code == Some(shell_contract().store_instance_locked_exit) {
         return SidecarStartError::StoreLocked(engine_failure_message(
             "another engine is already serving this store".to_string(),
         ));
