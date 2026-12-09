@@ -140,7 +140,7 @@ func (r *contentReviews) consume(changes []FileChange) bool {
 	keys := make([]contentReviewKey, 0, len(changes))
 	for _, change := range changes {
 		p := change.Preview
-		if p.Target == FileChangeTargetIndex || change.FromPath != "" || p.PreviewNote != "" || (p.Operation != "write" && p.Operation != "create") {
+		if p.Target == FileChangeTargetIndex || change.FromPath != "" || p.PreviewNote != "" || (p.Operation != string(api.SourceChangeOpWrite) && p.Operation != string(api.SourceChangeOpCreate)) {
 			return false
 		}
 		key := contentReview(change.Path, p.Before, p.After)
