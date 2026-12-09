@@ -41,3 +41,18 @@ func (v DraftStatus) IsDiscarded() bool {
 func DraftStatusDiscardedValues() []DraftStatus {
 	return []DraftStatus{DraftStatusWithdrawn, DraftStatusRejected}
 }
+
+// IsSettled reports whether the value is in the settled group: The draft
+// settled into the transcript, so search indexes it like any other message.
+func (v DraftStatus) IsSettled() bool {
+	switch v {
+	case DraftStatusCommitted:
+		return true
+	}
+	return false
+}
+
+// DraftStatusSettledValues returns the settled group in vocab order.
+func DraftStatusSettledValues() []DraftStatus {
+	return []DraftStatus{DraftStatusCommitted}
+}
