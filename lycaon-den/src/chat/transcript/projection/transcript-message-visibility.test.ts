@@ -390,7 +390,7 @@ describe("transcript-items", () => {
     });
 
     it("leaves a stored surface_note row after the call it followed", () => {
-      const stored: Message = { ...note, ord: 4 };
+      const stored: Message = { ...note, note_carrier_id: "", ord: 4 };
       const items = createTranscriptDisplayProjector()([carrier, result, stored], undefined, { verboseMode: true })[0]!;
       const noteAt = items.findIndex((item) => item.kind === "assistant" && item.key === "note-1");
       const spanAt = items.findIndex((item) => item.kind === "activity_group");
