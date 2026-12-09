@@ -37,6 +37,16 @@ type ActionSemanticsCatalog struct {
 type actionSemanticsDocument struct {
 	Version  int                 `yaml:"version"`
 	Mappings []actionMappingYAML `yaml:"mappings"`
+	// ExplicitEndpoints names where an action declares the endpoint it reaches.
+	ExplicitEndpoints explicitEndpoints `yaml:"explicit_endpoints"`
+}
+
+// explicitEndpoints are the command options, tool argument paths and
+// environment variables whose value names the endpoint an action reaches.
+type explicitEndpoints struct {
+	Options       []string `yaml:"options"`
+	ArgumentPaths []string `yaml:"argument_paths"`
+	Environment   []string `yaml:"environment"`
 }
 
 type actionMappingYAML struct {
