@@ -72,9 +72,6 @@ func ResolveRenderCanvas(width, height int, preset, fit string, scale float64) (
 	if err != nil {
 		return RenderCanvas{}, err
 	}
-	if width < MinViewportDim || height < MinViewportDim {
-		return RenderCanvas{}, browserengine.Reject(policycode.RenderMarkupInvalid, map[string]any{"reason": "viewport_too_small"})
-	}
 	if width > MaxViewportDim || height > MaxRenderCanvasHeight {
 		return RenderCanvas{}, browserengine.Reject(policycode.RenderMarkupOversized, map[string]any{
 			"width":                    width,

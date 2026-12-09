@@ -175,11 +175,6 @@ func ParseCapabilityRequest(args map[string]any) (*CapabilityRequest, *toolrejec
 		}
 		out.ReadPaths = paths
 	}
-	if !out.ProcessControl && !out.CredentialStore && !out.HostExecution && len(out.HostResources) == 0 && len(out.SocketPaths) == 0 && out.DirectIP == nil && out.LocalListen == nil && out.LoopbackConnect == nil && len(out.WriteRoots) == 0 && len(out.ReadPaths) == 0 {
-		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
-			"reason": "capability_request requires at least one declared capability",
-		})
-	}
 	if out.HostExecution {
 		// Host execution replaces every sandbox capability; the others are checked
 		// for shape above but carry no authority.
@@ -384,11 +379,6 @@ func parseSocketPaths(pathsRaw any) ([]string, *toolrejection.ToolReject) {
 		out = append(out, p)
 	}
 	sort.Strings(out)
-	if len(out) == 0 {
-		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathInvalid, map[string]any{
-			"reason": "socket_paths must contain 1 to 8 paths",
-		})
-	}
 	return out, nil
 }
 

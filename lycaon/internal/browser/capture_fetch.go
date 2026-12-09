@@ -328,14 +328,9 @@ func JoinStaticEntry(entry string) (string, error) {
 		}
 	}
 	cleaned := path.Clean("/" + strings.TrimPrefix(raw, "/"))
-	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "path_escape", "path": entry})
-	}
 	keepSlash := strings.HasSuffix(raw, "/") && cleaned != "/"
-	u, err := url.Parse(StaticOrigin)
-	if err != nil {
-		return "", browserengine.Reject(policycode.CaptureServeFailed, map[string]any{"reason": "static_origin", "detail": err.Error()})
-	}
+	// StaticOrigin is a constant absolute URL.
+	u, _ := url.Parse(StaticOrigin)
 	u.Path = cleaned
 	if keepSlash && !strings.HasSuffix(u.Path, "/") {
 		u.Path += "/"

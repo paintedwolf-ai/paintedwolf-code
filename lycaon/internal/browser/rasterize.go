@@ -2,7 +2,6 @@ package browser
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -83,19 +82,12 @@ func (r *Rasterizer) Rasterize(ctx context.Context, req RasterizeRequest) (Raste
 			"render_kit_available": designkit.FontFamilies(),
 		})
 	}
-	if err := designkit.ValidateIconRefs(req.Markup); err != nil {
-		ire := &designkit.IconRefError{}
-		if errors.As(err, &ire) {
-			return RasterizeResult{}, browserengine.Reject(policycode.RenderKitUnknown, map[string]any{
-				"render_kit_kind":        "icon",
-				"unknown":                ire.Unknown,
-				"render_kit_suggestions": ire.Suggestions,
-				"naming":                 designkit.IconNamingGuide(),
-			})
-		}
+	if ire := designkit.ValidateIconRefs(req.Markup); ire != nil {
 		return RasterizeResult{}, browserengine.Reject(policycode.RenderKitUnknown, map[string]any{
-			"render_kit_kind": "icon",
-			"detail":          err.Error(),
+			"render_kit_kind":        "icon",
+			"unknown":                ire.Unknown,
+			"render_kit_suggestions": ire.Suggestions,
+			"naming":                 designkit.IconNamingGuide(),
 		})
 	}
 	theme, err := designkit.NormalizeTheme(req.Theme)
