@@ -139,16 +139,7 @@ func TestScrubValueStillRedactsEmbeddedPatterns(t *testing.T) {
 	}
 }
 
-// catalogCredentialNames returns every name the credential-name catalog declares.
-func catalogCredentialNames(t *testing.T) []string {
-	t.Helper()
-	catalog, err := credentialname.Bundled()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, entry := range catalog.Entries() {
-		names = append(names, entry.Name)
-	}
-	return names
+// catalogFieldCredentialNames returns every field name the credential-name catalog declares.
+func catalogFieldCredentialNames() []string {
+	return credentialname.Bundled().Names(credentialname.Field)
 }

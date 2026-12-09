@@ -289,12 +289,7 @@ func TestHTTPDebugMiddlewareDetectsAResponseThatCrossesTheCapInAnotherWrite(t *t
 }
 
 func TestRedactHTTPBodyCoversEveryCredentialName(t *testing.T) {
-	catalog, err := credentialname.Bundled()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range catalog.Entries() {
-		name := entry.Name
+	for _, name := range credentialname.Bundled().Names(credentialname.Field) {
 		body := `{"provider":"anthropic","` + name + `":"sk-live-must-not-appear"}`
 		got := RedactCaptureText(body)
 		if strings.Contains(got, "sk-live-must-not-appear") {

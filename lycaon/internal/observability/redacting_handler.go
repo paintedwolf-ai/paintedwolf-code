@@ -100,7 +100,7 @@ func nativeTokenCount(a slog.Attr) bool {
 
 func redactAttr(a slog.Attr) slog.Attr {
 	a.Value = a.Value.Resolve()
-	if credentialname.IsCredential(a.Key) {
+	if credentialname.Bundled().Matches(credentialname.Field, a.Key) {
 		return slog.String(RedactCaptureText(a.Key), redacted)
 	}
 	key := RedactCaptureText(a.Key)

@@ -1,13 +1,13 @@
 // Package credentialname answers whether a field or URL query parameter name
 // carries a credential. The declared catalog config.CredentialNames is the only
-// source; every redactor that decides by name asks this package.
+// source; every redactor that decides by name reads the catalog loaded here.
 package credentialname
 
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
-	"sync"
 
 	"github.com/lycaon/lycaon/config"
 )
@@ -16,23 +16,32 @@ import (
 type Match string
 
 const (
-	// MatchExact matches a name equal to the entry.
-	MatchExact Match = "exact"
-	// MatchContains matches a name that contains the entry.
+	// MatchToken matches a name equal to the entry or holding it as a run of segments.
+	MatchToken Match = "token"
+	// MatchContains matches a name that contains the entry anywhere.
 	MatchContains Match = "contains"
+)
+
+// Context is where a name appears.
+type Context string
+
+const (
+	// Field is a structured field or attribute name.
+	Field Context = "field"
+	// URL is a URL query parameter name.
+	URL Context = "url"
 )
 
 // Entry is one declared credential name.
 type Entry struct {
-	Name  string `yaml:"name"`
-	Match Match  `yaml:"match"`
+	Name  string    `yaml:"name"`
+	Match Match     `yaml:"match"`
+	In    []Context `yaml:"in"`
 }
 
 // Catalog is the loaded credential-name catalog.
 type Catalog struct {
-	entries  []Entry
-	exact    map[string]bool
-	contains []string
+	entries []Entry
 }
 
 type catalogFile struct {
@@ -40,104 +49,111 @@ type catalogFile struct {
 	Names   []Entry `yaml:"names"`
 }
 
-var bundled = sync.OnceValues(func() (Catalog, error) {
+// bundled is loaded when the binary starts; an invalid bundle stops it.
+var bundled = mustLoadBundled()
+
+func mustLoadBundled() Catalog {
 	raw, err := config.Read(config.CredentialNames)
-	if err != nil {
-		return Catalog{}, fmt.Errorf("credential name catalog: %w", err)
+	if err == nil {
+		var c Catalog
+		if c, err = Parse(raw); err == nil {
+			return c
+		}
 	}
-	return Parse(raw)
-})
+	panic(fmt.Sprintf("credential name catalog %s: %v", config.CredentialNames, err))
+}
 
 // Bundled returns the stock catalog.
-func Bundled() (Catalog, error) {
-	return bundled()
+func Bundled() Catalog {
+	return bundled
 }
 
 // Parse decodes and validates a catalog document.
 func Parse(raw []byte) (Catalog, error) {
 	var file catalogFile
 	if err := config.DecodeYAML(raw, &file); err != nil {
-		return Catalog{}, fmt.Errorf("credential name catalog: %w", err)
+		return Catalog{}, err
 	}
 	if file.Version != 1 {
-		return Catalog{}, fmt.Errorf("credential name catalog version %d is not supported", file.Version)
+		return Catalog{}, fmt.Errorf("version %d is not supported", file.Version)
 	}
 	if len(file.Names) == 0 {
-		return Catalog{}, errors.New("credential name catalog names nothing")
+		return Catalog{}, errors.New("the catalog names nothing")
 	}
-	c := Catalog{entries: file.Names, exact: map[string]bool{}}
 	seen := map[string]bool{}
 	for _, e := range file.Names {
-		if e.Name == "" || Normalize(e.Name) != e.Name {
-			return Catalog{}, fmt.Errorf("credential name %q must be normalized (lowercase, _ for - and space, no surrounding space)", e.Name)
+		if e.Name == "" || Normalize(e.Name) != e.Name || slices.Contains(strings.Split(e.Name, "_"), "") {
+			return Catalog{}, fmt.Errorf("name %q must be normalized", e.Name)
 		}
 		if seen[e.Name] {
-			return Catalog{}, fmt.Errorf("credential name %q is listed twice", e.Name)
+			return Catalog{}, fmt.Errorf("name %q is listed twice", e.Name)
 		}
 		seen[e.Name] = true
-		switch e.Match {
-		case MatchExact:
-			c.exact[e.Name] = true
-		case MatchContains:
-			c.contains = append(c.contains, e.Name)
-		default:
-			return Catalog{}, fmt.Errorf("credential name %q has unknown match %q", e.Name, e.Match)
+		if e.Match != MatchToken && e.Match != MatchContains {
+			return Catalog{}, fmt.Errorf("name %q has unknown match %q", e.Name, e.Match)
 		}
-	}
-	for _, e := range file.Names {
-		for _, frag := range c.contains {
-			if frag != e.Name && strings.Contains(e.Name, frag) {
-				return Catalog{}, fmt.Errorf("credential name %q is already covered by contains entry %q", e.Name, frag)
+		if len(e.In) == 0 {
+			return Catalog{}, fmt.Errorf("name %q applies nowhere", e.Name)
+		}
+		for i, ctx := range e.In {
+			if ctx != Field && ctx != URL {
+				return Catalog{}, fmt.Errorf("name %q has unknown context %q", e.Name, ctx)
+			}
+			if slices.Contains(e.In[:i], ctx) {
+				return Catalog{}, fmt.Errorf("name %q repeats context %q", e.Name, ctx)
 			}
 		}
 	}
-	return c, nil
+	return Catalog{entries: file.Names}, nil
 }
 
-// Normalize lowercases name, trims it and turns "-" and " " into "_".
+// Normalize lowercases name, trims it and turns "-", "." and " " into "_".
 func Normalize(name string) string {
-	return strings.NewReplacer("-", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(name)))
+	return strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(name)))
+}
+
+// Contexts returns every context a catalog entry may name.
+func Contexts() []Context {
+	return []Context{Field, URL}
 }
 
 // Entries returns the declared entries in catalog order.
 func (c Catalog) Entries() []Entry {
-	return append([]Entry(nil), c.entries...)
+	return slices.Clone(c.entries)
 }
 
-// Names returns the declared names with the given match mode, in catalog order.
-func (c Catalog) Names(match Match) []string {
+// Names returns the names that apply in ctx, in catalog order.
+func (c Catalog) Names(ctx Context) []string {
 	var out []string
 	for _, e := range c.entries {
-		if e.Match == match {
+		if slices.Contains(e.In, ctx) {
 			out = append(out, e.Name)
 		}
 	}
 	return out
 }
 
-// Matches reports whether name carries a credential under this catalog.
-func (c Catalog) Matches(name string) bool {
+// Matches reports whether name, appearing in ctx, carries a credential.
+func (c Catalog) Matches(ctx Context, name string) bool {
 	n := Normalize(name)
 	if n == "" {
 		return false
 	}
-	if c.exact[n] {
-		return true
-	}
-	for _, frag := range c.contains {
-		if strings.Contains(n, frag) {
-			return true
+	segments := "_" + n + "_"
+	for _, e := range c.entries {
+		if !slices.Contains(e.In, ctx) {
+			continue
+		}
+		switch e.Match {
+		case MatchContains:
+			if strings.Contains(n, e.Name) {
+				return true
+			}
+		case MatchToken:
+			if strings.Contains(segments, "_"+e.Name+"_") {
+				return true
+			}
 		}
 	}
 	return false
-}
-
-// IsCredential reports whether name carries a credential under the bundled
-// catalog. An unreadable catalog answers true, so callers redact.
-func IsCredential(name string) bool {
-	c, err := bundled()
-	if err != nil {
-		return true
-	}
-	return c.Matches(name)
 }

@@ -93,7 +93,7 @@ func TestRedactStringMasksNamedCommandFlags(t *testing.T) {
 
 func TestRedactingHandlerScrubsSecretFieldAttributes(t *testing.T) {
 	const canary = "canary-secret-val-98765"
-	for _, fieldName := range catalogCredentialNames(t) {
+	for _, fieldName := range catalogFieldCredentialNames() {
 		for label, attr := range map[string]slog.Attr{
 			"top-level": slog.String(fieldName, canary),
 			"grouped":   slog.Group("nested", fieldName, canary),

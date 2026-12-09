@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/credentialname"
 	"github.com/spf13/viper"
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
 	"github.com/zricethezav/gitleaks/v8/detect"
@@ -102,10 +101,6 @@ func buildMatcherTemplate(layers ...Layer) (*Matcher, gconfig.Config, ocrConfusi
 	}
 	ocrConfusions, err := bundledOCRConfusions()
 	if err != nil {
-		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
-	}
-	// RedactURLCredentials reads this catalog; a matcher is not built without it.
-	if _, err := credentialname.Bundled(); err != nil {
 		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
 	m := matcherFromUnits(units)

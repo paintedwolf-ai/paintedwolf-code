@@ -19,7 +19,7 @@ func ScrubValue(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(val))
 		for k, inner := range val {
-			if credentialname.IsCredential(k) {
+			if credentialname.Bundled().Matches(credentialname.Field, k) {
 				out[k] = redacted
 				continue
 			}

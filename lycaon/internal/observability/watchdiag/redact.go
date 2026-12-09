@@ -153,7 +153,7 @@ func sanitizeMap(in map[string]any) map[string]any {
 	out := make(map[string]any, len(in))
 	for k, v := range in {
 		cleanKey := RedactReference(k)
-		if credentialname.IsCredential(cleanKey) {
+		if credentialname.Bundled().Matches(credentialname.Field, cleanKey) {
 			out[cleanKey] = "[REDACTED]"
 			continue
 		}

@@ -26,7 +26,7 @@ func RedactURLForLog(raw string) string {
 	}
 	q := u.Query()
 	for key := range q {
-		if credentialname.IsCredential(key) {
+		if credentialname.Bundled().Matches(credentialname.URL, key) {
 			q.Set(key, redactedQueryValue)
 			changed = true
 		}
@@ -46,7 +46,7 @@ func RedactQueryForLog(rawQuery string) string {
 	q, err := url.ParseQuery(rawQuery)
 	changed := false
 	for key := range q {
-		if credentialname.IsCredential(key) {
+		if credentialname.Bundled().Matches(credentialname.URL, key) {
 			q.Set(key, redactedQueryValue)
 			changed = true
 		}

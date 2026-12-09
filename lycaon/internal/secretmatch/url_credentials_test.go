@@ -69,10 +69,7 @@ func percentEncodeAll(s string) string {
 // Every catalog parameter, however its name is spelled, in a URL of every scheme the catalog's
 // examples use, with and without userinfo, loses exactly its credentials and nothing else.
 func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
-	catalog, err := credentialname.Bundled()
-	if err != nil {
-		t.Fatal(err)
-	}
+	catalog := credentialname.Bundled()
 	const value = "opaque-value-123"
 	spellings := map[string]func(string) string{
 		"lowercase":     func(n string) string { return n },
@@ -81,6 +78,9 @@ func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
 	}
 	for _, scheme := range catalogURLSchemes(t) {
 		for _, entry := range catalog.Entries() {
+			if !slices.Contains(entry.In, credentialname.URL) {
+				continue
+			}
 			name := entry.Name
 			for spellingName, spell := range spellings {
 				for _, userinfo := range []string{"", "someone:" + value + "@"} {
@@ -103,9 +103,10 @@ func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
 					}
 				}
 			}
-			// A name that only contains the entry is a credential exactly when the entry says so.
-			_, n := RedactURLCredentials(scheme + "://receiver.invalid/p?zq" + name + "zq=" + value)
-			if want := entry.Match == credentialname.MatchContains; (n == 1) != want {
+			// A name that only contains the entry is a credential exactly when the catalog says so.
+			joined := "zq" + name + "zq"
+			_, n := RedactURLCredentials(scheme + "://receiver.invalid/p?" + joined + "=" + value)
+			if want := catalog.Matches(credentialname.URL, joined); (n == 1) != want {
 				t.Fatalf("%s URL: parameter containing %q (%s) redacted %d times", scheme, name, entry.Match, n)
 			}
 		}

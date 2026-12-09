@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
-	"github.com/lycaon/lycaon/internal/credentialname"
 	"github.com/lycaon/lycaon/internal/debugpaths"
 )
 
@@ -23,26 +22,9 @@ const (
 	defaultHTTPMaxBody = 32 * 1024
 )
 
-var jsonSecretFieldRE = sync.OnceValue(buildJSONSecretFieldRE)
-
-// buildJSONSecretFieldRE matches a JSON string member whose key the
-// credential-name catalog declares: a key containing a contains entry, or a
-// key equal to an exact entry.
-func buildJSONSecretFieldRE() *regexp.Regexp {
-	catalog, err := credentialname.Bundled()
-	if err != nil {
-		return regexp.MustCompile(`(?s)"([^"]*)"\s*:\s*"[^"]*"`)
-	}
-	spell := func(match credentialname.Match) string {
-		names := catalog.Names(match)
-		alts := make([]string, 0, len(names))
-		for _, name := range names {
-			alts = append(alts, strings.ReplaceAll(regexp.QuoteMeta(name), "_", "[_ -]?"))
-		}
-		return strings.Join(alts, "|")
-	}
-	return regexp.MustCompile(`(?i)"((?:[^"]*(?:` + spell(credentialname.MatchContains) + `)[^"]*)|\s*(?:` + spell(credentialname.MatchExact) + `)\s*)"\s*:\s*"[^"]*"`)
-}
+// jsonSecretFieldRE matches a JSON string member whose key holds a field
+// credential name from the catalog as a fragment.
+var jsonSecretFieldRE = regexp.MustCompile(`(?i)"([^"]*(?:` + fieldCredentialFragments() + `)[^"]*)"\s*:\s*"[^"]*"`)
 
 // HTTPDebugEnabled reports whether inbound HTTP exchanges are mirrored to a debug log file.
 func HTTPDebugEnabled() bool {

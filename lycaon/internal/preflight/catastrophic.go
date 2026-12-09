@@ -67,7 +67,7 @@ func safeFacts(detail map[string]string) map[string]string {
 		if k == "resolution" {
 			continue
 		}
-		if credentialname.IsCredential(k) {
+		if credentialname.Bundled().Matches(credentialname.Field, k) {
 			continue
 		}
 		out[k] = safeFact(v)

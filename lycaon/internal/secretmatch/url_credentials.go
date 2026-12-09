@@ -13,12 +13,9 @@ var urlText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 
 // RedactURLCredentials removes the userinfo and the values of parameters the
 // credential-name catalog declares from every URL in text, and counts the
-// redactions. An unreadable catalog redacts the whole text.
+// redactions.
 func RedactURLCredentials(text string) (string, int) {
-	names, err := credentialname.Bundled()
-	if err != nil {
-		return RedactedMarker, 1
-	}
+	names := credentialname.Bundled()
 	total := 0
 	out := urlText.ReplaceAllStringFunc(text, func(raw string) string {
 		screened, n := redactURLCredentials(raw, names)
@@ -49,7 +46,7 @@ func redactURLCredentials(raw string, names credentialname.Catalog) (string, int
 			}
 			// A name that does not decode cannot be matched, so it is treated as a credential.
 			name, err := url.QueryUnescape(k)
-			if err != nil || names.Matches(name) {
+			if err != nil || names.Matches(credentialname.URL, name) {
 				parts[i] = k + "=" + RedactedMarker
 				redactions++
 			}
