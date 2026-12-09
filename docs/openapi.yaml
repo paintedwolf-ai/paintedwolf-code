@@ -34087,6 +34087,13 @@ components:
         - integrate
         - synthesize
         - closed
+    WorkerDependencyState:
+      type: string
+      description: Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
+      enum:
+        - ready
+        - waiting
+        - blocked
     WorkerDependency:
       x-go-generate: true
       type: object
@@ -34099,11 +34106,7 @@ components:
           type: string
           format: uuid
         state:
-          type: string
-          enum:
-            - ready
-            - waiting
-            - blocked
+          $ref: '#/components/schemas/WorkerDependencyState'
     WorkerContextUsage:
       x-go-generate: true
       type: object

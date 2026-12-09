@@ -10261,8 +10261,8 @@ type WorkerDecisionRequest struct {
 
 // WorkerDependency
 type WorkerDependency struct {
-	WorkerID string `json:"worker_id"`
-	State    string `json:"state"`
+	WorkerID string                `json:"worker_id"`
+	State    WorkerDependencyState `json:"state"`
 }
 
 // WorkerDiffStat
