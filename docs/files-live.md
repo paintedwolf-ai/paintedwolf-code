@@ -82,6 +82,7 @@ The catalog is the structural inventory behind Files, quick open, code search an
 - **Order is attention, never admission.** The [directory-priority catalog](../lycaon/config/runtime/source/directory-priority.yaml) makes build output, dependencies, caches, VCS metadata and nested checkouts lazy boundaries: listed, opened on request, never read as empty. Ignore files only order directories here.
 - **No repository-size ceiling.** Readers pin a generation, so a new listing cannot move retained rows, and a walk overtaken by writes is published as moving, never as a point-in-time claim.
 - **Freshness is stated, not awaited.** Agent discovery answers from the last complete generation and marks the answer stale when the tree has moved, or refuses with `SURVEY_INVENTORY_WARMING` before one exists.
+- **Coverage is an event.** Each root publishes `source_index` when a discovery pass starts, publishes its first readable or final generation, or fails, never per batch. A root summary re-reads that root's index once per event and once after a stream gap instead of polling while it warms.
 
 ## Source scope
 

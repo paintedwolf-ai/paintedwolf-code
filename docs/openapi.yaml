@@ -17650,6 +17650,7 @@ components:
         - cli_open
         - source_changed
         - source_operation
+        - source_index
         - file_briefing
         - briefing
         - artifact
@@ -17693,6 +17694,7 @@ components:
         - $ref: '#/components/schemas/EventEnvelopeCliOpen'
         - $ref: '#/components/schemas/EventEnvelopeSourceChanged'
         - $ref: '#/components/schemas/EventEnvelopeSourceOperation'
+        - $ref: '#/components/schemas/EventEnvelopeSourceIndex'
         - $ref: '#/components/schemas/EventEnvelopeFileBriefing'
         - $ref: '#/components/schemas/EventEnvelopeBriefing'
         - $ref: '#/components/schemas/EventEnvelopeArtifact'
@@ -17736,6 +17738,7 @@ components:
           cli_open: '#/components/schemas/EventEnvelopeCliOpen'
           source_changed: '#/components/schemas/EventEnvelopeSourceChanged'
           source_operation: '#/components/schemas/EventEnvelopeSourceOperation'
+          source_index: '#/components/schemas/EventEnvelopeSourceIndex'
           file_briefing: '#/components/schemas/EventEnvelopeFileBriefing'
           briefing: '#/components/schemas/EventEnvelopeBriefing'
           artifact: '#/components/schemas/EventEnvelopeArtifact'
@@ -48395,6 +48398,50 @@ components:
               const: source_operation
             data:
               $ref: '#/components/schemas/SourceOperationEvent'
+    SourceIndexCoverageEvent:
+      x-go-generate: true
+      type: object
+      required:
+        - project_id
+        - root_id
+        - state
+        - discovery_complete
+        - refreshing
+        - revision
+      additionalProperties: false
+      description: One root's file index coverage after a pass starts, its first readable generation, its final generation, or a failure. Batches within a pass publish nothing. Counts and resources come from the source index summary.
+      properties:
+        project_id:
+          type: string
+          format: uuid
+        root_id:
+          type: string
+          format: uuid
+        state:
+          $ref: '#/components/schemas/SourceIndexState'
+        discovery_complete:
+          type: boolean
+        refreshing:
+          type: boolean
+        revision:
+          x-go-type: uint64
+          type: integer
+          format: uint64
+          description: The root's published generation; zero before its first.
+        error:
+          type: string
+    EventEnvelopeSourceIndex:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelopeBase'
+        - type: object
+          required:
+            - topic
+            - data
+          properties:
+            topic:
+              const: source_index
+            data:
+              $ref: '#/components/schemas/SourceIndexCoverageEvent'
     EventEnvelopeFileBriefing:
       allOf:
         - $ref: '#/components/schemas/EventEnvelopeBase'
