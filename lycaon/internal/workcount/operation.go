@@ -62,9 +62,21 @@ func Waited(ctx context.Context, kind Wait) {
 	blockingWaits.Inc(OperationOf(ctx) + "." + string(kind))
 }
 
+// TryLocker is a lock that can report contention, such as *sync.Mutex.
+type TryLocker interface {
+	TryLock() bool
+	Lock()
+}
+
+// TryRLocker is a read lock that can report contention, such as *sync.RWMutex.
+type TryRLocker interface {
+	TryRLock() bool
+	RLock()
+}
+
 // LockCounted takes mu, counting a lock wait under ctx's operation when
 // another holder made it block.
-func LockCounted(ctx context.Context, mu *sync.Mutex) {
+func LockCounted(ctx context.Context, mu TryLocker) {
 	if mu.TryLock() {
 		return
 	}
@@ -74,7 +86,7 @@ func LockCounted(ctx context.Context, mu *sync.Mutex) {
 
 // RLockCounted read-locks mu, counting a lock wait under ctx's operation when
 // a writer made it block.
-func RLockCounted(ctx context.Context, mu *sync.RWMutex) {
+func RLockCounted(ctx context.Context, mu TryRLocker) {
 	if mu.TryRLock() {
 		return
 	}

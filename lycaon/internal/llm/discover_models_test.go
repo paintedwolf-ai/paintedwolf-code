@@ -3,14 +3,20 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/discovery"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -307,5 +313,49 @@ func TestRegistryListDiscoversConfiguredGeminiProvider(t *testing.T) {
 	}
 	if !registry.ModelExists("gemini", "gemini-3.5-flash") {
 		t.Fatal("expected gemini-3.5-flash in effective models")
+	}
+}
+
+// Rebuilding the registry and listing providers serve an aged failed listing
+// without waiting on its retry; one detached refresh replaces it.
+func TestProviderWritesAndListingsDoNotWaitOnStaleListings(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/v1/models" {
+			http.NotFound(w, req)
+			return
+		}
+		calls.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "listed"}}})
+	}))
+	t.Cleanup(server.Close)
+	yaml := "providers:\n  - id: local\n    kind: openai-compatible\n    base_url: " + server.URL + "/v1\n    api_key_env: \"\"\n    models: []\n" + MinimalShipHTTPRetryYAML
+	catalog := mustCatalogCloneShipToLocal(t, yaml)
+	reg, err := fixtureRegistry(t, catalog, credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age")), nil)
+	testutil.FailErr(t, "build registry", err)
+	entry, _ := catalog.Get("local")
+	key := discoveryCacheKey(entry.ID, providerprofile.OpenAI(), entry.BaseURL, "")
+	if calls.Load() != 1 {
+		t.Fatalf("building the registry fetched %d listings, want 1", calls.Load())
+	}
+	testutil.FailErr(t, "close initial discovery", reg.discovery.Close(t.Context()))
+	now := time.Now()
+	reg.discovery = discovery.NewCache(func() time.Time { return now }, lastingDiscovery)
+	t.Cleanup(func() { testutil.FailErr(t, "close discovery", reg.discovery.Close(context.Background())) })
+	reg.discovery.Put(key, nil, errors.New("endpoint unavailable"))
+	now = now.Add(time.Hour)
+
+	ctx := workcount.Operation(t.Context(), "stale-listing-test")
+	waits := workcount.For("blocking_waits")
+	testutil.FailErr(t, "rebuild", reg.rebuild(ctx))
+	reg.List(ctx)
+	if got := waits.Count("stale-listing-test." + string(workcount.WaitDiscoveryFetch)); got != 0 {
+		t.Fatalf("a rebuild and a listing waited %d times on an aged listing", got)
+	}
+	// The refresh is in flight or done: joining it reads its result.
+	models, err := reg.discovery.Load(t.Context(), key, nil)
+	testutil.FailErr(t, "join the refresh", err)
+	if got := calls.Load(); got != 2 || len(models) != 1 {
+		t.Fatalf("aged listing refreshed by %d fetches to %+v, want one fetch of one model", got-1, models)
 	}
 }

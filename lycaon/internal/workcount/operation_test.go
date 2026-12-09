@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
@@ -37,42 +36,33 @@ func TestWaitsAndPollsCountUnderTheirOperation(t *testing.T) {
 	}
 }
 
+// heldLock is a lock another holder keeps: every try fails.
+type heldLock struct{ blocked int }
+
+func (l *heldLock) TryLock() bool  { return false }
+func (l *heldLock) Lock()          { l.blocked++ }
+func (l *heldLock) TryRLock() bool { return false }
+func (l *heldLock) RLock()         { l.blocked++ }
+
 // Only a lock another holder kept busy counts as a wait.
 func TestCountedLocksCountOnlyContention(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := Operation(context.Background(), "lock-contention-test")
-		key := "lock-contention-test." + string(WaitLock)
-		var mu sync.Mutex
-		LockCounted(ctx, &mu)
-		if got := blockingWaits.Count(key); got != 0 {
-			t.Fatalf("a free lock counted %d waits", got)
-		}
-		go func() {
-			LockCounted(ctx, &mu)
-			mu.Unlock()
-		}()
-		synctest.Wait()
-		mu.Unlock()
-		synctest.Wait()
-		if got := blockingWaits.Count(key); got != 1 {
-			t.Fatalf("a held lock counted %d waits, want 1", got)
-		}
-
-		var rw sync.RWMutex
-		RLockCounted(ctx, &rw)
-		rw.RUnlock()
-		rw.Lock()
-		go func() {
-			RLockCounted(ctx, &rw)
-			rw.RUnlock()
-		}()
-		synctest.Wait()
-		rw.Unlock()
-		synctest.Wait()
-		if got := blockingWaits.Count(key); got != 2 {
-			t.Fatalf("a read lock behind a writer counted %d waits in all, want 2", got)
-		}
-	})
+	ctx := Operation(context.Background(), "lock-contention-test")
+	key := "lock-contention-test." + string(WaitLock)
+	var mu sync.Mutex
+	LockCounted(ctx, &mu)
+	mu.Unlock()
+	var rw sync.RWMutex
+	RLockCounted(ctx, &rw)
+	rw.RUnlock()
+	if got := blockingWaits.Count(key); got != 0 {
+		t.Fatalf("free locks counted %d waits", got)
+	}
+	held := &heldLock{}
+	LockCounted(ctx, held)
+	RLockCounted(ctx, held)
+	if got := blockingWaits.Count(key); got != 2 || held.blocked != 2 {
+		t.Fatalf("two contended locks counted %d waits and blocked %d times, want 2", got, held.blocked)
+	}
 }
 
 // A poll wake is a periodic wake that also counts as work of its operation.

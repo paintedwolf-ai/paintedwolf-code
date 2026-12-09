@@ -14,7 +14,7 @@ import (
 
 func TestDiscoveryRefreshSharesWorkAndKeepsUsableSnapshot(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	c := NewCache(func() time.Time { return now })
+	c := NewCache(func() time.Time { return now }, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
 	failed := errors.New("catalog unavailable")
 	c.Put("provider", []modelinfo.Entry{{ID: "old"}}, nil)
@@ -55,7 +55,7 @@ func TestDiscoveryRefreshSharesWorkAndKeepsUsableSnapshot(t *testing.T) {
 }
 
 func TestDiscoveryInvalidationRejectsInFlightResult(t *testing.T) {
-	c := NewCache(nil)
+	c := NewCache(nil, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
 	started, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
@@ -85,7 +85,7 @@ func TestDiscoveryInvalidationRejectsInFlightResult(t *testing.T) {
 }
 
 func TestDiscoveryFailureRetainsUsableMetadataButFailsFreshRead(t *testing.T) {
-	c := NewCache(nil)
+	c := NewCache(nil, nil)
 	c.Put("provider", []modelinfo.Entry{{ID: "known"}}, nil)
 	failed := errors.New("catalog unavailable")
 	c.Put("provider", nil, failed)
@@ -104,7 +104,7 @@ func TestDiscoveryFailureRetainsUsableMetadataButFailsFreshRead(t *testing.T) {
 }
 
 func TestDiscoveryCloseCancelsAndDrainsRefresh(t *testing.T) {
-	c := NewCache(nil)
+	c := NewCache(nil, nil)
 	started := make(chan struct{})
 	c.Refresh(t.Context(), "provider", func(ctx context.Context) ([]modelinfo.Entry, error) {
 		close(started)
@@ -123,7 +123,7 @@ func TestDiscoveryCloseCancelsAndDrainsRefresh(t *testing.T) {
 }
 
 func TestDiscoveryCacheReturnsCachedFailure(t *testing.T) {
-	cache := NewCache(nil)
+	cache := NewCache(nil, nil)
 	want := errors.New("unauthorized")
 	cache.Put("provider", nil, want)
 
@@ -135,7 +135,7 @@ func TestDiscoveryCacheReturnsCachedFailure(t *testing.T) {
 
 func TestDiscoverySuccessStaysValidUntilInvalidated(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	c := NewCache(func() time.Time { return now })
+	c := NewCache(func() time.Time { return now }, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
 	var calls atomic.Int32
 	fetch := func(context.Context) ([]modelinfo.Entry, error) {
@@ -164,7 +164,7 @@ func TestDiscoverySuccessStaysValidUntilInvalidated(t *testing.T) {
 
 func TestDiscoveryFailureRetriesAfterDelayNotOnEveryRead(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	c := NewCache(func() time.Time { return now })
+	c := NewCache(func() time.Time { return now }, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
 	var calls atomic.Int32
 	failed := errors.New("catalog unavailable")
@@ -192,5 +192,25 @@ func TestDiscoveryFailureRetriesAfterDelayNotOnEveryRead(t *testing.T) {
 	now = now.Add(time.Hour)
 	if _, err := c.Load(t.Context(), "provider", fetch); err != nil || calls.Load() != 2 {
 		t.Fatalf("recovered catalog refetched: calls=%d err=%v", calls.Load(), err)
+
+// A lasting listing failure stays until invalidated; other failures retry.
+func TestLastingListingsChangeOnlyByInvalidation(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	c := NewCache(func() time.Time { return now }, func(key string) bool { return key == "host" })
+	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
+	c.Put("host", nil, errors.New("runtime unavailable"))
+	c.Put("remote", nil, errors.New("endpoint unavailable"))
+	now = now.Add(2 * ErrorRetryDelay)
+	if _, _, valid, err := c.Snapshot("host"); !valid || err == nil {
+		t.Fatal("a failed lasting fetch was retried with time")
+	}
+	if _, _, valid, _ := c.Snapshot("remote"); valid {
+		t.Fatal("a failed remote fetch was never retried")
+	}
+	c.Invalidate("host")
+	if _, present, _, _ := c.Snapshot("host"); present {
+		t.Fatal("invalidation kept a lasting listing")
+	}
+}
 	}
 }

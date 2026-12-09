@@ -38,3 +38,12 @@ func TestNativeDiscoveryNeverUsesHTTPFallback(t *testing.T) {
 		t.Fatal("native discovery contacted an HTTP endpoint")
 	}
 }
+
+func TestOnlyTheHostRuntimeListingLasts(t *testing.T) {
+	if !lastingDiscovery(discoveryCacheKey(IncludedProviderID, providerprofile.Profile{Discovery: providerprofile.DiscoveryNativeGeneration}, "", "")) {
+		t.Fatal("the host runtime listing expires")
+	}
+	if lastingDiscovery(discoveryCacheKey("remote", providerprofile.OpenAI(), "https://example.invalid/v1", "key")) {
+		t.Fatal("a remote listing lasts")
+	}
+}

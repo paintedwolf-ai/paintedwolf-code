@@ -27,7 +27,10 @@ var (
 
 // Cache shares refresh work and retains the last usable model catalog.
 type Cache struct {
-	now     func() time.Time
+	now func() time.Time
+	// lasting keys name listings, and listing failures, that change only by
+	// an event that invalidates them, so they do not expire.
+	lasting func(key string) bool
 	mu      sync.Mutex
 	entries map[string]discoveryCacheEntry
 	flights map[string]*discoveryFlight
@@ -48,12 +51,15 @@ type discoveryFlight struct {
 	err    error
 }
 
-// NewCache uses the wall clock when now is nil.
-func NewCache(now func() time.Time) *Cache {
+// NewCache uses the wall clock when now is nil; lasting may be nil.
+func NewCache(now func() time.Time, lasting func(key string) bool) *Cache {
 	if now == nil {
 		now = time.Now
 	}
-	return &Cache{now: now, entries: make(map[string]discoveryCacheEntry), flights: make(map[string]*discoveryFlight)}
+	if lasting == nil {
+		lasting = func(string) bool { return false }
+	}
+	return &Cache{now: now, lasting: lasting, entries: make(map[string]discoveryCacheEntry), flights: make(map[string]*discoveryFlight)}
 }
 
 // Snapshot retains the last usable catalog while a failed entry is retried.
@@ -65,7 +71,7 @@ func (c *Cache) Snapshot(key string) (models []modelinfo.Entry, present, valid b
 	if !ok {
 		return nil, false, false, nil
 	}
-	return modelinfo.CloneEntries(entry.models), true, c.validLocked(entry), entry.err
+	return modelinfo.CloneEntries(entry.models), true, c.validLocked(key, entry), entry.err
 }
 
 // Get returns the valid catalog for key, or the error its last fetch recorded.
@@ -77,8 +83,8 @@ func (c *Cache) Get(key string) (models []modelinfo.Entry, valid bool, lastErr e
 	return models, valid, lastErr
 }
 
-func (c *Cache) validLocked(entry discoveryCacheEntry) bool {
-	return entry.err == nil || c.now().Sub(entry.fetched) < ErrorRetryDelay
+func (c *Cache) validLocked(key string, entry discoveryCacheEntry) bool {
+	return c.lasting(key) || entry.err == nil || c.now().Sub(entry.fetched) < ErrorRetryDelay
 }
 
 func (c *Cache) Put(key string, models []modelinfo.Entry, err error) {
@@ -130,7 +136,7 @@ func (c *Cache) start(ctx context.Context, key string, fetch func(context.Contex
 		return completedDiscovery(nil, context.Canceled), false
 	}
 	provider, _, _ := strings.Cut(key, "\x00")
-	if entry, ok := c.entries[key]; ok && c.validLocked(entry) {
+	if entry, ok := c.entries[key]; ok && c.validLocked(key, entry) {
 		discoveryCacheHits.Inc(provider)
 		if entry.err != nil {
 			return completedDiscovery(nil, entry.err), false
