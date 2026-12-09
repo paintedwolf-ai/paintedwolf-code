@@ -385,7 +385,7 @@ OpenAPI changes move as one synchronized bundle: modular source, bundled spec, g
 
 ## Code layout
 
-Each area has one home. The sidecar's import rules are in [Package layering](package-layering.md); Den's source layout is in [Den](den.md#source-layout).
+Each area has one home. The sidecar's import rules are in [Package layering](package-layering.md); Den's source layout and frontend policy are in [`lycaon-den/AGENTS.md`](../lycaon-den/AGENTS.md).
 
 | Area | Location |
 |------|----------|

@@ -250,7 +250,7 @@ Every API error body is one envelope, the OpenAPI `Error` schema:
 { "code": "invalid_query", "message": "…", "details": { "param": "limit", "reason": "…" } }
 ```
 
-plus the notice presentation fields the host renders from its catalog (`title`, `suggested_action`, `actions`, `retryable`, `tier`, `scope`, `resolution`; see [Den notices](den-notices.md#the-notice-catalog)). The code defines program behavior; the message explains the occurrence. Clients branch on `code`, never on `message` text or on the HTTP status alone.
+plus the notice presentation fields the host renders from its catalog (`title`, `suggested_action`, `actions`, `retryable`, `tier`, `scope`, `resolution`; see [Den notices](den-notices.md#tiers)). The code defines program behavior; the message explains the occurrence. Clients branch on `code`, never on `message` text or on the HTTP status alone.
 
 **One status per code.** Every code is lowercase snake_case and declares exactly one HTTP status in [`docs/openapi/vocab/ApiErrorCode.yaml`](openapi/vocab/ApiErrorCode.yaml) (`status:` per value). The generator emits `ApiErrorCode.HTTPStatus()`, and the Go responder (`httpio.Responder.Fail`, `FailReason`, `FailDetails`) derives the status from the code, so a handler cannot pair a code with another status. A 404 code names its resource (`session_not_found`, `scan_not_found`); bare `not_found` answers only an unmatched route. A condition with a different status or meaning gets its own code. Retired codes are deleted, never deprecated.
 
