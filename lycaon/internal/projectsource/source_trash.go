@@ -204,13 +204,8 @@ func (s *SourceMutationService) validateLifecycleReplay(ctx context.Context, ope
 	return nil
 }
 
-func sourceLifecycleKind(kind string) bool {
-	switch kind {
-	case "create", "rename", "copy", "delete", "restore":
-		return true
-	default:
-		return false
-	}
+func sourceLifecycleKind(kind sourcePlanKind) bool {
+	return kind.traits().lifecycle
 }
 
 func (s *SourceEffects) startSourceEffect(ctx context.Context, row *sourceMutationRow) error {

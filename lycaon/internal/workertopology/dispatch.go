@@ -210,7 +210,7 @@ func (r *Runtime) projectWorkerUnit(
 			case api.WorkerStatusRunning, api.WorkerStatusWaiting:
 				return api.LegStatusRunning, "", jobID, wsID, wsRoot, nil
 			case api.WorkerStatusComplete:
-				if task.Result != nil && strings.TrimSpace(task.Result.Status) == "needs_decision" {
+				if task.Result != nil && strings.TrimSpace(task.Result.Status) == string(api.WorkerSummaryStatusNeedsDecision) {
 					return api.LegStatusRunning, "", jobID, wsID, wsRoot, nil
 				}
 				if task.Result != nil {

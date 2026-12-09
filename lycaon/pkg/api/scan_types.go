@@ -149,13 +149,6 @@ func DefaultFindingLevelBucketKeys() []string {
 	return out
 }
 
-// DefaultSupportedQueryFilters lists native scan_query filters.
-func DefaultSupportedQueryFilters() []string {
-	return []string{
-		"level", "kind", "code", "path", "rule_id", "fingerprint", "advisory_id",
-	}
-}
-
 // ScanWarningKind classifies non-fatal scanner issues surfaced to agents.
 type ScanWarningKind string
 

@@ -405,7 +405,7 @@ func (w *Workers) deliverWrite(ctx context.Context, child *api.Session, task api
 	if proof == nil || proof.Verdict != api.SourceVerdictPassed {
 		return api.WorkerResult{}, fmt.Errorf("scripted delivery verification did not pass")
 	}
-	return api.WorkerResult{Status: "complete", Summary: "The requested change is complete and the supplied tests pass.",
+	return api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete), Summary: "The requested change is complete and the supplied tests pass.",
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", FilesModified: sortedPaths(delivery.Files), RemainingRisk: []string{"Changes have not been integrated."}}}, nil
 }
 

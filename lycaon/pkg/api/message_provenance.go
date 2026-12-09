@@ -46,15 +46,34 @@ func NormalizeMessageProvenance(msg Message) Message {
 	return msg
 }
 
+// messageOriginTraits declares what each origin implies for content the host
+// did not label itself. An origin missing here gets the zero traits: unknown
+// trust and no external-provenance marking.
+type messageOriginTraits struct {
+	// trust is the tier content of this origin starts with.
+	trust ContentTrustTier
+	// external marks content a third party wrote, which the model sees framed
+	// as data whatever its instruction trust.
+	external bool
+}
+
+var messageOrigins = map[MessageOrigin]messageOriginTraits{
+	MessageOriginHost:       {trust: ContentTrustTierTrusted},
+	MessageOriginUser:       {trust: ContentTrustTierTrusted},
+	MessageOriginModel:      {trust: ContentTrustTierTrusted},
+	MessageOriginProject:    {trust: ContentTrustTierTrusted},
+	MessageOriginTool:       {trust: ContentTrustTierUntrusted},
+	MessageOriginPeerAgent:  {trust: ContentTrustTierUntrusted, external: true},
+	MessageOriginAttachment: {trust: ContentTrustTierUntrusted, external: true},
+	MessageOriginRetrieval:  {trust: ContentTrustTierUntrusted, external: true},
+	MessageOriginUnknown:    {trust: ContentTrustTierUnknown},
+}
+
 func defaultContentTrustTier(origin MessageOrigin) ContentTrustTier {
-	switch origin {
-	case MessageOriginHost, MessageOriginUser, MessageOriginModel, MessageOriginProject:
-		return ContentTrustTierTrusted
-	case MessageOriginTool, MessageOriginPeerAgent, MessageOriginAttachment, MessageOriginRetrieval:
-		return ContentTrustTierUntrusted
-	default:
-		return ContentTrustTierUnknown
+	if traits, ok := messageOrigins[origin]; ok {
+		return traits.trust
 	}
+	return ContentTrustTierUnknown
 }
 
 func defaultMessageProvenance(msg Message) (MessageOrigin, ContentAuthority, ContentTrustTier) {
@@ -111,13 +130,9 @@ func MessageUserInstructionContent(msg Message) string {
 
 // ExternallyAuthored selects provenance marking independently of instruction trust.
 func ExternallyAuthored(origin MessageOrigin) bool {
-	switch origin {
-	case MessageOriginRetrieval, MessageOriginPeerAgent, MessageOriginAttachment:
-		return true
-	default:
-		return false
-	}
+	return messageOrigins[origin].external
 }
+
 
 // trustRank orders tiers so a floor can be composed. Unknown sits between: not
 // established, which is neither safe nor known-hostile.

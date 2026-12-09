@@ -231,7 +231,7 @@ func historyMutationResult(entryID string, plan sourceMutationPlan) SourceHistor
 	}
 	return SourceHistoryMutationResult{
 		EntryID: entryID, RootID: plan.RootID, Path: plan.Path, FromPath: plan.FromPath,
-		Op: op, IsDir: plan.EntryKind == SourceEntryFolder,
+		Op: string(op), IsDir: plan.EntryKind == SourceEntryFolder,
 	}
 }
 
@@ -306,7 +306,7 @@ func (s *SourceHistory) buildSourceHistoryEntry(ctx context.Context, operationID
 	if plan == nil || plan.AgentEffect != nil || plan.HistoryEntryID != "" || !plan.Changed || plan.Unrecoverable {
 		return nil, nil
 	}
-	if plan.Kind != "create" && plan.Kind != "rename" && plan.Kind != "copy" && plan.Kind != "delete" {
+	if !plan.Kind.traits().history {
 		return nil, nil
 	}
 	plans, err := s.planSourceHistory(ctx, operationID, *plan, memory)

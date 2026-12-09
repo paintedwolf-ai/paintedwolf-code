@@ -1,5 +1,7 @@
 package extpacks
 
+import wire "github.com/lycaon/lycaon/pkg/api"
+
 // DesiredState is the merged extensions.yaml document.
 type DesiredState struct {
 	Format   int               `yaml:"format" json:"format"`
@@ -79,8 +81,8 @@ type PackSummary struct {
 	ResolvedRevision  string            `json:"resolved_revision,omitempty"`
 	Integrity         string            `json:"integrity,omitempty"`
 	ExtensionAPI      string            `json:"extension_api"`
-	InstallationState string            `json:"installation_state"`
-	InstallationScope string            `json:"installation_scope"`
+	InstallationState string                          `json:"installation_state"`
+	InstallationScope wire.ExtensionInstallationScope `json:"installation_scope"`
 	Dependencies      map[string]string `json:"dependencies,omitempty"`
 	DependencyOf      []string          `json:"dependency_of,omitempty"`
 	Source            string            `json:"source,omitempty"`

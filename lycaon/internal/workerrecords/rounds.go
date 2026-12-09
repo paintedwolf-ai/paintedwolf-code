@@ -4,12 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// knownExecutionTarget reports whether target is a declared execution target.
+func knownExecutionTarget(target string) bool {
+	return slices.Contains(api.AllExecutionTargetValues(), api.ExecutionTarget(target))
+}
 
 // Round is one stored round.
 type Round struct {
@@ -58,7 +65,7 @@ type RoundReceipt struct {
 // and its job must belong to the worker's sessions.
 func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID string, spec RoundSpec) (RoundReceipt, error) {
 	spec.JobID = strings.TrimSpace(spec.JobID)
-	if spec.JobID == "" || (spec.ExecutionTarget != "local" && spec.ExecutionTarget != "runner") ||
+	if spec.JobID == "" || !knownExecutionTarget(spec.ExecutionTarget) ||
 		(spec.InstructionFirstSeq == 0) != (spec.InstructionLastSeq == 0) || spec.InstructionLastSeq < spec.InstructionFirstSeq ||
 		(len(spec.ReviewSubject) > 0 && !json.Valid(spec.ReviewSubject)) {
 		return RoundReceipt{}, ErrInvalidRound
@@ -163,7 +170,7 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 	start.Instruction = strings.TrimSpace(start.Instruction)
 	start.Brief = strings.TrimSpace(start.Brief)
 	start.AgentType = strings.TrimSpace(start.AgentType)
-	if start.JobID == "" || start.Instruction == "" || (start.ExecutionTarget != "local" && start.ExecutionTarget != "runner") ||
+	if start.JobID == "" || start.Instruction == "" || !knownExecutionTarget(start.ExecutionTarget) ||
 		(len(start.ReviewSubject) > 0 && !json.Valid(start.ReviewSubject)) {
 		return RoundStartReceipt{}, ErrInvalidRound
 	}

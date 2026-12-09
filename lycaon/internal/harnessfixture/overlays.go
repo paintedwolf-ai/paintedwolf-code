@@ -93,7 +93,7 @@ func (s Setup) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, overlay := range s.Overlays {
-		if overlay.ResultStatus != "" && overlay.ResultStatus != "complete" && overlay.ResultStatus != "partial" {
+		if overlay.ResultStatus != "" && overlay.ResultStatus != string(api.WorkerSummaryStatusComplete) && overlay.ResultStatus != string(api.WorkerSummaryStatusPartial) {
 			return fmt.Errorf("prepared worker result must be complete or partial")
 		}
 		if (overlay.Verify == "") != (overlay.VerificationVerdict == "") || (overlay.VerificationVerdict != "" && overlay.VerificationVerdict != api.SourceVerdictPassed && overlay.VerificationVerdict != api.SourceVerdictFailed) {
@@ -103,7 +103,7 @@ func (s Setup) Validate() error {
 			return fmt.Errorf("overlay requires a unique label and file changes")
 		}
 		if overlay.Script != nil {
-			if overlay.ResultStatus != "partial" {
+			if overlay.ResultStatus != string(api.WorkerSummaryStatusPartial) {
 				return fmt.Errorf("a worker script continues a partial return")
 			}
 			if err := overlay.Script.Validate(); err != nil {
