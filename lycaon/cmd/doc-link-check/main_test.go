@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func writeDoc(t *testing.T, dir, name, body string) string {
@@ -91,9 +93,7 @@ func TestRunChecksLinksIntoDocsFromCitingFiles(t *testing.T) {
 		"lycaon/config/packs/p/README.md": "[ok](../../../../docs/page.md#page)\n",
 	} {
 		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "create directory", os.MkdirAll(filepath.Dir(path), 0o755))
 		writeDoc(t, filepath.Dir(path), filepath.Base(path), body)
 	}
 
@@ -113,9 +113,7 @@ func TestRunChecksLinksIntoDocsFromCitingFiles(t *testing.T) {
 		}
 	}
 
-	if err := os.Remove(filepath.Join(root, "lycaon", "AGENTS.md")); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "remove lycaon/AGENTS.md", os.Remove(filepath.Join(root, "lycaon", "AGENTS.md")))
 	if code := run(root, &out); code != 2 {
 		t.Fatalf("run without lycaon/AGENTS.md = %d, want 2", code)
 	}
@@ -124,9 +122,7 @@ func TestRunChecksLinksIntoDocsFromCitingFiles(t *testing.T) {
 func TestRunPassesWhenEveryLinkResolves(t *testing.T) {
 	root := t.TempDir()
 	for _, dir := range []string{"docs", "lycaon-den", "lycaon/config", "scripts"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "create directory", os.MkdirAll(filepath.Join(root, dir), 0o755))
 	}
 	writeDoc(t, filepath.Join(root, "docs"), "page.md", "# Page\n\n[self](#page)\n")
 	for _, name := range []string{"AGENTS.md", "README.md"} {

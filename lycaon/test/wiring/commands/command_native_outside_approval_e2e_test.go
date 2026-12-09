@@ -166,7 +166,7 @@ func TestNativeChildrenReceiveCommandPathCapabilityRequests(t *testing.T) {
 		subject                     wire.ApprovalSubjectKind
 		answers                     []string
 	}{
-		{name: "read_path", command: "cat '" + file + "'", field: "read_path", grant: file, want: "capability bytes\n", subject: wire.ApprovalSubjectKindPathAccess, answers: []string{"recommended", "recommended"}},
+		{name: "read_path", command: "cat '" + file + "'", field: "read_path", grant: file, want: "capability bytes\n", subject: wire.ApprovalSubjectKindPathAccess, answers: []string{"recommended"}},
 		{name: "write_root", command: "cp notes.txt '" + filepath.Join(outside, "output.txt") + "'", field: "write_root", grant: outside, subject: wire.ApprovalSubjectKindPathAccess, answers: []string{"recommended"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
