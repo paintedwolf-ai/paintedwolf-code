@@ -147,7 +147,7 @@ func (e *Boundary) preflightNativeControlPlaneReads(ctx context.Context, tool st
 	if len(named) == 0 {
 		return nil
 	}
-	for _, target := range nativePathTargetsFromArgs(args) {
+	for _, target := range nativePathTargetsFromArgs(tool, args) {
 		path := target.Path
 		if target.Write || !named[path] ||
 			!confine.ControlPlanePathDenied(path, false, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
