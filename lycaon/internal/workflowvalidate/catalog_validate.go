@@ -169,14 +169,16 @@ func validateOne(
 	for _, d := range workflowvalidation.ValidateRulesPaths(moduleRoot, projectDir, m.Rules) {
 		out = append(out, workflowdiag.InFile(path, d))
 	}
-	out = append(out, checkLeaveability(path, m)...)
-	out = append(out, checkClosure(opts, path, m, overlayRules)...)
+	checks := append(checkLeaveability(m), checkClosure(opts, path, m, overlayRules)...)
 	if overlayRules {
 		if m.WorkflowFormat == 0 {
-			out = append(out, checkOverlayGateKit(path, m)...)
+			checks = append(checks, checkOverlayGateKit(m)...)
 		}
-		out = append(out, checkOverlayExplicitSurfaces(path, m)...)
-		out = append(out, checkOverlayAttachSessionCreate(path, m)...)
+		checks = append(checks, checkOverlayExplicitSurfaces(m)...)
+		checks = append(checks, checkOverlayAttachSessionCreate(m)...)
+	}
+	for _, d := range checks {
+		out = append(out, workflowdiag.InFile(path, d))
 	}
 	return out
 }

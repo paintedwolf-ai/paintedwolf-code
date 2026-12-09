@@ -7,7 +7,7 @@ import (
 
 const validDenials = `default_hint: see docs
 terms:
-  - id: old_term
+  - id: legacy_term
     hint: new_term
     argument_hint: new_term:{argument}
 patterns:
@@ -25,11 +25,11 @@ func TestParseDenialsRefusesEveryBrokenRule(t *testing.T) {
 		"missing default hint":        {"default_hint: see docs", "default_hint: \"\""},
 		"unanchored pattern":          {"^old_([a-z]+)$", "old_([a-z]+)"},
 		"invalid pattern":             {"^old_([a-z]+)$", "^old_([a-z]+$"},
-		"id with argument":            {"id: old_term", "id: old_term:x"},
-		"empty id":                    {"id: old_term", "id: \"\""},
+		"id with argument":            {"id: legacy_term", "id: legacy_term:x"},
+		"empty id":                    {"id: legacy_term", "id: \"\""},
 		"term without hint":           {"    hint: new_term\n", ""},
 		"argument hint without slot":  {"new_term:{argument}", "new_term:x"},
-		"term also matched by pattern": {"id: old_term", "id: old_abc"},
+		"term also matched by pattern": {"id: legacy_term", "id: old_abc"},
 	}
 	for name, m := range mutations {
 		broken := strings.Replace(validDenials, m[0], m[1], 1)
@@ -40,7 +40,7 @@ func TestParseDenialsRefusesEveryBrokenRule(t *testing.T) {
 			t.Errorf("%s: refused nothing", name)
 		}
 	}
-	duplicate := strings.Replace(validDenials, "patterns:", "  - id: old_term\n    hint: again\npatterns:", 1)
+	duplicate := strings.Replace(validDenials, "patterns:", "  - id: legacy_term\n    hint: again\npatterns:", 1)
 	if _, err := parseDenials([]byte(duplicate)); err == nil {
 		t.Error("duplicate term refused nothing")
 	}
@@ -58,7 +58,7 @@ func TestRenderDenialsJoinsRetiredSuccessorsAndRefusesOverlap(t *testing.T) {
 	if !strings.Contains(body, `"retired_term": {Hint: "a or b"}`) || !strings.Contains(body, `ArgumentHint: "new_term:{argument}"`) {
 		t.Fatalf("rendered table lacks declared entries:\n%s", body)
 	}
-	if _, err := renderDenials(catalog, map[string][]string{"old_term": {"x"}}); err == nil {
+	if _, err := renderDenials(catalog, map[string][]string{"legacy_term": {"x"}}); err == nil {
 		t.Error("term declared in both sources was not refused")
 	}
 }
