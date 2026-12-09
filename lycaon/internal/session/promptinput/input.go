@@ -43,7 +43,10 @@ type Input struct {
 	// ProseFinish closes the whole run.
 	ProseFinish bool `json:"prose_finish,omitempty"`
 	// Continuation delivers explicit user direction inside the open visible turn.
-	Continuation bool                `json:"continuation,omitempty"`
+	Continuation bool `json:"continuation,omitempty"`
+	// WorkerAssignment marks the user row this turn opens as its worker
+	// job's assignment.
+	WorkerAssignment bool                `json:"worker_assignment,omitempty"`
 	Recovery     *api.PromptRecovery `json:"recovery,omitempty"`
 }
 
@@ -104,7 +107,7 @@ func (in Input) RidesQueue() bool {
 		strings.TrimSpace(in.ToolProfile) == "" &&
 		strings.TrimSpace(in.WritePinRootID) == "" &&
 		len(in.WritePinGlobs) == 0 &&
-		in.RecoveryContinuationID == "" && in.IsUserTurn() &&
+		in.RecoveryContinuationID == "" && in.IsUserTurn() && !in.WorkerAssignment &&
 		!in.ProseFinish
 }
 

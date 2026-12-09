@@ -35,6 +35,9 @@ func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, 
 	if in.Continuation {
 		msg.Kind = api.MessageKindUserContinuation
 	}
+	if in.WorkerAssignment {
+		msg.Kind = api.MessageKindWorkerAssignment
+	}
 	StampUserVisibility(&msg)
 	if err := m.Append(ctx, sessionID, msg); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
 		return fmt.Errorf("retain accepted prompt: %w", err)

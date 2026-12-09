@@ -30,10 +30,15 @@ func (m *Service) Prompt(ctx context.Context, id string, text string) (*promptre
 	return resp, err
 }
 
-func (m *Service) PromptWorker(ctx context.Context, id, jobID, text string) (*promptresult.Result, error) {
+// PromptWorker runs a worker job's turn. A non-empty assignment is written as
+// the job's assignment row; an empty one continues the child's history.
+func (m *Service) PromptWorker(ctx context.Context, id, jobID, assignment string) (*promptresult.Result, error) {
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
-	resp, err := m.Input(ctx, id, promptinput.Input{TurnKind: promptinput.TurnUser, Text: text, WorkerJobID: strings.TrimSpace(jobID)})
+	resp, err := m.Input(ctx, id, promptinput.Input{
+		TurnKind: promptinput.TurnUser, Text: assignment, WorkerJobID: strings.TrimSpace(jobID),
+		WorkerAssignment: strings.TrimSpace(assignment) != "",
+	})
 	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
 		return nil, errors.Join(err, drainErr)
 	}

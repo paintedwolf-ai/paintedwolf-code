@@ -35,3 +35,5 @@ values:
     comment: "keeps mid-turn direction in the visible turn."
   - id: worker_decision_answer
     comment: "tags the host's resume row that carries a resolved worker decision."
+  - id: worker_assignment
+    comment: "tags the coordinator's assignment that opens a worker job. A retry that finds it does not send the assignment again."

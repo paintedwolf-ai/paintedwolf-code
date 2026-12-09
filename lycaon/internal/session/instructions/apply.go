@@ -53,6 +53,9 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 		ArtifactIDs:    append([]string(nil), in.ArtifactIDs...),
 		CreatedAt:      time.Now().UTC(),
 	}
+	if in.WorkerAssignment {
+		userMsg.Kind = api.MessageKindWorkerAssignment
+	}
 	if in.IsHostTurn() {
 		userMsg.Origin = api.MessageOriginHost
 		userMsg.Authority = api.ContentAuthoritySystem

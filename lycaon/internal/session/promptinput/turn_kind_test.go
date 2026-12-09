@@ -128,3 +128,22 @@ func TestJournalKeepsTheStoredKindAndDerivesReleasedJournals(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerAssignmentOpensOnlyAUserTurnOfAJob(t *testing.T) {
+	for _, kind := range AllTurnKinds() {
+		recovery, host := ownPayload(kind)
+		for _, continuation := range []bool{false, true} {
+			for _, jobID := range []string{"", "job-1"} {
+				in := turnPayload{recovery: recovery, hostSignal: host}.input(kind)
+				in.WorkerAssignment, in.Continuation, in.WorkerJobID = true, continuation, jobID
+				want := kind == TurnUser && !continuation && jobID != ""
+				if err := in.Validate(); (err == nil) != want {
+					t.Errorf("kind %q continuation %v job %q: Validate() = %v, want valid %v", kind, continuation, jobID, err, want)
+				}
+				if in.RidesQueue() {
+					t.Errorf("kind %q: a worker assignment rode the coalescing queue", kind)
+				}
+			}
+		}
+	}
+}

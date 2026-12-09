@@ -221,14 +221,17 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	}, nil
 }
 
-// Retries reuse the job's persisted assignment.
+// Retries reuse the job's persisted assignment, found by its declared kind.
+// A row released builds wrote carries no kind and reads as an ordinary user
+// row, which never stands in for the assignment: the host sends the job's own
+// assignment again rather than trust an undeclared row.
 func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, childID, jobID, prompt string) (string, error) {
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {
 		return "", fmt.Errorf("read worker assignment history: %w", err)
 	}
 	for _, message := range messages {
-		if message.Role == api.MessageRoleUser && message.Kind == "" {
+		if message.Kind == api.MessageKindWorkerAssignment {
 			return "", nil
 		}
 	}

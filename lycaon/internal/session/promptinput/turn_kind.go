@@ -3,6 +3,7 @@ package promptinput
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // TurnKind is who opened a turn. It is declared when the input is built and
@@ -20,15 +21,17 @@ const (
 	TurnHostSignal TurnKind = "host_signal"
 )
 
-// turnKindFacts declares each turn kind once with the one payload it carries.
+// turnKindFacts declares each turn kind once with the one payload it carries
+// and whether it may open a worker job's assignment row.
 var turnKindFacts = []struct {
-	kind       TurnKind
-	recovery   bool
-	hostSignal bool
+	kind             TurnKind
+	recovery         bool
+	hostSignal       bool
+	workerAssignment bool
 }{
-	{TurnUser, false, false},
-	{TurnRecovery, true, false},
-	{TurnHostSignal, false, true},
+	{TurnUser, false, false, true},
+	{TurnRecovery, true, false, false},
+	{TurnHostSignal, false, true, false},
 }
 
 // AllTurnKinds lists every turn kind in declaration order.
@@ -49,6 +52,9 @@ func (in Input) Validate() error {
 		}
 		if fact.recovery != (in.Recovery != nil) || fact.hostSignal != (in.HostSignal != nil) {
 			return fmt.Errorf("%s turn carries the wrong recovery or host signal payload", in.TurnKind)
+		}
+		if in.WorkerAssignment && (!fact.workerAssignment || in.Continuation || strings.TrimSpace(in.WorkerJobID) == "") {
+			return fmt.Errorf("%s turn cannot open a worker assignment here", in.TurnKind)
 		}
 		return nil
 	}
