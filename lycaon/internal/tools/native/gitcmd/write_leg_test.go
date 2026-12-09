@@ -83,7 +83,7 @@ func TestACOP01EveryGitReadOnAWriteLegKeepsGitsStatusAndStatesTheMiss(t *testing
 			t.Parallel()
 			h, missed := newWriteLegHarness(t)
 			got := h.exec(argv...)
-			if got.err != nil || got.result.Status != 128 || !(got.result.StopCode).IsZero() || got.stderr == "" {
+			if got.err != nil || got.result.Status != 128 || !got.result.StopCode.IsZero() || got.stderr == "" {
 				t.Fatalf("%s = %+v stderr %q err %v, want Git's status 128", name, got.result, got.stderr, got.err)
 			}
 			if !missed.Load() {
@@ -102,7 +102,7 @@ func TestACOP03EveryGitReadOffAWorkerBranchStatesNoMiss(t *testing.T) {
 			missed := watchNoRepository(h)
 			testutil.FailErr(t, "plain dir", os.MkdirAll(filepath.Join(h.root, "plain"), 0o755))
 			got := h.exec(argv...)
-			if got.err != nil || got.result.Status != 128 || !(got.result.StopCode).IsZero() || got.stderr == "" {
+			if got.err != nil || got.result.Status != 128 || !got.result.StopCode.IsZero() || got.stderr == "" {
 				t.Fatalf("%s = %+v stderr %q err %v, want Git's status 128", name, got.result, got.stderr, got.err)
 			}
 			if missed.Load() {

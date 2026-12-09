@@ -269,7 +269,7 @@ func TestCurlExitStatusesAndUnknownOutcomes(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			hits.Store(0)
 			r := h.curl(t.Context(), append([]string{"-s"}, c.args...)...)
-			if r.result.Status != c.status || r.result.EffectCertainty != c.certainty || !(r.result.StopCode).IsZero() || r.err == nil {
+			if r.result.Status != c.status || r.result.EffectCertainty != c.certainty || !r.result.StopCode.IsZero() || r.err == nil {
 				t.Fatalf("settled %+v %v", r.result, r.err)
 			}
 			if got := hits.Load(); got != c.hits {

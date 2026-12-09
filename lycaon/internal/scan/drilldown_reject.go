@@ -27,7 +27,7 @@ func FormatDrilldownReject(err error, formatter *guidance.StaticRejectFormatter)
 		return nil
 	}
 	var reject *DrilldownReject
-	if !errors.As(err, &reject) || reject == nil || (reject.Code).IsZero() {
+	if !errors.As(err, &reject) || reject == nil || reject.Code.IsZero() {
 		return err
 	}
 	return toolrejection.FormatDecisionReject(reject.Code, reject.Data, formatter)

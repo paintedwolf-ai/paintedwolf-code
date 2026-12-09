@@ -93,7 +93,7 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 	if err != nil {
 		return out, err
 	}
-	if decision != nil && !(decision.Code).IsZero() {
+	if decision != nil && !decision.Code.IsZero() {
 		out, err := l.rejectCloseoutGrounding(ctx, sessionID, st, history, assistantMsg.ID, decision, draft, read.Unread)
 		if err != nil {
 			return out, err

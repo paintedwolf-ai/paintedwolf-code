@@ -229,7 +229,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 
 // reportRefusal uses the same typed rejection owner as final command feedback.
 func (d *ProgramDispatcher) reportRefusal(w io.Writer, report commandprogram.RefusalReport) {
-	if w == nil || (report.Code).IsZero() {
+	if w == nil || report.Code.IsZero() {
 		return
 	}
 	reject := toolrejection.AsToolReject(report.Cause)

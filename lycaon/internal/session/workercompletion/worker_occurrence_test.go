@@ -33,7 +33,7 @@ func TestWorkerReportChecksProduceOneOccurrence(t *testing.T) {
 			if n := pipeline.Counters().Get(t.Name(), rule.Qualified(), oar.CounterFire); n != 1 {
 				t.Fatalf("report evaluated %d times", n)
 			}
-			if result.Status != "complete" || !(result.HintCode).IsZero() || result.PolicyFeedback() != nil {
+			if result.Status != "complete" || !result.HintCode.IsZero() || result.PolicyFeedback() != nil {
 				t.Fatalf("host invented a blocking policy result: %+v", result)
 			}
 			if tc.name != "valid" && result.Grounding.Traced {

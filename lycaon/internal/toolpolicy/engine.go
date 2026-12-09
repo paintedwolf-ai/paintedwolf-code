@@ -202,7 +202,7 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 // rejectCodeFor is the code this refusal raises: the explicit reject code when
 // the rule declared one, else the rule's own code.
 func rejectCodeFor(outcome rules.RuleOutcome) policycode.Code {
-	if code := strings.TrimSpace(outcome.RejectCode); code != "" {
+	if code := outcome.RejectCode; !code.IsZero() {
 		return code
 	}
 	return outcome.Code
@@ -217,7 +217,7 @@ func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolN
 
 type rejectOutcomeView rules.RuleOutcome
 
-func (v rejectOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.RejectCode) }
+func (v rejectOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.RejectCode.String()) }
 func (v rejectOutcomeView) GetPhaseRequired() string { return strings.TrimSpace(v.PhaseRequired) }
 func (v rejectOutcomeView) GetPhaseRequiredName() string {
 	return strings.TrimSpace(v.PhaseRequiredName)

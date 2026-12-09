@@ -55,7 +55,7 @@ func (m *Service) EvaluateVerdictGrounding(
 	)
 	if assembled {
 		bound := guidance.EvaluateVerdictGrounding(roots, ev, boundEvidence, boundURLs, reviewers)
-		if (bound.Code).IsZero() && bound.Grounding != nil {
+		if bound.Code.IsZero() && bound.Grounding != nil {
 			bound.Grounding.HostAssembled = true
 			bound.Grounding.HintCode = forcingCode.String()
 			return bound, nil
@@ -77,7 +77,7 @@ func (m *Service) EvaluateVerdictGrounding(
 		return eval, nil
 	}
 	bound := guidance.EvaluateVerdictGrounding(roots, ev, boundEvidence, boundURLs, reviewers)
-	if !(bound.Code).IsZero() || bound.Grounding == nil {
+	if !bound.Code.IsZero() || bound.Grounding == nil {
 		return bound, nil
 	}
 	bound.Grounding.HostAssembled = true

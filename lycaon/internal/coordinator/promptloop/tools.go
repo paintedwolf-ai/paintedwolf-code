@@ -173,10 +173,10 @@ func ownerFailureFromError(err error, tool string, contract toolcontract.Contrac
 // statedOrOwnerFailure supplies ToolOwnerFailedCode when the subsystem owner stated none.
 func statedOrOwnerFailure(facts guidance.ToolResultFacts, contract toolcontract.Contract, captures toolCaptures) *api.InvocationFailure {
 	ownerRef := invocationFailureOwner(contract, captures)
-	if code := strings.TrimSpace(facts.PrimaryCode().String()); code != "" {
+	if code := facts.PrimaryCode(); !code.IsZero() {
 		feedback := facts.FeedbackFor(code)
 		return &api.InvocationFailure{
-			Code: code, Class: "host_rejection", Retryable: true, OwnerRef: ownerRef, Details: feedback.Details,
+			Code: code.String(), Class: "host_rejection", Retryable: true, OwnerRef: ownerRef, Details: feedback.Details,
 		}
 	}
 	return &api.InvocationFailure{

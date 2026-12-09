@@ -182,7 +182,7 @@ func verifyWorkerReportHooks(t *testing.T, h *hookProducerHarness, cell roleCell
 		Report:         workercompletion.WorkerCompletionReport{Brief: "Blocked on upstream.", LegStatus: "partial"},
 	})
 	contractcheck.FailErr(t, "EvaluateWorkerSummary negative", negEvalErr)
-	if !(negEval.HintCode).IsZero() {
+	if !negEval.HintCode.IsZero() {
 		t.Fatalf("worker.report_check partial negative fired %q", negEval.HintCode)
 	}
 }

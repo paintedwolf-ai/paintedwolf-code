@@ -25,7 +25,7 @@ func TestPageCompactionWalksWholeInventory(t *testing.T) {
 		raw, err := json.Marshal(page)
 		testutil.FailErr(t, "marshal page", err)
 		spilled := WireSpillToolOutput(t.Context(), t.TempDir(), Screened(string(raw)), 1800, 0)
-		if !(spilled.RejectCode).IsZero() {
+		if !spilled.RejectCode.IsZero() {
 			t.Fatalf("spill rejected: %s", spilled.RejectCode)
 		}
 		// A second, tighter projection must retain the same contiguous contract.

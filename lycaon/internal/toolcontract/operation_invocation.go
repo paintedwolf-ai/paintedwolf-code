@@ -181,7 +181,7 @@ func (r ProducerResult) Validate() error {
 	default:
 		return fmt.Errorf("invalid effect certainty")
 	}
-	if r.PublicationEligible && (!r.Complete || r.Terminal != ProducerCompleted || !(r.StopCode).IsZero()) {
+	if r.PublicationEligible && (!r.Complete || r.Terminal != ProducerCompleted || !r.StopCode.IsZero()) {
 		return fmt.Errorf("incomplete or stopped producer is not publication eligible")
 	}
 	if r.PublicationEligible {

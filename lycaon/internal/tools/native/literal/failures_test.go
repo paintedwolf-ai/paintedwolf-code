@@ -66,7 +66,7 @@ func TestConfinementRefusesOutsideAuthorizedRoots(t *testing.T) {
 	refused := func(h *harness, argv ...string) {
 		t.Helper()
 		r := h.exec("", argv...)
-		if toolrejection.AsToolReject(r.err) == nil || (r.result.StopCode).IsZero() || r.result.PublicationEligible || r.stdout != "" {
+		if toolrejection.AsToolReject(r.err) == nil || r.result.StopCode.IsZero() || r.result.PublicationEligible || r.stdout != "" {
 			t.Fatalf("%v escaped confinement: %+v err %v stdout %q", argv, r.result, r.err, r.stdout)
 		}
 		if len(h.pins.pins[r.execution]) != 0 {

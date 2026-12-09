@@ -452,7 +452,7 @@ func verdictRepairs(outline string, out runstate.ReviewOutcome) []runstate.Verdi
 	if len(out.MissingAgents) > 0 {
 		repairs = append(repairs, runstate.VerdictRepair{Code: policycode.SubmitVerdictReviewerMissing, Details: map[string]any{"missing_reviewers": out.MissingAgents, "expected_call": describeVerdictCall(outline)}})
 	}
-	if !(out.GroundingCode).IsZero() {
+	if !out.GroundingCode.IsZero() {
 		repairs = append(repairs, runstate.VerdictRepair{Code: out.GroundingCode, Details: verdictGroundingRejectDetails(outline, out)})
 	}
 	if out.QuestionIssue != nil {

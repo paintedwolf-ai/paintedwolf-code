@@ -133,7 +133,7 @@ func settleFailedProgramProgress(
 	state := "unknown"
 	tr := toolrejection.AsToolReject(applyErr)
 	if tr != nil {
-		if !(tr.Code).IsZero() {
+		if !tr.Code.IsZero() {
 			stopCode = tr.Code
 		}
 		state = "rejected"

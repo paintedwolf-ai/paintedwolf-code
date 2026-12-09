@@ -79,7 +79,7 @@ func TestEvaluateVerdictGroundingReviewerCoverage(t *testing.T) {
 	out = guidance.EvaluateVerdictGrounding(evidence.CitationRoots{}, verdictUnion(),
 		[]api.CitationGroundingCitedEvidence{{Handle: "leg-1:read#1", Excerpt: "token check"}},
 		[]string{"https://example.com/advisory"}, reviewers)
-	if !(out.Code).IsZero() {
+	if !out.Code.IsZero() {
 		t.Fatalf("code = %q want grounded (sample=%v uncited=%v)", out.Code, out.UngroundedSample, out.UncitedReviewers)
 	}
 	g := out.Grounding
@@ -102,7 +102,7 @@ func TestEvaluateVerdictGroundingVacuousReviewerCoverage(t *testing.T) {
 	// No owed reviewers: citations still required and validated, coverage vacuous.
 	out := guidance.EvaluateVerdictGrounding(evidence.CitationRoots{}, verdictUnion(),
 		[]api.CitationGroundingCitedEvidence{{Handle: "leg-1:read#1", Excerpt: "token check"}}, nil, nil)
-	if !(out.Code).IsZero() || out.Grounding == nil {
+	if !out.Code.IsZero() || out.Grounding == nil {
 		t.Fatalf("code = %q grounding = %v", out.Code, out.Grounding)
 	}
 }

@@ -124,11 +124,11 @@ func recordFindingCitationSurface() citationSurface {
 				return surfaceVerdict{Applicable: false}
 			}
 			eval := guidance.EvaluateFindingSummary(roots.ProjectDir, "Observed finding.", ref, ev)
-			return surfaceVerdict{Applicable: true, Grounded: eval.Grounded && (eval.Code).IsZero(), Code: eval.Code.String()}
+			return surfaceVerdict{Applicable: true, Grounded: eval.Grounded && eval.Code.IsZero(), Code: eval.Code.String()}
 		},
 		EvalRawInput: func(roots evidence.CitationRoots, ev evidence.Ledger, raw string) rawClaimOutcome {
 			eval := guidance.EvaluateFindingSummary(roots.ProjectDir, "Observed finding.", raw, ev)
-			if !(eval.Code).IsZero() {
+			if !eval.Code.IsZero() {
 				return rawClaimOutcome{RefusalCode: eval.Code.String()}
 			}
 			// If non-empty ref was accepted without error, verify it actually bound
@@ -166,7 +166,7 @@ func submitVerdictCitationSurface() citationSurface {
 				nil,
 				nil,
 			)
-			return surfaceVerdict{Applicable: true, Grounded: (eval.Code).IsZero(), Code: eval.Code.String()}
+			return surfaceVerdict{Applicable: true, Grounded: eval.Code.IsZero(), Code: eval.Code.String()}
 		},
 		EvalRawInput: func(roots evidence.CitationRoots, ev evidence.Ledger, raw string) rawClaimOutcome {
 			eval := guidance.EvaluateVerdictGrounding(
@@ -176,7 +176,7 @@ func submitVerdictCitationSurface() citationSurface {
 				nil,
 				nil,
 			)
-			if !(eval.Code).IsZero() {
+			if !eval.Code.IsZero() {
 				return rawClaimOutcome{RefusalCode: eval.Code.String()}
 			}
 			return rawClaimOutcome{ParsedCitations: len(eval.Grounding.CitedEvidence)}

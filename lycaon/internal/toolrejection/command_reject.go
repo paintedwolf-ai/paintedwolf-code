@@ -48,7 +48,7 @@ func ScopeObservation(profileID, turnSurfaceID, toolName, path string, err error
 		return nil
 	}
 	code := coordinatorScopeRejectCode(toolName, turnSurfaceID, scopeErr.Kind)
-	if code == "" {
+	if code.IsZero() {
 		return nil
 	}
 	if path == "" {
@@ -58,7 +58,7 @@ func ScopeObservation(profileID, turnSurfaceID, toolName, path string, err error
 		"tool": toolName,
 		"path": path,
 	}
-	if code == policycode.CoordinatorInvestigateDeniedPath.String() {
+	if code == policycode.CoordinatorInvestigateDeniedPath {
 		for k, v := range coordinatorInvestigateDenyData(path) {
 			data[k] = v
 		}
@@ -66,20 +66,20 @@ func ScopeObservation(profileID, turnSurfaceID, toolName, path string, err error
 	return &ToolReject{Code: code, Data: data}
 }
 
-func coordinatorScopeRejectCode(toolName, turnSurfaceID string, kind sandbox.ScopeKind) string {
+func coordinatorScopeRejectCode(toolName, turnSurfaceID string, kind sandbox.ScopeKind) policycode.Code {
 	switch kind {
 	case sandbox.ScopeWrite:
 		if !toolcontract.MutatesContent(toolName) {
-			return ""
+			return policycode.Code{}
 		}
 		if turnSurfaceID == toolcontract.SurfaceImplementInvestigate {
-			return policycode.CoordinatorInvestigateDeniedPath.String()
+			return policycode.CoordinatorInvestigateDeniedPath
 		}
-		return ""
+		return policycode.Code{}
 	case sandbox.ScopeRead:
-		return policycode.CoordinatorReadOutsideScope.String()
+		return policycode.CoordinatorReadOutsideScope
 	}
-	return ""
+	return policycode.Code{}
 }
 
 func coordinatorInvestigateDenyData(path string) map[string]any {

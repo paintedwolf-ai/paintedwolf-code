@@ -191,7 +191,7 @@ func TestCloseoutCitationRetryKeepsPinnedSynthesis(t *testing.T) {
 		guidance.ReadCloseoutReport(rewrite, retained, false, citationmd.Options{}),
 	)
 	testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
-	if out.committed || !out.retry || (decisionCode).IsZero() {
+	if out.committed || !out.retry || decisionCode.IsZero() {
 		t.Fatalf("outcome = %+v", out)
 	}
 	if noted.Synthesis != pinned || out.drafted.Synthesis != pinned {

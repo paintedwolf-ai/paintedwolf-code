@@ -145,7 +145,7 @@ func TestCF07G03InProcessBudgetsAndRefusals(t *testing.T) {
 			t.Fatalf("G03-INC-02 unexpected result: status=%d stdout=%q stderr=%q terminal=%v",
 				r.result.Status, r.stdout, r.stderr, r.result.Terminal)
 		}
-		if !(r.result.StopCode).IsZero() {
+		if !r.result.StopCode.IsZero() {
 			t.Fatalf("G03-INC-02 expected empty stop_code, got %q", r.result.StopCode)
 		}
 		summary.INC02PartialStdoutExit = true

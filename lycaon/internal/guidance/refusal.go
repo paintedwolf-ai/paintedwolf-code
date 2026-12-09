@@ -46,7 +46,7 @@ func (r *Refusal) Unwrap() error {
 // NewRefusal initializes rejected facts.
 func NewRefusal(code policycode.Code, body string) *Refusal {
 	body = strings.TrimSpace(body)
-	code = code
+
 	if body == "" {
 		body = code.String()
 	}
@@ -61,7 +61,7 @@ func NewRefusal(code policycode.Code, body string) *Refusal {
 
 // WithDetails binds typed producer facts to this refusal's primary code.
 func (r *Refusal) WithDetails(details map[string]any, subject *api.FeedbackSubject) *Refusal {
-	if r == nil || (r.Code()).IsZero() {
+	if r == nil || r.Code().IsZero() {
 		return r
 	}
 	item := api.ToolFeedback{Code: r.Code().String(), Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject)}
@@ -98,7 +98,7 @@ func RefusalFromError(err error) (*Refusal, bool) {
 }
 
 func nonEmptyCodes(code policycode.Code) []string {
-	if (code).IsZero() {
+	if code.IsZero() {
 		return nil
 	}
 	return []string{code.String()}

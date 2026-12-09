@@ -28,7 +28,7 @@ func (b *ProgramPolicyBlock) Error() string { return b.reject.Error() }
 func (b *ProgramPolicyBlock) Unwrap() error { return &b.reject }
 
 func freezeProgramPolicyBlock(ctx context.Context, anchor string, decision *oar.Decision, operation *toolcontract.BoundOperation, retain func(context.Context, int64) error) error {
-	if decision == nil || decision.Effect != oar.EffectBlock || (decision.Code).IsZero() || retain == nil {
+	if decision == nil || decision.Effect != oar.EffectBlock || decision.Code.IsZero() || retain == nil {
 		return fmt.Errorf("program policy requires actual block and frame retention")
 	}
 	// Include retained strings, the copy map and bounded rendered-copy storage.

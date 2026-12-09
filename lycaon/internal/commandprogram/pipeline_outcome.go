@@ -108,7 +108,7 @@ func SettlePipeline(executionID string, stages []PipelineStageOutcome, latch *Ou
 		}
 		if expected {
 			consumerResult := consumer.Result
-			expected = (result.StopCode).IsZero() && (result.Terminal == toolcontract.ProducerFailed || result.Terminal == toolcontract.ProducerCompleted) && consumerResult.Validate() == nil && (consumerResult.Terminal == toolcontract.ProducerCompleted || consumerResult.Terminal == toolcontract.ProducerFailed) && (consumerResult.StopCode).IsZero() && consumer.RequiredInputComplete
+			expected = result.StopCode.IsZero() && (result.Terminal == toolcontract.ProducerFailed || result.Terminal == toolcontract.ProducerCompleted) && consumerResult.Validate() == nil && (consumerResult.Terminal == toolcontract.ProducerCompleted || consumerResult.Terminal == toolcontract.ProducerFailed) && consumerResult.StopCode.IsZero() && consumer.RequiredInputComplete
 		}
 		// Every stage needs its own dynamic identity.
 		identityValid := stage.ExecutionID != ""

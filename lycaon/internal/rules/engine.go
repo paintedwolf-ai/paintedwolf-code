@@ -56,7 +56,7 @@ type RuleOutcome struct {
 	Allowed           bool
 	Code              policycode.Code
 	Message           string
-	RejectCode        string
+	RejectCode        policycode.Code
 	PhaseRequired     string
 	PhaseRequiredName string
 	MinRequired       string

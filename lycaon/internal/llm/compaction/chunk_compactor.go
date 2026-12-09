@@ -156,7 +156,7 @@ func (c *ChunkCompactor) compactSpillIndex(ctx context.Context, chunk ContentChu
 	retained := chunk.recallPointer()
 	if strings.TrimSpace(chunk.HostDataDir) != "" {
 		spill := tooloutput.SpillWholeRaw(ctx, chunk.HostDataDir, tooloutput.Screened(content), chunk.MaxToolSpillBytes)
-		if spill.SpillPath == "" || spill.SpillCapped || !(spill.RejectCode).IsZero() {
+		if spill.SpillPath == "" || spill.SpillCapped || !spill.RejectCode.IsZero() {
 			return content, ""
 		}
 		retained += "; full observation at " + spill.SpillPath
@@ -208,7 +208,7 @@ func toolOutputIndex(ctx context.Context, content string, maxBytes int) string {
 // compactStructuredTool retains a complete structured observation and fits its model view.
 func (c *ChunkCompactor) compactStructuredTool(ctx context.Context, chunk ContentChunk, content string, originalTokens int) (string, string) {
 	out := tooloutput.SpillWholeToolOutput(ctx, strings.TrimSpace(chunk.HostDataDir), tooloutput.Screened(content), chunk.MaxToolSpillBytes)
-	if out.SpillPath == "" || out.SpillCapped || !(out.RejectCode).IsZero() {
+	if out.SpillPath == "" || out.SpillCapped || !out.RejectCode.IsZero() {
 		return content, ""
 	}
 	residue := tooloutput.InjectWireSpillPath(content, out.SpillPath)

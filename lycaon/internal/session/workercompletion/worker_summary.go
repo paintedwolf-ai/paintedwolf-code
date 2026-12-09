@@ -227,12 +227,12 @@ func decideWorkerSummary(
 		}
 	}
 	status := "complete"
-	if !(code).IsZero() {
+	if !code.IsZero() {
 		status = "partial"
 	}
 	result := WorkerSummaryEvalResult{Status: status, Summary: summary, Report: report, HintCode: code, HintData: data, HintCopy: copy, HintEffect: effect}
 	if audit != nil {
-		result.Grounding = audit.finish(observedValid && (code).IsZero(), code.String(), report)
+		result.Grounding = audit.finish(observedValid && code.IsZero(), code.String(), report)
 	}
 	return result, nil
 }
@@ -349,7 +349,7 @@ func (r WorkerSummaryEvalResult) FormatFeedback(ctx context.Context, hints *guid
 
 // PolicyFeedback freezes the decision and its occurrence data for durable delivery.
 func (r WorkerSummaryEvalResult) PolicyFeedback() *api.WorkerPolicyFeedback {
-	if (r.HintCode).IsZero() {
+	if r.HintCode.IsZero() {
 		return nil
 	}
 	return &api.WorkerPolicyFeedback{Code: r.HintCode.String(), Effect: string(r.HintEffect), Copy: maps.Clone(r.HintCopy), Details: jsonvalue.CloneMap(r.HintData)}

@@ -24,7 +24,7 @@ func TestWireSpillCapsOpaqueOverCap(t *testing.T) {
 	cap := 1024
 	content := strings.Repeat("z", cap+50)
 	out := WireSpillToolOutput(t.Context(), dir, Screened(content), 50, cap)
-	if !(out.RejectCode).IsZero() {
+	if !out.RejectCode.IsZero() {
 		t.Fatalf("unexpected reject %q", out.RejectCode)
 	}
 	if !out.SpillCapped || out.SpillPath == "" {

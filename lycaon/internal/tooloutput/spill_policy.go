@@ -67,7 +67,7 @@ func WireSpillToolOutput(ctx context.Context, hostDataDir string, content Screen
 	out.Truncated = true
 	out.Preview = truncateInline(body, maxBytes)
 	out = writeSpill(ctx, out, hostDataDir, body, LineAddressableToolJSON(body), maxSpillBytes, false)
-	if (out.RejectCode).IsZero() && out.SpillPath == "" {
+	if out.RejectCode.IsZero() && out.SpillPath == "" {
 		out.RejectCode = policycode.ToolOutputSpillUnavailable
 		out.RejectData = map[string]any{"bytes": len(body)}
 		out.Preview = ""

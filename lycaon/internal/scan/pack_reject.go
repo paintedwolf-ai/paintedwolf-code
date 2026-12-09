@@ -27,7 +27,7 @@ func FormatPackReject(err error, formatter *guidance.StaticRejectFormatter) erro
 		return nil
 	}
 	var packErr *PackReject
-	if !errors.As(err, &packErr) || packErr == nil || (packErr.Code).IsZero() {
+	if !errors.As(err, &packErr) || packErr == nil || packErr.Code.IsZero() {
 		return err
 	}
 	return toolrejection.FormatDecisionReject(packErr.Code, packErr.Data, formatter)

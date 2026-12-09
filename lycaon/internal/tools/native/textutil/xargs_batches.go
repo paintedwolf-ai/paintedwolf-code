@@ -55,7 +55,7 @@ func (x xargsRun) deliver(run *batchRun) error {
 // settle applies one batch outcome; stop reports that no later batch runs.
 func (x xargsRun) settle(run *batchRun) (bool, error) {
 	result := run.result
-	if run.failure != nil || result.Terminal != toolcontract.ProducerCompleted || !(result.StopCode).IsZero() {
+	if run.failure != nil || result.Terminal != toolcontract.ProducerCompleted || !result.StopCode.IsZero() {
 		x.inv.stoppedBatch = &result
 		return true, run.failure
 	}

@@ -67,7 +67,7 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 			if out.Allowed {
 				t.Fatal("expected deny")
 			}
-			if out.Code.String() != tc.wantCode && out.RejectCode != tc.wantCode {
+			if out.Code.String() != tc.wantCode && out.RejectCode.String() != tc.wantCode {
 				t.Fatalf("code = %q reject = %q want %q", out.Code, out.RejectCode, tc.wantCode)
 			}
 			if tc.wantPhase != "" && out.PhaseRequired != tc.wantPhase {

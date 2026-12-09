@@ -123,10 +123,10 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 				t.Fatal("expected deny")
 			}
 			code := out.RejectCode
-			if code == "" {
-				code = out.Code.String()
+			if code.IsZero() {
+				code = out.Code
 			}
-			if code != sc.wantCode {
+			if code.String() != sc.wantCode {
 				t.Fatalf("code = %q want %q", code, sc.wantCode)
 			}
 			if sc.wantPhase != "" && out.PhaseRequired != sc.wantPhase {
@@ -211,7 +211,7 @@ type specOutcomeView struct {
 	out rules.RuleOutcome
 }
 
-func (v specOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.out.RejectCode) }
+func (v specOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.out.RejectCode.String()) }
 func (v specOutcomeView) GetPhaseRequired() string { return strings.TrimSpace(v.out.PhaseRequired) }
 func (v specOutcomeView) GetPhaseRequiredName() string {
 	return strings.TrimSpace(v.out.PhaseRequiredName)

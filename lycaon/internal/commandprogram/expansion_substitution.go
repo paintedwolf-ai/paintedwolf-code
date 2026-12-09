@@ -56,7 +56,7 @@ func (e *WordExpander) substitute(ctx context.Context, r *expansionRun, part com
 	if err != nil {
 		return "", &SubstitutionError{Node: part.ID, Span: part.Span, Result: result, Cause: err}
 	}
-	if result.Terminal != toolcontract.ProducerCompleted || !(result.StopCode).IsZero() {
+	if result.Terminal != toolcontract.ProducerCompleted || !result.StopCode.IsZero() {
 		return "", &SubstitutionError{Node: part.ID, Span: part.Span, Result: result}
 	}
 	text := output.trimmed()

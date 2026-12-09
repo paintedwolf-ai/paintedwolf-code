@@ -55,7 +55,7 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 	uncited["coverage"] = securityCoverageFixture(t, h, ctx, run.ID)
 	out, err := h.Workflows.Manager.Verdicts.RecordReviewLoopVerdict(ctx, sess.ID, uncited, nil, nil)
 	testutil.FailErr(t, "RecordReviewLoopVerdict uncited claims", err)
-	if out.Valid || (out.GroundingCode).IsZero() {
+	if out.Valid || out.GroundingCode.IsZero() {
 		t.Fatalf("unresolved coverage citations outcome = %+v, want grounding refusal", out)
 	}
 

@@ -385,7 +385,7 @@ func TestEvaluateVerdictGroundingHostAssemblesMissingCitations(t *testing.T) {
 	}}}, nil)
 	eval, err := mgr.Coordinator.Closeout.EvaluateVerdictGrounding(ctx, parent.ID, nil, nil, []string{"skeptic"})
 	testutil.FailErr(t, "evaluate verdict grounding", err)
-	if !(eval.Code).IsZero() || eval.Grounding == nil {
+	if !eval.Code.IsZero() || eval.Grounding == nil {
 		t.Fatalf("evaluation = %+v want accepted grounding", eval)
 	}
 	if !eval.Grounding.HostAssembled || !eval.Grounding.Traced {

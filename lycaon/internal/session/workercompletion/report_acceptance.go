@@ -18,7 +18,7 @@ func AcceptWorkerReport(ctx context.Context, jobID string, input WorkerSummaryEv
 	if err != nil {
 		return nil, err
 	}
-	if !(evaluated.HintCode).IsZero() {
+	if !evaluated.HintCode.IsZero() {
 		text, err := evaluated.FormatFeedback(ctx, input.Hints)
 		if err != nil {
 			return nil, err

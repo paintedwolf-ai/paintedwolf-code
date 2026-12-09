@@ -157,7 +157,7 @@ func (m *Service) FormatDoomLoopReject(ctx context.Context, sessionID, tool stri
 
 // EscalateRepeatedCode preserves the original rejection when no escalation matches.
 func (m *Service) EscalateRepeatedCode(ctx context.Context, sessionID, tool string, original *guidance.Refusal, total int) *guidance.Refusal {
-	if m == nil || total <= 0 || original == nil || (original.Code()).IsZero() {
+	if m == nil || total <= 0 || original == nil || original.Code().IsZero() {
 		return nil
 	}
 	var sess *api.Session

@@ -291,10 +291,10 @@ func TestCredentialAdvisoriesDistinguishWeakAndOtherLiterals(t *testing.T) {
 			if !facts.Succeeded() {
 				t.Fatalf("advisory changed outcome: %#v", facts)
 			}
-			if !(tc.code).IsZero() && !facts.HasCode(tc.code) {
+			if !tc.code.IsZero() && !facts.HasCode(tc.code) {
 				t.Fatalf("missing %s: %s", tc.code, output)
 			}
-			if (tc.code).IsZero() && len(facts.Codes) > 0 {
+			if tc.code.IsZero() && len(facts.Codes) > 0 {
 				t.Fatalf("reference caused feedback: %#v", facts)
 			}
 		})

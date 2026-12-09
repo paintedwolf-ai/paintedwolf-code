@@ -44,7 +44,7 @@ func TestProfileDenialLeavesInvokeAsTypedReject(t *testing.T) {
 	if !rendered {
 		t.Fatalf("profile denial did not leave the executor as a rendered refusal: %#v", err)
 	}
-	if (refusal.Code()).IsZero() {
+	if refusal.Code().IsZero() {
 		t.Fatalf("rendered refusal carries no Code: %q", refusal.Body)
 	}
 	reject := toolrejection.AsToolReject(err)

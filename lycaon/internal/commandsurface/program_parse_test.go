@@ -90,7 +90,7 @@ func TestWholeUnitRefusesMalformedOrExcludedLaterSyntax(t *testing.T) {
 			if p != nil || !errors.As(err, &diagnostic) {
 				t.Fatalf("program=%#v error=%v", p, err)
 			}
-			if (diagnostic.Code).IsZero() || diagnostic.Span.Line < 1 {
+			if diagnostic.Code.IsZero() || diagnostic.Span.Line < 1 {
 				t.Fatalf("missing typed diagnosis: %#v", diagnostic)
 			}
 		})

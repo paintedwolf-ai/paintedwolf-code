@@ -22,7 +22,7 @@ func TestStructuralIntelligenceStructuralHintsPointAtStructuralTools(t *testing.
 		sourceview.LanguageUnknown("a.go", "not-a-grammar"),
 	} {
 		var reject *toolrejection.ToolReject
-		if !errors.As(rejectErr, &reject) || (reject.Code).IsZero() {
+		if !errors.As(rejectErr, &reject) || reject.Code.IsZero() {
 			t.Fatalf("structural reject = %T %v, want a coded tool reject", rejectErr, rejectErr)
 		}
 		entry, ok := cfg.HintCodes[reject.Code.String()]

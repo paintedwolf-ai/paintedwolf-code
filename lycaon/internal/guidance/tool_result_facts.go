@@ -72,7 +72,7 @@ func (f ToolResultFacts) Succeeded() bool {
 func (f ToolResultFacts) UnstatedNonSuccess() bool {
 	switch f.Resolution() {
 	case api.ToolResultOutcomeError, api.ToolResultOutcomeRejected:
-		return (f.PrimaryCode()).IsZero()
+		return f.PrimaryCode().IsZero()
 	default:
 		return false
 	}
@@ -88,8 +88,8 @@ func (f ToolResultFacts) PrimaryCode() policycode.Code {
 
 // HasCode reports whether code was already raised against this result.
 func (f ToolResultFacts) HasCode(code policycode.Code) bool {
-	code = code
-	if (code).IsZero() {
+
+	if code.IsZero() {
 		return false
 	}
 	for _, existing := range f.Codes {
@@ -110,8 +110,8 @@ func (f ToolResultFacts) WithCode(code policycode.Code) ToolResultFacts {
 
 // WithFeedback raises one code with its details and subject.
 func (f ToolResultFacts) WithFeedback(code policycode.Code, details map[string]any, subject *api.FeedbackSubject) ToolResultFacts {
-	code = code
-	if (code).IsZero() {
+
+	if code.IsZero() {
 		return f
 	}
 	if len(details) == 0 {

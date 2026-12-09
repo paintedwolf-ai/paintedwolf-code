@@ -174,8 +174,8 @@ func HostRefusal(err error) error {
 
 // FormatDecisionReject formats an OAR Decision code with template data.
 func FormatDecisionReject(code policycode.Code, data map[string]any, formatter *guidance.StaticRejectFormatter) error {
-	code = code
-	if (code).IsZero() {
+
+	if code.IsZero() {
 		return fmt.Errorf("tool rejected")
 	}
 	if data == nil {
@@ -190,8 +190,8 @@ func RenderReject(rej *ToolReject, formatter *guidance.StaticRejectFormatter) er
 	if rej == nil {
 		return nil
 	}
-	code := strings.TrimSpace(rej.Code.String())
-	if code == "" {
+	code := rej.Code
+	if code.IsZero() {
 		return rej
 	}
 	return RenderRejectBlock(code, rej.Data, rej, formatter)

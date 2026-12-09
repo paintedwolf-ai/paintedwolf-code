@@ -16,7 +16,7 @@ func PolicyBlockReject(decision *platform.PolicyDecision, tool, profileID string
 		code = decision.RejectCode
 		data = decision.RejectData
 	}
-	if (code).IsZero() {
+	if code.IsZero() {
 		code = policycode.ToolProfileDenied
 	}
 	if data == nil {

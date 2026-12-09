@@ -19,8 +19,8 @@ func newEnrichAccumulator(body string, raised ToolResultFacts) *enrichAccumulato
 
 // raise records a banner. Empty msg falls back to the code.
 func (a *enrichAccumulator) raise(code policycode.Code, msg string) bool {
-	code = code
-	if (code).IsZero() {
+
+	if code.IsZero() {
 		return false
 	}
 	if a.facts.HasCode(code) {

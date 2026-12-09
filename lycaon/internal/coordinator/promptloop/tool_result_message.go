@@ -208,7 +208,7 @@ func (l *toolInvocations) truncateToolResultForSession(
 	} else {
 		out = tooloutput.WireSpillToolOutput(ctx, hostDataDir, screened, maxBytes, maxSpillBytes)
 	}
-	if !(out.RejectCode).IsZero() {
+	if !out.RejectCode.IsZero() {
 		rejectData := out.RejectData
 		if out.RejectCode.String() == policycode.ToolOutputSpillCapExceeded.String() {
 			rejectData = tooloutput.EnrichSpillCapReject(tool, projection.args, durableContent, maxSpillBytes)

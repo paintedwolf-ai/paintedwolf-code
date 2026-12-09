@@ -65,7 +65,7 @@ func retainDiffHunks(ctx context.Context, hostDir string, file *git.DiffToolEntr
 }
 
 func gitSpillReject(out tooloutput.WireSpillOutcome) *toolrejection.ToolReject {
-	if !(out.RejectCode).IsZero() {
+	if !out.RejectCode.IsZero() {
 		return &toolrejection.ToolReject{Code: out.RejectCode, Data: out.RejectData}
 	}
 	return &toolrejection.ToolReject{Code: policycode.ToolOutputSpillUnavailable, Data: map[string]any{

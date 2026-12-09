@@ -60,7 +60,7 @@ func TestPromptLoop_SpecDenyToolMessageShape(t *testing.T) {
 		Rules: richDenyRules{out: &rules.RuleOutcome{
 			Allowed:           false,
 			Code:              policycode.SpecPostureDelegationForbidden,
-			RejectCode:        "SPEC_POSTURE_DELEGATION_FORBIDDEN",
+			RejectCode:        policycode.SpecPostureDelegationForbidden,
 			PhaseRequired:     "1",
 			PhaseRequiredName: "Research depth (stub plan file)",
 			MinRequired:       "complete the plan workflow before delegation tools",

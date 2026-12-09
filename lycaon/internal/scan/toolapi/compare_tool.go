@@ -21,7 +21,7 @@ func FormatCompareReject(err error, formatter *guidance.StaticRejectFormatter) e
 		return nil
 	}
 	var reject *scanbase.CompareReject
-	if !errors.As(err, &reject) || reject == nil || (reject.Code).IsZero() {
+	if !errors.As(err, &reject) || reject == nil || reject.Code.IsZero() {
 		return err
 	}
 	return toolrejection.FormatDecisionReject(reject.Code, reject.Data, formatter)

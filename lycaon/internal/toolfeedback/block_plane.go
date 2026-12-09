@@ -140,7 +140,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	}
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)
 	if err != nil {
-		if (gc.ObservedRejectCode).IsZero() {
+		if gc.ObservedRejectCode.IsZero() {
 			return err
 		}
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
@@ -148,7 +148,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	if res == nil || !res.Enforced || res.Decision == nil {
 		return nil
 	}
-	if !(gc.ObservedRejectCode).IsZero() && res.Decision.Code.String() != gc.ObservedRejectCode.String() {
+	if !gc.ObservedRejectCode.IsZero() && res.Decision.Code.String() != gc.ObservedRejectCode.String() {
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
 	}
 	if res.Decision.Effect != oar.EffectBlock {
@@ -162,7 +162,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	}
 	rendered, rerr := bp.Renderer.Render(ctx, oar.StageFromAnchor(anchor), res.Decision)
 	if rerr != nil {
-		if (gc.ObservedRejectCode).IsZero() {
+		if gc.ObservedRejectCode.IsZero() {
 			return rerr
 		}
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
@@ -181,7 +181,7 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	if gc == nil || tr == nil {
 		return
 	}
-	code := strings.TrimSpace(tr.Code.String())
+	code := tr.Code
 	gc.ObservedRejectCode = code
 	if tr.CapabilityContract != nil {
 		snapshot := *tr.CapabilityContract
@@ -189,18 +189,18 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	}
 	// [OAR-FACT-10] A handler or host-state failure is not an argument check.
 	if tr.ArgumentValidation {
-		gc.Invocation.ArgValidationErrors = AppendUnique(gc.Invocation.ArgValidationErrors, code)
+		gc.Invocation.ArgValidationErrors = AppendUnique(gc.Invocation.ArgValidationErrors, code.String())
 		gc.Invocation.ArgValidationReason, _ = tr.Data["reason"].(string)
 		gc.Invocation.ArgValidationField, _ = tr.Data["field"].(string)
 	}
-	if code != "" {
-		gc.PutRejectData(code, tr.Data)
+	if !code.IsZero() {
+		gc.PutRejectData(code.String(), tr.Data)
 		if gc.Invocation.Tool == "command" && stringFromMap(gc.ObservationData, "command") == "" {
 			if stage := stringFromMap(tr.Data, "stopped_operation"); stage != "" {
 				gc.ObservationData["command"] = stage
 			}
 		}
-		if code == policycode.ToolCommandOperation.String() {
+		if code == policycode.ToolCommandOperation {
 			gc.ObserveCommandOperationReach()
 		}
 	}
@@ -220,7 +220,7 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 				gc.PutRejectData(policycode.McpCallFailed.String(), shared)
 			} else {
 				// A host refusal keeps its own decision, details, and recovery.
-				gc.PutRejectData(code, shared)
+				gc.PutRejectData(code.String(), shared)
 			}
 		}
 	}
@@ -230,12 +230,12 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	}
 	applyObservationToken(gc, obs)
 	switch code {
-	case policycode.CommandNotArgv.String():
+	case policycode.CommandNotArgv:
 		gc.Invocation.CommandNotArgv = true
 		gc.Rejection.PolicyDenied = true
-	case policycode.ToolProfileDenied.String(), policycode.CoordinatorToolDenied.String():
+	case policycode.ToolProfileDenied, policycode.CoordinatorToolDenied:
 		gc.Rejection.PolicyDenied = true
-	case policycode.WriteScopeDenied.String(), policycode.CoordinatorReadOutsideScope.String(), policycode.CoordinatorInvestigateDeniedPath.String():
+	case policycode.WriteScopeDenied, policycode.CoordinatorReadOutsideScope, policycode.CoordinatorInvestigateDeniedPath:
 		gc.Access.PathOutsideScope = true
 		gc.Rejection.PolicyDenied = true
 	}

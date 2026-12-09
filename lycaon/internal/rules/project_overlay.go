@@ -286,7 +286,7 @@ func normalizeProjectRules(cfg ProjectRules) ProjectRules {
 	out := make([]RuleDefinition, 0, len(cfg.Rules))
 	for _, r := range cfg.Rules {
 		r.When = strings.TrimSpace(r.When)
-		r.Code = r.Code
+
 		r.Message = strings.TrimSpace(r.Message)
 		r.PhaseRequired = strings.TrimSpace(r.PhaseRequired)
 		out = append(out, r)
@@ -327,7 +327,7 @@ func validateProjectRules(reg *conditions.ConditionRegistry, defs []RuleDefiniti
 		if def.When == "" {
 			return fmt.Errorf("rule %d: when is required", i)
 		}
-		if (def.Code).IsZero() {
+		if def.Code.IsZero() {
 			return fmt.Errorf("rule %d: code is required", i)
 		}
 		if err := ValidateWhenExpr(reg, def.When); err != nil {

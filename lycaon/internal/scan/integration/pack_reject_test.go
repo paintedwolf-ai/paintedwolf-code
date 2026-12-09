@@ -58,7 +58,7 @@ func TestScanRefusalsRetainCodeAndDetailsWithoutFormatter(t *testing.T) {
 		scantoolapi.FormatCompareReject(&scan.CompareReject{Code: "SCAN_COMPARE_TOO_LARGE", Data: map[string]any{"count": 7}}, nil),
 	} {
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || (reject.Code).IsZero() || reject.Data["count"] != 7 {
+		if !errors.As(err, &reject) || reject.Code.IsZero() || reject.Data["count"] != 7 {
 			t.Fatalf("lost structured scan refusal: %#v / %v", reject, err)
 		}
 	}

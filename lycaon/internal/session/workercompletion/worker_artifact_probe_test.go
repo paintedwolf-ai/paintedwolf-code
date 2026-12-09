@@ -67,7 +67,7 @@ func TestEvaluateWorkerSummaryUndeterminedWorkspaceProbeDoesNotClaimNoArtifact(t
 	if eval.Status != "complete" {
 		t.Fatalf("status = %q want complete: an undetermined probe must not reject (eval = %+v)", eval.Status, eval)
 	}
-	if !(eval.HintCode).IsZero() {
+	if !eval.HintCode.IsZero() {
 		t.Fatalf("hint code = %q want empty", eval.HintCode)
 	}
 	check := artifactCheck(t, eval.Grounding)

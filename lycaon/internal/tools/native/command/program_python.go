@@ -180,7 +180,7 @@ func runManagedPython(
 			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, werr
 		}
 	}
-	if !(resp.StopCode).IsZero() {
+	if !resp.StopCode.IsZero() {
 		facts := map[string]any{
 			"python_guest":        true,
 			"python_http_request": resp.HTTPRequest,

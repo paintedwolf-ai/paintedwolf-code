@@ -83,7 +83,7 @@ func TestOutputSpillRefusalReturnsObservationWithoutClaimingASpill(t *testing.T)
 	if got.reject == nil || got.reject.Code != policycode.ToolOutputSpillCapExceeded {
 		t.Fatalf("spill observation = %+v", got)
 	}
-	if got.content != "" || got.limit.Spilled || !(got.facts.PrimaryCode()).IsZero() {
+	if got.content != "" || got.limit.Spilled || !got.facts.PrimaryCode().IsZero() {
 		t.Fatalf("unadmitted spill claimed delivery before occurrence evaluation: %+v", got)
 	}
 }
