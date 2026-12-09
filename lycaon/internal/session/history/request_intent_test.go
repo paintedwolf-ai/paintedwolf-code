@@ -140,7 +140,7 @@ func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t
 			break
 		}
 	}
-	wantSignal := fmt.Sprintf("history-omission:41:%d", wantThrough)
+	wantSignal := formatOmissionSignal(41, wantThrough)
 	if loaded[noticeIdx].HostSignalID != wantSignal {
 		t.Fatalf("HostSignalID = %q, want %q", loaded[noticeIdx].HostSignalID, wantSignal)
 	}

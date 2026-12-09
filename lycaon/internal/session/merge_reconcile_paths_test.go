@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -65,7 +66,7 @@ func requireCatalogDecision(t *testing.T, anchor string, gc *oar.GuardContext, c
 	result, err := sessionTestOARPipeline(t).EvaluateBlock(context.Background(), anchor, gc)
 	testutil.FailErr(t, "evaluate stock catalog", err)
 	got := ""
-	if result != nil && result.Decision != nil && result.Decision.Effect == oar.EffectBlock {
+	if result != nil && result.Decision != nil && result.Decision.Effect == oarcore.EffectBlock {
 		got = result.Decision.Code
 	}
 	if got != code {
@@ -138,7 +139,7 @@ func TestCatalogGroundingVerdictsDoNotOverlap(t *testing.T) {
 		gc.PutRejectData(code, map[string]any{"grounding_verdict": code, "leg_id": "fixture-leg", "worker": worker, gapFact: true})
 		result, err := sessionTestOARPipeline(t).EvaluateBlock(t.Context(), oar.AnchorCoordinatorCloseoutCheck, gc)
 		testutil.FailErr(t, "evaluate grounding refusal", err)
-		if result.Decision == nil || result.Decision.Code != code || result.Decision.Effect != oar.EffectBlock || result.Decision.Copy == nil {
+		if result.Decision == nil || result.Decision.Code != code || result.Decision.Effect != oarcore.EffectBlock || result.Decision.Copy == nil {
 			t.Fatalf("closeout decision = %+v", result.Decision)
 		}
 		return result.Decision.Copy["cause"]
@@ -151,7 +152,7 @@ func TestCatalogGroundingVerdictsDoNotOverlap(t *testing.T) {
 				grounding.ObserveVerdict(gc, grounding.GroundingVerdict{Code: code, LegID: "fixture-leg"})
 				result, err := sessionTestOARPipeline(t).EvaluateBlock(t.Context(), oar.AnchorCoordinatorPostTurn, gc)
 				testutil.FailErr(t, "evaluate escalation notice", err)
-				if result.Decision == nil || result.Decision.Effect != oar.EffectNudge || result.Decision.Code != code {
+				if result.Decision == nil || result.Decision.Effect != oarcore.EffectNudge || result.Decision.Code != code {
 					t.Fatalf("post-turn advisory = %+v", result.Decision)
 				}
 			} else {
