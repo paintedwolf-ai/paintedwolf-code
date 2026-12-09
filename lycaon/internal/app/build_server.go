@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/attention"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/commandinvoke"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/destconfig"
@@ -348,8 +349,13 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	deps.Source.EditorDocuments = editorDocuments
+	presenceClock := commandprogram.SystemClock()
+	if b.startup.cfg.TestPresenceClock != nil {
+		presenceClock = b.startup.cfg.TestPresenceClock
+	}
+	editorDocuments.SetPresenceClock(presenceClock)
 	// Disconnected windows leave presence after a bounded reconnect grace.
-	deps.Source.EditorClients = editordoc.NewClientLiveness(editordoc.PresenceGrace, func(clientID string) {
+	deps.Source.EditorClients = editordoc.NewClientLiveness(editordoc.PresenceGrace, presenceClock, func(clientID string) {
 		editorDocuments.DisconnectClient(context.Background(), clientID)
 	})
 	// A file the person has open is the document, for reads and writes alike.
