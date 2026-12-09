@@ -29,18 +29,11 @@ export type WorklogPanelProps = {
   onClose: () => void;
 };
 
-const WORKLOG_SECTIONS = [
-  "progress",
-  "approvals",
-  "findings",
-  "reservations",
-] as const;
-
 function progressStateLabel(state: string): string {
   return state === "na" ? "Not applicable" : formatSentenceCase(state);
 }
 
-type WorklogSectionKey = (typeof WORKLOG_SECTIONS)[number];
+type WorklogSectionKey = "progress" | "approvals" | "findings" | "reservations";
 
 export function WorklogPanel(props: WorklogPanelProps) {
   const findings = () => valueOf(props.findings)?.findings ?? [];
@@ -53,11 +46,7 @@ export function WorklogPanel(props: WorklogPanelProps) {
   let paneEl: HTMLDivElement | undefined;
 
   const selectSection = (key: WorklogSectionKey) => {
-    void pinDrawerTranscriptSection({
-      pane: paneEl,
-      sectionKey: key,
-      sectionIndex: WORKLOG_SECTIONS.indexOf(key),
-    });
+    void pinDrawerTranscriptSection(paneEl, key);
   };
 
   return (

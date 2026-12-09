@@ -10533,11 +10533,13 @@ type WorkerHistoryRound struct {
 	ShelveReason        string                  `json:"shelve_reason,omitempty"`
 	CheckpointID        string                  `json:"checkpoint_id,omitempty"`
 	ReviewOf            string                  `json:"review_of,omitempty"`
-	Result              *WorkerResult           `json:"result,omitempty"`
-	Failure             *WorkerFailure          `json:"failure,omitempty"`
-	WorkerSummary       *WorkerSummaryMeta      `json:"worker_summary,omitempty"`
-	CreatedAt           string                  `json:"created_at"`
-	SettledAt           string                  `json:"settled_at,omitempty"`
+	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+	Brief         string             `json:"brief,omitempty"`
+	Result        *WorkerResult      `json:"result,omitempty"`
+	Failure       *WorkerFailure     `json:"failure,omitempty"`
+	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
+	CreatedAt     string             `json:"created_at"`
+	SettledAt     string             `json:"settled_at,omitempty"`
 }
 
 // WorkerJobChangedFile One overlay-modified file, addressed by root.

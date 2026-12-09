@@ -1,9 +1,5 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
-import type {
-  WorkerHistoryRound,
-  WorkerSummaryMeta,
-  WorkerTask,
-} from "../../api/types.ts";
+import type { WorkerHistoryRound, WorkerTask } from "../../api/types.ts";
 import {
   basenameOfPath,
   type ResolveProjectRoot,
@@ -15,7 +11,8 @@ import {
 } from "../../chat/composer/add-to-chat.ts";
 import type { ChatDestination } from "../../chat/composer/shared-composer-document.ts";
 import { workerShowsAcceptedBranchEdits } from "../../chat/worker/worker-branch-model.ts";
-import { workerReviewedResultHandle } from "../../chat/worker/worker-evidence-model.ts";
+import { workerRoundReviewedHandle } from "../../chat/worker/worker-evidence-model.ts";
+import { matchesWorkerIdentity, workerJobRef } from "../../chat/worker/worker-identity.ts";
 import { copyTextToClipboard } from "../../utils/clipboard.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
@@ -28,11 +25,8 @@ type ChangedPathEntry = {
   basename: string;
 };
 
-function collectChangedPaths(
-  worker: WorkerTask,
-  selectedRound: WorkerHistoryRound | undefined,
-  isLatestRound: boolean,
-): string[] {
+/** The round's own changed paths; the drawer's job also contributes its live and settled paths. */
+function collectChangedPaths(worker: WorkerTask, round: WorkerHistoryRound, isDrawerJob: boolean): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   const pushAll = (items?: readonly string[]) => {
@@ -44,11 +38,9 @@ function collectChangedPaths(
       out.push(trimmed);
     }
   };
-  if (selectedRound) {
-    pushAll(selectedRound.result?.change_report?.changed_paths);
-    pushAll(selectedRound.result?.completion_report?.files_modified);
-  }
-  if (!selectedRound || isLatestRound) {
+  pushAll(round.result?.change_report?.changed_paths);
+  pushAll(round.result?.completion_report?.files_modified);
+  if (isDrawerJob) {
     pushAll(worker.touched_paths);
     pushAll(worker.result?.change_report?.changed_paths);
     pushAll(worker.result?.completion_report?.files_modified);
@@ -69,28 +61,21 @@ function resolveChangedPathEntry(
 
 type Props = {
   worker: WorkerTask;
-  rounds: readonly WorkerHistoryRound[];
-  selectedRound?: WorkerHistoryRound;
-  onSelectRound: (ordinal: number) => void;
-  summaryMeta?: WorkerSummaryMeta;
+  round: WorkerHistoryRound;
   hasEvidence: boolean;
-  onOpenEvidence: () => void;
+  onOpenEvidence: (round: WorkerHistoryRound) => void;
   rootRefs?: readonly ResolveProjectRoot[];
   chatDestination?: ChatDestination;
 };
 
-/** Selected-round controls, summary, changed-path actions, and reviewer subject checkpoint. */
-export function WorkerRoundActions(props: Props) {
+/** One History round's actions: its job, evidence, reviewed checkpoint, workspace and changed paths. */
+export function WorkerRoundEntryActions(props: Props) {
   const [reviewedCheckpointOpen, setReviewedCheckpointOpen] = createSignal(false);
 
-  const selectedJobId = () =>
-    props.selectedRound?.worker_id?.trim() || props.worker.id.trim();
+  const jobId = () => props.round.worker_id.trim();
 
-  const latestOrdinal = () =>
-    props.rounds[props.rounds.length - 1]?.ordinal ?? props.worker.round;
-
-  const isLatestRound = () =>
-    !props.selectedRound || props.selectedRound.ordinal === latestOrdinal();
+  // The live worker row describes one job; its round is found by job ID.
+  const isDrawerJob = () => matchesWorkerIdentity(props.worker, workerJobRef(jobId()));
 
   const projectId = () => props.worker.project_id?.trim() || "";
 
@@ -99,6 +84,8 @@ export function WorkerRoundActions(props: Props) {
 
   const primaryRoot = () =>
     props.rootRefs?.find((root) => root.is_primary) ?? props.rootRefs?.[0];
+
+  const reviewedHandle = () => workerRoundReviewedHandle(props.round, props.worker);
 
   const showInFiles = () => {
     const pid = projectId();
@@ -116,51 +103,30 @@ export function WorkerRoundActions(props: Props) {
     openFilesSurface({ kind: "stage", projectId: pid });
   };
 
+  // The workspace is bound to the live job, so only its round reveals it.
   const canShowInFiles = () =>
-    Boolean(projectId()) && (hasPrivateWorkspace() || (!reviewedHandle() && primaryRoot()));
+    isDrawerJob() &&
+    Boolean(projectId()) &&
+    (hasPrivateWorkspace() || (!reviewedHandle() && primaryRoot()));
 
-  const isPromoted = () => {
-    if (props.selectedRound?.result_disposition === "landed") return true;
-    return isLatestRound() && workerShowsAcceptedBranchEdits(props.worker);
-  };
-
-  const reviewedHandle = () =>
-    props.selectedRound?.review_of?.trim() ||
-    workerReviewedResultHandle(props.summaryMeta, props.worker);
-
-  const selectedSummaryText = () =>
-    props.summaryMeta?.envelope?.trim() ||
-    props.selectedRound?.result?.summary?.trim() ||
-    props.selectedRound?.failure?.message?.trim() ||
-    "";
+  const isPromoted = () =>
+    props.round.result_disposition === "landed" ||
+    (isDrawerJob() && workerShowsAcceptedBranchEdits(props.worker));
 
   const changedPaths = createMemo<ChangedPathEntry[]>(() => {
-    const raw = collectChangedPaths(props.worker, props.selectedRound, isLatestRound());
+    const raw = collectChangedPaths(props.worker, props.round, isDrawerJob());
     const refs = props.rootRefs ?? [];
     return raw.map((p) => resolveChangedPathEntry(p, refs));
   });
 
   return (
-    <div class="den-worker-round-actions" data-testid="worker-round-actions">
-      <Show when={props.rounds.length > 0}>
-        <div class="den-worker-round-selector" role="group" aria-label="Worker rounds">
-          <For each={props.rounds}>
-            {(round) => (
-              <button
-                type="button"
-                class="den-worker-history-action"
-                data-testid={`worker-round-select-${round.ordinal}`}
-                aria-pressed={props.selectedRound?.ordinal === round.ordinal ? "true" : "false"}
-                onClick={() => props.onSelectRound(round.ordinal)}
-              >
-                Round {round.ordinal}
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
-
-      <div class="den-worker-detail-toolbar">
+    <>
+      <div
+        class="den-worker-round-actions"
+        role="group"
+        aria-label={`Round ${props.round.ordinal} actions`}
+        data-testid="worker-round-actions"
+      >
         <Show when={canShowInFiles()}>
           <Show when={!hasPrivateWorkspace()}>
             <span class="den-worker-detail-scope" data-testid="worker-detail-uses-project-files">
@@ -176,13 +142,13 @@ export function WorkerRoundActions(props: Props) {
             Show in Files
           </button>
         </Show>
-        <Show when={selectedJobId()}>
-          {(jobId) => (
+        <Show when={jobId()}>
+          {(id) => (
             <button
               type="button"
               class="den-worker-history-action"
               data-testid="worker-detail-copy-job-id"
-              onClick={() => void copyTextToClipboard(jobId())}
+              onClick={() => void copyTextToClipboard(id())}
             >
               Copy job ID
             </button>
@@ -193,7 +159,7 @@ export function WorkerRoundActions(props: Props) {
             type="button"
             class="den-worker-history-action"
             data-testid="worker-detail-open-evidence"
-            onClick={() => props.onOpenEvidence()}
+            onClick={() => props.onOpenEvidence(props.round)}
           >
             Open evidence
           </button>
@@ -213,14 +179,6 @@ export function WorkerRoundActions(props: Props) {
           )}
         </Show>
       </div>
-
-      <Show when={selectedSummaryText()}>
-        {(text) => (
-          <p class="den-worker-history-body" data-testid="worker-selected-round-summary">
-            {text()}
-          </p>
-        )}
-      </Show>
 
       <Show when={reviewedHandle() && reviewedCheckpointOpen()}>
         <WorkerSummarySection
@@ -295,6 +253,6 @@ export function WorkerRoundActions(props: Props) {
           </ul>
         </section>
       </Show>
-    </div>
+    </>
   );
 }

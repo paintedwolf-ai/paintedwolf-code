@@ -498,11 +498,6 @@ function taskDispatchCallForToolMessage(
   return taskDispatchCallForWorker(messages, jobId);
 }
 
-/** Worker assignment title for the panel. */
-export function workerDispatchBrief(worker: WorkerTask): string {
-  return worker.brief?.trim() ?? "";
-}
-
 export type WorkerDispatchParamRow = { label: string; value: string };
 
 /** Labeled dispatch args for the worker panel. */

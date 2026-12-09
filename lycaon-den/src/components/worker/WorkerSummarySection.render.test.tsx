@@ -78,9 +78,8 @@ describe("WorkerSummarySection render", () => {
         throw new Error("unused");
       },
     }));
-    const onPresence = vi.fn();
     const pendingView = render(() => (
-      <WorkerSummarySection worker={() => finishedWorker} onSelect={vi.fn()} onPresence={onPresence} />
+      <WorkerSummarySection worker={() => finishedWorker} onSelect={vi.fn()} />
     ));
     const blocks = () => [...screen.getByTestId("worker-summary").querySelectorAll<HTMLElement>("[data-section]")]
       .map((block) => [block.dataset.section, block.dataset.state ?? block.dataset.source]);
@@ -94,7 +93,6 @@ describe("WorkerSummarySection render", () => {
       target_ref: { result_handle: RESULT_HANDLE },
       trigger: "automatic",
     });
-    expect(onPresence).toHaveBeenCalledWith(true);
     pendingView.unmount();
 
     resetBriefingLiveForTests();
@@ -121,7 +119,7 @@ describe("WorkerSummarySection render", () => {
         throw new Error("unused");
       },
     }));
-    render(() => <WorkerSummarySection worker={() => finishedWorker} onSelect={vi.fn()} onPresence={vi.fn()} />);
+    render(() => <WorkerSummarySection worker={() => finishedWorker} onSelect={vi.fn()} />);
     clock.advance(BRIEFING_DEBOUNCE_MS);
     await waitFor(() => expect(blocks()).toEqual([
       ["Contribution", "summarizer"], ["Verification", "summarizer"], ["Remaining", "summarizer"],
@@ -160,7 +158,6 @@ describe("WorkerSummarySection render", () => {
       <WorkerSummarySection
         worker={() => ({ ...finishedWorker, result_handle: undefined })}
         onSelect={vi.fn()}
-        onPresence={vi.fn()}
       />
     ));
     clock.advance(BRIEFING_DEBOUNCE_MS);

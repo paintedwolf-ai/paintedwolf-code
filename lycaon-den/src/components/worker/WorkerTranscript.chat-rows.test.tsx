@@ -44,6 +44,9 @@ vi.mock("../transcript/activity-group/ActivityGroupCard.tsx", async () => ({
 vi.mock("../workflow/WorkflowFeedbackCard.tsx", async () => ({
   WorkflowFeedbackCard: await recorder<{ entryKey?: string }>("WorkflowFeedbackCard", (props) => props.entryKey),
 }));
+vi.mock("../transcript/MarkdownBody.tsx", () => ({
+  MarkdownBody: (props: { source: string }) => <div data-markdown-source={props.source} />,
+}));
 vi.mock("../citation/CitationEvidenceChicklet.tsx", async () => ({
   CitationEvidenceChicklet: await recorder<{ rowKey?: string }>("CitationEvidenceChicklet", (props) => props.rowKey),
 }));
@@ -73,7 +76,7 @@ const identity = () => [...new Set(drawn
 
 describe("the worker drawer's Activity section", () => {
   for (const { name, messages } of transcriptCatalog()) {
-    it(`draws ${name} with the chat's row components`, () => {
+    it(`draws ${name} with the chat's row components`, async () => {
       const items = project(messages);
       const chat = render(() => (
         <For each={items}>
@@ -87,24 +90,19 @@ describe("the worker drawer's Activity section", () => {
       chat.unmount();
       drawn.length = 0;
 
+      setLycaonClientForTest({
+        getWorkerHistory: vi.fn().mockResolvedValue({
+          worker_id: "rec-1", name: "implementer", agent_type: "implement", state: "delivered", brief: "Implement the change",
+          rounds: [{ ordinal: 1, worker_id: "job-1", brief: "Implement the change", created_at: AT }], messages: [],
+        }),
+      } as never);
       const appStore = createAppStore();
       appStore.actions.applyWorkerTranscriptRows("child-1", asWorkerChildSession(messages));
       render(() => <WorkerTranscript workerId="job-1" workers={[worker("job-1", 1)]} appStore={appStore} projectDir="/tmp/p" />);
       expect(inChat.length).toBeGreaterThan(0);
-      expect(identity()).toEqual(inChat);
+      await waitFor(() => expect(identity()).toEqual(inChat));
     });
   }
-
-  it("attributes the brief to the coordinator and shows the brief, not the row the model reads", () => {
-    const { messages } = transcriptCatalog()[0]!;
-    const appStore = createAppStore();
-    const child = asWorkerChildSession(messages).map((m) =>
-      m.kind === "worker_assignment" ? { ...m, content: "Host preamble the model reads" } : m);
-    appStore.actions.applyWorkerTranscriptRows("child-1", child);
-    render(() => <WorkerTranscript workerId="job-1" workers={[worker("job-1", 1)]} appStore={appStore} projectDir="/tmp/p" />);
-    const bubble = drawn.find((row) => row.component === "UserBubble")!;
-    expect(bubble.props).toMatchObject({ attribution: "Coordinator", content: worker("job-1", 1).brief });
-  });
 
   describe("a two-round worker", () => {
     const grounding = (handle: string): CitationGrounding => ({
@@ -126,9 +124,9 @@ describe("the worker drawer's Activity section", () => {
     ];
     const history = (reversed: boolean): WorkerHistoryResponse => {
       const rounds = [
-        { ordinal: 1, worker_id: "job-1", created_at: AT,
+        { ordinal: 1, worker_id: "job-1", brief: "Charter for the first round", created_at: AT,
           worker_summary: { worker_id: "job-1", agent_type: "implement", status: "complete" as const, envelope: "", grounding: grounding("one") } },
-        { ordinal: 2, worker_id: "job-2", instruction_first_seq: 4, instruction_last_seq: 4, created_at: AT,
+        { ordinal: 2, worker_id: "job-2", brief: "Charter for the first round", instruction_first_seq: 4, instruction_last_seq: 4, created_at: AT,
           worker_summary: { worker_id: "job-2", agent_type: "implement", status: "complete" as const, envelope: "", grounding: grounding("two") } },
       ];
       const messages = [
@@ -136,10 +134,35 @@ describe("the worker drawer's Activity section", () => {
         { seq: 4, sender_role: "coordinator" as const, round_ordinal: 2, body: "Now cover the edge cases", delivered: true, created_at: AT },
       ];
       return {
-        worker_id: "rec-1", name: "implementer", agent_type: "implement", state: "delivered",
+        worker_id: "rec-1", name: "implementer", agent_type: "implement", state: "delivered", brief: "Charter for the first round",
         rounds: reversed ? rounds.reverse() : rounds, messages: reversed ? messages.reverse() : messages,
       };
     };
+
+    it("shows each round the brief it was given and Task the standing brief, never the row the model reads", async () => {
+      const original = "Goal:\nImplement the change\n\nDone when:\n- Tests pass";
+      const replaced = "Goal:\nImplement the change and its migration\n\nDone when:\n- Upgrade tests pass";
+      setLycaonClientForTest({
+        getWorkerHistory: vi.fn().mockResolvedValue({
+          worker_id: "rec-1", name: "implementer", agent_type: "implement", state: "delivered", brief: replaced,
+          rounds: [
+            { ordinal: 1, worker_id: "job-1", brief: original, created_at: AT },
+            { ordinal: 2, worker_id: "job-2", brief: replaced, created_at: AT },
+          ],
+          messages: [],
+        } satisfies WorkerHistoryResponse),
+      } as never);
+      const appStore = createAppStore();
+      appStore.actions.applyWorkerTranscriptRows("child-1", [...round("job-1"), ...round("job-2")]);
+      const view = render(() => (
+        <WorkerTranscript workerId="job-2" workers={[worker("job-1", 1), worker("job-2", 2)]} appStore={appStore} projectDir="/tmp/p" />
+      ));
+      const task = () => view.container.querySelector<HTMLElement>('[data-testid="worker-dispatch"] [data-markdown-source]');
+      await waitFor(() => expect(task()?.dataset.markdownSource).toBe(replaced));
+      const assignments = () => new Map(drawn.filter((r) => r.component === "UserBubble").map((r) => [r.key, r.props]));
+      await waitFor(() => expect(assignments().get("job-2-brief")).toMatchObject({ attribution: "Coordinator", content: replaced }));
+      expect(assignments().get("job-1-brief")).toMatchObject({ attribution: "Coordinator", content: original });
+    });
 
     for (const reversed of [false, true]) {
       it(`joins each answer and assignment to its own round by job ID (${reversed ? "reordered" : "in order"})`, async () => {
@@ -154,7 +177,7 @@ describe("the worker drawer's Activity section", () => {
         await waitFor(() => expect(evidence().get("job-2-answer")).toEqual(grounding("two")));
         expect(evidence().get("job-1-answer")).toEqual(grounding("one"));
         const assignments = new Map(drawn.filter((r) => r.component === "UserBubble").map((r) => [r.key, r.props.content]));
-        expect(assignments.get("job-1-brief")).toBe("Implement the change");
+        expect(assignments.get("job-1-brief")).toBe("Charter for the first round");
         expect(assignments.get("job-2-brief")).toBe("Now cover the edge cases");
         const answers = drawn.filter((r) => r.component === "AssistantChatTurn").map((r) => r.key);
         expect(new Set(answers)).toEqual(new Set(["job-1-answer", "job-2-answer"]));
