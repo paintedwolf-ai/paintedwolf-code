@@ -29095,6 +29095,9 @@ components:
         - message
       additionalProperties: false
       properties:
+        path:
+          type: string
+          description: Catalog file the diagnostic is about; `field` is relative to it. Absent for a request body.
         field:
           type: string
         code:
@@ -32559,6 +32562,7 @@ components:
         - approved
         - building
         - rejected
+        - unknown
     BlueprintMeta:
       x-go-generate: true
       type: object
@@ -32586,7 +32590,7 @@ components:
         status:
           $ref: '#/components/schemas/BlueprintTranscriptStatus'
         phase:
-          description: Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which.
+          description: Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. `unknown` is a run on a phase that declares no role, such as a run pinned to a workflow version from before roles were declared.
           $ref: '#/components/schemas/BlueprintCardPhase'
         phase_label:
           type: string
@@ -44141,6 +44145,7 @@ components:
         - session
     ContributionActionKind:
       type: string
+      description: What a contributed command does when invoked.
       enum:
         - editor_action
         - workflow_start
@@ -44308,6 +44313,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ContributionInteractionStep'
+    ContributionResultTreatment:
+      type: string
+      description: Where a successful command result goes.
+      enum:
+        - output
+        - discard
+        - effect
+        - receipt
     ContributionCommand:
       x-go-generate: true
       type: object
@@ -44373,12 +44386,8 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/ContributionInteraction'
         result_treatment:
-          type: string
-          enum:
-            - output
-            - discard
-            - effect
-            - receipt
+          x-go-type: string
+          $ref: '#/components/schemas/ContributionResultTreatment'
     ContributionMenu:
       x-go-generate: true
       type: object
@@ -44815,12 +44824,8 @@ components:
         action_ref:
           type: string
         result_treatment:
-          type: string
-          enum:
-            - output
-            - discard
-            - effect
-            - receipt
+          x-go-type: string
+          $ref: '#/components/schemas/ContributionResultTreatment'
     ContributionNote:
       x-go-generate: true
       type: object
