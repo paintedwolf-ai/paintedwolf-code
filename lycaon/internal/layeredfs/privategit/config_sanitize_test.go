@@ -95,6 +95,10 @@ func gitReadConfig(t *testing.T, text string) ([]listedEntry, bool) {
 func admitsListed(t *testing.T, allowed configAllowlist, key string) bool {
 	t.Helper()
 	first, last := strings.Index(key, "."), strings.LastIndex(key, ".")
+	if first < 0 {
+		// A variable outside any section.
+		return allowed.admits(configEntry{variable: key})
+	}
 	e := configEntry{section: key[:first], variable: key[last+1:], hasSubsection: first < last}
 	if first < last {
 		e.subsection = key[first+1 : last]

@@ -58,7 +58,8 @@ func parseGitConfig(raw []byte) ([]configEntry, error) {
 			base = name
 			continue
 		}
-		if !isASCIIAlpha(c) || base == "" {
+		// Git also reads a variable before any section header, as a key no lookup reaches.
+		if !isASCIIAlpha(c) {
 			return nil, ErrSourceConfigUnreadable
 		}
 		entry, ok := p.entry(base, c)
