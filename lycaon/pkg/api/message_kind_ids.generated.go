@@ -50,6 +50,10 @@ const (
 	// request_decision; workflow_feedback carries the question, the answer and who
 	// gave it.
 	MessageKindWorkerDecisionAnswer MessageKind = "worker_decision_answer"
+	// MessageKindCloseoutBlocked tags the host's notice that closeout waits on
+	// open requirements. HostSignalID carries the closeout code; content is that
+	// code's catalog message.
+	MessageKindCloseoutBlocked MessageKind = "closeout_blocked"
 )
 
 var allMessageKindValues = []MessageKind{
@@ -73,6 +77,7 @@ var allMessageKindValues = []MessageKind{
 	MessageKindUserContinuation,
 	MessageKindWorkerAssignment,
 	MessageKindWorkerDecisionAnswer,
+	MessageKindCloseoutBlocked,
 }
 
 // AllMessageKindValues returns every MessageKind in vocab order.
@@ -102,6 +107,7 @@ var messageKindExcludedFromModelHistory = map[MessageKind]bool{
 	MessageKindUserContinuation:          false,
 	MessageKindWorkerAssignment:          false,
 	MessageKindWorkerDecisionAnswer:      false,
+	MessageKindCloseoutBlocked:           true,
 }
 
 // ExcludedFromModelHistory reports whether rows of kind k stay out of model

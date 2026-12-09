@@ -25,3 +25,4 @@ components:
         - user_continuation
         - worker_assignment
         - worker_decision_answer
+        - closeout_blocked

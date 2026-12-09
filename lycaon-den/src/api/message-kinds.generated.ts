@@ -25,4 +25,45 @@ export const MESSAGE_KIND_MODEL_HISTORY: Readonly<Record<MessageKind, "included"
   "user_continuation": "included",
   "worker_assignment": "included",
   "worker_decision_answer": "included",
+  "closeout_blocked": "excluded",
+};
+
+/** What Den draws for rows of a kind: a transcript item kind, or hidden. */
+export type MessageKindPresentation =
+  | "assistant"
+  | "blueprint_card"
+  | "hidden"
+  | "host_notice"
+  | "index_warming"
+  | "progress_complete"
+  | "progress_update"
+  | "tool"
+  | "user"
+  | "workflow_boundary"
+  | "workflow_explain"
+  | "workflow_feedback";
+
+/** Each kind's declared Den presentation. */
+export const MESSAGE_KIND_DEN_PRESENTATION: Readonly<Record<MessageKind, MessageKindPresentation>> = {
+  "workflow_boundary": "workflow_boundary",
+  "progress_complete": "progress_complete",
+  "progress_update": "progress_update",
+  "workflow_feedback": "workflow_feedback",
+  "workflow_explain": "workflow_explain",
+  "draft": "assistant",
+  "index_warming": "index_warming",
+  "superseded": "tool",
+  "blueprint": "blueprint_card",
+  "agent_note": "assistant",
+  "completion_report": "assistant",
+  "iteration_cap_closeout": "assistant",
+  "host_kick": "hidden",
+  "coordinator_guidance": "hidden",
+  "host_nudge": "user",
+  "host_loop_wake": "hidden",
+  "host_secret_redaction_notice": "hidden",
+  "user_continuation": "user",
+  "worker_assignment": "user",
+  "worker_decision_answer": "workflow_feedback",
+  "closeout_blocked": "host_notice",
 };
