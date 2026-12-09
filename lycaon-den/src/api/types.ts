@@ -258,6 +258,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/workers/{job_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the worker workspace a job writes in
+         * @description Summary of the worker's own copy of the project that holds this job's
+         *     writes, for links that name only the job. Computed from database facts
+         *     and volume stats; takes no lease and rebuilds nothing. A job without
+         *     its own copy of the project (one that reads the shared project tree or
+         *     reviews a result) has no worker workspace.
+         */
+        get: operations["getWorkerJobWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/messages": {
         parameters: {
             query?: never;
@@ -20205,6 +20229,51 @@ export interface operations {
                 };
             };
             /** @description Worker workspace volume unavailable or transient acquisition failure */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkerJobWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+                /** @description Worker job in the session family. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job's worker workspace */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerWorkspaceDescriptor"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Session not found, or the job has no worker workspace in this session family (worker_workspace_not_found) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace facts are temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -409,6 +409,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string","required":true},
     {"name":"worker","type":"string","required":true,"minLength":1},
   ] },
+  getWorkerJobWorkspace: { method: "GET", path: "/v1/sessions/{id}/workers/{job_id}/workspace" },
   getWorkflowRun: { method: "GET", path: "/v1/workflow-runs/{id}" },
   getWorkflowRunReport: { method: "GET", path: "/v1/workflow-runs/{id}/report" },
   holdProjectManagedSecret: { method: "POST", path: "/v1/projects/{id}/secrets/{secret_id}/hold" },
@@ -1046,6 +1047,7 @@ export type OperationPathParameters = {
   getWebResearchSettings: Record<string, never>;
   getWorkerChanges: { id: string | number; };
   getWorkerHistory: Record<string, never>;
+  getWorkerJobWorkspace: { id: string | number; job_id: string | number; };
   getWorkflowRun: { id: string | number; };
   getWorkflowRunReport: { id: string | number; };
   holdProjectManagedSecret: { id: string | number; secret_id: string | number; };
