@@ -16,10 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/contribution"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
@@ -657,25 +657,29 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 		if err != nil {
 			return bound{}, err
 		}
-		branch, err := workertest.ReserveBranch(s.host.DB)
+		// A published branch of a settled worker is the restorable workspace a
+		// person reopens; production lays it out and seals it.
+		jobID := uuid.NewString()
+		roots := []projectroot.RootRef{{ID: root.ID, Label: root.Label, Path: s.fixture.projectDir, IsPrimary: true}}
+		branch, _, err := s.host.Workers.Workspace.CreateWorkerBranch(ctx, roots, root.ID, jobID)
 		if err != nil {
 			return bound{}, err
 		}
-		if err := workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
-			Roots:            []workspace.JobMetaRoot{{ID: root.ID, Label: root.Label, Path: s.fixture.projectDir, IsPrimary: true}},
-			SnapshotComplete: true,
-		}); err != nil {
+		if _, err := workspace.PublishBranchCheckpoint(ctx, branch.Root); err != nil {
 			return bound{}, err
 		}
 		job, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
-			Prompt: "conformance", Brief: "conformance", WorkerName: "conformance", ParentSessionID: chat,
-			ProjectID: s.fixture.project.ID, WorkspacePath: s.fixture.projectDir, WorkspaceRoot: branch,
+			ID: jobID, Prompt: "conformance", Brief: "conformance", ParentSessionID: chat,
+			ProjectID: s.fixture.project.ID, WorkspacePath: s.fixture.projectDir, WorkspaceRoot: branch.Root,
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 		})
 		if err != nil {
 			return bound{}, err
 		}
-		if err := workertest.Bind(ctx, s.host.DB, job, branch); err != nil {
+		if err := workertest.Bind(ctx, s.host.DB, job, branch.Root); err != nil {
+			return bound{}, err
+		}
+		if err := s.host.Workers.Queue.Cancel(ctx, job, nil); err != nil {
 			return bound{}, err
 		}
 		return bound{chat: chat, key: workerworkspace.Key(s.fixture.project.ID, "", job)}, nil

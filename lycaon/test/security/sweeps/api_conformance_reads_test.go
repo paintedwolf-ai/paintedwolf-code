@@ -253,9 +253,10 @@ const watcherBarrierFile = "conformance-barrier.txt"
 // settlePasses bounds the convergence loop against continuous producers.
 const settlePasses = 64
 
-// indexPassBound caps the wait for an announced index pass to publish, so a
-// pass that never finishes fails the read instead of hanging the sweep.
-const indexPassBound = 2 * time.Minute
+// indexPassQuiet ends the wait for announced index passes once no root has
+// reported index progress for this long; a pass retired with its root never
+// publishes a result.
+const indexPassQuiet = 2 * time.Second
 
 // openConformanceEffects observes a host running with the given change
 // debounce. The quiet grace is two windows, so a write that reached the
@@ -489,11 +490,12 @@ func (e *hostEffects) quiesce(ctx context.Context) error {
 }
 
 // noteIndex follows a root's index pass through its coverage events: a pass
-// is working from its announcement until it publishes or fails.
-func (e *hostEffects) noteIndex(envelope wire.EventEnvelope) {
+// is working from its announcement until it publishes or fails. It reports
+// whether the envelope was index progress.
+func (e *hostEffects) noteIndex(envelope wire.EventEnvelope) bool {
 	var coverage wire.SourceIndexCoverageEvent
 	if envelope.Topic != wire.EventTopicSourceIndex || json.Unmarshal(envelope.Data, &coverage) != nil {
-		return
+		return false
 	}
 	if e.indexWorking == nil {
 		e.indexWorking = map[string]bool{}
@@ -501,33 +503,39 @@ func (e *hostEffects) noteIndex(envelope wire.EventEnvelope) {
 	root := coverage.ProjectID + "/" + coverage.RootID
 	if coverage.Error == "" && (!coverage.DiscoveryComplete || coverage.Refreshing) {
 		e.indexWorking[root] = true
-		return
+		return true
 	}
 	delete(e.indexWorking, root)
+	return true
 }
 
 // awaitIndexIdle waits until every index pass the host announced has
-// published its result. A pass the sweep's own barrier started would
-// otherwise publish during the next read and be charged to it. Events taken
-// while waiting are kept for drain.
+// published its result, so a pass the sweep's own barrier started does not
+// publish during the next read and get charged to it. A pass that reports
+// nothing for indexPassQuiet was retired unpublished and is no longer awaited.
+// Events taken while waiting are kept for drain.
 func (e *hostEffects) awaitIndexIdle(ctx context.Context) error {
 	poll := time.NewTicker(10 * time.Millisecond)
 	defer poll.Stop()
-	deadline := time.After(indexPassBound)
+	quiet := time.NewTimer(indexPassQuiet)
+	defer quiet.Stop()
 	for {
 		taken := e.pump.collect()
 		e.held.events = append(e.held.events, taken.events...)
 		e.held.dropped = e.held.dropped || taken.dropped
 		for _, envelope := range taken.events {
-			e.noteIndex(envelope)
+			if e.noteIndex(envelope) {
+				quiet.Reset(indexPassQuiet)
+			}
 		}
 		if len(e.indexWorking) == 0 || taken.dropped {
 			return nil
 		}
 		select {
 		case <-poll.C:
-		case <-deadline:
-			return fmt.Errorf("index passes never published: %v", slices.Sorted(maps.Keys(e.indexWorking)))
+		case <-quiet.C:
+			clear(e.indexWorking)
+			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}
