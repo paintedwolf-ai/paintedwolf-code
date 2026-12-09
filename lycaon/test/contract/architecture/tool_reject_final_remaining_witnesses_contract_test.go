@@ -53,6 +53,16 @@ func (g batch7StubApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, boo
 	return hitl.AskQuiet{}, false
 }
 
+func (g batch7StubApprovalGate) GrantCovers(hitl.ProposedAction) bool { return false }
+
+func (g batch7StubApprovalGate) NoteAskQuietSuppressed(string, string) {}
+
+func (g batch7StubApprovalGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
+	return false
+}
+
+func (g batch7StubApprovalGate) SecretRedactionStanding(string, []string) bool { return false }
+
 type batch7StubCheckpointManager struct {
 	hitl.CheckpointManager
 	final *hitl.CheckpointResponse
