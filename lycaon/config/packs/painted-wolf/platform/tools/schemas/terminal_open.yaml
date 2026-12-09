@@ -1,6 +1,7 @@
 tags: [terminal]
 description: >-
   Open an interactive terminal. Returns the session id and first-screen artifact_id for subsequent terminal calls.
+path_arguments: []
 schema:
   type: object
   properties:

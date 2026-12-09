@@ -8,6 +8,7 @@
 # internal/secretmatch from them and refuses an undeclared argument.
 tags: [network, http]
 description: "Send one bounded request to an API, webhook, or service endpoint and return its status, headers, and raw body."
+path_arguments: []
 schema:
   type: object
   properties:

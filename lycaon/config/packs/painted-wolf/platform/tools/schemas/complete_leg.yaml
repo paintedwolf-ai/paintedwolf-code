@@ -1,4 +1,5 @@
 description: Finish this worker leg when the assignment is done or blocked. The host builds the parent report from these fields plus disk proof.
+path_arguments: []
 schema:
   type: object
   properties:

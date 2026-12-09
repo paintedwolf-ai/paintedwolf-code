@@ -1,5 +1,6 @@
 tags: [visual, inspection]
 description: "Inspect an image file (.svg, .png, .jpg, .jpeg, .webp, .gif) or a session visual and perceive its rendered pixels and extracted text. Returns format metadata and extracted text, and emits a visual capture for multimodal models."
+path_arguments: [path]
 schema:
   type: object
   properties:

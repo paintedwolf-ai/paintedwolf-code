@@ -1,5 +1,6 @@
 tags: [browser]
 description: Tear down a held page; optional final snapshot.
+path_arguments: []
 schema:
   type: object
   properties:
