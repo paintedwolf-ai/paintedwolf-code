@@ -194,6 +194,14 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 	}
 	key := "index\x00" + rootKey(projectID, root)
 	c.mu.Lock()
+	found, _ := c.trees[key].(*indexStore)
+	c.mu.Unlock()
+	if found == nil && c.watch != nil && !root.OnDemand {
+		// The first walk starts after the watch opens, so the opening resync
+		// and every later change are already ordered after it.
+		c.watch(ctx, root.watchRoot())
+	}
+	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.trees == nil {
 		c.trees = make(map[string]projectionStore)

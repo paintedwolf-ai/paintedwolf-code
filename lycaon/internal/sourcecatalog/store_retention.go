@@ -501,13 +501,15 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 
 // TreeStores owns rebuildable disk generations and their writer lifetimes.
 type TreeStores struct {
-	mu              sync.Mutex
-	trees           map[string]projectionStore
-	limit           int
-	treeDir         string
-	treeLifecycle   sync.RWMutex
-	fenced          map[rootBinding]int
-	broker          *backgroundwork.Broker
+	mu            sync.Mutex
+	trees         map[string]projectionStore
+	limit         int
+	treeDir       string
+	treeLifecycle sync.RWMutex
+	fenced        map[rootBinding]int
+	broker        *backgroundwork.Broker
+	// watch opens a root's change watch; nil leaves roots unwatched.
+	watch           func(context.Context, string)
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
