@@ -78,7 +78,8 @@ func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 	}
 }
 
-// Production isolation codes come from one outcome registry.
+// Production isolation codes come from one outcome registry; the policy code
+// values it names are generated from the catalog.
 func TestIsolationCodesHaveOneRegistry(t *testing.T) {
 	t.Parallel()
 	root := contractcheck.RepoRoot(t)
@@ -88,7 +89,8 @@ func TestIsolationCodesHaveOneRegistry(t *testing.T) {
 	const registry = "isolation/outcomes.go"
 	production := make([]testcorpus.GoFile, 0, len(corpus.Files()))
 	for _, file := range corpus.Files() {
-		if !file.IsTest && file.Rel != registry {
+		generated := strings.HasPrefix(file.Rel, "policycode/") && strings.HasSuffix(file.Rel, ".generated.go")
+		if !file.IsTest && file.Rel != registry && !generated {
 			production = append(production, file)
 		}
 	}
