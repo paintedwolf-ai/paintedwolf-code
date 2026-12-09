@@ -47,7 +47,7 @@ type Input struct {
 	// WorkerAssignment marks the user row this turn opens as its worker
 	// job's assignment.
 	WorkerAssignment bool                `json:"worker_assignment,omitempty"`
-	Recovery     *api.PromptRecovery `json:"recovery,omitempty"`
+	Recovery         *api.PromptRecovery `json:"recovery,omitempty"`
 }
 
 // ReadJournal restores the input for replay or asks for re-entry on a new device.

@@ -25,7 +25,7 @@ type EnumDef struct {
 	// "# codegen:<Name>" carry the complete value list as a flow sequence.
 	ToolSchemas []string    `yaml:"tool_schemas"`
 	Values      []EnumValue `yaml:"values"`
-	sourcePath    string
+	sourcePath  string
 }
 
 type StateMachine struct {
