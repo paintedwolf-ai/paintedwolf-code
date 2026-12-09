@@ -19,6 +19,7 @@ import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { fileVersionFromComparison, type FileVersionView } from "../history/file-version.ts";
 import { resolveCheckoutRootPath, worktreeIdFromBranchId } from "./files-checkout-scope.ts";
+import { loadWorktreeInventory } from "../../components/git/worktree-inventory.ts";
 import { outsideHostPath } from "./outside-namespace.ts";
 
 type DiffSideKind = "before" | "after";
@@ -144,7 +145,7 @@ export function fileOpenTarget(
     unavailable: buffer.jobId
       ? "This action requires the worker workspace location."
       : buffer.checkoutUnavailable
-        ? "This checkout is unavailable on disk."
+        ? "This worktree is no longer on disk."
         : !root
           ? "The containing folder is unavailable."
           : !buffer.sourcePresent
@@ -536,11 +537,12 @@ export async function resolveLegacyLiveCandidates(args: {
   let repoWorktrees: { repoId: string; worktreeId: string; isProjectCheckout: boolean }[] = [];
   if ("listGitRepos" in args.client && typeof args.client.listGitRepos === "function" &&
       "listGitWorktrees" in args.client && typeof args.client.listGitWorktrees === "function") {
+    const inventoryClient = { listGitWorktrees: args.client.listGitWorktrees.bind(args.client) };
     try {
       const repos = await args.client.listGitRepos(projectId, args.sessionId);
       for (const repo of repos.repos) {
         if (!repo.available || !repo.repo_id) continue;
-        const view = await args.client.listGitWorktrees(projectId, repo.repo_id, args.sessionId);
+        const view = await loadWorktreeInventory(inventoryClient, projectId, args.sessionId ?? "", repo.repo_id);
         for (const wt of view.worktrees) {
           if (!wt.available) continue;
           repoWorktrees.push({

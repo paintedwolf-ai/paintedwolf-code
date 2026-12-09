@@ -132,9 +132,9 @@ export interface AppState {
   gitActiveRepoId?: string;
   /** Session-only Git scope pin. */
   gitScopePin?: GitScope | null;
-  /** Window-local selected checkout id per `${projectId}\u0000${repoId}` (never persisted). */
+  /** Window-local worktree picks keyed by `gitWorktreeTargetKey` (never persisted); a repository without a pick shows its default. */
   gitWorktreeTargets: Record<string, string>;
-  /** Monotonic generation incremented when a window checkout target changes. */
+  /** Monotonic generation incremented when a window worktree pick changes. */
   gitWorktreeEpoch: number;
   queueDraft?: QueueDraft;
   latestCodeScan?: CodeScanEvent;
@@ -279,8 +279,8 @@ export type AppStoreActions = {
   setGitRepos: (repos: GitRepoEntry[], activeRepoId: string) => void;
   setGitScopePin: (pin: GitScope | null) => void;
   clearGitScopePin: () => void;
-  setGitWorktreeTarget: (projectId: string, repoId: string, worktreeId: string | null) => void;
-  clearGitWorktreeTargets: (projectId?: string) => void;
+  setGitWorktreeTarget: (projectId: string, chatId: string, repoId: string, worktreeId: string | null) => void;
+  clearGitWorktreeTargets: (projectId: string, chatId: string) => void;
   setQueueDraft: (sessionId: string, epoch: number, draft: QueueDraft) => boolean;
   bumpVerifyDetectRevision: () => void;
   bumpExtensionsRevision: () => void;

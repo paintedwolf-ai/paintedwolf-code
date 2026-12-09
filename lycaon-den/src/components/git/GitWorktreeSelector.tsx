@@ -2,23 +2,18 @@ import { For, Show, createMemo, createSignal } from "solid-js";
 import type { GitWorktreeEntry } from "../../api/types.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
-import {
-  formatCheckoutBranchLabel,
-  groupWorktreeEntries,
-  type CheckoutPinSummary,
-  type WorktreeRowView,
-} from "./git-worktree-inspection.ts";
+import { groupWorktreeEntries, type WorktreeRowView } from "./git-worktree-inspection.ts";
 
 type GitWorktreeSelectorProps = {
   worktrees: readonly GitWorktreeEntry[];
-  inspectedWorktreeId?: string;
-  pinned: boolean;
-  unavailable: boolean;
-  preservedSummary?: CheckoutPinSummary;
+  shownWorktreeId?: string;
+  /** A pick other than the default exists. */
+  picked: boolean;
+  showDefaultLabel: string;
   loading?: boolean;
   error?: string;
   onSelectWorktree: (entry: GitWorktreeEntry) => void;
-  onClearPin: () => void;
+  onShowDefault: () => void;
   onRetry?: () => void;
   onOpenInFiles?: () => void;
 };
@@ -36,7 +31,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
   };
 
   const groups = createMemo(() =>
-    groupWorktreeEntries(props.worktrees, props.inspectedWorktreeId),
+    groupWorktreeEntries(props.worktrees, props.shownWorktreeId),
   );
 
   const hasAnyRows = () =>
@@ -54,10 +49,10 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                 <li class="git-worktrees__row">
                   <button
                     type="button"
-                    class={["git-checkout__branch-option git-worktrees__option", { "git-worktrees__option--inspected": row.inspected }]}
+                    class={["git-checkout__branch-option git-worktrees__option", { "git-worktrees__option--inspected": row.shown }]}
                     data-testid="git-worktree-option"
                     data-worktree-id={row.entry.worktree_id}
-                    aria-current={row.inspected ? "true" : undefined}
+                    aria-current={row.shown ? "true" : undefined}
                     disabled={!row.entry.available}
                     onClick={() => props.onSelectWorktree(row.entry)}
                   >
@@ -71,20 +66,20 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                       </code>
                     </span>
                     <span class="git-worktrees__badges">
-                      <Show when={row.inspected}>
+                      <Show when={row.shown}>
                         <span
                           class="git-checkout__hint"
-                          data-testid="git-worktree-badge-inspected"
+                          data-testid="git-worktree-badge-shown"
                         >
-                          Inspected
+                          Showing
                         </span>
                       </Show>
-                      <Show when={row.boundToChat}>
+                      <Show when={row.chatWorktree}>
                         <span
                           class="git-checkout__hint"
-                          data-testid="git-worktree-badge-bound"
+                          data-testid="git-worktree-badge-chat"
                         >
-                          Bound to chat
+                          Chat worktree
                         </span>
                       </Show>
                       <Show when={row.changeSummary}>
@@ -102,7 +97,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                           class="git-checkout__hint"
                           data-testid="git-worktree-badge-unavailable"
                         >
-                          Unavailable
+                          Not on disk
                         </span>
                       </Show>
                     </span>
@@ -135,28 +130,24 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
   return (
     <div class="git-worktrees" data-testid="git-worktree-selector">
       <div class="git-worktrees__header">
-        <span class="git-checkout__label">Inspect checkout</span>
+        <span class="git-checkout__label">Worktrees</span>
         <span class="git-worktrees__header-actions">
-          <span class="git-strip__scope-follow" data-testid="git-worktree-follow">
-            <Show when={props.pinned} fallback={<span>follows chat</span>}>
-              <span>pinned</span>
-              <button
-                type="button"
-                class="git-strip__scope-unpin"
-                data-testid="git-worktree-unpin"
-                onClick={() => props.onClearPin()}
-              >
-                Follow chat
-              </button>
-            </Show>
-          </span>
+          <Show when={props.picked}>
+            <button
+              type="button"
+              class="git-strip__scope-unpin"
+              data-testid="git-worktree-show-default"
+              onClick={() => props.onShowDefault()}
+            >
+              {props.showDefaultLabel}
+            </button>
+          </Show>
           <Show when={props.onOpenInFiles} keyed>
             {(openInFiles) => (
               <DenButton
                 variant="ghost"
                 compact
                 data-testid="git-open-in-files"
-                disabled={props.unavailable}
                 onClick={() => openInFiles()}
               >
                 Open in Files
@@ -165,31 +156,6 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
           </Show>
         </span>
       </div>
-
-      <Show when={props.unavailable}>
-        <div
-          class="git-checkout__worktree"
-          data-testid="git-checkout-target-unavailable"
-        >
-          <p>
-            Selected checkout{" "}
-            <strong>
-              {props.preservedSummary
-                ? formatCheckoutBranchLabel({
-                    branch: props.preservedSummary.branch,
-                    detached: props.preservedSummary.detached,
-                    head_short: props.preservedSummary.headShort,
-                  })
-                : "target"}
-            </strong>{" "}
-            is no longer available on disk. Choose a current checkout to inspect
-            or run Git actions.
-          </p>
-          <Show when={props.preservedSummary?.path}>
-            <code>{props.preservedSummary?.path}</code>
-          </Show>
-        </div>
-      </Show>
 
       <Show when={props.error}>
         <div class="git-checkout__worktree" data-testid="git-worktrees-error">
@@ -202,7 +168,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                 disabled={props.loading}
                 onClick={() => retry()}
               >
-                Retry checkouts
+                Retry worktrees
               </DenButton>
             )}
           </Show>
@@ -216,7 +182,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
         >
           {renderGroup("Project folder", "git-worktrees-group-project", groups().project)}
           {renderGroup("Used by this chat", "git-worktrees-group-chat", groups().chat)}
-          {renderGroup("Other registered worktrees", "git-worktrees-group-other", groups().other)}
+          {renderGroup("Other worktrees", "git-worktrees-group-other", groups().other)}
         </Scrollport>
       </Show>
     </div>

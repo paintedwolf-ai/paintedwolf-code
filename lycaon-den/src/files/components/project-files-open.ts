@@ -8,7 +8,7 @@ import { leaveWalk } from "../walk/walk-store.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
 import { fileBufferKey } from "./project-files-model.ts";
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
-import { knownCheckoutSummary } from "../source/files-checkout-scope.ts";
+import { findInventoryWorktree } from "../../components/git/worktree-inventory.ts";
 import { formatCheckoutBranchLabel } from "../../components/git/git-worktree-inspection.ts";
 
 /** Walk state outlives the stage, so opening a working file leaves Walk. */
@@ -30,15 +30,9 @@ export function openSourceInFilesStage(args: {
       retargetOpenFilesUnderPath(projectId, current.rootId, current.path, request.path, request.rootId);
     }
   }
-  const checkoutSummary = request.worktreeId ? knownCheckoutSummary(projectId, request.worktreeId) : undefined;
-  const checkoutLabel = checkoutSummary
-    ? checkoutSummary.isProjectCheckout
-      ? "Project folder"
-      : formatCheckoutBranchLabel({
-          branch: checkoutSummary.branch,
-          detached: checkoutSummary.detached,
-          head_short: checkoutSummary.headShort,
-        })
+  const checkoutEntry = findInventoryWorktree(projectId, request.worktreeId)?.entry;
+  const checkoutLabel = checkoutEntry
+    ? checkoutEntry.is_project_checkout ? "Project folder" : formatCheckoutBranchLabel(checkoutEntry)
     : undefined;
   const bufferKey = openFilesBuffer(projectId, {
     rootId: request.rootId,

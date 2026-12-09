@@ -1,23 +1,16 @@
-import { createSignal } from "solid-js";
+// Single definition of how a repository's shown worktree follows from its pick and default, and the only writer of picks.
+import { flush } from "solid-js";
+import { LycaonApiError } from "../../api/http.ts";
 import type { GitWorktreeEntry, GitWorktreesView } from "../../api/types.ts";
-import {
-  knownCheckoutSummary,
-  recordKnownCheckoutEntries,
-  selectedProjectWorktreeIds,
-  workspaceRootCheckout,
-} from "../../files/source/files-checkout-scope.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import { gitWorktreeTargetKey, resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
-
-export type CheckoutPinSummary = {
-  worktreeId: string;
-  pinned: boolean;
-  branch?: string;
-  headShort?: string;
-  detached?: boolean;
-  path?: string;
-  isProjectCheckout?: boolean;
-};
+import { currentChatId, gitWorktreeTargetKey, resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
+import {
+  defaultRepoWorktreeId,
+  findInventoryWorktree,
+  loadWorktreeInventory,
+  worktreeChoiceScope,
+  worktreeInventoryView,
+} from "./worktree-inventory.ts";
 
 export type WorktreeRowView = {
   entry: GitWorktreeEntry;
@@ -25,8 +18,8 @@ export type WorktreeRowView = {
   shortDir: string;
   fullPath: string;
   hasDuplicateBasename: boolean;
-  inspected: boolean;
-  boundToChat: boolean;
+  shown: boolean;
+  chatWorktree: boolean;
   changeSummary?: string;
 };
 
@@ -36,24 +29,13 @@ type GroupedWorktreeRows = {
   other: WorktreeRowView[];
 };
 
-export type ReconciledCheckoutSelection = {
-  inspectedWorktreeId?: string;
-  pinned: boolean;
-  unavailable: boolean;
-  summary?: CheckoutPinSummary;
+export type RepoWorktreeChoice = {
+  /** The worktree the repository shows: the pick, otherwise the default. */
+  shownWorktreeId?: string;
+  defaultWorktreeId?: string;
+  /** A pick other than the default exists. */
+  picked: boolean;
 };
-
-const pinRecordsByStore = new WeakMap<AppStore, Map<string, CheckoutPinSummary>>();
-const [inspectionRevision, setInspectionRevision] = createSignal(0);
-
-function storeMap(appStore: AppStore): Map<string, CheckoutPinSummary> {
-  let map = pinRecordsByStore.get(appStore);
-  if (!map) {
-    map = new Map();
-    pinRecordsByStore.set(appStore, map);
-  }
-  return map;
-}
 
 function pathSegments(rawPath: string): string[] {
   return rawPath.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -71,7 +53,8 @@ export function formatCheckoutBranchLabel(entry: {
   return entry.branch.trim();
 }
 
-function computeDisambiguatedDirs(entries: readonly GitWorktreeEntry[]): Map<string, { shortDir: string; duplicateBasename: boolean }> {
+/** Shortest distinct trailing directory of each worktree path. */
+export function computeDisambiguatedDirs(entries: readonly GitWorktreeEntry[]): Map<string, { shortDir: string; duplicateBasename: boolean }> {
   const splitById = new Map<string, string[]>();
   const basenameCounts = new Map<string, number>();
   for (const entry of entries) {
@@ -105,7 +88,7 @@ function computeDisambiguatedDirs(entries: readonly GitWorktreeEntry[]): Map<str
 
 export function groupWorktreeEntries(
   entries: readonly GitWorktreeEntry[],
-  inspectedWorktreeId?: string,
+  shownWorktreeId?: string,
 ): GroupedWorktreeRows {
   const dirs = computeDisambiguatedDirs(entries);
   const project: WorktreeRowView[] = [];
@@ -127,8 +110,8 @@ export function groupWorktreeEntries(
       shortDir: dirInfo.shortDir,
       fullPath: entry.path,
       hasDuplicateBasename: dirInfo.duplicateBasename,
-      inspected: Boolean(inspectedWorktreeId && entry.worktree_id === inspectedWorktreeId),
-      boundToChat: entry.bound_to_session === true,
+      shown: Boolean(shownWorktreeId && entry.worktree_id === shownWorktreeId),
+      chatWorktree: entry.bound_to_session === true,
       changeSummary,
     };
   };
@@ -153,186 +136,123 @@ export function groupWorktreeEntries(
   return { project, chat, other };
 }
 
-function summaryFromEntry(entry: GitWorktreeEntry, pinned: boolean): CheckoutPinSummary {
-  return {
-    worktreeId: entry.worktree_id,
-    pinned,
-    branch: entry.branch,
-    headShort: entry.head_short,
-    detached: entry.detached,
-    path: entry.path,
-    isProjectCheckout: entry.is_project_checkout,
-  };
+export function resolveRepoWorktree(view: GitWorktreesView | undefined, pick: string | undefined): RepoWorktreeChoice {
+  const defaultWorktreeId = defaultRepoWorktreeId(view);
+  const pickId = pick?.trim() || undefined;
+  const picked = Boolean(pickId && pickId !== defaultWorktreeId);
+  return { shownWorktreeId: picked ? pickId : defaultWorktreeId, defaultWorktreeId, picked };
 }
 
-export function readCheckoutInspectionState(
-  appStore: AppStore | undefined,
-  projectId: string,
-  repoId: string,
-): ReconciledCheckoutSelection {
-  if (!appStore) return { pinned: false, unavailable: false };
-  void inspectionRevision();
-  void appStore.state.gitWorktreeEpoch;
-  const key = gitWorktreeTargetKey(projectId, repoId);
-  const record = storeMap(appStore).get(key);
-  const targetId = resolveGitWorktreeTarget(appStore.state, projectId, repoId) ?? record?.worktreeId;
-  return {
-    inspectedWorktreeId: targetId,
-    pinned: record?.pinned === true,
-    unavailable: false,
-    summary: record,
-  };
+/** The action that returns a repository to its default: the chat worktree when bound, otherwise the project folder. */
+export function showDefaultWorktreeAction(view: GitWorktreesView | undefined): "showChatWorktree" | "showProjectFolder" {
+  return view?.bound_worktree_id?.trim() ? "showChatWorktree" : "showProjectFolder";
 }
 
-export function pinRepoWorktreeSelection(
+/** Reactive worktree choice of a repository for a chat, the window's current chat by default. */
+export function repoWorktreeChoice(
   appStore: AppStore,
   projectId: string,
   repoId: string,
-  entry: GitWorktreeEntry,
-): void {
-  recordKnownCheckoutEntries(projectId, repoId, [entry]);
-  const key = gitWorktreeTargetKey(projectId, repoId);
-  storeMap(appStore).set(key, summaryFromEntry(entry, true));
-  appStore.actions.setGitWorktreeTarget(projectId, repoId, entry.worktree_id);
-  selectedProjectWorktreeIds(appStore, projectId);
-  setInspectionRevision((n) => n + 1);
+  chatId: string = currentChatId(appStore.state, projectId),
+): RepoWorktreeChoice {
+  return resolveRepoWorktree(
+    worktreeInventoryView(projectId, chatId, repoId),
+    resolveGitWorktreeTarget(appStore.state, projectId, repoId, chatId),
+  );
 }
 
-/** Selects a checkout by verified ID in response to deliberate user navigation. */
-export function selectRepoWorktreeById(
+/** Picks a worktree for a repository in a chat; picking the default removes the pick. */
+export function pickRepoWorktree(
   appStore: AppStore,
   projectId: string,
-  repoId: string | undefined,
+  chatId: string,
+  repoId: string,
   worktreeId: string,
-  rootId?: string,
 ): void {
+  const wid = worktreeId.trim();
+  const defaultId = defaultRepoWorktreeId(worktreeInventoryView(projectId, chatId, repoId));
+  appStore.actions.setGitWorktreeTarget(projectId, chatId, repoId, wid && wid !== defaultId ? wid : null);
+}
+
+export function clearRepoWorktreePick(appStore: AppStore, projectId: string, chatId: string, repoId: string): void {
+  appStore.actions.setGitWorktreeTarget(projectId, chatId, repoId, null);
+}
+
+/** Picks a worktree named by navigation, resolving its repository from the inventory; an unknown id changes nothing. */
+export async function pickNavigatedWorktree(appStore: AppStore, projectId: string, worktreeId: string): Promise<void> {
   const pid = projectId.trim();
   const wid = worktreeId.trim();
   if (!pid || !wid) return;
-  const known = knownCheckoutSummary(pid, wid);
-  const resolvedRepoId = (repoId?.trim() || known?.repoId || (rootId ? workspaceRootCheckout(pid, rootId)?.repoId : undefined) || appStore.state.gitActiveRepoId || appStore.state.gitRepos?.find((r) => r.available)?.repo_id || "").trim();
-  if (!resolvedRepoId) return;
-  const key = gitWorktreeTargetKey(pid, resolvedRepoId);
-  const existing = storeMap(appStore).get(key);
-  storeMap(appStore).set(key, {
-    worktreeId: wid,
-    pinned: true,
-    branch: known?.branch ?? (existing?.worktreeId === wid ? existing.branch : undefined),
-    headShort: known?.headShort ?? (existing?.worktreeId === wid ? existing.headShort : undefined),
-    detached: known?.detached ?? (existing?.worktreeId === wid ? existing.detached : undefined),
-    path: known?.path ?? (existing?.worktreeId === wid ? existing.path : undefined),
-    isProjectCheckout: known?.isProjectCheckout ?? (existing?.worktreeId === wid ? existing.isProjectCheckout : undefined),
-  });
-  appStore.actions.setGitWorktreeTarget(pid, resolvedRepoId, wid);
-  selectedProjectWorktreeIds(appStore, pid);
-  setInspectionRevision((n) => n + 1);
+  let found = findInventoryWorktree(pid, wid);
+  if (!found) {
+    await worktreeChoiceScope()?.refresh(pid).catch(() => undefined);
+    found = findInventoryWorktree(pid, wid);
+  }
+  if (found) pickRepoWorktree(appStore, pid, currentChatId(appStore.state, pid), found.repoId, wid);
 }
 
-export function clearRepoWorktreePin(
-  appStore: AppStore,
-  projectId: string,
-  repoId: string,
-  view?: GitWorktreesView,
-): ReconciledCheckoutSelection {
-  const key = gitWorktreeTargetKey(projectId, repoId);
-  storeMap(appStore).delete(key);
-  appStore.actions.setGitWorktreeTarget(projectId, repoId, null);
-  setInspectionRevision((n) => n + 1);
-  return view
-    ? reconcileRepoWorktreeSelection(appStore, projectId, repoId, view)
-    : { pinned: false, unavailable: false };
+export type CarriedWorktrees = string | readonly string[] | undefined;
+
+function carriedList(ids: CarriedWorktrees): string[] {
+  if (!ids) return [];
+  return (typeof ids === "string" ? [ids] : [...ids]).map((id) => id.trim()).filter(Boolean);
 }
 
-export function computeCheckoutSelection(
-  view: GitWorktreesView,
-  existing: CheckoutPinSummary | undefined,
-  currentWorktreeId?: string,
-): ReconciledCheckoutSelection {
-  const byId = new Map(view.worktrees.map((w) => [w.worktree_id, w]));
-  if (existing?.pinned) {
-    const match = byId.get(existing.worktreeId);
-    if (match && match.available) {
-      return {
-        inspectedWorktreeId: match.worktree_id,
-        pinned: true,
-        unavailable: false,
-        summary: summaryFromEntry(match, true),
-      };
-    }
-    return { inspectedWorktreeId: existing.worktreeId, pinned: true, unavailable: true, summary: existing };
-  }
-
-  const boundId = view.bound_worktree_id?.trim();
-  const boundEntry = boundId ? byId.get(boundId) : undefined;
-  if (boundEntry && boundEntry.available) {
-    return {
-      inspectedWorktreeId: boundEntry.worktree_id,
-      pinned: false,
-      unavailable: false,
-      summary: summaryFromEntry(boundEntry, false),
-    };
-  }
-
-  const chatCandidates = view.worktrees.filter(
-    (w) => !w.is_project_checkout && w.available && (w.used_by_chat || w.created_by_chat),
-  );
-  if (chatCandidates.length === 1) {
-    const chosen = chatCandidates[0]!;
-    return {
-      inspectedWorktreeId: chosen.worktree_id,
-      pinned: false,
-      unavailable: false,
-      summary: summaryFromEntry(chosen, false),
-    };
-  }
-
-  if (chatCandidates.length > 1) {
-    const currentMatch = currentWorktreeId ? byId.get(currentWorktreeId) : undefined;
-    if (currentMatch && currentMatch.available) {
-      return {
-        inspectedWorktreeId: currentMatch.worktree_id,
-        pinned: false,
-        unavailable: false,
-        summary: summaryFromEntry(currentMatch, false),
-      };
-    }
-  }
-
-  const projectEntry = (view.project_checkout_id ? byId.get(view.project_checkout_id) : undefined)
-    ?? view.worktrees.find((w) => w.is_project_checkout && w.available);
-  if (projectEntry) {
-    return {
-      inspectedWorktreeId: projectEntry.worktree_id,
-      pinned: false,
-      unavailable: false,
-      summary: summaryFromEntry(projectEntry, false),
-    };
-  }
-  return { pinned: false, unavailable: false };
+/** A host refusal naming a carried worktree that is no longer live; matched on the error code only. */
+export function isPickRefusal(error: unknown): boolean {
+  return error instanceof LycaonApiError && (error.code === "worktree_unavailable" || error.code === "worktree_not_found");
 }
 
-export function reconcileRepoWorktreeSelection(
-  appStore: AppStore,
-  projectId: string,
-  repoId: string,
-  view: GitWorktreesView,
-): ReconciledCheckoutSelection {
-  recordKnownCheckoutEntries(projectId, repoId, view.worktrees);
-  const key = gitWorktreeTargetKey(projectId, repoId);
-  const map = storeMap(appStore);
-  const existing = map.get(key);
-  const currentId = resolveGitWorktreeTarget(appStore.state, projectId, repoId) ?? existing?.worktreeId;
-  const computed = computeCheckoutSelection(view, existing, currentId);
-  if (computed.summary) {
-    map.set(key, computed.summary);
+/**
+ * After a pick refusal, refreshes each carried pick's inventory, which drops picks it no longer offers; when it
+ * drops none, clears every carried pick. Resolves the dropped ids, or undefined when the request carried no pick.
+ */
+export async function dropRefusedPicks(carried: { projectId: string; worktreeIds: CarriedWorktrees }): Promise<ReadonlySet<string> | undefined> {
+  const scope = worktreeChoiceScope();
+  const ids = carriedList(carried.worktreeIds);
+  if (!scope || ids.length === 0) return undefined;
+  const pid = carried.projectId.trim();
+  const { appStore } = scope;
+  const chatId = currentChatId(appStore.state, pid);
+  const prefix = gitWorktreeTargetKey(pid, chatId, "");
+  const carriedPicks = Object.entries(appStore.state.gitWorktreeTargets ?? {})
+    .filter(([key, id]) => key.startsWith(prefix) && ids.includes(id.trim()))
+    .map(([key, id]) => ({ repoId: key.slice(prefix.length), id: id.trim() }));
+  if (carriedPicks.length === 0) return undefined;
+  const client = scope.client();
+  if (client) {
+    await Promise.all(carriedPicks.map(({ repoId }) =>
+      loadWorktreeInventory(client, pid, chatId, repoId).catch(() => undefined)));
   }
-  if (computed.pinned || computed.unavailable) {
-    appStore.actions.setGitWorktreeTarget(projectId, repoId, computed.inspectedWorktreeId ?? null);
-  } else if (computed.summary?.isProjectCheckout) {
-    const boundId = view.bound_worktree_id?.trim();
-    appStore.actions.setGitWorktreeTarget(projectId, repoId, boundId ? computed.inspectedWorktreeId ?? null : null);
-  } else {
-    appStore.actions.setGitWorktreeTarget(projectId, repoId, computed.inspectedWorktreeId ?? null);
+  flush();
+  const stillPicked = (pick: { repoId: string; id: string }) =>
+    resolveGitWorktreeTarget(appStore.state, pid, pick.repoId, chatId) === pick.id;
+  if (carriedPicks.every(stillPicked)) {
+    for (const { repoId } of carriedPicks) clearRepoWorktreePick(appStore, pid, chatId, repoId);
+    flush();
   }
-  return computed;
+  return new Set(carriedPicks.filter((pick) => !stillPicked(pick)).map((pick) => pick.id));
+}
+
+/**
+ * Runs a request that carries picked worktree ids. On a pick refusal the refused picks are dropped; a read then
+ * retries once without them, and a write never retries.
+ */
+export async function recoverPickRefusal<T, W extends string | readonly string[]>(
+  kind: "read" | "write",
+  carried: { projectId: string; worktreeIds: W | undefined },
+  run: (worktreeIds: W | undefined) => Promise<T>,
+): Promise<T> {
+  try {
+    return await run(carried.worktreeIds);
+  } catch (error) {
+    if (!isPickRefusal(error)) throw error;
+    const dropped = await dropRefusedPicks(carried);
+    if (!dropped || kind === "write") throw error;
+    const remaining = carriedList(carried.worktreeIds).filter((id) => !dropped.has(id));
+    const retryIds = typeof carried.worktreeIds === "string"
+      ? remaining[0]
+      : remaining.length > 0 ? remaining : undefined;
+    return run(retryIds as W | undefined);
+  }
 }

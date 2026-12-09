@@ -1,4 +1,5 @@
 import { isOutsideRoot } from "../source/outside-namespace.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { EditorEditingBlock } from "./editor-draft.ts";
@@ -258,7 +259,8 @@ async function openReplica(projectId: string, buffer: EditorDraft, connection: C
       ...(buffer.fileId && isOutsideRoot(projectId, buffer.rootId) ? { file_id: buffer.fileId } : {}),
       client_id: clientIdentity(), ...(decodeAs ? { decode_as: decodeAs } : {}),
     };
-    return worktreeId ? client.openEditorDocument(projectId, req, sessionId, worktreeId) : client.openEditorDocument(projectId, req, sessionId);
+    return recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
+      ids ? client.openEditorDocument(projectId, req, sessionId, ids) : client.openEditorDocument(projectId, req, sessionId));
   };
   let document: EditorDocument;
   if (buffer.documentId) {

@@ -115,11 +115,7 @@ export function FilesTreePane(props: {
           client={props.client}
           appStore={props.appStore}
         />
-        <FilesCheckoutPicker
-          projectId={props.projectId}
-          client={props.client}
-          appStore={props.appStore}
-        />
+        <FilesCheckoutPicker projectId={props.projectId} appStore={props.appStore} />
       </div>
       {/* Persistent scroll hosts preserve each pane's scrollTop. */}
       <div class="den-files-tree-panes">

@@ -1,4 +1,5 @@
 import { outsideFileId } from "../source/outside-namespace.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { retainFileDocument } from "../documents/files-residency.ts";
 import { DocumentCapacityError, type DocumentReservation } from "../documents/document-residency.ts";
@@ -165,8 +166,8 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           !buf.jobId
         ) {
           const wt = bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
-          const listing = await (wt
-            ? c.browseProjectSource(projectId(), { rootId: buf.rootId, dir: buf.path }, sourceSessionId(), wt)
+          const listing = await recoverPickRefusal("read", { projectId: projectId(), worktreeIds: wt }, (ids) => ids
+            ? c.browseProjectSource(projectId(), { rootId: buf.rootId, dir: buf.path }, sourceSessionId(), ids)
             : c.browseProjectSource(projectId(), { rootId: buf.rootId, dir: buf.path }, sourceSessionId())
           ).catch(() => null);
           if (!isCurrent()) return;
@@ -226,14 +227,14 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     void (async () => {
       try {
         const wt = buf.jobId ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
-        const res = await c.getProjectSource(projectId(), buf.path, {
+        const res = await recoverPickRefusal("read", { projectId: projectId(), worktreeIds: wt }, (ids) => c.getProjectSource(projectId(), buf.path, {
           workerId: buf.jobId,
           rootId: buf.rootId || undefined,
           fileId: outsideFileId(projectId(), buf),
           sessionId: sourceSessionId(),
-          ...(wt ? { worktreeId: wt } : {}),
+          ...(ids ? { worktreeId: ids } : {}),
           decodeAs,
-        });
+        }));
         if (!isCurrent()) return;
         if (res.workspace_kind !== (buf.jobId ? "worker" : "project")) {
           throw new Error("Source read returned the wrong workspace kind.");

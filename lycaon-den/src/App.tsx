@@ -24,6 +24,7 @@ import { startAppBoot } from "./platform/connection/app-boot.ts";
 import { rememberSessionChatFromStore } from "./chat/session/session-chat-cache.ts";
 import { flushTranscriptRowHeightsToDisk } from "./chat/transcript/layout/transcript-row-heights-persist.ts";
 import { createAppStore } from "./store/app-state.ts";
+import { createWorktreeChoiceScope } from "./components/git/worktree-inventory.ts";
 import { createRecentsStore } from "./store/recents-store.ts";
 import { createProjectsStore } from "./store/projects-store.ts";
 import { createShellStore } from "./store/shell-store.ts";
@@ -65,6 +66,12 @@ const projectSessionsStore = createProjectSessionsStore(() => getLycaonClient(),
 // A reopened stream refreshes events missed while disconnected.
 onAttentionResync(() => void projectSessionsStore.refresh());
 const shellStore = createShellStore("offline");
+// One window-level worktree choice: inventories, pick reconciliation, and the picked ids requests carry.
+createWorktreeChoiceScope({
+  appStore,
+  client: () => appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null,
+  activeProjectId: () => shellStore.state.activeProjectId,
+});
 const settingsStore = createSettingsStore();
 const costStore = createCostStore();
 const entityRetire = createEntityRetire({

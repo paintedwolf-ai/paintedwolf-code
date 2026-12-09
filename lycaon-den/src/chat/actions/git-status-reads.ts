@@ -6,6 +6,7 @@ import { resolveScope } from "../../components/git-repo-scope.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
 import { valueOf } from "../../store/load-state.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 
 type GitStatusFlight = {
   client: LycaonClient;
@@ -244,7 +245,8 @@ async function loadGitStatusRemote(
     return valueOf(appStore.state.gitStatus);
   }
   const targetWorktreeId = options?.worktreeId?.trim() || resolveGitWorktreeTarget(appStore.state, projectId, repoId);
-  const status = await loadGitWorkspaceStatus(client, projectId, repoId, sessionId, targetWorktreeId);
+  const status = await recoverPickRefusal("read", { projectId, worktreeIds: targetWorktreeId }, (wt) =>
+    loadGitWorkspaceStatus(client, projectId, repoId, sessionId, wt));
   if (!isCurrent()) return undefined;
   appStore.actions.setGitStatus(status);
   return status;

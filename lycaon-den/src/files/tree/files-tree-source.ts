@@ -3,6 +3,7 @@ import type { DirState } from "./files-tree-context.ts";
 import type { FilesTreeScrollRestoration } from "./files-tree-scrolling.ts";
 import { restoredFilesTreeDisclosures } from "./files-tree-intent-state.ts";
 import type { SourceTreeCommand } from "../../api/types.ts";
+import { dropRefusedPicks, isPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import { retainFilesTreeSession, type FilesTreeSession } from "./files-tree-paged-session.ts";
 import { FilesTreePathAbsentError, type TreePresentation } from "./files-tree-navigation.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
@@ -68,8 +69,13 @@ export function createFilesTreeSource(props: SourceProps, deps: {
   const reportTreeError = (error: unknown) => {
     if ((error as { name?: string }).name === "AbortError") return;
     const replacement = workspaceMismatchId(error);
-    if (replacement) props.onWorkspaceMismatch?.(replacement);
-    else reportSurfaceFailure(TREE_FAILURE, error, props.projectId);
+    if (replacement) { props.onWorkspaceMismatch?.(replacement); return; }
+    const projectId = props.projectId;
+    if (!isPickRefusal(error)) { reportSurfaceFailure(TREE_FAILURE, error, projectId); return; }
+    // Dropped picks change the tree's worktree ids, which retains a new view: that is the one retry.
+    void dropRefusedPicks({ projectId, worktreeIds: props.worktreeIds }).then((dropped) => {
+      if (!dropped) reportSurfaceFailure(TREE_FAILURE, error, projectId);
+    });
   };
   const runCommand = async (command: SourceTreeCommand) => {
     cancelTreeReveal();

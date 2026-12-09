@@ -1,4 +1,5 @@
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import type { ProjectFilesViewProps } from "../components/project-files-view-props.ts";
 import { chatLocation, locationRowPath, treeAddress } from "../source/chat-locations.ts";
 import { OUTSIDE_ROOT_LABEL, outsideRootId } from "../source/outside-namespace.ts";
@@ -88,11 +89,9 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
   const browse = async (rootId: string, dir: string) => {
     const c = client();
     if (!c) throw new Error("Sidecar is not connected.");
-    const wt = activeProjectWorktreeIds(props.projectId);
-    const listing = wt
-      ? await c.browseProjectSource(props.projectId, { rootId, dir }, sourceSessionId(), wt)
-      : await c.browseProjectSource(props.projectId, { rootId, dir }, sourceSessionId());
-    return listing;
+    return recoverPickRefusal("read", { projectId: props.projectId, worktreeIds: activeProjectWorktreeIds(props.projectId) }, (wt) => wt
+      ? c.browseProjectSource(props.projectId, { rootId, dir }, sourceSessionId(), wt)
+      : c.browseProjectSource(props.projectId, { rootId, dir }, sourceSessionId()));
   };
 
   const treeReveal = createFilesTreeReveal({
@@ -220,11 +219,10 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
   ) => {
     const c = client();
     if (!c) throw new Error("Sidecar is not connected.");
-    const wt = activeProjectWorktreeIds(props.projectId);
     const req = { operation_id: crypto.randomUUID(), path, kind, root_id: rootId };
-    const res = wt
-      ? await c.createProjectSourceEntry(props.projectId, req, sourceSessionId(), wt)
-      : await c.createProjectSourceEntry(props.projectId, req, sourceSessionId());
+    const res = await recoverPickRefusal("write", { projectId: props.projectId, worktreeIds: activeProjectWorktreeIds(props.projectId) }, (wt) => wt
+      ? c.createProjectSourceEntry(props.projectId, req, sourceSessionId(), wt)
+      : c.createProjectSourceEntry(props.projectId, req, sourceSessionId()));
     noteLifecycleChange(
       `${kind === "folder" ? "Created folder" : "Created file"} ${fileDisplayName(res.path)}`,
     );
