@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import itertools
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from scripts.linux_release.installed_cases.development import cancellation_gui as cancellation
 from scripts.linux_release.installed_cases import package_development, packages
 from scripts.linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
@@ -576,7 +579,163 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
                 )
             self.assertEqual(result["status"], "failed")
 
-    def test_private_api_unavailable_fails_closed_to_unverified_and_remote_builder_negative_control(self):
+    def test_gui_cancellation_uses_one_chat_for_both_probes_and_checks_health(self):
+        app, turn, provider = MagicMock(), MagicMock(), MagicMock()
+        app.request.return_value = {'status': 200}
+        turn.__enter__.return_value = turn
+        provider.__enter__.return_value = provider
+        provider.errors = ['AuxiliaryRequestRefused']
+        provider.turn_errors.return_value = []
+        observations = {}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with patch.object(cancellation, 'interactive_window', return_value={'visible': True}), \
+                    patch.object(cancellation, 'PlannedCommandFixture', return_value=provider), \
+                    patch.object(cancellation, 'GuiToolTurn', return_value=turn) as establish, \
+                    patch.object(cancellation, '_probe', side_effect=[{'phase': 'before'}, {'phase': 'after'}]) as probe, \
+                    patch.object(cancellation, '_cancel', return_value={'process_reaped': True}) as cancel:
+                cancellation.exercise(app, root, 'fixture', 101, observations)
+            establish.assert_called_once_with(app, provider, root)
+            self.assertEqual([row.args[2] for row in probe.call_args_list], ['before', 'after'])
+            cancel.assert_called_once_with(turn, provider)
+        self.assertTrue(observations['no_silent_escalation_before'])
+        self.assertTrue(observations['no_silent_escalation_after'])
+        self.assertTrue(observations['background_process']['process_reaped'])
+        self.assertEqual(observations['engine_health_after_cancel'], {'status': 200})
+        self.assertEqual(observations['provider_errors'], ['AuxiliaryRequestRefused'])
+
+    def test_gui_confinement_probe_requires_a_fresh_distinct_namespace(self):
+        turn = MagicMock()
+        turn.observations = {'project_id': 'test-project'}
+        turn.session_id = 'owned-session'
+        with tempfile.TemporaryDirectory() as temporary:
+            turn.workspace = Path(temporary)
+            (turn.workspace / 'dev-probe.json').write_text('stale')
+            for namespace in (51, 50):
+                with self.subTest(namespace=namespace):
+                    witness = {'nonce': 'fresh', 'uid': os.getuid(), 'pid_namespace': namespace}
+                    with patch.object(cancellation.uuid, 'uuid4', return_value=MagicMock(hex='fresh')), \
+                            patch.object(cancellation, 'submit_command', return_value='new-message') as submit, \
+                            patch.object(cancellation, '_wait_for_json_witness', return_value=witness), \
+                            patch.object(cancellation, 'sessions_for_project', return_value=[
+                                {'id': 'owned-session', 'status': 'idle'},
+                            ]):
+                        if namespace == 51:
+                            result = cancellation._probe(turn, MagicMock(), 'before', 'print("fixture")', 50)
+                            self.assertEqual(result, {**witness, 'message_id': 'new-message'})
+                            self.assertFalse((turn.workspace / 'dev-probe.json').exists())
+                            self.assertIn('development-probe-before.py fresh', submit.call_args.args[2]['command'])
+                        else:
+                            with self.assertRaisesRegex(CaseFailed, 'outside its expected confinement'):
+                                cancellation._probe(turn, MagicMock(), 'after', 'print("fixture")', 50)
+
+    def test_gui_stop_is_found_only_inside_the_opened_exact_command_card(self):
+        from types import SimpleNamespace
+        api = SimpleNamespace(ROLE_PUSH_BUTTON=43, STATE_EXPANDED=1)
+        command = '/usr/bin/python3 -I /w/development-stop.py primary'
+
+        class Node:
+            def __init__(self, name, children=(), role=43):
+                self.name, self.role, self.expanded, self.parent = name, role, False, None
+                self.children = []
+                for child in children:
+                    self.add(child)
+
+            def add(self, child):
+                child.parent = self
+                self.children.append(child)
+                return child
+
+            def getRole(self):
+                return self.role
+
+            def getState(self):
+                return SimpleNamespace(contains=lambda state: state == api.STATE_EXPANDED and self.expanded)
+
+            def queryAction(self):
+                return SimpleNamespace(nActions=1, doAction=lambda index: setattr(self, 'expanded', True) or True)
+
+        def tree(root):
+            if root.name == 'panel' and not root.parent.children[0].children[0].expanded:
+                return [root]
+            return [root, *(node for child in root.children for node in tree(child))]
+
+        card = Node('Start background job, ' + command + ' &')
+        stop = Node('Stop')
+        shell = Node('shell', [Node('header', [card], role=0), Node('panel', [stop], role=0)], role=0)
+        group = Node('Running programs, running, 1')
+        window = Node('window', [group, shell, Node('Stop')], role=0)
+        ui = SimpleNamespace(api=api, app=SimpleNamespace(observations={}), visible=lambda node, **kwargs: True,
+                             windows=lambda deadline: [(None, window)], descendants=lambda root, deadline: tree(root))
+        with patch.object(cancellation.time, 'sleep'):
+            self.assertIs(cancellation._action_card_stop(ui, command), stop)
+        self.assertTrue(card.expanded)
+        self.assertFalse(group.expanded)
+
+        other = shell.add(Node('Start background job, other &'))
+        other.expanded = True
+        self.assertIsNone(cancellation._card_stop(ui, card, 0))
+        shell.children.remove(other)
+        shell.children[1].children.append(Node('Stop'))
+        self.assertIsNone(cancellation._card_stop(ui, card, 0))
+
+        shell.children[1].children.pop()
+        running = Node('Start background job, ' + command + ' &, running')
+        running_stop = Node('Stop')
+        window.add(Node('shell', [Node('header', [running], role=0), Node('panel', [running_stop], role=0)], role=0))
+        card.expanded = False
+        window.children.insert(0, window.children.pop())
+        with patch.object(cancellation.time, 'sleep'):
+            self.assertIs(cancellation._action_card_stop(ui, command), running_stop)
+        self.assertTrue(running.expanded)
+        self.assertFalse(card.expanded)
+        window.children.pop(0)
+
+        card.name, card.expanded = 'Start background job, unrelated &', False
+        clock = itertools.count(0, 5)
+        with patch.object(cancellation.time, 'sleep'), \
+                patch.object(cancellation.time, 'monotonic', side_effect=lambda: next(clock)), \
+                self.assertRaisesRegex(CaseFailed, 'did not expose its public Stop action') as caught:
+            cancellation._action_card_stop(ui, command)
+        self.assertEqual(caught.exception.observations['cancellation_disclosures']['opened'], {'group': 1, 'card': 0})
+        self.assertTrue(group.expanded)
+        self.assertFalse(card.expanded)
+
+    def test_gui_cancellation_requires_the_exact_process_to_exit(self):
+        turn, ui, stop = MagicMock(), MagicMock(), MagicMock()
+        ui.__enter__.return_value = ui
+        stop.queryAction.return_value.nActions = 1
+        stop.queryAction.return_value.doAction.return_value = True
+        members = [{'pid': 7}]
+        for surviving in (False, True):
+            with self.subTest(surviving=surviving), tempfile.TemporaryDirectory() as temporary:
+                workspace = Path(temporary)
+                turn.workspace = workspace
+                with patch.object(cancellation, 'submit_command', return_value='receipt') as submit, \
+                        patch.object(cancellation, 'DesktopUI', return_value=ui), \
+                        patch.object(cancellation, '_action_card_stop', return_value=stop) as find_stop, \
+                        patch.object(cancellation, '_idle'), \
+                        patch.object(cancellation, '_wait_for_json_witness', return_value={'namespace': 42}), \
+                        patch.object(cancellation, 'capture', return_value=members), \
+                        patch.object(cancellation, 'state', return_value='S'), \
+                        patch.object(cancellation, '_wait_processes_gone', return_value=members if surviving else []), \
+                        patch.object(cancellation, 'cleanup') as cleanup:
+                    if surviving:
+                        with self.assertRaisesRegex(CaseFailed, 'left its exact background process running'):
+                            cancellation._cancel(turn, MagicMock())
+                        self.assertFalse((workspace / 'qualification-release').exists())
+                    else:
+                        result = cancellation._cancel(turn, MagicMock())
+                        self.assertEqual(result['message_id'], 'receipt')
+                        self.assertTrue(result['process_reaped'])
+                        self.assertTrue((workspace / 'qualification-release').exists())
+                    cleanup.assert_called_once_with(members)
+                    self.assertEqual(find_stop.call_args.args[1] + ' &', submit.call_args.args[2]['command'])
+                    self.assertEqual(set(submit.call_args.args[2]), {'command'})
+                    self.assertTrue(submit.call_args.args[2]['command'].endswith(' primary &'))
+
+
+    def test_unavailable_gui_stays_unverified_and_remote_builder_negative_control_fails(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             pkg = root / "selected.deb"
@@ -594,7 +753,8 @@ class InstalledPackagesDevelopmentTests(unittest.TestCase):
 
             with patch.object(package_development, "require_owned_guest"), \
                     patch.object(package_development, "_host_pid_namespace", return_value=424242), \
-                    patch.object(package_development, "InstalledApp", NoApiApp):
+                    patch.object(package_development, "InstalledApp", NoApiApp), \
+                    patch.object(cancellation, "exercise", side_effect=CaseUnavailable("missing Stop control")):
                 res_unv = packages.execute(
                     self._binding(pkg), "development", "cancellation-and-no-silent-escalation", root / "ev-unv",
                 )

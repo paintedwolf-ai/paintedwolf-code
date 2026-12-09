@@ -14,7 +14,6 @@ import time
 import uuid
 import zlib
 
-from .document_suite.session import qualify
 from .app import InstalledApp
 from .approval import token
 from .process import run
@@ -373,10 +372,6 @@ def visual_roundtrip(binding: dict, secret: bool) -> tuple[dict, dict]:
     return observations, streams
 
 
-# Two protected GUI projects exercise 40 settled turns, in addition to the original visual round trip.
-TIME_BUDGET_SECONDS = 2400
-
-
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     require_owned_guest(binding)
     if capability != 'documents' or binding.get('case_inputs', {}).get('documents', {}) != {}:
@@ -392,18 +387,11 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             observations[role] = result
             failed |= result['exit_code'] != 0 or result['timed_out'] or result['output_limit']
         if not failed:
-            try:
-                observations['native_visual'], visual_streams = visual_roundtrip(binding, False)
-                streams.update(visual_streams)
-            except (ValueError, OSError, TimeoutError, RuntimeError) as error:
-                observations['native_visual'] = {'error': str(error), **getattr(error, 'observations', {})}
-                streams.update(getattr(error, 'streams', {}))
-                failed = True
-        suite, suite_streams = qualify(binding, streams['ocr-engine-stdout'] + streams['ocr-engine-stderr'], _png_to_pgm)
-        observations['document_suite'] = suite
-        streams.update(suite_streams)
-        failed |= not suite['passed']
-        status = "failed" if failed else "passed"
+            observations['native_visual'], visual_streams = visual_roundtrip(binding, False)
+            streams.update(visual_streams)
+        observations['remaining_requirements'] = ['raster-rotation-scale-language-geometry-suite',
+            'empty-malformed-oversized-and-exhaustion-fixtures', 'full-document-format-workflow']
+        status = 'failed' if failed else 'unverified'
     else:
         raise ValueError('document case belongs to a different fixed probe owner')
     return retain(binding, capability, case, root, status, observations, streams)
