@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import "../../test/document-outbox-fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { flush, onCleanup } from "solid-js";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { createSignal, flush, onCleanup } from "solid-js";
 import axe from "axe-core";
 import type {
   GitBranchEntry,
@@ -24,6 +24,8 @@ import { DocumentFixture } from "../../test/document-fixture.ts";
 import { GitStrip } from "../GitStrip.tsx";
 import type { GitScope } from "../git-repo-scope.ts";
 import { WORKTREE_KIND_LABELS, groupWorktreeEntries } from "./git-worktree-inspection.ts";
+import { GitWorktreeSelector } from "./GitWorktreeSelector.tsx";
+import { WORKTREE_INVENTORY_SHAPES, catalogDefault } from "../../test/worktree-catalog.ts";
 import { createWorktreeChoiceScope, loadWorktreeInventory, resetWorktreeInventoryForTests } from "./worktree-inventory.ts";
 import { loadProjectRepos } from "../../chat/actions/git-status-reads.ts";
 import { activeProjectWorktreeIds } from "../../files/source/files-checkout-scope.ts";
@@ -541,5 +543,30 @@ describe("worktree panel across Git and Files", () => {
 
     await waitFor(() => expect(rootWorktreeOptions()).toHaveLength(13));
     expect(getGitStatus).not.toHaveBeenCalled();
+  });
+
+  it("keeps each worktree row's element while its inventory republishes and the shown worktree changes", () => {
+    for (const shape of WORKTREE_INVENTORY_SHAPES) {
+      const v = shape.repos[0]?.views["chat-a"];
+      if (!v) continue;
+      const [worktrees, setWorktrees] = createSignal<readonly GitWorktreeEntry[]>(v.worktrees);
+      const [shown, setShown] = createSignal<string | undefined>(catalogDefault(v));
+      const view = render(() => (
+        <GitWorktreeSelector worktrees={worktrees()} shownWorktreeId={shown()} picked={false} showDefaultLabel="default"
+          onSelectWorktree={() => {}} onShowDefault={() => {}} />
+      ));
+      const rows = () => new Map(within(view.container).getAllByTestId("git-worktree-option")
+        .map((el) => [el.getAttribute("data-worktree-id"), el]));
+      const first = rows();
+      for (const [index, entry] of v.worktrees.entries()) {
+        setWorktrees(v.worktrees.map((e) => ({ ...e, status_cached: true, dirty: true, changed_count: index + 1 })));
+        setShown(entry.worktree_id);
+        flush();
+        const next = rows();
+        expect([...next.keys()], shape.name).toEqual([...first.keys()]);
+        for (const [id, el] of first) expect(next.get(id), `${shape.name} ${id}`).toBe(el);
+      }
+      view.unmount();
+    }
   });
 });
