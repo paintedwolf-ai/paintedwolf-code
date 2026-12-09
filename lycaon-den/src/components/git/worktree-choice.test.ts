@@ -250,4 +250,42 @@ describe("worktree choice per chat", () => {
       }
     }
   });
+
+  it("reloads inventories when the window's repositories or chat change, never on a publish of the same repositories", async () => {
+    const drain = async () => {
+      for (let turn = 0; turn < 25; turn += 1) {
+        flush();
+        await Promise.resolve();
+      }
+    };
+    for (const shape of WORKTREE_INVENTORY_SHAPES) {
+      resetWorktreeInventoryForTests();
+      const client = inventoryClient(shape);
+      const appStore = createAppStore();
+      appStore.actions.setCurrentSession(catalogSession("chat-a"));
+      const entries = shape.repos.map((r) => ({ repo_id: r.repoId, label: r.repoId, root_ids: [], available: true,
+        ahead: 0, behind: 0, dirty: false, staged_count: 0, unstaged_count: 0, changed_count: 0 }));
+      const publish = (repos: typeof entries) => appStore.actions.setGitRepos(repos, repos[0]?.repo_id ?? "");
+      publish(entries);
+      const scope = createWorktreeChoiceScope({ appStore, client: () => client, activeProjectId: () => P, loadRepos: async () => [] });
+      await drain();
+      const loads = () => client.listGitWorktrees.mock.calls.length;
+      expect(loads(), shape.name).toBe(entries.length);
+
+      for (let changed = 1; changed <= 3; changed += 1) {
+        publish(entries.map((e) => ({ ...e, dirty: true, unstaged_count: changed, changed_count: changed })));
+        await drain();
+      }
+      expect(loads(), `${shape.name}: same repositories`).toBe(entries.length);
+
+      publish(entries.map((e, i) => (i === 0 ? { ...e, available: false } : e)));
+      await drain();
+      expect(loads(), `${shape.name}: one repository unavailable`).toBe(2 * entries.length - 1);
+
+      appStore.actions.setCurrentSession(catalogSession("chat-b"));
+      await drain();
+      expect(loads(), `${shape.name}: another chat`).toBe(3 * entries.length - 2);
+      scope.dispose();
+    }
+  });
 });

@@ -37,36 +37,36 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
   const hasAnyRows = () =>
     groups().project.length > 0 || groups().chat.length > 0 || groups().other.length > 0;
 
-  const renderGroup = (title: string, testId: string, rows: readonly WorktreeRowView[]) => (
-    <Show when={rows.length > 0}>
+  const renderGroup = (title: string, testId: string, rows: () => readonly WorktreeRowView[]) => (
+    <Show when={rows().length > 0}>
       <div class="git-worktrees__group" data-testid={testId}>
         <div class="git-checkout__label">{title}</div>
         <ul class="git-worktrees__list">
-          <For each={rows}>
+          <For each={rows()} keyed={(row) => row.entry.worktree_id}>
             {(row) => {
-              const expanded = () => expandedIds().has(row.entry.worktree_id);
+              const expanded = () => expandedIds().has(row().entry.worktree_id);
               return (
                 <li class="git-worktrees__row">
                   <button
                     type="button"
-                    class={["git-checkout__branch-option git-worktrees__option", { "git-worktrees__option--inspected": row.shown }]}
+                    class={["git-checkout__branch-option git-worktrees__option", { "git-worktrees__option--inspected": row().shown }]}
                     data-testid="git-worktree-option"
-                    data-worktree-id={row.entry.worktree_id}
-                    aria-current={row.shown ? "true" : undefined}
-                    disabled={!row.entry.available}
-                    onClick={() => props.onSelectWorktree(row.entry)}
+                    data-worktree-id={row().entry.worktree_id}
+                    aria-current={row().shown ? "true" : undefined}
+                    disabled={!row().entry.available}
+                    onClick={() => props.onSelectWorktree(row().entry)}
                   >
                     <span class="git-worktrees__primary">
-                      <span class="git-worktrees__branch">{row.branchLabel}</span>
+                      <span class="git-worktrees__branch">{row().branchLabel}</span>
                       <code
                         class="git-worktrees__dir"
                         data-testid="git-worktree-dir"
                       >
-                        {expanded() ? row.fullPath : row.shortDir}
+                        {expanded() ? row().fullPath : row().shortDir}
                       </code>
                     </span>
                     <span class="git-worktrees__badges">
-                      <Show when={row.shown}>
+                      <Show when={row().shown}>
                         <span
                           class="git-checkout__hint"
                           data-testid="git-worktree-badge-shown"
@@ -74,7 +74,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                           Showing
                         </span>
                       </Show>
-                      <Show when={row.chatWorktree}>
+                      <Show when={row().chatWorktree}>
                         <span
                           class="git-checkout__hint"
                           data-testid="git-worktree-badge-chat"
@@ -82,7 +82,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                           Chat worktree
                         </span>
                       </Show>
-                      <Show when={row.changeSummary}>
+                      <Show when={row().changeSummary}>
                         {(summary) => (
                           <span
                             class="git-checkout__hint"
@@ -92,7 +92,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                           </span>
                         )}
                       </Show>
-                      <Show when={!row.entry.available}>
+                      <Show when={!row().entry.available}>
                         <span
                           class="git-checkout__hint"
                           data-testid="git-worktree-badge-unavailable"
@@ -102,7 +102,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                       </Show>
                     </span>
                   </button>
-                  <Show when={row.hasDuplicateBasename}>
+                  <Show when={row().hasDuplicateBasename}>
                     <button
                       type="button"
                       class="git-strip__scope-unpin git-worktrees__expand"
@@ -110,10 +110,10 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                       aria-expanded={expanded() ? "true" : "false"}
                       aria-label={
                         expanded()
-                          ? `Show short path for ${row.branchLabel}`
-                          : `Show full path for ${row.branchLabel}`
+                          ? `Show short path for ${row().branchLabel}`
+                          : `Show full path for ${row().branchLabel}`
                       }
-                      onClick={() => toggleExpand(row.entry.worktree_id)}
+                      onClick={() => toggleExpand(row().entry.worktree_id)}
                     >
                       {expanded() ? "Short path" : "Full path"}
                     </button>
@@ -180,9 +180,9 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
           class="git-checkout__branches git-worktrees__scroll"
           contentClass="git-checkout__branches-content"
         >
-          {renderGroup("Project folder", "git-worktrees-group-project", groups().project)}
-          {renderGroup("Used by this chat", "git-worktrees-group-chat", groups().chat)}
-          {renderGroup("Other worktrees", "git-worktrees-group-other", groups().other)}
+          {renderGroup("Project folder", "git-worktrees-group-project", () => groups().project)}
+          {renderGroup("Used by this chat", "git-worktrees-group-chat", () => groups().chat)}
+          {renderGroup("Other worktrees", "git-worktrees-group-other", () => groups().other)}
         </Scrollport>
       </Show>
     </div>
