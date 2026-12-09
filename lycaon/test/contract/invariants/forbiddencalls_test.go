@@ -285,6 +285,10 @@ func TestPortablePythonPlatformAdapterBoundaryNegativeControl(t *testing.T) {
 	t.Parallel()
 	r := invariantstest.Rule(t, forbiddencalls.Family, "command-environment-platform-code-lives-in-adapters")
 	cleanTree := map[string]string{
+		"lycaon/internal/app/localmodels/startup.go":   "package localmodels\n",
+		"lycaon/internal/browser/keyboard.go":          "package browser\n",
+		"lycaon/internal/logview/view.go":              "package logview\n",
+		"lycaon/internal/projectroot/roots.go":         "package projectroot\n",
 		"lycaon/internal/commandsurface/surface.go":    "package commandsurface\n",
 		"lycaon/internal/commandprogram/program.go":    "package commandprogram\n",
 		"lycaon/internal/portablepython/service.go":    "package portablepython\n",
@@ -314,6 +318,9 @@ func TestPortablePythonPlatformAdapterBoundaryNegativeControl(t *testing.T) {
 		},
 		"hardcoded target OS switch in pythonruntime": {
 			"lycaon/internal/pythonruntime/bad_switch.go": "package pythonruntime\n\nfunc libExt(goos string) string {\n\tswitch goos {\n\tcase \"darwin\":\n\t\treturn \".dylib\"\n\tdefault:\n\t\treturn \".so\"\n\t}\n}\n",
+		},
+		"runtime.GOOS in browser": {
+			"lycaon/internal/browser/bad.go": "package browser\n\nimport \"runtime\"\n\nfunc bad() string { return runtime.GOOS }\n",
 		},
 		"hardcoded target OS comparison in portablepython": {
 			"lycaon/internal/portablepython/bad_target.go": "package portablepython\n\nfunc isLinux(osName string) bool { return osName == \"linux\" }\n",
