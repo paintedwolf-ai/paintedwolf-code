@@ -48,13 +48,13 @@ describe("file destination targets", () => {
     });
     expect(withWorktree).toMatchObject({ status: "resolved", root_id: "main", repo_id: "repo-1", worktree_id: "wt-1", path: ".", entry_kind: "folder" });
   });
-  it("classifies worker file buffers and excludes null and trust pseudo-IDs", () => {
+  it("classifies worker files and excludes composed panes that carry a job", () => {
     expect(isWorkerFileBuffer(null)).toBe(false);
     expect(isWorkerFileBuffer(undefined)).toBe(false);
-    expect(isWorkerFileBuffer({})).toBe(false);
-    expect(isWorkerFileBuffer({ jobId: "trust:abc" })).toBe(false);
-    expect(isWorkerFileBuffer({ jobId: "job-1" })).toBe(true);
-    expect(isWorkerFileBuffer({ workspaceKey: "ws-1" })).toBe(true);
+    expect(isWorkerFileBuffer({ kind: "text" })).toBe(false);
+    expect(isWorkerFileBuffer({ kind: "diff", jobId: "review-change" })).toBe(false);
+    expect(isWorkerFileBuffer({ kind: "text", jobId: "job-1" })).toBe(true);
+    expect(isWorkerFileBuffer({ kind: "text", workspaceKey: "ws-1" })).toBe(true);
   });
 
   it("forwards workspaceKey and expectedIncarnation when opening a live worker target", async () => {
