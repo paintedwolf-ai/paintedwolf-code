@@ -230,7 +230,7 @@ class AtspiSurfaceTests(unittest.TestCase):
         surface = self.surface(Node('w'))
         surface.fill_search('kind:file module_1/file_2.py')
         surface.ui.fill.assert_called_once_with(surface.ui.api.ROLE_COMBO_BOX, 'Search query',
-                                                'kind:file module_1/file_2.py', prefer_keyboard=True, paste=True)
+                                                'kind:file module_1/file_2.py', prefer_keyboard=True)
 
     def test_an_editable_combo_box_accepts_keyboard_entry_and_a_read_only_one_does_not(self):
         from types import SimpleNamespace
@@ -288,30 +288,6 @@ class AtspiSurfaceTests(unittest.TestCase):
                                         ['type', '--clearmodifiers']] if outcome is None
                                  else [['key', '--clearmodifiers']])
 
-    def test_a_pasted_query_replaces_the_selection_in_one_input(self):
-        from types import SimpleNamespace
-        from linux_release.installed_cases import desktop_clipboard, desktop_ui
-        ui = desktop_ui.DesktopUI.__new__(desktop_ui.DesktopUI)
-        ui.api, ui.app = SimpleNamespace(STATE_FOCUSED=12), MagicMock()
-        sent, staged = [], []
-        with patch.object(desktop_ui.shutil, 'which', side_effect=lambda tool: f'/usr/bin/{tool}'), \
-                patch.object(ui, '_x11_session_env', return_value={'DISPLAY': ':0'}), \
-                patch.object(ui, '_activate_x11_window_with_reason', return_value=('0x1', None)), \
-                patch.object(ui, '_x11_window_is_owned_active', return_value=True), \
-                patch.object(ui, '_entry_has_focus', return_value=True), \
-                patch.object(desktop_clipboard, '_set_x11_clipboard', side_effect=lambda text, *_: staged.append(text)), \
-                patch.object(desktop_ui.subprocess, 'run',
-                             side_effect=lambda cmd, **_: sent.append(cmd[1:]) or MagicMock(returncode=0)):
-            error = ui._fill_via_keyboard_fallback(MagicMock(), 'kind:file a', role=11, name='Search query',
-                                                   identity={'pid': 5}, require_showing=True, dialog_name=None,
-                                                   paste=True)
-        self.assertIsNone(error)
-        self.assertEqual(staged, ['kind:file a'])
-        self.assertEqual(sent, [['key', '--clearmodifiers', 'ctrl+a'], ['key', '--clearmodifiers', 'ctrl+v']])
-        with patch.object(desktop_ui.shutil, 'which', side_effect=lambda tool: None if tool == 'xclip' else tool):
-            self.assertEqual(ui._fill_via_keyboard_fallback(MagicMock(), 'x', role=11, name='Search query',
-                                                            identity={'pid': 5}, require_showing=True,
-                                                            dialog_name=None, paste=True), 'xclip-unavailable')
 
 class InstalledParallelTests(unittest.TestCase):
     def drive(self, opened=None, registered=True, result=None, snapshots=None):
