@@ -3179,25 +3179,41 @@ CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
     INSERT INTO messages_fts(rowid, content, kind)
     SELECT new.rowid, new.content, new.kind
     WHERE new.visibility = 'transcript'
-      AND (new.kind != 'draft' OR new.draft_status = 'committed');
+      AND (new.kind != 'draft' OR new.draft_status IN (
+          -- codegen:DraftStatus.settled:start
+          'committed'
+          -- codegen:DraftStatus.settled:end
+      ));
 END;
 
 CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, kind)
     SELECT 'delete', old.rowid, old.content, old.kind
     WHERE old.visibility = 'transcript'
-      AND (old.kind != 'draft' OR old.draft_status = 'committed');
+      AND (old.kind != 'draft' OR old.draft_status IN (
+          -- codegen:DraftStatus.settled:start
+          'committed'
+          -- codegen:DraftStatus.settled:end
+      ));
 END;
 
 CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, kind)
     SELECT 'delete', old.rowid, old.content, old.kind
     WHERE old.visibility = 'transcript'
-      AND (old.kind != 'draft' OR old.draft_status = 'committed');
+      AND (old.kind != 'draft' OR old.draft_status IN (
+          -- codegen:DraftStatus.settled:start
+          'committed'
+          -- codegen:DraftStatus.settled:end
+      ));
     INSERT INTO messages_fts(rowid, content, kind)
     SELECT new.rowid, new.content, new.kind
     WHERE new.visibility = 'transcript'
-      AND (new.kind != 'draft' OR new.draft_status = 'committed');
+      AND (new.kind != 'draft' OR new.draft_status IN (
+          -- codegen:DraftStatus.settled:start
+          'committed'
+          -- codegen:DraftStatus.settled:end
+      ));
 END;
 
 CREATE TRIGGER IF NOT EXISTS evidence_fts_insert AFTER INSERT ON evidence_index BEGIN
