@@ -8,6 +8,20 @@ const ELEVATED_EFFECT_LABELS: Record<ElevatedAccessEffect, string> = {
   local_service: "local service access",
 };
 
+/** Shared path-reach phrasing for both approval cards and Saved approvals rows. */
+export function pathScopeLabel(canonicalPath: string, tree: boolean): string {
+  const trimmed = canonicalPath.trim();
+  if (!trimmed || trimmed === "/") {
+    return tree ? "everything in /" : "/";
+  }
+  const segments = trimmed.replace(/^\/+/, "").split("/").filter(Boolean);
+  const base = segments[segments.length - 1];
+  if (!base) {
+    return tree ? "everything in /" : "/";
+  }
+  return tree ? `everything in ${base}/` : `${base} only`;
+}
+
 /** Static approval UI copy. */
 
 export const APPROVALS_COPY = {

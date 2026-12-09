@@ -20,7 +20,7 @@ func TestSecretGrantWireProjectionHidesFingerprints(t *testing.T) {
 		Title:     "Allow for 1 hour", GrantedAt: time.Now().UTC(), ExpiresAt: &expires,
 		SecretFingerprints: []string{fingerprint},
 	}})
-	if len(rows) != 1 || rows[0].Pattern != "1 detected secret" {
+	if len(rows) != 1 || rows[0].Subject.Title != "1 detected secret" {
 		t.Fatalf("wire row = %+v", rows)
 	}
 	raw, err := json.Marshal(rows)

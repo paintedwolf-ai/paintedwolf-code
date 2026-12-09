@@ -3,8 +3,243 @@ import type {
   ApprovalGrantCategory,
   AskQuiet,
 } from "../../api/types.ts";
+import { pathScopeLabel } from "./approvals-copy.ts";
+import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
+
+export type SavedApprovalRowView = {
+  subject: string;
+  secondary?: string;
+  chips: readonly string[];
+  allows: string;
+  scope: string;
+  recipients: readonly string[];
+  isActionSet: boolean;
+};
+
+function detailString(
+  details: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  const value = details?.[key];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function detailNumber(
+  details: Record<string, unknown> | undefined,
+  key: string,
+): number | undefined {
+  const value = details?.[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function detailBoolean(
+  details: Record<string, unknown> | undefined,
+  key: string,
+): boolean | undefined {
+  const value = details?.[key];
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function subjectDetailsTokens(
+  details: Record<string, unknown> | undefined,
+): string[] {
+  if (!details) return [];
+  const tokens: string[] = [];
+  for (const [key, value] of Object.entries(details)) {
+    if (typeof value === "string") {
+      tokens.push(value);
+    } else if (typeof value === "boolean") {
+      if (key === "any_port" && value) tokens.push("any");
+    } else if (typeof value === "number") {
+      if (key !== "port" || value > 0) tokens.push(String(value));
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === "string") tokens.push(item);
+      }
+    }
+  }
+  return tokens;
+}
+
+/** One uniform presentation model for every Saved approvals row. */
+export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView {
+  const targets = grant.subject?.targets ?? [];
+  const primary = targets[0];
+  const secondary = detailString(primary?.details, "command_summary");
+  const scope = SAVED_APPROVALS_COPY.scopeLabel(
+    grant.scope,
+    !!grant.project_id && grant.scope === "device",
+  );
+  const withDeviceScope = (detail: string): string => {
+    if (grant.scope !== "device") return detail;
+    const deviceScope = grant.project_dir
+      ? SAVED_APPROVALS_COPY.deviceProjectOnly
+      : SAVED_APPROVALS_COPY.deviceAllProjects;
+    return detail ? `${detail} · ${deviceScope}` : deviceScope;
+  };
+
+  if (grant.category === "path") {
+    const pathTarget = targets.find((t) => t.kind === "path") ?? primary;
+    const path = detailString(pathTarget?.details, "path") ?? grant.subject.title;
+    const tree =
+      detailBoolean(pathTarget?.details, "tree") ??
+      Boolean(grant.subject.summary?.startsWith("everything in"));
+    const access =
+      detailString(pathTarget?.details, "access") === "read"
+        ? SAVED_APPROVALS_COPY.pathReadAccess
+        : SAVED_APPROVALS_COPY.pathWriteAccess;
+    const reach = pathScopeLabel(path, tree);
+    return {
+      subject: path,
+      secondary,
+      chips: [],
+      allows: withDeviceScope(`${access} · ${reach}`),
+      scope,
+      recipients: [],
+      isActionSet: false,
+    };
+  }
+
+  if (grant.category === "socket_path") {
+    const approvedPath =
+      detailString(primary?.details, "approved_path") ?? grant.subject.title;
+    const resolvedPath = detailString(primary?.details, "resolved_path");
+    let allows: string;
+    if (grant.unavailable) {
+      allows = withDeviceScope(SAVED_APPROVALS_COPY.socketMissingHint);
+    } else if (resolvedPath && resolvedPath !== approvedPath) {
+      allows = withDeviceScope(
+        `${SAVED_APPROVALS_COPY.socketDetailPrefix} · ${SAVED_APPROVALS_COPY.socketResolvesTo} ${resolvedPath}`,
+      );
+    } else {
+      allows = withDeviceScope(SAVED_APPROVALS_COPY.socketDetailPrefix);
+    }
+    return {
+      subject: approvedPath,
+      secondary,
+      chips: [],
+      allows,
+      scope,
+      recipients: [],
+      isActionSet: false,
+    };
+  }
+
+  if (grant.category === "action_set") {
+    const count = detailNumber(primary?.details, "action_count") ?? 1;
+    return {
+      subject: grant.subject.title || SAVED_APPROVALS_COPY.actionSetSummary(count),
+      secondary,
+      chips: [],
+      allows: withDeviceScope(grant.coverage || grant.subject.summary || ""),
+      scope,
+      recipients: [],
+      isActionSet: true,
+    };
+  }
+
+  if (grant.category === "host_resource") {
+    return {
+      subject: grant.subject.title,
+      secondary,
+      chips: targets.map((t) => t.label),
+      allows: withDeviceScope(SAVED_APPROVALS_COPY.resourceIdsHint),
+      scope,
+      recipients: [],
+      isActionSet: false,
+    };
+  }
+
+  if (grant.category === "secret" || grant.category === "secret_redact") {
+    const names = targets
+      .filter((t) => t.kind === "secret")
+      .map((t) => t.label);
+    const recipients = targets
+      .filter((t) => t.kind === "secret_recipient")
+      .map((t) => t.label);
+    return {
+      subject: names.join(", ") || grant.subject.title,
+      secondary,
+      chips: [],
+      allows: withDeviceScope(grant.coverage || grant.subject.summary || ""),
+      scope,
+      recipients,
+      isActionSet: false,
+    };
+  }
+
+  if (grant.category === "direct_ip") {
+    return {
+      subject: grant.subject.title,
+      secondary,
+      chips: [],
+      allows: withDeviceScope(SAVED_APPROVALS_COPY.directIPDetail),
+      scope,
+      recipients: [],
+      isActionSet: false,
+    };
+  }
+
+  if (grant.category === "host") {
+    const subject = grant.subject.title || primary?.label || "";
+    const pattern = detailString(primary?.details, "pattern") ?? subject;
+    const port = detailNumber(primary?.details, "port");
+    const fallback = port && port > 0
+      ? `Outbound requests to ${pattern}:${port}`
+      : `Outbound requests to ${pattern}`;
+    return {
+      subject,
+      secondary,
+      chips: [],
+      allows: withDeviceScope(grant.coverage || grant.subject.summary || fallback),
+      scope,
+      recipients: [],
+      isActionSet: false,
+    };
+  }
+
+  if (grant.category === "local_port") {
+    const subject = grant.subject.title || primary?.label || "";
+    const anyPort = detailBoolean(primary?.details, "any_port") === true;
+    const port = detailNumber(primary?.details, "port");
+    const listen = detailBoolean(primary?.details, "listen") === true;
+    const connect = detailBoolean(primary?.details, "connect") === true;
+    const actions = listen && connect
+      ? "Listen and connect on"
+      : listen
+        ? "Listen on"
+        : connect
+          ? "Connect to"
+          : "Local access on";
+    const where = anyPort
+      ? "any local port"
+      : port && port > 0
+        ? `localhost:${port}`
+        : subject;
+    const fallback = `${actions} ${where}`;
+    return {
+      subject,
+      secondary,
+      chips: [],
+      allows: withDeviceScope(grant.coverage || grant.subject.summary || fallback),
+      scope,
+      recipients: [],
+      isActionSet: false,
+    };
+  }
+
+  return {
+    subject: grant.subject.title || primary?.label || "",
+    secondary,
+    chips: [],
+    allows: withDeviceScope(grant.coverage || grant.subject.summary || ""),
+    scope,
+    recipients: [],
+    isActionSet: false,
+  };
+}
 
 /** Project configuration shows the current chat, this project, and applicable device leases. */
 export function projectApprovalGrants(
@@ -81,26 +316,16 @@ function grantMatchesQuery(
 ): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
+  const targets = grant.subject?.targets ?? [];
   const fields = [
     grant.title,
-    grant.pattern,
     grant.category,
-    grant.path?.path,
-    grant.path?.access,
-    grant.local_port
-      ? grant.local_port.any_port
-        ? "any"
-        : grant.local_port.port && grant.local_port.port > 0
-          ? String(grant.local_port.port)
-          : undefined
-      : undefined,
-    grant.approved_path,
-    grant.resolved_path,
+    grant.coverage,
+    grant.subject?.title,
+    grant.subject?.summary,
     grant.session_title,
     grant.project_dir,
-    ...(grant.resource_ids ?? []),
-    ...(grant.secret_names ?? []),
-    ...(grant.secret_recipients ?? []).flatMap((recipient) => [recipient.label, recipient.surface]),
+    ...targets.flatMap((t) => [t.label, ...subjectDetailsTokens(t.details)]),
   ];
   return fields.some((f) => f?.toLowerCase().includes(q) ?? false);
 }
