@@ -26,6 +26,8 @@ var suite = sizebudget.Suite{
 		"go_receiver_methods":   {Unit: "methods", Measures: "Distinct production receiver methods across package files", Remedy: "Review API cohesion and consumer needs; a focused adapter may retain several methods, while unrelated behavior should have a clear boundary."},
 		"go_receiver_lines":     {Unit: "lines", Measures: "Code-bearing physical lines of production receiver methods across package files and build variants", Remedy: "Review behavior and lifecycle together; simplify, consolidate, or separate real responsibilities while preserving synchronization."},
 		"ts_local_dependencies": {Unit: "modules", Measures: "Distinct resolved local imports and re-exports, including type-only and literal dynamic imports", Remedy: "Clarify feature boundaries and dependencies; avoid a barrel that conceals the same coupling."},
+		"concept_docs":          {Unit: "words", Measures: "Words outside fenced code in a handwritten design page under docs/", Remedy: "Keep the problem, model, invariants, and tradeoffs; link to the schema, catalog, or code that states the details instead of restating it."},
+		"operations_docs":       {Unit: "words", Measures: "Words outside fenced code in a handwritten page under docs/operations/", Remedy: "Keep why each step holds; link to the Taskfile, verification plan, or scripts that state the procedure instead of restating it."},
 	},
 }
 
