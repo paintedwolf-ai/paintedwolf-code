@@ -48,8 +48,6 @@ state_machine:
   transitions:
     preparing: [idle, error]
     idle: [busy, error]
-  sql_check:
-    path: lycaon/internal/db/schema.sql
 ```
 
 | Output | Surface |
