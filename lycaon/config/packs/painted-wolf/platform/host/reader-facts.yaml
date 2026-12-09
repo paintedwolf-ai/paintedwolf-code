@@ -314,3 +314,9 @@ reserved_prefixes:
   - can_git_
   - can_spawn_
   - can_run
+
+# Template {% set %} names under these prefixes read as capability predicates,
+# so a template may not bind them even when no fact of that name is declared.
+capability_binding_prefixes:
+  - can_
+  - has_
