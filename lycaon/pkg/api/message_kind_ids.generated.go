@@ -46,6 +46,9 @@ const (
 	// MessageKindWorkerDecisionAnswer tags the host's resume row that carries a
 	// resolved worker decision.
 	MessageKindWorkerDecisionAnswer MessageKind = "worker_decision_answer"
+	// MessageKindWorkerAssignment tags the coordinator's assignment that opens a
+	// worker job. A retry that finds it does not send the assignment again.
+	MessageKindWorkerAssignment MessageKind = "worker_assignment"
 )
 
 var allMessageKindValues = []MessageKind{
@@ -68,6 +71,7 @@ var allMessageKindValues = []MessageKind{
 	MessageKindHostSecretRedactionNotice,
 	MessageKindUserContinuation,
 	MessageKindWorkerDecisionAnswer,
+	MessageKindWorkerAssignment,
 }
 
 // AllMessageKindValues returns every MessageKind in vocab order.

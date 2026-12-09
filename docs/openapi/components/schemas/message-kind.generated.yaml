@@ -24,3 +24,4 @@ components:
         - host_secret_redaction_notice
         - user_continuation
         - worker_decision_answer
+        - worker_assignment
