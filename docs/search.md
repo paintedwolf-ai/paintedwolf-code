@@ -4,7 +4,7 @@ Search is one system with two depths: Crossbar for fast navigation and actions, 
 
 **Machine sources:** [`lycaon/internal/search`](../lycaon/internal/search) (parser, legs, issue codes, budgets, replace states) · [`lycaon/internal/symbolsearch`](../lycaon/internal/symbolsearch) (the symbol leg) · [`lycaon/internal/contribution`](../lycaon/internal/contribution) · [`lycaon-den/src/search`](../lycaon-den/src/search) · OpenAPI search paths and schemas
 
-**See also:** [Source navigation](source-navigation.md) · [Grounding](grounding.md) · [In-view find](den-in-view-find.md) · [Keyboard shortcuts](keyboard-shortcuts.md)
+**See also:** [Source navigation](source-navigation.md) · [Grounding](grounding.md) · [In-view find](den.md#in-view-find) · [Keyboard shortcuts](keyboard-shortcuts.md)
 
 ```mermaid
 flowchart LR
@@ -17,7 +17,7 @@ flowchart LR
     R --> N
 ```
 
-Crossbar is built for a few keystrokes and mixed results, and omits large result sets, mutation and complex filtering. The full stage is built for investigation, durable query shape, evidence, export and safe bulk action. [In-view find](den-in-view-find.md) covers only what one surface already shows. They stay separate because their safety and latency budgets differ. Every entry point produces the same query state; a contextual entry may visibly seed scope but never bypasses the parser or grants extra authority.
+Crossbar is built for a few keystrokes and mixed results, and omits large result sets, mutation and complex filtering. The full stage is built for investigation, durable query shape, evidence, export and safe bulk action. [In-view find](den.md#in-view-find) covers only what one surface already shows. They stay separate because their safety and latency budgets differ. Every entry point produces the same query state; a contextual entry may visibly seed scope but never bypasses the parser or grants extra authority.
 
 ## Crossbar
 
