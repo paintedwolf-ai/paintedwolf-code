@@ -209,7 +209,7 @@ Bindings read fields, not prose. An error code must come from the declared error
 
 Inbound content safety uses explicit authority and provenance facts. A rule may observe that content came from a tool, repository, attachment, or remote response and ask for the host's bounded handling effect. It cannot scan the content to decide whether it “looks like instructions.”
 
-At content anchors the host publishes one entry per content segment, in segment order: `paintedwolf.content_roles`, `paintedwolf.content_origins`, `paintedwolf.content_authorities`, `paintedwolf.content_trust_tiers`, and `paintedwolf.content_sources`. `paintedwolf.content_segment_count` counts the segments, `paintedwolf.content_contains_untrusted` is true when any segment's trust tier is `untrusted`, and `paintedwolf.content_length` is the length of the content.
+At content anchors the host publishes one entry per content segment, in segment order: `paintedwolf.content_roles`, `paintedwolf.content_origins`, `paintedwolf.content_authorities`, `paintedwolf.content_trust_tiers`, and `paintedwolf.content_sources`; an absent or undeclared authority reads as `none` and trust tier as `untrusted`. `paintedwolf.content_segment_count` counts the segments, `paintedwolf.content_contains_untrusted` is true when any segment's trust tier is not `trusted`, and `paintedwolf.content_length` is the length of the content.
 
 Outbound secret protection uses host secret evidence and typed redaction/exfiltration facts. Detector rules can add provenance such as credential minting, but the security subsystem performs screening and approval.
 

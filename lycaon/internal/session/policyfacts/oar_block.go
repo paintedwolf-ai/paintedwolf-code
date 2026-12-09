@@ -210,7 +210,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	}
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
-	gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}})
+	gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: tool}})
 	if ingestion.IsMCPToolName(tool) && m.MCP != nil {
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}

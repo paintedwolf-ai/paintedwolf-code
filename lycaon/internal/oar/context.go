@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ContentObservation combines attributed content with response protocol facts.
@@ -63,8 +64,8 @@ type ContentSegment struct {
 	Content   string
 	Role      string
 	Origin    string
-	Authority string
-	TrustTier string
+	Authority api.ContentAuthority
+	TrustTier api.ContentTrustTier
 	Source    string
 }
 
@@ -243,11 +244,12 @@ func (gc *GuardContext) SetContentSegments(segments []ContentSegment) {
 		contents = append(contents, segment.Content)
 		gc.Content.ContentRoles = append(gc.Content.ContentRoles, provenanceValue(segment.Role))
 		gc.Content.ContentOrigins = append(gc.Content.ContentOrigins, provenanceValue(segment.Origin))
-		gc.Content.ContentAuthorities = append(gc.Content.ContentAuthorities, provenanceValue(segment.Authority))
-		trust := provenanceValue(segment.TrustTier)
-		gc.Content.ContentTrustTiers = append(gc.Content.ContentTrustTiers, trust)
+		authority := segment.Authority.Effective()
+		trust := segment.TrustTier.Effective()
+		gc.Content.ContentAuthorities = append(gc.Content.ContentAuthorities, string(authority))
+		gc.Content.ContentTrustTiers = append(gc.Content.ContentTrustTiers, string(trust))
 		gc.Content.ContentSources = append(gc.Content.ContentSources, strings.TrimSpace(segment.Source))
-		if trust == "untrusted" {
+		if trust != api.ContentTrustTierTrusted {
 			gc.Content.ContentContainsUntrusted = true
 		}
 	}
