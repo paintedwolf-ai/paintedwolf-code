@@ -13,7 +13,7 @@ import type {
 import type { FileEditFold } from "../../chat/file-edit/file-edit-fold.ts";
 import type { LocalPathTarget } from "../../platform/navigation/open-local-path.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
-import { openSourceLocation, type OpenSourceLocationResult } from "../../platform/navigation/open-source.ts";
+import { openSourceLocation, type OpenSourceLocationResult, type SourceEntryKind } from "../../platform/navigation/open-source.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
@@ -35,7 +35,7 @@ type VerifiedLiveFileOpenTarget = {
   workerId?: string;
   workspaceKey?: string;
   expectedIncarnation?: string;
-  entryKind?: "file" | "folder" | "unknown";
+  entryKind?: SourceEntryKind;
   line?: number;
   column?: number;
   endLine?: number;
