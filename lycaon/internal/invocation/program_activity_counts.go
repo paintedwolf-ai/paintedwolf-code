@@ -36,7 +36,7 @@ func readActivityCounts(ctx context.Context, tx *sql.Tx, program string) (groups
  sum(effect_certainty IN ('unknown','attempted')),sum(effect_certainty='completed'),
  sum(consumer_closed),sum(failed AND utility_exit)
  FROM outcomes
- GROUP BY node_id,operation_id,scope_json,CASE WHEN operation_id=`+backgroundOperationSQL+` THEN id ELSE '' END ORDER BY min(ordinal)`, program)
+ GROUP BY node_id,operation_id,scope_json,CASE WHEN operation_id=? THEN id ELSE '' END ORDER BY min(ordinal)`, program, backgroundOperation)
 	if err != nil {
 		return nil, err
 	}

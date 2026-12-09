@@ -28,10 +28,7 @@ func ruleOf(entry nativemanifest.ActivityEntry) activityRule {
 	return activityRule{role: entry.RowRole(), group: entry.Group, label: entry.Label, phase: entry.Phase, subject: entry.Subject, process: entry.Process}
 }
 
-var (
-	backgroundOperation   = toolcontract.ProgramConstructOperation(toolcontract.ConstructBackground)
-	backgroundOperationSQL = "'" + strings.ReplaceAll(backgroundOperation, "'", "''") + "'"
-)
+var backgroundOperation = toolcontract.ProgramConstructOperation(toolcontract.ConstructBackground)
 
 // activityDeclarations are the activity entries the command language catalog
 // declares per command and native-operations.yaml per operation, with the
