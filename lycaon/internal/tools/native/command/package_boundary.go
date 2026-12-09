@@ -27,7 +27,7 @@ func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *con
 	if tctx.Files.PackageExecution != nil {
 		launch = launch.WithReducedEnvironment().WithExtraEnv(packageExecutionCacheEnv(tctx.Files.PackageExecution.CacheEnvironment)...)
 	}
-	if confinement != nil && confinement.CredentialStore {
+	if confinement != nil && confinement.CredentialStore.Granted {
 		launch = launch.WithExtraEnv(credentialStoreSessionEnv()...)
 	}
 	return launch

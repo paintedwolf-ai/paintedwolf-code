@@ -71,6 +71,14 @@ type OSCredentialStores struct {
 	Readable []string
 }
 
+// CredentialStoreAccess is one action's credential-store floor input: the
+// declared OS credential stores and whether the action holds a grant to read
+// them.
+type CredentialStoreAccess struct {
+	Granted  bool
+	Declared OSCredentialStores
+}
+
 func (s OSCredentialStores) denies(p string) bool {
 	for _, storePath := range resolveEach(expandHomePaths(s.Paths)) {
 		if PathEqual(p, storePath) {

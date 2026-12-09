@@ -120,8 +120,7 @@ func TestLinuxCredentialStoreReadRootsAndVerdicts(t *testing.T) {
 	}
 
 	withCred := base
-	withCred.CredentialStore = true
-	withCred.OSCredentialStores = osCredentialStores
+	withCred.CredentialStore = confine.CredentialStoreAccess{Granted: true, Declared: osCredentialStores}
 	granted := confine.BoundaryOf(&withCred)
 	for _, p := range []string{loginKeyring, kdeWallet} {
 		if !granted.Filesystem.Verdict(confine.AccessRead, p).Allowed {
