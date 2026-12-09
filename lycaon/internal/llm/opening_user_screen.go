@@ -42,7 +42,7 @@ func restoreOpeningUser(ctx context.Context, matcher *secretmatch.Matcher, req m
 	opening.mu.Unlock()
 	for i, msg := range req.Messages {
 		if msg.ID != input.ID || msg.Role != api.MessageRoleUser || msg.Origin != api.MessageOriginUser ||
-			msg.Authority != api.ContentAuthorityUser || msg.HostSecretRedaction.Redactions() == 0 {
+			msg.Authority.Effective() != api.ContentAuthorityUser || msg.HostSecretRedaction.Redactions() == 0 {
 			continue
 		}
 		if tracked.ID != "" {
@@ -75,7 +75,7 @@ func validateOpeningUserText(ctx context.Context, matcher *secretmatch.Matcher, 
 	source.ContentParts = slices.Clone(stored.ContentParts)
 	source.HostSecretRedaction = nil
 	for i, part := range input.ContentParts {
-		if part.Origin == api.MessageOriginUser && part.Authority == api.ContentAuthorityUser &&
+		if part.Origin == api.MessageOriginUser && part.Authority.Effective() == api.ContentAuthorityUser &&
 			stored.ContentParts[i].Origin == part.Origin && stored.ContentParts[i].Authority == part.Authority {
 			source.ContentParts[i].Content = part.Content
 		}

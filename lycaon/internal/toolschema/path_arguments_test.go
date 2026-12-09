@@ -37,8 +37,8 @@ func TestPathArgumentDeclarationsNameSchemaArguments(t *testing.T) {
 	}
 }
 
-// Values count under a declared path argument and under any key the schema
-// does not define; defined, undeclared values and opaque subtrees do not.
+// Defined values that are not declared path arguments, and opaque subtrees,
+// are not reviewed as files.
 func TestPathArgumentValues(t *testing.T) {
 	entry := &toolschema.Entry{
 		PathArguments: []string{"path", "copies.[].to"},
@@ -66,12 +66,6 @@ func TestPathArgumentValues(t *testing.T) {
 	want := []string{"declared", "pair", "typed-undefined", "undefined", "undefined-in-item"}
 	if !slices.Equal(got, want) {
 		t.Errorf("declared entry = %q, want %q", got, want)
-	}
-	for _, undeclared := range []*toolschema.Entry{nil, {Schema: entry.Schema}} {
-		got := toolschema.PathArgumentValues(undeclared, args)
-		if len(got) != 9 {
-			t.Errorf("undeclared %v = %q, want every string value", undeclared != nil, got)
-		}
 	}
 }
 

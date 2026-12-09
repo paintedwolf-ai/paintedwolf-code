@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/closure"
 	"github.com/lycaon/lycaon/test/contract/invariants/densource"
 	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
+	"github.com/lycaon/lycaon/test/contract/invariants/failclosed"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
@@ -27,4 +28,5 @@ var families = []invariants.Family{
 	enumclosure.Family,
 	densource.Family,
 	closure.Family,
+	failclosed.Family,
 }

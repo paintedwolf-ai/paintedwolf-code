@@ -26,3 +26,30 @@ var allContentAuthorityValues = []ContentAuthority{
 func AllContentAuthorityValues() []ContentAuthority {
 	return append([]ContentAuthority(nil), allContentAuthorityValues...)
 }
+
+// IsInstruction reports whether the value is in the instruction group: The
+// content carries instruction authority, so the model follows it rather than
+// treating it as data.
+func (v ContentAuthority) IsInstruction() bool {
+	switch v {
+	case ContentAuthoritySystem, ContentAuthorityDeveloper, ContentAuthorityUser:
+		return true
+	}
+	return false
+}
+
+// ContentAuthorityInstructionValues returns the instruction group in vocab order.
+func ContentAuthorityInstructionValues() []ContentAuthority {
+	return []ContentAuthority{ContentAuthoritySystem, ContentAuthorityDeveloper, ContentAuthorityUser}
+}
+
+// Effective returns v when the vocabulary currently declares it, and
+// ContentAuthorityNone for the zero value, a retired value or an undeclared
+// one. Security decisions read the value only through it.
+func (v ContentAuthority) Effective() ContentAuthority {
+	switch v {
+	case ContentAuthoritySystem, ContentAuthorityDeveloper, ContentAuthorityUser, ContentAuthorityNone, ContentAuthorityUnknown:
+		return v
+	}
+	return ContentAuthorityNone
+}

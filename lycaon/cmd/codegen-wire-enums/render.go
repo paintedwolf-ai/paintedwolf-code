@@ -138,6 +138,9 @@ func renderGo(e EnumDef) ([]byte, error) {
 	if err := renderGoGroups(&b, e); err != nil {
 		return nil, err
 	}
+	if err := renderGoEffective(&b, e); err != nil {
+		return nil, err
+	}
 	if e.HTTPStatus {
 		if err := renderGoHTTPStatus(&b, e); err != nil {
 			return nil, err
@@ -413,6 +416,37 @@ func renderGoGroups(b *bytes.Buffer, e EnumDef) error {
 		fmt.Fprintf(b, "\n// %s returns the %s group in vocab order.\n", valuesFn, group)
 		fmt.Fprintf(b, "func %s() []%s {\n\treturn []%s{%s}\n}\n", valuesFn, e.goTypeName(), e.goTypeName(), list)
 	}
+	return nil
+}
+
+// renderGoEffective emits the accessor security decisions read a restrictive
+// vocabulary through: a current value is itself, anything else is the
+// declared restrictive value.
+func renderGoEffective(b *bytes.Buffer, e EnumDef) error {
+	if e.Restrictive == "" {
+		return nil
+	}
+	var current []string
+	restrictive := ""
+	for _, value := range e.Values {
+		name, err := e.constName(value)
+		if err != nil {
+			return err
+		}
+		if value.ID == e.Restrictive {
+			restrictive = name
+		}
+		if !value.Retired {
+			current = append(current, name)
+		}
+	}
+	tn := e.goTypeName()
+	b.WriteString("\n")
+	for _, line := range wrapComment("Effective returns v when the vocabulary currently declares it, and "+restrictive+" for the zero value, a retired value or an undeclared one. Security decisions read the value only through it.", 76) {
+		b.WriteString("// " + line + "\n")
+	}
+	fmt.Fprintf(b, "func (v %s) Effective() %s {\n", tn, tn)
+	fmt.Fprintf(b, "\tswitch v {\n\tcase %s:\n\t\treturn v\n\t}\n\treturn %s\n}\n", strings.Join(current, ", "), restrictive)
 	return nil
 }
 

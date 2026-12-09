@@ -142,6 +142,31 @@ The `sqlschema` invariant `vocabulary-lists-have-declared-sources` refuses a
 schema list of identifier values that is neither a region nor a `values:` list.
 An empty value, which names an unset column, may stand beside a region.
 
+## Restrictive values (`restrictive`)
+
+A vocabulary that a security decision reads names its restrictive value: the
+reading that grants the least for anything the vocabulary does not currently
+declare, such as an unset field, a retired value or a value from a newer or
+older build.
+
+```yaml
+name: ContentTrustTier
+restrictive: untrusted
+values:
+  - id: trusted
+  - id: untrusted
+  - id: unknown
+```
+
+The generator emits `func (v <Enum>) Effective() <Enum>`: a current value is
+itself, and anything else is the restrictive value. Production code branches on
+such a value (a `switch`, a comparison with a constant, a map lookup) only
+through `Effective`, which the `fail-closed` contract invariant
+`restrictive-vocabularies-decide-on-effective-values` checks over the
+type-checked tree, so an absent or undeclared value never takes a more
+permissive branch. The restrictive value must be current; a group or `=value`
+region reads membership, which is already closed over the declared values.
+
 ## Storage vocabularies (`go_package`)
 
 A vocabulary that is only stored, never on the wire, sets `go_package:` to the

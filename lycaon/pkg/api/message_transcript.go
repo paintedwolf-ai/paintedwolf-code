@@ -111,7 +111,7 @@ func SpanScrollAnchor(appended []Message, boundary Message) string {
 func IsInternalHostUserNudge(msg Message) bool {
 	msg = NormalizeMessageProvenance(msg)
 	return msg.Role == MessageRoleUser && msg.Visibility == MessageVisibilityInternal &&
-		msg.Origin == MessageOriginHost && msg.Authority == ContentAuthoritySystem
+		msg.Origin == MessageOriginHost && msg.Authority.Effective() == ContentAuthoritySystem
 }
 
 // IsAgentNoteMessage reports a user-visible mid-turn assistant note.

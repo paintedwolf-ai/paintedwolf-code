@@ -1,9 +1,15 @@
 name: ContentAuthority
 description: Instruction authority assigned by the host. Trust never grants authority.
 go_const_prefix: ContentAuthority
+restrictive: none
+groups:
+  instruction: The content carries instruction authority, so the model follows it rather than treating it as data.
 values:
   - id: system
+    groups: [instruction]
   - id: developer
+    groups: [instruction]
   - id: user
+    groups: [instruction]
   - id: none
   - id: unknown

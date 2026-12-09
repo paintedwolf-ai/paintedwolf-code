@@ -87,29 +87,11 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 	return base
 }
 
-// authorityMisuseIfWrong states the cited effect. When either value is missing
-// or undeclared, the card takes its highest-risk reading: external and
-// unrecoverable.
+// authorityMisuseIfWrong states the cited effect. A missing or undeclared
+// value takes its restrictive reading: external, or unrecoverable.
 func authorityMisuseIfWrong(location gate.EffectLocation, recovery gate.EffectRecovery) string {
-	var external, unrecoverable bool
-	declared := 0
-	switch location {
-	case gate.EffectLocalMachine:
-		declared++
-	case gate.EffectExternalSystem:
-		external = true
-		declared++
-	}
-	switch recovery {
-	case gate.EffectRecoveryUnknown:
-		declared++
-	case gate.EffectUnrecoverable:
-		unrecoverable = true
-		declared++
-	}
-	if declared < 2 {
-		external, unrecoverable = true, true
-	}
+	external := location.Effective() == gate.EffectLocationExternalSystem
+	unrecoverable := recovery.Effective() == gate.EffectRecoveryUnrecoverable
 	switch {
 	case external && unrecoverable:
 		return "This changes an external system and cannot be undone from here."

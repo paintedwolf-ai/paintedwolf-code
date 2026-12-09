@@ -95,14 +95,14 @@ func MessageTextParts(msg Message) []MessageContentPart {
 func MessageUserInstructionContent(msg Message) string {
 	msg = NormalizeMessageProvenance(msg)
 	if len(msg.ContentParts) == 0 {
-		if msg.Origin == MessageOriginUser && msg.Authority == ContentAuthorityUser {
+		if msg.Origin == MessageOriginUser && msg.Authority.Effective() == ContentAuthorityUser {
 			return msg.Content
 		}
 		return ""
 	}
 	var content []string
 	for _, part := range msg.ContentParts {
-		if part.Origin == MessageOriginUser && part.Authority == ContentAuthorityUser {
+		if part.Origin == MessageOriginUser && part.Authority.Effective() == ContentAuthorityUser {
 			content = append(content, part.Content)
 		}
 	}
@@ -112,7 +112,7 @@ func MessageUserInstructionContent(msg Message) string {
 // trustRank orders tiers so a floor can be composed. Unknown sits between: not
 // established, which is neither safe nor known-hostile.
 func trustRank(tier ContentTrustTier) int {
-	switch tier {
+	switch tier.Effective() {
 	case ContentTrustTierUntrusted:
 		return 0
 	case ContentTrustTierTrusted:
@@ -134,7 +134,7 @@ func FloorTrustTier(tiers ...ContentTrustTier) ContentTrustTier {
 	floor := ContentTrustTierTrusted
 	for _, tier := range tiers {
 		if trustRank(tier) < trustRank(floor) {
-			floor = tier
+			floor = tier.Effective()
 		}
 	}
 	return floor

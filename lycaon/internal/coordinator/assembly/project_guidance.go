@@ -12,7 +12,7 @@ func deduplicateProjectGuidance(messages []api.Message) []api.Message {
 	out := make([]api.Message, 0, len(messages))
 	seen := make(map[string]bool)
 	for _, msg := range messages {
-		if msg.Origin == api.MessageOriginProject && msg.Authority == api.ContentAuthorityDeveloper && msg.TrustTier == api.ContentTrustTierTrusted {
+		if msg.Origin == api.MessageOriginProject && msg.Authority.Effective() == api.ContentAuthorityDeveloper && msg.TrustTier.Effective() == api.ContentTrustTierTrusted {
 			// Source context is retained on the first copy; unequal contexts must not collapse.
 			key := projectGuidanceIdentity(msg)
 			if seen[key] {

@@ -22,3 +22,14 @@ var allContentTrustTierValues = []ContentTrustTier{
 func AllContentTrustTierValues() []ContentTrustTier {
 	return append([]ContentTrustTier(nil), allContentTrustTierValues...)
 }
+
+// Effective returns v when the vocabulary currently declares it, and
+// ContentTrustTierUntrusted for the zero value, a retired value or an
+// undeclared one. Security decisions read the value only through it.
+func (v ContentTrustTier) Effective() ContentTrustTier {
+	switch v {
+	case ContentTrustTierTrusted, ContentTrustTierUntrusted, ContentTrustTierUnknown:
+		return v
+	}
+	return ContentTrustTierUntrusted
+}

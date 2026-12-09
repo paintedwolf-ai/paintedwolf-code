@@ -45,8 +45,13 @@ type EnumDef struct {
 	Groups map[string]string `yaml:"groups"`
 	// Ranks names orderings over the values, each with what it orders. Every
 	// value declares its position in every rank.
-	Ranks  map[string]string `yaml:"ranks"`
-	Values []EnumValue       `yaml:"values"`
+	Ranks map[string]string `yaml:"ranks"`
+	// Restrictive names the value a security decision takes for anything the
+	// vocabulary does not currently declare: the zero value, a retired value
+	// or a value no build declares. The generator emits Effective, and
+	// decisions read the value only through it.
+	Restrictive string      `yaml:"restrictive"`
+	Values      []EnumValue `yaml:"values"`
 	// PolicyFamily makes the enum the codes of one policy code family, in
 	// place of listed values.
 	PolicyFamily  string `yaml:"policy_family"`
@@ -227,7 +232,31 @@ func (e *EnumDef) validate(fileName string) error {
 	if err := e.validateRanks(); err != nil {
 		return err
 	}
+	if err := e.validateRestrictive(); err != nil {
+		return err
+	}
 	return e.validateStateMachine(seen)
+}
+
+// validateRestrictive requires a restrictive value to be a current value of a
+// typed vocabulary, since Effective returns it in place of every other value.
+func (e *EnumDef) validateRestrictive() error {
+	e.Restrictive = strings.TrimSpace(e.Restrictive)
+	if e.Restrictive == "" {
+		return nil
+	}
+	if e.GoUntyped || e.PolicyFamily != "" {
+		return fmt.Errorf("restrictive needs a typed vocabulary with listed values")
+	}
+	for _, value := range e.Values {
+		if value.ID == e.Restrictive {
+			if value.Retired || value.Deprecated {
+				return fmt.Errorf("restrictive value %q must be current", value.ID)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("restrictive value %q is not in the vocabulary", e.Restrictive)
 }
 
 // validateModelHistory requires every MessageKind value to declare whether its

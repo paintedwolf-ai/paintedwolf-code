@@ -42,14 +42,14 @@ func oarContentSegment(
 		Content:   content,
 		Role:      oarContentRole(role, authority),
 		Origin:    oarContentOrigin(origin),
-		Authority: oarContentAuthority(authority),
-		TrustTier: oarContentTrustTier(trustTier),
+		Authority: string(authority.Effective()),
+		TrustTier: string(trustTier.Effective()),
 		Source:    source,
 	}
 }
 
 func oarContentRole(role api.MessageRole, authority api.ContentAuthority) string {
-	if authority == api.ContentAuthorityDeveloper {
+	if authority.Effective() == api.ContentAuthorityDeveloper {
 		return "developer"
 	}
 	switch role {
@@ -84,35 +84,6 @@ func oarContentOrigin(origin api.MessageOrigin) string {
 		return "retrieval"
 	default:
 		return "unknown"
-	}
-}
-
-func oarContentAuthority(authority api.ContentAuthority) string {
-	switch authority {
-	case api.ContentAuthoritySystem:
-		return "system"
-	case api.ContentAuthorityDeveloper:
-		return "developer"
-	case api.ContentAuthorityUser:
-		return "user"
-	case api.ContentAuthorityUnknown, "":
-		return "unknown"
-	default:
-		return "none"
-	}
-}
-
-// oarContentTrustTier maps a declared tier to its OAR value. A tier outside the
-// declared vocabulary is untrusted, so a new or misspelled tier never reads as
-// trusted to the rules.
-func oarContentTrustTier(trustTier api.ContentTrustTier) string {
-	switch trustTier {
-	case api.ContentTrustTierTrusted, api.ContentTrustTierUntrusted, api.ContentTrustTierUnknown:
-		return string(trustTier)
-	case "":
-		return string(api.ContentTrustTierUnknown)
-	default:
-		return string(api.ContentTrustTierUntrusted)
 	}
 }
 
