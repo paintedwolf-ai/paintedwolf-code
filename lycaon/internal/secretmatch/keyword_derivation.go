@@ -115,6 +115,9 @@ func classShape(ranges []rune) keywordShape {
 			return keywordShape{prefix: anyText}
 		}
 	}
+	if count == 0 {
+		return keywordShape{prefix: anyText}
+	}
 	var members []string
 	for i := 0; i+1 < len(ranges); i += 2 {
 		for r := ranges[i]; r <= ranges[i+1]; r++ {

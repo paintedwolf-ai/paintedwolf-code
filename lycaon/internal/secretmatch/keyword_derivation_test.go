@@ -30,6 +30,7 @@ func TestDerivedKeywordsFollowPatternStructure(t *testing.T) {
 			"aab", "bab", "cab", "dab", "eab", "fab", "gab", "hab", "iab", "jab", "kab", "lab", "mab", "nab", "oab", "pab",
 		}},
 		{"class over the rune cap ends the run", `[a-q]ab`, nil},
+		{"empty class", `[^\x00-\x{10FFFF}]secret`, []string{"secret"}},
 		{"any-char bounds the prefix", `token.{0,8}[0-9a-f]{32}`, []string{"token"}},
 		{"zero-width assertion keeps the run", `(?:\b|_)xoxb-`, []string{"xoxb-"}},
 		{"capture", `(glpat-)[0-9a-zA-Z_-]{20}`, []string{"glpat-"}},
@@ -107,6 +108,7 @@ func TestDerivedKingfisherKeywordsAreSelective(t *testing.T) {
 // Acceptance 4: every match of a keyed rule's ungated regex contains one of
 // its keywords after folding, so the gate cannot hide a match.
 func TestDerivedKingfisherKeywordsAreSound(t *testing.T) {
+	t.Parallel()
 	catalog, err := bundledKingfisherCatalog()
 	testutil.FailErr(t, "load Kingfisher catalog", err)
 	corpus := parityCorpus(t)
@@ -204,41 +206,49 @@ func TestKingfisherKeywordsPreserveFindings(t *testing.T) {
 	scanner := detect.NewDetector(profile.Config())
 	ungatedScanner := detect.NewDetector(ungatedConfig(profile.Config(), isKingfisherRule))
 
-	ctx := context.Background()
-	bounded := func(m *Matcher, text string) []string {
-		findings, err := m.boundedFindings(ctx, text, StreamMemoryBytes, StreamDetectorWork, nil, nil)
-		testutil.FailErr(t, "bounded detection", err)
-		return findingKeys(findings)
-	}
-	surfaces := []struct {
-		name           string
-		gated, ungated func(text string) []string
-	}{
-		{"outbound matcher", matchScreen(gated.screenLabeledRaw), matchScreen(ungated.screenLabeledRaw)},
-		{"OCR detector", matchScreen(func(ctx context.Context, _, text string) []Match { return screenOCRRaw(ctx, gated, text) }),
-			matchScreen(func(ctx context.Context, _, text string) []Match { return screenOCRRaw(ctx, ungated, text) })},
-		{"bounded detector", func(text string) []string { return bounded(gated, text) }, func(text string) []string { return bounded(ungated, text) }},
-		{"scanner profile", detectorScreen(scanner), detectorScreen(ungatedScanner)},
-	}
-	found := 0
-	for _, text := range parityCorpus(t) {
-		for _, surface := range surfaces {
-			want, got := surface.ungated(text), surface.gated(text)
-			found += len(want)
-			if !slices.Equal(got, want) {
-				t.Errorf("%s findings differ with keywords on %q:\n got %q\nwant %q", surface.name, text, got, want)
-			}
+	bounded := func(m *Matcher) func(*testing.T, string) []string {
+		return func(t *testing.T, text string) []string {
+			findings, err := m.boundedFindings(context.Background(), text, StreamMemoryBytes, StreamDetectorWork, nil, nil)
+			testutil.FailErr(t, "bounded detection", err)
+			return findingKeys(findings)
 		}
 	}
-	if found == 0 {
-		t.Fatal("no surface found anything in the parity corpus; parity was not exercised")
+	ocr := func(m *Matcher) func(context.Context, string, string) []Match {
+		return func(ctx context.Context, _, text string) []Match { return screenOCRRaw(ctx, m, text) }
+	}
+	corpus := parityCorpus(t)
+	// One pass over the corpus per surface; surfaces are independent, so
+	// they run in parallel.
+	for _, surface := range []struct {
+		name           string
+		gated, ungated func(*testing.T, string) []string
+	}{
+		{"outbound matcher", matchScreen(gated.screenLabeledRaw), matchScreen(ungated.screenLabeledRaw)},
+		{"OCR detector", matchScreen(ocr(gated)), matchScreen(ocr(ungated))},
+		{"bounded detector", bounded(gated), bounded(ungated)},
+		{"scanner profile", detectorScreen(scanner), detectorScreen(ungatedScanner)},
+	} {
+		t.Run(surface.name, func(t *testing.T) {
+			t.Parallel()
+			found := 0
+			for _, text := range corpus {
+				want, got := surface.ungated(t, text), surface.gated(t, text)
+				found += len(want)
+				if !slices.Equal(got, want) {
+					t.Errorf("findings differ with keywords on %q:\n got %q\nwant %q", text, got, want)
+				}
+			}
+			if found == 0 {
+				t.Fatal("nothing found in the parity corpus; parity was not exercised")
+			}
+		})
 	}
 }
 
 // matchScreen reports a matcher's raw hits in span order, then its
 // deduplicated findings.
-func matchScreen(screen func(ctx context.Context, label, text string) []Match) func(string) []string {
-	return func(text string) []string {
+func matchScreen(screen func(ctx context.Context, label, text string) []Match) func(*testing.T, string) []string {
+	return func(_ *testing.T, text string) []string {
 		raw := screen(context.Background(), "", text)
 		keys := findingSpans(raw)
 		slices.Sort(keys)
@@ -246,8 +256,8 @@ func matchScreen(screen func(ctx context.Context, label, text string) []Match) f
 	}
 }
 
-func detectorScreen(d *detect.Detector) func(string) []string {
-	return func(text string) []string {
+func detectorScreen(d *detect.Detector) func(*testing.T, string) []string {
+	return func(_ *testing.T, text string) []string {
 		return findingKeys(d.DetectContext(context.Background(), detect.Fragment{Raw: text}))
 	}
 }

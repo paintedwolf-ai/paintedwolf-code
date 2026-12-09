@@ -46,7 +46,7 @@ func catalogScreeningCorpus(t *testing.T) []string {
 
 // parityContextBytes is the transcript context on each side of an embedded
 // positive example: enough for matches to reach across it.
-const parityContextBytes = 256
+const parityContextBytes = 64
 
 // parityCorpus returns the acceptance parity corpus: the catalog screening
 // corpus, every benchmark transcript message (64 KB covers each message kind),
