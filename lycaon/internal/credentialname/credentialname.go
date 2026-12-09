@@ -1,15 +1,12 @@
 // Package credentialname answers whether a field or URL query parameter name
 // carries a credential. The declared catalog config.CredentialNames is the only
-// source; every redactor that decides by name reads the catalog loaded here.
+// source; ./task codegen:credential-names validates it and generates the table
+// this package reads, and every redactor that decides by name asks here.
 package credentialname
 
 import (
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/lycaon/lycaon/config"
 )
 
 // Match is how a catalog entry compares with a normalized name.
@@ -34,77 +31,19 @@ const (
 
 // Entry is one declared credential name.
 type Entry struct {
-	Name  string    `yaml:"name"`
-	Match Match     `yaml:"match"`
-	In    []Context `yaml:"in"`
+	Name  string
+	Match Match
+	In    []Context
 }
 
-// Catalog is the loaded credential-name catalog.
+// Catalog is a credential-name catalog.
 type Catalog struct {
 	entries []Entry
 }
 
-type catalogFile struct {
-	Version int     `yaml:"version"`
-	Names   []Entry `yaml:"names"`
-}
-
-// bundled is loaded when the binary starts; an invalid bundle stops it.
-var bundled = mustLoadBundled()
-
-func mustLoadBundled() Catalog {
-	raw, err := config.Read(config.CredentialNames)
-	if err == nil {
-		var c Catalog
-		if c, err = Parse(raw); err == nil {
-			return c
-		}
-	}
-	panic(fmt.Sprintf("credential name catalog %s: %v", config.CredentialNames, err))
-}
-
-// Bundled returns the stock catalog.
+// Bundled returns the stock catalog, generated from config.CredentialNames.
 func Bundled() Catalog {
-	return bundled
-}
-
-// Parse decodes and validates a catalog document.
-func Parse(raw []byte) (Catalog, error) {
-	var file catalogFile
-	if err := config.DecodeYAML(raw, &file); err != nil {
-		return Catalog{}, err
-	}
-	if file.Version != 1 {
-		return Catalog{}, fmt.Errorf("version %d is not supported", file.Version)
-	}
-	if len(file.Names) == 0 {
-		return Catalog{}, errors.New("the catalog names nothing")
-	}
-	seen := map[string]bool{}
-	for _, e := range file.Names {
-		if e.Name == "" || Normalize(e.Name) != e.Name || slices.Contains(strings.Split(e.Name, "_"), "") {
-			return Catalog{}, fmt.Errorf("name %q must be normalized", e.Name)
-		}
-		if seen[e.Name] {
-			return Catalog{}, fmt.Errorf("name %q is listed twice", e.Name)
-		}
-		seen[e.Name] = true
-		if e.Match != MatchToken && e.Match != MatchContains {
-			return Catalog{}, fmt.Errorf("name %q has unknown match %q", e.Name, e.Match)
-		}
-		if len(e.In) == 0 {
-			return Catalog{}, fmt.Errorf("name %q applies nowhere", e.Name)
-		}
-		for i, ctx := range e.In {
-			if ctx != Field && ctx != URL {
-				return Catalog{}, fmt.Errorf("name %q has unknown context %q", e.Name, ctx)
-			}
-			if slices.Contains(e.In[:i], ctx) {
-				return Catalog{}, fmt.Errorf("name %q repeats context %q", e.Name, ctx)
-			}
-		}
-	}
-	return Catalog{entries: file.Names}, nil
+	return Catalog{entries: bundledEntries}
 }
 
 // Normalize lowercases name, trims it and turns "-", "." and " " into "_".

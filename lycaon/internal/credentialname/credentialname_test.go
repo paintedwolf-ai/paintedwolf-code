@@ -82,22 +82,3 @@ func (c Catalog) entriesMatching(ctx Context, name string) []string {
 	}
 	return out
 }
-
-func TestParseRefusesUndeclaredShapes(t *testing.T) {
-	for _, doc := range []string{
-		"version: 2\nnames: [{name: token, match: contains, in: [url]}]\n",
-		"version: 1\nnames: []\n",
-		"version: 1\nnames: [{name: Token, match: contains, in: [url]}]\n",
-		"version: 1\nnames: [{name: a__b, match: token, in: [url]}]\n",
-		"version: 1\nnames: [{name: token, match: prefix, in: [url]}]\n",
-		"version: 1\nnames: [{name: token, match: token, in: []}]\n",
-		"version: 1\nnames: [{name: token, match: token, in: [header]}]\n",
-		"version: 1\nnames: [{name: token, match: token, in: [url, url]}]\n",
-		"version: 1\nnames: [{name: token, match: token, in: [url]}, {name: token, match: contains, in: [field]}]\n",
-		"version: 1\nnames: [{name: token, match: contains, in: [url], extra: 1}]\n",
-	} {
-		if _, err := Parse([]byte(doc)); err == nil {
-			t.Fatalf("Parse accepted %q", doc)
-		}
-	}
-}
