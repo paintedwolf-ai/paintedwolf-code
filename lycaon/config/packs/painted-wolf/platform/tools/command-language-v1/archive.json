@@ -545,19 +545,6 @@
       "effects": [
         {
           "requires": [
-            "read"
-          ],
-          "mode": "listing-or-stream-decode",
-          "when": [
-            {
-              "any_option": [
-                "-l"
-              ]
-            }
-          ]
-        },
-        {
-          "requires": [
             "read",
             "write",
             "review",
