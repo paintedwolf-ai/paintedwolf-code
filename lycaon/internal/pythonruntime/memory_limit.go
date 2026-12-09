@@ -90,7 +90,7 @@ func checkStaticMemoryLimit(wasmBytes []byte, limitPages uint32) error {
 var ErrStaticMemoryOverLimit = errors.New("wasm module memory starts over the memory limit")
 
 func definedMemoryMinimums(payload []byte) ([]uint32, error) {
-	count, pos, err := readULEB128(payload)
+	count, pos, err := readVectorCount(payload)
 	if err != nil {
 		return nil, err
 	}

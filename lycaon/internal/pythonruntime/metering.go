@@ -3,6 +3,7 @@ package pythonruntime
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 )
@@ -197,7 +198,7 @@ func buildFuelCheckBytes(fuelGlobalIdx uint32) []byte {
 // scanImports walks an import section once, counting imported globals and
 // reading each imported memory's minimum page count.
 func scanImports(payload []byte) (uint32, []uint32, error) {
-	cnt, pos, err := readULEB128(payload)
+	cnt, pos, err := readVectorCount(payload)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -209,13 +210,17 @@ func scanImports(payload []byte) (uint32, []uint32, error) {
 		if err != nil {
 			return 0, nil, err
 		}
-		pos += n + int(mlen)
+		if pos, err = advance(payload, pos, n+int(mlen)); err != nil {
+			return 0, nil, err
+		}
 		// field name
 		flen, n, err := readULEB128(payload[pos:])
 		if err != nil {
 			return 0, nil, err
 		}
-		pos += n + int(flen)
+		if pos, err = advance(payload, pos, n+int(flen)); err != nil {
+			return 0, nil, err
+		}
 		if pos >= len(payload) {
 			return 0, nil, fmt.Errorf("truncated import kind")
 		}
@@ -229,7 +234,9 @@ func scanImports(payload []byte) (uint32, []uint32, error) {
 			}
 			pos += n
 		case 1: // table: reftype + limits
-			pos++
+			if pos, err = advance(payload, pos, 1); err != nil {
+				return 0, nil, err
+			}
 			n, err = skipLimits(payload[pos:])
 			if err != nil {
 				return 0, nil, err
@@ -244,12 +251,39 @@ func scanImports(payload []byte) (uint32, []uint32, error) {
 			pos += n
 		case 3: // global: valtype + mut
 			globals++
-			pos += 2
+			if pos, err = advance(payload, pos, 2); err != nil {
+				return 0, nil, err
+			}
 		default:
 			return 0, nil, fmt.Errorf("unsupported import kind %d", kind)
 		}
 	}
 	return globals, memoryMinimums, nil
+}
+
+// errTruncatedSection reports an entry that runs past its section payload.
+var errTruncatedSection = errors.New("wasm section entry runs past the section")
+
+// readVectorCount reads a vector length. Every entry takes at least one byte,
+// so a count above the remaining payload is refused before anything is sized
+// from it.
+func readVectorCount(payload []byte) (uint32, int, error) {
+	count, pos, err := readULEB128(payload)
+	if err != nil {
+		return 0, 0, err
+	}
+	if uint64(count) > uint64(len(payload)-pos) {
+		return 0, 0, fmt.Errorf("%w: %d entries in %d bytes", errTruncatedSection, count, len(payload)-pos)
+	}
+	return count, pos, nil
+}
+
+// advance moves pos forward by n within payload.
+func advance(payload []byte, pos, n int) (int, error) {
+	if n < 0 || n > len(payload)-pos {
+		return 0, errTruncatedSection
+	}
+	return pos + n, nil
 }
 
 func skipLimits(b []byte) (int, error) {
