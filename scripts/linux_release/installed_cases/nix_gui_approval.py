@@ -30,5 +30,4 @@ def fixed_nix_command(turn, arguments):
 
 
 def approve_nix_host_once(turn, arguments):
-    fixed_nix_command(turn, arguments)
-    return approve_gui_host_once(turn, arguments)
+    return approve_gui_host_once(turn, arguments, fixed_nix_command)
