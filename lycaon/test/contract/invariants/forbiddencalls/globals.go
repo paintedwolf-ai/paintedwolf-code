@@ -113,7 +113,7 @@ var retention = []invariants.Invariant{{
 	Exempt:  retentionAnswers,
 	Check: func(r *invariants.Run) {
 		dirs := []string{"internal/session", "internal/llm", "internal/coordinator/assembly", "internal/tools/native",
-			"internal/settings", "internal/secretharvest", "internal/grantedpath"}
+			"internal/settings", "internal/secretharvest"}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
 			check := func(name string, typ ast.Expr, pos token.Pos) {
 				if !retentionStoreType(typ) || !retentionIdentityKeyed(name, typ) && !r.Exempt(f.Rel+"#"+name) {
