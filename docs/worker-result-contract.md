@@ -39,7 +39,7 @@ Worker identity is committed before the first round. The worker's messages and t
 
 Every coordinator worker call is an ordinary parent activity row at its call position, drawn from host-stated facts and never bound to the live roster. Only round-starting rows change after the call: when the round settles, the host rewrites that tool result with the worker summary, which is what the coordinator model saw. A dispatch refused before enqueue is its own refusal row and is not a worker.
 
-The **Workers** tab lists the whole session family, nested workers included, from host records, and worker detail selects rounds from the host's list of rounds, with its summary, evidence and disposition.
+The **Workers** tab lists the whole session family, nested workers included, from host records, and the [worker drawer](den.md#worker-drawer) takes rounds from the host's list of rounds, with their summary, evidence and disposition. Inside the child's Activity, the accepted call is the round's answer, with the round's evidence joined by job ID; refused attempts stay tool rows.
 
 After the row is rewritten, a separate event wakes the coordinator. The wake is a scheduling signal; the committed result is the record. Whether a completion still wakes or kicks, and what the kick says, is decided at delivery, not when the worker finished ([Coordination](coordination.md#progress-and-waves)).
 

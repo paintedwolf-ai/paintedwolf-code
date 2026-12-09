@@ -90,6 +90,16 @@ Text sent while work is active joins the next-turn queue. **Send** on the queue 
 
 Each worker call is an ordinary activity row at its position, showing its own call and the outcome the host projected onto it, never live roster state. A worker opens from the **Workers** tab, which lists the session family from host records, nested workers included, and marks the ones that need the person. Worker detail opens in the session drawer, which belongs to the shell, so it opens from either column without bringing the conversation back.
 
+<a id="worker-drawer"></a>
+**Worker drawer.** The drawer shows one worker the way the chat shows the coordinator, in one scroll of sections in a fixed order: Summary, Task, History, Activity, Coordination and Evidence. Section titles carry a count and status glyph and pin as a stack while the reader scrolls; selecting one lands its first line just below the stack. Den finds the worker by job ID, then worker record ID, then child session, never by name ([`worker-identity.ts`](../lycaon-den/src/chat/worker/worker-identity.ts)).
+
+- **Task** is the worker's standing brief from its record, with its dispatch parameters; the host preamble is model guidance and is not shown.
+- **History** lists the coordinator's instructions, the worker's messages and one entry per round from the host's `rounds` list, each round carrying its own actions: its evidence, its reviewed checkpoint, its workspace, and its changed paths with **Add to chat** and, once landed, **Open merged file**.
+- **Activity** draws the worker's whole child session with the chat's projection and row components and no composer ([chat items](den-chat-items.md#worker-calls)). A worker's completed and pending approvals appear there, never in the parent's groups; pending cards dock above the composer.
+- **Coordination** shows findings, board state and path reservations; **Evidence** shows the grounding of the round last opened from History, else the latest round.
+
+Parent rows and the Workers tab open the drawer at a history message, a round or Evidence, and the drawer lands that entry below the pinned titles.
+
 ## In-view find
 
 In-view find searches the focused surface; [Search](search.md) is the separate host-backed global search, and find may only open it. One find bar and one controller serve every findable surface ([`lycaon-den/src/find/`](../lycaon-den/src/find/)).
