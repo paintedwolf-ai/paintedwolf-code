@@ -91,6 +91,8 @@ export const SAVED_APPROVALS_COPY = {
 
   actionSetSummary: (n: number) =>
     n === 1 ? "1 approved command" : `${n} approved commands`,
+  pathReadAccess: "Read",
+  pathWriteAccess: "Write",
   resourceIdsHint: "Named host resources",
   socketDetailPrefix: "Runs outside the sandbox",
   directIPDetail: "Destinations not observed — any command in this chat",

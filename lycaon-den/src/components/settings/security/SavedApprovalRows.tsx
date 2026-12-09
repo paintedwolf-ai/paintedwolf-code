@@ -11,6 +11,7 @@ import {
   formatGrantExpiry,
   formatGrantedAt,
   formatQuietExpiry,
+  savedApprovalRowView,
   type GrantScopeGroup,
   type groupAskQuiets,
 } from "../../../settings/security/approval-grants-model.ts";
@@ -25,6 +26,22 @@ import { DenInput } from "../../primitives/DenInput.tsx";
 import { DenSelect } from "../../primitives/DenSelect.tsx";
 
 type QuietScopeGroup = ReturnType<typeof groupAskQuiets>[number];
+
+export function BreakablePathText(props: { text: string }) {
+  const parts = () => props.text.split("/");
+  return (
+    <For each={parts()}>
+      {(part, idx) => (
+        <>
+          <Show when={idx() > 0}>
+            /<wbr />
+          </Show>
+          {part}
+        </>
+      )}
+    </For>
+  );
+}
 
 export function isSocketGrant(grant: ApprovalGrant): boolean {
   return grant.category === "socket_path";
@@ -74,34 +91,6 @@ function renderRowBadges(grant: ApprovalGrant) {
   );
 }
 
-function formatRowDetail(grant: ApprovalGrant): string {
-  const withScope = (detail: string): string => {
-    if (grant.scope !== "device") return detail;
-    const scope = grant.project_dir
-      ? SAVED_APPROVALS_COPY.deviceProjectOnly
-      : SAVED_APPROVALS_COPY.deviceAllProjects;
-    return detail ? `${detail} · ${scope}` : scope;
-  };
-  if (isSocketGrant(grant)) {
-    if (grant.unavailable) return withScope(SAVED_APPROVALS_COPY.socketMissingHint);
-    const resolvedPath = grant.resolved_path?.trim();
-    const approvedPath = grant.approved_path?.trim();
-    if (resolvedPath && resolvedPath !== approvedPath) {
-      return withScope(
-        `${SAVED_APPROVALS_COPY.socketDetailPrefix} · ${SAVED_APPROVALS_COPY.socketResolvesTo} ${resolvedPath}`,
-      );
-    }
-    return withScope(SAVED_APPROVALS_COPY.socketDetailPrefix);
-  }
-  if (grant.category === "host_resource") {
-    return withScope(SAVED_APPROVALS_COPY.resourceIdsHint);
-  }
-  if (grant.category === "direct_ip") {
-    return withScope(SAVED_APPROVALS_COPY.directIPDetail);
-  }
-  return withScope(grant.coverage);
-}
-
 export function SavedApprovalGrantRow(props: {
   grant: ApprovalGrant;
   showScope?: boolean;
@@ -109,6 +98,7 @@ export function SavedApprovalGrantRow(props: {
   actionsDisabled: boolean;
   onRevoke: (grant: ApprovalGrant) => void;
 }) {
+  const row = () => savedApprovalRowView(props.grant);
   return (
     <li
       data-testid="saved-approvals-row"
@@ -123,24 +113,24 @@ export function SavedApprovalGrantRow(props: {
         </span>
         <span class="den-saved-approvals-main">
           <Show
-            when={props.grant.category === "action_set"}
+            when={row().isActionSet}
             fallback={
               <Show
-                when={props.grant.category === "host_resource"}
+                when={row().chips.length > 0}
                 fallback={
                   <span class="den-saved-approvals-what">
                     <code
-                      data-tip={props.grant.secret_names?.join(", ") || props.grant.pattern}
+                      data-tip={row().subject}
                       data-tip-when-clipped
                     >
-                      {props.grant.secret_names?.join(", ") || props.grant.pattern}
+                      <BreakablePathText text={row().subject} />
                     </code>
                     {renderRowBadges(props.grant)}
                   </span>
                 }
               >
                 <span class="den-saved-approvals-what">
-                  <For each={props.grant.resource_ids ?? []}>
+                  <For each={row().chips}>
                     {(id) => <span class="den-saved-approvals-rchip">{id}</span>}
                   </For>
                   {renderRowBadges(props.grant)}
@@ -152,22 +142,17 @@ export function SavedApprovalGrantRow(props: {
               class="den-saved-approvals-what"
               data-testid="saved-approvals-actionset-summary"
             >
-              {SAVED_APPROVALS_COPY.actionSetSummary(props.grant.action_count ?? 1)}
+              {row().subject}
               {renderRowBadges(props.grant)}
             </span>
           </Show>
           <Show when={props.showScope}>
-            <small class="den-saved-approvals-detail">
-              {SAVED_APPROVALS_COPY.scopeLabel(
-                props.grant.scope,
-                !!props.grant.project_id && props.grant.scope === "device",
-              )}
-            </small>
+            <small class="den-saved-approvals-detail">{row().scope}</small>
           </Show>
-          <small class="den-saved-approvals-detail" data-testid="saved-approvals-row-detail">{formatRowDetail(props.grant)}</small>
-          <Show when={(props.grant.secret_recipients?.length ?? 0) > 0}>
+          <small class="den-saved-approvals-detail" data-testid="saved-approvals-row-detail">{row().allows}</small>
+          <Show when={row().recipients.length > 0}>
             <small class="den-saved-approvals-detail" data-testid="saved-secret-recipients">
-              {props.grant.secret_recipients?.map((recipient) => recipient.label).join("; ")}
+              {row().recipients.join("; ")}
             </small>
           </Show>
         </span>
@@ -206,6 +191,12 @@ export function SavedApprovalReviewGrantRow(props: {
   actionsDisabled: boolean;
   onRevoke: (grant: ApprovalGrant) => void;
 }) {
+  const row = () => savedApprovalRowView(props.grant);
+  const title = () => {
+    if (row().chips.length > 0) return GRANT_KIND_LABELS[props.grant.category];
+    return row().subject || GRANT_KIND_LABELS[props.grant.category];
+  };
+  const metaDetail = () => row().allows || GRANT_KIND_LABELS[props.grant.category];
   return (
     <li
       class={["den-settings-pref-row den-saved-approvals-priority-row", { "den-saved-approvals-row--expired": props.grant.expired === true }]}
@@ -215,30 +206,28 @@ export function SavedApprovalReviewGrantRow(props: {
     >
       <div class="den-saved-approvals-priority-content">
         <span class="den-saved-approvals-priority-title">
-          {props.grant.title} {renderRowBadges(props.grant)}
+          {title()} {renderRowBadges(props.grant)}
         </span>
         <span class="den-saved-approvals-priority-meta">
-          {SAVED_APPROVALS_COPY.scopeLabel(
-            props.grant.scope,
-            !!props.grant.project_id && props.grant.scope === "device",
-          )}
-          <span aria-hidden="true">·</span>
-          {formatRowDetail(props.grant) || GRANT_KIND_LABELS[props.grant.category]}
+          {`${row().scope} · ${metaDetail()}`}
         </span>
-        <Show
-          when={
-            props.grant.pattern &&
-            props.grant.category !== "action_set" &&
-            props.grant.category !== "host_resource"
-          }
-        >
-          <code class="den-saved-approvals-priority-pattern">
-            {props.grant.secret_names?.join(", ") || props.grant.pattern}
-          </code>
+        <Show when={row().secondary}>
+          {(secondary) => (
+            <code class="den-saved-approvals-priority-pattern">
+              <BreakablePathText text={secondary()} />
+            </code>
+          )}
         </Show>
-        <Show when={(props.grant.secret_recipients?.length ?? 0) > 0}>
+        <Show when={row().chips.length > 0}>
+          <span class="den-saved-approvals-what">
+            <For each={row().chips}>
+              {(id) => <span class="den-saved-approvals-rchip">{id}</span>}
+            </For>
+          </span>
+        </Show>
+        <Show when={row().recipients.length > 0}>
           <span class="den-saved-approvals-priority-detail" data-testid="saved-secret-recipients">
-            {props.grant.secret_recipients?.map((recipient) => recipient.label).join("; ")}
+            {row().recipients.join("; ")}
           </span>
         </Show>
         <Show when={props.grant.expires_at}>

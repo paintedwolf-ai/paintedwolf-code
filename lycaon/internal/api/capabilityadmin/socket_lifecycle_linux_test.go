@@ -66,7 +66,7 @@ func TestSocketSettingsCreationPreservesCapturedReference(t *testing.T) {
 	var created wire.ApprovalGrant
 	testutil.FailErr(t, "decode created grant", json.Unmarshal(response.Body.Bytes(), &created))
 	grants := handler.Grants.Settings.Approvals.GlobalGrants()
-	if created.ID == "" || created.ApprovedPath != target.ApprovedPath || len(grants) != 1 || grants[0].Binding.Mode() != socketref.RetainedObject || grants[0].Binding.ID == "" || grants[0].ResolvedPath != target.ResolvedPath {
+	if created.ID == "" || created.Subject.Title != target.ApprovedPath || len(grants) != 1 || grants[0].Binding.Mode() != socketref.RetainedObject || grants[0].Binding.ID == "" || grants[0].ResolvedPath != target.ResolvedPath {
 		t.Fatalf("settings grant lost exact target: response=%+v saved=%+v", created, grants)
 	}
 	mapped := grants[0].ToDomain()

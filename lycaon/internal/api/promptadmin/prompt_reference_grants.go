@@ -38,7 +38,7 @@ func (s *Submission) grantPromptReferences(ctx context.Context, sessionID, opera
 			return nil, fmt.Errorf("external reference path authority is incomplete")
 		}
 		isDir := part.ReferenceKind == wire.MessageReferenceKindExternalFolder
-		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("prompt-drop:"+root+":"+operationID+":"+string(part.ReferenceKind)+":"+part.Path)).String()
+		id := "grant_" + uuid.NewSHA1(uuid.NameSpaceOID, []byte("prompt-drop:"+root+":"+operationID+":"+string(part.ReferenceKind)+":"+part.Path)).String()
 		coverage := "writes to `" + canonical + "`"
 		if isDir {
 			coverage = "writes within `" + canonical + "`"

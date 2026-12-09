@@ -3,6 +3,11 @@
   flex-direction: column;
   gap: var(--spacing-den-6);
   min-width: 0;
+
+  & .den-browse-chrome__primary-slot input {
+    width: min(100%, 20rem);
+    min-width: 0;
+  }
 }
 
 @utility den-saved-approvals--project {
@@ -103,11 +108,9 @@
 }
 
 @utility den-saved-approvals-priority-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 5px;
+  display: block;
   min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--den-text-muted);
   font-size: var(--text-den-hint);
   line-height: 1.4;
@@ -115,7 +118,8 @@
 
 @utility den-saved-approvals-priority-pattern {
   max-width: 100%;
-  overflow-wrap: anywhere;
+  word-break: normal;
+  overflow-wrap: break-word;
   color: var(--den-text-muted);
   font-size: var(--text-den-hint);
 }
@@ -363,6 +367,68 @@
   font-size: var(--text-den-hint);
   color: var(--den-text-muted);
   text-align: center;
+}
+
+/* Stack saved-approval toolbar and grant rows in narrow columns so subjects and Revoke never clip. */
+@container den-settings-col (max-width: 34rem) {
+  .den-saved-approvals .den-browse-chrome__primary {
+    flex-wrap: wrap;
+  }
+  .den-saved-approvals .den-browse-chrome__primary-slot {
+    flex: 1 1 12rem;
+  }
+  .den-saved-approvals .den-browse-chrome__primary-slot input {
+    width: 100%;
+    min-width: 0;
+  }
+  .den-saved-approvals-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 6px 10px;
+  }
+  .den-saved-approvals-row > .den-saved-approvals-kind {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+  .den-saved-approvals-row > button {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .den-saved-approvals-row > .den-saved-approvals-main,
+  .den-saved-approvals-row > .den-saved-approvals-dates {
+    grid-column: 1 / -1;
+  }
+  .den-saved-approvals-what code {
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+  .den-saved-approvals-detail {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+  .den-saved-approvals-session-head {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .den-saved-approvals-session-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .den-saved-approvals-session-head .den-saved-approvals-group-revoke {
+    flex-basis: 100%;
+    margin-left: 0;
+    text-align: right;
+  }
+  .den-saved-approvals-recent .den-saved-approvals-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .den-saved-approvals-recent .den-saved-approvals-row > button {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+  }
 }
 
 @utility den-settings-model-policy {
