@@ -22,7 +22,12 @@ func CountWorkerOutcomes(tasks []api.WorkerTask) WorkerOutcomeCounts {
 		if !task.Status.IsTerminal() {
 			continue
 		}
-		counts[api.WorkerTaskLegStatus(task)]++
+		status := api.WorkerTaskLegStatus(task)
+		// A grade this build does not declare is not a report it can read.
+		if !slices.Contains(api.WorkerLegOutcomes(), status) {
+			status = api.WorkerLegUnreported
+		}
+		counts[status]++
 	}
 	return counts
 }
@@ -37,22 +42,10 @@ func (counts WorkerOutcomeCounts) Total() int {
 
 func (counts WorkerOutcomeCounts) Labels() []string {
 	var labels []string
-	declared := api.WorkerLegOutcomes()
-	for _, status := range declared {
+	for _, status := range api.WorkerLegOutcomes() {
 		if count := counts[status]; count > 0 {
 			labels = append(labels, fmt.Sprintf("%d %s", count, status))
 		}
-	}
-	// An undeclared leg status is shown under its own name, never folded into a declared one.
-	var undeclared []string
-	for status, count := range counts {
-		if count > 0 && !slices.Contains(declared, status) {
-			undeclared = append(undeclared, status)
-		}
-	}
-	slices.Sort(undeclared)
-	for _, status := range undeclared {
-		labels = append(labels, fmt.Sprintf("%d %s", counts[status], status))
 	}
 	return labels
 }
