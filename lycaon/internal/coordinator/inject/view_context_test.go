@@ -221,7 +221,7 @@ func TestRenderViewContextBlockP1RenderMatrix(t *testing.T) {
 		},
 		{
 			name: "redacted worker path via MapText",
-			view: api.ViewContext{
+			view: api.MapText(api.ViewContext{
 				Editors: []api.ViewEditor{},
 				WorkerFiles: []api.ViewWorkerFile{{
 					WorkspaceKey: "ws-a",
@@ -231,9 +231,7 @@ func TestRenderViewContextBlockP1RenderMatrix(t *testing.T) {
 				}},
 				Diffs:    []api.ViewPath{},
 				Findings: []api.ViewFinding{},
-			}.MapText(func(_, value string) string {
-				return strings.ReplaceAll(value, "ghp_secret_value", "[REDACTED]")
-			}),
+			}, "", replaceTextScreen{old: "ghp_secret_value", new: "[REDACTED]"}),
 			want: header + "- Worker file: secrets/[REDACTED].txt in worker worker-a's workspace, a read-only copy and not the project file",
 		},
 	}
@@ -246,4 +244,10 @@ func TestRenderViewContextBlockP1RenderMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+type replaceTextScreen struct{ old, new string }
+
+func (s replaceTextScreen) Text(_ api.TextField, value string) string {
+	return strings.ReplaceAll(value, s.old, s.new)
 }

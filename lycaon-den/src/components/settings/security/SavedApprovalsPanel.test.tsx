@@ -175,7 +175,7 @@ describe("SavedApprovalsPanel", () => {
           project_dir: "/Users/me/proj",
           category: "path",
           subject: {
-            kind: "write_root_set",
+            kind: "path_access",
             title: "/Users/me/Library/Caches/pnpm",
             summary: "everything in",
             targets: [{ kind: "path", label: "/Users/me/Library/Caches/pnpm", details: { path: "/Users/me/Library/Caches/pnpm", access: "write", tree: true } }],
@@ -247,7 +247,7 @@ describe("SavedApprovalsPanel", () => {
             id: "g3",
             category: "path",
             subject: {
-              kind: "write_root_set",
+              kind: "path_access",
               title: "/tmp/x",
               summary: "everything in",
               targets: [{ kind: "path", label: "/tmp/x", details: { path: "/tmp/x", access: "write", tree: true } }],
@@ -394,7 +394,7 @@ describe("SavedApprovalsPanel", () => {
         id: "gone",
         category: "path",
         subject: {
-          kind: "write_root_set",
+          kind: "path_access",
           title: "/gone",
           summary: "everything in",
           targets: [{ kind: "path", label: "/gone", details: { path: "/gone", access: "write", tree: true } }],

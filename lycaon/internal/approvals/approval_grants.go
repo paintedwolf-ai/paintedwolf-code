@@ -99,10 +99,7 @@ func populatePathSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	if grant.Predicate.Path != nil {
 		p = *grant.Predicate.Path
 	}
-	kind := wire.ApprovalSubjectKindReadPathSet
-	if p.Access == pathgrant.AccessWrite {
-		kind = wire.ApprovalSubjectKindWriteRootSet
-	}
+	kind := wire.ApprovalSubjectKindPathAccess
 	summary := pathScopeSummary(p.Path, p.Tree)
 	if p.Access == pathgrant.AccessWrite && p.Tree {
 		if _, err := os.Lstat(p.Path); err != nil {

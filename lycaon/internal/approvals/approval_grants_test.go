@@ -53,13 +53,13 @@ func TestApprovalGrantsMapsBoundedLeasesAndUnavailableRoot(t *testing.T) {
 		t.Fatalf("existing root marked unavailable: %+v", byID["grant-root"])
 	}
 	wantTreeSummary := "everything in " + filepath.Base(existing) + "/"
-	if byID["grant-root"].Subject.Kind != wire.ApprovalSubjectKindWriteRootSet ||
+	if byID["grant-root"].Subject.Kind != wire.ApprovalSubjectKindPathAccess ||
 		byID["grant-root"].Subject.Title != existing ||
 		byID["grant-root"].Subject.Summary != wantTreeSummary {
 		t.Fatalf("unexpected tree path subject: %+v (want summary %q)", byID["grant-root"].Subject, wantTreeSummary)
 	}
 	wantFileSummary := filepath.Base(existing) + " only"
-	if byID["grant-file"].Subject.Kind != wire.ApprovalSubjectKindReadPathSet ||
+	if byID["grant-file"].Subject.Kind != wire.ApprovalSubjectKindPathAccess ||
 		byID["grant-file"].Subject.Summary != wantFileSummary {
 		t.Fatalf("unexpected file path subject: %+v (want summary %q)", byID["grant-file"].Subject, wantFileSummary)
 	}

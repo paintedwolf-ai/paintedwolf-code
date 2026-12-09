@@ -23,7 +23,7 @@ func TestChangedIncludesOverlayPromotionFilesOmitted(t *testing.T) {
 		Tool:             "promote_overlay",
 		OverlayPromotion: &api.OverlayPromotion{Files: []api.FileEditSnapshot{}, FilesOmitted: 7},
 	}
-	changed, ok := fact(ForResult(omittedOnly, nil).Facts, api.ActionFactChanged)
+	changed, ok := fact(ForResult(ResultInput{Result: omittedOnly}).Facts, api.ActionFactChanged)
 	if !ok || changed.Files != 7 || changed.Created != 0 {
 		t.Fatalf("omitted-only promotion changed = %+v (ok=%v), want Files=7", changed, ok)
 	}
@@ -34,7 +34,7 @@ func TestChangedIncludesOverlayPromotionFilesOmitted(t *testing.T) {
 		PromotionPreviews: []api.FileEditPreview{{Path: "a.go", Added: 1}},
 		OverlayPromotion:  &api.OverlayPromotion{Files: []api.FileEditSnapshot{}, FilesOmitted: 5},
 	}
-	changed, ok = fact(ForResult(combined, nil).Facts, api.ActionFactChanged)
+	changed, ok = fact(ForResult(ResultInput{Result: combined}).Facts, api.ActionFactChanged)
 	if !ok || changed.Files != 8 {
 		t.Fatalf("combined changed = %+v (ok=%v), want Files=8", changed, ok)
 	}
