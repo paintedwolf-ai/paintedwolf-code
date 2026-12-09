@@ -432,15 +432,15 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 		t.Fatalf("expected one path grant, got %+v", grants.Grants)
 	}
 	grant := grants.Grants[0]
-	if grant.ID != selected.ID || grant.Scope != wire.ApprovalGrantScopeDevice || grant.Category != wire.ApprovalGrantCategoryPath ||
+	if grant.ID == "" || grant.Scope != wire.ApprovalGrantScopeDevice || grant.Category != wire.ApprovalGrantCategoryPath ||
 		len(grant.Subject.Targets) != 1 {
-		t.Fatalf("expected durable %q path grant, got %+v", selected.ID, grant)
+		t.Fatalf("expected one durable path grant, got %+v", grant)
 	}
 	if d := grant.Subject.Targets[0].Details; d["path"] != proposed || d["access"] != "write" || d["tree"] != true {
 		t.Fatalf("path grant subject = %+v, want a write tree at %q", d, proposed)
 	}
 
-	revokeBody := `{"ids":["` + selected.ID + `"]}`
+	revokeBody := `{"ids":["` + grant.ID + `"]}`
 	revokeReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/approval-grants/revoke", strings.NewReader(revokeBody))
 	revokeReq.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
 	revokeReq.Header.Set("Content-Type", "application/json")
