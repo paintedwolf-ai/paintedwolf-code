@@ -1,6 +1,12 @@
 version: 1
 
 # Identifies package-manager actions that execute remote code.
+#
+# spec_syntax: how a package operand names its version.
+#   at_suffix      name@version; a leading @ belongs to a scoped name.
+#   double_equals  name==version.
+#   coordinates    group:artifact:version.
+#   name_only      the operand names the package; a version comes from a flag.
 wrappers:
   - executable: env
     mode: command_after_options_and_assignments
@@ -41,6 +47,7 @@ wrappers:
 managers:
   - id: npm
     system: NPM
+    spec_syntax: at_suffix
     registry: npm
     commands:
       - executable: npx
@@ -77,6 +84,7 @@ managers:
 
   - id: pnpm
     system: NPM
+    spec_syntax: at_suffix
     registry: npm
     commands:
       - executable: pnpx
@@ -107,6 +115,7 @@ managers:
 
   - id: yarn
     system: NPM
+    spec_syntax: at_suffix
     registry: npm
     commands:
       - executable: yarn
@@ -125,6 +134,7 @@ managers:
 
   - id: bun
     system: NPM
+    spec_syntax: at_suffix
     registry: npm
     commands:
       - executable: bunx
@@ -153,6 +163,7 @@ managers:
 
   - id: pip
     system: PYPI
+    spec_syntax: double_equals
     registry: pypi
     commands:
       - executable: pip
@@ -260,6 +271,7 @@ managers:
 
   - id: pipx
     system: PYPI
+    spec_syntax: double_equals
     registry: pypi
     commands:
       - executable: pipx
@@ -272,6 +284,7 @@ managers:
 
   - id: uv
     system: PYPI
+    spec_syntax: double_equals
     registry: pypi
     commands:
       - executable: uvx
@@ -309,6 +322,7 @@ managers:
 
   - id: poetry
     system: PYPI
+    spec_syntax: double_equals
     registry: pypi
     commands:
       - executable: poetry
@@ -319,6 +333,7 @@ managers:
 
   - id: pdm
     system: PYPI
+    spec_syntax: double_equals
     registry: pypi
     commands:
       - executable: pdm
@@ -329,6 +344,7 @@ managers:
 
   - id: cargo
     system: CARGO
+    spec_syntax: at_suffix
     registry: crates
     commands:
       - executable: cargo
@@ -346,6 +362,7 @@ managers:
 
   - id: go
     system: GO
+    spec_syntax: at_suffix
     registry: go
     commands:
       - executable: go
@@ -366,6 +383,7 @@ managers:
 
   - id: dotnet
     system: NUGET
+    spec_syntax: name_only
     registry: nuget
     commands:
       - executable: dotnet
@@ -390,6 +408,7 @@ managers:
 
   - id: gem
     system: RUBYGEMS
+    spec_syntax: name_only
     registry: rubygems
     commands:
       - executable: gem
@@ -416,6 +435,7 @@ managers:
 
   - id: maven
     system: MAVEN
+    spec_syntax: coordinates
     registry: maven-central
     commands:
       - executable: mvn
@@ -428,6 +448,7 @@ managers:
         value_flags: [-f, --file, -s, --settings, -P, --activate-profiles]
 
   - id: composer
+    spec_syntax: at_suffix
     registry: packagist
     download_hosts: [github.com, api.github.com]
     commands:
@@ -448,6 +469,7 @@ managers:
         value_flags: [--repository]
 
   - id: coursier
+    spec_syntax: at_suffix
     registry: maven-central
     commands:
       - executable: cs
@@ -464,6 +486,7 @@ managers:
         value_flags: [--install-dir, --scala-version, --jvm]
 
   - id: pub
+    spec_syntax: at_suffix
     registry: pub
     commands:
       - executable: dart
@@ -484,6 +507,7 @@ managers:
         value_flags: [--directory, -C, --path, --git-url, --git-ref, --git-path, --hosted-url]
 
   - id: hex
+    spec_syntax: at_suffix
     registry: hex
     commands:
       - executable: mix
@@ -498,6 +522,7 @@ managers:
         value_flags: [--organization, --repo]
 
   - id: cpan
+    spec_syntax: at_suffix
     registry: cpan
     commands:
       - executable: cpanm
@@ -511,6 +536,7 @@ managers:
         value_flags: [-j]
 
   - id: luarocks
+    spec_syntax: at_suffix
     registry: luarocks
     commands:
       - executable: luarocks
@@ -521,6 +547,7 @@ managers:
         value_flags: [--tree, --lua-version]
 
   - id: opam
+    spec_syntax: at_suffix
     registry: opam
     commands:
       - executable: opam
@@ -530,6 +557,7 @@ managers:
         value_flags: [--switch, --root, --repos]
 
   - id: conan
+    spec_syntax: at_suffix
     registry: conan
     commands:
       - executable: conan
@@ -540,6 +568,7 @@ managers:
         value_flags: [--remote, -r, --profile, -pr, --settings, -s, --options, -o, --build, --output-folder, -of]
 
   - id: scarb
+    spec_syntax: at_suffix
     registry: scarbs
     commands:
       - executable: scarb
@@ -549,6 +578,7 @@ managers:
         value_flags: [--package, -p, --path, --git, --branch, --tag, --rev, --manifest-path]
 
   - id: powershell-gallery
+    spec_syntax: at_suffix
     registry: powershell-gallery
     commands:
       - executable: Install-Module
