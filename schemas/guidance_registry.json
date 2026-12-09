@@ -3770,7 +3770,6 @@
     "WORKER_RESULT_STATUS_MISSING": {
       "branch_instruction": "State that the round settled without a status. Do not present it as complete or rerun completed work merely to obtain a report.",
       "category": "recoverable",
-      "emit": "guard:worker_summary",
       "summary": "The worker round ended with a result that declared no status the host recognizes."
     },
     "WORKER_SCOUT_NO_SURVEY_EVIDENCE": {
