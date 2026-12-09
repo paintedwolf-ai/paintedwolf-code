@@ -94,6 +94,7 @@ export function loadWorktreeInventory(
   return flight;
 }
 
+/** @internal Test isolation: tests share this module-level inventory. */
 export function resetWorktreeInventoryForTests(): void {
   records.clear();
   flights.clear();
