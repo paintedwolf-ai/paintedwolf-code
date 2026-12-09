@@ -22,7 +22,7 @@ DESKTOP_PARENTS = tuple(Path('/usr/share') / part for part in (
     'icons', 'icons/hicolor', 'icons/hicolor/32x32', 'icons/hicolor/32x32/apps',
     'icons/hicolor/128x128', 'icons/hicolor/128x128/apps',
     'icons/hicolor/256x256', 'icons/hicolor/256x256/apps'))
-PACKAGES = ['gdm3', 'gnome-session', 'gnome-shell', 'gnome-settings-daemon', 'gnome-keyring',
+PACKAGES = ['apt-utils', 'python3-apt', 'gdm3', 'gnome-session', 'gnome-shell', 'gnome-settings-daemon', 'gnome-keyring',
             'at-spi2-core', 'python3-pyatspi', 'python3-yaml', 'dbus-x11', 'xclip', 'xdotool', 'libxres1',
             'xserver-xorg-core',
             'xserver-xorg-video-dummy', 'xserver-xorg-input-libinput', 'x11-xserver-utils',

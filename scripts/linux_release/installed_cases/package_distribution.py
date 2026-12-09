@@ -31,6 +31,7 @@ from ..repository_transaction import configuration as native_configuration, publ
 from ..repository_validation import admit as admit_native
 from ..signing import digest, verify
 from .package_native import command, current_package, owner_commands
+from . import update_source_panel
 from .products import require_owned_guest
 from .records import CaseFailed, CaseUnavailable, retain
 
@@ -465,7 +466,7 @@ def _case_installation_owner_source_build_fallback(binding: dict, family: str) -
     )
 
 
-def _case_source_and_channel_identity(family: str, work: Path) -> dict:
+def _case_source_and_channel_identity(binding: dict, family: str, work: Path) -> dict:
     catalog = ephemeral(work / "key")
     private = catalog.parent / "rehearsal-secret.asc"
     entry, _ = selection(catalog, True)
@@ -508,12 +509,10 @@ def _case_source_and_channel_identity(family: str, work: Path) -> dict:
         )
     if ORIGIN_PLACEHOLDER not in config_text or "preview" not in config_text:
         raise CaseFailed("rendered repository configuration omitted origin or channel identity")
-    # Repository and setup identity checks passed (fail-closed above), but the installed
-    # Painted Wolf Code app's linux_install.rs source/channel identity reporting is not yet wired.
-    raise CaseUnavailable(
-        "installed-app-source-channel-identity-observation-not-yet-wired "
-        f"(repository/setup identity verified for {family} preview, fingerprint={entry['fingerprint']})",
-    )
+    installed = update_source_panel.observe(binding, rec1["channel"])
+    return {"installation": family, "channel": rec1["channel"], "fingerprint": entry["fingerprint"],
+            "wrong_channel_refusal": wrong_channel_reason, "wrong_origin_refusal": wrong_origin_reason,
+            "wrong_fingerprint_refusal": wrong_fp_reason, **installed}
 
 
 def _case_holds_stale_and_unavailable_source(family: str, work: Path) -> dict:
@@ -650,7 +649,7 @@ def execute(binding: dict, capability: str, case: str, evidence_root: Path) -> d
                 elif (capability, case) == ("distribution", "rotation-and-withdrawal"):
                     observations = _case_rotation_and_withdrawal(family, work)
                 elif (capability, case) == ("updates", "source-and-channel-identity"):
-                    observations = _case_source_and_channel_identity(family, work)
+                    observations = _case_source_and_channel_identity(binding, family, work)
                 else:
                     observations = _case_holds_stale_and_unavailable_source(family, work)
         status = "passed"
