@@ -63,6 +63,8 @@ The durable database is not sharded per project. Session, workflow, source, auth
 
 These terms name separate concerns. A workflow phase is not a coordination batch phase; a project overlay is not a worker write overlay; a transcript message is not an authorization fact.
 
+Coordinator turns select one declared tool surface from `coordinator-flow.yaml` and `coordinator-surfaces.yaml`. Once workers are running, the coordinator is read-only so it never edits the same work as a worker: `implement_park`, `implement_dispatch`, and `implement_overlay_review` offer `command` with `command_effects: [read_only]`, and any coordinator write or disallowed command effect on an orchestrate-family surface is refused with `COORDINATOR_ORCHESTRATE_WRITE_DENIED` carrying the live worker/result counts and `direct_work_returns`. When results arrive while other workers are still running, the flow table routes to `implement_overlay_review` (or `observe_investigate` under `vet`) so the coordinator can review and land results without inline execution; `implement_overlay_promote`, which grants execution for verifying landed changes, is reached only when no worker is in flight. Once all workers finish and all results settle, an ordinary session returns to `implement_investigate` where product writes are admitted again.
+
 Den separates host state from presentation state: a required projection prepares under a scoped boundary and replaces the display as one result, while background refresh retains usable content and local edits. This is a client rendering contract, not another operation lifecycle or source of host truth ([Den presentation and refresh](den.md#presentation-and-refresh)).
 
 ---

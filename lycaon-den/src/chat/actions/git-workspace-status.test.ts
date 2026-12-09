@@ -53,6 +53,7 @@ describe("loadGitWorkspaceStatus", () => {
 
     expect(status.files.map((file) => file.path)).toEqual(["README.md", "src/app.ts"]);
     expect(status.branch).toBe("main");
+    expect(status.refreshing).toBe(true);
     expect(listGitChanges).toHaveBeenCalledExactlyOnceWith("p1", "repo-1", { session_id: "s1", revision: 7, limit: 500 });
   });
 
@@ -66,6 +67,7 @@ describe("loadGitWorkspaceStatus", () => {
     const status = await loadGitWorkspaceStatus({ getGitStatus, listGitChanges }, "p1", "repo-1");
 
     expect(status.branch).toBe("main");
+    expect(status.refreshing).toBeUndefined();
     expect(getGitStatus).toHaveBeenCalledTimes(2);
   });
 

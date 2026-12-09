@@ -62,7 +62,7 @@ func sessionEntrySlotsWrites(ctx context.Context, store DBTX, _ uint64) (uint64,
 	var bytes uint64
 	if err := store.QueryRowContext(ctx, `SELECT COALESCE(SUM(d.pgsize), 0)
 		FROM dbstat d JOIN sqlite_schema s ON s.name = d.name
-		WHERE s.tbl_name = 'session_entries'`).Scan(&bytes); err != nil {
+		WHERE s.tbl_name IN ('session_entries', 'model_outputs')`).Scan(&bytes); err != nil {
 		return 0, err
 	}
 	return storageSum(bytes, bytes, recoveryStorageWriteBytes)

@@ -5,20 +5,21 @@ import (
 	"fmt"
 )
 
-const sessionEntrySlotsShape = "f9946fe82c355890e0d15658bfa0380eda981fb86ddd074d6582f2ea276d7c75"
+const sessionEntrySlotsShape = "0000000000000000000000000000000000000000000000000000000000000000"
 
 var sessionEntrySlotsStep = Step{
 	ID:       "session-entry-slots",
-	From:     Baseline{Revision: 5, Shape: sessionDeleteReclamationsShape},
+	From:     Baseline{Revision: 5, Shape: checkpointFamilyScopesShape},
 	To:       Baseline{Revision: 5, Shape: sessionEntrySlotsShape},
-	Checksum: "97f05098a0d70e78fd1aca0e6f049ac80ccabe32b472ed185f51d3d3cef4e24f",
+	Checksum: "c344bfb4dd1977f695d86e2c8b5a678939b43d5e31988710db4e4e9bedf32f37",
 }
 
-// WithSessionEntrySlots extends every registered format through session
-// delete reclamations so session_entries keeps only transcript slot order.
+// WithSessionEntrySlots extends every registered format through checkpoint
+// family scopes so session_entries keeps only transcript slot order and
+// rewinds reach model outputs by message.
 func (r *Registry) WithSessionEntrySlots(target Baseline) (*Registry, error) {
 	previous := sessionEntrySlotsStep.From
-	sealed, err := r.WithSessionDeleteReclamations(previous)
+	sealed, err := r.WithCheckpointFamilyScopes(previous)
 	if err != nil {
 		return nil, err
 	}

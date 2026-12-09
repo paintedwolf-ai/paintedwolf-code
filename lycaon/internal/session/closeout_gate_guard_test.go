@@ -163,20 +163,20 @@ func TestPendingOverlayCloseoutClearsOnlyAfterDisposition(t *testing.T) {
 		Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
 		WorkspaceRoot: t.TempDir(), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 	mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{task}}, nil)
-	if _, blocked := mgr.Coordinator.Guards.PendingOverlays(t.Context(), sess, true); !blocked {
+	if _, blocked := mgr.Coordinator.Guards.PendingOverlays(t.Context(), sess, mgr.Workers.State.ForSession(t.Context(), sess), true); !blocked {
 		t.Fatal("pending overlay did not block")
 	}
 	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected} {
 		task.MergeStatus = status
 		mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{task}}, nil)
-		if reject, blocked := mgr.Coordinator.Guards.PendingOverlays(t.Context(), sess, true); blocked {
+		if reject, blocked := mgr.Coordinator.Guards.PendingOverlays(t.Context(), sess, mgr.Workers.State.ForSession(t.Context(), sess), true); blocked {
 			t.Fatalf("settled %s overlay blocked: %v", status, reject)
 		}
 	}
 	task.MergeStatus = api.WorkerMergeStatusPending
 	task.Scope = &api.TaskScope{Mode: api.TaskScopeModeRead}
 	mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{task}}, nil)
-	if _, blocked := mgr.Coordinator.Guards.PendingOverlays(t.Context(), sess, true); blocked {
+	if _, blocked := mgr.Coordinator.Guards.PendingOverlays(t.Context(), sess, mgr.Workers.State.ForSession(t.Context(), sess), true); blocked {
 		t.Fatal("read worker created an overlay obligation")
 	}
 }

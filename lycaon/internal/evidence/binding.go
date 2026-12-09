@@ -400,6 +400,35 @@ func (b *Binding) DeclaredToolNames() []string {
 	return out
 }
 
+// NonToolKinds returns the sorted evidence kinds declared in the catalog that
+// no tool or tool variant produces.
+func (b *Binding) NonToolKinds() []string {
+	if b == nil {
+		return nil
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	produced := make(map[string]struct{}, len(b.toolKinds))
+	for _, kind := range b.toolKinds {
+		produced[kind] = struct{}{}
+	}
+	for _, variants := range b.toolVariants {
+		for _, v := range variants {
+			if k := strings.TrimSpace(v.Kind); k != "" {
+				produced[k] = struct{}{}
+			}
+		}
+	}
+	var out []string
+	for kind := range b.kindShapes {
+		if _, ok := produced[kind]; !ok {
+			out = append(out, kind)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // KindShapeMap returns a copy of kind → shape for contract tests.
 func (b *Binding) KindShapeMap() map[string]string {
 	if b == nil {

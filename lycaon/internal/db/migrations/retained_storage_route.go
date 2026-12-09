@@ -9,10 +9,26 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
-	// Session entry slots rebuild session_entries within its declared write estimate.
-	if len(p.steps) == 8 && p.Target == sessionEntrySlotsStep.To {
-		last := p.steps[7]
+	// Session entry slots rebuild session_entries and index model outputs by message within the declared write estimate.
+	if len(p.steps) == 10 && p.Target == sessionEntrySlotsStep.To {
+		last := p.steps[9]
 		if last.ID != sessionEntrySlotsStep.ID || last.Checksum != sessionEntrySlotsStep.Checksum || last.To != p.Target || last.From != sessionEntrySlotsStep.From {
+			return false
+		}
+		p.Target, p.steps = last.From, p.steps[:9]
+	}
+	// Checkpoint family scopes recreates the pending_checkpoint_scopes view without rewriting rows.
+	if len(p.steps) == 9 && p.Target == checkpointFamilyScopesStep.To {
+		last := p.steps[8]
+		if last.ID != checkpointFamilyScopesStep.ID || last.Checksum != checkpointFamilyScopesStep.Checksum || last.To != p.Target || last.From != checkpointFamilyScopesStep.From {
+			return false
+		}
+		p.Target, p.steps = last.From, p.steps[:8]
+	}
+	// Nullable receipt_handle addition uses a constant default and rewrites no rows.
+	if len(p.steps) == 8 && p.Target == watchMatchReceiptStep.To {
+		last := p.steps[7]
+		if last.ID != watchMatchReceiptStep.ID || last.Checksum != watchMatchReceiptStep.Checksum || last.To != p.Target || last.From != watchMatchReceiptStep.From {
 			return false
 		}
 		p.Target, p.steps = last.From, p.steps[:7]
