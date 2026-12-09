@@ -163,10 +163,9 @@ func TestLinuxHostOutsideTheInstallRootHasNoEngineRoot(t *testing.T) {
 		if got := engineRootForExecutable(packaged, install); got != "" {
 			t.Errorf("%s resolved a package layout outside its declared root: %q", platform, got)
 		}
-		rooted := install
-		rooted.PackageRoot = installRoot
-		want := ""
+		rooted, want := install, ""
 		if install.PackageRoot != "" {
+			rooted.PackageRoot = installRoot
 			want = filepath.Join(installRoot, LinuxEngineRootDirName)
 		}
 		if got := engineRootForExecutable(packaged, rooted); got != want {

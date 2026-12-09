@@ -18,7 +18,7 @@ func resolveLFSPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if st.IsDir() || !hostos.Host{}.Conventions().Executable(st.Mode()) {
+	if st.IsDir() || !(hostos.Host{}).Conventions().Executable(st.Mode()) {
 		return "", os.ErrNotExist
 	}
 	return path, nil
