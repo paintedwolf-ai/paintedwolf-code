@@ -79,7 +79,7 @@ func (s *tailStore) contentBuilds() []*contentBuild           { return nil }
 func (s *tailStore) partial() bool                            { return false }
 
 func (s *tailStore) reconcile(_ context.Context, epoch repochange.Epoch) error {
-	s.takeWork()
+	s.takeWork(repochange.Epoch{})
 	s.mu.Lock()
 	s.publishFinalLocked(TreeStatus{State: StateReady, Revision: s.status.Revision + 1, Complete: true, ValidatedAt: time.Now()}, epoch)
 	s.mu.Unlock()

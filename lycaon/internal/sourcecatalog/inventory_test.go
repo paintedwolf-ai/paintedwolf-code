@@ -19,7 +19,7 @@ func TestInventoryInvalidationsKeepHumanScope(t *testing.T) {
 	initialMark := store.invalidation.next
 	writeIndexFile(t, root.Path, "staging/data", "in flight")
 	t.Cleanup(repochange.HoldPrivateTree(filepath.Join(root.Path, "staging")))
-	catalog.Trees.invalidateTrees(root.Path, []string{"staging/data"})
+	catalog.Trees.invalidateTrees(root.Path, []string{"staging/data"}, repochange.Epoch{})
 	if len(store.inventory.dirty) != 0 || store.invalidation.next != initialMark || len(store.inventory.wake) != 0 {
 		t.Fatal("private staging scheduled structural work")
 	}
@@ -27,7 +27,7 @@ func TestInventoryInvalidationsKeepHumanScope(t *testing.T) {
 	for _, rel := range paths {
 		writeIndexFile(t, root.Path, rel, "source")
 	}
-	catalog.Trees.invalidateTrees(root.Path, paths)
+	catalog.Trees.invalidateTrees(root.Path, paths, repochange.Epoch{})
 	if len(store.inventory.dirty) != 3 {
 		t.Fatalf("pending human-visible directories: %v", store.inventory.dirty)
 	}
@@ -35,7 +35,7 @@ func TestInventoryInvalidationsKeepHumanScope(t *testing.T) {
 	testutil.FailErr(t, "publish mixed invalidations", store.inventoryPass(t.Context()))
 	waitInventoryExtent(t, catalog, root, 8)
 	writeIndexFile(t, root.Path, ".git/objects/later", "updated")
-	catalog.Trees.invalidateTrees(root.Path, []string{".git/objects/later"})
+	catalog.Trees.invalidateTrees(root.Path, []string{".git/objects/later"}, repochange.Epoch{})
 	testutil.FailErr(t, "refresh Git metadata", store.inventoryPass(t.Context()))
 	waitInventoryExtent(t, catalog, root, 8)
 	observed, err := catalog.Directories.ObserveDirectory(t.Context(), "p", root, ".git/objects", DirectoryRead{})
@@ -106,7 +106,7 @@ func TestInventoryCompletesWhileSearchWriterIsOccupied(t *testing.T) {
 	testutil.FailErr(t, "retain original structure", err)
 	defer func() { _ = before.Close() }()
 	writeIndexFile(t, root.Path, "new/nested/file.txt", "new")
-	catalog.Trees.invalidateTrees(root.Path, []string{"new"})
+	catalog.Trees.invalidateTrees(root.Path, []string{"new"}, repochange.Epoch{})
 	waitInventoryExtent(t, catalog, root, 803)
 	if total := navigationExtent(t, before); total != 800 {
 		t.Fatalf("retained extent moved to %d", total)
