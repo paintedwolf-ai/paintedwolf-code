@@ -469,7 +469,16 @@ class ScrollportMotion {
       // Synchronize scroller geometry after programmatic offset changes.
       void this.viewport.offsetHeight;
       // Native layout can clamp or reject an absolute write without emitting a scroll event.
-      const landedY = this.viewport.scrollTop;
+      let landedY = this.viewport.scrollTop;
+      if (holdsTarget && axis === "y" && this.pendingCorrectionLease && landedY < nextY - SCROLL_EPSILON_PX) {
+        // The write's reflow landed a contraction the held extent was not sized for, so it
+        // is sized again against the laid-out content and the target placed once more.
+        this.extent.invalidateGeometry();
+        this.extent.publishRetainedExtent(`write:${source}:reflow`);
+        this.viewport.scrollTop = nextY;
+        void this.viewport.offsetHeight;
+        landedY = this.viewport.scrollTop;
+      }
       // Restore point for native clamps during contraction.
       if (axis !== "x") {
         this.lastObservedOffsetY = landedY;
