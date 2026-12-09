@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"gopkg.in/yaml.v3"
 )
 
@@ -186,19 +187,6 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	}, nil
 }
 
-var supportedWaitConditions = map[string]struct{}{
-	"next_worker_done": {}, "all_workers_idle": {}, "overlay_promote_pending": {},
-	"scan_done": {}, "process_done": {}, "watch_match": {},
-	"http_ready": {}, "port_ready": {},
-}
-
-var supportedWatchConditions = map[string]struct{}{
-	"next_worker_done": {}, "all_workers_idle": {}, "overlay_promote_pending": {},
-	"worker_decision_needed": {}, "worker_failed": {},
-	"scan_done": {}, "process_done": {}, "process_output": {},
-	"http_ready": {}, "port_ready": {}, "file_change": {}, "git_ref": {}, "timer": {},
-}
-
 func validateWaitConditions(profileID string, tools map[string]bool, conditions []string) error {
 	if len(conditions) > 0 && !tools["wait"] {
 		return fmt.Errorf("profile %q declares wait_conditions without the wait tool", profileID)
@@ -206,7 +194,7 @@ func validateWaitConditions(profileID string, tools map[string]bool, conditions 
 	seen := make(map[string]struct{}, len(conditions))
 	for _, condition := range conditions {
 		condition = strings.TrimSpace(condition)
-		if _, ok := supportedWaitConditions[condition]; !ok {
+		if k, ok := watchkind.Lookup(condition); !ok || !k.Wait {
 			return fmt.Errorf("profile %q has unknown wait condition %q", profileID, condition)
 		}
 		if _, duplicate := seen[condition]; duplicate {
@@ -224,7 +212,7 @@ func validateWatchConditions(profileID string, tools map[string]bool, conditions
 	seen := make(map[string]struct{}, len(conditions))
 	for _, condition := range conditions {
 		condition = strings.TrimSpace(condition)
-		if _, ok := supportedWatchConditions[condition]; !ok {
+		if k, ok := watchkind.Lookup(condition); !ok || !k.Watch {
 			return fmt.Errorf("profile %q has unknown watch condition %q", profileID, condition)
 		}
 		if _, duplicate := seen[condition]; duplicate {

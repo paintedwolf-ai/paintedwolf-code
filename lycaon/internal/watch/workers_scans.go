@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -86,8 +87,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 	}
 	needsSnapshot := false
 	for _, cond := range req.Conditions {
-		switch cond.Kind {
-		case "worker_decision_needed", "worker_failed", "next_worker_done", "all_workers_idle", "overlay_promote_pending", "scan_done":
+		if watchkind.Is(cond.Kind, watchkind.NeedsCoordinatorSnapshot) {
 			needsSnapshot = true
 		}
 	}
@@ -134,7 +134,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				continue
 			}
 			for _, w := range snap.SettledWorkers {
-				if w.Status != "failed" || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
+				if w.Status != string(api.WorkerSummaryStatusFailed) || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
 					continue
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
@@ -251,7 +251,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 	for _, reg := range regs {
 		matched := false
 		for _, cond := range reg.Conditions {
-			if (cond.Kind == "worker_decision_needed" || cond.Kind == "next_worker_done") &&
+			if watchkind.Is(cond.Kind, watchkind.MatchesWorkerDecision) &&
 				workerHandleSelected(cond.Handles, workerHandle, jobID) {
 				matched = true
 				break
@@ -285,7 +285,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 			continue
 		}
 		for _, cond := range reg.Conditions {
-			if cond.Kind != "worker_decision_needed" && cond.Kind != "next_worker_done" {
+			if !watchkind.Is(cond.Kind, watchkind.MatchesWorkerDecision) {
 				continue
 			}
 			if !workerHandleSelected(cond.Handles, workerHandle, jobID) {

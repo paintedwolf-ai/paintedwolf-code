@@ -242,18 +242,6 @@ func (s *Store) DismissedStandingDraftHandle(ctx context.Context, sessionID stri
 	return "", rows.Err()
 }
 
-func isTerminalCondition(cond awaitstore.Condition) bool {
-	switch cond.Kind {
-	case ConditionProcessDone:
-		return len(cond.Handles) > 0
-	case "scan_done":
-		return true
-	case "timer":
-		return strings.TrimSpace(cond.At) != ""
-	default:
-		return false
-	}
-}
 
 func collectInitialProcessMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, error) {
 	var out []MatchInput
