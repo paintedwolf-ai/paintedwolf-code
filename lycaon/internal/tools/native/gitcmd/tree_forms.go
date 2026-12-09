@@ -11,6 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
+func (p Prepared) bindLaunch(ctx context.Context, tc tools.ToolContext, services []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+	return p.owners.Launch(ctx, tc, "git", p.commandLine(), services)
+}
+
 // readsWorktree reports whether the form reaches disk-backed worktree
 // operations: its selected operation mode's declaration, else its command's.
 func (p Prepared) readsWorktree() bool {

@@ -120,7 +120,17 @@ func BranchDirForID(id string) (string, error) {
 		return "", fmt.Errorf("project root id required")
 	}
 	sum := sha256.Sum256([]byte(id))
-	return "root-" + hex.EncodeToString(sum[:]), nil
+	return branchRootDirPrefix + hex.EncodeToString(sum[:]), nil
+}
+
+// branchRootDirPrefix starts every branch directory BranchDirForID derives.
+const branchRootDirPrefix = "root-"
+
+// IsRootScopedBranchRel reports whether a branch-relative path lies under a
+// root's branch directory rather than in branch metadata.
+func IsRootScopedBranchRel(branchRel string) bool {
+	dir, _, _ := strings.Cut(filepath.ToSlash(filepath.Clean(branchRel)), "/")
+	return strings.HasPrefix(dir, branchRootDirPrefix)
 }
 
 // PrimaryRoot returns the sole primary root.
