@@ -20,6 +20,14 @@ tasks:
 
   setup-dev:
     desc: One-time complete dev setup — toolchains, dependencies, pinned tools, bundled runtimes
+    summary: |
+      Checks every toolchain, installs dependencies and pinned tools, and stages the
+      bundled runtimes. Flags prepare narrower inputs for hosted or offline lanes:
+      --frontend refreshes pinned frontend packages after a patch change; --ci-inputs
+      <set> prepares one input set (analysis, repository-tools, search-reference);
+      --shell-resources writes qualified notices for the shell build; --notices-tools
+      installs only the notices tools; --python <dir> prepares the locked interpreter.
+      Captured test trees share the workspace's installed dependencies.
     cmds:
       - bash {{.SCRIPTS_DIR}}/setup-dev.sh {{.CLI_ARGS}}
 
@@ -94,6 +102,12 @@ tasks:
 
   build:decide:
     desc: Build the decision engine sidecar (bialy) into the build directory
+    summary: |
+      Builds with the host's features (scripts/decide-features.sh: mlx on Apple
+      silicon, vulkan on Linux). The first MLX build compiles the framework from
+      source and needs Xcode's Metal toolchain. Development builds stage the heads
+      installed under the shared artifact bin's decide-heads/; the development
+      engine provisions the Laya checkpoint at first boot.
     preconditions:
       - sh: command -v cargo
         msg: cargo required — install rustup from https://rustup.rs; rust-toolchain.toml selects the version
@@ -102,6 +116,11 @@ tasks:
 
   build:document-core:
     desc: Build the native document core (pw-document-core) for this host and print its path
+    summary: |
+      Builds into the shared content-addressed cache and prints the path. Go and
+      Vitest digests, fuzz and benchmarks call it themselves and export
+      LYCAON_DOCUMENT_CORE_BINARY, so editor tests run the core built from the source
+      they test.
     preconditions:
       - sh: command -v cargo
         msg: cargo required — install rustup from https://rustup.rs; rust-toolchain.toml selects the version
@@ -110,6 +129,13 @@ tasks:
 
   browser:ensure:
     desc: Provision pinned chrome-headless-shell into the development browser cache (download-once)
+    summary: |
+      Resolution is hermetic or nothing: there is no fallback to an installed
+      browser, so without a provisioned tree browser tests skip. Under the test
+      harness HOME is isolated; tests find the staged engine-root browser or the
+      verified install in the developer cache through PW_TEST_HOST_HOME.
+      LYCAON_BROWSER_REQUIRED=1 fails instead of skipping; LYCAON_BROWSER_INTEGRATION=1
+      provisions on demand.
     deps:
       - build:lycaon-dev
     env:
@@ -136,6 +162,10 @@ tasks:
 
   lint:full:
     desc: GitHub workflows + full golangci-lint
+    summary: |
+      Vet and security analysis. -- --scope <package-pattern> (repeatable) narrows
+      the analysis; other arguments go to golangci-lint, for example --timeout=40m.
+      Whole-program dead-code analysis is lint:deadcode, run nightly.
     dir: '{{.GO_DIR}}'
     cmds:
       - bash {{.SCRIPTS_DIR}}/lint-go.sh full {{.CLI_ARGS}}
@@ -220,6 +250,12 @@ tasks:
 
   budgets:
     desc: 'Prompt and code size budgets for what the change touches; PW_BUDGETS_INSPECT="<path>" shows a path''s standing'
+    summary: |
+      Holds what a change touches to its size limits; warnings come before the limit.
+      Run PW_BUDGETS_INSPECT="<path>" ./task budgets before editing something large.
+      The artifact directory also holds reports/native-requests/*.json: static
+      request fixtures for authorized native-runner prompt measurements, not a
+      normal turn's tool set. Design: docs/test-strategy.md#size-budgets.
     cmds:
       - python3 {{.SCRIPTS_DIR}}/budgets.py
 
@@ -250,6 +286,11 @@ tasks:
 
   check:coverage:
     desc: Minimum statement coverage on internal/* (default 62%% floor)
+    summary: |
+      Aggregate and package reports from one run. Floors come from
+      scripts/coverage-policy.json; COVERAGE_MIN overrides the aggregate floor. The
+      package report is advisory until COVERAGE_PKG_ENFORCE=1 (COVERAGE_PKG_MIN,
+      exemptions in lycaon/coverage-exempt.txt). Changed coverage is the gate.
     cmds:
       - bash {{.SCRIPTS_DIR}}/coverage-check.sh
 
@@ -275,16 +316,33 @@ tasks:
 
   test:status:
     desc: Show the shared verification queue, advisories, and active worker budget
+    summary: |
+      Shows active batches and stages, waiting requests, worker slots, resource
+      locks, blocking reasons, process health and queue advisories. test:pause --
+      --reason "<why>" holds new admissions while active work finishes; test:resume
+      releases the hold.
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py status
 
   test:cancel:
     desc: 'Withdraw one queued or running request: `-- <ticket> --reason "<why>" [--force]`'
+    summary: |
+      Resolves a ticket prefix, records the reason, and signals the request's owner so
+      the ordinary lease path writes a cancelled receipt. If the lease is still held,
+      it stops the processes holding that run's lease file (SIGTERM, then SIGKILL) and
+      lists them under reclaimed. It refuses a batch supervisor while a member request
+      is live. Unshared work needs a health flag or --force. Policy: AGENTS.md.
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py cancel -- {{.CLI_ARGS}}
 
   test:runner:
     desc: Verify execution scheduling, cancellation, and worker limits
+    summary: |
+      Bounded subprocess fixtures for batching, stage overlap, source snapshots,
+      reuse, FIFO and backfill, cancellation, crash recovery and worker limits, plus
+      the CI and release script suites. -- -k <pattern> (repeatable, ORed) selects
+      unittest cases; -- --every-suite runs every suite scripts:coverage:changes
+      measures. Needs minisign for the release signing fixtures.
     # The upgrade semantics fixtures run Den's editor codecs from its installed packages.
     preconditions:
       - sh: test -d lycaon-den/node_modules
@@ -334,6 +392,10 @@ tasks:
 
   test:seatbelt:
     desc: 'Applied Seatbelt and confinement consumers (--full, darwin)'
+    summary: |
+      Applied Seatbelt on macOS: the confine package, the gated confinement consumers
+      and the scanner stress suite. test:seatbelt:confine runs the confine package
+      alone and is the merge queue's confinement-macos lane.
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:seatbelt -- {{.CLI_ARGS}}
 
@@ -344,11 +406,29 @@ tasks:
 
   test:linux:installed:
     desc: 'Admit an exact-artifact Linux installed campaign and retain its required-row checklist'
+    summary: |
+      Three steps from a clean checkout of the release controller commit:
+      --prepare-qualification downloads the controller's plan by exact run and
+      artifact IDs; --execute-plan runs every planned guest target; --retain-
+      qualification keeps only a complete campaign. Without those flags it admits a
+      retained campaign against the catalog, exact source and final artifact manifest
+      and prints the missing or unverified rows. Admission grants no release authority.
     cmds:
       - python3 -m scripts.linux_release.installed_results {{.CLI_ARGS}}
 
   test:confine:linux:
     desc: 'Applied Linux confinement on this architecture: confine live suites, command supervisor, confined pinned browser (--full, linux; optional legs, e.g. -- browser)'
+    summary: |
+      The supervisor leg selects the nativeprivileges fixture tag. On ephemeral CI it
+      sets root ownership, SUID, SGID and file capabilities on copied synthetic images
+      and compares direct execution with the host-execution door; missing privilege
+      setup is a failure, never a skip, and local hosts are never mutated.
+      -- launch tests the real launcher with its fixture desktop. -- launch-desktop
+      consumes a separately built Den package: set PW_LAUNCH_DESKTOP_ARTIFACT to the
+      evidence JSON the fixture documents (component root, source and tree identities,
+      manifest and preparation hashes, system helpers, library roots). It needs
+      passwordless sudo, Xvfb, a session bus and the GTK/WebKit runtime, and refuses
+      missing or inconsistent input rather than skipping.
     preconditions:
       - sh: command -v go
         msg: Go required — see lycaon/go.mod
@@ -363,18 +443,31 @@ tasks:
 
   userlands:build:
     desc: 'Build the missing pinned GNU, BSD and busybox reference userland images and verify every image by its recorded tree digest (Docker; optional userlands, e.g. -- bsd)'
+    summary: |
+      Builds missing reference userland images and verifies each by the tree digest
+      recorded for this architecture; an image that does not reproduce is never
+      tagged. Fails without a reachable Docker daemon.
     dir: '{{.GO_DIR}}'
     cmds:
       - go run ./test/referenceuserland/cmd/userlands build {{.CLI_ARGS}}
 
   userlands:record:
     desc: 'Rebuild the reference userland images from their pins without cache and record each tree digest in userlands.json (Docker; optional -arch and userlands)'
+    summary: |
+      Maintenance after a pin change: rebuilds without cache and rewrites the digests
+      in userlands.json. -- -arch amd64 records one architecture; run it natively on
+      each architecture.
     dir: '{{.GO_DIR}}'
     cmds:
       - go run ./test/referenceuserland/cmd/userlands record {{.CLI_ARGS}}
 
   test:conformance:live:
     desc: 'Corpus and seeded programs against the verified reference userlands (Docker; --generated-only --seed N --programs N selects generated cases)'
+    summary: |
+      Runs userlands:build, fails when a stored snapshot no longer reproduces, then
+      compares corpus and seeded programs through the command entry with the live
+      references. -- --generated-only --seed 7 --programs 16 selects one generated
+      seed; repeat --seed for more. Needs Docker.
     dir: '{{.GO_DIR}}'
     cmds:
       - go run ./test/commandconformance/cmd/conformance live --validate {{.CLI_ARGS}}
@@ -384,12 +477,22 @@ tasks:
 
   conformance:capture:
     desc: 'Run the command conformance corpus in its verified reference userlands and store the snapshots (Docker; optional -git-seed and case IDs)'
+    summary: |
+      Maintenance after a corpus or image change: runs the cases in the verified
+      images and rewrites stored snapshots. -- <case>... limits the cases; -- -git-seed
+      also records the Git seed. Run userlands:build first. Needs Docker.
     dir: '{{.GO_DIR}}'
     cmds:
       - go run ./test/commandconformance/cmd/conformance capture {{.CLI_ARGS}}
 
   test:fuzz:
     desc: 'Explore each fuzz target for the seconds scripts/verification-plan.json declares (e.g. task test:fuzz -- ./internal/parse)'
+    summary: |
+      Explores every Go fuzz target for the seconds the plan's fuzz section declares
+      (nightly fuzz lane); -- ./internal/x narrows to packages. test:fuzz:smoke, in
+      the ready tier, replays seeds and committed corpora for touched packages.
+      Exploration time is a budget, not a limit: a run fails only on a crasher, which
+      go test saves under testdata/fuzz/, or when source and plan disagree on targets.
     cmds:
       - bash {{.SCRIPTS_DIR}}/fuzz-short.sh run {{.CLI_ARGS}}
 
@@ -400,6 +503,10 @@ tasks:
 
   test:fuzz:findings:
     desc: Fail if the fuzz-findings branch has any open finding not committed byte-identically in this tree
+    summary: |
+      Fetches the fuzz-findings branch, records its commit in the receipt, and fails
+      if any open finding's input is not committed byte-identically under
+      <pkg>/testdata/fuzz/<Target>/<id>. Required in the ready and merge-queue tiers.
     cmds:
       - bash {{.SCRIPTS_DIR}}/fuzz_plan/findings.sh {{.CLI_ARGS}}
 
@@ -433,6 +540,11 @@ tasks:
 
   gocache:trim:
     desc: 'Apply the Go cache size budget, trim compiled and diagnostic caches unused for more than a week, and remove abandoned Go temp'
+    summary: |
+      Verification already applies the Go cache budget (GOCACHE_MAX_GIB and
+      GOCACHE_TARGET_GIB) and the temp-directory sweep automatically; eviction waits
+      until no other operation holds a worker. This target does it now, also clears
+      week-old lint diagnostics, and takes GOCACHE_TRIM_UNUSED_HOURS.
     cmds:
       - bash {{.SCRIPTS_DIR}}/gocache-trim.sh
 
@@ -472,6 +584,13 @@ tasks:
 
   den:harness:
     desc: 'LLM-drivable native stack — mock-LLM sidecar + Vite, same-origin (no Docker, no CORS). Ctrl-C to stop.'
+    summary: |
+      Preparation (build and staging) queues; the interactive session holds no queue
+      slot. HARNESS_KEEP_STATE=1 LYCAON_E2E_STATE_DIR=<dir> keeps state, and
+      -- --reuse-built restarts it without compiling. LYCAON_HARNESS_REAL=1 uses real
+      providers; LYCAON_LLM_MANUAL=1 enables __harness.llm. LYCAON_E2E_ADDR and
+      LYCAON_E2E_VITE_PORT fix the ports. On Linux it refuses hosts below the glibc
+      floor. Guide: docs/dev-tasks.md#den-harness-llm-drivable-stack.
     # Interactive stacks run on every invocation.
     preconditions:
       - sh: command -v go
@@ -497,6 +616,12 @@ tasks:
 
   den:webkit:scroll:
     desc: 'WebKit scroll-thread invariants: probes the host, then glides host wheel input into the harness Den in a real WKWebView (macOS)'
+    summary: |
+      macOS. Holds the chat to the invariant that WebKit's scrolling thread and main
+      thread agree on offset and extent after input settles, which Chromium and
+      Playwright screenshots cannot see. Probes first and reports a skip on a virtual
+      machine; takes exclusive admission. Add scenarios to the harness crate's
+      src/scroll_invariants.rs when changing how the chat writes offsets.
     preconditions:
       - sh: command -v go
         msg: Go required — see lycaon/go.mod
@@ -511,6 +636,11 @@ tasks:
 
   den:webkit:atspi:
     desc: 'WebKitGTK accessibility text attributes: asks each supported WebKitGTK release for every text object''s attributes across the harness Den, as Orca does (Linux; optional releases, e.g. -- 2.54)'
+    summary: |
+      Linux. Runs the AT-SPI text-attribute probe against every supported WebKitGTK
+      release in containers (scripts/harness/webkit-atspi/); -- <release> runs one,
+      -- --prepare only builds images. Prefers Podman. A missing image, runtime or
+      scenario reports unverified, never a pass.
     preconditions:
       - sh: command -v go
         msg: Go required — see lycaon/go.mod
@@ -631,11 +761,19 @@ tasks:
 
   decide:prepare:
     desc: Fetch pinned Bialy dependencies or refresh its workspace lockfile
+    summary: |
+      Fetches Bialy dependencies with the existing lockfile. -- --refresh-lock
+      resolves changed workspace features while keeping pinned versions; review and
+      commit the lockfile before building.
     cmds:
       - python3 {{.SCRIPTS_DIR}}/toolchain/decide_prepare.py {{.CLI_ARGS}}
 
   decide:test:
     desc: Decision engine (bialy) Rust tests
+    summary: |
+      On Linux runs the Vulkan parity tests on the first GPU, or on Mesa lavapipe
+      (mesa-vulkan-drivers) without one. -- --compile-only compiles every test target
+      without running it; that does not establish runtime verification.
     dir: lycaon/internal/decide/native
     env:
       CARGO_TARGET_DIR: '{{.COMPILER_CACHE_DIR}}/decide'
@@ -730,6 +868,11 @@ tasks:
 
   db:wipe:
     desc: 'Remove store.db (+ WAL) under the channel config dir'
+    summary: |
+      Clears the store and every store-keyed host tree (project host data, drafts,
+      source content, checkpoints, worker branches, session worktrees, web index).
+      Keeps Den app preferences, device configuration, credentials, debug captures
+      and upgrade recovery archives. Refuses while any process holds the store open.
     cmds:
       - bash {{.SCRIPTS_DIR}}/db-wipe.sh
 
@@ -999,6 +1142,9 @@ tasks:
 
   den:stage-engine:
     desc: 'Stage the sidecar and maintained scanner for Tauri development without the browser payload'
+    summary: |
+      e2e:den:desktop does not stage for you; the release workflow runs this target
+      first, and a local reproduction without it fails on a missing engine.
     preconditions:
       - sh: command -v go
         msg: Go required — see lycaon/go.mod
@@ -1031,6 +1177,11 @@ tasks:
 
   bundle:verify:
     desc: 'Audit a built .app/.dmg — arch slices, macOS floor, dylib paths, signing, hardened runtime, staple'
+    summary: |
+      Structural audit of a macOS build (slices, floor, dylib paths, nested signing,
+      hardened runtime, entitlements, staple, Gatekeeper), then the packaged engine's
+      probes. The release workflow runs it on every staged artifact; run it by hand
+      only on a copy that travelled (docs/operations/release.md#clean-mac-validation).
     preconditions:
       - sh: '[ "$(uname -s)" = "Darwin" ]'
         msg: bundle:verify is macOS-only
@@ -1039,6 +1190,10 @@ tasks:
 
   bundle:smoke:
     desc: 'Launch a stably signed .app/.dmg through LaunchServices and prove its GUI-spawned engine serves (--app PATH | --dmg PATH)'
+    summary: |
+      Needs a logged-in GUI session. Ad hoc signed builds are rejected: they cannot
+      exercise the release Keychain path without an authorization prompt, so a pass
+      would prove nothing about the shipped app.
     preconditions:
       - sh: '[ "$(uname -s)" = "Darwin" ]'
         msg: bundle:smoke is macOS-only
@@ -1651,6 +1806,12 @@ tasks:
 
   upgrade:corpus:prepare:
     desc: 'Prepare the versioned upgrade fixture for VERSION before tagging'
+    summary: |
+      Writes lycaon/testdata/upgrade-corpus/<VERSION>/ for the version in VERSION;
+      review and commit it with the candidate. Released fixtures are immutable. To
+      replace the unreleased candidate, seed into a scratch directory with
+      upgrade:corpus:seed -- --out <dir>, boot it with upgrade:corpus:boot -- <dir>,
+      then replace. Never relabel a fixture by editing its manifest.
     deps:
       - build:lycaon-dev
     preconditions:
@@ -1661,6 +1822,11 @@ tasks:
 
   release:preflight:
     desc: 'Release inputs: --static checks version, changelog, update keys, platforms and URLs without a build; --require-corpus builds the engine and verifies the versioned upgrade corpus'
+    summary: |
+      One mode per call. --static: version projections, changelog, update keys,
+      platform catalog, URLs and recovery metadata, without a build. --require-corpus:
+      builds the development engine and verifies the committed upgrade fixture.
+      --compatibility-only: checks a candidate against the published Stable baseline.
     cmds:
       - bash {{.SCRIPTS_DIR}}/release-preflight.sh {{.CLI_ARGS}}
 
@@ -1709,6 +1875,13 @@ tasks:
 
   release:live-test:
     desc: 'Isolated release:live-test rehearsal; --assembly, --macos and local Nix modes use disposable keys, default uses test R2 credentials'
+    summary: |
+      Credentialed rehearsal under a unique release-system-tests/<run>/ prefix that
+      cleans up only its recorded keys; use a dedicated test bucket and download
+      domain. Reads an owner-only JSON config (RELEASE_TEST_CONFIG overrides the path;
+      scripts/release_storage/rehearsal.py lists its fields). --assembly, --macos and
+      --local-nix-cache use disposable keys and no storage; --r2-nix-cache needs
+      native Linux, Nix and AWS CLI v2.
     cmds:
       - bash {{.SCRIPTS_DIR}}/release-r2-live-test.sh {{.CLI_ARGS}}
 
@@ -1775,6 +1948,10 @@ tasks:
 
   openapi:diff:
     desc: 'Report OpenAPI breaking changes against the release-review baseline'
+    summary: |
+      Reports wire differences against docs/openapi/baseline-bundle.yaml, or
+      -- --baseline-ref <commit> for a pinned release. Permitted differences succeed;
+      only a tool failure fails. Review: docs/dev-tasks.md#openapi-release-review.
     cmds:
       - bash {{.SCRIPTS_DIR}}/diff-openapi.sh {{.CLI_ARGS}}
 

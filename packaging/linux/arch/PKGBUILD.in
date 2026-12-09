@@ -1,4 +1,4 @@
-# Generated from the shared, sealed application payload. See docs/dev-tasks.md.
+# Generated from the shared, sealed application payload. See docs/operations/release.md.
 pkgname=painted-wolf-code
 pkgver=@PKGVER@
 pkgrel=@PKGREL@
