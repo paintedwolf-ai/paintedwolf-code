@@ -260,7 +260,7 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	if _, ok := plan.Subject.Targets[0].Details["command"]; ok {
 		t.Fatalf("write-root target details must not duplicate presentation.command: %+v", plan.Subject.Targets[0].Details)
 	}
-	// Write-root has one affirmative rung, the chat lease, so no quiet rung is minted.
+	// Write-root offers this action and a chat lease, so no quiet rung is minted.
 	var affirmative []api.ApprovalOption
 	var quiet int
 	for _, opt := range plan.Options {
@@ -276,7 +276,13 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	if quiet != 0 {
 		t.Fatalf("write-root card with task lease unexpectedly carried quiet rung: %+v", plan.Options)
 	}
-	_, err := resolveExactPath(owner, mgr, "session", event, affirmative[0].ID)
+	lease := slices.IndexFunc(affirmative, func(opt api.ApprovalOption) bool {
+		return opt.Kind == api.ApprovalOptionKind(hitl.ApprovalOptionLease)
+	})
+	if lease < 0 {
+		t.Fatalf("write-root card offers no lease: %+v", plan.Options)
+	}
+	_, err := resolveExactPath(owner, mgr, "session", event, affirmative[lease].ID)
 	testutil.FailErr(t, "resolve write-root option", err)
 	approvedRoot := plan.Subject.Targets[0].Label
 	installed := false
