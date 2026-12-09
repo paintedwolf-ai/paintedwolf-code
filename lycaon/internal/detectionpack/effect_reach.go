@@ -73,19 +73,20 @@ func resolveCommandEffectReach(tool, cmd string, args map[string]any, projectDir
 	return EffectReachUnproven
 }
 
-// loadExplicitEndpoints reads the shipped action semantics' endpoint
-// declarations. A shipped file that does not load declares none, and the
-// catalog loader refuses it at boot.
+// loadExplicitEndpoints reads the bundled action semantics' endpoint
+// declarations. LoadActionSemantics refuses a bundled file that does not
+// parse or declares none at boot; here such a file declares no endpoint, so
+// every action keeps its unproven reach.
 var loadExplicitEndpoints = sync.OnceValue(func() explicitEndpoints {
 	data, err := config.Read(config.DetectionActionSemantics)
 	if err != nil {
 		return explicitEndpoints{}
 	}
-	var document actionSemanticsDocument
-	if config.DecodeYAML(data, &document) != nil {
+	_, endpoints, err := parseActionSemantics(data, "bundled")
+	if err != nil {
 		return explicitEndpoints{}
 	}
-	return document.ExplicitEndpoints
+	return endpoints
 })
 
 // resolveExplicitEndpointReach reads declared endpoint options and environment.
