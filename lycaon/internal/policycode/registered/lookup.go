@@ -10,20 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode/internal/codevalue"
 )
 
-// Lookup returns the code id names: a stock catalog code, or a row of the
-// effective policy registry.
+// Lookup returns the code id names: a row of the effective policy registry,
+// or another stock catalog code such as an approval outcome.
 func Lookup(id string) (policycode.Code, bool) {
 	id = strings.TrimSpace(id)
-	if code, ok := policycode.Lookup(id); ok {
-		return code, true
+	if all, err := hintregistry.EffectiveProperties(); err == nil {
+		if props, ok := all[id]; ok {
+			return codevalue.New(id, props.UIVisibility), true
+		}
 	}
-	all, err := hintregistry.EffectiveProperties()
-	if err != nil {
-		return policycode.Code{}, false
-	}
-	props, ok := all[id]
-	if !ok {
-		return policycode.Code{}, false
-	}
-	return codevalue.New(id, props.UIVisibility), true
+	return policycode.Lookup(id)
 }
