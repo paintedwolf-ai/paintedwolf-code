@@ -29,6 +29,10 @@
 #   defining   — consequential work that should readily headline a span.
 #
 # Result visibility remains dynamic on the wire.
+#
+# retired_presented_as maps a retired tool that saved transcripts still carry
+# to the successor whose presentation its calls use. The successor must be the
+# one schemas/agent-public-retirements.json records for it.
 
 # Ordered arg keys tried when a tool has no entry-specific title_keys match.
 fallback_title_keys:
@@ -48,6 +52,9 @@ fallback_title_keys:
   - tools
   - paths
   - refs
+
+retired_presented_as:
+  delegate_dispatch: task
 
 tools:
   instruct_worker:

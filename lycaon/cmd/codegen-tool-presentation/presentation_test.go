@@ -422,3 +422,22 @@ func TestValidateRequiresLabelsForEveryTool(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRequiresRecordedSoleSuccessorForRetiredPresentation(t *testing.T) {
+	cases := map[string]map[string]string{
+		"current tool":           {"read": "task"},
+		"never retired":          {"not_a_retired_tool": "task"},
+		"another successor":      {"delegate_dispatch": "instruct_worker"},
+		"successor not a tool":   {"delegate_dispatch": "not_a_real_tool"},
+		"one of many successors": {"delegate_decompose": "fanout_plan"},
+	}
+	for name, mapping := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg, schemas := loadBundled(t)
+			cfg.RetiredPresentedAs = mapping
+			if err := cfg.Validate(schemas); err == nil || !strings.Contains(err.Error(), "retired_presented_as") {
+				t.Fatalf("Validate(%v) = %v, want a retired_presented_as problem", mapping, err)
+			}
+		})
+	}
+}
