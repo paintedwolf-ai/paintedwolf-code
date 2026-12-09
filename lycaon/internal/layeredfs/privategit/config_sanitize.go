@@ -56,6 +56,8 @@ type configEntry struct {
 	section, subsection, variable string
 	value                         string
 	hasValue                      bool
+	// hasSubsection keeps an empty subsection ([core ""], read by Git as core..x) apart from none.
+	hasSubsection bool
 }
 
 // configAllowlist holds lowercase section.variable keys, with and without a subsection.
@@ -66,10 +68,15 @@ type configAllowlist struct {
 
 func (a configAllowlist) admits(e configEntry) bool {
 	key := e.section + "." + e.variable
-	if e.subsection == "" {
+	switch {
+	case !e.hasSubsection:
 		return a.plain[key]
+	case e.subsection == "":
+		// No allowlisted family accepts an empty name.
+		return false
+	default:
+		return a.subsections[key]
 	}
-	return a.subsections[key]
 }
 
 type privateGitConfigFile struct {

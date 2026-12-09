@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/config"
 )
 
-// httpURLText finds http and https URLs written in free text.
-var httpURLText = regexp.MustCompile(`https?://[^\s"'<>]+`)
+// urlText finds URLs of any scheme written in free text (RFC 3986 scheme syntax).
+var urlText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 
 type urlParameterFile struct {
 	Version    int      `yaml:"version"`
@@ -52,7 +52,7 @@ func parseURLCredentialParameters(raw []byte) (map[string]bool, error) {
 }
 
 // RedactURLCredentials removes the userinfo and the declared credential parameter values from
-// every http or https URL in text, and counts the redactions. An unreadable catalog redacts the
+// every URL in text, and counts the redactions. An unreadable catalog redacts the
 // whole text.
 func RedactURLCredentials(text string) (string, int) {
 	names, err := bundledURLCredentialParameters()
@@ -60,7 +60,7 @@ func RedactURLCredentials(text string) (string, int) {
 		return RedactedMarker, 1
 	}
 	total := 0
-	out := httpURLText.ReplaceAllStringFunc(text, func(raw string) string {
+	out := urlText.ReplaceAllStringFunc(text, func(raw string) string {
 		screened, n := redactURLCredentials(raw, names)
 		total += n
 		return screened
@@ -74,11 +74,9 @@ func redactURLCredentials(raw string, names map[string]bool) (string, int) {
 		return raw, 0
 	}
 	redactions := 0
-	changed := false
-
-	if u.User != nil {
+	hadUser := u.User != nil
+	if hadUser {
 		redactions++
-		changed = true
 		u.User = nil
 	}
 
@@ -89,22 +87,23 @@ func redactURLCredentials(raw string, names map[string]bool) (string, int) {
 			if !hasEq || v == "" || v == RedactedMarker {
 				continue
 			}
-			if names[strings.ToLower(k)] {
+			name, err := url.QueryUnescape(k)
+			if err != nil {
+				name = k
+			}
+			if names[strings.ToLower(name)] {
 				parts[i] = k + "=" + RedactedMarker
 				redactions++
-				changed = true
 			}
 		}
-		if changed {
-			u.RawQuery = strings.Join(parts, "&")
-		}
+		u.RawQuery = strings.Join(parts, "&")
 	}
 
-	if !changed {
+	if redactions == 0 {
 		return raw, 0
 	}
 	res := u.String()
-	if redactions > 0 && strings.Contains(raw, "@") && !strings.Contains(res, RedactedMarker+"@") {
+	if hadUser {
 		if idx := strings.Index(res, "://"); idx >= 0 {
 			res = res[:idx+3] + RedactedMarker + "@" + res[idx+3:]
 		}

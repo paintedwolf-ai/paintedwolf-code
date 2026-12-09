@@ -55,13 +55,28 @@ func documentedGitConfigKeys(t *testing.T) []documentedKey {
 
 type listedEntry struct{ key, value string }
 
-// gitListConfig is the bundled Git's reading of a config file.
+// gitListConfig is the bundled Git's reading of a config file it accepts.
 func gitListConfig(t *testing.T, text string) []listedEntry {
+	t.Helper()
+	entries, ok := gitReadConfig(t, text)
+	if !ok {
+		t.Fatalf("git refuses config %q", text)
+	}
+	return entries
+}
+
+// gitReadConfig is the bundled Git's reading of a config file, and whether Git accepts it.
+func gitReadConfig(t *testing.T, text string) ([]listedEntry, bool) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config")
 	testutil.FailErr(t, "write config", os.WriteFile(path, []byte(text), 0o600))
-	out := gittest.Run(t, dir, "config", "--file", path, "--list", "--null")
+	raw, code, err := gitexec.Run(t.Context(), dir, []string{"config", "--file", path, "--list", "--null"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
+	testutil.FailErr(t, "run git config", err)
+	if code != 0 {
+		return nil, false
+	}
+	out := string(raw)
 	var entries []listedEntry
 	for _, record := range strings.Split(out, "\x00") {
 		if record == "" {
@@ -73,14 +88,14 @@ func gitListConfig(t *testing.T, text string) []listedEntry {
 		}
 		entries = append(entries, listedEntry{key, value})
 	}
-	return entries
+	return entries, true
 }
 
 // admitsListed decides a Git-listed key against the allowlist the way SanitizeGitConfig decides it.
 func admitsListed(t *testing.T, allowed configAllowlist, key string) bool {
 	t.Helper()
 	first, last := strings.Index(key, "."), strings.LastIndex(key, ".")
-	e := configEntry{section: key[:first], variable: key[last+1:]}
+	e := configEntry{section: key[:first], variable: key[last+1:], hasSubsection: first < last}
 	if first < last {
 		e.subsection = key[first+1 : last]
 	}
@@ -117,6 +132,12 @@ func TestSanitizeGitConfigKeepsOnlyAllowlistedKeys(t *testing.T) {
 		"no value": func(k documentedKey, _ string) string {
 			return headerFor(k, false) + " # c\n\t" + k.variable + "\n"
 		},
+		"empty quoted subsection": func(k documentedKey, value string) string {
+			return "[" + k.section + " \"\"]\n\t" + k.variable + " = " + quotedTestValue(value) + "\n"
+		},
+		"empty dotted subsection": func(k documentedKey, value string) string {
+			return "[" + k.section + ".]\n\t" + k.variable + " = " + quotedTestValue(value) + "\n"
+		},
 	}
 	base := gitListConfig(t, privateGitBaseConfig)
 	for name, form := range forms {
@@ -137,7 +158,7 @@ func TestSanitizeGitConfigKeepsOnlyAllowlistedKeys(t *testing.T) {
 					want = append(want, e)
 				}
 			}
-			if len(want) == 0 {
+			if len(want) == 0 && !strings.HasPrefix(name, "empty") {
 				t.Fatal("no documented key is allowlisted")
 			}
 			want = append(want, base...)
@@ -206,16 +227,59 @@ func TestSanitizeGitConfigRefusesWhatGitRefuses(t *testing.T) {
 		"[core] x # c\n",
 		"[core] x = \"a\nb\"\n",
 	} {
-		dir := t.TempDir()
-		path := filepath.Join(dir, "config")
-		testutil.FailErr(t, "write config", os.WriteFile(path, []byte(text), 0o600))
-		_, code, err := gitexec.Run(t.Context(), dir, []string{"config", "--file", path, "--list"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
-		testutil.FailErr(t, "run git config", err)
-		if code == 0 {
+		if _, ok := gitReadConfig(t, text); ok {
 			t.Fatalf("git accepts %q", text)
 		}
 		if _, err := SanitizeGitConfig([]byte(text)); err == nil {
 			t.Fatalf("sanitizer accepted %q, which git refuses", text)
 		}
+	}
+}
+
+// Every byte, at every place in a line where Git's grammar treats bytes differently, is read as Git
+// reads it: the sanitizer refuses what Git refuses and otherwise keeps what Git read.
+func TestSanitizeGitConfigReadsEveryByteAsGitDoes(t *testing.T) {
+	t.Parallel()
+	allowed, err := privateGitConfigAllowlist()
+	testutil.FailErr(t, "load allowlist", err)
+	places := map[string]func(b string) string{
+		"before the header":           func(b string) string { return b + "[remote \"o\"]\n\turl = x\n" },
+		"inside the header":           func(b string) string { return "[remote" + b + "\"o\"]\n\turl = x\n" },
+		"in the subsection":           func(b string) string { return "[remote \"o" + b + "\"]\n\turl = x\n" },
+		"after the header":            func(b string) string { return "[remote \"o\"]" + b + "url = x\n" },
+		"before the variable":         func(b string) string { return "[remote \"o\"]\n" + b + "url = x\n" },
+		"before the equals sign":      func(b string) string { return "[remote \"o\"]\n\turl" + b + "= x\n" },
+		"after the equals sign":       func(b string) string { return "[remote \"o\"]\n\turl =" + b + "x\n" },
+		"at the end of the value":     func(b string) string { return "[remote \"o\"]\n\turl = x" + b + "\n" },
+		"in a quoted value":           func(b string) string { return "[remote \"o\"]\n\turl = \"x" + b + "y\"\n" },
+		"in a plain section's header": func(b string) string { return "[core" + b + "]\n\tfilemode = x\n" },
+	}
+	base := gitListConfig(t, privateGitBaseConfig)
+	for place, text := range places {
+		t.Run(place, func(t *testing.T) {
+			t.Parallel()
+			for b := 1; b < 256; b++ {
+				source := text(string([]byte{byte(b)}))
+				read, gitAccepts := gitReadConfig(t, source)
+				sanitized, err := SanitizeGitConfig([]byte(source))
+				if !gitAccepts {
+					if err == nil {
+						t.Fatalf("byte %#x: sanitizer accepted %q, which git refuses", b, source)
+					}
+					continue
+				}
+				testutil.FailErr(t, fmt.Sprintf("sanitize byte %#x", b), err)
+				var want []listedEntry
+				for _, e := range read {
+					if admitsListed(t, allowed, e.key) {
+						want = append(want, e)
+					}
+				}
+				want = append(want, base...)
+				if got := gitListConfig(t, string(sanitized)); !slices.Equal(got, want) {
+					t.Fatalf("byte %#x in %q: sanitized config reads as\n%v\nwant\n%v", b, source, got, want)
+				}
+			}
+		})
 	}
 }

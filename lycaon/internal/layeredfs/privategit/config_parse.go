@@ -149,8 +149,8 @@ func (p *gitConfigParser) entry(base string, first byte) (configEntry, bool) {
 	for c == ' ' || c == '\t' {
 		c = p.next()
 	}
-	section, subsection, _ := strings.Cut(base, ".")
-	e := configEntry{section: section, subsection: subsection, variable: string(variable)}
+	section, subsection, hasSubsection := strings.Cut(base, ".")
+	e := configEntry{section: section, subsection: subsection, hasSubsection: hasSubsection, variable: string(variable)}
 	if c == '\n' {
 		return e, true
 	}
@@ -222,8 +222,9 @@ func (p *gitConfigParser) value() (string, bool) {
 	}
 }
 
+// isConfigSpace is Git's isspace, which excludes vertical tab and form feed.
 func isConfigSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 func isASCIIAlpha(c byte) bool { return (c|0x20) >= 'a' && (c|0x20) <= 'z' }
