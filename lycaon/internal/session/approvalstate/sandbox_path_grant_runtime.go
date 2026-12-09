@@ -1,6 +1,8 @@
 package approvalstate
 
 import (
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -101,11 +103,15 @@ func (r *SandboxPathGrantRuntime) SessionWriteRoots(rootSessionID, projectID str
 		if grant.Path == "" || grant.Access != access || (access == pathgrant.AccessWrite && !grant.Tree) {
 			continue
 		}
-		if _, exists := seen[grant.Path]; exists {
+		p := grant.Path
+		if access == pathgrant.AccessRead && grant.Tree && !strings.HasSuffix(p, string(filepath.Separator)) {
+			p += string(filepath.Separator)
+		}
+		if _, exists := seen[p]; exists {
 			continue
 		}
-		seen[grant.Path] = struct{}{}
-		roots = append(roots, grant.Path)
+		seen[p] = struct{}{}
+		roots = append(roots, p)
 	}
 	return roots
 }

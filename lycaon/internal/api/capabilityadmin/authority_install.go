@@ -60,15 +60,10 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 		}
 		grant := *delta.Grant
 		grant.OwnerOperationID = checkpointID
-		var undos []func()
-		undoDirectories := func() {
-			for i := len(undos) - 1; i >= 0; i-- {
-				undos[i]()
-			}
-		}
+		var undoEntries func()
 		if len(delta.CreateDirectories) > 0 {
 			if grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
-				return nil, fmt.Errorf("directory creation requires a write path predicate")
+				return nil, fmt.Errorf("creation requires a write path predicate")
 			}
 			for _, existing := range s.Gate.ListGrants(grant.ChatSessionID) {
 				if existing.ID == grant.ID && existing.Predicate.Path != nil &&
@@ -78,35 +73,34 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 					return nil, nil
 				}
 			}
-			for _, dir := range delta.CreateDirectories {
-				if dir.Path != grant.Predicate.Path.Path {
-					undoDirectories()
-					return nil, fmt.Errorf("directory is not an exact write-root target")
-				}
-				id, undo, err := realizeApprovedDirectory(ctx, dir)
-				if err != nil {
-					undoDirectories()
-					return nil, err
-				}
+			createdIDs, createdFiles, undo, err := realizeApprovedCreations(ctx, delta.CreateDirectories, []string{grant.Predicate.Path.Path})
+			if err != nil {
+				return nil, err
+			}
+			undoEntries = undo
+			if id := createdIDs[grant.Predicate.Path.Path]; id != "" && !createdFiles[grant.Predicate.Path.Path] {
 				grant.DirectoryIdentity = id
-				if undo != nil {
-					undos = append(undos, undo)
-				}
 			}
 		}
 		created, err := s.Gate.ApplyGrant(grant)
 		if err != nil {
-			undoDirectories()
+			if undoEntries != nil {
+				undoEntries()
+			}
 			return nil, err
 		}
 		if !created {
-			undoDirectories()
+			if undoEntries != nil {
+				undoEntries()
+			}
 			return nil, nil
 		}
 		id := delta.Grant.ID
 		return func() {
 			_, _ = s.Gate.RevokeGrantInstalledBy(id, checkpointID)
-			undoDirectories()
+			if undoEntries != nil {
+				undoEntries()
+			}
 		}, nil
 	case hitl.AuthoritySocketPermit:
 		if s.Sockets == nil {
