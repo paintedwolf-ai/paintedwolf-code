@@ -65,13 +65,18 @@ func TestApprovedSharedTempRecordsWhatWasTouched(t *testing.T) {
 	}
 	s := newProgramHost(t, gate.PostureBalanced).programWithArgs(t, args, wire.CreateSessionRequest{}, "")
 	t.Setenv("TMPDIR", temp)
-	cards := runCommandWithApprovals(t, s, "recommended", "recommended")
-	for i, want := range []string{loose, output} {
-		plan := cards[i].ToolApproval.Plan
-		if plan.Subject.Kind != wire.ApprovalSubjectKindPathAccess ||
-			len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != want {
-			t.Fatalf("shared temp review for %q = %+v", want, plan)
-		}
+	// One card per call names both declared writes.
+	cards := runCommandWithApprovals(t, s, "recommended")
+	plan := cards[0].ToolApproval.Plan
+	var subjects []string
+	for _, subject := range plan.PathSubjects {
+		subjects = append(subjects, subject.Path)
+	}
+	slices.Sort(subjects)
+	wantSubjects := []string{loose, output}
+	slices.Sort(wantSubjects)
+	if plan.Subject.Kind != wire.ApprovalSubjectKindPathAccess || !slices.Equal(subjects, wantSubjects) {
+		t.Fatalf("shared temp review = %+v, want subjects %v", plan, wantSubjects)
 	}
 	if outcome := s.outcome(t, "program-1"); outcome.Status != 0 {
 		t.Fatalf("shared temp program = %+v", outcome)
