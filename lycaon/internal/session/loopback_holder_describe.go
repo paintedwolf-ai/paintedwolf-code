@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -14,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/egress"
@@ -133,7 +136,8 @@ func describeSingleHolder(port uint16, h LoopbackHolder, includeAddr bool) strin
 // discoverDockerSockets returns the container engine sockets the Docker and
 // Podman clients reach: the endpoints their environment names, every
 // registered Docker context (Docker Desktop, Colima, OrbStack and Rancher
-// Desktop each register one), and each client's default service socket.
+// Desktop each register one), every local Podman connection, and each
+// client's default service socket.
 func discoverDockerSockets() []string {
 	return dockerSockets(os.Getenv, os.Getuid())
 }
@@ -154,6 +158,9 @@ func dockerSockets(getenv func(string) string, uid int) []string {
 		for _, sock := range dockerContextSockets(home) {
 			addSocket(sock)
 		}
+	}
+	for _, sock := range podmanConnectionSockets(getenv, uid) {
+		addSocket(sock)
 	}
 	addSocket("/var/run/docker.sock")
 	runtimeDir := getenv("XDG_RUNTIME_DIR")
@@ -190,6 +197,113 @@ func dockerContextSockets(homeDir string) []string {
 		}
 	}
 	return sockets
+}
+
+// containersSystemConf lists Podman's system configuration files, lowest
+// precedence first; an account's own file follows them.
+var containersSystemConf = []string{"/usr/share/containers/containers.conf", "/etc/containers/containers.conf"}
+
+// podmanConnectionSockets lists the unix endpoints of Podman's declared
+// connections, the default first. The connections file overrides
+// containers.conf destinations of the same name. A machine connection reaches
+// its guest's socket over SSH, which names no socket on this host.
+func podmanConnectionSockets(getenv func(string) string, uid int) []string {
+	configDir := podmanConfigDir(getenv, uid)
+	uris, preferred := containersConfDestinations(getenv, uid, configDir)
+	connectionsFile := getenv("PODMAN_CONNECTIONS_CONF")
+	if connectionsFile == "" && configDir != "" {
+		connectionsFile = filepath.Join(configDir, "podman-connections.json")
+	}
+	if fileDefault := readPodmanConnections(connectionsFile, uris); fileDefault != "" {
+		preferred = fileDefault
+	}
+	names := slices.Sorted(maps.Keys(uris))
+	if i := slices.Index(names, preferred); i > 0 {
+		names = slices.Insert(slices.Delete(names, i, i+1), 0, preferred)
+	}
+	var sockets []string
+	for _, name := range names {
+		if sock, local := strings.CutPrefix(uris[name], "unix://"); local && sock != "" {
+			sockets = append(sockets, sock)
+		}
+	}
+	return sockets
+}
+
+// podmanConfigDir is where Podman keeps the account's configuration: the
+// system directory for root, the account's configuration home otherwise.
+func podmanConfigDir(getenv func(string) string, uid int) string {
+	if uid == 0 {
+		return "/etc/containers"
+	}
+	home := getenv("XDG_CONFIG_HOME")
+	if home == "" && getenv("HOME") != "" {
+		home = filepath.Join(getenv("HOME"), ".config")
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, "containers")
+}
+
+// containersConfDestinations reads service destinations and the active one
+// from containers.conf: CONTAINERS_CONF alone when set, otherwise the system
+// files and then the account's.
+func containersConfDestinations(getenv func(string) string, uid int, configDir string) (map[string]string, string) {
+	files := []string{getenv("CONTAINERS_CONF")}
+	if files[0] == "" {
+		files = slices.Clone(containersSystemConf)
+		if uid != 0 && configDir != "" {
+			files = append(files, filepath.Join(configDir, "containers.conf"))
+		}
+	}
+	uris := map[string]string{}
+	var active string
+	for _, path := range files {
+		var conf struct {
+			Engine struct {
+				ActiveService       string `toml:"active_service"`
+				ServiceDestinations map[string]struct {
+					URI string `toml:"uri"`
+				} `toml:"service_destinations"`
+			} `toml:"engine"`
+		}
+		if _, err := toml.DecodeFile(filepath.Clean(path), &conf); err != nil {
+			continue
+		}
+		if conf.Engine.ActiveService != "" {
+			active = conf.Engine.ActiveService
+		}
+		for name, destination := range conf.Engine.ServiceDestinations {
+			uris[name] = destination.URI
+		}
+	}
+	return uris, active
+}
+
+// readPodmanConnections merges the connections file's URIs into uris and
+// returns its default connection.
+func readPodmanConnections(path string, uris map[string]string) string {
+	if path == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Clean(path)) // #nosec G304 -- Podman's connections file
+	if err != nil {
+		return ""
+	}
+	var file struct {
+		Connection struct {
+			Default     string
+			Connections map[string]struct{ URI string }
+		}
+	}
+	if json.Unmarshal(data, &file) != nil {
+		return ""
+	}
+	for name, destination := range file.Connection.Connections {
+		uris[name] = destination.URI
+	}
+	return file.Connection.Default
 }
 
 func currentDockerContext(homeDir string) string {

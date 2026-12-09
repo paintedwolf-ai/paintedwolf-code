@@ -23,6 +23,9 @@ func TestConventionsComeFromThePlatformDeclaration(t *testing.T) {
 	if got := TargetConventions("plan9"); !reflect.DeepEqual(got, conventions[CatalogUnsupported]) {
 		t.Errorf("undeclared target conventions %+v", got)
 	}
+	if got := CatalogPlatform("plan9").Conventions(); !reflect.DeepEqual(got, conventions[CatalogUnsupported]) {
+		t.Errorf("undeclared platform conventions %+v", got)
+	}
 }
 
 // Mode checks apply permission bits exactly where the platform declares them.
@@ -41,5 +44,26 @@ func TestModeChecksFollowPermissionBits(t *testing.T) {
 				t.Fatalf("%s mode %o: executable %v writable %v", platform, mode, c.Executable(mode), c.Writable(mode))
 			}
 		}
+	}
+}
+
+// A name is a declared platform exactly when a Go target maps to it; the
+// unsupported platform and Go target names are not platform names.
+func TestPlatformNamesComeFromTheTargetDeclaration(t *testing.T) {
+	names := map[string]bool{string(CatalogUnsupported): false}
+	for goos, platform := range targetPlatforms {
+		names[string(platform)] = true
+		if _, alsoPlatform := names[goos]; !alsoPlatform {
+			names[goos] = false
+		}
+	}
+	for name, want := range names {
+		platform, got := PlatformNamed(name)
+		if got != want || (got && string(platform) != name) {
+			t.Errorf("PlatformNamed(%q) = %q, %v; want declared %v", name, platform, got, want)
+		}
+	}
+	if got := len(Platforms()); got != len(targetPlatforms) {
+		t.Fatalf("Platforms lists %d, want %d", got, len(targetPlatforms))
 	}
 }

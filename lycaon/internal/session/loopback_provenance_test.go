@@ -558,7 +558,7 @@ func TestLoopbackProvenanceDockerContextDiscovery(t *testing.T) {
 			testutil.FailErr(t, "write context metadata", os.WriteFile(filepath.Join(metaDir, "meta.json"), []byte(metaJSON), 0o644))
 		}
 		testutil.FailErr(t, "write docker config", os.WriteFile(filepath.Join(dockerDir, "config.json"), fmt.Appendf(nil, `{"currentContext":%q}`, current), 0o644))
-		env := map[string]string{"HOME": home, "DOCKER_HOST": "unix:///named/docker.sock"}
+		env := map[string]string{"HOME": home, "DOCKER_HOST": "unix:///named/docker.sock", "CONTAINERS_CONF": filepath.Join(home, "absent.conf")}
 		if i%2 == 0 {
 			// Podman's runtime directory defaults to the account's.
 			env["XDG_RUNTIME_DIR"] = "/run/user/1000"
@@ -569,6 +569,50 @@ func TestLoopbackProvenanceDockerContextDiscovery(t *testing.T) {
 		}
 		if !slices.Contains(got[1:3], contexts["colima"]) || !slices.Contains(got[1:3], contexts["orbstack"]) || (current != "" && got[1] != contexts[current]) {
 			t.Fatalf("current %q: context sockets %q", current, got[1:3])
+		}
+	}
+}
+
+// Podman's local connections are discovered from containers.conf and the
+// connections file, which overrides it by name; its default connection comes
+// first, and connections reached over SSH name no host socket.
+func TestLoopbackProvenancePodmanConnectionDiscovery(t *testing.T) {
+	home := t.TempDir()
+	conf := filepath.Join(home, "containers.conf")
+	testutil.FailErr(t, "write containers.conf", os.WriteFile(conf, []byte(`[engine]
+active_service = "rootful"
+[engine.service_destinations.rootful]
+uri = "unix:///conf/rootful.sock"
+[engine.service_destinations.shadowed]
+uri = "unix:///conf/shadowed.sock"
+[engine.service_destinations.remote]
+uri = "ssh://core@127.0.0.1:2222/run/user/1000/podman/podman.sock"
+`), 0o644))
+	connections := filepath.Join(home, ".config", "containers", "podman-connections.json")
+	testutil.FailErr(t, "create podman config dir", os.MkdirAll(filepath.Dir(connections), 0o755))
+	for _, uid := range []int{0, 1000} {
+		for fileDefault, want := range map[string][]string{
+			"":                       {"/conf/rootful.sock", "/file/local.sock", "/file/shadowed.sock"},
+			"local":                  {"/file/local.sock", "/conf/rootful.sock", "/file/shadowed.sock"},
+			"podman-machine-default": {"/file/local.sock", "/conf/rootful.sock", "/file/shadowed.sock"},
+		} {
+			file := fmt.Sprintf(`{"Connection":{"Default":%q,"Connections":{
+				"podman-machine-default":{"URI":"ssh://core@127.0.0.1:50000/run/user/501/podman/podman.sock","IsMachine":true},
+				"shadowed":{"URI":"unix:///file/shadowed.sock"},
+				"local":{"URI":"unix:///file/local.sock"}}}}`, fileDefault)
+			testutil.FailErr(t, "write podman connections", os.WriteFile(connections, []byte(file), 0o644))
+			env := map[string]string{"HOME": home, "CONTAINERS_CONF": conf}
+			if uid == 0 {
+				env["PODMAN_CONNECTIONS_CONF"] = connections
+			}
+			getenv := func(key string) string { return env[key] }
+			if got := podmanConnectionSockets(getenv, uid); !slices.Equal(got, want) {
+				t.Fatalf("uid %d default %q: sockets %q, want %q", uid, fileDefault, got, want)
+			}
+			all := dockerSockets(getenv, uid)
+			if i := slices.Index(all, "/var/run/docker.sock"); i < len(want) || !slices.Equal(all[i-len(want):i], want) {
+				t.Fatalf("uid %d default %q: podman sockets not ahead of the default sockets: %q", uid, fileDefault, all)
+			}
 		}
 	}
 }

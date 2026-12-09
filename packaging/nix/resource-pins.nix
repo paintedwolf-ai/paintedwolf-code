@@ -1,7 +1,6 @@
 { lib, source, system }:
 let
   fingerprints = {
-    "lycaon/config/gitengine/pin.yaml" = "c21a211806c858d9d67fc00e6fdee62bcdbf0849fae6f1408dc9de2cd4affccd";
     "lycaon/config/runtime/ocrengine/pin.yaml" = "ba93db87f0dd1e9203b6b7cdce87778eadffa8375392c45f0ad544133b06024b";
     "lycaon/internal/browserengine/chrome_pin.go" = "051dcbd662384c9ba772a5331ef48574528ab6197f6c49139cefce56aae3c072";
     "lycaon/internal/decide/bialy/models.go" = "e1d59b931389b1b8edd1dd54a497eb9fde89476ca62742e8087d7a9e1d0d59b9";
@@ -13,7 +12,6 @@ let
       target = "x86_64-unknown-linux-gnu";
       chromePlatform = "linux64";
       browserSHA256 = "a471489f6d63a8bf235009d2a74f4465e9adff3c79eb8620602775a284b999af";
-      gitSHA256 = "3f697fcd7a5cc288ddaef8cf40c085a0e597b47add5418b4610c0b80eeb0c522";
       ocrSHA256 = "5644e7edaaf23bb0dbca57e59a5888c9ed93668fc4e2793c2a5a14c5ce2d740e";
       scannerSHA256 = "3f475535a937edae0ad2429f3720af509c45365a7858925f04f6e92656bd5d61";
     };
@@ -22,21 +20,40 @@ let
       target = "aarch64-unknown-linux-gnu";
       chromePlatform = "linux-arm64";
       browserSHA256 = "efa5fb5763113b9ef27ca815ec53550e20626c033681a59a7f00bbbde7a59bcd";
-      gitSHA256 = "ac29e31fbe2370a26bb0c56832b8b7cf847b3db8a933f12fa78937fd848a94ca";
       ocrSHA256 = "735879c7e6d139f6ef40e36b28a132595b51dd7432d688a5790ce6cc52bcf61c";
       scannerSHA256 = "c10664d83045aecded510387fff078ceb53d3ff2f56f53f24e42ba3a74080d2a";
     };
   };
+  # The Git pin is flat within each platform, the schema
+  # scripts/gitengine-fetch.sh reads; a platform's keys override the top level.
+  gitPin = key:
+    let
+      lines = lib.splitString "\n" (builtins.readFile (source + "/lycaon/config/gitengine/pin.yaml"));
+      field = indent: builtins.match "${indent}([a-z0-9_]+): \"([^\"]*)\"";
+      read = acc: line:
+        let
+          section = builtins.match "  ([a-z0-9-]+):" line;
+          top = field "" line;
+          entry = field "    " line;
+          set = attrs: match: attrs // { ${builtins.elemAt match 0} = builtins.elemAt match 1; };
+        in
+        if section != null then acc // { section = builtins.head section; }
+        else if top != null then acc // { top = set acc.top top; }
+        else if entry != null && acc.section != null then acc // {
+          platforms = acc.platforms // { ${acc.section} = set (acc.platforms.${acc.section} or { }) entry; };
+        }
+        else acc;
+      parsed = lib.foldl' read { section = null; top = { }; platforms = { }; } lines;
+    in
+    parsed.top // parsed.platforms.${key};
 in
 assert lib.assertMsg (lib.all (path:
   builtins.hashFile "sha256" (source + "/${path}") == fingerprints.${path}
 ) (builtins.attrNames fingerprints))
   "Review and update the Nix resource pins together with the runtime catalogs";
 platforms.${system} // {
+  git = gitPin platforms.${system}.platform;
   browserVersion = "158.0.8127.107";
-  gitVersion = "2.56.1";
-  gitBuild = "paintedwolf.1";
-  lfsVersion = "3.8.1";
   ocrVersion = "5.5.5+paintedwolf.1";
   ocrData = {
     repository = "tesseract-ocr/tessdata_fast";

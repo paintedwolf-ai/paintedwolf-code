@@ -3,6 +3,7 @@ package hostos
 import (
 	"io/fs"
 	"maps"
+	"slices"
 )
 
 // Conventions are a platform's file, process and keyboard conventions. They
@@ -83,14 +84,34 @@ var targetPlatforms = map[string]CatalogPlatform{
 	"windows": CatalogWindows,
 }
 
+// Platforms lists the declared platforms in a stable order.
+func Platforms() []CatalogPlatform {
+	return slices.Sorted(maps.Values(targetPlatforms))
+}
+
+// PlatformNamed reports the declared platform a catalog or contribution names.
+func PlatformNamed(name string) (CatalogPlatform, bool) {
+	platform := CatalogPlatform(name)
+	return platform, slices.Contains(Platforms(), platform)
+}
+
 // Conventions reports the running platform's conventions.
-func (Host) Conventions() Conventions { return conventions[catalogPlatform] }
+func (Host) Conventions() Conventions { return catalogPlatform.Conventions() }
 
 // TargetConventions reports the conventions of a Go target operating system,
 // for artifacts built for a platform other than the running one. A target
 // without a declared platform has the unsupported platform's conventions.
 func TargetConventions(goos string) Conventions {
-	return conventions[targetPlatforms[goos]]
+	return targetPlatforms[goos].Conventions()
+}
+
+// Conventions reports a declared platform's conventions; an undeclared
+// platform has the unsupported platform's.
+func (p CatalogPlatform) Conventions() Conventions {
+	if declared, ok := conventions[p]; ok {
+		return declared
+	}
+	return conventions[CatalogUnsupported]
 }
 
 // DeclaredConventions lists every declared platform's conventions.

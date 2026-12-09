@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # Fetch and verify the pinned Git toolchain.
+#
+#   scripts/gitengine-fetch.sh [--archive FILE] [--defer-run-checks]
+#
+# --archive stages a local copy of the pinned archive; it must match the pin.
+# --defer-run-checks skips running the staged tools, for a build sandbox that
+# can run them only after patching; rerunning without it on the staged tree
+# re-applies the layout and runs them.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,6 +15,18 @@ PIN="${GITENGINE_PIN:-${ROOT}/lycaon/config/gitengine/pin.yaml}"
 # The Docker E2E tier stages a Linux toolchain outside the checkout.
 DEST="${GITENGINE_DEST:-${ROOT}/lycaon-den/src-tauri/engine-root/gitengine}"
 TARGET="${GITENGINE_TARGET:-$(rustc --print host-tuple)}"
+INPUT_ARCHIVE=""
+RUN_CHECKS=1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --archive)
+      [[ $# -ge 2 ]] || { echo "gitengine-fetch: --archive requires a release archive" >&2; exit 2; }
+      INPUT_ARCHIVE="$2"; shift ;;
+    --defer-run-checks) RUN_CHECKS=0 ;;
+    *) echo "gitengine-fetch: unsupported argument: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
 PLATFORM_KEY=""
 LAYOUT="unix"
 SIZE_BUDGET_MB=40
@@ -313,7 +332,7 @@ if [[ -f "${DEST}/VERSION" && -f "${DEST}/ARCHIVE_SHA256" ]]; then
   if [[ "${CURRENT}" == "${GIT_VERSION}" && "${CURRENT_SHA}" == "${EXPECTED_SHA_LOWER}" && -e "$(git_path "${DEST}")" && -e "$(lfs_path "${DEST}")" ]]; then
     echo "gitengine:fetch — already at ${GIT_VERSION}; re-applying prune invariants" >&2
     SIZE_MB="$(finalize_gitengine_tree "${DEST}")"
-    verify_gitengine_versions "${DEST}"
+    if (( RUN_CHECKS )); then verify_gitengine_versions "${DEST}"; fi
     codesign_gitengine_machos "${DEST}"
     echo "gitengine:fetch — staged ${DEST#${ROOT}/} (git ${GIT_VERSION}, ~${SIZE_MB} MB)" >&2
     exit 0
@@ -330,9 +349,14 @@ ARCHIVE="${TMP_DIR}/gitengine.tar.gz"
 EXTRACT="${TMP_DIR}/extract"
 mkdir -p "${EXTRACT}"
 
-echo "gitengine:fetch — downloading ${URL}" >&2
-# A release host outage must not fail a run; the job limit bounds a real one.
-curl -fsSL --retry 20 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o "${ARCHIVE}" "${URL}"
+if [[ -n "${INPUT_ARCHIVE}" ]]; then
+  echo "gitengine:fetch — importing ${INPUT_ARCHIVE}" >&2
+  cp "${INPUT_ARCHIVE}" "${ARCHIVE}"
+else
+  echo "gitengine:fetch — downloading ${URL}" >&2
+  # A release host outage must not fail a run; the job limit bounds a real one.
+  curl -fsSL --retry 20 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o "${ARCHIVE}" "${URL}"
+fi
 
 ACTUAL_SHA="$(sha256 "${ARCHIVE}" | awk '{print tolower($1)}')"
 if [[ "${ACTUAL_SHA}" != "${EXPECTED_SHA_LOWER}" ]]; then
@@ -360,7 +384,7 @@ cp -a "${SRC}/." "${STAGE}/"
 printf '%s\n' "${GIT_VERSION}" > "${STAGE}/VERSION"
 printf '%s\n' "${ACTUAL_SHA}" > "${STAGE}/ARCHIVE_SHA256"
 SIZE_MB="$(finalize_gitengine_tree "${STAGE}")"
-verify_gitengine_versions "${STAGE}"
+if (( RUN_CHECKS )); then verify_gitengine_versions "${STAGE}"; fi
 
 rm -rf "${DEST}"
 mkdir -p "$(dirname "${DEST}")"

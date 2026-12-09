@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,12 +31,12 @@ func TestBundledProvidersIncludeOMLX(t *testing.T) {
 	if omlx.APIKeyEnv != "" {
 		t.Fatalf("api_key_env = %q, want keyless", omlx.APIKeyEnv)
 	}
-	if len(omlx.Platforms) != 1 || omlx.Platforms[0] != llm.PlatformmacOS {
+	if len(omlx.Platforms) != 1 || omlx.Platforms[0] != string(hostos.CatalogMacOS) {
 		t.Fatalf("platforms = %#v, want [macos]", omlx.Platforms)
 	}
 
 	t.Setenv("LYCAON_TEST", "1")
-	t.Cleanup(llm.SetHostProductPlatformForTest(llm.PlatformmacOS))
+	t.Cleanup(llm.SetHostProductPlatformForTest(string(hostos.CatalogMacOS)))
 
 	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml"))
 	testutil.FailErr(t, "create provider catalog", err)
@@ -75,7 +76,7 @@ func TestBundledProvidersIncludeOMLX(t *testing.T) {
 	if !meta.toolCalls {
 		t.Fatal("omlx should report tool-call capability (OpenAI-compatible driver)")
 	}
-	if len(meta.platforms) != 1 || meta.platforms[0] != llm.PlatformmacOS {
+	if len(meta.platforms) != 1 || meta.platforms[0] != string(hostos.CatalogMacOS) {
 		t.Fatalf("list platforms = %#v, want [macos]", meta.platforms)
 	}
 
@@ -84,7 +85,7 @@ func TestBundledProvidersIncludeOMLX(t *testing.T) {
 	for _, k := range kinds {
 		if k.Kind == "omlx" {
 			foundKind = true
-			if len(k.Platforms) != 1 || k.Platforms[0] != llm.PlatformmacOS {
+			if len(k.Platforms) != 1 || k.Platforms[0] != string(hostos.CatalogMacOS) {
 				t.Fatalf("kind platforms = %#v, want [macos]", k.Platforms)
 			}
 			break
@@ -94,7 +95,7 @@ func TestBundledProvidersIncludeOMLX(t *testing.T) {
 		t.Fatal("KindTemplates missing omlx on macos")
 	}
 
-	t.Cleanup(llm.SetHostProductPlatformForTest(llm.PlatformLinux))
+	t.Cleanup(llm.SetHostProductPlatformForTest(string(hostos.CatalogLinux)))
 	catalogLinux, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml"))
 	testutil.FailErr(t, "linux catalog", err)
 	for _, k := range catalogLinux.KindTemplates() {
