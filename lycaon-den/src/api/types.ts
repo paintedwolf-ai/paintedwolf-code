@@ -64,6 +64,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/diagnostics/work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Counts of work the engine started
+         * @description Monotonic counters and current gauges of engine work, keyed by subsystem and name. Compare two reads to count the work between them.
+         */
+        get: operations["getEngineWork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/home-starts/preparation": {
         parameters: {
             query?: never;
@@ -6050,6 +6070,31 @@ export interface components {
              * @description RFC 3339 UTC creation time of the recovery snapshot when available. Omitted when recovery_snapshot_available is false.
              */
             recovery_snapshot_at?: string;
+        };
+        /** @description Named counts of work the engine started since it began, grouped by family. The engine serves it over the API and, when the profile's `settings.yaml` sets `diagnostics.work_snapshot: true`, keeps the same document in the owner-only runtime file `engine-work.json` in the profile directory, rewritten once per batch of counted changes. A caller compares two reads to count the work between them; the counts do not depend on how long that took. New names may appear in any subsystem without a format change; `format` advances only when an existing name changes meaning or a name is removed. */
+        EngineWork: {
+            /**
+             * Format: int64
+             * @description Meaning version of the counter and gauge names.
+             */
+            format: number;
+            /**
+             * Format: int64
+             * @description Increments counted since the engine started: one per count added to a family other than `periodic_wakes` and `store_statements_by_loop`, and one per store statement and committed store transaction. A document with a higher sequence reflects more counted work; periodic loop wakes and runtime values are read with the document and do not advance it.
+             */
+            sequence: number;
+            /** @description Monotonic counts by family, then by counter name or label value. A counter never falls while the engine runs, and a family appears once it has counted something. Families keyed by counter name: `runtime` (goroutines_created, gc_cycles), `store` (statements, transactions, rows and pages), `process` (launches), `source_feed` (change_flushes, changes_flushed), `scan` (root_dispatches, claims_deferred), `search` (queries, pages) and `catalog_write_admissions` (acquired, waited). Families keyed by label value: `periodic_wakes` by loop name, counting each wake of a loop that runs on a fixed period; `search_queries_by_budget` by budget (interactive, complete), counting fresh queries; `search_answer_issues` by `<budget>.<reason>`, counting each issue reason a fresh query's answer reports, once per query; `scheduled_wakes` by loop name, counting wakes such a loop armed sooner for due work; `process_launches_by_program` by the executable base name a launch runs; `process_launches_by_kind` by the launch kind of a prepared launch; `api_requests` and `api_requests_completed` by operation ID, counting requests to non-streaming operations as their route matches and as their handler returns; `api_streams_opened` and `api_streams_closed` by operation ID for event streams, which stay open until the client leaves; `catalog_walks_started`, `catalog_walks_full` and `catalog_walks_completed` by source root ID; `broker_acquired`, `broker_waited` and `broker_delayed_with_free_slot` (a grant that waited although its request fit when made) by background resource; `broker_released` by background resource, counting each granted request's release once; `broker_peak_requesters` by background resource, the most requests ever holding or awaiting it at once, which never falls; `startup_tasks`, `background_runner_starts` and `background_runner_attempts` by task name; and `model_discovery_fetches`, `model_discovery_cache_hits`, `model_discovery_joins` and `model_discovery_errors` by provider ID; and `store_statements_by_loop` by periodic loop name, counting store statements run under that loop. */
+            counters: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /** @description Current amounts by family, then by name: `runtime` (goroutines), `periodic_period_ms` (each periodic loop's shortest declared period), `periodic_peak_instances` (each periodic loop's peak number of concurrent instances) and `periodic_statements_per_wake` (the fixed store statements each periodic loop declares one wake runs when it finds no work, zero when it declares none) and `broker_capacity` (the host admission broker's configured capacity: each resource's total under its name, the share background requests compete for under `<resource>.background` where an interactive reserve holds some back, and each lane's bound under `<resource>.per_lane` where lanes are bounded). */
+            gauges: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
         };
         /** @enum {string} */
         HostResourceStatus: "available" | "unavailable" | "unknown";
@@ -19636,6 +19681,28 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Diagnostics export assembly failed (diagnostics_export_failed) */
             500: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getEngineWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Engine work counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineWork"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             default: components["responses"]["Error"];
         };
     };
@@ -33470,6 +33537,7 @@ export type PersonRole = components["schemas"]["PersonRole"];
 export type HostInfo = components["schemas"]["HostInfo"];
 export type HostCapability = components["schemas"]["HostCapability"];
 export type HealthResponse = components["schemas"]["HealthResponse"];
+export type EngineWork = components["schemas"]["EngineWork"];
 export type HostResourceStatus = components["schemas"]["HostResourceStatus"];
 export type HostResourceHostSupport = components["schemas"]["HostResourceHostSupport"];
 export type HostResourceExecutionSurface = components["schemas"]["HostResourceExecutionSurface"];

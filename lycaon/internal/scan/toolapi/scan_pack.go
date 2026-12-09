@@ -11,6 +11,7 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -123,6 +124,8 @@ func (v ResultViews) waitForFullPass(ctx context.Context, passID string) (scanba
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("scan/toolapi.ResultViews.waitForFullPass", 250*time.Millisecond)
+	defer tick.Stop()
 	for {
 		pass, err := v.FullPasses.FullPass(ctx, passID)
 		if err != nil {
@@ -138,6 +141,7 @@ func (v ResultViews) waitForFullPass(ctx context.Context, passID string) (scanba
 		case <-ctx.Done():
 			return *pass, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

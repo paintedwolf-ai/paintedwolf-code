@@ -19,6 +19,7 @@ func TestSearchPagesThroughOneRetainedGeneration(t *testing.T) {
 			Snippet: "pager-token " + id})
 	}
 	req := wire.SearchRequest{Query: "pager-token", OriginProjectID: alpha.ID, Limit: 2}
+	queries, pages := searchWork.Count("queries"), searchWork.Count("pages")
 	first := decodeOK[wire.SearchResponse](t, f.post(t, "/v1/search", jsonBody(t, req)))
 	if len(first.Hits) != 2 || first.TotalHits != 3 || first.NextCursor == "" {
 		t.Fatalf("first page = %d hits of %d, cursor %q", len(first.Hits), first.TotalHits, first.NextCursor)
@@ -53,6 +54,13 @@ func TestSearchPagesThroughOneRetainedGeneration(t *testing.T) {
 	end := decodeOK[wire.SearchResponse](t, f.post(t, "/v1/search", jsonBody(t, req)))
 	if len(end.Hits) != 0 || end.NextCursor != "" {
 		t.Fatalf("past-end page = %+v", end)
+	}
+	// One fresh query served three pages: its first and two from the cursor.
+	if got := searchWork.Count("queries") - queries; got != 1 {
+		t.Fatalf("one fresh query counted %d", got)
+	}
+	if got := searchWork.Count("pages") - pages; got != 2 {
+		t.Fatalf("two cursor pages counted %d", got)
 	}
 }
 
@@ -240,5 +248,36 @@ func TestSearchPageCachePrunesExpiredGenerations(t *testing.T) {
 	cache.entries[generation] = entry
 	if _, ok := cache.get(generation, "scope"); ok || len(cache.entries) != 0 {
 		t.Fatalf("expired generation survived: %d entries", len(cache.entries))
+	}
+}
+
+// A fresh query counts under its budget and counts each reason its answer
+// reports once, however many issues carry that reason.
+func TestFreshQueryCountsBudgetAndIssueReasons(t *testing.T) {
+	interactive, complete := searchQueriesByBudget.Count("interactive"), searchQueriesByBudget.Count("complete")
+	limit := searchAnswerIssues.Count("interactive.result_limit")
+	skipped := searchAnswerIssues.Count("interactive.files_skipped")
+	completeLimit := searchAnswerIssues.Count("complete.result_limit")
+
+	countFreshQuery(search.BudgetInteractive, []wire.SearchIssue{
+		{Reason: wire.SearchIssueReasonResultLimit},
+		{Reason: wire.SearchIssueReasonResultLimit},
+		{Reason: wire.SearchIssueReasonFilesSkipped},
+	})
+	countFreshQuery(search.BudgetComplete, nil)
+
+	for _, c := range []struct {
+		name      string
+		got, want int64
+	}{
+		{"interactive queries", searchQueriesByBudget.Count("interactive") - interactive, 1},
+		{"complete queries", searchQueriesByBudget.Count("complete") - complete, 1},
+		{"interactive result_limit", searchAnswerIssues.Count("interactive.result_limit") - limit, 1},
+		{"interactive files_skipped", searchAnswerIssues.Count("interactive.files_skipped") - skipped, 1},
+		{"complete result_limit", searchAnswerIssues.Count("complete.result_limit") - completeLimit, 0},
+	} {
+		if c.got != c.want {
+			t.Fatalf("%s counted %d, want %d", c.name, c.got, c.want)
+		}
 	}
 }

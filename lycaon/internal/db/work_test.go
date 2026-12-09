@@ -8,8 +8,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 func TestWorkTallyCountsStatementsRowsAndPeaksOfItsContextOnly(t *testing.T) {
@@ -134,5 +136,36 @@ CREATE TABLE child (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES parent(id)
 	}
 	if !reflect.DeepEqual(seen, want) {
 		t.Fatalf("observed commits = %+v, want %+v", seen, want)
+	}
+}
+
+// Every counted statement and commit advances the work sequence once, and a
+// statement run under a periodic loop's context counts toward that loop.
+func TestStoreWorkAdvancesSequenceAndCountsByLoop(t *testing.T) {
+	database, err := openCounted("file:"+filepath.Join(t.TempDir(), "sequence.db"), nil)
+	testutil.FailErr(t, "open counted store", err)
+	defer func() { _ = database.Close() }()
+	database.SetMaxOpenConns(1)
+	_, err = database.ExecContext(t.Context(), `CREATE TABLE item (id INTEGER PRIMARY KEY)`)
+	testutil.FailErr(t, "create table", err)
+	loop := workcount.StartPeriodic("db_store_sequence_test", time.Minute)
+	defer loop.Stop()
+	ctx := loop.Context(t.Context())
+	byLoop := workcount.Snapshot()["store_statements_by_loop"]["db_store_sequence_test"]
+	before, work := workcount.Sequence(), ProcessWork()
+	_, err = database.ExecContext(ctx, `INSERT INTO item (id) VALUES (1)`)
+	testutil.FailErr(t, "insert", err)
+	var n int
+	testutil.FailErr(t, "read", database.QueryRowContext(ctx, `SELECT count(*) FROM item`).Scan(&n))
+	after := ProcessWork()
+	statements, commits := after.Statements-work.Statements, after.Transactions-work.Transactions
+	if statements != 2 {
+		t.Fatalf("an insert and a read counted %d statements", statements)
+	}
+	if got := workcount.Sequence() - before; got != statements+commits {
+		t.Fatalf("%d statements and %d commits advanced the sequence by %d", statements, commits, got)
+	}
+	if got := workcount.Snapshot()["store_statements_by_loop"]["db_store_sequence_test"] - byLoop; got != 2 {
+		t.Fatalf("two statements under the loop counted %d", got)
 	}
 }
