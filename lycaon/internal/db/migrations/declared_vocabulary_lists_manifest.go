@@ -15,12 +15,12 @@ var declaredVocabularyListsStep = Step{
 	ID:       "declared-vocabulary-lists",
 	From:     Baseline{Revision: 5, Shape: sessionEntrySlotsShape},
 	To:       Baseline{Revision: 5, Shape: declaredVocabularyListsShape},
-	Checksum: "eb2dce8691d8d424d22ba2ff5e63732ff72f6340d44e94bc5563ce63e9dc0cd4",
+	Checksum: "1b3f1a9f5f0f6c05b480793cdc5a923f1388f8d309e119adde5b2a5df8a2ee2a",
 }
 
 func declaredVocabularyListsPart() Part {
 	return Part{
-		Source:        append(append(append([]byte{}, declaredVocabularyListsImplementation...), declaredVocabularyListsSQL...), tableRebuildImplementation...),
+		Source:        append(append(append(append([]byte{}, declaredVocabularyListsImplementation...), declaredVocabularyListsSQL...), declaredVocabularyListsRebuildSQL...), tableRebuildImplementation...),
 		RebuildTables: true,
 		Writes:        declaredVocabularyListsWrites,
 		Apply:         applyDeclaredVocabularyLists,

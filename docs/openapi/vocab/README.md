@@ -85,8 +85,9 @@ undeclared group, is an error.
 
 ## SQL regions
 
-`lycaon/internal/db/schema.sql` and `lycaon/internal/db/queries/*.sql` read
-vocabularies through generated regions. The generator rewrites the line between
+`lycaon/internal/db/schema.sql`, the sqlc queries and every other `.sql` source
+under `lycaon/internal` read vocabularies through generated regions; frozen
+migration step sources do not. The generator rewrites the line between
 the markers to the quoted values of the enum, or of one group, in vocab order;
 the surrounding SQL supplies the column and `IN` or `NOT IN`:
 

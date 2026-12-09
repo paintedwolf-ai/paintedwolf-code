@@ -13,6 +13,9 @@ import (
 //go:embed declared_vocabulary_lists.go
 var declaredVocabularyListsImplementation []byte
 
+//go:embed declared_vocabulary_lists_rebuild.sql
+var declaredVocabularyListsRebuildSQL []byte
+
 // The checkpoint statuses no published build wrote. A store holding one was
 // not written by this product, so the step refuses it unchanged.
 const (
@@ -69,16 +72,10 @@ func rebuildCheckpointsWithGuidance(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	list := strings.Join(columns, ", ")
-	for _, statement := range []string{
-		"CREATE TABLE checkpoints_rebuild " + tail,
-		"INSERT INTO checkpoints_rebuild (" + list + ", carries_guidance) SELECT " + list + ", " + checkpointGuidanceBackfill + " FROM checkpoints",
-		"DROP TABLE checkpoints",
-		"ALTER TABLE checkpoints_rebuild RENAME TO checkpoints",
-	} {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("rebuild checkpoints: %w", err)
-		}
+	statement := fmt.Sprintf(string(declaredVocabularyListsRebuildSQL), "checkpoints_rebuild", "checkpoints", tail,
+		strings.Join(columns, ", "), checkpointGuidanceBackfill)
+	if _, err := tx.ExecContext(ctx, statement); err != nil {
+		return fmt.Errorf("rebuild checkpoints: %w", err)
 	}
 	return restoreSchemaObjects(ctx, tx, append(append(indexes, views...), triggers...))
 }
