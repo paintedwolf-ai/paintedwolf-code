@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/credentialname"
 	"github.com/lycaon/lycaon/internal/observability"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -66,7 +67,7 @@ func safeFacts(detail map[string]string) map[string]string {
 		if k == "resolution" {
 			continue
 		}
-		if observability.IsSecretFieldName(k) {
+		if credentialname.IsCredential(k) {
 			continue
 		}
 		out[k] = safeFact(v)

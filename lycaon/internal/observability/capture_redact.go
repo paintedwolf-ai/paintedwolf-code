@@ -35,7 +35,7 @@ func redactCaptureText(s string, catalogRedactor CaptureRedactor) string {
 // redactCaptureFloor covers named fields before catalog screening.
 func redactCaptureFloor(s string) string {
 	s = RedactString(s)
-	return jsonSecretFieldRE.ReplaceAllString(s, `"$1":"`+redacted+`"`)
+	return jsonSecretFieldRE().ReplaceAllString(s, `"$1":"`+redacted+`"`)
 }
 
 // RedactCaptureJSON structurally scrubs a complete body before catalog screening.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+
+	"github.com/lycaon/lycaon/internal/credentialname"
 )
 
 // NativeGenerationAttempt is the bounded native runner measurement event.
@@ -98,7 +100,7 @@ func nativeTokenCount(a slog.Attr) bool {
 
 func redactAttr(a slog.Attr) slog.Attr {
 	a.Value = a.Value.Resolve()
-	if IsSecretFieldName(a.Key) {
+	if credentialname.IsCredential(a.Key) {
 		return slog.String(RedactCaptureText(a.Key), redacted)
 	}
 	key := RedactCaptureText(a.Key)

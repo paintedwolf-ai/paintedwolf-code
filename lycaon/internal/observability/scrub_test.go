@@ -4,29 +4,11 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/credentialname"
 )
 
 const fakeKey = "sk-live-0123456789abcdefghijklmnopqrstuv"
-
-func TestIsSecretFieldName(t *testing.T) {
-	secret := []string{
-		"api_key", "apiKey", "API_KEY", "API-KEY", "X-Api-Key", "access_token", "refresh_token",
-		"client_secret", "Authorization", "password", "user_password",
-		"token", "credential", "private_key",
-	}
-	for _, name := range secret {
-		if !IsSecretFieldName(name) {
-			t.Fatalf("IsSecretFieldName(%q) = false, want true", name)
-		}
-	}
-
-	notSecret := []string{"", "provider_id", "model", "base_url", "status", "version", "id"}
-	for _, name := range notSecret {
-		if IsSecretFieldName(name) {
-			t.Fatalf("IsSecretFieldName(%q) = true, want false", name)
-		}
-	}
-}
 
 func TestScrubValueRedactsWriteOnlyMapValues(t *testing.T) {
 	got, ok := ScrubValue(map[string]any{
@@ -157,14 +139,16 @@ func TestScrubValueStillRedactsEmbeddedPatterns(t *testing.T) {
 	}
 }
 
-func TestSecretFieldNamesIsSortedAndNonEmpty(t *testing.T) {
-	names := SecretFieldNames()
-	if len(names) == 0 {
-		t.Fatal("SecretFieldNames is empty")
+// catalogCredentialNames returns every name the credential-name catalog declares.
+func catalogCredentialNames(t *testing.T) []string {
+	t.Helper()
+	catalog, err := credentialname.Bundled()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i := 1; i < len(names); i++ {
-		if names[i-1] > names[i] {
-			t.Fatalf("SecretFieldNames is not sorted: %v", names)
-		}
+	var names []string
+	for _, entry := range catalog.Entries() {
+		names = append(names, entry.Name)
 	}
+	return names
 }

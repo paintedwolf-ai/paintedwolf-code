@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/lycaon/lycaon/internal/credentialname"
 	"github.com/lycaon/lycaon/internal/debugpaths"
 )
 
@@ -22,14 +23,25 @@ const (
 	defaultHTTPMaxBody = 32 * 1024
 )
 
-var jsonSecretFieldRE = buildJSONSecretFieldRE()
+var jsonSecretFieldRE = sync.OnceValue(buildJSONSecretFieldRE)
 
+// buildJSONSecretFieldRE matches a JSON string member whose key the
+// credential-name catalog declares: a key containing a contains entry, or a
+// key equal to an exact entry.
 func buildJSONSecretFieldRE() *regexp.Regexp {
-	alts := make([]string, 0, len(secretFieldNames))
-	for _, name := range secretFieldNames {
-		alts = append(alts, strings.ReplaceAll(regexp.QuoteMeta(name), "_", "[_-]?"))
+	catalog, err := credentialname.Bundled()
+	if err != nil {
+		return regexp.MustCompile(`(?s)"([^"]*)"\s*:\s*"[^"]*"`)
 	}
-	return regexp.MustCompile(`(?i)"([^"]*(?:` + strings.Join(alts, "|") + `)[^"]*)"\s*:\s*"[^"]*"`)
+	spell := func(match credentialname.Match) string {
+		names := catalog.Names(match)
+		alts := make([]string, 0, len(names))
+		for _, name := range names {
+			alts = append(alts, strings.ReplaceAll(regexp.QuoteMeta(name), "_", "[_ -]?"))
+		}
+		return strings.Join(alts, "|")
+	}
+	return regexp.MustCompile(`(?i)"((?:[^"]*(?:` + spell(credentialname.MatchContains) + `)[^"]*)|\s*(?:` + spell(credentialname.MatchExact) + `)\s*)"\s*:\s*"[^"]*"`)
 }
 
 // HTTPDebugEnabled reports whether inbound HTTP exchanges are mirrored to a debug log file.

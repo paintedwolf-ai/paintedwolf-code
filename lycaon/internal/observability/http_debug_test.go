@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/lycaon/lycaon/internal/credentialname"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -287,8 +288,13 @@ func TestHTTPDebugMiddlewareDetectsAResponseThatCrossesTheCapInAnotherWrite(t *t
 	}
 }
 
-func TestRedactHTTPBodyCoversEverySecretFieldName(t *testing.T) {
-	for _, name := range SecretFieldNames() {
+func TestRedactHTTPBodyCoversEveryCredentialName(t *testing.T) {
+	catalog, err := credentialname.Bundled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range catalog.Entries() {
+		name := entry.Name
 		body := `{"provider":"anthropic","` + name + `":"sk-live-must-not-appear"}`
 		got := RedactCaptureText(body)
 		if strings.Contains(got, "sk-live-must-not-appear") {

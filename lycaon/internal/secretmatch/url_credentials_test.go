@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/credentialname"
 	"gopkg.in/yaml.v3"
 )
 
@@ -68,7 +69,7 @@ func percentEncodeAll(s string) string {
 // Every catalog parameter, however its name is spelled, in a URL of every scheme the catalog's
 // examples use, with and without userinfo, loses exactly its credentials and nothing else.
 func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
-	names, err := bundledURLCredentialParameters()
+	catalog, err := credentialname.Bundled()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,8 @@ func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
 		"percent-coded": percentEncodeAll,
 	}
 	for _, scheme := range catalogURLSchemes(t) {
-		for name := range names {
+		for _, entry := range catalog.Entries() {
+			name := entry.Name
 			for spellingName, spell := range spellings {
 				for _, userinfo := range []string{"", "someone:" + value + "@"} {
 					// The path carries an @ that is not userinfo.
@@ -101,8 +103,10 @@ func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
 					}
 				}
 			}
-			if got, n := RedactURLCredentials(scheme + "://receiver.invalid/p?" + name + "x=" + value); n != 0 || !strings.Contains(got, value) {
-				t.Fatalf("%s URL: a parameter only prefixed by %q was redacted", scheme, name)
+			// A name that only contains the entry is a credential exactly when the entry says so.
+			_, n := RedactURLCredentials(scheme + "://receiver.invalid/p?zq" + name + "zq=" + value)
+			if want := entry.Match == credentialname.MatchContains; (n == 1) != want {
+				t.Fatalf("%s URL: parameter containing %q (%s) redacted %d times", scheme, name, entry.Match, n)
 			}
 		}
 		// A parameter name that does not decode is treated as a credential.

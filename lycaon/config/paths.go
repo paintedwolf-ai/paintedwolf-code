@@ -112,9 +112,9 @@ const (
 	// SecretOCRConfusions lists character equivalence classes tolerated when
 	// screening OCR-recognized text for secrets.
 	SecretOCRConfusions = SecurityHost + "/secret-ocr-confusions.yaml"
-	// SecretURLParameters names the URL query parameters whose values are
-	// credentials.
-	SecretURLParameters = SecurityHost + "/secret-url-parameters.yaml"
+	// CredentialNames names the fields and URL query parameters whose values
+	// are credentials.
+	CredentialNames = SecurityHost + "/credential-names.yaml"
 	// PrivateGitConfig is the allowlist of source config keys a worker's
 	// private Git repository keeps.
 	PrivateGitConfig = SecurityHost + "/private-git-config.yaml"
@@ -230,7 +230,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	PackageRegistries:        {},
 	SecretPlaceholders:       {},
 	SecretOCRConfusions:      {},
-	SecretURLParameters:      {},
+	CredentialNames:          {},
 	PrivateGitConfig:         {},
 	WebResearchProviders:     {},
 	WebResearchLimits:        {},
