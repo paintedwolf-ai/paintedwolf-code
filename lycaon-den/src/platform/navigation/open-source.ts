@@ -11,7 +11,7 @@ import {
 import { beginSourceNavigation } from "./source-navigation-intent.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import type { NavigationEntryKind } from "../../api/types.ts";
+import type { NavigationEntryKind, SourceDirListing } from "../../api/types.ts";
 
 export type SourceNavigationAction = "open" | "reveal";
 export type OpenSourceBufferIntent = "transient" | "permanent";
@@ -236,7 +236,7 @@ export async function sourceEntryKind(
   const scope = req.workspaceKey
     ? { workspaceKey: req.workspaceKey, ...(req.expectedIncarnation ? { expectedIncarnation: req.expectedIncarnation } : {}) }
     : req.worktreeId ? { worktreeId: req.worktreeId } : {};
-  let entries;
+  let entries: SourceDirListing["entries"];
   try {
     entries = (await client.browseProjectSource(req.projectId, { rootId: req.rootId, dir, ...scope }, req.sessionId)).entries;
   } catch (error) {
