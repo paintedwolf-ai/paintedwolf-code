@@ -40,7 +40,9 @@ func TestReconcileKeepsAPackOnlyRefusalCode(t *testing.T) {
 	testutil.FailErr(t, "surfaces", err)
 	stock, err := extpacks.DiscoverStockContent()
 	testutil.FailErr(t, "stock packs", err)
-	boot := extpacks.Resolve(ctx, extpacks.ResolveInput{Packs: append(stock, packWithPolicy(t)), Desired: extpacks.EmptyDesired()})
+	desired := extpacks.EmptyDesired()
+	desired.Packs = []extpacks.DesiredPack{{ID: "acme/house"}}
+	boot := extpacks.Resolve(ctx, extpacks.ResolveInput{Packs: append(stock, packWithPolicy(t)), Desired: desired})
 	mgr.SetEffectiveCatalogDeps(root, boot, surfaces)
 	mgr.Catalog.SetCatalogViewCache(catalogview.NewCache(root, slog.Default()))
 	if _, stockCode := policycode.Resolve(packOnlyCode); stockCode {
