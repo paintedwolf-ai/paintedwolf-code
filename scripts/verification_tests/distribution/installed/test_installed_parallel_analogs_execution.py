@@ -27,7 +27,8 @@ SETTLED = {
                                  'broker_acquired': {'cpu': 3}, 'broker_released': {'cpu': 3},
                                  'broker_waited': {'cpu': 1}},
                     'finished': {'counters': {'broker_peak_requesters': {'cpu': 3}, 'broker_released': {'cpu': 3}},
-                                 'gauges': {'broker_capacity': {'cpu': 2}}}},
+                                 'gauges': {'broker_capacity': {'cpu': 2},
+                                            'declared_waits': {'search.watcher_settle': 1}}}},
 }
 
 
@@ -79,6 +80,10 @@ class JudgeTests(unittest.TestCase):
             'scan.lease-delayed-or-unreleased': counted(workload={**workload, 'broker_released': {'cpu': 2}}),
             'scan.claims-deferred': counted(workload={**workload, 'scan': {'claims_deferred': 1}}),
             'search.unexpected-queries': counted(search_opening={'search_queries_by_budget': {'interactive': 1, 'complete': 1}}),
+            'search.blocking-waits': counted(searches=[*searches[:4], {
+                **searches[4], 'blocking_waits': {'search.lock': 1, 'background.lease': 3}}]),
+            'search.polls': counted(search_opening={**SETTLED['engine_work']['search_opening'],
+                                                    'poll_iterations': {'search.catalogruntime.acquireCatalogFileLock': 2}}),
             'startup.repeated-task': counted(since_start={'startup_tasks': {'boot-recovery': 2}}),
         }
         for cause, result in counted_cases.items():
@@ -92,20 +97,25 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(analogs.covered({'search_rows': [None] * 5}), {
             'index_store': False, 'index_count_mounts': False, 'search_rows': False,
             'search_row_mounts': False, 'scan_ledger': False, 'engine_work': False, 'search_budgets': False,
-            'lease_bounds': False})
+            'lease_bounds': False, 'search_waits': False})
         unreported = counted(finished={'counters': {}, 'gauges': {}},
                              workload={**SETTLED['engine_work']['workload'], 'broker_released': {'cpu': 1}})
         self.assertEqual(analogs.judge(unreported), [])
         self.assertFalse(analogs.covered(unreported)['lease_bounds'])
         self.assertFalse(analogs.covered(counted(searches=[]))['engine_work'])
 
-    def test_a_ceiling_stays_in_force_while_a_cause_is_open_or_its_analog_unread(self):
-        read = analogs.ceilings_in_force(analogs.covered(SETTLED))
-        self.assertEqual(read, {metric: list(analogs.OPEN_CAUSES[metric]) for metric in analogs.CAUSE_ANALOGS})
-        unread = analogs.ceilings_in_force({})
-        for metric, causes in analogs.CAUSE_ANALOGS.items():
-            self.assertEqual(set(unread[metric]), {*analogs.OPEN_CAUSES[metric], *causes})
-
+    def test_search_waits_are_judged_per_query_against_the_declared_bound(self):
+        searches = SETTLED['engine_work']['searches']
+        settled = {**searches[0], 'blocking_waits': {'search.watcher_settle': 1, 'background.lease': 4},
+                   'poll_iterations': {'background.db.waitForMaintenanceTurn': 1}}
+        self.assertEqual(analogs.judge(counted(searches=[settled] * 5)), [])
+        twice = {**searches[0], 'blocking_waits': {'search.watcher_settle': 2}}
+        self.assertEqual([f['analog'] for f in analogs.judge(counted(searches=[twice, *searches[1:]]))],
+                         ['search.blocking-waits'])
+        unread = counted(finished={**SETTLED['engine_work']['finished'], 'gauges': {'broker_capacity': {'cpu': 2}}},
+                         searches=[twice] * 5)
+        self.assertEqual(analogs.judge(unread), [])
+        self.assertFalse(analogs.covered(unread)['search_waits'])
 
 def tree_store(path, *, directories=40, complete=1, files=2000, frontier=0):
     connection = sqlite3.connect(path)

@@ -51,15 +51,6 @@ def limits() -> dict:
     return _declared('resources', ('peak_rss_bytes', 'rss_growth_bytes'))
 
 
-def launch_limits() -> dict:
-    """Ceilings for launch to an interactive window, cold (first after boot) and warm (restart).
-
-    They match the slowest first and later healthy launches of the shipped macOS release on the
-    macOS 15 reference seat, rounded up; Linux observations never set them.
-    """
-    return _declared('launch', ('cold_interactive_ms', 'warm_interactive_ms'))
-
-
 def resources(identity: dict) -> dict:
     pid = identity['pid']
     if process_identity(pid) != identity:
@@ -456,48 +447,64 @@ def _evaluate_status(observations: dict) -> str:
     return 'passed'
 
 
-# Causes of a slow start with no structured fact yet; the warm ceiling stays in force for them.
-START_OPEN_CAUSES = ('redundant-startup-work', 'polling-instead-of-events', 'blocking-waits')
-
-
 def start_samples(binding: dict) -> tuple[dict, dict]:
+    """Restarts to an interactive window. Each is judged on counted work since its engine started, read at the
+    window: one engine, every startup task once, no polls and only the waits the engine declares, the same on
+    every restart. Elapsed times are evidence (decision 271)."""
     from .desktop_ui import interactive_window
-    timings, windows, engine_ids, respawned = [], [], [], []
+    timings, windows, engine_ids, respawned, started_work = [], [], [], [], []
     streams = {'app-stdout': bytearray(), 'app-stderr': bytearray()}
-    for _ in range(SAMPLES):
-        app = InstalledApp(binding, timeout=60)
-        started = time.monotonic()
-        try:
-            with app:
-                window = interactive_window(app)
-                timings.append((time.monotonic() - started) * 1000)
-                windows.append(window)
-                engine = app.observations['engine_identity']
-                engine_ids.append(engine)
-                # One engine per launch: the ready engine still serves once the window is interactive.
-                try:
-                    serving = process_identity(engine['pid']) == engine
-                except (OSError, ValueError):
-                    serving = False
-                if not serving:
-                    respawned.append(len(timings) - 1)
-        finally:
-            app.stop()
-            if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
-                raise ValueError('performance launch lost its bounded process capture')
-            for name, raw in app.streams().items():
-                if len(streams[name]) + len(raw) > 8 << 20:
-                    raise ValueError('performance launch evidence exceeds its aggregate bound')
-                streams[name].extend(raw)
-    ceiling = launch_limits()['warm_interactive_ms']
-    failures = [{'metric': 'restart.ready', 'sample_index': index, 'measured': value, 'absolute_limit': ceiling}
-                for index, value in enumerate(timings) if value > ceiling]
-    failures.extend({'analog': 'restart.engine-respawned', 'sample_index': index} for index in respawned)
+    snapshot_settings = work_snapshot.enable_snapshot()
+    try:
+        for _ in range(SAMPLES):
+            app = InstalledApp(binding, timeout=60)
+            started = time.monotonic()
+            try:
+                with app:
+                    window = interactive_window(app)
+                    timings.append((time.monotonic() - started) * 1000)
+                    windows.append(window)
+                    engine = app.observations['engine_identity']
+                    engine_ids.append(engine)
+                    # One engine per launch: the ready engine still serves once the window is interactive.
+                    try:
+                        serving = process_identity(engine['pid']) == engine
+                    except (OSError, ValueError):
+                        serving = False
+                    if not serving:
+                        respawned.append(len(timings) - 1)
+                    try:
+                        started_work.append(work_snapshot.started_read())
+                    except CaseUnavailable:
+                        started_work.append(None)
+            finally:
+                app.stop()
+                work_snapshot.forget_snapshot()
+                if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
+                    raise ValueError('performance launch lost its bounded process capture')
+                for name, raw in app.streams().items():
+                    if len(streams[name]) + len(raw) > 8 << 20:
+                        raise ValueError('performance launch evidence exceeds its aggregate bound')
+                    streams[name].extend(raw)
+    finally:
+        work_snapshot.disable_snapshot(snapshot_settings)
+    failures = [{'analog': 'restart.engine-respawned', 'sample_index': index} for index in respawned]
+    remaining = ['boot-bound-cold-launch']
+    read = [work for work in started_work if work is not None and work_snapshot.waits_read(work)]
+    if len(read) != len(started_work):
+        remaining.append('restart-analogs-unread')
+    else:
+        declared = read[0]['gauges']['declared_waits']
+        for index, work in enumerate(read):
+            failures.extend({**failure, 'sample_index': index} for failure in work_snapshot.judge_startup(work['counters']))
+            failures.extend(work_snapshot.judge_waits(work['counters'], declared, 'restart', sample_index=index))
+        failures.extend(work_snapshot.judge_fixed_waits([work['counters'] for work in read], declared, 'restart'))
     # A hosted runner cannot reboot; the boot-bound cold launch is judged on a disposable guest.
     return {'measurements_ms': {'restart.ready': distribution(timings)}, 'samples_ms': timings, 'windows': windows,
             'engine_identities': engine_ids, 'cache_state': 'uncontrolled', 'failures': failures,
-            'open_causes': START_OPEN_CAUSES,
-            'launch_limits': launch_limits(), 'remaining_requirements': ['boot-bound-cold-launch']}, \
+            'engine_work_since_start': [None if work is None else work_snapshot.wait_evidence(work['counters'])
+                                        for work in started_work],
+            'remaining_requirements': remaining}, \
            {key: bytes(value) for key, value in streams.items()}
 
 
@@ -852,38 +859,22 @@ def resource_samples(binding: dict) -> tuple[dict, dict]:
             'remaining_requirements': remaining_reqs}, app.streams()
 
 
-def parallel_limits() -> dict:
-    """Ceilings for the shared desktop workload: index count shown, each path search rendered, full scan finished.
-
-    They are the slowest signed macOS 1.0.3-rc2 reference runs of the same GUI workload, rounded up
-    to the next second; Linux observations never set them.
-    """
-    return _declared('parallel', ('index_ready_ms', 'search_result_ms', 'scan_complete_ms'))
-
-
 def workflow_and_parallel_samples(binding: dict) -> tuple[dict, dict]:
-    """Workflow turn latency, then the parallel index, search and scan workload in a fresh app."""
+    """Workflow turn latency, then the parallel index, search and scan workload in a fresh app. Elapsed times
+    are evidence; the counted analogs judge the run (decision 271)."""
     observations, streams = workflow_samples_gui(binding)
-    ceilings = parallel_limits()
     try:
         parallel = parallel_samples_gui(binding)
     except CaseUnavailable as error:
         observations['parallel_index_search_scan'] = {
             'unavailable': str(error), 'observations': getattr(error, 'observations', None)}
         return observations, streams
-    measured = parallel['summary']
     coverage = parallel_analogs.covered(parallel)
-    open_causes = parallel_analogs.ceilings_in_force(coverage)
-    # A ceiling stays in force while any cause it catches has no analog read this run (decision 271).
-    failures = [{'metric': f'parallel.{key}', 'measured': value, 'absolute_limit': ceilings[key],
-                 'open_causes': open_causes[key]}
-                for key, value in measured.items() if open_causes[key] and (value is None or value > ceilings[key])]
+    failures = []
     if parallel['errors']:
         failures.append({'metric': 'parallel.completion', 'errors': parallel['errors']})
     failures.extend(parallel_analogs.judge(parallel))
-    observations['parallel_index_search_scan'] = {
-        **parallel, 'parallel_limits': ceilings, 'analog_coverage': coverage,
-        'open_causes': open_causes, 'failures': failures}
+    observations['parallel_index_search_scan'] = {**parallel, 'analog_coverage': coverage, 'failures': failures}
     observations['failures'] = [*(observations.get('failures') or []), *failures]
     remaining = [item for item in observations['remaining_requirements'] if item != 'parallel-index-search-scan']
     remaining.extend(f'parallel-analog-unread:{name}' for name, read in coverage.items() if not read)
@@ -893,8 +884,8 @@ def workflow_and_parallel_samples(binding: dict) -> tuple[dict, dict]:
 
 def architecture_thresholds(native: str) -> dict:
     """The declared ceilings that judge this architecture; no regression budget before a qualified baseline."""
-    return {'architecture': native, 'absolute_limits': limits(), 'launch_limits': launch_limits(),
-            'idle_limits': idle_limits(), 'parallel_limits': parallel_limits(), 'architecture_specific_differences': [],
+    return {'architecture': native, 'absolute_limits': limits(),
+            'idle_limits': idle_limits(), 'architecture_specific_differences': [],
             'baseline_qualified': False, 'regression_budget': None, 'failures': [],
             'hardware': {'logical_cpus': os.cpu_count(), 'machine': platform.machine(), 'kernel': platform.release()},
             'remaining_requirements': ['complete-installed-measurement-table']}

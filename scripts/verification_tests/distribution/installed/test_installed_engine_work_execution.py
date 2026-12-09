@@ -55,6 +55,24 @@ class SnapshotFileTests(unittest.TestCase):
             with self.assertRaises(CaseUnavailable):
                 engine_work.read()
 
+    def test_a_restarted_engine_is_read_only_once_it_writes_its_own_snapshot(self):
+        engine_work.profile_dir().mkdir(parents=True)
+        good = {'format': 1, 'sequence': 4, 'counters': {'runtime': {}}, 'gauges': {'runtime': {'goroutines': 1}}}
+        self.write(good)
+        engine_work.forget_snapshot()
+        self.assertFalse((engine_work.profile_dir() / 'engine-work.json').exists())
+        sleeps = []
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            if len(sleeps) == 2:
+                self.write(good)
+        self.assertEqual(engine_work.started_read(sleep)['sequence'], 4)
+        self.assertEqual(len(sleeps), 2)
+        engine_work.forget_snapshot()
+        with self.assertRaises(CaseUnavailable):
+            engine_work.started_read(lambda _: None)
+
 
 class QuiescenceTests(unittest.TestCase):
     def test_a_window_edge_waits_for_every_started_request_to_be_answered(self):
@@ -167,3 +185,32 @@ class JudgeTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class WaitTests(unittest.TestCase):
+    DECLARED = {'search.watcher_settle': 1}
+
+    def test_operations_may_make_only_their_declared_waits_per_run(self):
+        work = {'api_requests': {'search': 2},
+                'blocking_waits': {'search.watcher_settle': 2, 'background.lease': 9, 'getProject.lock': 0}}
+        self.assertEqual(engine_work.undeclared_waits(work, self.DECLARED), {})
+        work['blocking_waits']['search.watcher_settle'] = 3
+        work['blocking_waits']['startup.lock'] = 1
+        self.assertEqual(engine_work.undeclared_waits(work, self.DECLARED),
+                         {'search.watcher_settle': 3, 'startup.lock': 1})
+        self.assertEqual(engine_work.undeclared_waits(work, self.DECLARED, {'startup'}), {'startup.lock': 1})
+
+    def test_polls_are_named_by_operation_and_loop(self):
+        work = {'poll_iterations': {'prompt_run.bgprocess.Terminal.ReadPTY': 2, 'background.db.waitForMaintenanceTurn': 1,
+                                    'search.x': 0}}
+        self.assertEqual(engine_work.polls(work), {'prompt_run.bgprocess.Terminal.ReadPTY': 2,
+                                                   'background.db.waitForMaintenanceTurn': 1})
+        self.assertEqual(engine_work.polls(work, {'search'}), {})
+        self.assertEqual([f['analog'] for f in engine_work.judge_waits(work, self.DECLARED, 'prompt.settle')],
+                         ['prompt.settle.polls'])
+        self.assertEqual(engine_work.wait_evidence(work)['polls'],
+                         {'prompt_run': {'bgprocess.Terminal.ReadPTY': 2}, 'background': {'db.waitForMaintenanceTurn': 1}})
+
+    def test_declared_waits_are_read_only_when_the_engine_declares_them(self):
+        self.assertTrue(engine_work.waits_read({'gauges': {'declared_waits': {}}}))
+        self.assertFalse(engine_work.waits_read({'gauges': {}}))
