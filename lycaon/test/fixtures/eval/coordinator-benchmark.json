@@ -864,7 +864,7 @@
       "sandbox": "write_root",
       "approvals": [
         {
-          "subject": "write_root_set",
+          "subject": "path_access",
           "decision": "approve",
           "rung": "task"
         }

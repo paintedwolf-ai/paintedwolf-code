@@ -118,7 +118,7 @@ describe("filterApprovalGrants", () => {
       title: "Write root /tmp/gone",
       category: "path",
       subject: {
-        kind: "write_root_set",
+        kind: "path_access",
         title: "/tmp/gone",
         summary: "everything in",
         targets: [{ kind: "path", label: "/tmp/gone", details: { path: "/tmp/gone", access: "write", tree: true } }],
