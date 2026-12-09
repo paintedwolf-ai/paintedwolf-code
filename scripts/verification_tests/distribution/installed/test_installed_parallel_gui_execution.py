@@ -15,12 +15,11 @@ SETTLED = {
                     'scans': [{'scanner_id': 'a', 'status': 'complete', 'attempt': 1, 'replaced': False},
                               {'scanner_id': 'b', 'status': 'complete', 'attempt': 1, 'replaced': False}]},
 }
-CEILINGS = {'index_ready_ms': 2000.0, 'search_result_ms': 1000.0, 'scan_complete_ms': 24000.0}
 ONE_SEARCH = {'api_requests': {'search': 1}, 'search': {'queries': 1}, 'search_queries_by_budget': {'interactive': 1}}
 COUNTED = {**SETTLED, 'engine_work': {
     'root_id': 'root-1', 'searches': [ONE_SEARCH] * 5, 'search_opening': {'search_queries_by_budget': {'interactive': 1}},
     'since_start': {'startup_tasks': {'boot-recovery': 1}, 'search_queries_by_budget': {'interactive': 6}},
-    'finished': {'counters': {'broker_released': {}}, 'gauges': {'broker_capacity': {'cpu': 2}}},
+    'finished': {'counters': {'broker_released': {}}, 'gauges': {'broker_capacity': {'cpu': 2}, 'declared_waits': {}}},
     'workload': {'catalog_walks_started': {'root-1': 1}, 'catalog_walks_completed': {'root-1': 1},
                  'catalog_walks_full': {'root-1': 1}, 'api_requests': {'getProjectSourceIndex': 3}}}}
 
@@ -382,38 +381,26 @@ class WorkflowCaseTests(unittest.TestCase):
     def compose(self, parallel):
         gui = {'failures': [], 'remaining_requirements': ['Bialy-quality-parity', 'parallel-index-search-scan']}
         with patch.object(performance, 'workflow_samples_gui', return_value=(gui, {'s': b''})), \
-                patch.object(performance, 'parallel_limits', return_value=CEILINGS), \
                 patch.object(performance, 'parallel_samples_gui', side_effect=[parallel]):
             return performance.workflow_and_parallel_samples({})
 
-    def test_measured_values_are_judged_and_the_requirement_is_closed(self):
+    def test_times_are_evidence_and_unread_analogs_leave_the_run_unverified(self):
         summary = {'index_ready_ms': 2500.0, 'search_result_ms': 700.0, 'scan_complete_ms': None}
         facts, streams = self.compose({'summary': summary, 'errors': ['full-scan-not-finished']})
         self.assertEqual(streams, {'s': b''})
-        self.assertEqual([item['metric'] for item in facts['failures']],
-                         ['parallel.index_ready_ms', 'parallel.scan_complete_ms', 'parallel.completion'])
+        self.assertEqual([item['metric'] for item in facts['failures']], ['parallel.completion'])
         self.assertEqual(facts['remaining_requirements'][0], 'Bialy-quality-parity')
         self.assertNotIn('parallel-index-search-scan', facts['remaining_requirements'])
         self.assertIn('parallel-analog-unread:scan_ledger', facts['remaining_requirements'])
-        self.assertEqual(facts['parallel_index_search_scan']['parallel_limits'], CEILINGS)
+        self.assertEqual(facts['parallel_index_search_scan']['summary'], summary)
 
-    def test_within_ceilings_and_analogs_adds_no_failure_and_reads_every_analog(self):
-        summary = {'index_ready_ms': 1500.0, 'search_result_ms': 900.0, 'scan_complete_ms': 23000.0}
+    def test_counted_analogs_alone_judge_the_run_however_long_it_took(self):
+        summary = {'index_ready_ms': 9000.0, 'search_result_ms': 9000.0, 'scan_complete_ms': 90000.0}
         facts, _ = self.compose({'summary': summary, 'errors': [], **COUNTED})
         self.assertEqual(facts['failures'], [])
         self.assertEqual(facts['remaining_requirements'], ['Bialy-quality-parity'])
 
-    def test_a_ceiling_whose_causes_were_all_counted_no_longer_judges_the_run(self):
-        summary = {'index_ready_ms': 9000.0, 'search_result_ms': 9000.0, 'scan_complete_ms': 90000.0}
-        facts, _ = self.compose({'summary': summary, 'errors': [], **COUNTED})
-        self.assertEqual(facts['failures'], [{'metric': 'parallel.search_result_ms', 'measured': 9000.0,
-                                              'absolute_limit': 1000.0,
-                                              'open_causes': ['blocking-waits-before-results']}])
-        self.assertEqual(facts['parallel_index_search_scan']['open_causes'],
-                         {'index_ready_ms': [], 'search_result_ms': ['blocking-waits-before-results'],
-                          'scan_complete_ms': []})
-
-    def test_an_analog_fails_the_case_inside_the_ceilings(self):
+    def test_an_analog_fails_the_case(self):
         summary = {'index_ready_ms': 1500.0, 'search_result_ms': 900.0, 'scan_complete_ms': 23000.0}
         facts, _ = self.compose({'summary': summary, 'errors': [], **SETTLED, 'search_row_mounts': [1, 2, 1, 1, 1]})
         self.assertEqual(facts['failures'], [{'analog': 'search.result-remounted', 'query': 1, 'mounts': 2}])
