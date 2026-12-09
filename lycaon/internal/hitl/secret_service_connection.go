@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A chat connection grant with no port filter covers every local port.
@@ -51,7 +53,7 @@ func secretServiceConnection(action ProposedAction, permission *SecretPermission
 }
 
 func secretServiceConnectionTarget(ports []uint16) ApprovalTarget {
-	return ApprovalTarget{Kind: "loopback_connect", Label: "Local connections on ports " + servicePortLabel(ports),
+	return ApprovalTarget{Kind: api.ApprovalTargetKindLoopbackConnect, Label: "Local connections on ports " + servicePortLabel(ports),
 		Details: map[string]any{"connect_ports": ports}}
 }
 

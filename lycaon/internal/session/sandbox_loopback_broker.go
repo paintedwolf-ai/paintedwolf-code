@@ -144,7 +144,7 @@ func (b *LoopbackCheckpointBroker) buildCard(ctx context.Context, in tools.Loopb
 		return live
 	})...)
 	title := "Allow a local service connection"
-	target := hitl.ApprovalTarget{Kind: "loopback_connect", Label: label,
+	target := hitl.ApprovalTarget{Kind: api.ApprovalTargetKindLoopbackConnect, Label: label,
 		Details: map[string]any{"connect_ports": listenPortInts(ports)}}
 	lead := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, ports, target.Details)
 	primary, cited, reasons := hitl.PresentDecision(decision)
