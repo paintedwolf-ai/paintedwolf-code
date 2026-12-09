@@ -76,14 +76,7 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 	if src == compaction.WindowSourceExplicit && cfg.ModelContextWindow > 0 {
 		cfg.ModelContextWindow = trueWindow
 	} else {
-		pct := cfg.LiveBudgetPct
-		if pct <= 0 {
-			pct = compaction.DefaultLiveBudgetPct
-		}
-		maxLive := cfg.MaxLiveBudgetTokens
-		if maxLive <= 0 {
-			maxLive = compaction.DefaultMaxLiveBudgetTokens
-		}
+		pct, maxLive := liveBudgetShape(cfg)
 		cfg.ModelContextWindow = min(trueWindow*pct/100, maxLive)
 		sizingWindow = min(trueWindow, maxLive*100/pct)
 	}
@@ -104,10 +97,22 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 }
 
 // CappedSessionLimits are the limits of any window whose live budget reaches
-// cfg's cap: the defaults before a session resolves its model. cfg must be
-// normalized.
+// cfg's cap: the defaults before a session resolves its model.
 func CappedSessionLimits(cfg compaction.CompactionConfig) SessionLimitFields {
-	return ScaleLimitsFromTrueWindow(cfg.MaxLiveBudgetTokens * 100 / cfg.LiveBudgetPct)
+	pct, maxLive := liveBudgetShape(cfg)
+	return ScaleLimitsFromTrueWindow(maxLive * 100 / pct)
+}
+
+// liveBudgetShape is cfg's live-budget percentage and absolute cap.
+func liveBudgetShape(cfg compaction.CompactionConfig) (pct, maxLive int) {
+	pct, maxLive = cfg.LiveBudgetPct, cfg.MaxLiveBudgetTokens
+	if pct <= 0 {
+		pct = compaction.DefaultLiveBudgetPct
+	}
+	if maxLive <= 0 {
+		maxLive = compaction.DefaultMaxLiveBudgetTokens
+	}
+	return pct, maxLive
 }
 
 // SessionLimitFields are session/compaction caps derived from a model's true_window.
