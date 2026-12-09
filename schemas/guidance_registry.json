@@ -3279,12 +3279,6 @@
       "emit": "guard:grep",
       "summary": "Invalid discovery glob: {{ paintedwolf.detail }}."
     },
-    "SURVEY_INVENTORY_WARMING": {
-      "branch_instruction": "Branch on Code; retry later or narrow the path",
-      "category": "recoverable",
-      "emit": "guard:grep",
-      "summary": "The source catalog has no complete generation yet; the wait for one ended at {{ paintedwolf.timeout_ms }}ms."
-    },
     "SURVEY_PATH_ESCAPE": {
       "branch_instruction": "Preserve the path boundary; do not respell the path or request pasted protected content",
       "category": "recoverable",
