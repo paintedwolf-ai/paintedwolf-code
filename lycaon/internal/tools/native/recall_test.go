@@ -126,16 +126,16 @@ func TestRecallRecoveryActionExplainsRecordRequestsAndPreservesExistingAction(t 
 }
 
 func TestRecallRejectionFactsComeFromTypedFields(t *testing.T) {
-	for field, flag := range map[string]string{"history": "recall_history_mode_invalid", "history.after_ord": "recall_history_bounds_invalid", "history.through_ord": "recall_history_bounds_invalid", "history.message_id": "recall_history_body_missing", "history.search": "recall_history_search_invalid"} {
+	for defect, flag := range map[recall.HistoryDefect]string{recall.HistoryDefectMode: "recall_history_mode_invalid", recall.HistoryDefectBounds: "recall_history_bounds_invalid", recall.HistoryDefectBody: "recall_history_body_missing", recall.HistoryDefectSearch: "recall_history_search_invalid"} {
 		var reject *toolrejection.ToolReject
-		if !errors.As(recallReject(&recall.ErrHistoryCoordinates{Field: field, Reason: "diagnostic"}), &reject) || reject.Data[flag] != true {
-			t.Fatalf("missing typed fact for %s", field)
+		if !errors.As(recallReject(&recall.ErrHistoryCoordinates{Defect: defect, Reason: "diagnostic"}), &reject) || reject.Data[flag] != true {
+			t.Fatalf("missing typed fact for %s", defect)
 		}
 	}
-	for _, field := range []string{"after", "before", "other"} {
+	for _, timeBound := range []bool{true, false} {
 		var reject *toolrejection.ToolReject
-		if !errors.As(recallReject(&search.ParseError{Field: field, Message: "diagnostic"}), &reject) || reject.Data["recall_query_time_invalid"] != (field != "other") {
-			t.Fatalf("wrong time fact for %s", field)
+		if !errors.As(recallReject(&search.ParseError{Field: "field", Message: "diagnostic", TimeBound: timeBound}), &reject) || reject.Data["recall_query_time_invalid"] != timeBound {
+			t.Fatalf("wrong time fact for time bound %t", timeBound)
 		}
 	}
 }

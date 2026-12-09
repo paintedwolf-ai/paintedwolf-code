@@ -192,7 +192,7 @@ func retryEditorOperation[T any](ctx context.Context, path string, body func() (
 
 func editorFileChange(tctx tools.ToolContext, resolved projectpaths.Resolved, preview tools.EditorDocumentPreview) tools.FileChange {
 	return tools.FileChange{Path: resolved.Abs, Preview: api.ApprovalFileChange{
-		Path: resolved.DisplayPath, RootID: resolved.Root.ID, Operation: "write",
+		Path: resolved.DisplayPath, RootID: resolved.Root.ID, Operation: string(api.SourceChangeOpWrite),
 		// The review carries the reference the call named, never the value it resolves.
 		Before: tctx.Effects.Secrets.ReferenceEchoes(preview.Before.Text), After: tctx.Effects.Secrets.ReferenceEchoes(preview.After),
 		BeforeSHA256: preview.Before.SHA256, AfterSHA256: preview.AfterSHA256,

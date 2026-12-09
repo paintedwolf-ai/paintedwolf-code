@@ -37,7 +37,7 @@ type spillQuota struct {
 
 func (q *spillQuota) ReserveSpill(_ context.Context, n int64) (func(), error) {
 	if q.used+n > q.maximum {
-		return nil, &toolcontract.ProgramMemoryLimitError{Account: "session_spill_bytes", Maximum: q.maximum, Observed: q.used + n}
+		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: "session_spill_bytes", Maximum: q.maximum, Observed: q.used + n}
 	}
 	q.used += n
 	q.peak = max(q.peak, q.used)

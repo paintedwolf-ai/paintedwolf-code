@@ -292,7 +292,7 @@ func (r *findRun) dispatch(argv commandprogram.Fields) (toolcontract.ProducerRes
 	if err != nil {
 		return toolcontract.ProducerResult{}, err
 	}
-	operation := "external"
+	operation := toolcontract.ExternalLaunchForm()
 	if native {
 		operation = spec.Name
 	}
@@ -309,7 +309,7 @@ func (r *findRun) dispatch(argv commandprogram.Fields) (toolcontract.ProducerRes
 	}
 	streams := commandprogram.Streams{Input: commandprogram.NullInput(), Output: inv.out, Error: inv.stderr}
 	var result toolcontract.ProducerResult
-	if native && spec.Name != "external" {
+	if native && !spec.LaunchesExternalProgram() {
 		result, err = inv.dispatch.Invoke(inv.ctx, request, streams)
 	} else {
 		result, err = inv.dispatch.Launch(inv.ctx, request, streams)

@@ -35,10 +35,8 @@ func runCommandTerminalCapture(
 	if toolName != "command" {
 		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "terminal_capture_is_command_only"})
 	}
-	for _, key := range []string{"snapshot_capture", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
-		if value, exists := args[key]; exists && value != nil && value != false && value != "" {
-			return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "terminal_capture_incompatible", "field": key})
-		}
+	if field := tools.CommandCaptureConflict(args, tools.CommandTerminalCapture); field != "" {
+		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "terminal_capture_incompatible", "field": field})
 	}
 	plan, err := tctx.CommandPlan(args)
 	if err != nil {

@@ -260,7 +260,7 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
 				statements(item.Body)
 			}
 		case commandsurface.FunctionDeclaration:
-			if controlBuiltins[c.Name] || c.Name == "source" {
+			if controlBuiltin(c.Name) || c.Name == "source" {
 				refuse(c.SyntaxLocation, "NAME() { ...; } with a non-reserved name")
 			}
 			statement(c.Body)

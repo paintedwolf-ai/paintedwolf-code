@@ -45,7 +45,7 @@ func TestCredentialStoreSeatbeltProfileAndVerdicts(t *testing.T) {
 	}
 
 	withCred := base
-	withCred.CredentialStore = true
+	withCred.CredentialStore = confine.CredentialStoreAccess{Granted: true, Declared: osCredentialStores}
 	profile, err := confine.BuildSeatbeltProfile(withCred)
 	testutil.FailErr(t, "credential_store profile", err)
 	if !strings.Contains(profile, `(literal `+sbplQuote(loginDB)+`)`) {
@@ -105,7 +105,7 @@ func TestCredentialStoreSeatbeltLiveLoginKeychainReadOnly(t *testing.T) {
 	}
 
 	withCred := base
-	withCred.CredentialStore = true
+	withCred.CredentialStore = confine.CredentialStoreAccess{Granted: true, Declared: osCredentialStores}
 	code, stdout, stderr := confinedStdout(t, self, withCred, "/bin/cat", loginDB)
 	if code != 0 || stdout != "login-db-payload" {
 		t.Fatalf("read login.keychain-db under credential_store: code=%d stdout=%q stderr=%q", code, stdout, stderr)
@@ -164,7 +164,7 @@ func TestCredentialStoreSeatbeltKeychainAPIReadDoesNotPermitMutation(t *testing.
 		t.Fatal("ordinary confinement retrieved a protected keychain item")
 	}
 	granted := base
-	granted.CredentialStore = true
+	granted.CredentialStore = confine.CredentialStoreAccess{Granted: true, Declared: osCredentialStores}
 	code, stdout, stderr := confinedStdout(t, self, granted, "/usr/bin/security", read...)
 	if code != 0 || strings.TrimSpace(stdout) != value {
 		t.Fatalf("credential read failed: exit=%d stdout=%q stderr=%q", code, stdout, stderr)

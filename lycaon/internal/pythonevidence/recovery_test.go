@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -92,7 +93,47 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		PriorCompletedEffects: 2,
 	}
 
-	// A completely unavailable surface -> NoRecoveryRoute=true, preserves prior effects.
+	// 1. Direct Python offered + admitted project runner.
+	f1 := BuildOARRecoveryFacts(ReachableSurface{
+		DirectPythonOffered:    true,
+		CommandOffered:         true,
+		ProjectRunnerAvailable: true,
+		ProjectRunnerCommand:   "external -- python3 -m pytest",
+	}, stopCtx)
+	if f1.NoRecoveryRoute || f1.ReachableDirectPython == nil || f1.AdmittedExternalRunner == nil {
+		t.Fatalf("expected direct python + admitted external runner, got %+v", f1)
+	}
+	form := f1.ReachableDirectPython
+	if len(form.ModeArgs) == 0 || len(form.OptionalArgs) == 0 {
+		t.Fatalf("python call form names no mode or optional arguments: %+v", form)
+	}
+	for _, arg := range append(slices.Clone(form.ModeArgs), form.OptionalArgs...) {
+		if !strings.Contains(form.CallableForm, arg+"=") || slices.Contains(toolcontract.GrantIdentityNeutralArgs("python"), arg) {
+			t.Fatalf("python call form %q must spell %q and no grant-neutral argument", form.CallableForm, arg)
+		}
+	}
+
+	// 2. Direct Python NOT offered, requestable via request_tools(need="python").
+	f2 := BuildOARRecoveryFacts(ReachableSurface{
+		DirectPythonOffered:    false,
+		CommandOffered:         true,
+		ProjectRunnerAvailable: true,
+		ProjectRunnerCommand:   "",
+		RequestToolsAvailable:  true,
+		RequestableTools:       []string{"python"},
+	}, stopCtx)
+	if f2.NoRecoveryRoute || f2.ReachableDirectPython != nil || f2.RequestableNeed == nil {
+		t.Fatalf("expected requestable_need only, got %+v", f2)
+	}
+	if f2.RequestableNeed.Tool != "request_tools" || f2.RequestableNeed.Need != "python" ||
+		f2.RequestableNeed.CallableForm != `request_tools(need="python")` {
+		t.Fatalf("request_tools must use exact `need` schema arg, got %+v", f2.RequestableNeed)
+	}
+	if f2.AdmittedExternalRunner != nil {
+		t.Fatalf("must never emit an external runner when no command is admitted, got %+v", f2.AdmittedExternalRunner)
+	}
+
+	// 3. Completely unavailable surface -> NoRecoveryRoute=true, preserves prior effects.
 	f3 := BuildOARRecoveryFacts(ReachableSurface{}, stopCtx)
 	if !f3.NoRecoveryRoute || f3.PriorEffects != 2 || f3.ReachableDirectPython != nil || f3.RequestableNeed != nil || f3.AdmittedExternalRunner != nil {
 		t.Fatalf("expected NoRecoveryRoute with prior effects preserved, got %+v", f3)

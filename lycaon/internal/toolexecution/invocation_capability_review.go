@@ -84,7 +84,7 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 		}
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, toolrejection.ApprovalPlanInvalid())
 	}
-	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == "secret" })
+	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == api.ApprovalTargetKindSecret })
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action: action, Plan: plan, Decision: decision, Title: plan.Subject.Title,
 		ToolCallID: tc.Identity.ToolCallID, ProjectID: tc.Identity.ProjectID,
@@ -123,25 +123,50 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 	return ctx, nil
 }
 
+// capabilityTargetDenial is the refusal a declined capability card reports for
+// a target kind; withPath also names the target's label.
+type capabilityTargetDenial struct {
+	code     policycode.Code
+	withPath bool
+}
+
+// capabilityTargetDenials covers every approval target kind; a kind with no
+// capability refusal of its own maps to the zero value.
+var capabilityTargetDenials = map[api.ApprovalTargetKind]capabilityTargetDenial{
+	api.ApprovalTargetKindWriteRoot:         {policycode.SandboxWriteRootDenied, true},
+	api.ApprovalTargetKindCredentialFile:    {policycode.SandboxWriteRootDenied, true},
+	api.ApprovalTargetKindKeyMaterial:       {policycode.SandboxWriteRootDenied, true},
+	api.ApprovalTargetKindReadPath:          {policycode.SandboxReadPathDenied, true},
+	api.ApprovalTargetKindSocket:            {policycode.SandboxSocketPathDenied, true},
+	api.ApprovalTargetKindProcessControl:    {policycode.SandboxExecutionCapabilityDenied, false},
+	api.ApprovalTargetKindCredentialStore:   {policycode.SandboxExecutionCapabilityDenied, false},
+	api.ApprovalTargetKindHostExecution:     {policycode.SandboxExecutionCapabilityDenied, false},
+	api.ApprovalTargetKindDirectIP:          {policycode.SandboxDirectIpDenied, false},
+	api.ApprovalTargetKindLocalListen:       {policycode.SandboxLocalNetworkDenied, false},
+	api.ApprovalTargetKindLoopbackConnect:   {policycode.SandboxLocalNetworkDenied, false},
+	api.ApprovalTargetKindAction:            {},
+	api.ApprovalTargetKindPackage:           {},
+	api.ApprovalTargetKindDestination:       {},
+	api.ApprovalTargetKindSecret:            {},
+	api.ApprovalTargetKindProcessInventory:  {},
+	api.ApprovalTargetKindProcess:           {},
+	api.ApprovalTargetKindControlPlaneRead:  {},
+	api.ApprovalTargetKindControlPlaneWrite: {},
+}
+
 func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code, string) {
 	if plan == nil {
 		return policycode.SandboxApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
-		switch target.Kind {
-		case "write_root", "credential_file", "key_material":
-			return policycode.SandboxWriteRootDenied, strings.TrimSpace(target.Label)
-		case "read_path":
-			return policycode.SandboxReadPathDenied, strings.TrimSpace(target.Label)
-		case "socket":
-			return policycode.SandboxSocketPathDenied, strings.TrimSpace(target.Label)
-		case "process_control", "credential_store", "host_execution":
-			return policycode.SandboxExecutionCapabilityDenied, ""
-		case "direct_ip":
-			return policycode.SandboxDirectIpDenied, ""
-		case "local_listen", "loopback_connect":
-			return policycode.SandboxLocalNetworkDenied, ""
+		denial := capabilityTargetDenials[target.Kind]
+		if denial.code.IsZero() {
+			continue
 		}
+		if denial.withPath {
+			return denial.code, strings.TrimSpace(target.Label)
+		}
+		return denial.code, ""
 	}
 	return policycode.SandboxApprovalUnavailable, ""
 }
@@ -248,7 +273,7 @@ func (e *Executor) prepareInvocationCapabilities(ctx context.Context, tool strin
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {
 	for _, review := range reviews {
 		for _, target := range review.Request.ApprovalPlan.Subject.Targets {
-			if target.Kind == "direct_ip" {
+			if target.Kind == api.ApprovalTargetKindDirectIP {
 				return true
 			}
 		}

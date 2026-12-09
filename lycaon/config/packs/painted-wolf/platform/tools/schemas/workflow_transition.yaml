@@ -1,5 +1,6 @@
 description: >-
   Fire choice leave by transition_id (Phase exit). Answer pending questions first. Waiting for a person to approve a separate action does not block this transition.
+path_arguments: []
 schema:
   type: object
   properties:

@@ -303,6 +303,8 @@ resource_implied:
 grant_identity_neutral_args:
   command:
     - terminal_capture
+  python:
+    - purpose
   source_history:
     - limit
     - before_ordinal

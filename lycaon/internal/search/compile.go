@@ -383,13 +383,13 @@ func filterPredicate(field, value string, offset int) (string, []any, error) {
 	case "before":
 		ts, err := parseTimeBound(value)
 		if err != nil {
-			return "", nil, newParseError(offset, ParseErrInvalidValue, field, field+": "+err.Error())
+			return "", nil, timeBoundError(offset, field, err)
 		}
 		return "e.ts < ?", []any{ts}, nil
 	case "after":
 		ts, err := parseTimeBound(value)
 		if err != nil {
-			return "", nil, newParseError(offset, ParseErrInvalidValue, field, field+": "+err.Error())
+			return "", nil, timeBoundError(offset, field, err)
 		}
 		return "e.ts >= ?", []any{ts}, nil
 	case "run":

@@ -23,6 +23,13 @@ const (
 	ClaimUnresolvedSettlement ClaimKind = "unresolved_settlement"
 )
 
+// ReleasedWithWorkerResult reports whether releasing a worker's result drops
+// its claims of this kind. Promotion and unresolved-settlement claims outlive
+// that release, as does any kind not named here.
+func (k ClaimKind) ReleasedWithWorkerResult() bool {
+	return k == ClaimActiveView || k == ClaimCheckpoint || k == ClaimStackedChild
+}
+
 // RetentionClaim pins checkpoint manifests, parent chains, blobs, and private Git objects.
 type RetentionClaim struct {
 	FormatVersion int       `json:"format_version"`

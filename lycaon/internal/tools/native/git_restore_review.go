@@ -44,7 +44,7 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 			preview.Operation = "delete symbolic link"
 		}
 		if file.IndexOnly {
-			preview.Target = "index"
+			preview.Target = tools.FileChangeTargetIndex
 			if file.IndexStage > 0 {
 				preview.PreviewNote = fmt.Sprintf("Conflict stage %d changes.", file.IndexStage)
 			}

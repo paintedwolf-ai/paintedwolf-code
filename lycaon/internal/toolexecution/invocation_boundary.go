@@ -101,6 +101,7 @@ func (e *Executor) applyPreInvokeBoundary(
 		return nil, tc, false, reject
 	}
 	tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = false, false, false
+	tc.Execution.OSCredentialStores = e.Boundary.osCredentialStores
 	if request != nil {
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	}

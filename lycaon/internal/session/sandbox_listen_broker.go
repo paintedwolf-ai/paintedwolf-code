@@ -193,7 +193,7 @@ func (b *ListenCheckpointBroker) buildListenCard(
 		return live
 	})...)
 	title := "Allow a local server"
-	target := hitl.ApprovalTarget{Kind: "local_listen", Label: label, Details: map[string]any{
+	target := hitl.ApprovalTarget{Kind: api.ApprovalTargetKindLocalListen, Label: label, Details: map[string]any{
 		"listen_ports": listenPortInts(ports),
 	}}
 	lead := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, ports, target.Details)

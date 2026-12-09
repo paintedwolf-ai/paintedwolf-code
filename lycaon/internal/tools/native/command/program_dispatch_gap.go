@@ -12,7 +12,7 @@ import (
 // GapLaunchable reports whether a native name may run as its installed
 // program: a request that names one, found by the launch's own lookup.
 func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationRequest) bool {
-	if len(request.Argv) == 0 || request.Argv[0].Value == "external" {
+	if len(request.Argv) == 0 || toolcontract.IsExternalLaunchForm(request.Argv[0].Value) {
 		return false
 	}
 	native := d.natives[request.Argv[0].Value]

@@ -391,6 +391,9 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 		"max_matches",
 		"offset",
 	},
+	"python": {
+		"purpose",
+	},
 	"read": {
 		"limit",
 		"offset",

@@ -93,7 +93,7 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 			s.truncated = true
 			var limit *toolcontract.ProgramMemoryLimitError
 			if errors.As(err, &limit) {
-				err = errors.Join(err, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": limit.Account, "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
+				err = errors.Join(err, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": limit.LimitID, "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
 			}
 			return 0, s.size, err
 		}

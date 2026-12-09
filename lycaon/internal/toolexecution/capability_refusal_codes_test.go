@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type answeringListenGate struct{ result tools.LocalListenResult }
@@ -131,7 +132,7 @@ func TestHeldSessionRefusesOneActionDirectNetwork(t *testing.T) {
 func TestCombinedCapabilityDenialRaisesTheTargetsCode(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		kind string
+		kind api.ApprovalTargetKind
 		want policycode.Code
 		path bool
 	}{

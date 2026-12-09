@@ -13,7 +13,7 @@ import (
 type survivingMutation struct {
 	key              CanonicalKey
 	seq              uint64
-	op               string // "create", "write", "delete", "move", "mkdir"
+	op               string // a pythonruntime workspace operation
 	target           pythonruntime.CanonicalTarget
 	source           *pythonruntime.CanonicalTarget
 	data             []byte
@@ -69,11 +69,11 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			if res.CommittedRevision.HasIdentity() {
 				committed := res.CommittedRevision
 				partialOp := m.op
-				if partialOp == "move" {
+				if partialOp == pythonruntime.WorkspaceMove {
 					if baseRev.Absent {
-						partialOp = "create"
+						partialOp = pythonruntime.WorkspaceCreate
 					} else {
-						partialOp = "write"
+						partialOp = pythonruntime.WorkspaceWrite
 					}
 				}
 				report.Published = append(report.Published, pythonruntime.PublishedChange{
@@ -188,7 +188,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 			out = append(out, survivingMutation{
 				key:              k,
 				seq:              seq,
-				op:               "delete",
+				op:               pythonruntime.WorkspaceDelete,
 				target:           target,
 				isDir:            mode&fs.ModeDir != 0,
 				parentOpID:       parentOpID,
@@ -201,7 +201,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
-					op:               "move",
+					op:               pythonruntime.WorkspaceMove,
 					target:           target,
 					source:           &src,
 					mode:             mode,
@@ -216,7 +216,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
-					op:               "mkdir",
+					op:               pythonruntime.WorkspaceMkdir,
 					target:           target,
 					mode:             mode,
 					isDir:            true,
@@ -231,7 +231,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
-					op:               "move",
+					op:               pythonruntime.WorkspaceMove,
 					target:           target,
 					source:           &src,
 					data:             data,
@@ -246,9 +246,9 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 			if !modified && !n.createdInOverlay {
 				continue
 			}
-			op := "write"
+			op := pythonruntime.WorkspaceWrite
 			if pin, ok := a.pins.Get(target); ok && pin.BaseRevision.Absent {
-				op = "create"
+				op = pythonruntime.WorkspaceCreate
 			}
 			out = append(out, survivingMutation{
 				key:              k,
@@ -284,23 +284,23 @@ func (a *OverlayAdapter) pinnedBase(target pythonruntime.CanonicalTarget) Docume
 func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (PublishResult, DocumentRevision, error) {
 	baseRev := a.pinnedBase(m.target)
 	switch m.op {
-	case "create", "write":
+	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
 		res, err := a.store.PublishWrite(ctx, PublishWriteRequest{
 			Target:       m.target,
 			BaseRevision: baseRev,
 			Bytes:        m.data,
 			Mode:         m.mode,
-			Create:       m.op == "create",
+			Create:       m.op == pythonruntime.WorkspaceCreate,
 		})
 		return res, baseRev, err
-	case "delete":
+	case pythonruntime.WorkspaceDelete:
 		res, err := a.store.PublishDelete(ctx, PublishDeleteRequest{
 			Target:       m.target,
 			BaseRevision: baseRev,
 			IsDir:        m.isDir,
 		})
 		return res, baseRev, err
-	case "move":
+	case pythonruntime.WorkspaceMove:
 		srcBase := a.pinnedBase(*m.source)
 		res, err := a.store.PublishMove(ctx, PublishMoveRequest{
 			Source:             *m.source,
@@ -312,7 +312,7 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 			Mode:               m.mode,
 		})
 		return res, baseRev, err
-	case "mkdir":
+	case pythonruntime.WorkspaceMkdir:
 		res, err := a.store.PublishMkdir(ctx, PublishMkdirRequest{
 			Target:       m.target,
 			BaseRevision: baseRev,

@@ -187,7 +187,7 @@ func TestEnqueuePostureChangedKickCoalescesAndDropsNoOp(t *testing.T) {
 	}
 	text2, lease2, ok, err := kicks.RenderPendingNudge(ctx, "sess-1", kick.CoordinatorKickRenderContext{Reader: postureReader(t, false, false)})
 	testutil.FailErr(t, "render non-strict posture nudge", err)
-	if !ok || strings.TrimSpace(text2) != "Confined programs can now write standard caches and package stores without a separate review." {
+	if !ok || strings.TrimSpace(text2) != "Confined programs can now write standard caches without a separate review." {
 		t.Fatalf("non-strict nudge = %q (ok=%v)", text2, ok)
 	}
 	kicks.AckPendingNudge("sess-1", lease2)

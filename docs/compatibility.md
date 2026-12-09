@@ -200,6 +200,11 @@ A tool schema may declare `description_effects` (`mutation`, `external_exec`,
 fragments for the reader's admitted command effects. When `description_effects`
 is absent, the tool description is static.
 
+A tool schema may declare `path_arguments`, the argument paths whose values
+name files (`[]` stands for array elements). Approval path review reads them
+and also any argument the schema does not define. A schema without the key
+leaves every string argument path-bearing.
+
 The durable checkpoint authority descriptor includes `execution_id` for
 socket/direct-IP once permits. Its canonical reader keeps session and real
 model-call identity distinct from the native child. Absence or an empty value

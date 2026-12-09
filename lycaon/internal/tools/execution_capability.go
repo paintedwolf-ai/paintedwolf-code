@@ -126,7 +126,7 @@ func (tc *ToolContext) RecordCurrentActionReview(
 	var cited []gate.Fact
 	var hasExecutionBoundaryFact bool
 	for _, fact := range result.Decision.Cited {
-		if fact.Key == "boundary.execution" {
+		if fact.Key == gate.ExecutionBoundaryFact {
 			hasExecutionBoundaryFact = true
 			continue
 		}

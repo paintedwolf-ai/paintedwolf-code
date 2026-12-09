@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -80,7 +81,7 @@ func TestCommandInputResourceRefusalPreservesActualStopAndPriorEffects(t *testin
 			raw, err := env.Call(t, t.Context(), source)
 			testutil.FailErr(t, "env.Call failed", err)
 			result := decodePipeOutcome(t, raw)
-			if observed == nil || original == nil || original.Account != account || observed.Code != policycode.CommandLimitExceeded || observed.ArgumentValidation {
+			if observed == nil || original == nil || original.LimitID != toolcontract.MemoryAccountLimitID(account) || observed.Code != policycode.CommandLimitExceeded || observed.ArgumentValidation {
 				t.Fatalf("original capture failure lost: %+v %+v", observed, original)
 			}
 			maximum := limits.Working

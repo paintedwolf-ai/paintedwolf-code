@@ -27,7 +27,7 @@ func (s *sessionOutputResources) ReserveProgramState(ctx context.Context, n int6
 	release, err := s.ProgramMemory.ReserveProgramState(ctx, n)
 	var limit *toolcontract.ProgramMemoryLimitError
 	if errors.As(err, &limit) {
-		return nil, &toolcontract.ProgramMemoryLimitError{Account: "session_output_state", Maximum: limit.Maximum, Observed: limit.Observed}
+		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountSessionState), Maximum: limit.Maximum, Observed: limit.Observed}
 	}
 	return release, err
 }
@@ -39,7 +39,7 @@ func (s *sessionOutputResources) ReserveSpill(ctx context.Context, n int64) (fun
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if n < 0 || n > s.limit-s.spill {
-		return nil, &toolcontract.ProgramMemoryLimitError{Account: "session_spill_bytes", Maximum: s.limit, Observed: s.spill + n}
+		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountSessionSpill), Maximum: s.limit, Observed: s.spill + n}
 	}
 	s.spill += n
 	var once sync.Once
@@ -72,31 +72,26 @@ func (r *ProgramRuntime) sessionResourcesLocked(sessionID string) *sessionOutput
 	return resources
 }
 
+// newSessionOutputResources sizes a session's output account from the
+// catalog's session memory limits. A catalog without them admits nothing.
 func newSessionOutputResources() *sessionOutputResources {
+	resources := &sessionOutputResources{}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	if err != nil {
-		limits = toolcontract.ProgramMemoryLimits{Working: 32 << 20, State: 64 << 20}
+	catalog, catalogErr := toolcontract.ReadOnlyLanguageV1()
+	if err != nil || catalogErr != nil {
+		return resources
 	}
+	accounts := toolcontract.MemoryAccountLimits(catalog.Language.Limits)
+	spill, state := accounts[toolcontract.MemoryAccountSessionSpill], accounts[toolcontract.MemoryAccountSessionState]
+	resources.limit = spill.Maximum
 	// A spill read's decoder scratch, its screening window and one program's
 	// working storage can be held at once by the session's output lifetime.
 	limits.Working *= 3
-	// Durable output handles outlive one program. Their own session account can
-	// retain a full child-execution budget and a later command without charging
-	// the settled program's 64 MiB state account.
-	limits.State = 256 << 20
-	spill := int64(1 << 30)
-	if catalog, err := toolcontract.ReadOnlyLanguageV1(); err == nil {
-		for _, limit := range catalog.Language.Limits {
-			switch limit.ID {
-			case "session_spill_bytes":
-				spill = limit.Maximum
-			case "session_output_state_bytes":
-				limits.State = limit.Maximum
-			}
-		}
-	}
-	memory, _ := toolcontract.NewProgramMemory(limits)
-	return &sessionOutputResources{ProgramMemory: memory, limit: spill}
+	// Durable output handles outlive one program, so they charge the session
+	// state account rather than the settled program's.
+	limits.State = state.Maximum
+	resources.ProgramMemory, _ = toolcontract.NewProgramMemory(limits)
+	return resources
 }
 
 // jobBuiltin is a host builtin over the session's job registry.

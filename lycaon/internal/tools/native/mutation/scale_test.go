@@ -274,7 +274,7 @@ func TestRecursiveRemovalTraversalUsesInvocationState(t *testing.T) {
 				h.undoAll(1)
 			} else {
 				var limit *toolcontract.ProgramMemoryLimitError
-				if !errors.As(result.err, &limit) || limit.Account != "state" || h.absent("tree") {
+				if !errors.As(result.err, &limit) || limit.LimitID != "program_state_bytes" || h.absent("tree") {
 					t.Fatalf("unadmitted depth changed tree: %+v error=%v", result.result, result.err)
 				}
 			}
@@ -295,7 +295,7 @@ func TestMoveReleasesSourceSnapshotWhenDestinationAdmissionFails(t *testing.T) {
 	h.owners.Revisions.Memory = memory
 	result := h.run("", "mv", "source", "destination")
 	var limit *toolcontract.ProgramMemoryLimitError
-	if !errors.As(result.err, &limit) || limit.Account != "state" {
+	if !errors.As(result.err, &limit) || limit.LimitID != "program_state_bytes" {
 		t.Fatalf("unadmitted move: %+v error=%v", result.result, result.err)
 	}
 	if h.read("source") != "new" || h.read("destination") != "old" {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // ApprovalPolicyEngine evaluates sandbox profiles then user approval rules.
@@ -117,14 +119,22 @@ func normalizedPolicyConfineRequestFromParts(
 	return confReq
 }
 
-// pathArgKeys are the scalar/list argument names that name a file a tool will touch.
-var pathArgKeys = []string{"path", "paths", "dest"}
+// bundledToolSchemas declare each bundled tool's path arguments.
+var bundledToolSchemas = sync.OnceValues(toolschema.LoadBundled)
 
-// pairArgKeys identify batch file-operation arguments.
-var pairArgKeys = []string{"copies", "moves"}
-
-// pairPathKeys are the canonical endpoints inside a pair.
-var pairPathKeys = []string{"from", "to"}
+// toolPathEntry returns the tool's bundled schema, or nil when it has none:
+// then every string argument names a file.
+func toolPathEntry(tool string) *toolschema.Entry {
+	schemas, err := bundledToolSchemas()
+	if err != nil || schemas == nil {
+		return nil
+	}
+	entry, ok := schemas.Tools[tool]
+	if !ok {
+		return nil
+	}
+	return &entry
+}
 
 // commandStreamTools bind stream files through a command plan.
 var commandStreamTools = map[string]bool{"command": true, "verify": true, "terminal_open": true}
@@ -165,30 +175,7 @@ func filesFromArgs(tool string, args map[string]any) []string {
 		}
 		return nil
 	}
-	var files []string
-	appendString := func(v any) {
-		if s, ok := v.(string); ok && s != "" {
-			files = append(files, s)
-		}
-	}
-	for _, key := range pathArgKeys {
-		v, ok := args[key]
-		if !ok {
-			continue
-		}
-		switch t := v.(type) {
-		case string:
-			appendString(t)
-		case []any:
-			for _, item := range t {
-				appendString(item)
-			}
-		case []string:
-			files = append(files, t...)
-		}
-	}
-	files = append(files, pairFilesFromArgs(args)...)
-	return files
+	return toolschema.PathArgumentValues(toolPathEntry(tool), args)
 }
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
@@ -222,29 +209,6 @@ func commandStreamFiles(args map[string]any) []string {
 	for _, key := range []string{"stdout_to", "stderr_to", "stdin_from"} {
 		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
 			files = append(files, strings.TrimSpace(s))
-		}
-	}
-	return files
-}
-
-// pairFilesFromArgs pulls both endpoints out of a batch-of-pairs argument.
-func pairFilesFromArgs(args map[string]any) []string {
-	var files []string
-	for _, key := range pairArgKeys {
-		items, ok := args[key].([]any)
-		if !ok {
-			continue
-		}
-		for _, item := range items {
-			pair, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			for _, field := range pairPathKeys {
-				if s, ok := pair[field].(string); ok && s != "" {
-					files = append(files, s)
-				}
-			}
 		}
 	}
 	return files

@@ -6,7 +6,28 @@
       "family": "process",
       "owner": "processes",
       "argv": "jobs",
-      "forms": [],
+      "forms": [
+        {
+          "spellings": [
+            "-l"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "jobs-option-l",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-p"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "jobs-option-p",
+          "consumption": "fixed",
+          "sample_values": []
+        }
+      ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. jobs",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
@@ -74,7 +95,18 @@
       },
       "fixture_ids": [
         "jobs-operands-valid",
-        "jobs-rejection"
+        "jobs-rejection",
+        "jobs-option-l",
+        "jobs-option-p"
+      ],
+      "option_grammar": "flag-clusters",
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting processes",
+          "label": "Check processes",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -153,6 +185,14 @@
       "fixture_ids": [
         "wait-operands-valid",
         "wait-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Controlling processes",
+          "label": "Wait for process",
+          "phase": "execute"
+        }
       ]
     },
     {
@@ -245,6 +285,14 @@
         "kill-operands-valid",
         "kill-rejection",
         "kill-option-s"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Controlling processes",
+          "label": "Stop process",
+          "phase": "execute"
+        }
       ]
     },
     {
@@ -315,6 +363,28 @@
           "consumption": "fixed",
           "sample_values": [
             "pid,command"
+          ]
+        },
+        {
+          "spellings": [
+            "-l"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "ps-option-l",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-p"
+          ],
+          "arity": 1,
+          "value_role": "list",
+          "fixture_id": "ps-option-p",
+          "consumption": "fixed",
+          "sample_values": [
+            "1"
           ]
         }
       ],
@@ -391,7 +461,18 @@
         "ps-option-a",
         "ps-option-u",
         "ps-option-x",
-        "ps-option-o"
+        "ps-option-o",
+        "ps-option-l",
+        "ps-option-p"
+      ],
+      "option_grammar": "flag-clusters",
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting processes",
+          "label": "Check processes",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -536,6 +617,14 @@
         "pgrep-option-x",
         "pgrep-option-n",
         "pgrep-option-o"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting processes",
+          "label": "Check processes",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -672,6 +761,14 @@
         "pkill-option-x",
         "pkill-option-n",
         "pkill-option-o"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Controlling processes",
+          "label": "Stop process",
+          "phase": "execute"
+        }
       ]
     },
     {
@@ -811,6 +908,14 @@
         "lsof-option-t",
         "lsof-option-n",
         "lsof-option-P"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting processes",
+          "label": "Check processes",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -954,6 +1059,14 @@
         "timeout-option-preservestatus",
         "timeout-option-foreground",
         "timeout-option-v-verbose"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Controlling processes",
+          "label": "Wait for process",
+          "phase": "execute"
+        }
       ]
     },
     {
@@ -1112,6 +1225,15 @@
       "fixture_ids": [
         "external-operands-valid",
         "external-rejection"
+      ],
+      "activity": [
+        {
+          "when": "always",
+          "group": "Running programs",
+          "label": "Run process",
+          "phase": "execute",
+          "process": true
+        }
       ]
     }
   ]

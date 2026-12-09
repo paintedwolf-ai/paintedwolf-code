@@ -219,7 +219,7 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 		Authority: []hitl.ApprovalAuthorityDelta{chatDelta},
 	})}
 	subjectTitle := "Allow reading a protected path"
-	target := hitl.ApprovalTarget{Kind: "read_path", Label: proposed}
+	target := hitl.ApprovalTarget{Kind: api.ApprovalTargetKindReadPath, Label: proposed}
 	var band api.ConsequenceBand
 	var code api.ConsequenceCode
 	if b.Consequence != nil {
