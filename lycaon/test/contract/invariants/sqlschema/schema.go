@@ -164,22 +164,17 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 	}
 }
 
-// enumColumns pair a CHECK-constrained column with the Go values it stores.
+// enumColumns pair a CHECK-constrained column with the Go values it stores,
+// for columns whose values have no vocabulary YAML. codegen-wire-enums writes
+// the CHECKs of the others between -- codegen: markers.
 var enumColumns = []struct {
 	table, column string
 	values        []string
 }{
-	{"people", "role", wirespec.GoEnumValues(api.PersonRoleOwner)},
 	{"sessions", "posture", wirespec.GoEnumValues(api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureOrchestrate, api.SessionPostureBuild)},
-	{"sessions", "status", wirespec.GoEnumValues(api.SessionStatusPreparing, api.SessionStatusIdle, api.SessionStatusBusy, api.SessionStatusError)},
-	{"messages", "role", wirespec.GoEnumValues(api.MessageRoleUser, api.MessageRoleAssistant, api.MessageRoleTool, api.MessageRoleSystem)},
-	{"worker_jobs", "status", wirespec.GoEnumValues(api.AllWorkerStatusValues()...)},
 	{"worker_jobs", "spawn_reason", wirespec.GoEnumValues(api.SpawnReasonInitial, api.SpawnReasonRetry, api.SpawnReasonHumanRequest, api.SpawnReasonCloseout)},
 	{"worker_jobs", "execution_target", wirespec.GoEnumValues(api.ExecutionTargetLocal, api.ExecutionTargetRunner)},
 	{"code_scans", "status", wirespec.GoEnumValues(api.CodeScanStatusPending, api.CodeScanStatusRunning, api.CodeScanStatusComplete, api.CodeScanStatusFailed, api.CodeScanStatusTimedOut, api.CodeScanStatusCanceled, api.CodeScanStatusSuperseded)},
-	// The ledger stores only recorded states; not_observed, unverified and
-	// ignored are derived from absence facts at read time.
-	{"scan_finding_ledger", "state", wirespec.GoEnumValues(api.FindingLedgerOpen, api.FindingLedgerReopened, api.FindingLedgerFixed)},
 }
 
 // Each enum column's CHECK lists exactly the Go values it stores.
