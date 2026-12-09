@@ -7,10 +7,11 @@ against an ephemeral mock OpenAI-compatible `ProviderFixture` with ZERO
 
 Does NOT train or adopt Bialy; honestly reports `bialy_decision_latency` as
 `unverified` in `sub_assertions`. A standalone private API turn does not show
-installed GUI responsiveness, so it leaves `GUI-responsiveness` remaining (and overall
-`status: "unverified"` unless a latency budget, witness, engine health, or
-capture failure occurs, which fails closed with `status: "failed"` and retains
-structured failure facts plus `app.streams()`).
+installed GUI responsiveness, so it leaves `GUI-responsiveness` remaining. Elapsed
+times are evidence; each session prepare and prompt settle is judged on the engine's
+counted work in its window (decision 271). An analog, witness, engine health, or
+capture failure fails closed with `status: "failed"` and retains structured failure
+facts plus `app.streams()`.
 """
 from __future__ import annotations
 
@@ -20,26 +21,20 @@ import statistics
 import tempfile
 import time
 
+from . import engine_work as work_snapshot
 from .app import InstalledApp
 from .desktop_ui import DesktopUI, interactive_window
 from .provider import ProviderFixture
-from .records import CaseFailed
+from .records import CaseFailed, CaseUnavailable
 from .security_boundary import successful_invocation
 from .ui_adapter import GuiToolTurn
 from .workflow import ToolTurn
 
 WORKFLOW_LATENCY_SAMPLES = 3
-# Wall-clock ceilings stay in force while the causes in OPEN_CAUSES have no analog (decision 271).
-MAX_SESSION_PREPARE_MS = 30_000.0
-MAX_PROMPT_SETTLE_MS = 60_000.0
 # A one-tool turn costs one model request that emits the call and one that completes after its result.
 MODEL_REQUESTS_PER_TURN = 2
 # The first prompt of a session may add one tools-less utility request: its title.
 UTILITY_REQUESTS_PER_TURN = 1
-OPEN_CAUSES = {
-    "session.prepare": ("redundant-provider-discovery", "polling-instead-of-events", "blocking-waits"),
-    "prompt.settle": ("polling-instead-of-events", "transcript-renders-before-settle", "blocking-waits"),
-}
 
 
 TRANSCRIPT = "Conversation"
@@ -113,6 +108,39 @@ def _invocation_succeeded(results: list[dict], *, via_gui: bool) -> bool:
     return row.get("outcome") == "completed" and isinstance(call_id, str) and bool(call_id)
 
 
+def _engine_edge() -> dict | None:
+    """A quiescent engine work snapshot at a window edge, or None when the engine keeps none."""
+    try:
+        return work_snapshot.quiescent_read()
+    except CaseUnavailable:
+        return None
+
+
+def _engine_windows(edges: list[list]) -> tuple[list[dict], str | None]:
+    """Each sample's prepare and settle work, or why the engine's counts could not be read."""
+    if not edges or any(len(sample) != 3 or None in sample for sample in edges):
+        return [], "engine-work-snapshot"
+    if not all(work_snapshot.waits_read(edge) for sample in edges for edge in sample):
+        return [], "blocking-waits-and-polls"
+    windows = [{"prepare": work_snapshot.between(before, prepared), "settle": work_snapshot.between(prepared, settled),
+                "declared_waits": settled["gauges"]["declared_waits"]} for before, prepared, settled in edges]
+    return windows, None
+
+
+def _judge_engine_windows(windows: list[dict]) -> list[dict]:
+    """Per sample: one provider listing fetched for the new session, no polls and only declared waits while it
+    prepares and while its turn settles, and the same declared waits on every sample."""
+    failures = []
+    declared = windows[0]["declared_waits"]
+    for index, window in enumerate(windows):
+        failures.extend(work_snapshot.judge_session(window["prepare"], index))
+        failures.extend(work_snapshot.judge_waits(window["prepare"], declared, "session.prepare", sample_index=index))
+        failures.extend(work_snapshot.judge_waits(window["settle"], declared, "prompt.settle", sample_index=index))
+    failures.extend(work_snapshot.judge_fixed_waits([w["prepare"] for w in windows], declared, "session.prepare"))
+    failures.extend(work_snapshot.judge_fixed_waits([w["settle"] for w in windows], declared, "prompt.settle"))
+    return failures
+
+
 def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
     """Measure installed-product workflow turn latency via protected-GUI AT-SPI GuiToolTurn."""
     app = InstalledApp(binding)
@@ -124,11 +152,15 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
     failures: list[dict] = []
     window: dict | None = None
     via_gui = True
+    # Engine work snapshots at each sample's edges: before prepare, after prepare, after settle.
+    engine_edges: list[list[dict]] = []
+    engine_work_unread: str | None = None
     sub_assertions = {
         "protected_gui_workflow_turn_latency": "not_run",
         "bialy_decision_latency": "unverified: bialy-load-reference-and-turn-latency-not-wired",
     }
 
+    snapshot_settings = work_snapshot.enable_snapshot()
     with tempfile.TemporaryDirectory(prefix="pw-perf-workflow-gui-") as tmp:
         root_dir = Path(tmp)
         try:
@@ -154,7 +186,9 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
                             }
                         ])
                         provider.answers_utility = True
+                        edges = []
                         with provider:
+                            edges.append(_engine_edge())
                             t_prepare = time.monotonic()
                             turn, via_gui = _open_turn(app, provider, turn_project)
                             with turn:
@@ -163,12 +197,14 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
 
                                 prepared = _provider_work(provider)
                                 prepare_work.append(prepared)
+                                edges.append(_engine_edge())
                                 t_settle = time.monotonic()
                                 turn.submit()
                                 results = turn.wait(timeout=60.0)
                                 settle_ms = (time.monotonic() - t_settle) * 1000.0
                                 samples["prompt.settle"].append(settle_ms)
 
+                                edges.append(_engine_edge())
                                 if not _invocation_succeeded(results, via_gui=via_gui):
                                     failures.append({
                                         "reason": "workflow-latency-fixture-command-failed",
@@ -183,6 +219,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
                                     if polls is not None and _rerendered(polls):
                                         failures.append({"analog": "prompt.settle.transcript-rerendered",
                                                          "sample_index": index, "dropped": _rerendered(polls)})
+                            engine_edges.append(edges)
                             work = _provider_work(provider, since=prepared)
                             turn_work.append(work)
                             if (work["model_requests"] != MODEL_REQUESTS_PER_TURN or work["completed_requests"] != 1
@@ -200,6 +237,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
                             })
         finally:
             app.stop()
+            work_snapshot.disable_snapshot(snapshot_settings)
 
     if not app.observations.get("capture_complete") or app.observations.get("output_limit"):
         failures.append({
@@ -209,19 +247,9 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
         })
 
     measurements = {key: _distribution(vals) for key, vals in samples.items() if vals}
-    if "session.prepare" in measurements and measurements["session.prepare"]["max_ms"] > MAX_SESSION_PREPARE_MS:
-        failures.append({
-            "metric": "session.prepare.max_ms",
-            "measured_ms": measurements["session.prepare"]["max_ms"],
-            "limit_ms": MAX_SESSION_PREPARE_MS,
-        })
-    if "prompt.settle" in measurements and measurements["prompt.settle"]["max_ms"] > MAX_PROMPT_SETTLE_MS:
-        failures.append({
-            "metric": "prompt.settle.max_ms",
-            "measured_ms": measurements["prompt.settle"]["max_ms"],
-            "limit_ms": MAX_PROMPT_SETTLE_MS,
-        })
-
+    engine_windows, unread = _engine_windows(engine_edges)
+    if unread is None:
+        failures.extend(_judge_engine_windows(engine_windows))
     sub_assertions["protected_gui_workflow_turn_latency"] = (
         "failed" if failures else "passed" if via_gui else "unverified: standalone-private-api-turns")
     observations = {
@@ -234,7 +262,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
         "turn_work": turn_work,
         "prepare_work": prepare_work,
         "transcript_objects": transcript_objects,
-        "open_causes": OPEN_CAUSES,
+        "engine_work": engine_windows,
         "witnesses": witnesses,
         "failures": failures,
         "sub_assertions": sub_assertions,
@@ -244,6 +272,7 @@ def workflow_samples_gui(binding: dict) -> tuple[dict, dict]:
             "Bialy-quality-parity",
             "parallel-index-search-scan",
             *([] if via_gui else ["GUI-responsiveness"]),
+            *([] if unread is None else [f"workflow-analogs-unread:{unread}"]),
         ],
     }
     return observations, app.streams()

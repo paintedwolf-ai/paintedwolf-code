@@ -1,8 +1,8 @@
 """Structural analogs of the parallel workload's cost, read from host state rather than the clock.
 
-Each analog detects one cause of a slow index display, a sluggish search or a slow scan. A ceiling
-stays in force while any cause it catches is open: listed in OPEN_CAUSES, or covered only by an
-analog whose host facts this run could not read (decision 271).
+Each analog detects one cause of a slow index display, a sluggish search or a slow scan. Elapsed times are
+recorded as evidence and judge nothing; an analog whose host facts a run could not read leaves the run
+unverified (decision 271).
 """
 from __future__ import annotations
 
@@ -15,22 +15,8 @@ from .. import engine_work as work_snapshot
 
 MAX_STORES = 64
 FILES = workload.DIRECTORIES * workload.FILES_PER_DIRECTORY
-
-# Each cause a ceiling catches, and the analog coverage key that reads it.
-CAUSE_ANALOGS = {
-    'index_ready_ms': {'repeated-walks-of-an-unchanged-root': 'engine_work',
-                       'polling-instead-of-a-completion-event': 'engine_work',
-                       'blocking-waits-before-publication': 'engine_work'},
-    'search_result_ms': {'repeated-queries-per-entry': 'engine_work',
-                         'polling-instead-of-a-result-event': 'engine_work'},
-    'scan_complete_ms': {'queueing-or-lease-waits-between-scanners': 'lease_bounds'},
-}
-# Causes no host fact can show yet.
-OPEN_CAUSES = {
-    'index_ready_ms': (),
-    'search_result_ms': ('blocking-waits-before-results',),
-    'scan_complete_ms': (),
-}
+# The API operation each entered query runs as; its waits and polls count under it.
+SEARCH_OPERATION = 'search'
 
 
 def index_stores(config: Path) -> list[dict]:
@@ -77,6 +63,8 @@ def engine_work(opened: dict, finished: dict, searches: list, search_opening: li
                                                               'gauges': finished['gauges']}}
     if work_snapshot.lease_bounds_read(work['finished']):
         work['leases'] = work_snapshot.lease_evidence(work['workload'], work['finished'])
+    if work_snapshot.waits_read(finished):
+        work['waits'] = work_snapshot.wait_evidence(work['workload'])
     return work
 
 
@@ -111,6 +99,13 @@ def judge(result: dict) -> list[dict]:
             failures.extend(work_snapshot.judge_search_budgets(work['search_opening'], 'opening'))
             for index, searched in enumerate(work['searches']):
                 failures.extend(work_snapshot.judge_search_budgets(searched, f'query-{index}'))
+        if work_snapshot.waits_read(work['finished']):
+            declared = work['finished']['gauges']['declared_waits']
+            failures.extend(work_snapshot.judge_waits(work['search_opening'], declared, 'search', {SEARCH_OPERATION},
+                                                      window='opening'))
+            for index, searched in enumerate(work['searches']):
+                failures.extend(work_snapshot.judge_waits(searched, declared, 'search', {SEARCH_OPERATION},
+                                                          window=f'query-{index}'))
         failures.extend(work_snapshot.judge_claims(work['workload']))
         if work_snapshot.lease_bounds_read(work['finished']):
             failures.extend(work_snapshot.judge_scan(work['workload']))
@@ -133,7 +128,7 @@ def judge(result: dict) -> list[dict]:
 
 
 def covered(result: dict) -> dict:
-    """Whether each analog had host facts to read; an analog without facts leaves its cause open."""
+    """Whether each analog had host facts to read; an analog without facts leaves the run unverified."""
     return {
         'index_store': result.get('index_stores') is not None,
         'index_count_mounts': result.get('index_count_mounts') is not None,
@@ -146,10 +141,7 @@ def covered(result: dict) -> dict:
                           and work_snapshot.search_budgets_read(result['engine_work']['since_start']),
         'lease_bounds': result.get('engine_work') is not None
                         and work_snapshot.lease_bounds_read(result['engine_work']['finished']),
+        'search_waits': result.get('engine_work') is not None
+                        and work_snapshot.waits_read(result['engine_work']['finished']),
     }
 
-
-def ceilings_in_force(coverage: dict) -> dict:
-    """Each ceiling's open causes this run; a ceiling with none left no longer judges the run."""
-    return {metric: [*OPEN_CAUSES[metric], *(cause for cause, key in causes.items() if not coverage.get(key))]
-            for metric, causes in CAUSE_ANALOGS.items()}

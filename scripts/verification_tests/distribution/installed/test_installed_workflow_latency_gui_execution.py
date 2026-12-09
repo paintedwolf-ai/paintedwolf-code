@@ -110,9 +110,21 @@ class _FakeTurn:
         return list(self._results)
 
 
+def engine_read(index: int, **extra) -> dict:
+    """The engine snapshot at window edge index: before prepare, after prepare and after settle of each sample.
+    Each session's prepare fetches its new provider's listing once."""
+    sample, edge = divmod(index, 3)
+    counters = {"runtime": {}, "model_discovery_fetches": {"fixture": sample + (1 if edge else 0)}}
+    for family, names in extra.items():
+        counters[family] = names
+    return {"sequence": index, "goroutines": 9, "counters": counters, "gauges": {"declared_waits": {}}}
+
+
 class WorkflowLatencyGuiTests(unittest.TestCase):
     # The conversation log's objects over settled polls: the reply may still be added.
     transcript = (("/m/1", "/m/2"), ("/m/1", "/m/2", "/m/3"), ("/m/1", "/m/2", "/m/3"))
+    # The engine snapshot read at each window edge, by edge index.
+    engine = staticmethod(engine_read)
 
     def _execute(
         self,
@@ -141,7 +153,12 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             else mock.patch.object(wlg, "interactive_window", return_value={"window": "den"})
         )
 
+        edges = iter(range(1 << 10))
+
         with (
+            mock.patch.object(wlg.work_snapshot, "enable_snapshot", return_value=None),
+            mock.patch.object(wlg.work_snapshot, "disable_snapshot"),
+            mock.patch.object(wlg.work_snapshot, "quiescent_read", side_effect=lambda: self.engine(next(edges))),
             mock.patch.object(performance.platform, "system", return_value="Linux"),
             mock.patch.object(performance.platform, "machine", return_value="x86_64"),
             mock.patch.object(wlg, "InstalledApp", return_value=app),
@@ -190,7 +207,8 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
                                                  "discovery_requests": 0, "provider_errors": [], "refused_requests": []}] * 3)
             self.assertEqual(obs["prepare_work"], [{"model_requests": 0, "utility_requests": 0, "completed_requests": 0,
                                                     "discovery_requests": 1, "provider_errors": [], "refused_requests": []}] * 3)
-            self.assertEqual(obs["open_causes"], {key: list(value) for key, value in wlg.OPEN_CAUSES.items()})
+            self.assertEqual([window["prepare"]["model_discovery_fetches"] for window in obs["engine_work"]],
+                             [{"fixture": 1}] * 3)
 
             # Standalone private API fallback selects ToolTurn
             res_api, doc_api, _ = self._execute(
@@ -204,7 +222,65 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
             )
             self.assertIn("GUI-responsiveness", doc_api["observations"]["remaining_requirements"])
 
-    def test_a_repeated_model_request_fails_the_turn_inside_its_ceiling(self):
+    def test_slow_turns_are_evidence_not_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            res, doc, _ = self._execute(Path(tmp), step_sec=70.0)
+        self.assertEqual(res["status"], "unverified")
+        self.assertEqual(doc["observations"]["failures"], [])
+        self.assertEqual(doc["observations"]["measurements_ms"]["prompt.settle"]["max_ms"], 70_000.0)
+
+    def test_each_window_is_judged_on_counted_engine_work(self):
+        def polled_settle(index):
+            return engine_read(index, poll_iterations={"prompt_run.bgprocess.Terminal.ReadPTY": (index + 1) // 3})
+
+        def undeclared_prepare_wait(index):
+            return engine_read(index, blocking_waits={"createSession.discovery_fetch": (index + 2) // 3})
+
+        def second_fetch(index):
+            read = engine_read(index)
+            read["counters"]["model_discovery_fetches"]["fixture"] += 1 if index >= 1 else 0
+            return read
+
+        cases = {
+            "prompt.settle.polls": polled_settle,
+            "session.prepare.blocking-waits": undeclared_prepare_wait,
+            "session.prepare.redundant-discovery": second_fetch,
+        }
+        for analog, engine in cases.items():
+            with self.subTest(analog=analog), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(self, "engine", engine):
+                res, doc, _ = self._execute(Path(tmp), step_sec=0.05)
+                self.assertEqual(res["status"], "failed")
+                self.assertIn(analog, [failure["analog"] for failure in doc["observations"]["failures"]])
+
+    def test_declared_waits_must_not_grow_from_turn_to_turn(self):
+        def growing(index):
+            read = engine_read(index, api_requests={"search": index}, blocking_waits={"search.watcher_settle": index * index})
+            read["gauges"]["declared_waits"] = {"search.watcher_settle": 1 << 10}
+            return read
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(self, "engine", growing):
+            res, doc, _ = self._execute(Path(tmp), step_sec=0.05)
+        self.assertEqual(res["status"], "failed")
+        self.assertEqual({f["analog"] for f in doc["observations"]["failures"]},
+                         {"session.prepare.declared-waits-grew", "prompt.settle.declared-waits-grew"})
+
+    def test_unread_engine_counts_leave_the_case_unverified(self):
+        def unread(index):
+            return {**engine_read(index), "gauges": {}}
+
+        def missing(index):
+            raise CaseUnavailable("installed engine does not keep its work snapshot")
+
+        for engine, reason in ((unread, "blocking-waits-and-polls"), (missing, "engine-work-snapshot")):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(self, "engine", engine):
+                res, doc, _ = self._execute(Path(tmp), step_sec=0.05)
+                self.assertEqual(res["status"], "unverified")
+                self.assertEqual(doc["observations"]["failures"], [])
+                self.assertIn(f"workflow-analogs-unread:{reason}", doc["observations"]["remaining_requirements"])
+
+    def test_a_repeated_model_request_fails_the_turn(self):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(_FakeProvider, "requests", ({"completed": False},) * 2 + ({"completed": True},)):
             res, doc, _ = self._execute(Path(tmp), step_sec=0.05)
@@ -267,7 +343,6 @@ class WorkflowLatencyGuiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cases = [
-                ("budget_exceeded", {"step_sec": 70.0}),
                 ("empty_results", {"results": []}),
                 ("legacy_schema_without_outcome", {"results": [{"status": "completed", "exit_code": 0}]}),
                 ("tool_error_outcome", {"results": [{"tool": "command", "tool_call_id": "c1", "outcome": "error"}]}),

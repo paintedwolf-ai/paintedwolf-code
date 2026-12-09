@@ -43,6 +43,20 @@ def disable_snapshot(settings: Path | None) -> None:
         (profile_dir() / 'engine-work.json').unlink(missing_ok=True)
 
 
+def forget_snapshot() -> None:
+    """Remove a stopped engine's snapshot so the next engine's first write is the only one read."""
+    (profile_dir() / 'engine-work.json').unlink(missing_ok=True)
+
+
+def started_read(sleep=time.sleep) -> dict:
+    """The first quiescent snapshot of an engine that has just started and not yet written one."""
+    for _ in range(QUIESCENT_READS):
+        if (profile_dir() / 'engine-work.json').exists():
+            return quiescent(read, sleep)
+        sleep(0.25)
+    raise CaseUnavailable('installed engine did not write its work snapshot')
+
+
 def read() -> dict:
     """One validated snapshot: {sequence, counters: {family: {name: n}}, goroutines}."""
     path = profile_dir() / 'engine-work.json'
@@ -217,3 +231,76 @@ def judge_session(work: dict, sample: int) -> list[dict]:
     if fetches != 1:
         return [{'analog': 'session.prepare.redundant-discovery', 'sample_index': sample, 'fetches': fetches}]
     return []
+
+
+# Waits and polls made outside any operation; recorded as evidence.
+BACKGROUND = 'background'
+
+
+def waits_read(snapshot: dict) -> bool:
+    """Whether the engine counts blocking waits and polls by operation and declares its designed waits."""
+    return 'declared_waits' in snapshot['gauges']
+
+
+def _by_operation(work: dict, family: str) -> dict:
+    """Nonzero counts of a family keyed <operation>.<name>, grouped by operation."""
+    grouped: dict[str, dict] = {}
+    for key, count in work.get(family, {}).items():
+        operation, _, name = key.partition('.')
+        if count:
+            grouped.setdefault(operation, {})[name] = count
+    return grouped
+
+
+def _runs(work: dict, operation: str) -> int:
+    """Runs of an operation in a window: its requests for an API operation, otherwise one."""
+    return work.get('api_requests', {}).get(operation, 1)
+
+
+def undeclared_waits(work: dict, declared: dict, operations: set[str] | None = None) -> dict:
+    """Waits made for operations (all but background, or only those named) beyond what each declares per run."""
+    excess = {}
+    for operation, kinds in _by_operation(work, 'blocking_waits').items():
+        if operation == BACKGROUND or (operations is not None and operation not in operations):
+            continue
+        for kind, count in kinds.items():
+            key = f'{operation}.{kind}'
+            if count > declared.get(key, 0) * _runs(work, operation):
+                excess[key] = count
+    return excess
+
+
+def polls(work: dict, operations: set[str] | None = None) -> dict:
+    """Sleep-and-recheck iterations in a window, for the named operations or for all."""
+    return {f'{operation}.{name}': count for operation, names in _by_operation(work, 'poll_iterations').items()
+            if operations is None or operation in operations for name, count in names.items()}
+
+
+def judge_waits(work: dict, declared: dict, analog: str, operations: set[str] | None = None, **context) -> list[dict]:
+    """A window of an operation the user waits on: no polls, and only the blocking waits the engine declares."""
+    failures = []
+    polled = polls(work, operations)
+    if polled:
+        failures.append({'analog': f'{analog}.polls', 'polls': polled, **context})
+    excess = undeclared_waits(work, declared, operations)
+    if excess:
+        failures.append({'analog': f'{analog}.blocking-waits', 'waits': excess, 'declared': declared, **context})
+    return failures
+
+
+def declared_wait_counts(work: dict, declared: dict) -> dict:
+    """Each declared wait's count in a window, zero when it did not occur."""
+    return {key: work.get('blocking_waits', {}).get(key, 0) for key in sorted(declared)}
+
+
+def judge_fixed_waits(windows: list[dict], declared: dict, analog: str) -> list[dict]:
+    """Declared waits per run stay the same across runs: they must not grow with turns or sessions."""
+    counts = [declared_wait_counts(window, declared) for window in windows]
+    if any(count != counts[0] for count in counts):
+        return [{'analog': f'{analog}.declared-waits-grew', 'per_run': counts}]
+    return []
+
+
+def wait_evidence(work: dict) -> dict:
+    """Blocking waits and polls by operation, background included."""
+    return {'blocking_waits': _by_operation(work, 'blocking_waits'), 'polls': _by_operation(work, 'poll_iterations')}
