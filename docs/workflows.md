@@ -16,6 +16,8 @@ Planning, implementation, review, and human approval all need the same capabilit
 
 A phase answers four questions: what work happens here (agent, tool surface, prompt bindings, optional topology), what proves it is done (`complete_when` and its gates), who may leave (the host automatically, the coordinator through `workflow_advance`, or a revision-bound human action), and where it goes (next phase, loop, named choice, child invocation, or terminal state). Each concern is an explicit key; `phaseYAML` is the complete list.
 
+A choice prompt may declare `reject_options` among its `options`. Whether an answer declines the phase is decided only by that declaration ([`feedback_options.go`](../lycaon/internal/workflow/definition/feedback_options.go)), never by the answer's words; a declined phase does not advance, and `controls.on_decision_reject` pauses or cancels the run when declared.
+
 Unknown fields, unknown gate identifiers, and obsolete vocabulary fail load, so an author never believes a control exists when the host ignores it. Forbidden names are refused with a replacement hint (`vocabulary/forbidden.go`). Agents never select an undeclared phase; the host applies every transition. Choice labels are presentation; the transition id and machine state are authority.
 
 A tool surface is either `tools: all`, meaning the live registry subject to phase, posture, confinement, approval, and extension gates (not unrestricted execution), or a named profile, a smaller closed surface.
