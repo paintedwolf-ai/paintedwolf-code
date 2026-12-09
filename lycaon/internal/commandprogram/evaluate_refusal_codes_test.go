@@ -21,6 +21,9 @@ func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 	storeDown := func(p *EvaluationPorts) {
 		p.SecretBindingLoader = func() (map[string]string, error) { return nil, errors.New("secret store unavailable") }
 	}
+	unresolvable := func(p *EvaluationPorts) {
+		p.DocumentUnresolvable = func(text string) bool { return strings.Contains(text, "managed-reference") }
+	}
 	noPublication := func(p *EvaluationPorts) { p.Publication = nil }
 	credentialSlot := func(p *EvaluationPorts) {
 		p.CredentialEnvKey = func(name string) bool { return name == "GH_TOKEN" }
@@ -33,10 +36,16 @@ func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 	}{
 		{"read into an invalid name", "read 1bad < input.txt", nil, policycode.CommandOperandInvalid},
 		{"export of PIPESTATUS", "export PIPESTATUS", nil, policycode.CommandSyntaxUnsupported},
+		{"increment in a subscript", "a=(x y); i=0; echo ${a[i++]}", nil, policycode.CommandSyntaxUnsupported},
+		{"compound assignment in a subscript", "a=(x y); i=0; echo ${a[i+=1]}", nil, policycode.CommandSyntaxUnsupported},
+		{"comma in a subscript", "a=(x y); echo ${a[1,0]}", nil, policycode.CommandSyntaxUnsupported},
 		{"unsupported ps option", "ps -z", nil, policycode.CommandOptionUnsupported},
 		{"sourced unit beyond its byte bound", "source -- ./big.sh", nil, policycode.CommandLimitExceeded},
 		{"eval body needing an absent publication", "eval 'echo b > out'", noPublication, policycode.CommandSyntaxUnsupported},
 		{"sourced body needing an absent publication", "source -- ./write.sh", noPublication, policycode.CommandSyntaxUnsupported},
+		{"reference in a here-string", "cat <<< managed-reference", unresolvable, policycode.SecretReferenceOutsideSink},
+		{"reference in a redirect target", "echo a > managed-reference", unresolvable, policycode.SecretReferenceOutsideSink},
+		{"reference read from a here-string", "read x <<< managed-reference", unresolvable, policycode.SecretValueOpaque},
 		{"length of a secret", "echo ${#TOKEN}", secret, policycode.SecretValueOpaque},
 		{"export while the secret store is unavailable", "export UNBOUND", storeDown, policycode.SecretStoreUnavailable},
 		{"unset variable in a credential slot", "GH_TOKEN=$MISSING echo hi", credentialSlot, policycode.SecretVariableUnset},
