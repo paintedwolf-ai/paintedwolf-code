@@ -13,7 +13,7 @@ export function catalogView(shape: WorktreeInventoryShape, repoId: string, chatI
   return v;
 }
 
-export function catalogInventoryClient(shape: WorktreeInventoryShape) {
+function catalogInventoryClient(shape: WorktreeInventoryShape) {
   return stubClient({
     listGitWorktrees: vi.fn(async (_p: string, repoId: string, chatId?: string) => catalogView(shape, repoId, chatId ?? "")),
   });
