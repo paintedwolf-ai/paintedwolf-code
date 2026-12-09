@@ -382,7 +382,7 @@ func (s Source) about(ctx context.Context, actor workerrecords.Actor, snap worke
 			return clip(msgs[0].Body), nil
 		}
 	}
-	return clip(snap.Worker.Brief), nil
+	return clip(snap.Worker.Charter.Goal), nil
 }
 
 func (s Source) changedPaths(jobID string) []string {

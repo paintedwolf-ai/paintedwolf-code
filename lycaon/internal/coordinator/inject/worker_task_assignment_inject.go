@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/spawn"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -61,18 +63,14 @@ type WorkerTaskAssignmentData struct {
 	HasGit             bool
 	AgentType          string
 	WorkerJobID        string
-	SharedContext      string
-	Goal               string
-	KnownFacts         []string
-	Constraints        []string
-	DoneWhen           []string
-	ContextRefs        []string
-	ScopeMode          string
-	ScopePaths         []string
-	LinkedCheckout     bool
-	FileOrientations   []ScopeFileOrientation
-	Attachments        []promptattach.ForwardedAttachment
-	RecordedVerdicts   []RecordedVerdict
+	// Charter is the task charter with its lists bounded for this assignment.
+	Charter          api.WorkerTaskCharter
+	ScopeMode        string
+	ScopePaths       []string
+	LinkedCheckout   bool
+	FileOrientations []ScopeFileOrientation
+	Attachments      []promptattach.ForwardedAttachment
+	RecordedVerdicts []RecordedVerdict
 	// Elisions names every list this assignment shortened.
 	Elisions []string
 }
@@ -120,16 +118,18 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		HasGit:            hasGit,
 		AgentType:         strings.TrimSpace(in.AgentType),
 		WorkerJobID:       strings.TrimSpace(in.WorkerJobID),
-		Goal:              strings.TrimSpace(in.Charter.Goal),
-		SharedContext:     in.Charter.SharedContext,
-		KnownFacts:        charter("known facts", in.Charter.KnownFacts),
-		Constraints:       charter("constraints", in.Charter.Constraints),
-		DoneWhen:          charter("done-when criteria", in.Charter.DoneWhen),
-		ContextRefs:       charter("context refs", in.Charter.ContextRefs),
-		ScopeMode:         string(norm.Mode),
-		ScopePaths:        paths,
-		LinkedCheckout:    norm.Mode == api.TaskScopeModeWrite && gitrepo.ScopeIncludesLinkedCheckout(in.ProjectDir, norm.Paths),
-		Attachments:       attachments,
+		Charter: api.WorkerTaskCharter{
+			Goal:          strings.TrimSpace(in.Charter.Goal),
+			SharedContext: in.Charter.SharedContext,
+			KnownFacts:    charter("known facts", in.Charter.KnownFacts),
+			Constraints:   charter("constraints", in.Charter.Constraints),
+			DoneWhen:      charter("done-when criteria", in.Charter.DoneWhen),
+			ContextRefs:   charter("context refs", in.Charter.ContextRefs),
+		},
+		ScopeMode:      string(norm.Mode),
+		ScopePaths:     paths,
+		LinkedCheckout: norm.Mode == api.TaskScopeModeWrite && gitrepo.ScopeIncludesLinkedCheckout(in.ProjectDir, norm.Paths),
+		Attachments:    attachments,
 
 		RecordedVerdicts: verdicts,
 		ScanInventory:    in.ScanInventory,
@@ -222,12 +222,7 @@ func WorkerTaskAssignmentToMap(data WorkerTaskAssignmentData) map[string]any {
 		"scope_has_git":       data.HasGit,
 		"agent_type":          data.AgentType,
 		"worker_job_id":       data.WorkerJobID,
-		"goal":                data.Goal,
-		"shared_context":      data.SharedContext,
-		"known_facts":         data.KnownFacts,
-		"constraints":         data.Constraints,
-		"done_when":           data.DoneWhen,
-		"context_refs":        data.ContextRefs,
+		"charter":             spawn.FormatCharter(data.Charter),
 		"scope_mode":          data.ScopeMode,
 		"scope_paths":         data.ScopePaths,
 		"linked_checkout":     data.LinkedCheckout,

@@ -1,10 +1,12 @@
 package workerrecords_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestAccountJobsTxSetBriefAndOperationLookup(t *testing.T) {
@@ -20,22 +22,15 @@ func TestAccountJobsTxSetBriefAndOperationLookup(t *testing.T) {
 		t.Fatalf("dispositions after AccountJobsTx = %+v", dispositions)
 	}
 
-	_, err = f.store.SetBrief(t.Context(), f.coord, op("brief-empty"), w.WorkerID, "   ")
-	wantErr(t, "empty brief", err, workerrecords.ErrInvalidProfile)
-	updated, err := f.store.SetBrief(t.Context(), f.coord, op("brief-1"), w.WorkerID, "Tighten parser framing")
-	testutil.FailErr(t, "set brief", err)
-	if updated.Brief != "Tighten parser framing" {
-		t.Fatalf("updated brief = %q", updated.Brief)
-	}
-	chartered, err := f.store.SetCharter(t.Context(), f.coord, op("charter-1"), w.WorkerID, "Map the parser", "rendered charter")
+	_, err = f.store.SetCharter(t.Context(), f.coord, op("brief-empty"), w.WorkerID, api.WorkerTaskCharter{Goal: "   ", DoneWhen: []string{"d"}})
+	wantErr(t, "empty goal", err, workerrecords.ErrInvalidProfile)
+	charter := api.WorkerTaskCharter{Goal: "Map the parser", DoneWhen: []string{"Entry points listed"}, KnownFacts: []string{"The lexer is hand-written."}}
+	updated, err := f.store.SetCharter(t.Context(), f.coord, op("brief-1"), w.WorkerID, charter)
 	testutil.FailErr(t, "set charter", err)
-	if chartered.Brief != "Map the parser" || chartered.Charter != "rendered charter" || chartered.StandingBrief() != chartered.Charter {
-		t.Fatalf("chartered worker = %+v", chartered)
-	}
-	regoaled, err := f.store.SetBrief(t.Context(), f.coord, op("brief-2"), w.WorkerID, "Trace the lexer")
-	testutil.FailErr(t, "replace goal", err)
-	if regoaled.Charter != "" || regoaled.StandingBrief() != "Trace the lexer" {
-		t.Fatalf("a new goal kept the old charter: %+v", regoaled)
+	stored, err := f.store.Resolve(t.Context(), f.coord, updated.Name)
+	testutil.FailErr(t, "resolve", err)
+	if !reflect.DeepEqual(updated.Charter, charter) || !reflect.DeepEqual(stored.Charter, charter) {
+		t.Fatalf("charter = %+v, stored %+v, want %+v", updated.Charter, stored.Charter, charter)
 	}
 
 	_, _, ok, err := f.store.Operation(t.Context(), f.coord, "never-used")
@@ -45,7 +40,7 @@ func TestAccountJobsTxSetBriefAndOperationLookup(t *testing.T) {
 	}
 	kind, raw, ok, err := f.store.Operation(t.Context(), f.coord, "brief-1")
 	testutil.FailErr(t, "lookup operation", err)
-	if !ok || kind != "set_brief" || len(raw) == 0 {
+	if !ok || kind != "set_charter" || len(raw) == 0 {
 		t.Fatalf("operation lookup = (%q, %s, %v)", kind, string(raw), ok)
 	}
 	_, _, _, err = f.store.Operation(t.Context(), f.other, "brief-1")

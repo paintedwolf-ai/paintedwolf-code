@@ -1,10 +1,12 @@
 package workerrecords_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A coordinator instructs only a running round; a stopped worker is started
@@ -68,7 +70,7 @@ func TestStartRoundAppliesProfileChanges(t *testing.T) {
 	f.settle(t, "job-1", "")
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
 	start := workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "implement what you found",
-		Brief: "Survey the parser", AgentType: "repo-researcher", ScopeMode: "read"}
+		Goal: "Survey the parser", AgentType: "repo-researcher", ScopeMode: "read"}
 	first, err := f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, start)
 	testutil.FailErr(t, "start", err)
 	again, err := f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, start)
@@ -78,7 +80,7 @@ func TestStartRoundAppliesProfileChanges(t *testing.T) {
 	}
 	got, err := f.store.Worker(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "worker", err)
-	if got.AgentType != "repo-researcher" || got.ScopeMode != "read" || got.Brief != "Survey the parser" {
+	if got.AgentType != "repo-researcher" || got.ScopeMode != "read" || got.Charter.Goal != "Survey the parser" {
 		t.Fatalf("worker = %+v", got)
 	}
 	if n := countRows(t, f.db, `SELECT COUNT(*) FROM sessions WHERE id = 'child-1' AND agent_type = 'repo-researcher'`); n != 1 {
@@ -112,18 +114,19 @@ func TestNamesByJobFollowsTheRound(t *testing.T) {
 	}
 }
 
-// A later round's frame carries the brief, every instruction the round has
+// A later round's frame carries the charter, every instruction the round has
 // received, how its workspace was prepared and what became of its last
-// changes; a first round's frame carries its brief alone. The brief is the
-// worker's charter while it has one, and a new goal replaces both.
+// changes; a first round's frame carries its charter alone. A new goal
+// replaces the whole charter.
 func TestRoundFrameCarriesTheRoundsStartingPoint(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
-	_, err := f.store.SetCharter(t.Context(), f.coord, op("charter"), w.WorkerID, "Fix the parser", "rendered charter")
+	charter := api.WorkerTaskCharter{Goal: "Fix the parser", DoneWhen: []string{"The parser tests pass"}}
+	_, err := f.store.SetCharter(t.Context(), f.coord, op("charter"), w.WorkerID, charter)
 	testutil.FailErr(t, "set charter", err)
 	first, ok, err := f.store.RoundFrame(t.Context(), child)
 	testutil.FailErr(t, "first frame", err)
-	if !ok || first.Ordinal != 1 || first.Brief != "rendered charter" || first.Workspace != "" || len(first.Instructions) != 0 || len(first.EarlierResults) != 0 {
+	if !ok || first.Ordinal != 1 || !reflect.DeepEqual(first.Charter, charter) || first.Workspace != "" || len(first.Instructions) != 0 || len(first.EarlierResults) != 0 {
 		t.Fatalf("first frame = %+v ok=%v", first, ok)
 	}
 	f.insertResult(t, "result-1", "job-1")
@@ -131,7 +134,7 @@ func TestRoundFrameCarriesTheRoundsStartingPoint(t *testing.T) {
 	_, err = f.store.SetChange(t.Context(), f.coord, op("reject-1"), "result-1", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject", err)
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
-	_, err = f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "try the other parser", Brief: "Switch parsers"})
+	_, err = f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "try the other parser", Goal: "Switch parsers"})
 	testutil.FailErr(t, "start round 2", err)
 	_, err = f.store.RecordPreparation(t.Context(), f.coord, op("prep-2"), w.WorkerID, workerrecords.Preparation{PreparationRef: "/lanes/fixer.2", BindingGeneration: 2})
 	testutil.FailErr(t, "prepare", err)
@@ -139,7 +142,7 @@ func TestRoundFrameCarriesTheRoundsStartingPoint(t *testing.T) {
 	testutil.FailErr(t, "mid-round instruction", err)
 	frame, ok, err := f.store.RoundFrame(t.Context(), child)
 	testutil.FailErr(t, "second frame", err)
-	if !ok || frame.Ordinal != 2 || frame.Brief != "Switch parsers" || frame.PriorChange != workerrecords.ChangeRejected || frame.Workspace != workerrecords.WorkspaceReset {
+	if !ok || frame.Ordinal != 2 || !reflect.DeepEqual(frame.Charter, api.WorkerTaskCharter{Goal: "Switch parsers"}) || frame.PriorChange != workerrecords.ChangeRejected || frame.Workspace != workerrecords.WorkspaceReset {
 		t.Fatalf("second frame = %+v ok=%v", frame, ok)
 	}
 	if len(frame.Instructions) != 2 || frame.Instructions[0].Body != "try the other parser" || frame.Instructions[1].Body != "keep the old tests" {

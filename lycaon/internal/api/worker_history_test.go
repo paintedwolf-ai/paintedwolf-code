@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -177,7 +178,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		Name:           "scout",
 		AgentType:      "implementer",
 		ScopeMode:      "write",
-		Brief:          "Fix retry backoff",
+		Charter:        api.WorkerTaskCharter{Goal: "Fix retry backoff"},
 		ChildSessionID: env.childID,
 	})
 	testutil.FailErr(t, "create worker", err)
@@ -338,7 +339,7 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 		Name:           "audit",
 		AgentType:      "implementer",
 		ScopeMode:      "write",
-		Brief:          "Audit imports",
+		Charter:        api.WorkerTaskCharter{Goal: "Audit imports"},
 		ChildSessionID: env.childID,
 	})
 	testutil.FailErr(t, "create parent worker record", err)

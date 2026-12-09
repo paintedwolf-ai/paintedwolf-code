@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -410,7 +412,7 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 	testutil.FailErr(t, "rounds", err)
 	charter := api.WorkerTaskCharter{Goal: "Map the parser", DoneWhen: []string{"Entry points listed"}}
 	if len(rounds) != 1 || rounds[0].JobID != started.JobID || w.ScopeMode != "read" ||
-		w.Brief != charter.Goal || w.Charter != formatTaskCharter(charter) || w.StandingBrief() != w.Charter {
+		!reflect.DeepEqual(w.Charter, charter) {
 		t.Fatalf("worker = %+v rounds = %+v", w, rounds)
 	}
 
@@ -723,7 +725,7 @@ func TestInstructWorkerComposesAssignmentPrompt(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	f.deliver(t, "job-1")
 	standing := api.WorkerTaskCharter{Goal: "Map the parser", DoneWhen: []string{"Entry points listed"}}
-	_, err := f.records.SetCharter(t.Context(), f.coord, workerrecords.Op{ID: "charter"}, f.workerID, standing.Goal, formatTaskCharter(standing))
+	_, err := f.records.SetCharter(t.Context(), f.coord, workerrecords.Op{ID: "charter"}, f.workerID, standing)
 	testutil.FailErr(t, "set charter", err)
 	var composedGoal string
 

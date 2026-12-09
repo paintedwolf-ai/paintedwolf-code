@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Round is one stored round.
@@ -135,8 +136,8 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 }
 
 // RoundStart starts a stopped worker's next round on an enqueued job with the
-// instruction that starts it. A non-empty Brief replaces the worker's goal,
-// which is then its whole standing brief;
+// instruction that starts it. A non-empty Goal replaces the worker's charter
+// with a charter of that goal;
 // a non-empty AgentType changes the worker's agent and scope mode, and the
 // child session's agent with them, so every reader of either sees the new
 // agent from the round's first call.
@@ -145,7 +146,7 @@ type RoundStart struct {
 	ExecutionTarget string          `json:"execution_target"`
 	ReviewSubject   json.RawMessage `json:"review_subject,omitempty"`
 	Instruction     string          `json:"instruction"`
-	Brief           string          `json:"brief,omitempty"`
+	Goal            string          `json:"goal,omitempty"`
 	AgentType       string          `json:"agent_type,omitempty"`
 	ScopeMode       string          `json:"scope_mode,omitempty"`
 }
@@ -157,12 +158,12 @@ type RoundStartReceipt struct {
 }
 
 // StartRound admits the round, records its starting instruction as the
-// round's instruction range, and applies any brief or agent change, in one
+// round's instruction range, and applies any goal or agent change, in one
 // transaction.
 func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID string, start RoundStart) (RoundStartReceipt, error) {
 	start.JobID = strings.TrimSpace(start.JobID)
 	start.Instruction = strings.TrimSpace(start.Instruction)
-	start.Brief = strings.TrimSpace(start.Brief)
+	start.Goal = strings.TrimSpace(start.Goal)
 	start.AgentType = strings.TrimSpace(start.AgentType)
 	if start.JobID == "" || start.Instruction == "" || (start.ExecutionTarget != "local" && start.ExecutionTarget != "runner") ||
 		(len(start.ReviewSubject) > 0 && !json.Valid(start.ReviewSubject)) {
@@ -197,15 +198,15 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 			return RoundStartReceipt{}, err
 		}
 		now := s.stamp()
-		if start.Brief != "" || start.AgentType != "" {
-			agent, mode, brief, charter := w.AgentType, w.ScopeMode, w.Brief, w.Charter
+		if start.Goal != "" || start.AgentType != "" {
+			agent, mode, charterJSON := w.AgentType, w.ScopeMode, w.CharterJson
 			if start.AgentType != "" {
 				agent, mode = start.AgentType, start.ScopeMode
 			}
-			if start.Brief != "" {
-				brief, charter = start.Brief, ""
+			if start.Goal != "" {
+				charterJSON = encodeCharter(api.WorkerTaskCharter{Goal: start.Goal})
 			}
-			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, Brief: brief, Charter: charter, UpdatedAt: now, ID: w.ID}); err != nil {
+			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID}); err != nil {
 				return RoundStartReceipt{}, err
 			}
 			if start.AgentType != "" && start.AgentType != w.AgentType {

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Scope modes a worker is created with.
@@ -21,40 +22,38 @@ const (
 
 const maxNameLen = 64
 
-// Worker is one stored worker. Brief is its goal; Charter is the standing
-// brief rendered from a task charter, empty when the goal alone is the brief.
+// Worker is one stored worker.
 type Worker struct {
-	ID                string   `json:"id"`
-	ProjectID         string   `json:"project_id"`
-	SessionID         string   `json:"session_id"`
-	Name              string   `json:"name"`
-	AgentType         string   `json:"agent_type"`
-	ScopeMode         string   `json:"scope_mode"`
-	Brief             string   `json:"brief"`
-	Charter           string   `json:"charter,omitempty"`
-	ChildSessionID    string   `json:"child_session_id,omitempty"`
-	DelegationID      string   `json:"delegation_id,omitempty"`
-	LegID             string   `json:"leg_id,omitempty"`
-	WorkflowRunID     string   `json:"workflow_run_id,omitempty"`
-	WorkflowPhase     string   `json:"workflow_phase,omitempty"`
-	WorkflowWorkID    string   `json:"workflow_work_id,omitempty"`
-	BlueprintPath     string   `json:"blueprint_path,omitempty"`
-	BlueprintRevision string   `json:"blueprint_revision,omitempty"`
-	BaseSHA           string   `json:"base_sha,omitempty"`
-	Files             []string `json:"files,omitempty"`
-	Criteria          []string `json:"criteria,omitempty"`
-	ClosedAt          string   `json:"closed_at,omitempty"`
-	ClosedReason      string   `json:"closed_reason,omitempty"`
-	NextRoundOrdinal  int64    `json:"next_round_ordinal,omitempty"`
-	NextMessageSeq    int64    `json:"next_message_seq,omitempty"`
-	CreatedAt         string   `json:"created_at"`
-	UpdatedAt         string   `json:"updated_at,omitempty"`
+	ID                string                `json:"id"`
+	ProjectID         string                `json:"project_id"`
+	SessionID         string                `json:"session_id"`
+	Name              string                `json:"name"`
+	AgentType         string                `json:"agent_type"`
+	ScopeMode         string                `json:"scope_mode"`
+	Charter           api.WorkerTaskCharter `json:"charter"`
+	Criteria          []string              `json:"criteria,omitempty"`
+	ChildSessionID    string                `json:"child_session_id,omitempty"`
+	DelegationID      string                `json:"delegation_id,omitempty"`
+	LegID             string                `json:"leg_id,omitempty"`
+	WorkflowRunID     string                `json:"workflow_run_id,omitempty"`
+	WorkflowPhase     string                `json:"workflow_phase,omitempty"`
+	WorkflowWorkID    string                `json:"workflow_work_id,omitempty"`
+	BlueprintPath     string                `json:"blueprint_path,omitempty"`
+	BlueprintRevision string                `json:"blueprint_revision,omitempty"`
+	BaseSHA           string                `json:"base_sha,omitempty"`
+	Files             []string              `json:"files,omitempty"`
+	ClosedAt          string                `json:"closed_at,omitempty"`
+	ClosedReason      string                `json:"closed_reason,omitempty"`
+	NextRoundOrdinal  int64                 `json:"next_round_ordinal,omitempty"`
+	NextMessageSeq    int64                 `json:"next_message_seq,omitempty"`
+	CreatedAt         string                `json:"created_at"`
+	UpdatedAt         string                `json:"updated_at,omitempty"`
 }
 
 func workerFromRow(w db.Workers) Worker {
 	return Worker{
 		ID: w.ID, ProjectID: w.ProjectID, SessionID: w.SessionID, Name: w.Name, AgentType: w.AgentType,
-		ScopeMode: w.ScopeMode, Brief: w.Brief, Charter: w.Charter, ChildSessionID: w.ChildSessionID.String,
+		ScopeMode: w.ScopeMode, Charter: decodeCharter(w.CharterJson), ChildSessionID: w.ChildSessionID.String,
 		DelegationID: w.DelegationID.String, LegID: w.LegID.String, WorkflowRunID: w.WorkflowRunID.String,
 		WorkflowPhase: w.WorkflowPhase, WorkflowWorkID: w.WorkflowWorkID,
 		BlueprintPath: w.BlueprintPath, BlueprintRevision: w.BlueprintRevision, BaseSHA: w.BaseSha,
@@ -68,22 +67,21 @@ func workerFromRow(w db.Workers) Worker {
 // WorkerSpec describes a new worker. An empty Name derives one from the agent
 // and a per-session counter.
 type WorkerSpec struct {
-	Name              string   `json:"name,omitempty"`
-	AgentType         string   `json:"agent_type"`
-	ScopeMode         string   `json:"scope_mode"`
-	Brief             string   `json:"brief"`
-	Charter           string   `json:"charter,omitempty"`
-	ChildSessionID    string   `json:"child_session_id,omitempty"`
-	DelegationID      string   `json:"delegation_id,omitempty"`
-	LegID             string   `json:"leg_id,omitempty"`
-	WorkflowRunID     string   `json:"workflow_run_id,omitempty"`
-	WorkflowPhase     string   `json:"workflow_phase,omitempty"`
-	WorkflowWorkID    string   `json:"workflow_work_id,omitempty"`
-	BlueprintPath     string   `json:"blueprint_path,omitempty"`
-	BlueprintRevision string   `json:"blueprint_revision,omitempty"`
-	BaseSHA           string   `json:"base_sha,omitempty"`
-	Files             []string `json:"files,omitempty"`
-	Criteria          []string `json:"criteria,omitempty"`
+	Name              string                `json:"name,omitempty"`
+	AgentType         string                `json:"agent_type"`
+	ScopeMode         string                `json:"scope_mode"`
+	Charter           api.WorkerTaskCharter `json:"charter"`
+	Criteria          []string              `json:"criteria,omitempty"`
+	ChildSessionID    string                `json:"child_session_id,omitempty"`
+	DelegationID      string                `json:"delegation_id,omitempty"`
+	LegID             string                `json:"leg_id,omitempty"`
+	WorkflowRunID     string                `json:"workflow_run_id,omitempty"`
+	WorkflowPhase     string                `json:"workflow_phase,omitempty"`
+	WorkflowWorkID    string                `json:"workflow_work_id,omitempty"`
+	BlueprintPath     string                `json:"blueprint_path,omitempty"`
+	BlueprintRevision string                `json:"blueprint_revision,omitempty"`
+	BaseSHA           string                `json:"base_sha,omitempty"`
+	Files             []string              `json:"files,omitempty"`
 }
 
 // WorkerReceipt names the worker an operation created.
@@ -127,7 +125,7 @@ func (s *Store) CreateWorker(ctx context.Context, actor Actor, op Op, spec Worke
 		}
 		if err := q.InsertWorker(ctx, db.InsertWorkerParams{
 			ID: id, ProjectID: session.ProjectID, SessionID: actor.SessionID, Name: name,
-			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, Brief: spec.Brief, Charter: spec.Charter,
+			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: encodeCharter(spec.Charter),
 			ChildSessionID: nullString(spec.ChildSessionID), DelegationID: nullString(spec.DelegationID),
 			LegID: nullString(spec.LegID), WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
 			WorkflowWorkID: spec.WorkflowWorkID, BlueprintPath: spec.BlueprintPath,
@@ -154,9 +152,9 @@ func normalizeSpec(spec WorkerSpec) WorkerSpec {
 	spec.BlueprintPath = strings.TrimSpace(spec.BlueprintPath)
 	spec.BlueprintRevision = strings.TrimSpace(spec.BlueprintRevision)
 	spec.BaseSHA = strings.TrimSpace(spec.BaseSHA)
-	spec.Charter = strings.TrimSpace(spec.Charter)
-	spec.Files = trimStringSlice(spec.Files)
+	spec.Charter = normalizeCharter(spec.Charter)
 	spec.Criteria = trimStringSlice(spec.Criteria)
+	spec.Files = trimStringSlice(spec.Files)
 	return spec
 }
 
@@ -368,38 +366,23 @@ func (s *Store) Self(ctx context.Context, actor Actor) (Worker, error) {
 	return workerFromRow(w), nil
 }
 
-// SetBrief replaces a worker's goal with brief, which is then its whole
-// standing brief.
-func (s *Store) SetBrief(ctx context.Context, actor Actor, op Op, workerID, brief string) (Worker, error) {
-	return s.SetCharter(ctx, actor, op, workerID, brief, "")
-}
-
-// SetCharter replaces a worker's goal and the standing brief rendered from
-// its charter. An empty charter leaves the goal as the standing brief.
-func (s *Store) SetCharter(ctx context.Context, actor Actor, op Op, workerID, goal, charter string) (Worker, error) {
-	goal, charter = strings.TrimSpace(goal), strings.TrimSpace(charter)
-	if goal == "" {
+// SetCharter replaces a worker's task charter.
+func (s *Store) SetCharter(ctx context.Context, actor Actor, op Op, workerID string, charter api.WorkerTaskCharter) (Worker, error) {
+	charter = normalizeCharter(charter)
+	if charter.Goal == "" {
 		return Worker{}, ErrInvalidProfile
 	}
-	return run(ctx, s, actor, op, "set_brief", []string{workerID, goal, charter}, func(q *db.Queries, _ *sql.Tx) (Worker, error) {
+	return run(ctx, s, actor, op, "set_charter", []any{workerID, charter}, func(q *db.Queries, _ *sql.Tx) (Worker, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return Worker{}, err
 		}
-		if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, Brief: goal, Charter: charter, UpdatedAt: s.stamp(), ID: w.ID}); err != nil {
+		w.CharterJson = encodeCharter(charter)
+		if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: w.CharterJson, UpdatedAt: s.stamp(), ID: w.ID}); err != nil {
 			return Worker{}, err
 		}
-		w.Brief, w.Charter = goal, charter
 		return workerFromRow(w), nil
 	})
-}
-
-// StandingBrief is the brief every request of the worker's round carries.
-func (w Worker) StandingBrief() string {
-	if w.Charter != "" {
-		return w.Charter
-	}
-	return w.Brief
 }
 
 // OpenLaneRoots lists the current lane of every open worker, for the host
@@ -475,7 +458,7 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 			runID = nullString(spec.WorkflowRunID)
 		}
 		n, err := q.UpdatePlannedWorker(ctx, db.UpdatePlannedWorkerParams{
-			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, Brief: spec.Brief,
+			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: encodeCharter(spec.Charter),
 			WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
 			BlueprintRevision: spec.BlueprintRevision, BaseSha: spec.BaseSHA,
 			FilesJson: encodeStringSlice(spec.Files), CriteriaJson: encodeStringSlice(spec.Criteria),
@@ -556,4 +539,26 @@ func decodeStringSlice(raw string) []string {
 		return nil
 	}
 	return out
+}
+
+func normalizeCharter(charter api.WorkerTaskCharter) api.WorkerTaskCharter {
+	charter.Goal = strings.TrimSpace(charter.Goal)
+	charter.KnownFacts = trimStringSlice(charter.KnownFacts)
+	charter.Constraints = trimStringSlice(charter.Constraints)
+	charter.DoneWhen = trimStringSlice(charter.DoneWhen)
+	charter.ContextRefs = trimStringSlice(charter.ContextRefs)
+	charter.SharedContext = strings.TrimSpace(charter.SharedContext)
+	return charter
+}
+
+func encodeCharter(charter api.WorkerTaskCharter) string {
+	// A charter of strings always encodes.
+	raw, _ := json.Marshal(normalizeCharter(charter))
+	return string(raw)
+}
+
+func decodeCharter(raw string) api.WorkerTaskCharter {
+	var charter api.WorkerTaskCharter
+	_ = json.Unmarshal([]byte(raw), &charter)
+	return normalizeCharter(charter)
 }
