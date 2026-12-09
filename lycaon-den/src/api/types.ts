@@ -11181,6 +11181,8 @@ export interface components {
             posture: string;
         };
         ComposeValidationError: {
+            /** @description Catalog file the diagnostic is about; `field` is relative to it. Absent for a request body. */
+            path?: string;
             field: string;
             code: string;
             message: string;
@@ -12397,14 +12399,14 @@ export interface components {
         /** @enum {string} */
         BlueprintTranscriptStatus: "proposed" | "awaiting_approval" | "approved" | "revised" | "superseded" | "rejected";
         /** @enum {string} */
-        BlueprintCardPhase: "drafting" | "ready" | "changed" | "approved" | "building" | "rejected";
+        BlueprintCardPhase: "drafting" | "ready" | "changed" | "approved" | "building" | "rejected" | "unknown";
         BlueprintMeta: {
             /** @description Project-relative path under the overlay blueprints/ directory */
             blueprint_path: string;
             revision: number;
             revision_key: string;
             status: components["schemas"]["BlueprintTranscriptStatus"];
-            /** @description Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. */
+            /** @description Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. `unknown` is a run on a phase that declares no role, such as a run pinned to a workflow version from before roles were declared. */
             phase: components["schemas"]["BlueprintCardPhase"];
             phase_label: string;
             blueprint_title: string;
@@ -17565,7 +17567,10 @@ export interface components {
          * @enum {string}
          */
         ContributionInvocationScope: "den" | "project" | "session";
-        /** @enum {string} */
+        /**
+         * @description What a contributed command does when invoked.
+         * @enum {string}
+         */
         ContributionActionKind: "editor_action" | "workflow_start" | "mcp_tool" | "composer_prefill" | "navigate" | "external_link" | "native_ui" | "operation";
         /** @description Structured predicate tree over the closed fact vocabulary. Exactly one of all, any, not, or fact is set per node. */
         ContributionCondition: {
@@ -17621,6 +17626,11 @@ export interface components {
         ContributionInteraction: {
             steps: components["schemas"]["ContributionInteractionStep"][];
         };
+        /**
+         * @description Where a successful command result goes.
+         * @enum {string}
+         */
+        ContributionResultTreatment: "output" | "discard" | "effect" | "receipt";
         ContributionCommand: {
             id: string;
             provider: string;
@@ -17642,8 +17652,7 @@ export interface components {
             enablement?: components["schemas"]["ContributionCondition"];
             input?: components["schemas"]["ContributionInputField"][];
             interaction?: components["schemas"]["ContributionInteraction"];
-            /** @enum {string} */
-            result_treatment: "output" | "discard" | "effect" | "receipt";
+            result_treatment: components["schemas"]["ContributionResultTreatment"];
         };
         ContributionMenu: {
             id: string;
@@ -17797,8 +17806,7 @@ export interface components {
             output?: components["schemas"]["ContributionInputField"][];
             action_kind: components["schemas"]["ContributionActionKind"];
             action_ref?: string;
-            /** @enum {string} */
-            result_treatment: "output" | "discard" | "effect" | "receipt";
+            result_treatment: components["schemas"]["ContributionResultTreatment"];
         };
         ContributionNote: {
             code: string;
@@ -34667,6 +34675,7 @@ export type ContributionChoiceSource = components["schemas"]["ContributionChoice
 export type ContributionInteractionPredicate = components["schemas"]["ContributionInteractionPredicate"];
 export type ContributionInteractionStep = components["schemas"]["ContributionInteractionStep"];
 export type ContributionInteraction = components["schemas"]["ContributionInteraction"];
+export type ContributionResultTreatment = components["schemas"]["ContributionResultTreatment"];
 export type ContributionCommand = components["schemas"]["ContributionCommand"];
 export type ContributionMenu = components["schemas"]["ContributionMenu"];
 export type ContributionKeybinding = components["schemas"]["ContributionKeybinding"];

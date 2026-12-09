@@ -1050,7 +1050,7 @@ type BlueprintMeta struct {
 	Revision      int                       `json:"revision"`
 	RevisionKey   string                    `json:"revision_key"`
 	Status        BlueprintTranscriptStatus `json:"status"`
-	// Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which.
+	// Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. `unknown` is a run on a phase that declares no role, such as a run pinned to a workflow version from before roles were declared.
 	Phase          BlueprintCardPhase `json:"phase"`
 	PhaseLabel     string             `json:"phase_label"`
 	BlueprintTitle string             `json:"blueprint_title"`
@@ -2233,6 +2233,8 @@ type ComposeValidationDetails struct {
 
 // ComposeValidationError
 type ComposeValidationError struct {
+	// Catalog file the diagnostic is about; `field` is relative to it. Absent for a request body.
+	Path        string `json:"path,omitempty"`
 	Field       string `json:"field"`
 	Code        string `json:"code"`
 	Message     string `json:"message"`
