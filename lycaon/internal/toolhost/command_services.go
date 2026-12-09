@@ -162,14 +162,18 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				SessionScratchRoot: tc.Host.SessionScratchDir,
 				SessionOutputRoot:  tc.Host.SessionOutputDir,
 			})
-			return toolexecution.PathPreflightResult{
+			out := toolexecution.PathPreflightResult{
 				Authorized:         result.Authorized,
 				DenialCause:        result.DenialCause,
 				ApprovalResolvedBy: result.ApprovalResolvedBy,
 				DeniedRules:        result.DeniedRules,
 				UserGuidance:       result.UserGuidance,
 				ControlPlanePermit: result.ControlPlanePermit,
-			}, err
+			}
+			if result.Access != nil {
+				out.FileAccess = []pathgrant.Path{*result.Access}
+			}
+			return out, err
 		})
 		r.paths.SetSessionReadPathOverlay(writeRoot.SessionReadPaths)
 		r.paths.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, path string) (toolexecution.PathPreflightResult, error) {

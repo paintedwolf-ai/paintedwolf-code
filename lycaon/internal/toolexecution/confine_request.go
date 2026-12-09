@@ -20,6 +20,8 @@ type PathPreflightResult struct {
 	DeniedRules        []hitl.ApprovalRuleMatch
 	UserGuidance       string
 	ControlPlanePermit *confine.ControlPlanePermit
+	// FileAccess is exact authority the review approved for this call only.
+	FileAccess []pathgrant.Path
 }
 
 // SessionWriteRootOverlay returns the session tree’s approved write paths.

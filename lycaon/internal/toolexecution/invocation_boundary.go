@@ -353,7 +353,7 @@ func (e *Executor) applyPreInvokePolicy(
 	// reason the stage cites to have been on that card.
 	if approvedByTool, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(map[string]preInvokeToolPolicyApproved); ok {
 		var final *hitl.CheckpointResponse
-		var fileAccess []pathgrant.Path
+		fileAccess := slices.Clone(tc.Files.ApprovedFileAccess)
 		for _, key := range slices.Sorted(maps.Keys(approvedByTool)) {
 			preApproved := approvedByTool[key]
 			if !hitl.CheckpointAuthorizes(preApproved.final) || preApproved.approval == nil {
@@ -421,7 +421,7 @@ func (e *Executor) applyPreInvokePolicy(
 		if reviewedApproval == nil {
 			break
 		}
-		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), reviewedApproval.FileAccess...)
+		tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), reviewedApproval.FileAccess...)
 		if e.Boundary.pathGrantsSource != nil {
 			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
 		}

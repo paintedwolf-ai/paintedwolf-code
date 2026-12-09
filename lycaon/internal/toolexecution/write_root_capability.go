@@ -119,6 +119,7 @@ func (e *Boundary) reviewWriteRoot(ctx context.Context, tool string, args map[st
 	if res.ControlPlanePermit != nil {
 		tc.Files.ControlPlanePermits = append(slices.Clone(tc.Files.ControlPlanePermits), res.ControlPlanePermit)
 	}
+	tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), res.FileAccess...)
 	return nil
 }
 

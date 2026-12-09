@@ -122,3 +122,26 @@ func TestRedirectReviewKeepsExactWriteGrantThroughSpawn(t *testing.T) {
 		t.Fatal("sibling must request independent authority")
 	}
 }
+
+func TestRedirectReviewCarriesSingleUseApprovalIntoSpawn(t *testing.T) {
+	parent := pathgrant.Canonical(t.TempDir())
+	target := filepath.Join(parent, "result")
+	e := NewExecutor(nil, nil, "")
+	e.Boundary.SetPathGrantsSource(func(string, string) []pathgrant.Path { return nil })
+	e.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
+		return PathPreflightResult{
+			Authorized: true,
+			FileAccess: []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}},
+		}, nil
+	})
+	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", pathgrant.Subject{Path: target, Access: pathgrant.AccessWrite})
+	testutil.FailErr(t, "review single-use write", err)
+	req, reject := tools.ConfineRequestForSpawn(t.Context(), tc, nil)
+	if reject != nil || !slices.Equal(req.GrantedWriteFiles, []string{target}) {
+		t.Fatalf("spawn files=%v reject=%+v", req.GrantedWriteFiles, reject)
+	}
+	tc.BeginInvocation()
+	if req, _ := tools.ConfineRequestForSpawn(t.Context(), tc, nil); len(req.GrantedWriteFiles) != 0 {
+		t.Fatalf("next call inherited single-use write: %v", req.GrantedWriteFiles)
+	}
+}
