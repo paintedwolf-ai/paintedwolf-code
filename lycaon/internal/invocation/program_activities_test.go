@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -13,20 +12,7 @@ import (
 
 func activityFixture(id, parent, operation, command string, start int) activityInput {
 	zero := 0
-	return activityInput{operation: operation, pipeline: parent != "root", arguments: map[string]any{}, receipt: api.CommandExecutionReceipt{ID: id, NodeID: id, ParentExecutionID: parent, NativeCommand: command, Command: command, Owner: fixtureOwner(operation, command), State: "completed", StatusCode: &zero, Lifecycle: "read_only", EffectClasses: []string{"read_only"}}, span: api.CommandActivitySpan{SourceRef: "source", StartByte: start, EndByte: start + 3}}
-}
-
-// fixtureOwner is the manifest owner a native tool execution without a
-// catalog command records.
-func fixtureOwner(operation, command string) string {
-	if command != "" {
-		return ""
-	}
-	manifest, err := nativemanifest.Load()
-	if err != nil {
-		panic(err)
-	}
-	return manifest.Owner[operation]
+	return activityInput{operation: operation, pipeline: parent != "root", arguments: map[string]any{}, receipt: api.CommandExecutionReceipt{ID: id, NodeID: id, ParentExecutionID: parent, NativeCommand: command, Command: command, State: "completed", StatusCode: &zero, Lifecycle: "read_only", EffectClasses: []string{"read_only"}}, span: api.CommandActivitySpan{SourceRef: "source", StartByte: start, EndByte: start + 3}}
 }
 
 func activityGroups(inputs ...activityInput) []activityGroup {
