@@ -10,7 +10,7 @@ import { registerOpenFilesSurfaceSink } from "../../platform/navigation/open-fil
 import { stubClient } from "../../test/client-fixture.ts";
 import type { BoardView, GitMutationResult, GitRepoEntry, GitReposView, GitStatusSummary, Project } from "../../api/types.ts";
 import { clearRepoWorktreePick, pickRepoWorktree } from "../git/git-worktree-inspection.ts";
-import { loadWorktreeInventory, resetWorktreeInventoryForTests, worktreeInventoryView } from "../git/worktree-inventory.ts";
+import { createWorktreeChoiceScope, loadWorktreeInventory, resetWorktreeInventoryForTests, worktreeInventoryView } from "../git/worktree-inventory.ts";
 import { WORKTREE_INVENTORY_SHAPES, catalogDefault, catalogSession } from "../../test/worktree-catalog.ts";
 import type { createProjectsStore } from "../../store/projects-store.ts";
 
