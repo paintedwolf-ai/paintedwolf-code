@@ -252,3 +252,23 @@ func TestProfileSearchCardinalityReadsResultObjects(t *testing.T) {
 		t.Fatalf("search = %+v", p.Search)
 	}
 }
+
+// The table reports each search count the profile holds.
+func TestRenderTableFollowsSearchCounts(t *testing.T) {
+	render := func(p toolusage.Profile) string {
+		var b strings.Builder
+		p.RenderTable(&b)
+		return b.String()
+	}
+	base := toolusage.Profile{}
+	for _, bump := range []func(*toolusage.Profile){
+		func(p *toolusage.Profile) { p.Search.GrepCalls++ },
+		func(p *toolusage.Profile) { p.Search.FindCalls++ },
+	} {
+		changed := base
+		bump(&changed)
+		if render(changed) == render(base) {
+			t.Errorf("table ignores a search count: %+v", changed.Search)
+		}
+	}
+}
