@@ -93,7 +93,7 @@ def backstop_seconds(name):
 def catalog():
     value = json.loads(CATALOG.read_text())
     if set(value) != {"groups", "go", "tasks", "private", "selection", "resources", "environment", "ci",
-                      "capacity", "fuzz", "provisions", "not_run", "den_shell"}:
+                      "ready_drift", "capacity", "fuzz", "provisions", "not_run", "den_shell"}:
         raise ValueError("invalid verification catalog")
     if not isinstance(value["den_shell"], list) or not all(isinstance(name, str) and name for name in value["den_shell"]):
         raise ValueError("den_shell lists the targets that launch the Den shell or its sidecar")
@@ -121,6 +121,7 @@ def catalog():
                 raise ValueError(f"verification {name} requires a nonempty command or stage list")
             if section == "groups" and not set(items).issubset(names):
                 raise ValueError(f"verification {name} references an undeclared stage")
+    valid_ready_drift(value["ready_drift"], names, value["groups"].get("check:drift", []))
     if not isinstance(value["private"], list) or not set(value["private"]).issubset(names):
         raise ValueError("private verification names must be declared")
     for name, recipe in value["go"].items():
@@ -166,6 +167,26 @@ def catalog():
                         or type(spec["workers"]) is int and spec["workers"] > 0)):
             raise ValueError(f"invalid resource recipe: {name}")
     return value
+
+
+def valid_ready_drift(drift, names, drift_group):
+    """Each entry runs a declared stage when a change reaches its generator package or input globs; every
+    generator check of the drift gate has one, so a new generator cannot skip the fast tier."""
+    if not isinstance(drift, dict):
+        raise ValueError("ready_drift maps each check to what it runs and the inputs that select it")
+    for name, entry in drift.items():
+        entry = entry if isinstance(entry, dict) else {"invalid": entry}
+        run, inputs, generator = entry.get("run"), entry.get("inputs"), entry.get("generator", "./")
+        if (set(entry) - {"run", "generator", "inputs"} or not isinstance(run, list) or not run
+                or not all(isinstance(item, str) and item for item in run) or run[0] not in names
+                or not isinstance(inputs, list) or not inputs
+                or not all(isinstance(item, str) and item for item in inputs)
+                or not isinstance(generator, str) or not generator.startswith("./")):
+            raise ValueError(f"ready_drift {name} needs a declared stage to run, input globs, and a ./ generator")
+    single = {entry["run"][0] for entry in drift.values() if len(entry["run"]) == 1}
+    missing = sorted(stage for stage in drift_group if stage.startswith("codegen:") and stage not in single)
+    if missing:
+        raise ValueError(f"ready_drift must select every generator check of check:drift: {', '.join(missing)}")
 
 
 def flag_value(arguments, index, target):
