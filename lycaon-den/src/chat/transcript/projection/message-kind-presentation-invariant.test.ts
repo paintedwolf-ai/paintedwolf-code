@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Message, MessageKind } from "../../../api/types.ts";
 import { MESSAGE_KIND_DEN_PRESENTATION, type MessageKindPresentation } from "../../../api/message-kinds.generated.ts";
+import { allMessageKinds } from "../../../api/enum-registries.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 import type { RawTranscriptItem } from "./transcript-item-model.ts";
 
@@ -41,9 +42,7 @@ function drawn(messages: Message[]): RawTranscriptItem[] {
 }
 
 describe("message kind presentation", () => {
-  const kinds = Object.keys(MESSAGE_KIND_DEN_PRESENTATION) as MessageKind[];
-
-  for (const kind of kinds) {
+  for (const kind of allMessageKinds()) {
     const presentation = MESSAGE_KIND_DEN_PRESENTATION[kind];
     it(`${kind} draws its declared ${presentation}`, () => {
       if (presentation === "hidden") {
