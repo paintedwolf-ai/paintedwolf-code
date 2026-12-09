@@ -259,7 +259,7 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 						ID:             "sum-damaged",
 						Role:           api.MessageRoleAssistant,
 						Content:        "damaged chunked continuation",
-						ContentParts:   []api.MessageContentPart{{Content: "damaged chunked continuation", Source: "compacted_chunk"}},
+						ContentParts:   []api.MessageContentPart{{Content: "damaged chunked continuation", Source: messageview.CompactedChunkSource}},
 						CompactedChunk: &api.CompactedChunkMeta{OriginalTokens: 2500, CompactedTokens: 200, Strategy: "truncate"},
 					},
 				},
