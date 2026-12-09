@@ -96,7 +96,7 @@ func TestMigrationActivationDefersSecondaryAuditWithoutLosingItsObligation(t *te
 			}
 			return err
 		}}
-	registry, err := migrations.New(second, []migrations.Published{{Baseline: first}}, []migrations.Step{step})
+	registry, err := migrations.New(second, []migrations.Released{{Baseline: first}}, []migrations.Step{step})
 	testutil.FailErr(t, "register activation route", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan activation route", err)

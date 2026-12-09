@@ -23,8 +23,8 @@ func TestReleasePreparationPublishesTheCandidateRevision(t *testing.T) {
 		wantReject                     bool
 	}{
 		{name: "first candidate", version: "1.0.0-rc.1", seed: "1.0.0-rc.1", baselines: "[" + first + "]", wantLedger: "[" + first + "," + record + "]"},
-		{name: "already published", version: "2.0.0-rc.2", seed: "2.0.0-rc.2", baselines: "[" + first + "," + record + "]", wantLedger: "[" + first + "," + record + "]"},
-		{name: "published with another shape", version: "2.0.0-rc.2", seed: "2.0.0-rc.2", wantReject: true,
+		{name: "already released", version: "2.0.0-rc.2", seed: "2.0.0-rc.2", baselines: "[" + first + "," + record + "]", wantLedger: "[" + first + "," + record + "]"},
+		{name: "released with another shape", version: "2.0.0-rc.2", seed: "2.0.0-rc.2", wantReject: true,
 			baselines: "[" + first + `,{"revision":2,"shape":"` + strings.Repeat("d", 64) + `"}]`},
 		{name: "wrong version", version: "1.0.0-rc.1", seed: "0.9.0", baselines: "[" + first + "]", wantReject: true},
 	} {
@@ -44,9 +44,9 @@ func TestReleasePreparationPublishesTheCandidateRevision(t *testing.T) {
 					t.Fatalf("rejected preparation left an output: %v", statErr)
 				}
 				got, readErr := os.ReadFile(ledger)
-				contractcheck.FailErr(t, "read published revisions", readErr)
+				contractcheck.FailErr(t, "read released revisions", readErr)
 				if string(got) != tc.baselines {
-					t.Fatal("rejected preparation changed the published revisions")
+					t.Fatal("rejected preparation changed the released revisions")
 				}
 				if _, statErr := os.Stat(candidate); statErr != nil {
 					t.Fatalf("rejected preparation removed the candidate fixture: %v", statErr)
@@ -57,14 +57,14 @@ func TestReleasePreparationPublishesTheCandidateRevision(t *testing.T) {
 				}
 				var got, want any
 				raw, readErr := os.ReadFile(ledger)
-				contractcheck.FailErr(t, "read published revisions", readErr)
-				contractcheck.FailErr(t, "decode published revisions", json.Unmarshal(raw, &got))
+				contractcheck.FailErr(t, "read released revisions", readErr)
+				contractcheck.FailErr(t, "decode released revisions", json.Unmarshal(raw, &got))
 				contractcheck.FailErr(t, "decode wanted revisions", json.Unmarshal([]byte(tc.wantLedger), &want))
 				if !reflect.DeepEqual(got, want) {
-					t.Fatalf("published revisions = %s, want %s", raw, tc.wantLedger)
+					t.Fatalf("released revisions = %s, want %s", raw, tc.wantLedger)
 				}
 				if _, statErr := os.Lstat(candidate); !os.IsNotExist(statErr) {
-					t.Fatalf("published revision kept its candidate fixture: %v", statErr)
+					t.Fatalf("released revision kept its candidate fixture: %v", statErr)
 				}
 				manifest := filepath.Join(destination, "MANIFEST.json")
 				before, readErr := os.ReadFile(manifest)
@@ -126,7 +126,7 @@ func (p releasePreparation) run(t *testing.T) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
-func releasePreparationFixture(t *testing.T, version, seedVersion, baselines, publication string) (releasePreparation, map[string][]byte) {
+func releasePreparationFixture(t *testing.T, version, seedVersion, baselines, record string) (releasePreparation, map[string][]byte) {
 	t.Helper()
 	root := t.TempDir()
 	paths := contractcheck.InstallArtifactPaths(t, root, t.TempDir())
@@ -134,7 +134,7 @@ func releasePreparationFixture(t *testing.T, version, seedVersion, baselines, pu
 		Revision int    `json:"revision"`
 		Shape    string `json:"shape"`
 	}
-	contractcheck.FailErr(t, "decode publication record", json.Unmarshal([]byte(publication), &identity))
+	contractcheck.FailErr(t, "decode release record", json.Unmarshal([]byte(record), &identity))
 	schemaLock, err := json.Marshal(map[string]int{"schema_version": identity.Revision})
 	contractcheck.FailErr(t, "encode schema lock", err)
 	inputs := map[string][]byte{
@@ -172,7 +172,7 @@ cp "$(dirname "$0")/../seed-manifest.json" "$output_dir/MANIFEST.json"
 	}
 	sidecar := filepath.Join(paths.Build, "lycaon-dev")
 	contractcheck.FailErr(t, "create build directory", os.MkdirAll(paths.Build, 0o700))
-	script := "#!/usr/bin/env bash\n[[ \"$*\" == \"diagnostics schema-publication\" ]] || exit 2\nprintf '%s\\n' '" + publication + "'\n"
+	script := "#!/usr/bin/env bash\n[[ \"$*\" == \"diagnostics schema-release-record\" ]] || exit 2\nprintf '%s\\n' '" + record + "'\n"
 	contractcheck.FailErr(t, "write engine fixture", os.WriteFile(sidecar, []byte(script), 0o700))
 	return releasePreparation{root: root, paths: paths}, inputs
 }

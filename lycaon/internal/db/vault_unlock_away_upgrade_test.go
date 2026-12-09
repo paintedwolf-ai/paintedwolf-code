@@ -18,7 +18,7 @@ func TestVaultUnlockAwayMigrationKeepsAuditsAndAdmitsAway(t *testing.T) {
 	testutil.FailErr(t, "open released store", err)
 	released, err := inspectSchema(t.Context(), source)
 	testutil.FailErr(t, "inspect released store", err)
-	if released != publishedBaseline(t, 4) {
+	if released != releasedBaseline(t, 4) {
 		t.Fatalf("released store is %+v, not the registered revision-4 source", released)
 	}
 	var project, person string

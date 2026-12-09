@@ -29,9 +29,9 @@ New source-ledger row identities use time-ordered UUIDs in the existing opaque s
 
 The main store persists sessions, messages, workflows, evidence, authorization history, project records, and other facts that users expect to survive an application update.
 
-`schema.sql` is the current fresh-install target at `SchemaVersion` (`internal/db`). Released revisions cannot be redefined, and development shapes have no reader or conversion. Only stores written by a released build are upgrade sources; preview builds that preceded 1.0.0 are not released baselines. Startup refuses any other store's unknown shape into recovery without opening a writer.
+`schema.sql` is the current fresh-install target at `SchemaVersion` (`internal/db`). Released revisions cannot be redefined, and development shapes have no reader or conversion. Only the revisions [`released-baselines.json`](#schema-changes) lists are upgrade sources. Startup refuses any other store's unknown shape into recovery without opening a writer.
 
-The upgrade corpus records the shape each release ships in an immutable versioned fixture with an archive, semantic expectations, and checksums. The unpublished current revision has one editable fixture, `lycaon/testdata/upgrade-corpus/candidate/`. `./task release:preflight -- --require-corpus` verifies the release's exact baseline, both database payloads, and archive integrity; a matching product version alone is insufficient. A later step may drop a released table or column only through `migrations.DropReleased` with a registered rebuild, and the contract suite requires a released fixture to hold those rows. In-flight scratch that settlement or startup recovery already clears is registered as a discard instead, stating why no reader needs the rows; the contract suite then requires every released fixture that has the table to lose it on upgrade. Seed rows into tables a future step might retire while seeding the candidate, when their own write paths still exist.
+The upgrade corpus records the shape each release ships in an immutable versioned fixture with an archive, semantic expectations, and checksums. The unreleased current revision has one editable fixture, `lycaon/testdata/upgrade-corpus/candidate/`. `./task release:preflight -- --require-corpus` verifies the release's exact baseline, both database payloads, and archive integrity; a matching product version alone is insufficient. A later step may drop a released table or column only through `migrations.DropReleased` with a registered rebuild, and the contract suite requires a released fixture to hold those rows. In-flight scratch that settlement or startup recovery already clears is registered as a discard instead, stating why no reader needs the rows; the contract suite then requires every released fixture that has the table to lose it on upgrade. Seed rows into tables a future step might retire while seeding the candidate, when their own write paths still exist.
 
 The directory-identity migration replaces the flat current-path projection with directory relationships and entry names. It preserves immutable source versions, effects, saved pins, their ordinal and Git boundaries, and lifecycle recovery. The former `source_checkpoint_entries` table was a redundant derived projection with no read consumer; migration retires it, while comparisons continue to resolve the preserved ordinal boundaries. It does not discard retained content or user-created pins.
 
@@ -41,7 +41,7 @@ The outside-namespace transformation in revision 5 rebuilds `project_roots` to a
 
 ### Schema changes
 
-`internal/db/released-baselines.json` is the only record of publication. It lists exactly the schema revisions some published build, preview or stable, holds: each revision's shape and the ID and checksum of the step that reaches it. `./task upgrade:corpus:prepare` adds the current revision when it prepares a release, and nothing else adds to the list or infers publication from versions, tags or fixtures. Preparing a release seals its revision even if that release never ships, which costs only a later advance.
+`internal/db/released-baselines.json` is the only record of which schema revisions are released. It lists exactly the revisions some released build, preview or stable, holds: each revision's shape and the ID and checksum of the step that reaches it. `./task upgrade:corpus:prepare` adds the current revision when it prepares a release; nothing else adds to the list, and nothing infers a released revision from versions, tags or fixture names. Preparing a release seals its revision even if that release never ships, which costs only a later advance.
 
 To change `schema.sql`:
 
@@ -365,8 +365,8 @@ boundary: a failed later step cannot make that version safe to redefine. Drafts,
 cannot reset that baseline. Missing release history, mismatched source identity,
 unchanged pack versions with changed bytes, workflow version or archive violations,
 insufficient extension API declarations, and corpus mismatches block publication.
-Published preview database revisions remain supported upgrade sources even though
-they do not become the stable compatibility baseline.
+Preview releases' database revisions are listed like any other and remain upgrade
+sources even though they do not become the stable compatibility baseline.
 
 The first release stages check channel progression, packaging versions, release notes,
 and static corpus integrity before native setup or application builds. When publishing,

@@ -144,7 +144,8 @@ def released_corpus(root, versions, source_root=None, baselines=None):
         metadata, _ = checked_archive(fixture)
         if metadata["app_version"] != version:
             raise ValueError("published corpus version differs: " + version)
-        if baselines is not None and metadata["schema_identity"] not in baselines:
+        if baselines is not None and metadata["schema_identity"] not in (
+                {"revision": entry["revision"], "shape": entry["shape"]} for entry in baselines):
             raise ValueError("published corpus schema has no retained baseline: " + version)
         if source_root is not None:
             rel = "lycaon/testdata/upgrade-corpus/" + version
