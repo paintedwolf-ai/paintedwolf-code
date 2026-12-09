@@ -491,7 +491,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(subtrees, ""), literalMatches(literals, "")...)})
 		allow = append(allow, subtrees...)
 		if c.CredentialStore {
-			storeRoots, keychains := linuxCredentialStoreReadRoots(), darwinLoginKeychainLiterals()
+			storeRoots, keychains := credentialStoreReadRoots(), darwinLoginKeychainLiterals()
 			rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(storeRoots, ""), literalMatches(keychains, "")...)})
 			allow = mergeSortedStrings(allow, storeRoots)
 			literals = mergeSortedStrings(literals, keychains)

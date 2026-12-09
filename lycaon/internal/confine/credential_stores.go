@@ -61,33 +61,44 @@ func KeyMaterialWritePaths() []string { return keyMaterialPathsResolved() }
 // an exception. CLI credential files outside this floor stay readable.
 func KeyMaterialReadDenyPaths() []string { return keyMaterialPathsResolved() }
 
-var osCredentialStoreRelDirs = []string{
-	filepath.Join("Library", "Keychains"),
-	filepath.Join(".local", "share", "keyrings"),
-	filepath.Join(".local", "share", "kwalletd"),
-	filepath.Join("AppData", "Roaming", "Microsoft", "Credentials"),
-	filepath.Join("AppData", "Local", "Microsoft", "Credentials"),
-	filepath.Join("AppData", "Local", "Microsoft", "Vault"),
+// OSCredentialStores are the key-material paths the operating system's
+// credential stores occupy; Readable are the store directories a credential
+// store grant opens for reading as a whole.
+type OSCredentialStores struct {
+	Paths    []string
+	Readable []string
+}
+
+// osCredentialStoresSource supplies the key-material pack's declared OS
+// credential stores. With none installed, every key-material path stays on the
+// key-material floor and a credential store grant opens no directory.
+var osCredentialStoresSource atomic.Pointer[func() OSCredentialStores]
+
+// SetOSCredentialStoresSource installs the pack-declared OS credential stores
+// and returns the source it replaced.
+func SetOSCredentialStoresSource(fn func() OSCredentialStores) (previous func() OSCredentialStores) {
+	var next *func() OSCredentialStores
+	if fn != nil {
+		next = &fn
+	}
+	if old := osCredentialStoresSource.Swap(next); old != nil {
+		return *old
+	}
+	return nil
+}
+
+func declaredOSCredentialStores() OSCredentialStores {
+	fn := osCredentialStoresSource.Load()
+	if fn == nil {
+		return OSCredentialStores{}
+	}
+	return (*fn)()
 }
 
 // OSCredentialStoreReadDenyPaths returns the resolved OS credential store paths
 // within the catalogued key-material read floor.
 func OSCredentialStoreReadDenyPaths() []string {
-	var raw []string
-	for _, p := range catalogedKeyMaterialPaths() {
-		rel := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(p), "~/"), "/")
-		if rel == "" || strings.HasPrefix(rel, "/") {
-			continue
-		}
-		cleanRel := filepath.Clean(rel)
-		for _, storeRel := range osCredentialStoreRelDirs {
-			if cleanRel == storeRel {
-				raw = append(raw, p)
-				break
-			}
-		}
-	}
-	return resolveEach(expandHomePaths(raw))
+	return resolveEach(expandHomePaths(declaredOSCredentialStores().Paths))
 }
 
 func isOSCredentialStoreDenyPath(p string) bool {
@@ -158,11 +169,6 @@ var darwinLoginKeychainFiles = []string{
 	"login.keychain",
 }
 
-var linuxCredentialStoreRelDirs = []string{
-	filepath.Join(".local", "share", "keyrings"),
-	filepath.Join(".local", "share", "kwalletd"),
-}
-
 // darwinLoginKeychainLiterals returns the exact login keychain database paths
 // admitted read-only when CredentialStore is granted.
 func darwinLoginKeychainLiterals() []string {
@@ -215,18 +221,9 @@ func darwinLoginKeychainMetadataDirs() []string {
 	return out
 }
 
-// linuxCredentialStoreReadRoots returns the Secret Service and KWallet store
+// credentialStoreReadRoots returns the declared readable OS credential store
 // directories admitted read-only when CredentialStore is granted.
-func linuxCredentialStoreReadRoots() []string {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return nil
-	}
-	shareLexical := filepath.Clean(filepath.Join(home, ".local", "share"))
-	shareCanonical := fspath.CanonicalPath(shareLexical)
-	if shareCanonical == "" {
-		shareCanonical = shareLexical
-	}
+func credentialStoreReadRoots() []string {
 	controlRoots := controlPlaneReadDenyRootsResolved()
 	seen := map[string]bool{}
 	var out []string
@@ -243,10 +240,12 @@ func linuxCredentialStoreReadRoots() []string {
 		seen[p] = true
 		out = append(out, p)
 	}
-	for _, rel := range linuxCredentialStoreRelDirs {
-		base := filepath.Base(rel)
-		expectedCanonical := filepath.Join(shareCanonical, base)
-		lexical := filepath.Clean(filepath.Join(home, rel))
+	for _, lexical := range expandHomePaths(declaredOSCredentialStores().Readable) {
+		parent := fspath.CanonicalPath(filepath.Dir(lexical))
+		if parent == "" {
+			parent = filepath.Dir(lexical)
+		}
+		expectedCanonical := filepath.Join(parent, filepath.Base(lexical))
 		resolved := fspath.CanonicalPath(lexical)
 		if resolved == "" {
 			resolved = expectedCanonical

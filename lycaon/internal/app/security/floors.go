@@ -22,6 +22,12 @@ func (b *Detections) installKeyMaterial() error {
 		return fmt.Errorf("key material catalogue: %w", err)
 	}
 	confine.SetKeyMaterialPathsSource(func() []string { return paths })
+	stores, err := detectionpack.BundledOSCredentialStores()
+	if err != nil {
+		return fmt.Errorf("key material catalogue: %w", err)
+	}
+	declared := confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}
+	confine.SetOSCredentialStoresSource(func() confine.OSCredentialStores { return declared })
 	return nil
 }
 

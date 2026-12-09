@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -42,6 +43,13 @@ var keyMaterialTestFloor = []string{
 
 func TestMain(m *testing.M) {
 	confine.SetKeyMaterialPathsSource(func() []string { return keyMaterialTestFloor })
+	stores, err := detectionpack.BundledOSCredentialStores()
+	if err != nil {
+		panic(err)
+	}
+	confine.SetOSCredentialStoresSource(func() confine.OSCredentialStores {
+		return confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}
+	})
 	code := m.Run()
 	confine.StopRefusalWatch()
 	os.Exit(code)

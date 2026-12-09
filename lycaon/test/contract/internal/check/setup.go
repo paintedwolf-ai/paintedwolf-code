@@ -17,6 +17,12 @@ func Setup() {
 		panic(err)
 	}
 	confine.SetKeyMaterialPathsSource(func() []string { return keyPaths })
+	stores, err := detectionpack.BundledOSCredentialStores()
+	if err != nil {
+		panic(err)
+	}
+	declared := confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}
+	confine.SetOSCredentialStoresSource(func() confine.OSCredentialStores { return declared })
 	credentialPaths, err := detectionpack.BundledCredentialStorePaths()
 	if err != nil {
 		panic(err)
