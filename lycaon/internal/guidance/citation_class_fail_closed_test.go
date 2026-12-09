@@ -36,8 +36,10 @@ func TestDraftCitationOutcomeFollowsDeclaredClass(t *testing.T) {
 func TestWorkerCitationOffendersFollowDeclaredClass(t *testing.T) {
 	finding := WorkerFindingInput{Path: "a.go", Line: 3}
 	for _, class := range citationClassesWithUnknown() {
-		_, notObserved, unverifiable, survey := sortCloseoutFindingOutcomes([]WorkerFindingInput{finding},
-			func(WorkerFindingInput) closeoutFindingOutcome { return closeoutFindingOutcome{class: class, offender: "a.go:3"} })
+		classify := func(WorkerFindingInput) closeoutFindingOutcome {
+			return closeoutFindingOutcome{class: class, offender: "a.go:3"}
+		}
+		_, notObserved, unverifiable, survey := sortCloseoutFindingOutcomes([]WorkerFindingInput{finding}, classify)
 		offenders := len(notObserved) + len(unverifiable) + len(survey)
 		silent := class == closeoutCitationGrounded || class == closeoutCitationEmpty
 		if (offenders == 0) != silent {
@@ -55,8 +57,8 @@ func TestRefusedCitationWithoutOffenderNamesTheCitation(t *testing.T) {
 		if draft.Outcome == CitationUnverifiable && draft.Offender != "token" {
 			t.Errorf("class %d: draft offender %q", class, draft.Offender)
 		}
-		_, _, unverifiable, _ := sortCloseoutFindingOutcomes([]WorkerFindingInput{finding},
-			func(WorkerFindingInput) closeoutFindingOutcome { return closeoutFindingOutcome{class: class} })
+		classify := func(WorkerFindingInput) closeoutFindingOutcome { return closeoutFindingOutcome{class: class} }
+		_, _, unverifiable, _ := sortCloseoutFindingOutcomes([]WorkerFindingInput{finding}, classify)
 		for _, offender := range unverifiable {
 			if offender != formatFindingOffender(finding) {
 				t.Errorf("class %d: worker offender %q", class, offender)

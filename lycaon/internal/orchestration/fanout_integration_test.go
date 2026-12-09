@@ -23,8 +23,8 @@ import (
 
 func fanOutSpec(subtasks ...string) orchestration.TopologySpec {
 	return orchestration.TopologySpec{
-		Pattern: orchestration.TopologyFanOut,
-		Task:    "fan out task",
+		Pattern:       orchestration.TopologyFanOut,
+		Task:          "fan out task",
 		WorkspaceMode: orchestration.WorkspaceShared,
 		FanOut: &orchestration.FanOutSpec{
 			ProfileID:   orchestration.ProfilePathExplorer,

@@ -15,7 +15,6 @@ type topologyFile struct {
 	Task          string          `yaml:"task"`
 	Criterion     string          `yaml:"criterion"`
 	IterationCap  int             `yaml:"iteration_cap"`
-	// WorkspaceMode omitted is DefaultWorkspaceMode.
 	WorkspaceMode WorkspaceMode   `yaml:"workspace_mode"`
 	BudgetUSD     *float64        `yaml:"budget_usd"`
 	Supervisor    *supervisorYAML `yaml:"supervisor"`
