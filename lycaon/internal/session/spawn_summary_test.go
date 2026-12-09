@@ -132,6 +132,29 @@ func TestAppendWorkerSummaryWithoutReportRaisesReportMissing(t *testing.T) {
 	}
 }
 
+func TestAppendWorkerSummaryRefusesAnUndeclaredStatus(t *testing.T) {
+	ctx := context.Background()
+	store := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session in store", err)
+	child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create child", err)
+	for _, status := range []string{"", "unrecognized"} {
+		if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+			Status: status, Summary: "The worker wrote text.",
+			JobID: "job-undeclared", ChildSessionID: child.ID, AgentType: "implementer",
+		}); err == nil {
+			t.Fatalf("status %q was accepted", status)
+		}
+	}
+	msgs, err := store.Transcript.GetMessages(ctx, parent.ID)
+	testutil.FailErr(t, "store.GetMessages failed", err)
+	if len(msgs) != 0 {
+		t.Fatalf("refused summaries wrote %d messages", len(msgs))
+	}
+}
+
 func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 	ctx := context.Background()
 	database := testdbfixture.Open(t, "session-workers.db")
