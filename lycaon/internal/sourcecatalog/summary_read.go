@@ -401,7 +401,7 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 		}
 		sum := sha256.Sum256([]byte(summarySchema + "\x00" + key))
 		file := filepath.Join(dir, hex.EncodeToString(sum[:])+treeFileSuffix)
-		if gate := c.gateLocked(root.Path, file); gate != nil {
+		if gate := c.gates.covering(root.Path, file); gate != nil {
 			return nil, storeAdmission{gate: gate}, nil
 		}
 		s := &summaryStore{

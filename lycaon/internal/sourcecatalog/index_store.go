@@ -224,7 +224,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	structureSum := sha256.Sum256([]byte(structuralFormat + "\x00" + rangePageFormat + "\x00" + root.Path + "\x00" + policyIdentity))
 	file := filepath.Join(dir, hex.EncodeToString(sum[:])+treeFileSuffix)
 	structureFile := filepath.Join(dir, hex.EncodeToString(structureSum[:])+structuralFileSuffix)
-	if gate := c.gateLocked(root.Path, file, structureFile); gate != nil {
+	if gate := c.gates.covering(root.Path, file, structureFile); gate != nil {
 		return nil, storeAdmission{gate: gate}, nil
 	}
 	s := &indexStore{stores: c, structureFile: structureFile, storeCore: storeCore{

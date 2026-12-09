@@ -549,7 +549,7 @@ type TreeStores struct {
 	fenced        map[rootBinding]int
 	// gates hold new stores back while lifecycle work does its file I/O
 	// outside the tree locks. Guarded by treeLifecycle.
-	gates           map[*treeGate]struct{}
+	gates           treeGates
 	broker          *backgroundwork.Broker
 	Directories     *Directories
 	scopesMu        sync.RWMutex

@@ -288,13 +288,16 @@ func (s *storeCore) readTx(ctx context.Context, status TreeStatus) (*sql.DB, *sq
 func openStore(ctx context.Context, s projectionStore, wait time.Duration, broker *backgroundwork.Broker) (TreeStatus, error) {
 	core := s.core()
 	workcount.LockCounted(ctx, &core.mu)
-	if core.retired {
-		core.mu.Unlock()
-		return TreeStatus{}, pagedview.ErrExpired
-	}
 	// The first opener reads the store's file with the store unlocked; others
 	// see it warming, or wait for the read when they asked to wait.
-	for core.status.State == "" {
+	for {
+		if core.retired {
+			core.mu.Unlock()
+			return TreeStatus{}, pagedview.ErrExpired
+		}
+		if core.status.State != "" {
+			break
+		}
 		if core.loading == nil {
 			loading := make(chan struct{})
 			core.loading = loading
@@ -324,10 +327,6 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 		case <-loading:
 		}
 		core.mu.Lock()
-		if core.retired {
-			core.mu.Unlock()
-			return TreeStatus{}, pagedview.ErrExpired
-		}
 	}
 	epoch := repochange.CurrentEpoch(core.root.Path)
 	touch := func() {}

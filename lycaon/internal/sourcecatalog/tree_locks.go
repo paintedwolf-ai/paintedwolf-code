@@ -186,22 +186,38 @@ func (g *treeGate) covers(rootPath string, files ...string) bool {
 	return false
 }
 
+// treeGates is the lifecycle work in progress, guarded by treeLifecycle.
+type treeGates map[*treeGate]struct{}
+
+// covering returns a gate a new store for rootPath and files waits behind.
+func (g treeGates) covering(rootPath string, files ...string) *treeGate {
+	for gate := range g {
+		if gate.covers(rootPath, files...) {
+			return gate
+		}
+	}
+	return nil
+}
+
+func (g treeGates) overlapping(next *treeGate) *treeGate {
+	for gate := range g {
+		if gate.root == "" || next.root == "" || gate.root == next.root {
+			return gate
+		}
+	}
+	return nil
+}
+
 // lockGate waits out overlapping lifecycle work, registers gate, and returns
 // with treeLifecycle held for writing; the caller unlocks it before its I/O.
 func (c *TreeStores) lockGate(ctx context.Context, gate *treeGate) error {
 	gate.done = make(chan struct{})
 	for {
 		c.treeLifecycle.Lock()
-		var overlapping *treeGate
-		for other := range c.gates {
-			if other.root == "" || gate.root == "" || other.root == gate.root {
-				overlapping = other
-				break
-			}
-		}
+		overlapping := c.gates.overlapping(gate)
 		if overlapping == nil {
 			if c.gates == nil {
-				c.gates = make(map[*treeGate]struct{})
+				c.gates = treeGates{}
 			}
 			c.gates[gate] = struct{}{}
 			return nil
@@ -218,17 +234,6 @@ func (c *TreeStores) closeGate(gate *treeGate) {
 	delete(c.gates, gate)
 	c.treeLifecycle.Unlock()
 	close(gate.done)
-}
-
-// gateLocked runs with treeLifecycle held and returns a gate a new store
-// for rootPath and files must wait behind, if any.
-func (c *TreeStores) gateLocked(rootPath string, files ...string) *treeGate {
-	for gate := range c.gates {
-		if gate.covers(rootPath, files...) {
-			return gate
-		}
-	}
-	return nil
 }
 
 // waitGate waits for lifecycle work a new store must not overlap; the wait
