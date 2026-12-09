@@ -131,7 +131,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"session_mode":                        gc.Session.SessionMode,
 		"ask_worker_writes":                   gc.Workers.AskWorkerWrites,
 		"surface":                             gc.Session.Surface,
-		"surface_execution_mode":              surfacecatalog.ExecutionMode(gc.Session.Surface),
+		"surface_execution_mode":              surfaceExecutionMode(gc.Session.Surface),
 		"session_role":                        gc.Session.Role,
 		"scratch_available":                   gc.Session.ScratchAvailable,
 		"workers_idle":                        gc.Workers.WorkersIdle,
@@ -391,4 +391,14 @@ func strList(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// surfaceExecutionMode is the execution-mode family a coordinator surface
+// declares. The surface fact also carries anchor-plane surfaces such as the
+// worker surface, which are not coordinator surfaces and have no family.
+func surfaceExecutionMode(surface string) string {
+	if !surfacecatalog.Declares(surface) {
+		return ""
+	}
+	return surfacecatalog.ExecutionMode(surface)
 }

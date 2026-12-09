@@ -229,6 +229,16 @@ func ExecutionMode(surfaceID string) string {
 	return row.ExecutionMode
 }
 
+// Declares reports whether surfaceID is a coordinator surface in this catalog.
+func Declares(surfaceID string) bool {
+	catalog, err := Load()
+	if err != nil {
+		panic(fmt.Sprintf("coordinator surfaces: %v", err))
+	}
+	_, err = catalog.Surface(surfaceID)
+	return err == nil
+}
+
 // CommandEffects resolves the command effects declared for surfaceID.
 func (c Catalog) CommandEffects(surfaceID string) (toolcontract.CommandEffects, error) {
 	surf, err := c.Surface(surfaceID)
