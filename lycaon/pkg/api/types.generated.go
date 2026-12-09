@@ -5359,9 +5359,8 @@ type PendingFeedback struct {
 	// Route key and stable identity for the pending input.
 	PhaseID string `json:"phase_id"`
 	// Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
-	Prompt string `json:"prompt"`
-	// Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
-	ResponseType string `json:"response_type,omitempty"`
+	Prompt       string               `json:"prompt"`
+	ResponseType FeedbackResponseType `json:"response_type,omitempty"`
 	// Choice options for single_choice/multi_choice asks.
 	Options []string `json:"options,omitempty"`
 	// Whether a free-text answer outside options is accepted (choice asks).

@@ -21,7 +21,7 @@ type AskUserAnswerBody struct {
 	Choices  []string `json:"choices,omitempty"`
 	// OffMenu marks a choice outside the offered options.
 	OffMenu      bool   `json:"off_menu,omitempty"`
-	ResponseType string `json:"response_type,omitempty"`
+	ResponseType api.FeedbackResponseType `json:"response_type,omitempty"`
 	Purpose      string `json:"purpose,omitempty"`
 	ResolvedBy   string `json:"resolved_by"`
 	AnsweredAt   string `json:"answered_at,omitempty"`
@@ -34,7 +34,7 @@ func (m *Cards) PersistCoordinatorAskAnswer(ctx context.Context, sessionID strin
 	}
 	body := AskUserAnswerBody{
 		Status: "answered", PhaseID: ask.ID, Response: ask.Response, Variable: ask.SecretVariable,
-		Choices: append([]string(nil), ask.Choices...), ResponseType: string(ask.AnswerType),
+		Choices: append([]string(nil), ask.Choices...), ResponseType: ask.AnswerType,
 		Purpose: ask.Purpose, ResolvedBy: ask.ResolvedBy,
 	}
 	if ask.SecretVariable != "" {

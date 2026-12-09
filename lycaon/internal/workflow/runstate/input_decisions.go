@@ -28,14 +28,14 @@ func PendingFeedbackFromVars(vars map[string]any) (api.PendingFeedback, bool) {
 		return api.PendingFeedback{
 			PhaseID:      phaseID,
 			Prompt:       prompt,
-			ResponseType: string(api.FeedbackResponseText),
+			ResponseType: api.FeedbackResponseText,
 		}, true
 	}
 	if phaseID, prompt, ok := PendingDecisionPhase(vars); ok {
 		out := api.PendingFeedback{
 			PhaseID:      phaseID,
 			Prompt:       prompt,
-			ResponseType: string(api.FeedbackResponseSingleChoice),
+			ResponseType: api.FeedbackResponseSingleChoice,
 		}
 		return out, true
 	}

@@ -179,8 +179,8 @@ func (o *scriptedOperator) answerQuestion(ctx context.Context, feedback *Feedbac
 	if feedback.Secret != nil {
 		return interactionExhausted{}
 	}
-	choice := feedback.ResponseType == string(wire.FeedbackResponseSingleChoice) || feedback.ResponseType == string(wire.FeedbackResponseMultiChoice)
-	if !choice && feedback.ResponseType != "" && feedback.ResponseType != string(wire.FeedbackResponseText) {
+	choice := feedback.ResponseType.IsChoice()
+	if !choice && feedback.ResponseType != "" && feedback.ResponseType != wire.FeedbackResponseText {
 		return interactionExhausted{}
 	}
 	if o.interventions >= o.policy.MaxInterventions {

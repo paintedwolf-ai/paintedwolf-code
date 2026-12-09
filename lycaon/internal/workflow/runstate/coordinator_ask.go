@@ -144,7 +144,7 @@ func PendingCoordinatorAskAPI(vars map[string]any) (api.PendingFeedback, bool) {
 		return api.PendingFeedback{}, false
 	}
 	return api.PendingFeedback{
-		PhaseID: ask.ID, Prompt: ask.Prompt, ResponseType: string(ask.ResponseType),
+		PhaseID: ask.ID, Prompt: ask.Prompt, ResponseType: ask.ResponseType,
 		Options: append([]string(nil), ask.Options...), AllowOther: ask.AllowOther,
 		ArtifactID: ask.ArtifactID, ArtifactIDs: append([]string(nil), ask.ArtifactIDs...), Purpose: ask.Purpose,
 		Secret:         SecretInputMeta(ask.Secret),
