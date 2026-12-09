@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -315,8 +316,8 @@ func TestRegistryListDiscoversConfiguredGeminiProvider(t *testing.T) {
 	}
 }
 
-// Rebuilding the registry and listing providers serve a stale listing without
-// waiting on its refresh; one detached refresh replaces it.
+// Rebuilding the registry and listing providers serve an aged failed listing
+// without waiting on its retry; one detached refresh replaces it.
 func TestProviderWritesAndListingsDoNotWaitOnStaleListings(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -334,34 +335,27 @@ func TestProviderWritesAndListingsDoNotWaitOnStaleListings(t *testing.T) {
 	testutil.FailErr(t, "build registry", err)
 	entry, _ := catalog.Get("local")
 	key := discoveryCacheKey(entry.ID, providerprofile.OpenAI(), entry.BaseURL, "")
-	cached, fresh, cacheErr := reg.discovery.Get(key)
-	testutil.FailErr(t, "read initial listing", cacheErr)
-	if !fresh || calls.Load() != 1 {
-		t.Fatalf("initial listing fresh=%v after %d fetches", fresh, calls.Load())
+	if calls.Load() != 1 {
+		t.Fatalf("building the registry fetched %d listings, want 1", calls.Load())
 	}
 	testutil.FailErr(t, "close initial discovery", reg.discovery.Close(t.Context()))
 	now := time.Now()
 	reg.discovery = discovery.NewCache(func() time.Time { return now }, lastingDiscovery)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", reg.discovery.Close(context.Background())) })
-	reg.discovery.Put(key, cached, nil)
-	now = now.Add(2 * discovery.CacheTTL)
+	reg.discovery.Put(key, nil, errors.New("endpoint unavailable"))
+	now = now.Add(time.Hour)
 
 	ctx := workcount.Operation(t.Context(), "stale-listing-test")
 	waits := workcount.For("blocking_waits")
-	waitKey := "stale-listing-test." + string(workcount.WaitDiscoveryFetch)
 	testutil.FailErr(t, "rebuild", reg.rebuild(ctx))
-	listed := reg.List(ctx)
-	if got := waits.Count(waitKey); got != 0 {
-		t.Fatalf("a rebuild and a listing waited %d times on a stale listing", got)
-	}
-	if len(listed) == 0 || len(listed[0].Models) == 0 {
-		t.Fatalf("listing dropped the stale models: %+v", listed)
+	reg.List(ctx)
+	if got := waits.Count("stale-listing-test." + string(workcount.WaitDiscoveryFetch)); got != 0 {
+		t.Fatalf("a rebuild and a listing waited %d times on an aged listing", got)
 	}
 	// The refresh is in flight or done: joining it reads its result.
-	if _, err := reg.discovery.Load(t.Context(), key, nil); err != nil {
-		t.Fatalf("join the refresh: %v", err)
-	}
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("stale listing refreshed by %d fetches, want one", got-1)
+	models, err := reg.discovery.Load(t.Context(), key, nil)
+	testutil.FailErr(t, "join the refresh", err)
+	if got := calls.Load(); got != 2 || len(models) != 1 {
+		t.Fatalf("aged listing refreshed by %d fetches to %+v, want one fetch of one model", got-1, models)
 	}
 }
