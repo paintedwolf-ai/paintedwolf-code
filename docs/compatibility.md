@@ -27,11 +27,11 @@ Classification follows the artifact, not the package. A database row can point t
 
 The main store persists sessions, messages, workflows, evidence, authorization history, project records, and other facts that users expect to survive an application update.
 
-`schema.sql` is the complete fresh-install target at `SchemaVersion` (`lycaon/internal/db`). Only stores written by a published build are upgrade sources.
+`schema.sql` is the complete fresh-install target at `SchemaVersion` (`lycaon/internal/db`). Only the revisions [`released-baselines.json`](#schema-changes) lists are upgrade sources.
 
 ### Schema changes
 
-`lycaon/internal/db/released-baselines.json` is the only record of publication. It lists exactly the revisions some published build, preview or stable, holds, with each revision's shape and the ID and checksum of the step that reaches it. `./task upgrade:corpus:prepare` adds the current revision when it prepares a release; nothing else adds to the list or infers publication from versions, tags or fixtures.
+`lycaon/internal/db/released-baselines.json` is the only record of which schema revisions are released. It lists exactly the revisions some released build, preview or stable, holds, with each revision's shape and the ID and checksum of the step that reaches it. `./task upgrade:corpus:prepare` adds the current revision when it prepares a release; nothing else adds to the list, and nothing infers a released revision from versions, tags or fixture names.
 
 - **If `SchemaVersion` is listed,** advance it once and add an adjacent step under `lycaon/internal/db/migrations`.
 - **If it is not listed,** change `schema.sql` and the current step directly, then re-seed the candidate fixture: remove `lycaon/testdata/upgrade-corpus/candidate/`, run `./task upgrade:corpus:seed`, and verify it with `./task upgrade:corpus:boot -- candidate`. No store outside development holds an intermediate shape, so intermediate shapes get no step, reader or conversion.
@@ -42,7 +42,7 @@ Startup refuses an unknown or newer store into recovery without mutation, before
 
 Before any live schema transformation, the application holds the installation lease and durably captures a complete recovery snapshot of the database, retained bodies and backed-up device configuration. Restoring one is explicit and says history returns to the capture point.
 
-Each release records an immutable upgrade corpus whose semantic content must survive upgrade, a second startup and restore elsewhere; the unpublished revision's one editable fixture is `upgrade-corpus/candidate/`. A released table or column is dropped only through a registered rebuild that a released fixture exercises. Commands are in [dev tasks](dev-tasks.md).
+Each release records an immutable upgrade corpus whose semantic content must survive upgrade, a second startup and restore elsewhere; the unreleased revision's one editable fixture is `upgrade-corpus/candidate/`. A released table or column is dropped only through a registered rebuild that a released fixture exercises. Commands are in [dev tasks](dev-tasks.md).
 
 Files outside SQL (archive manifests, recovery manifests, worker manifests, committed overlays and device files) have their own format versions and decoder owners. A change to one of them ships its own versioned decoder and staged conversion with a released fixture; an unsupported version is refused without mutation.
 

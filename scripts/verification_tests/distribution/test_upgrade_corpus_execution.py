@@ -81,8 +81,9 @@ class CorpusIntegrityTests(unittest.TestCase):
             if command[3] == "ls-tree":
                 return ("\0".join(baseline) + "\0").encode()
             return baseline[command[4].split(":", 1)[1]]
+        released = {**self.identity, "step": "reaching-step", "checksum": "0" * 64}
         with patch.object(fixture_files.subprocess, "check_output", side_effect=git):
-            fixture_files.released_corpus(target.parent, ["1.0.1"], self.root, [self.identity])
+            fixture_files.released_corpus(target.parent, ["1.0.1"], self.root, [released])
             with self.assertRaisesRegex(ValueError, "retained baseline"):
                 fixture_files.released_corpus(target.parent, ["1.0.1"], self.root, [])
             with self.assertRaisesRegex(ValueError, "missing"):

@@ -12,7 +12,7 @@ import (
 )
 
 //go:embed released-baselines.json
-var publishedRevisionsJSON []byte
+var releasedBaselinesJSON []byte
 
 // UpgradeSource identifies the held recovery reader and immutable block sharing.
 type UpgradeSource struct {
@@ -34,33 +34,33 @@ func schemaRegistry(ctx context.Context) (*migrations.Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	published, err := PublishedBaselines()
+	released, err := ReleasedBaselines()
 	if err != nil {
 		return nil, err
 	}
-	return migrations.New(current, published, []migrations.Step{
+	return migrations.New(current, released, []migrations.Step{
 		migrations.SourceNamespace(), migrations.PresenceAuthenticators(), migrations.ToolResultPaths(), migrations.Revision5(),
 	})
 }
 
-// PublishedBaselines lists the schema revisions some published build holds.
+// ReleasedBaselines lists the schema revisions some released build holds.
 // Only release preparation adds to the list.
-func PublishedBaselines() ([]migrations.Published, error) {
-	var published []migrations.Published
-	if err := json.Unmarshal(publishedRevisionsJSON, &published); err != nil {
-		return nil, fmt.Errorf("decode published schemas: %w", err)
+func ReleasedBaselines() ([]migrations.Released, error) {
+	var released []migrations.Released
+	if err := json.Unmarshal(releasedBaselinesJSON, &released); err != nil {
+		return nil, fmt.Errorf("decode released schemas: %w", err)
 	}
-	return published, nil
+	return released, nil
 }
 
-// CurrentPublication is the record release preparation adds to
-// released-baselines.json when it publishes the current revision.
-func CurrentPublication(ctx context.Context) (migrations.Published, error) {
+// CurrentReleaseRecord is the record release preparation adds to
+// released-baselines.json when it seals the current revision.
+func CurrentReleaseRecord(ctx context.Context) (migrations.Released, error) {
 	registry, err := schemaRegistry(ctx)
 	if err != nil {
-		return migrations.Published{}, err
+		return migrations.Released{}, err
 	}
-	return registry.Publication(), nil
+	return registry.ReleaseRecord(), nil
 }
 
 // CurrentBaseline identifies the fresh-install schema.

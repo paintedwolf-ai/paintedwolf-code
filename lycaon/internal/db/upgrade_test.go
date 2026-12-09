@@ -72,12 +72,12 @@ func upgradeFixture(t *testing.T) (string, *migrations.Registry, migrations.Plan
 	_, err = w.ExecContext(t.Context(), upgradeTestSchema)
 	testutil.FailErr(t, "seed upgrade source", err)
 	testutil.FailErr(t, "close source fixture", w.Close())
-	published := []migrations.Published{{Baseline: first}}
+	released := []migrations.Released{{Baseline: first}}
 	for i, step := range steps {
 		sum := sha256.Sum256(step.Source)
-		published = append(published, migrations.Published{Baseline: baselines[i+1], Step: step.ID, Checksum: hex.EncodeToString(sum[:])})
+		released = append(released, migrations.Released{Baseline: baselines[i+1], Step: step.ID, Checksum: hex.EncodeToString(sum[:])})
 	}
-	registry, err := migrations.New(baselines[2], published, steps)
+	registry, err := migrations.New(baselines[2], released, steps)
 	testutil.FailErr(t, "register skipped-release route", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan skipped-release route", err)
@@ -318,7 +318,7 @@ func TestUpgradeClassifiesSQLiteDamageDuringMigration(t *testing.T) {
 	testutil.FailErr(t, "seed invalid SQLite header", os.WriteFile(damagedPath, []byte("this is not a SQLite database and cannot be read"), 0600))
 	source := []byte("attach damaged database")
 	target := migrations.Baseline{Revision: plan.Source.Revision + 1, Shape: plan.Source.Shape}
-	registry, err := migrations.New(target, []migrations.Published{{Baseline: plan.Source}}, []migrations.Step{{
+	registry, err := migrations.New(target, []migrations.Released{{Baseline: plan.Source}}, []migrations.Step{{
 		ID: "damaged-source", Source: source, Revision: target.Revision,
 		Apply: func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `ATTACH DATABASE ? AS damaged`, damagedPath)
