@@ -29,15 +29,12 @@ func ObserveTaskDispatch(
 	ctx context.Context,
 	deps WorkerCycleGuardDeps,
 	sess *api.Session,
-	toolName string,
 	identity TaskIdentity,
 	gc *oar.GuardContext,
 ) error {
-	if gc == nil || strings.TrimSpace(strings.ToLower(toolName)) != "task" || sess == nil {
+	if gc == nil || sess == nil || gc.Invocation.Tool != "task" {
 		return nil
 	}
-	gc.Invocation.Tool = "task"
-	gc.DeriveToolClassFacts()
 	if deps.PhaseGuardState != nil && surface.IsCoordinatorParent(sess) {
 		state := deps.PhaseGuardState(ctx, sess.ID)
 		if state.PhaseObligationPending {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"io"
 	"net"
 	"net/http"
@@ -242,13 +243,13 @@ func TestCloseoutPhaseGuardAllowsInterimProseAndReportPhase(t *testing.T) {
 
 func TestTaskObservationBlocksPendingPhaseObligation(t *testing.T) {
 	sess := &api.Session{ID: "session-1", AgentType: "coordinator"}
-	gc := &oar.GuardContext{}
+	gc := oartest.ToolCallContext("task", nil)
 	deps := workeradmission.WorkerCycleGuardDeps{PhaseGuardState: func(context.Context, string) workflowfacts.WorkflowPhaseGuardState {
 		return workflowfacts.WorkflowPhaseGuardState{
 			Phase: "ingest", PhaseObligationPending: true, PendingObligationKinds: []string{"scan"},
 		}
 	}}
-	if err := workeradmission.ObserveTaskDispatch(context.Background(), deps, sess, "task", workeradmission.TaskIdentity{}, gc); err != nil {
+	if err := workeradmission.ObserveTaskDispatch(context.Background(), deps, sess, workeradmission.TaskIdentity{}, gc); err != nil {
 		t.Fatalf("workeradmission.ObserveTaskDispatch: %v", err)
 	}
 	if !gc.Workflow.PhaseObligationPending || gc.Workflow.PhaseObligationKinds != "scan" {
@@ -270,7 +271,7 @@ func TestTaskPolicyRejectsPendingPhaseObligation(t *testing.T) {
 		context.Background(), oar.AnchorCoordinatorPreInvoke, sess, "task",
 		map[string]any{"agent_type": "security-reviewer"},
 		func(gc *oar.GuardContext) error {
-			return workeradmission.ObserveTaskDispatch(context.Background(), deps, sess, "task", workeradmission.TaskIdentity{}, gc)
+			return workeradmission.ObserveTaskDispatch(context.Background(), deps, sess, workeradmission.TaskIdentity{}, gc)
 		},
 	)
 	if err != nil {

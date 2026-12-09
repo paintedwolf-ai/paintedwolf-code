@@ -2,9 +2,7 @@ package turnguards
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 
@@ -89,22 +87,4 @@ func (m *Service) observeAskWorkerWrites(ctx context.Context, sess *api.Session,
 	if sm, ok := reject.Data["scope_mode"].(string); ok {
 		gc.Workers.ScopeMode = sm
 	}
-}
-
-func (m *Service) resolveTaskIdentity(ctx context.Context, sess *api.Session, args map[string]any) (workeradmission.TaskIdentity, error) {
-	identity, err := m.taskIdentities.Resolve(ctx, sess.ID, args)
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil {
-		return identity, err
-	}
-	// The prompt loop has already placed the caller's own tool profile on ctx.
-	profile := curationctx.SessionFrom(ctx).Agent
-	if _, named := reject.Data["profile"]; !named && profile != "" {
-		reject.Data["profile"] = profile
-	}
-	plane := &toolfeedback.BlockPlane{Pipeline: m.ToolPolicy.Pipeline, Renderer: m.Feedback.Renderer()}
-	if rendered := plane.RejectObservation(ctx, "task", profile, args, reject); rendered != nil {
-		return identity, rendered
-	}
-	return identity, toolrejection.RenderReject(reject, m.Rejects)
 }

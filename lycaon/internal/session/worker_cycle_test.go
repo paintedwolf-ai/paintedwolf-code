@@ -3,13 +3,13 @@ package session_test
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -130,8 +130,8 @@ func TestObserveTaskDispatchParallelCap(t *testing.T) {
 		})
 		testutil.FailErr(t, "Enqueue job", err)
 
-		gc := oar.NewGuardContext()
-		testutil.FailErr(t, "Observe after enqueue", workeradmission.ObserveTaskDispatch(ctx, deps, sess, "task", resolveObservedTask(t, readScoutArgs), gc))
+		gc := oartest.ToolCallContext("task", nil)
+		testutil.FailErr(t, "Observe after enqueue", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, readScoutArgs), gc))
 		blocked := evaluateHasCode(t, gc, workeradmission.CoordinatorWorkerInFlightCode)
 		if i < cap-1 {
 			if blocked || gc.Workers.WorkerSpawnBlocked {
@@ -163,8 +163,8 @@ func TestObserveTaskDispatch(t *testing.T) {
 		Workers: q,
 	}
 
-	gc := oar.NewGuardContext()
-	testutil.FailErr(t, "Observe empty", workeradmission.ObserveTaskDispatch(ctx, deps, sess, "task", resolveObservedTask(t, map[string]any{
+	gc := oartest.ToolCallContext("task", nil)
+	testutil.FailErr(t, "Observe empty", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "path-explorer",
 		"brief":      testTaskBrief("scout"),
 	}), gc))
@@ -183,8 +183,8 @@ func TestObserveTaskDispatch(t *testing.T) {
 		testutil.FailErr(t, "Enqueue", err)
 	}
 
-	gc = oar.NewGuardContext()
-	testutil.FailErr(t, "Observe at cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, "task", resolveObservedTask(t, map[string]any{
+	gc = oartest.ToolCallContext("task", nil)
+	testutil.FailErr(t, "Observe at cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "implementer",
 		"brief":      testTaskBrief("write leg at cap"),
 		"scope": map[string]any{
@@ -224,8 +224,8 @@ func TestObserveTaskDispatchAllowsUnderCap(t *testing.T) {
 	})
 	testutil.FailErr(t, "Enqueue", err)
 
-	gc := oar.NewGuardContext()
-	testutil.FailErr(t, "Observe under cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, "task", resolveObservedTask(t, map[string]any{
+	gc := oartest.ToolCallContext("task", nil)
+	testutil.FailErr(t, "Observe under cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "path-explorer",
 	}), gc))
 	if evaluateHasCode(t, gc, workeradmission.CoordinatorWorkerInFlightCode) {
