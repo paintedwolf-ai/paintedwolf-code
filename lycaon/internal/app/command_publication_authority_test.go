@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -85,7 +84,7 @@ func TestProgramPublicationRespectsCurrentEffectAuthority(t *testing.T) {
 			if c.name == "read only" && (result.Status != 0 || result.Stdout != "agent held\n") {
 				t.Fatalf("read=%+v", result)
 			}
-			if c.review && (reviewCalls != 1 || result.StopCode != approvaloutcome.CodeApprovalDenied) {
+			if c.review && (reviewCalls != 1 || result.StopCode != policycode.ApprovalDenied.String()) {
 				t.Fatalf("review calls=%d result=%+v", reviewCalls, result)
 			}
 			if c.missingProgress && (result.StopCode != "PROGRESS_MISSING" || result.CompletedEffects != 0) {
@@ -102,7 +101,7 @@ type publicationReviewGate struct{ calls *int }
 
 func (g publicationReviewGate) GateApply(_ context.Context, _, _ string, _ *string, _ string, _ tools.ToolContext) (string, error) {
 	*g.calls++
-	return "", &toolrejection.ToolReject{Code: approvaloutcome.CodeApprovalDenied}
+	return "", &toolrejection.ToolReject{Code: policycode.ApprovalDenied}
 }
 
 func TestProgramPublicationRedirectEffectsAdmitBeforeOpening(t *testing.T) {

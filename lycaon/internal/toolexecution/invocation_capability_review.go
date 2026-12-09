@@ -124,27 +124,27 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 	return ctx, nil
 }
 
-func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
+func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code, string) {
 	if plan == nil {
-		return policycode.SandboxApprovalUnavailable.String(), ""
+		return policycode.SandboxApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
 		switch target.Kind {
 		case "write_root", "credential_file", "key_material":
-			return policycode.SandboxWriteRootDenied.String(), strings.TrimSpace(target.Label)
+			return policycode.SandboxWriteRootDenied, strings.TrimSpace(target.Label)
 		case "read_path":
-			return policycode.SandboxReadPathDenied.String(), strings.TrimSpace(target.Label)
+			return policycode.SandboxReadPathDenied, strings.TrimSpace(target.Label)
 		case "socket":
-			return policycode.SandboxSocketPathDenied.String(), strings.TrimSpace(target.Label)
+			return policycode.SandboxSocketPathDenied, strings.TrimSpace(target.Label)
 		case "process_control", "credential_store", "host_execution":
-			return policycode.SandboxExecutionCapabilityDenied.String(), ""
+			return policycode.SandboxExecutionCapabilityDenied, ""
 		case "direct_ip":
-			return policycode.SandboxDirectIpDenied.String(), ""
+			return policycode.SandboxDirectIpDenied, ""
 		case "local_listen", "loopback_connect":
-			return policycode.SandboxLocalNetworkDenied.String(), ""
+			return policycode.SandboxLocalNetworkDenied, ""
 		}
 	}
-	return policycode.SandboxApprovalUnavailable.String(), ""
+	return policycode.SandboxApprovalUnavailable, ""
 }
 
 func multipleCapabilityFamilies(request *capabilityrequest.CapabilityRequest) bool {

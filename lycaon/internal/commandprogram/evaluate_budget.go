@@ -232,7 +232,9 @@ func ownerResult(err error) toolcontract.ProducerResult {
 	case errors.As(err, &program) || errors.As(err, &memory) || errors.As(err, &stream) || errors.As(err, &predicate):
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, StopCode: policycode.CommandLimitExceeded, EffectCertainty: toolcontract.NoEffect}
 	case errors.As(err, &coded) && coded.MachineErrorCode() != "":
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: coded.MachineErrorCode(), EffectCertainty: toolcontract.NoEffect}
+		// The refusal names its code across package boundaries by identifier.
+		code, _ := policycode.Resolve(coded.MachineErrorCode())
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.NoEffect}
 	default:
 		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
 	}

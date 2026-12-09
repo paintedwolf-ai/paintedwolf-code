@@ -2,6 +2,7 @@
 package approvaloutcome
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"fmt"
 	"sort"
 	"strings"
@@ -11,15 +12,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Stable outcome codes identify catalog entries.
-const (
-	CodeApprovalDenied   = "approval_denied"
-	CodeApprovalExpired  = "approval_expired"
-	CodeApprovalCanceled = "approval_canceled"
-)
-
-// requiredCodes must carry rendered copy.
-var requiredCodes = []string{CodeApprovalDenied, CodeApprovalExpired, CodeApprovalCanceled}
+// requiredCodes are the outcomes the host raises; an overlay catalog must keep
+// their rendered copy.
+var requiredCodes = []string{policycode.ApprovalDenied.String(), policycode.ApprovalExpired.String(), policycode.ApprovalCanceled.String()}
 
 // Config is the on-disk approval-outcome-codes.yaml shape.
 type Config struct {

@@ -1,11 +1,11 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -164,11 +164,11 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return args, nil
 	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+		return nil, e.approvalRefusal(policycode.ApprovalDenied)
 	case final.Status == hitl.DecisionStatusExpired:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalExpired)
+		return nil, e.approvalRefusal(policycode.ApprovalExpired)
 	case final.Status == hitl.DecisionStatusCanceled:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalCanceled)
+		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
 	default:
 		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}

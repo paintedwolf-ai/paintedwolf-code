@@ -1,6 +1,7 @@
 package guidancedelivery
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"encoding/json"
 	"errors"
@@ -75,7 +76,7 @@ func (m *Service) policyMessage(ctx context.Context, lease kick.PolicyFeedbackLe
 			return api.Message{}, fmt.Errorf("policy feedback renderer unavailable")
 		}
 		rendered, err := m.renderer.Render(ctx, oar.StageFromAnchor(entry.Anchor), &oar.Decision{
-			Effect: oar.Effect(entry.Effect), Code: entry.Code, Rule: entry.Rule, Copy: entry.Copy, Data: entry.Details,
+			Effect: oar.Effect(entry.Effect), Code: ruleCode(entry.Code), Rule: entry.Rule, Copy: entry.Copy, Data: entry.Details,
 		})
 		if err != nil {
 			return api.Message{}, err
@@ -100,4 +101,11 @@ func (m *Service) policyMessage(ctx context.Context, lease kick.PolicyFeedbackLe
 		Kind: api.MessageKindCoordinatorGuidance, HostSignalID: "policy_feedback",
 		Visibility: api.MessageVisibilityInternal, CreatedAt: time.Now().UTC(),
 	}, nil
+}
+
+// ruleCode resolves a leased entry's code, which the lease stores by
+// identifier.
+func ruleCode(id string) policycode.Code {
+	code, _ := policycode.Resolve(id)
+	return code
 }

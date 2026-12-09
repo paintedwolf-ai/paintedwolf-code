@@ -156,7 +156,7 @@ func (d *ProgramRefusalDelivery) Close() {
 // command call. It observes no native operation and grants no execution authority.
 func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFrame, memory *toolcontract.ProgramMemory, screen ProgramDiagnosticScreen, tc tools.ToolContext, cause error, preparationFailure error, ledger ProgramOutcomeLedger) (delivery *ProgramRefusalDelivery, err error) {
 	rejected := toolrejection.AsToolReject(cause)
-	if r == nil || ctx == nil || memory == nil || screen == nil || rejected == nil || len(rejected.Code) > 1024 {
+	if r == nil || ctx == nil || memory == nil || screen == nil || rejected == nil || len(rejected.Code.String()) > 1024 {
 		return nil, fmt.Errorf("program refusal requires actual frame, typed cause, screening and admission")
 	}
 	if preparationFailure != nil {

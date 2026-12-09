@@ -255,7 +255,7 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 func httpStop(id string, err error) pythonruntime.TerminalStop {
 	stop := pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopEffectNotAllowed, Reason: "Host refused the HTTP request"}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		stop.Code = pythonruntime.StopCode(reject.Code)
+		stop.Code = pythonruntime.StopCode(reject.Code.String())
 		stop.SecretRequestPosition = reject.SecretRequestPosition
 		if redirect := reject.ProtectedRedirect; redirect != nil {
 			stop.Redirects = slices.Clone(redirect.Hops)

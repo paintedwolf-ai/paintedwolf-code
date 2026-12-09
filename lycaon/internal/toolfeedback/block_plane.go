@@ -58,7 +58,7 @@ func (bp *BlockPlane) Evaluate(ctx context.Context, anchor, tool, profile string
 		return err
 	}
 	if bp.Renderer == nil {
-		if d := strings.TrimSpace(decision.Code.String()); d != "" {
+		if d := decision.Code; !d.IsZero() {
 			return toolrejection.FormatDecisionReject(d, nil, nil)
 		}
 		return nil
@@ -70,7 +70,7 @@ func (bp *BlockPlane) Evaluate(ctx context.Context, anchor, tool, profile string
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
 		return guidance.NewRefusal(rd.Decision.Code, rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, nil, rd.Decision.Data), nil)
 	}
-	if d := strings.TrimSpace(decision.Code.String()); d != "" {
+	if d := decision.Code; !d.IsZero() {
 		return toolrejection.FormatDecisionReject(d, nil, nil)
 	}
 	return nil
@@ -155,7 +155,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 		return nil
 	}
 	if bp.Renderer == nil {
-		if d := strings.TrimSpace(res.Decision.Code.String()); d != "" {
+		if d := res.Decision.Code; !d.IsZero() {
 			return toolrejection.RenderRejectBlock(d, tr.Data, tr, nil)
 		}
 		return nil
@@ -170,7 +170,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
 		return guidance.NewRefusal(rd.Decision.Code, rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, tr.Data, rd.Decision.Data), nil).WithCause(tr)
 	}
-	if d := strings.TrimSpace(res.Decision.Code.String()); d != "" {
+	if d := res.Decision.Code; !d.IsZero() {
 		return toolrejection.RenderRejectBlock(d, tr.Data, tr, nil)
 	}
 	return nil

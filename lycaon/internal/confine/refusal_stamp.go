@@ -41,7 +41,7 @@ type RefusalContext struct {
 // StampedRefusal combines denial guidance and observations.
 type StampedRefusal struct {
 	Attribution   FailureAttribution
-	GuidanceCodes []string
+	GuidanceCodes []policycode.Code
 	Observation   Observation
 }
 
@@ -85,7 +85,7 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 			continue
 		}
 		out.Attribution = AttributionSubject
-		out.GuidanceCodes = []string{policycode.SandboxBoundaryRefused.String()}
+		out.GuidanceCodes = []policycode.Code{policycode.SandboxBoundaryRefused}
 		out.Observation.add(SignalBoundaryRefused)
 		out.Observation.Destination = deniedDestination(host)
 		out.Observation.Port = int(host.Port)
@@ -110,7 +110,7 @@ func stampRemotePackageDestination(context RefusalContext, out *StampedRefusal) 
 	out.Observation.add(SignalRemotePackageDestinationDenied)
 	out.Observation.DenialSubject = DenialSubjectPackageHost
 	out.Observation.Destination = destination
-	out.GuidanceCodes = []string{policycode.RemotePackageExecutionDestinationDenied.String()}
+	out.GuidanceCodes = []policycode.Code{policycode.RemotePackageExecutionDestinationDenied}
 	return true
 }
 

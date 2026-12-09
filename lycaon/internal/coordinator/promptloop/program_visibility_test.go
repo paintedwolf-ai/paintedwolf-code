@@ -3,7 +3,6 @@ package promptloop
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -24,9 +23,9 @@ func TestProgramRefusalVisibilitySharesDirectClassificationBeforeAdmission(t *te
 		{policycode.SandboxCapabilityRequestInvalid, api.ToolResultUiVisibilityBenign},
 		{policycode.SurveyPathEscape, api.ToolResultUiVisibilityBenign},
 		{policycode.ToolArgsInvalid, api.ToolResultUiVisibilityBenign},
-		{approvaloutcome.CodeApprovalDenied, api.ToolResultUiVisibilityNormal},
-		{approvaloutcome.CodeApprovalExpired, api.ToolResultUiVisibilityNormal},
-		{approvaloutcome.CodeApprovalCanceled, api.ToolResultUiVisibilityNormal},
+		{policycode.ApprovalDenied, api.ToolResultUiVisibilityNormal},
+		{policycode.ApprovalExpired, api.ToolResultUiVisibilityNormal},
+		{policycode.ApprovalCanceled, api.ToolResultUiVisibilityNormal},
 		{policycode.ApprovalRuleDenied, api.ToolResultUiVisibilityNormal},
 	}
 	for _, name := range []string{"command", "verify", "summarize", "survey_repo", "code_rewrite"} {
@@ -35,7 +34,7 @@ func TestProgramRefusalVisibilitySharesDirectClassificationBeforeAdmission(t *te
 				t.Run(tc.code.String(), func(t *testing.T) {
 					const content = `{"state":"rejected","completed_effects":0,"uncertain_effects":0}`
 					call := api.ToolCall{ID: "call", Name: name}
-					direct := guidance.ComposeToolResult(content, guidance.ToolResultFacts{}.WithCode(tc.code), hints)
+					direct := guidance.ComposeToolResult(content, guidance.ToolResultFacts{}.WithCode(tc.code))
 					if direct.UiVisibility != tc.want {
 						t.Fatalf("direct visibility = %s, want %s", direct.UiVisibility, tc.want)
 					}

@@ -65,7 +65,11 @@ func declaredMCPRejectCode(structured any) policycode.Code {
 	if code == "" {
 		return policycode.McpToolError
 	}
-	return MCPServerCodePrefix + code
+	// A server-declared code is raised only when a policy row declares it.
+	if declared, ok := policycode.Resolve(MCPServerCodePrefix + code); ok {
+		return declared
+	}
+	return policycode.McpToolError
 }
 
 // normalizeMCPCode canonicalizes and bounds a server code.

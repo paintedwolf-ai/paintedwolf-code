@@ -33,12 +33,13 @@ func (l *toolInvocations) composeToolResultMessage(
 	origin api.MessageOrigin,
 	run *toolInvocation,
 ) api.Message {
-	result := guidance.ComposeToolResult(run.content, run.facts, l.Closeout.Deps.HintConfig)
+	result := guidance.ComposeToolResult(run.content, run.facts)
 	if result != nil {
 		if refusal := run.captures.programRefusal; refusal != nil {
 			result.UiVisibility = api.ToolResultUiVisibilityNormal
 			if refusal.BeforeAdmission {
-				result.UiVisibility = guidance.UiVisibilityForCode(l.Closeout.Deps.HintConfig, refusal.Code)
+				code, _ := policycode.Resolve(refusal.Code)
+				result.UiVisibility = code.UIVisibility()
 			}
 		}
 		result.Tool = call.Name

@@ -416,7 +416,9 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		out.receipt, out.contract = run.receipt, run.contract
 		out.failure = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
 		if out.failure != nil {
-			out.facts = out.facts.WithFeedback(out.failure.Code, out.failure.Details, nil)
+			if code, ok := policycode.Resolve(out.failure.Code); ok {
+				out.facts = out.facts.WithFeedback(code, out.failure.Details, nil)
+			}
 		}
 		return out
 	}

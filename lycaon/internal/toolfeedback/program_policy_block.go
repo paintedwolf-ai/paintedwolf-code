@@ -70,7 +70,7 @@ func freezeProgramPolicyBlock(ctx context.Context, anchor string, decision *oar.
 	for key, value := range decision.Copy {
 		copy[strings.Clone(key)] = strings.Clone(value)
 	}
-	code, rule := strings.Clone(decision.Code.String()), strings.Clone(decision.Rule)
+	code, rule := decision.Code, strings.Clone(decision.Rule)
 	return &ProgramPolicyBlock{invocation: invocation, definition: definition, command: command, mode: mode, anchor: strings.Clone(anchor), decision: oar.Decision{Effect: oar.EffectBlock, Code: code, Rule: rule, Copy: copy}, reject: toolrejection.ToolReject{Code: code, Data: map[string]any{"policy_rule": rule, "policy_anchor": anchor}}}
 }
 

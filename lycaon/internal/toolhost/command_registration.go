@@ -249,7 +249,8 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.Port = resp.Stop.Port
 		out.InvalidPreparedURL = resp.Stop.InvalidPreparedURL
 		out.ControlledHeader = resp.Stop.ControlledHeader
-		out.StopCode = string(resp.Stop.Code)
+		// The guest runtime reports the identifier; resolve it against the catalog.
+		out.StopCode, _ = policycode.Resolve(string(resp.Stop.Code))
 		out.StopMsg = resp.Stop.Reason
 		out.Redirects = resp.Stop.Redirects
 		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences

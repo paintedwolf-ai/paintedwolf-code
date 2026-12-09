@@ -10,7 +10,7 @@ func TestResultRetainsSameCodeForDistinctSubjects(t *testing.T) {
 	first := ToolResultFacts{}.WithFeedback("CHECK", map[string]any{"reason": "first"}, &api.FeedbackSubject{Kind: "task", ID: "first"})
 	second := ToolResultFacts{}.WithFeedback("CHECK", map[string]any{"reason": "second"}, &api.FeedbackSubject{Kind: "task", ID: "second"})
 	merged := first.Merge(second).Merge(first)
-	result := ComposeToolResult("completed", merged, nil)
+	result := ComposeToolResult("completed", merged)
 	if len(result.Codes) != 1 || len(result.Feedback) != 2 {
 		t.Fatalf("feedback lost or duplicated: %#v", result)
 	}

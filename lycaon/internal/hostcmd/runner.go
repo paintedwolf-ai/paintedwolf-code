@@ -1,6 +1,7 @@
 package hostcmd
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -152,7 +153,7 @@ type Result struct {
 	SourceWindow *SourceWindow `json:"source_window,omitempty"`
 	toolcontract.LaunchDrafts
 	// GuidanceCodes classify a confinement refusal.
-	GuidanceCodes []string `json:"-"`
+	GuidanceCodes []policycode.Code `json:"-"`
 	// Observation records the confinement boundary.
 	Observation confine.Observation `json:"-"`
 }

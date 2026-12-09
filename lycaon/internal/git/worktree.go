@@ -41,7 +41,7 @@ func (e *MergeConflictError) Error() string {
 }
 
 // Code returns the structured reject code for tool/API mapping.
-func (e *MergeConflictError) Code() string { return policycode.GitMergeConflict.String() }
+func (e *MergeConflictError) Code() policycode.Code { return policycode.GitMergeConflict }
 
 // AddWorktree creates a linked worktree checkout.
 func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, branch, baseRef string) error {

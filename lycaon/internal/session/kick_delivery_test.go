@@ -147,7 +147,7 @@ func TestAppendWorkerSummaryDoesNotEchoEnvelopeInAssistantProse(t *testing.T) {
 	testutil.FailErr(t, "create child session", err)
 	jobID := "550e8400-e29b-41d4-a716-446655440000"
 	enqueueJSON := `{"agent_type":"implementer","job_id":"` + jobID + `","status":"enqueued"}`
-	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{}, nil)
+	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{})
 	guidance.ApplyTaskDispatchMetadata("task", tr, &api.WorkerDispatch{WorkerID: jobID, AgentType: "implementer"})
 	if err := store.Transcript.AppendMessages(ctx, parent.ID, api.Message{
 		ID:         "tool-1",
@@ -205,7 +205,7 @@ func TestAppendWorkerSummaryProjectsEnvelopeToModel(t *testing.T) {
 	testutil.FailErr(t, "create child session", err)
 	jobID := "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
 	enqueueJSON := `{"agent_type":"security-reviewer","job_id":"` + jobID + `","status":"enqueued"}`
-	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{}, nil)
+	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{})
 	guidance.ApplyTaskDispatchMetadata("task", tr, &api.WorkerDispatch{WorkerID: jobID, AgentType: "security-reviewer"})
 	if err := store.Transcript.AppendMessages(ctx, parent.ID, api.Message{
 		ID:         "tool-1",

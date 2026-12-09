@@ -100,6 +100,17 @@ func (f ToolResultFacts) HasCode(code policycode.Code) bool {
 	return false
 }
 
+// CodeOf returns the raised code whose identifier is id; feedback carries the
+// identifier, Codes the declared value.
+func (f ToolResultFacts) CodeOf(id string) (policycode.Code, bool) {
+	for _, code := range f.Codes {
+		if code.String() == id {
+			return code, true
+		}
+	}
+	return policycode.Code{}, false
+}
+
 // WithCode adds a code once.
 func (f ToolResultFacts) WithCode(code policycode.Code) ToolResultFacts {
 	if f.HasCode(code) {
@@ -124,7 +135,7 @@ func (f ToolResultFacts) WithFeedback(code policycode.Code, details map[string]a
 	}
 	next := f
 	if !f.HasCode(code) {
-		next.Codes = append(append(make([]string, 0, len(f.Codes)+1), f.Codes...), code.String())
+		next.Codes = append(append(make([]policycode.Code, 0, len(f.Codes)+1), f.Codes...), code)
 	}
 	next.Feedback = append(append(make([]api.ToolFeedback, 0, len(f.Feedback)+1), f.Feedback...), api.ToolFeedback{
 		Code: code.String(), Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject),
@@ -154,7 +165,9 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 		next.ProviderErrorCode = other.ProviderErrorCode
 	}
 	for _, feedback := range feedbackForFacts(other) {
-		next = next.WithFeedback(feedback.Code, feedback.Details, feedback.Subject)
+		if code, ok := other.CodeOf(feedback.Code); ok {
+			next = next.WithFeedback(code, feedback.Details, feedback.Subject)
+		}
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next.Confine = f.Confine.Merge(other.Confine)

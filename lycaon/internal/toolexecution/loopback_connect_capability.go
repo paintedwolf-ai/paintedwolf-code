@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/egressgate"
@@ -105,7 +104,7 @@ func (e *Capabilities) reviewLoopbackPorts(ctx context.Context, tool string, arg
 	if !result.Authorized {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
 			Code: policycode.SandboxApprovalUnavailable,
-			Data: map[string]any{"reason": string(approvaloutcome.CodeApprovalExpired)},
+			Data: map[string]any{"reason": policycode.ApprovalExpired.String()},
 		})
 	}
 	if result.SecretApproved {

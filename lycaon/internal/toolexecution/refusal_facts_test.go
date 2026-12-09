@@ -15,7 +15,7 @@ func TestApplyRefusalFactsKeepsCompletedOutcome(t *testing.T) {
 	t.Parallel()
 	stamped := confine.StampedRefusal{
 		Attribution:   confine.AttributionSubject,
-		GuidanceCodes: []string{policycode.RemotePackageExecutionDestinationDenied.String()},
+		GuidanceCodes: []policycode.Code{policycode.RemotePackageExecutionDestinationDenied},
 		Observation:   confine.Observation{Applied: true, DenialSubject: confine.DenialSubjectPackageHost},
 	}
 	facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, stamped)
@@ -51,7 +51,7 @@ func TestApplyRefusalFactsCarriesRemotePackageDestinationDetails(t *testing.T) {
 	t.Parallel()
 	stamped := confine.StampedRefusal{
 		Attribution:   confine.AttributionSubject,
-		GuidanceCodes: []string{policycode.RemotePackageExecutionDestinationDenied.String()},
+		GuidanceCodes: []policycode.Code{policycode.RemotePackageExecutionDestinationDenied},
 		Observation: confine.Observation{
 			Applied: true, DenialSubject: confine.DenialSubjectPackageHost,
 			Destination: "gitea.example.com",

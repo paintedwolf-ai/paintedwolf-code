@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -165,8 +166,8 @@ func unansweredToolMessage(item invocation.UnansweredReceipt) api.Message {
 		content := "The host stopped while this tool was in flight."
 		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
 			Outcome: api.ToolResultOutcomeError,
-			Codes:   []string{policycode.ToolOwnerInterrupted.String()},
-		}, nil)
+			Codes:   []policycode.Code{policycode.ToolOwnerInterrupted},
+		})
 	} else {
 		toolResult = settledRefusalResult(rec)
 	}
@@ -184,14 +185,23 @@ func unansweredToolMessage(item invocation.UnansweredReceipt) api.Message {
 }
 
 func settledRefusalResult(rec api.InvocationReceipt) *api.ToolResult {
-	code := policycode.Code{}
+	var code policycode.Code
 	if rec.Failure != nil {
-		code = strings.TrimSpace(rec.Failure.Code)
+		// A persisted receipt carries the identifier; resolve it against the
+		// effective catalog. A code no catalog declares any longer stays unnamed.
+		code, _ = registered.Lookup(rec.Failure.Code)
 	}
 	outcome := api.ToolResultOutcomeError
 	if rec.Status == api.InvocationStatusRejected {
 		outcome = api.ToolResultOutcomeRejected
 	}
 	content := toolrejection.RenderRejectBlock(code, nil, nil, nil).Error()
-	return guidance.ComposeToolResult(content, guidance.ToolResultFacts{Outcome: outcome, Codes: []string{code.String()}}, nil)
+	return guidance.ComposeToolResult(content, guidance.ToolResultFacts{Outcome: outcome, Codes: nonZeroCodes(code)})
+}
+
+func nonZeroCodes(code policycode.Code) []policycode.Code {
+	if code.IsZero() {
+		return nil
+	}
+	return []policycode.Code{code}
 }

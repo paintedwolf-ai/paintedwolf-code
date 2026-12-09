@@ -1,6 +1,7 @@
 package bgprocess
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"errors"
 	"time"
@@ -239,7 +240,7 @@ type Completion struct {
 	// BoundaryRefusal attributes a failed run to confinement.
 	BoundaryRefusal string
 	// GuidanceCodes classify a confinement refusal.
-	GuidanceCodes []string
+	GuidanceCodes []policycode.Code
 	// Observation records the confinement boundary.
 	Observation confine.Observation
 	// UnshownRefusals counts the refusals no result or notice showed.

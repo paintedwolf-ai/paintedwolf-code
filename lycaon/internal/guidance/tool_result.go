@@ -3,14 +3,14 @@ package guidance
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ComposeToolResult builds the wire ToolResult from stated facts.
 // It does not interpret the body.
-func ComposeToolResult(content string, facts ToolResultFacts, hints *HintConfig) *api.ToolResult {
+func ComposeToolResult(content string, facts ToolResultFacts) *api.ToolResult {
 	content = strings.TrimSpace(content)
 	if content == "" {
 		return nil
@@ -18,9 +18,9 @@ func ComposeToolResult(content string, facts ToolResultFacts, hints *HintConfig)
 	return &api.ToolResult{
 		Content:      content,
 		Outcome:      facts.Resolution(),
-		Codes:        append([]string(nil), facts.Codes...),
+		Codes:        policycode.Strings(facts.Codes),
 		Feedback:     feedbackForFacts(facts),
-		UiVisibility: UiVisibilityForCode(hints, facts.PrimaryCode().String()),
+		UiVisibility: facts.PrimaryCode().UIVisibility(),
 	}
 }
 
@@ -60,22 +60,4 @@ func ApplyTaskDispatchMetadata(toolName string, tr *api.ToolResult, dispatch *ap
 	tr.Dispatch = &copy
 	// Worker dispatches remain visible in parent chat.
 	tr.UiVisibility = api.ToolResultUiVisibilityNormal
-}
-
-// UiVisibilityForCode returns the visibility declared for a raised code: by
-// the approval outcome catalog, or by the policy row's category, severity and
-// emit channel in the policy vocabulary. A result with no code is ordinary.
-func UiVisibilityForCode(hints *HintConfig, code string) api.ToolResultUiVisibility {
-	if code == "" {
-		return api.ToolResultUiVisibilityNormal
-	}
-	if visibility, ok := approvaloutcome.Visibility(code); ok {
-		return visibility
-	}
-	if hints != nil {
-		if entry, ok := hints.HintCodes[code]; ok {
-			return entry.UIVisibility
-		}
-	}
-	return api.ToolResultUiVisibilityNormal
 }

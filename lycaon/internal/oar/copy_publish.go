@@ -1,6 +1,7 @@
 package oar
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"maps"
 
@@ -27,7 +28,7 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 	}
 	return Decision{
 		Effect: r.Effect,
-		Code:   r.ID,
+		Code:   ruleCode(r.ID),
 		Rule:   r.Qualified(),
 		Data:   data,
 		OnFire: append([]OnFireAction(nil), r.OnFire...),
@@ -35,4 +36,10 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 
 		NextStepsErr: nextStepsErr,
 	}
+}
+
+// ruleCode is the declared code a rule row raises under its identifier.
+func ruleCode(id string) policycode.Code {
+	code, _ := policycode.Resolve(id)
+	return code
 }

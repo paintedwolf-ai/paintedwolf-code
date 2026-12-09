@@ -1,6 +1,7 @@
 package processcontrol
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"fmt"
 	"strings"
@@ -286,7 +287,7 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 		digest += "\nboundary_refusal=" + completion.BoundaryRefusal
 	}
 	if len(completion.GuidanceCodes) > 0 {
-		digest += "\ncodes=" + strings.Join(completion.GuidanceCodes, ",")
+		digest += "\ncodes=" + strings.Join(policycode.Strings(completion.GuidanceCodes), ",")
 	}
 	digest += sandboxRefusalLines(completion.Observation)
 	digest += gitTransportLines(completion.Observation)

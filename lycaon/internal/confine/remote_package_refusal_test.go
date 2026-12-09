@@ -28,7 +28,7 @@ func TestRemotePackageDeniedDestinationSupersedesGenericSandboxRecovery(t *testi
 	if stamped.Attribution != confine.AttributionSubject {
 		t.Fatalf("attribution = %q", stamped.Attribution)
 	}
-	if !slices.Equal(stamped.GuidanceCodes, []string{policycode.RemotePackageExecutionDestinationDenied.String()}) {
+	if !slices.Equal(stamped.GuidanceCodes, []policycode.Code{policycode.RemotePackageExecutionDestinationDenied}) {
 		t.Fatalf("codes = %v", stamped.GuidanceCodes)
 	}
 	if stamped.Observation.DenialSubject != confine.DenialSubjectPackageHost {
@@ -51,7 +51,7 @@ func TestRemotePackageReviewedRegistryDeniedByStrongerPolicyIsNotMisclassified(t
 			MediatedNetwork:        []confine.EgressHost{{Host: "proxy.golang.org", Allowed: false}},
 		},
 	)
-	if stamped.Attribution != confine.AttributionSubject || !slices.Equal(stamped.GuidanceCodes, []string{policycode.SandboxBoundaryRefused.String()}) {
+	if stamped.Attribution != confine.AttributionSubject || !slices.Equal(stamped.GuidanceCodes, []policycode.Code{policycode.SandboxBoundaryRefused}) {
 		t.Fatalf("reviewed registry deny misclassified as package scope: %+v", stamped)
 	}
 }

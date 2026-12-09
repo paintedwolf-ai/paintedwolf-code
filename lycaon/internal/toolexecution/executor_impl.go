@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -120,7 +119,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 
 	if err != nil {
 		if capabilityDenied && toolrejection.AsToolReject(err) == nil {
-			return out, fmt.Errorf("%w\n\n%s", err, e.Approvals.outcomeMessage(approvaloutcome.CodeApprovalDenied, nil))
+			return out, fmt.Errorf("%w\n\n%s", err, e.Approvals.outcomeMessage(policycode.ApprovalDenied.String(), nil))
 		}
 		if host := toolrejection.HostRefusal(err); host != nil {
 			return out, host

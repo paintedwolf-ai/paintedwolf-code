@@ -63,11 +63,11 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 		}
 	}
 	data["prior_completed_effects"] = completedEffects
-	code := string(stop.Code)
+	code, _ := policycode.Resolve(string(stop.Code))
 	if stop.Code == pythonruntime.StopEffectNotAllowed &&
 		tc.ProfileID() == toolcontract.CoordinatorProfileID &&
 		surface.ExecutionModeFamily(tc.Turn.TurnSurfaceID) == surface.ExecutionModeFamilyOrchestrate {
-		code = policycode.CoordinatorOrchestrateWriteDenied.String()
+		code = policycode.CoordinatorOrchestrateWriteDenied
 		data["profile"] = tc.ProfileID()
 		data["turn_surface"] = strings.TrimSpace(tc.Turn.TurnSurfaceID)
 		data["workers_in_flight"] = tc.Turn.WorkersInFlight

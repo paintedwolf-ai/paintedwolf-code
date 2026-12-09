@@ -122,7 +122,7 @@ func TestProgressMissingRetainsBoundedRejectedCallOnProjection(t *testing.T) {
 			if !blocked || refusal == nil || refusal.Code().String() != policycode.ProgressMissing.String() {
 				t.Fatalf("missing progress rejection: %+v", refusal)
 			}
-			result := guidance.ComposeToolResult(refusal.Body, refusal.Facts, nil)
+			result := guidance.ComposeToolResult(refusal.Body, refusal.Facts)
 			result.Tool, result.ToolCallID = tc.tool, "rejected-call"
 			projected := transcript.Project([]api.Message{{ID: "result", Role: api.MessageRoleTool, ToolResult: result, Content: result.Content}})
 			var feedback []api.ToolFeedback

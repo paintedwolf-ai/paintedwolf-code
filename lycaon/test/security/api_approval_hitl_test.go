@@ -1,6 +1,7 @@
 package security
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -95,7 +96,7 @@ func deniedCopy(t *testing.T) string {
 	t.Helper()
 	cfg, err := approvaloutcome.Load()
 	testutil.FailErr(t, "load approval-outcome catalog", err)
-	return approvaloutcome.NewCatalog(cfg).Message(approvaloutcome.CodeApprovalDenied, nil)
+	return approvaloutcome.NewCatalog(cfg).Message(policycode.ApprovalDenied.String(), nil)
 }
 
 func (h *approvalHITLHarness) waitPending(t *testing.T, done <-chan error) string {
@@ -246,7 +247,7 @@ func (h *approvalHITLHarness) assertDeniedCommand(t *testing.T, messages []wire.
 		}
 		var outcome command.ProgramOutcome
 		testutil.FailErr(t, "decode denied command", json.Unmarshal([]byte(body), &outcome))
-		if outcome.Refusal == nil || outcome.Refusal.Code != approvaloutcome.CodeApprovalDenied || outcome.CompletedEffects != 0 || outcome.Status == 0 {
+		if outcome.Refusal == nil || outcome.Refusal.Code != policycode.ApprovalDenied.String() || outcome.CompletedEffects != 0 || outcome.Status == 0 {
 			t.Fatalf("denied command outcome = %+v", outcome)
 		}
 		if _, err := os.Stat(filepath.Join(h.projectDir, "a.txt")); !os.IsNotExist(err) {

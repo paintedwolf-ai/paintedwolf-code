@@ -1,6 +1,9 @@
 package rules
 
-import "github.com/lycaon/lycaon/internal/conditions"
+import (
+	"github.com/lycaon/lycaon/internal/policycode"
+	import "github.com/lycaon/lycaon/internal/conditions"
+)
 
 func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEntry, eval EvalContext) (*RuleOutcome, error) {
 	for _, rule := range rules {
@@ -39,7 +42,9 @@ func outcomeFromThen(rule RuleEntry) *RuleOutcome {
 		return &RuleOutcome{Allowed: true}
 	}
 	if deny, ok := then["deny"].(map[string]any); ok {
-		code, _ := deny["code"].(string)
+		id, _ := deny["code"].(string)
+		// A rule names its code in YAML; posture loading refuses one with no row.
+		code, _ := policycode.Resolve(id)
 		msg, _ := deny["message"].(string)
 		out := &RuleOutcome{
 			Allowed:    false,

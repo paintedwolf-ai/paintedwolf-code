@@ -315,7 +315,7 @@ func (p Prepared) run(ctx context.Context, tc tools.ToolContext, streams command
 		return 0, out.err
 	}
 	if err != nil {
-		var coded interface{ Code() string }
+		var coded interface{ Code() policycode.Code }
 		if errors.As(err, &coded) {
 			return 0, errors.Join(err, &toolrejection.ToolReject{Code: coded.Code(), Data: map[string]any{"command": p.command.spec.Name}})
 		}

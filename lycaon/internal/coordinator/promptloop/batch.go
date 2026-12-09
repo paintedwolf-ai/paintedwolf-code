@@ -25,6 +25,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// stopCodeOf resolves a program receipt's stop code, which the receipt
+// carries by identifier.
+func stopCodeOf(program *api.CommandProgramReceipt) policycode.Code {
+	code, _ := policycode.Resolve(program.StopCode)
+	return code
+}
+
 // ExecuteBatchForContract executes one tool-call batch through the production
 // tool-batch pipeline for contract tests verifying live refusal emission.
 func (l *PromptLoop) ExecuteBatchForContract(
@@ -643,7 +650,7 @@ func (l *toolBatch) executeOneToolCall(
 	}
 
 	if program := run.captures.commandProgram; program != nil && program.State == "rejected" {
-		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(program.StopCode)
+		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(stopCodeOf(program))
 	}
 	toolMsg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &run)
 	settled, settleErr := l.settleToolResult(ctx, tc, toolCtx, toolMsg, run)

@@ -11,7 +11,7 @@ import (
 // ApplyRefusalFacts copies confine codes and the observation onto completed facts.
 func ApplyRefusalFacts(facts guidance.ToolResultFacts, stamped confine.StampedRefusal) guidance.ToolResultFacts {
 	for _, code := range stamped.GuidanceCodes {
-		if code == policycode.RemotePackageExecutionDestinationDenied.String() {
+		if code == policycode.RemotePackageExecutionDestinationDenied {
 			details := map[string]any{"destination": stamped.Observation.Destination}
 			facts = facts.WithFeedback(code, details, &api.FeedbackSubject{
 				Kind: "destination", ID: stamped.Observation.Destination,

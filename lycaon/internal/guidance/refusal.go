@@ -97,11 +97,11 @@ func RefusalFromError(err error) (*Refusal, bool) {
 	return nil, false
 }
 
-func nonEmptyCodes(code policycode.Code) []string {
+func nonEmptyCodes(code policycode.Code) []policycode.Code {
 	if code.IsZero() {
 		return nil
 	}
-	return []string{code.String()}
+	return []policycode.Code{code}
 }
 
 // WithPolicyCopy preserves the evaluated recovery, including an empty copy.

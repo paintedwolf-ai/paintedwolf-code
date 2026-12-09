@@ -44,7 +44,7 @@ func TestBrokerDenialSurvivesSilentCommandExit(t *testing.T) {
 		appendBoundaryNotes("verify", "sess", RunOutcome{
 			Boundary: confine.Boundary{Applied: true, Network: confine.NetworkProxyOnly},
 		}, result)
-		if result.BoundaryRefusal != string(confine.AttributionSubject) || len(result.GuidanceCodes) != 1 || result.GuidanceCodes[0] != policycode.SandboxBoundaryRefused.String() {
+		if result.BoundaryRefusal != string(confine.AttributionSubject) || len(result.GuidanceCodes) != 1 || result.GuidanceCodes[0].String() != policycode.SandboxBoundaryRefused.String() {
 			t.Fatalf("exit %d lost broker denial: %+v", exitCode, result)
 		}
 		if outcome, reason := VerdictFor(result); outcome != api.SourceVerdictUnverifiable || reason != "boundary_refused" {

@@ -326,7 +326,7 @@ func TestCredentialRemediesUseOfferedToolSnapshot(t *testing.T) {
 func TestCredentialAdvisoriesKeepDistinctValueSubjects(t *testing.T) {
 	mgr, _ := newWeakSecretMintGuidanceManager(t)
 	_, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: "distinct-values"}, "write", map[string]any{"content": "MYSQL_PASSWORD=password\nPOSTGRES_PASSWORD=password1\n"}, "written", 1, guidance.ToolResultFacts{})
-	result := guidance.ComposeToolResult("written", facts, nil)
+	result := guidance.ComposeToolResult("written", facts)
 	if len(result.Feedback) != 2 || result.Feedback[0].Subject == nil || result.Feedback[1].Subject == nil || result.Feedback[0].Subject.ID == result.Feedback[1].Subject.ID {
 		t.Fatalf("credential subjects lost: %#v", result.Feedback)
 	}

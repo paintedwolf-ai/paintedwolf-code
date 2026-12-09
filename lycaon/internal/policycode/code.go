@@ -15,4 +15,23 @@ func Lookup(id string) (Code, bool) {
 	return code, ok
 }
 
+// Resolve returns the declared code id names, for a code read from data:
+// every row of the effective policy catalog once the registered package is
+// linked, the stock catalog before that.
+func Resolve(id string) (Code, bool) {
+	return codevalue.Resolve(id)
+}
+
+// Strings returns the identifiers of codes, for wire fields.
+func Strings(codes []Code) []string {
+	if codes == nil {
+		return nil
+	}
+	out := make([]string, len(codes))
+	for i, code := range codes {
+		out[i] = code.String()
+	}
+	return out
+}
+
 func init() { codevalue.Resolve = Lookup }

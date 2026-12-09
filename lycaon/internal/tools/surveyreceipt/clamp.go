@@ -139,9 +139,9 @@ func clampReadContent(obj map[string]any, maxBytes int) (string, int, bool) {
 	if receiptRaw, ok := obj["receipt"].(map[string]any); ok {
 		receiptRaw["truncated"] = true
 	}
-	banner := policycode.ToolSurveyByteClamped
+	banner := policycode.ToolSurveyByteClamped.String()
 	if prev, _ := obj["truncation_banner"].(string); strings.TrimSpace(prev) != "" {
-		banner = prev + "\n" + banner.String()
+		banner = prev + "\n" + banner
 	}
 	obj["truncation_banner"] = banner
 	out := marshalReceiptBytes(obj)

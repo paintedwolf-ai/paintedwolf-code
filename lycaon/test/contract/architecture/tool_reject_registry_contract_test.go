@@ -175,7 +175,7 @@ func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatte
 	if refusal.Code().String() != code.String() {
 		t.Fatalf("%s: refusal code = %q", code, refusal.Code())
 	}
-	tr := guidance.ComposeToolResult(refusal.Body, refusal.Facts, cfg)
+	tr := guidance.ComposeToolResult(refusal.Body, refusal.Facts)
 	if tr == nil {
 		t.Fatalf("%s: ComposeToolResult returned nil", code)
 	}
@@ -198,7 +198,7 @@ func TestUnregisteredRejectCodeStillWiresAsRejected(t *testing.T) {
 	if !strings.HasPrefix(refusal.Body, "Rejected:") || !strings.Contains(refusal.Body, "Code: NOT_IN_REGISTRY_INVARIANT_TEST") {
 		t.Fatalf("missing-hint fallback must still be structured, got %q", refusal.Body)
 	}
-	tr := guidance.ComposeToolResult(refusal.Body, refusal.Facts, nil)
+	tr := guidance.ComposeToolResult(refusal.Body, refusal.Facts)
 	if tr.Outcome != api.ToolResultOutcomeRejected {
 		t.Fatalf("fallback outcome = %q want rejected", tr.Outcome)
 	}

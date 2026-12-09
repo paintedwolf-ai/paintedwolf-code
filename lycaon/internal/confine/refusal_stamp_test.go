@@ -36,7 +36,7 @@ func TestStampRefusalRequiresObservedBrokerDenial(t *testing.T) {
 				}
 				return
 			}
-			if stamped.Attribution != confine.AttributionSubject || !slices.Equal(stamped.GuidanceCodes, []string{policycode.SandboxBoundaryRefused.String()}) {
+			if stamped.Attribution != confine.AttributionSubject || !slices.Equal(stamped.GuidanceCodes, []policycode.Code{policycode.SandboxBoundaryRefused}) {
 				t.Fatalf("broker refusal = %+v", stamped)
 			}
 			if stamped.Observation.Destination != "service.test:8443" || stamped.Observation.Port != 8443 {

@@ -318,7 +318,7 @@ func (l *toolInvocations) toolRejectMessage(toolName, toolCallID, assistantMessa
 
 // toolResultMessage builds a host-authored tool row with its stated outcome.
 func (l *toolInvocations) toolResultMessage(toolName, toolCallID, assistantMessageID string, toolArgs map[string]any, content string, facts guidance.ToolResultFacts) api.Message {
-	toolResult := guidance.ComposeToolResult(content, facts, l.Closeout.Deps.HintConfig)
+	toolResult := guidance.ComposeToolResult(content, facts)
 	if toolResult == nil {
 		toolResult = &api.ToolResult{Content: content, Outcome: facts.Resolution()}
 	}

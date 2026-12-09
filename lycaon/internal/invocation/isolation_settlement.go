@@ -1,6 +1,7 @@
 package invocation
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,14 +16,14 @@ import (
 // the first observed retry outcome: terminal outcomes settle only as
 // rejections, so a terminal refusal observed inside an attempted effect stays
 // structured result feedback and never binds the receipt.
-func SettlementIsolation(failure *api.InvocationFailure, observed []string) *api.InvocationIsolation {
+func SettlementIsolation(failure *api.InvocationFailure, observed []policycode.Code) *api.InvocationIsolation {
 	if failure != nil && failure.Class == api.FailureClassIsolationRejection {
 		if outcome, ok := isolation.LookupRejection(strings.TrimSpace(failure.Code)); ok {
 			return receiptIsolation(outcome)
 		}
 	}
 	for _, code := range observed {
-		if outcome, ok := isolation.LookupRejection(strings.TrimSpace(code)); ok && outcome.Retryable() {
+		if outcome, ok := isolation.LookupRejection(code.String()); ok && outcome.Retryable() {
 			return receiptIsolation(outcome)
 		}
 	}

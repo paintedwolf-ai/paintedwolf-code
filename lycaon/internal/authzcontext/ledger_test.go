@@ -1,6 +1,7 @@
 package authzcontext_test
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -91,7 +91,7 @@ func TestLedger_chainAndRedaction(t *testing.T) {
 		Tool:       action.tool,
 		Args:       action.args,
 		ProjectDir: t.TempDir(),
-		RejectCode: approvaloutcome.CodeApprovalDenied,
+		RejectCode: policycode.ApprovalDenied.String(),
 	}
 	ledger.AppendRecord(context.Background(), authzcontext.RecordInput{
 		SessionID:  "sess-chain",
@@ -99,7 +99,7 @@ func TestLedger_chainAndRedaction(t *testing.T) {
 		Outcome:    authzcontext.EventOutcomeDenied,
 		ResolvedBy: authzcontext.ResolvedBySystemDeny,
 		ToolName:   "command",
-		RejectCode: approvaloutcome.CodeApprovalDenied,
+		RejectCode: policycode.ApprovalDenied.String(),
 		Detail:     detailIn,
 	})
 	rows, err := ledgerStore.ListEvents(context.Background(), "sess-chain")

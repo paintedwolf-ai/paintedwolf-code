@@ -286,18 +286,18 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 }
 
 // instructRefusalCodes name each state an instruction cannot reach.
-var instructRefusalCodes = map[workerstate.State]string{
-	workerstate.Asking:     policycode.InstructWorkerAsking.String(),
-	workerstate.Waiting:    policycode.InstructWorkerWaiting.String(),
-	workerstate.Planned:    policycode.InstructWorkerPlanned.String(),
-	workerstate.Recovering: policycode.InstructWorkerRecovering.String(),
-	workerstate.Closed:     policycode.InstructWorkerClosed.String(),
+var instructRefusalCodes = map[workerstate.State]policycode.Code{
+	workerstate.Asking:     policycode.InstructWorkerAsking,
+	workerstate.Waiting:    policycode.InstructWorkerWaiting,
+	workerstate.Planned:    policycode.InstructWorkerPlanned,
+	workerstate.Recovering: policycode.InstructWorkerRecovering,
+	workerstate.Closed:     policycode.InstructWorkerClosed,
 }
 
-var agentChangeCodes = map[workerstate.AgentChange]string{
-	workerstate.AgentChangeSealed:      policycode.InstructWorkerAgentSealed.String(),
-	workerstate.AgentChangeBusy:        policycode.InstructWorkerAgentBetweenRounds.String(),
-	workerstate.AgentChangeOpenChanges: policycode.InstructWorkerAgentChangesOpen.String(),
+var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
+	workerstate.AgentChangeSealed:      policycode.InstructWorkerAgentSealed,
+	workerstate.AgentChangeBusy:        policycode.InstructWorkerAgentBetweenRounds,
+	workerstate.AgentChangeOpenChanges: policycode.InstructWorkerAgentChangesOpen,
 }
 
 // workerToolReject maps operation errors to typed rejections. Unmapped errors

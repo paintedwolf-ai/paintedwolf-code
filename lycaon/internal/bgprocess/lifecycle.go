@@ -1,6 +1,7 @@
 package bgprocess
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"strings"
 	"time"
@@ -421,7 +422,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	})
 	stamped.Observation = confinement.MergedObservation(stamped.Observation)
 	completion.BoundaryRefusal = string(stamped.Attribution)
-	completion.GuidanceCodes = append([]string(nil), stamped.GuidanceCodes...)
+	completion.GuidanceCodes = append([]policycode.Code(nil), stamped.GuidanceCodes...)
 	completion.Observation = stamped.Observation
 	completion.UnshownRefusals = max(0, len(stamped.Observation.Refusals.Refusals)-shown)
 	r.jobs.mu.Lock()

@@ -61,7 +61,7 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 	if settled := status.Settled; settled != nil {
 		payload.State = "settled"
 		payload.Outcome = string(settled.Outcome)
-		payload.Codes = settled.Facts.Codes
+		payload.Codes = policycode.Strings(settled.Facts.Codes)
 		payload.Result = encodeResult(settled.Content)
 	}
 	encoded, err := surveyjson.Marshal(payload)

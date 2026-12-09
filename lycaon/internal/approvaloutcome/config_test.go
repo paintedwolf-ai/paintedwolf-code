@@ -1,6 +1,7 @@
 package approvaloutcome_test
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 	"testing"
 
@@ -34,8 +35,8 @@ func TestBundledCatalogRendersScenarios(t *testing.T) {
 
 func TestDeniedAndExpiredAreDistinct(t *testing.T) {
 	cat := bundledCatalog(t)
-	denied := cat.Message(approvaloutcome.CodeApprovalDenied, nil)
-	expired := cat.Message(approvaloutcome.CodeApprovalExpired, nil)
+	denied := cat.Message(policycode.ApprovalDenied.String(), nil)
+	expired := cat.Message(policycode.ApprovalExpired.String(), nil)
 	if denied == expired {
 		t.Fatalf("denied and expired copy must differ: %q", denied)
 	}

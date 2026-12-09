@@ -20,7 +20,7 @@ func TestForegroundResultTurnsDeniedPackageHostIntoDedicatedRecovery(t *testing.
 	if result.BoundaryRefusal != string(confine.AttributionSubject) {
 		t.Fatalf("boundary refusal = %q", result.BoundaryRefusal)
 	}
-	if len(result.GuidanceCodes) != 1 || result.GuidanceCodes[0] != policycode.RemotePackageExecutionDestinationDenied.String() {
+	if len(result.GuidanceCodes) != 1 || result.GuidanceCodes[0] != policycode.RemotePackageExecutionDestinationDenied {
 		t.Fatalf("codes = %v", result.GuidanceCodes)
 	}
 	if result.Observation.Destination != "gitea.example.com" {

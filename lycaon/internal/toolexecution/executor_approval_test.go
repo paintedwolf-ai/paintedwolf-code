@@ -386,14 +386,14 @@ func TestExecutorRejectReturnsApprovalDenied(t *testing.T) {
 		t.Fatal("expected error after reject")
 	}
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal.Facts.Outcome != api.ToolResultOutcomeRejected || refusal.Code().String() != approvaloutcome.CodeApprovalDenied {
+	if !ok || refusal.Facts.Outcome != api.ToolResultOutcomeRejected || refusal.Code().String() != policycode.ApprovalDenied.String() {
 		t.Fatalf("approval refusal lost its structured outcome: %v", err)
 	}
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.FailureClass != api.FailureClassPolicyRejection {
 		t.Fatalf("approval failure metadata: %+v", reject)
 	}
-	wantDenied := outcomes.ApprovalOutcome(approvaloutcome.CodeApprovalDenied, map[string]any{
+	wantDenied := outcomes.ApprovalOutcome(policycode.ApprovalDenied.String(), map[string]any{
 		"guidance": mgr.guidance,
 	})
 	if !strings.Contains(err.Error(), wantDenied) {
@@ -441,11 +441,11 @@ func TestExecutorExpiryReturnsTimeoutNotDenial(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error after expiry")
 	}
-	wantExpired := outcomes.ApprovalOutcome(approvaloutcome.CodeApprovalExpired, nil)
+	wantExpired := outcomes.ApprovalOutcome(policycode.ApprovalExpired.String(), nil)
 	if !strings.Contains(err.Error(), wantExpired) {
 		t.Fatalf("err = %v want %q", err, wantExpired)
 	}
-	if strings.Contains(err.Error(), outcomes.ApprovalOutcome(approvaloutcome.CodeApprovalDenied, nil)) {
+	if strings.Contains(err.Error(), outcomes.ApprovalOutcome(policycode.ApprovalDenied.String(), nil)) {
 		t.Fatalf("expiry must not surface as a denial: %v", err)
 	}
 	if ran {
