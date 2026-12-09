@@ -23,10 +23,11 @@ function entry(
   group: string,
   state: "running" | "completed" | "failed" = "running",
   phase?: CommandActivity["phase"],
+  tier = 1,
 ): ActivitySpanEntry {
   const label = phase === "execute" ? "Run process" : "Read source";
   const outcome = { running: "Running", completed: "Completed", failed: "Failed" }[state];
-  const fact: CommandActivity = { id, group, headline_tier: 1, label, subject: "source.rs", state, outcome, phase, execution_ids: [id], spans: [] };
+  const fact: CommandActivity = { id, group, headline_tier: tier, label, subject: "source.rs", state, outcome, phase, execution_ids: [id], spans: [] };
   const program = { id, state, activities: [fact] } as CommandProgramReceipt;
   const status = state === "failed" ? "error" : state;
   return { kind: "tool", part: { id, toolCallId: id, assistantMessageId: "assistant", messageId: "result", tool: "command", kind: "command", status, commandProgram: program } };
@@ -60,7 +61,7 @@ it("advances the span label only on a strict rank increase (AT-ACT-HEAD-01)", ()
   flush();
   expect(sequence()).toBe("Reading files → Searching codebase");
   expect(label()).toBe("Reading files");
-  setEntries([entry("read", "Reading files", "completed", "inspect"), entry("search", "Searching codebase", "completed", "inspect"), entry("map", "Mapping codebase", "completed", "inspect")]);
+  setEntries([entry("read", "Reading files", "completed", "inspect"), entry("search", "Searching codebase", "completed", "inspect"), entry("map", "Mapping codebase", "completed", "inspect", 2)]);
   flush();
   expect(label()).toBe("Mapping codebase");
   expect(sequence()).toBe("Reading files → Searching codebase → Mapping codebase");

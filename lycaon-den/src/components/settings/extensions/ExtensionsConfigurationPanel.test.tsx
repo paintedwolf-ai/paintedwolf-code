@@ -126,16 +126,16 @@ describe("ExtensionsConfigurationPanel", () => {
     const declared = ["boolean", "string", "number", "enum", "string_list", "project_path"] as const;
     const { client } = clientWith(
       frameWith([
-        ...declared.map((type) => property({ id: `acme/a:${type}`, type })),
+        ...declared.map((type, index) => property({ id: `acme/a:declared-${index}`, type })),
         property({ id: "acme/a:future", type: "future_type" }),
       ]),
     );
     mount(client);
     const unknown = await screen.findByTestId("extensions-configuration-input-acme/a:future");
     expect(unknown.tagName).toBe("SPAN");
-    for (const type of declared) {
-      expect(screen.getByTestId(`extensions-configuration-input-acme/a:${type}`).tagName).not.toBe("SPAN");
-    }
+    declared.forEach((_, index) => {
+      expect(screen.getByTestId(`extensions-configuration-input-acme/a:declared-${index}`).tagName).not.toBe("SPAN");
+    });
   });
 
   it("saves every declaring pack in one atomic device transaction", async () => {

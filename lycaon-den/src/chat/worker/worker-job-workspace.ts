@@ -33,9 +33,8 @@ export function createWorkerJobWorkspace(
   jobId: string,
 ): Accessor<WorkerJobWorkspace | undefined> {
   const [workspace, setWorkspace] = createSignal<WorkerJobWorkspace>();
-  createEffect(familySessionId, (sessionId) => {
+  createEffect(() => ({ sessionId: familySessionId(), host: client() }), ({ sessionId, host }) => {
     setWorkspace(undefined);
-    const host = client();
     if (!sessionId || !host) return;
     const aborter = new AbortController();
     void loadWorkerJobWorkspace(host, sessionId, jobId, aborter.signal).then((found) => {
