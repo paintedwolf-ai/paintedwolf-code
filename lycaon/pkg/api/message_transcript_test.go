@@ -24,7 +24,7 @@ func TestFilterPromptHistoryDropsBoundariesKeepsInternalUserKicks(t *testing.T) 
 	}
 }
 
-func TestFilterPromptHistoryDropsAllTranscriptChrome(t *testing.T) {
+func TestFilterPromptHistoryDropsKindsExcludedFromModelHistory(t *testing.T) {
 	in := []Message{
 		{ID: "u1", Role: MessageRoleUser, Content: "redesign ibm.com"},
 		{ID: "warm", Role: MessageRoleSystem, Kind: MessageKindIndexWarming, Content: "Warmed web index — 5 hosts, 5 pages · Define directions"},
@@ -81,7 +81,7 @@ func TestRehydrateTranscriptProjectionFields(t *testing.T) {
 	}
 	lossy := Message{ID: "warm", Role: MessageRoleSystem, Content: canonical.Content}
 	got := RehydrateTranscriptProjectionFields(lossy, canonical)
-	if got.Kind != MessageKindIndexWarming || !IsTranscriptChromeMessage(got) {
+	if got.Kind != MessageKindIndexWarming || !got.Kind.ExcludedFromModelHistory() {
 		t.Fatalf("restored = %+v want index_warming chrome", got)
 	}
 	if IsPromptHistoryMessage(got) {
@@ -234,7 +234,7 @@ func TestFilterPromptHistoryKeepsWithdrawnRowOutOfHistoryButNotTheTranscript(t *
 	if IsPromptHistoryMessage(withdrawn) {
 		t.Fatal("withdrawn draft must stay out of prompt history")
 	}
-	if IsTranscriptChromeMessage(withdrawn) {
+	if withdrawn.Kind.ExcludedFromModelHistory() {
 		t.Fatal("a retracted attempt is not transcript chrome — it stays visible as audit")
 	}
 }
