@@ -3,7 +3,7 @@ import type { SearchHit } from "../../api/types.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { searchHitDisplay } from "../../search/search-hit-display.ts";
 import { hitTitleSegments } from "../../search/search-highlight.ts";
-import { formatRelativeTime } from "../../time/time-copy.ts";
+import { relativeTimeLabel } from "../../time/time-copy.ts";
 import { SourcePathLink } from "../source/SourcePathLink.tsx";
 import { SourceUrlLink } from "../source/SourceUrlLink.tsx";
 import { SearchKindIcon } from "./SearchIcons.tsx";
@@ -25,12 +25,7 @@ type Props = {
 export function SearchResultRow(props: Props) {
   const display = () => searchHitDisplay(props.hit);
   const projectId = () => props.hit.project_id?.trim() ?? "";
-  const timeLabel = () => {
-    const ts = props.hit.created_at;
-    if (!ts) return undefined;
-    const ms = Date.parse(ts);
-    return Number.isFinite(ms) ? formatRelativeTime(ms) : undefined;
-  };
+  const timeLabel = () => relativeTimeLabel(props.hit.created_at);
   const openablePath = () => {
     const path = display().openPath;
     return path && projectId() ? path : undefined;

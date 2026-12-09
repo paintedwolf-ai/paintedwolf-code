@@ -8014,7 +8014,10 @@ export interface components {
             symbol_kind?: components["schemas"]["SourceSymbolKind"];
             /** @description Code point ranges of `title` the query matched; symbol hits carry them. */
             title_highlights?: components["schemas"]["SourceSearchHighlight"][];
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the hit's source was recorded; omitted when the source has no timestamp.
+             */
             created_at?: string;
         };
         SearchFacet: {
