@@ -1,11 +1,11 @@
 package surface
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -132,7 +132,7 @@ func TestSelectSurfaceHostCycleOpenPlanUsesDispatch(t *testing.T) {
 	profile := resolvePickerTurnProfile(
 		api.CoordinatorRunContext{
 			WorkflowID:                   "bugbash",
-			WorkflowDefaultExecutionMode: ExecutionModeFamilyOrchestrate,
+			WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeOrchestrate,
 		},
 		&api.Session{Posture: api.SessionPostureBuild},
 		history,
@@ -234,7 +234,7 @@ func TestSelectSurfaceInvestigateYieldsToWorkersInFlight(t *testing.T) {
 	profile := resolvePickerTurnProfile(
 		api.CoordinatorRunContext{
 			WorkflowID:                   "custom-investigate",
-			WorkflowDefaultExecutionMode: ExecutionModeFamilyInvestigate,
+			WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate,
 		},
 		&api.Session{Posture: api.SessionPostureBuild},
 		completeImplementerHistoryForPicker(),
@@ -296,7 +296,7 @@ func TestSelectSurfaceWorkflowDefaultOrchestrateSuppressesInvestigate(t *testing
 	profile := resolvePickerTurnProfile(
 		api.CoordinatorRunContext{
 			WorkflowID:                   "bugbash",
-			WorkflowDefaultExecutionMode: ExecutionModeFamilyOrchestrate,
+			WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeOrchestrate,
 		},
 		&api.Session{Posture: api.SessionPostureBuild},
 		nil,
@@ -314,8 +314,8 @@ func TestSelectSurfacePhaseStampOrchestrateBeatsWorkflowInvestigateDefault(t *te
 	profile := resolvePickerTurnProfile(
 		api.CoordinatorRunContext{
 			WorkflowID:                   "custom-investigate",
-			PhaseExecutionMode:           ExecutionModeFamilyOrchestrate,
-			WorkflowDefaultExecutionMode: ExecutionModeFamilyInvestigate,
+			PhaseExecutionMode:           surfacecatalog.ExecutionModeOrchestrate,
+			WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate,
 		},
 		&api.Session{Posture: api.SessionPostureBuild},
 		nil,
@@ -333,7 +333,7 @@ func TestSelectSurfaceWorkflowInvestigateDefaultWithWorkersInFlight(t *testing.T
 	profile := resolvePickerTurnProfile(
 		api.CoordinatorRunContext{
 			WorkflowID:                   "custom-investigate",
-			WorkflowDefaultExecutionMode: ExecutionModeFamilyInvestigate,
+			WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate,
 		},
 		&api.Session{Posture: api.SessionPostureBuild},
 		completeImplementerHistoryForPicker(),

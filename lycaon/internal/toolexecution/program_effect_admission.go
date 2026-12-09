@@ -26,7 +26,7 @@ type ProgramSurface struct {
 }
 
 func (s ProgramSurface) effectNotAllowedCode() string {
-	if s.profile == toolcontract.CoordinatorProfileID && surface.ExecutionModeFamily(s.surfaceID) == surface.ExecutionModeFamilyOrchestrate {
+	if s.profile == toolcontract.CoordinatorProfileID && surfacecatalog.ExecutionMode(s.surfaceID) == surfacecatalog.ExecutionModeOrchestrate {
 		return "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
 	}
 	return "COMMAND_EFFECT_NOT_ALLOWED"

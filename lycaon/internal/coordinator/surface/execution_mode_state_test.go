@@ -18,8 +18,8 @@ func TestSurfaceModeAndTemplateFollowCatalog(t *testing.T) {
 	for _, id := range catalog.SurfaceIDs() {
 		row, err := catalog.Surface(id)
 		testutil.FailErr(t, "surface "+id, err)
-		if got := ExecutionModeFamily(id); got != row.ExecutionMode {
-			t.Errorf("ExecutionModeFamily(%s) = %q, catalog declares %q", id, got, row.ExecutionMode)
+		if got := surfacecatalog.ExecutionMode(id); got != row.ExecutionMode {
+			t.Errorf("surfacecatalog.ExecutionMode(%s) = %q, catalog declares %q", id, got, row.ExecutionMode)
 		}
 		for _, posture := range postures {
 			want := row.Template

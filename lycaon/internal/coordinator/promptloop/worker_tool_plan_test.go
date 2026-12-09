@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -422,7 +423,7 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 		},
 		{
 			name:    "declared_orchestrate_mode_never_promises_direct_work",
-			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyOrchestrate},
+			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeOrchestrate},
 			history: hostCycleHistory,
 			fullState: surface.ImplementSessionState{
 				WorkersInFlight: 1,

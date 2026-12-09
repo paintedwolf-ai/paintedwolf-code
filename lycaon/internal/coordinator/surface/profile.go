@@ -1,14 +1,13 @@
 package surface
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -146,7 +145,7 @@ func workerTaskFinishedBlocksInvestigate(
 	history []api.Message,
 	state ImplementSessionState,
 ) bool {
-	if mode := normalizeWorkflowDeclaredMode(workflowDeclaredExecutionMode(runCtx)); mode == ExecutionModeFamilyOrchestrate || mode == ExecutionModeFamilyWrapup {
+	if mode := normalizeWorkflowDeclaredMode(workflowDeclaredExecutionMode(runCtx)); mode == surfacecatalog.ExecutionModeOrchestrate || mode == surfacecatalog.ExecutionModeWrapup {
 		return true
 	}
 	if len(state.PendingOverlayIDs) > 0 {

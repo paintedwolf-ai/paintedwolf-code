@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -73,7 +74,7 @@ func buildStandingVarsForState(t *testing.T, baseSpawnVars map[string]any, st ho
 	} else {
 		prompts.MergeWorkspaceRootsVars(occ, nil, "")
 	}
-	transition := surface.ComputeModeTransition("", surface.ExecutionModeFamily(st.TurnProfile.SurfaceID), nil)
+	transition := surface.ComputeModeTransition("", surfacecatalog.ExecutionMode(st.TurnProfile.SurfaceID), nil)
 	contractcheck.FailErr(t, "MergeCoordinatorPromptVars", prompts.MergeCoordinatorPromptVars(st.TurnProfile.SurfaceID, prompts.ExecutionModePromptTransition{
 		ExecutionModePrevious: transition.ExecutionModePrevious,
 		ExecutionModeEntered:  transition.ExecutionModeEntered,

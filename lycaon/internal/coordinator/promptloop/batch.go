@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -202,7 +203,7 @@ func (l *toolBatch) refreshOrchestrateTurnState(
 	if l == nil || tc == nil || sess == nil {
 		return
 	}
-	if surface.ExecutionModeFamily(tc.Turn.TurnSurfaceID) != surface.ExecutionModeFamilyOrchestrate {
+	if surfacecatalog.ExecutionMode(tc.Turn.TurnSurfaceID) != surfacecatalog.ExecutionModeOrchestrate {
 		return
 	}
 	if l.Context == nil || (l.Context.Deps.OrchestrateCounts == nil && l.Context.Deps.ImplementSessionState == nil) {

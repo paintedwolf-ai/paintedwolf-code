@@ -6,11 +6,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"gopkg.in/yaml.v3"
 )
 
 // skillFrontmatterKeys are the documented top-level SKILL.md keys.
@@ -81,7 +81,7 @@ var surfaces = []invariants.Invariant{{
 		for id := range all {
 			if strings.HasPrefix(id, "implement_") {
 				implement++
-				if surface.ExecutionModeFamily(id) == "" {
+				if surfacecatalog.ExecutionMode(id) == "" {
 					r.Report("surface %s maps to no execution-mode family", id)
 				}
 			}

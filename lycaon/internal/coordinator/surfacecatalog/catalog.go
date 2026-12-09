@@ -210,16 +210,21 @@ func (c Catalog) Surface(id string) (Surface, error) {
 	return row, nil
 }
 
-// ExecutionMode returns the execution mode surfaceID declares, or "" for an
-// unknown surface or one that declares none.
+// ExecutionMode returns the execution mode surfaceID declares: "" for a turn
+// without a surface and for a surface whose row declares no execution-mode
+// family. Surface ids come from this catalog, so an unknown id is a host
+// defect and is refused.
 func ExecutionMode(surfaceID string) string {
+	if strings.TrimSpace(surfaceID) == "" {
+		return ""
+	}
 	catalog, err := Load()
 	if err != nil {
-		return ""
+		panic(fmt.Sprintf("coordinator surfaces: %v", err))
 	}
 	row, err := catalog.Surface(surfaceID)
 	if err != nil {
-		return ""
+		panic(err.Error())
 	}
 	return row.ExecutionMode
 }

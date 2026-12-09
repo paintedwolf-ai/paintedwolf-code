@@ -2,14 +2,6 @@ package surface
 
 import (
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-)
-
-const (
-	ExecutionModeFamilyInvestigate = surfacecatalog.ExecutionModeInvestigate
-	ExecutionModeFamilyOrchestrate = surfacecatalog.ExecutionModeOrchestrate
-	ExecutionModeFamilyWrapup      = surfacecatalog.ExecutionModeWrapup
 )
 
 // ModeTransitionCauseKind identifies who pushed an explicit mode entry cause.
@@ -37,12 +29,6 @@ type TransitionVars struct {
 // ExecutionModeState holds persisted prior-family memory for transition detection.
 type ExecutionModeState struct {
 	LastFamily string // "", investigate, orchestrate
-}
-
-// ExecutionModeFamily is the steady execution-mode family the coordinator
-// surface declares (coordinator-surfaces.yaml execution_mode).
-func ExecutionModeFamily(surfaceID string) string {
-	return surfacecatalog.ExecutionMode(surfaceID)
 }
 
 // ComputeModeTransition derives transition variables from mode families and causes.
