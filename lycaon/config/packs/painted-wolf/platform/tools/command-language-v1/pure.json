@@ -211,7 +211,8 @@
         "sed-option-z-nulldata",
         "sed-option-I",
         "sed-option-u-unbuffered"
-      ]
+      ],
+      "mode_selector": "sed-script"
     },
     {
       "name": "awk",
@@ -668,7 +669,8 @@
           "consumption": "fixed",
           "sample_values": [
             "sorted.txt"
-          ]
+          ],
+          "writes": true
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. sort [-bcfhnrsuVz] [-k KEY ...] [-t SEP] [-o OUTPUT] [--] [PATH ...]",
@@ -693,7 +695,14 @@
             "revision",
             "recovery"
           ],
-          "mode": "-o"
+          "mode": "-o",
+          "when": [
+            {
+              "any_option": [
+                "-o"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -888,7 +897,12 @@
             "revision",
             "recovery"
           ],
-          "mode": "OUTPUT-supplied"
+          "mode": "OUTPUT-supplied",
+          "when": [
+            {
+              "min_operands": 2
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1566,7 +1580,10 @@
         "xargs-option-s-maxchars",
         "xargs-option-x-exit",
         "xargs-option-o-opentty"
-      ]
+      ],
+      "child": {
+        "source": "operands"
+      }
     },
     {
       "name": "test",
@@ -2430,6 +2447,11 @@
           "mode": "dispatch",
           "requires": [
             "bound-child-effect-set"
+          ],
+          "when": [
+            {
+              "non_assignment_operand": true
+            }
           ]
         }
       ],
@@ -2489,7 +2511,10 @@
         "env-rejection",
         "env-option-i-ignoreenvironment",
         "env-option-u-unset"
-      ]
+      ],
+      "child": {
+        "source": "after_assignments"
+      }
     },
     {
       "name": "printenv",
@@ -2818,7 +2843,8 @@
       "fixture_ids": [
         "pwd-operands-valid",
         "pwd-rejection"
-      ]
+      ],
+      "path_frame": "direct"
     },
     {
       "name": "uname",
@@ -4680,7 +4706,8 @@
           "consumption": "fixed",
           "sample_values": [
             "out.txt"
-          ]
+          ],
+          "writes": true
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. iconv [-c] [-f FROM] [-t TO] [-o OUTPUT] [--] [PATH ...] | iconv -l",
@@ -4705,7 +4732,14 @@
             "revision",
             "recovery"
           ],
-          "mode": "-o"
+          "mode": "-o",
+          "when": [
+            {
+              "any_option": [
+                "-o"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [

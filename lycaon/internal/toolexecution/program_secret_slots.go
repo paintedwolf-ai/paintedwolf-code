@@ -130,19 +130,11 @@ func isPathOption(facts toolcontract.OperationFacts, option string) bool {
 	return false
 }
 
-func isCatalogSinkRole(role string) bool {
-	switch role {
-	case "credentials", "header", "body", "part":
-		return true
-	}
-	return false
-}
-
 func isCatalogSinkOption(facts toolcontract.OperationFacts, option string) bool {
 	for _, cmd := range facts.Commands {
 		for _, form := range cmd.Forms {
 			if slices.Contains(form.Spellings, option) {
-				return isCatalogSinkRole(form.ValueRole)
+				return toolcontract.CommandValueRole(form.ValueRole).SecretSink
 			}
 		}
 	}
@@ -162,7 +154,7 @@ func nativeSecretSinkOptions(facts toolcontract.OperationFacts, argv *commandpro
 	if len(facts.Contract.SecretReferenceArgs) > 0 {
 		for _, cmd := range facts.Commands {
 			for _, form := range cmd.Forms {
-				if isCatalogSinkRole(form.ValueRole) && len(form.Spellings) > 0 {
+				if toolcontract.CommandValueRole(form.ValueRole).SecretSink && len(form.Spellings) > 0 {
 					opts = append(opts, form.Spellings[0])
 				}
 			}

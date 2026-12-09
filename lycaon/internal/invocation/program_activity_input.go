@@ -140,7 +140,7 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 			}
 		}
 		role := stringArgument(option, "value_role")
-		if role != "pattern" && role != "glob" && role != "regex" && role != "query" {
+		if !toolcontract.CommandValueRole(role).Subject {
 			continue
 		}
 		values, _ := option["values"].([]any)

@@ -1582,7 +1582,8 @@
           "value_role": "boolean",
           "fixture_id": "find-option-depth",
           "consumption": "fixed",
-          "sample_values": []
+          "sample_values": [],
+          "signed_count_operand": true
         },
         {
           "spellings": [
@@ -1853,14 +1854,28 @@
             "write",
             "recovery"
           ],
-          "mode": "-delete"
+          "mode": "-delete",
+          "when": [
+            {
+              "any_option": [
+                "-delete"
+              ]
+            }
+          ]
         },
         {
           "requires": [
             "read",
             "bound-child-effect-set"
           ],
-          "mode": "-exec"
+          "mode": "-exec",
+          "when": [
+            {
+              "any_option": [
+                "-exec"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1971,7 +1986,11 @@
         "find-option-newercm",
         "find-option-newercc",
         "find-option-newerct"
-      ]
+      ],
+      "child": {
+        "source": "option_values",
+        "option": "-exec"
+      }
     },
     {
       "name": "tree",

@@ -724,7 +724,14 @@
             "revision",
             "recovery"
           ],
-          "mode": "-i"
+          "mode": "-i",
+          "when": [
+            {
+              "any_option": [
+                "-i"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [

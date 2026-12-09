@@ -166,14 +166,6 @@ func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c comman
 	return signal{}, f.dispatch(ctx, s, fields, assigns)
 }
 
-func isCredentialOptionValueRole(role string) bool {
-	switch role {
-	case "credentials", "header", "body", "data", "part", "cookie":
-		return true
-	}
-	return false
-}
-
 func prefixAssignmentNames(assigns []assignment) map[string]bool {
 	if len(assigns) == 0 {
 		return nil
@@ -220,7 +212,7 @@ func checkUnsetNativeCredentialSlots(f *frame, s commandsurface.Statement, bound
 		return err
 	}
 	for _, item := range bound.Items {
-		if item.Option == nil || !isCredentialOptionValueRole(item.Option.ValueRole) {
+		if item.Option == nil || !toolcontract.CommandValueRole(item.Option.ValueRole).Credential {
 			continue
 		}
 		for _, val := range item.Option.Values {

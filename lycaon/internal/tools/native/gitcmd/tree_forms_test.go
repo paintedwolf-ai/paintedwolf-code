@@ -65,31 +65,20 @@ func sortedForms[V any](forms map[string]V) []string {
 	return names
 }
 
-// Every form Git accepts says whether it reads the working tree, and nothing
-// is classified that Git does not accept: a new form cannot arrive unclassified.
+// Every form Git accepts is runnable here, and a bisect read form that
+// changes neither tree nor session never saves drafts.
 func TestEveryGitFormSaysWhetherItReadsTheTree(t *testing.T) {
-	accepted := map[string]bool{}
-	for name := range readForms {
-		accepted[name] = true
+	owners, err := NewOwners(&blobFeedbackBackend{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name := range mutateForms {
-		accepted[name] = true
-	}
-	for _, name := range sortedForms(accepted) {
-		if _, classified := treeForms[name]; !classified {
-			t.Errorf("%s is not classified in treeForms", name)
-		}
+	for _, name := range sortedForms(owners.specs) {
 		if _, runnable := formInvocations[name]; !runnable {
 			t.Errorf("%s has no invocation in formInvocations", name)
 		}
 	}
-	for _, name := range sortedForms(treeForms) {
-		if !accepted[name] {
-			t.Errorf("treeForms classifies %s, which is not a form", name)
-		}
-	}
 	for name := range bisectReads {
-		if treeForms[name] {
+		if reads := owners.specs[name].ReadsWorktree; reads == nil || *reads {
 			t.Errorf("%s changes neither tree nor session and must not save drafts", name)
 		}
 	}

@@ -163,8 +163,7 @@ func (d dispatcher) EffectMode(ctx context.Context, request commandprogram.Opera
 }
 
 // Prepared is one bound utility invocation; it reads no input until run.
-// Mode is the catalog effect mode the bound form selects, or empty when the
-// command has one mode.
+// Mode is the catalog effect mode the bound form selects.
 type Prepared struct {
 	Argv           commandprogram.BoundArgv
 	Review         commandprogram.ArgvReview
@@ -249,7 +248,7 @@ func (o *Owners) SelectMode(ctx context.Context, memory *toolcontract.ProgramMem
 		return "", false
 	}
 	defer prepared.Close()
-	if prepared.Argv.Command == "sed" && argvFlag(prepared.Argv, "-f") && prepared.Mode != "-i" {
+	if prepared.sed != nil && prepared.sed.source.FromFile && !prepared.sed.source.InPlace {
 		return "", false
 	}
 	return prepared.Mode, prepared.Mode != ""
@@ -259,7 +258,7 @@ func (o *Owners) SelectMode(ctx context.Context, memory *toolcontract.ProgramMem
 // preserving the streaming invocation's source capture and execution pin.
 func (o *Owners) PrepareNative(ctx context.Context, frame *projectpaths.ProgramPaths, ports Ports, request commandprogram.OperationRequest) (Prepared, error) {
 	p, err := o.Prepare(ctx, request)
-	if err != nil || p.Argv.Command != "sed" || !argvFlag(p.Argv, "-f") {
+	if err != nil || p.sed == nil || !p.sed.source.FromFile {
 		return p, err
 	}
 	for _, item := range p.Argv.Items {
@@ -287,9 +286,7 @@ func (o *Owners) PrepareNative(ctx context.Context, frame *projectpaths.ProgramP
 	}
 	p.sed.source, p.sed.program = source, program
 	p.Review.PathTargets = o.pathTargets(p.Argv, p.sed)
-	if len(program.WriteFiles()) > 0 && p.Mode == "stream-script" {
-		p.Mode = "w-command"
-	}
+	p.Mode = commandmode.SedCompiledMode(p.sed.source.InPlace, program.WriteFiles())
 	return p, nil
 }
 
@@ -388,7 +385,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, ports Ports, streams commandp
 	}
 	err = tools.CommandResourceRejection(err)
 	result := nativeutility.Settle(err, inv.status, false)
-	if (p.Mode == "-i" || p.Mode == "w-files" || p.Mode == "w-command" || p.Mode == "-o" || p.Mode == "OUTPUT-supplied") && result.Terminal == toolcontract.ProducerCompleted && inv.status == 0 {
+	if effect, ok := p.spec.Effect(p.Mode); ok && effect.Mutates() && result.Terminal == toolcontract.ProducerCompleted && inv.status == 0 {
 		result.EffectCertainty = toolcontract.EffectCompleted
 	}
 	if inv.uncertain {

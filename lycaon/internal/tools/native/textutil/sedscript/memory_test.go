@@ -156,7 +156,7 @@ func TestParseAdmissionChargesAndReleasesEveryScriptStructure(t *testing.T) {
 		testutil.FailErr(t, "create tight memory", err)
 		prog, err := Parse(t.Context(), tight, richScript, false, engine{posix})
 		var limit *toolcontract.ProgramMemoryLimitError
-		if prog != nil || !errors.As(err, &limit) || limit.Account != "working" || limit.Maximum != ceiling || limit.Observed <= ceiling {
+		if prog != nil || !errors.As(err, &limit) || limit.LimitID != "evaluation_memory_bytes" || limit.Maximum != ceiling || limit.Observed <= ceiling {
 			t.Fatalf("ceiling %d: prog=%v err=%v", ceiling, prog, err)
 		}
 		if tight.InUse() != (toolcontract.ProgramMemoryUsage{}) {

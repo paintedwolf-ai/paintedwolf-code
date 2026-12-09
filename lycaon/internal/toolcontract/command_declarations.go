@@ -1,0 +1,354 @@
+package toolcontract
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// The command language catalog (config/packs/painted-wolf/platform/tools/
+// command-language-v1/*.json) is the one source for every property declared
+// here. Go consumers read these fields; none keeps a list of command names.
+
+// ModeCondition is one conjunction of bound-argv facts. A mode's When holds
+// when any of its conditions holds; an empty condition always holds.
+type ModeCondition struct {
+	AnyOption            []string `json:"any_option,omitempty"`
+	NoOption             []string `json:"no_option,omitempty"`
+	MinOperands          int      `json:"min_operands,omitempty"`
+	MaxOperands          *int     `json:"max_operands,omitempty"`
+	FirstOperand         []string `json:"first_operand,omitempty"`
+	NonAssignmentOperand bool     `json:"non_assignment_operand,omitempty"`
+	Pathspec             bool     `json:"pathspec,omitempty"`
+	ReadOnlyAuthority    bool     `json:"read_only_authority,omitempty"`
+}
+
+// ModeFacts are the facts a bound invocation offers mode conditions.
+// Operands precede any pathspec; Pathspec reports operands after "--".
+type ModeFacts struct {
+	Option            func(key string) bool
+	Operands          []string
+	Pathspec          bool
+	ReadOnlyAuthority bool
+}
+
+// Holds reports whether every fact the condition names is present.
+func (c ModeCondition) Holds(f ModeFacts) bool {
+	has := func(key string) bool { return f.Option != nil && f.Option(key) }
+	if len(c.AnyOption) > 0 && !slices.ContainsFunc(c.AnyOption, has) {
+		return false
+	}
+	if slices.ContainsFunc(c.NoOption, has) {
+		return false
+	}
+	if len(f.Operands) < c.MinOperands || (c.MaxOperands != nil && len(f.Operands) > *c.MaxOperands) {
+		return false
+	}
+	if len(c.FirstOperand) > 0 && (len(f.Operands) == 0 || !slices.Contains(c.FirstOperand, f.Operands[0])) {
+		return false
+	}
+	if c.NonAssignmentOperand && !slices.ContainsFunc(f.Operands, func(op string) bool { return strings.IndexByte(op, '=') <= 0 }) {
+		return false
+	}
+	if c.Pathspec && !f.Pathspec {
+		return false
+	}
+	return !c.ReadOnlyAuthority || f.ReadOnlyAuthority
+}
+
+func conditionsHold(when []ModeCondition, f ModeFacts) bool {
+	return slices.ContainsFunc(when, func(c ModeCondition) bool { return c.Holds(f) })
+}
+
+// Host mode selectors are grammars the host parses itself (G3); the catalog
+// names which one a command uses.
+const (
+	ModeSelectorSedScript    = "sed-script"
+	ModeSelectorCurlTransfer = "curl-transfer"
+)
+
+// EffectAlternative declares the read-only form offered when a mutating mode
+// cannot run: options dropped from or added to the stage argv, or a
+// replacement command over the bound operands or the single target path.
+type EffectAlternative struct {
+	NextAction          string   `json:"next_action"`
+	DropOptions         []string `json:"drop_options,omitempty"`
+	AddOption           string   `json:"add_option,omitempty"`
+	Command             []string `json:"command,omitempty"`
+	Operands            string   `json:"operands,omitempty"`
+	RequiresPathTargets bool     `json:"requires_path_targets,omitempty"`
+}
+
+// Alternative operand sources for a replacement command.
+const (
+	AlternativeOperandsBound      = "bound"
+	AlternativeOperandsTargetPath = "target_path"
+)
+
+// OperationMode is an owner's finer selection within one effect mode, with
+// the facts its path review and worktree capture read.
+type OperationMode struct {
+	Mode           string          `json:"mode"`
+	When           []ModeCondition `json:"when,omitempty"`
+	ReadOnly       bool            `json:"read_only,omitempty"`
+	ReadsWorktree  *bool           `json:"reads_worktree,omitempty"`
+	WritesOperand  *int            `json:"writes_operand,omitempty"`
+	WritesPathspec bool            `json:"writes_pathspec,omitempty"`
+}
+
+// ChildCommand declares where a dispatching utility's child command line is.
+type ChildCommand struct {
+	Source string `json:"source"`
+	Option string `json:"option,omitempty"`
+}
+
+// Child command sources.
+const (
+	ChildFromOperands           = "operands"
+	ChildAfterAssignments       = "after_assignments"
+	ChildFromSubcommand         = "subcommand"
+	ChildFromOptionValues       = "option_values"
+	FileCustodyRemove           = "remove"
+	FileCustodyCopy             = "copy"
+	FileCustodyMove             = "move"
+	PathFrameReviewed           = "reviewed"
+	PathFrameDirect             = "direct"
+	OptionGrammarLeadingFlags   = "leading-flags"
+	OptionGrammarOperandsOnly   = "operands-only"
+	OptionGrammarFlagClusters   = "flag-clusters"
+	OptionGrammarCodeTerminates = "code-terminates"
+)
+
+// ValueRole declares how the host treats an option value of a role.
+type ValueRole struct {
+	Credential bool `json:"credential,omitempty"`
+	SecretSink bool `json:"secret_sink,omitempty"`
+	Subject    bool `json:"subject,omitempty"`
+}
+
+// SelectMode returns the effect mode declared conditions select. A command
+// with one mode selects it; a command with a host selector selects nothing
+// here, and its owner applies that selector.
+func (c CommandSpecification) SelectMode(f ModeFacts) (string, bool) {
+	switch {
+	case len(c.Effects) == 1:
+		return c.Effects[0].Mode, true
+	case len(c.Effects) == 0 || c.ModeSelector != "":
+		return "", false
+	}
+	fallback := ""
+	for _, effect := range c.Effects {
+		if len(effect.When) == 0 {
+			fallback = effect.Mode
+			continue
+		}
+		if conditionsHold(effect.When, f) {
+			return effect.Mode, true
+		}
+	}
+	return fallback, fallback != ""
+}
+
+// SelectOperationMode returns the declared operation mode the facts select.
+func (c CommandSpecification) SelectOperationMode(f ModeFacts) (OperationMode, bool) {
+	var fallback *OperationMode
+	for i, mode := range c.OperationModes {
+		if len(mode.When) == 0 {
+			fallback = &c.OperationModes[i]
+			continue
+		}
+		if conditionsHold(mode.When, f) {
+			return mode, true
+		}
+	}
+	if fallback == nil {
+		return OperationMode{}, false
+	}
+	return *fallback, true
+}
+
+// Effect returns the declared effect mode named mode.
+func (c CommandSpecification) Effect(mode string) (EffectRequirement, bool) {
+	for _, effect := range c.Effects {
+		if effect.Mode == mode && mode != "" {
+			return effect, true
+		}
+	}
+	return EffectRequirement{}, false
+}
+
+// Mutates reports whether the mode's compiled requirements include mutation.
+// A mode whose effects depend on a bound child mutates only through it.
+func (r EffectRequirement) Mutates() bool {
+	readOnly := commandEffectBit(CommandReadOnly)
+	effects, err := r.CommandEffects(&readOnly)
+	return err == nil && effects&commandEffectBit(CommandMutation) != 0
+}
+
+// DispatchesChild reports whether the mode's effects are its child's.
+func (r EffectRequirement) DispatchesChild() bool {
+	return slices.Contains(r.Requires, "bound-child-effect-set")
+}
+
+// LaunchesExternalProgram reports a form whose modes run an external program.
+func (c CommandSpecification) LaunchesExternalProgram() bool {
+	return slices.ContainsFunc(c.Effects, func(e EffectRequirement) bool { return slices.Contains(e.Requires, "external-exec") })
+}
+
+// WritingOption reports whether the bound option key's value is a write target.
+func (c CommandSpecification) WritingOption(key string) bool {
+	return slices.ContainsFunc(c.Forms, func(f OptionForm) bool { return f.Writes && slices.Contains(f.Spellings, key) })
+}
+
+// GlobalOptionForms returns the forms that precede a subcommand.
+func (c CommandSpecification) GlobalOptionForms() []OptionForm {
+	var out []OptionForm
+	for _, form := range c.Forms {
+		if form.Scope == "global" {
+			out = append(out, form)
+		}
+	}
+	return out
+}
+
+// validateDeclarations refuses a catalog whose declared properties cannot be
+// applied: a multi-mode command needs either a host selector or exactly one
+// unconditional mode, and every enumerated property takes a declared value.
+func (c CommandSpecification) validateDeclarations() error {
+	if len(c.Effects) > 1 {
+		switch c.ModeSelector {
+		case "":
+			defaults := 0
+			for _, effect := range c.Effects {
+				if len(effect.When) == 0 {
+					defaults++
+				}
+			}
+			if defaults != 1 {
+				return fmt.Errorf("command %q declares %d unconditional modes among %d; want exactly one", c.Name, defaults, len(c.Effects))
+			}
+		case ModeSelectorSedScript, ModeSelectorCurlTransfer:
+		default:
+			return fmt.Errorf("command %q declares unknown mode selector %q", c.Name, c.ModeSelector)
+		}
+	} else if c.ModeSelector != "" || (len(c.Effects) == 1 && len(c.Effects[0].When) > 0) {
+		return fmt.Errorf("command %q declares mode selection with a single mode", c.Name)
+	}
+	keys := map[string]bool{}
+	for _, form := range c.Forms {
+		keys[form.Spellings[0]] = true
+	}
+	var whens [][]ModeCondition
+	for _, effect := range c.Effects {
+		whens = append(whens, effect.When)
+	}
+	for _, mode := range c.OperationModes {
+		whens = append(whens, mode.When)
+	}
+	for _, when := range whens {
+		for _, condition := range when {
+			for _, key := range slices.Concat(condition.AnyOption, condition.NoOption) {
+				if !keys[key] {
+					return fmt.Errorf("command %q mode condition names %q, which is no form's key", c.Name, key)
+				}
+			}
+		}
+	}
+	if len(c.OperationModes) > 0 {
+		defaults := 0
+		for _, mode := range c.OperationModes {
+			if len(mode.When) == 0 {
+				defaults++
+			}
+		}
+		if defaults != 1 {
+			return fmt.Errorf("command %q declares %d unconditional operation modes; want exactly one", c.Name, defaults)
+		}
+	}
+	for _, effect := range c.Effects {
+		if alt := effect.Alternative; alt != nil {
+			if alt.NextAction == "" || !effect.Mutates() {
+				return fmt.Errorf("command %q mode %q declares an alternative without a next action or a mutation to avoid", c.Name, effect.Mode)
+			}
+			if alt.Operands != "" && alt.Operands != AlternativeOperandsBound && alt.Operands != AlternativeOperandsTargetPath {
+				return fmt.Errorf("command %q mode %q declares unknown alternative operands %q", c.Name, effect.Mode, alt.Operands)
+			}
+		}
+	}
+	if child := c.Child; child != nil {
+		switch child.Source {
+		case ChildFromOperands, ChildAfterAssignments, ChildFromSubcommand:
+		case ChildFromOptionValues:
+			if child.Option == "" {
+				return fmt.Errorf("command %q child option is unnamed", c.Name)
+			}
+		default:
+			return fmt.Errorf("command %q declares unknown child source %q", c.Name, child.Source)
+		}
+	}
+	if !slices.Contains([]string{"", FileCustodyRemove, FileCustodyCopy, FileCustodyMove}, c.Custody) ||
+		!slices.Contains([]string{"", PathFrameReviewed, PathFrameDirect}, c.PathFrame) ||
+		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarCodeTerminates}, c.OptionGrammar) {
+		return fmt.Errorf("command %q declares an unknown custody, path frame or option grammar", c.Name)
+	}
+	return nil
+}
+
+// ValidateDeclarations checks every command's declared properties and that
+// each declared value role is one some option form takes.
+func (c LanguageCatalog) ValidateDeclarations() error {
+	used := map[string]bool{}
+	for _, spec := range c.Commands {
+		if err := spec.validateDeclarations(); err != nil {
+			return err
+		}
+		for _, form := range spec.Forms {
+			used[form.ValueRole] = true
+		}
+	}
+	accounts := map[string]bool{}
+	for _, limit := range c.Language.Limits {
+		switch limit.MemoryAccount {
+		case "":
+			continue
+		case MemoryAccountWorking, MemoryAccountState, MemoryAccountSessionState, MemoryAccountSessionSpill:
+		default:
+			return fmt.Errorf("limit %q declares unknown memory account %q", limit.ID, limit.MemoryAccount)
+		}
+		if accounts[limit.MemoryAccount] {
+			return fmt.Errorf("memory account %q is declared by more than one limit", limit.MemoryAccount)
+		}
+		accounts[limit.MemoryAccount] = true
+	}
+	for role := range c.Language.ValueRoles {
+		if !used[role] {
+			return fmt.Errorf("value role %q is declared but no option form takes it", role)
+		}
+	}
+	return nil
+}
+
+// ExternalLaunchForm returns the one catalog form that launches external
+// programs, or "" when the catalog cannot be read.
+func ExternalLaunchForm() string {
+	lang := loadCommandReachTables()
+	if lang == nil {
+		return ""
+	}
+	return lang.externalForm
+}
+
+// IsExternalLaunchForm reports whether name is the external launch form.
+func IsExternalLaunchForm(name string) bool {
+	form := ExternalLaunchForm()
+	return form != "" && name == form
+}
+
+// CommandValueRole returns the declared treatment of an option value role.
+func CommandValueRole(role string) ValueRole {
+	language, err := ReadOnlyLanguageV1()
+	if err != nil {
+		return ValueRole{}
+	}
+	return language.Language.ValueRoles[role]
+}

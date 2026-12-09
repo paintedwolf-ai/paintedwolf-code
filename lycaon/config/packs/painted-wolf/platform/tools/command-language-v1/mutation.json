@@ -171,7 +171,8 @@
         "cp-option-v-verbose",
         "cp-option-c",
         "cp-option-X"
-      ]
+      ],
+      "custody": "copy"
     },
     {
       "name": "mv",
@@ -287,7 +288,8 @@
         "mv-option-f",
         "mv-option-n",
         "mv-option-v-verbose"
-      ]
+      ],
+      "custody": "move"
     },
     {
       "name": "ln",
@@ -556,7 +558,8 @@
         "rm-option-f",
         "rm-option-v-verbose",
         "rm-option-d-dir"
-      ]
+      ],
+      "custody": "remove"
     },
     {
       "name": "rmdir",
@@ -1698,6 +1701,13 @@
           "mode": "dry-run",
           "requires": [
             "read"
+          ],
+          "when": [
+            {
+              "any_option": [
+                "--dry-run"
+              ]
+            }
           ]
         }
       ],
@@ -1941,7 +1951,14 @@
           "requires": [
             "read"
           ],
-          "mode": "dry-run"
+          "mode": "dry-run",
+          "when": [
+            {
+              "any_option": [
+                "--dry-run"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [

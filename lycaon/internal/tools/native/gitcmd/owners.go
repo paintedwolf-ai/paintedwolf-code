@@ -172,6 +172,11 @@ func NewOwners(backend Backend) (*Owners, error) {
 			return nil, fmt.Errorf("git read command %s has no catalog specification", name)
 		}
 	}
+	for name, spec := range o.specs {
+		if spec.ReadsWorktree == nil {
+			return nil, fmt.Errorf("git command %s does not declare whether it reads the worktree", name)
+		}
+	}
 	for name := range mutateForms {
 		if _, ok := o.specs[name]; !ok {
 			return nil, fmt.Errorf("git mutation command %s has no catalog specification", name)
@@ -218,10 +223,13 @@ type Prepared struct {
 	// Command is the catalog command the argv bound to.
 	Command   string
 	Operation string
-	Mode      string
-	Argv      commandprogram.BoundArgv
-	Review    commandprogram.ArgvReview
-	command   *command
+	// Mode is the catalog effect mode; operationMode is the declared finer
+	// selection path review and worktree capture read.
+	Mode          string
+	operationMode toolcontract.OperationMode
+	Argv          commandprogram.BoundArgv
+	Review        commandprogram.ArgvReview
+	command       *command
 	owners    *Owners
 	paths     *projectpaths.ProgramPaths
 	// filesystem supplies the program's shared file effects and pinned inputs.
@@ -259,13 +267,17 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, filesystem *mutation.
 	if reviewID == "" {
 		reviewID = spec.Name
 	}
-	mode := effectMode(spec, parsed, bound)
+	mode, operation, err := selectModes(spec, parsed, bound)
+	if err != nil {
+		return Prepared{}, err
+	}
 	review := bound.Review(reviewID)
-	review.PathTargets = gitPathTargets(bound, parsed, mode, paths.Cwd().Abs)
+	review.PathTargets = gitPathTargets(bound, parsed, operation, paths.Cwd().Abs)
 	return Prepared{
-		Command:    spec.Name,
-		Operation:  o.ops[spec.Name],
-		Mode:       mode,
+		Command:       spec.Name,
+		Operation:     o.ops[spec.Name],
+		Mode:          mode,
+		operationMode: operation,
 		Argv:       bound,
 		Review:     review,
 		command:    parsed,
