@@ -10576,7 +10576,9 @@ type WorkerWorkspaceChangeSummary struct {
 
 // WorkerWorkspaceDescriptor Summary of one worker's own copy of the project in a session family.
 type WorkerWorkspaceDescriptor struct {
-	WorkspaceKey       string                        `json:"workspace_key"`
+	WorkspaceKey string `json:"workspace_key"`
+	// Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
+	Label              string                        `json:"label"`
 	WorkerRecordID     string                        `json:"worker_record_id,omitempty"`
 	BindingJobID       string                        `json:"binding_job_id"`
 	WorkerName         string                        `json:"worker_name,omitempty"`

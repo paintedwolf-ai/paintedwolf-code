@@ -38,20 +38,6 @@ func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 		t.Fatal("expected different states to be unequal")
 	}
 
-	// workerWorkspaceLabel fallbacks
-	if got := workerWorkspaceLabel(workerworkspace.Descriptor{WorkerName: " alpha "}); got != "alpha" {
-		t.Fatalf("label(WorkerName) = %q, want alpha", got)
-	}
-	if got := workerWorkspaceLabel(workerworkspace.Descriptor{AgentType: " reviewer "}); got != "reviewer" {
-		t.Fatalf("label(AgentType) = %q, want reviewer", got)
-	}
-	if got := workerWorkspaceLabel(workerworkspace.Descriptor{WorkspaceKey: "12345678-aaaa"}); got != "worker-12345678" {
-		t.Fatalf("label(WorkspaceKey) = %q, want worker-12345678", got)
-	}
-	if got := workerWorkspaceLabel(workerworkspace.Descriptor{WorkspaceKey: "short"}); got != "worker" {
-		t.Fatalf("label(short) = %q, want worker", got)
-	}
-
 	// toWireWorkerWorkspaceDescriptor with nil, ready, and unavailable marks
 	desc := workerworkspace.Descriptor{
 		WorkspaceKey:   "k1",

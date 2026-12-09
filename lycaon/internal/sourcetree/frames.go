@@ -70,7 +70,6 @@ func (v *View) snapshot(ctx context.Context) (*snapshot, error) {
 	workerOrder := append([]WorkerWorkspace(nil), v.workerOrder...)
 	workerInputs := make([]workerSnapInput, 0, len(workerOrder))
 	for _, ws := range workerOrder {
-		ws.Label = normalizeWorkspaceLabel(ws)
 		wsOpen := rules.At(Address{WorkspaceKey: ws.WorkspaceKey, Root: ws.WorkspaceKey, Path: "."}).Open
 		in := workerSnapInput{ws: ws}
 		if ws.State == workerworkspace.StateReady && wsOpen {

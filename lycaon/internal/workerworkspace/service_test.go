@@ -881,3 +881,20 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	}
 	testutil.FailErr(t, "evict after Close proves zero leaked leases", workspace.EvictJobTree(t.Context(), b.Root))
 }
+
+func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {
+	cases := []struct {
+		desc workerworkspace.Descriptor
+		want string
+	}{
+		{workerworkspace.Descriptor{WorkerName: " alpha ", AgentType: "reviewer"}, "alpha"},
+		{workerworkspace.Descriptor{AgentType: " reviewer ", WorkspaceKey: "12345678-aaaa"}, "reviewer"},
+		{workerworkspace.Descriptor{WorkspaceKey: "12345678-aaaa"}, "worker-12345678"},
+		{workerworkspace.Descriptor{WorkspaceKey: "short"}, "worker"},
+	}
+	for _, tc := range cases {
+		if got := tc.desc.Label(); got != tc.want {
+			t.Fatalf("%+v.Label() = %q, want %q", tc.desc, got, tc.want)
+		}
+	}
+}

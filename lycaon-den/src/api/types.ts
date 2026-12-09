@@ -13453,6 +13453,8 @@ export interface components {
         WorkerWorkspaceDescriptor: {
             /** Format: uuid */
             workspace_key: string;
+            /** @description Name people see for this workspace; the host derives it from the worker's name, agent type, or key. */
+            label: string;
             /** Format: uuid */
             worker_record_id?: string;
             /** Format: uuid */
