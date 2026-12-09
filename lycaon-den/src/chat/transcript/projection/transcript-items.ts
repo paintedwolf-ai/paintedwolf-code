@@ -288,7 +288,7 @@ export function messagesToTranscriptItems(
     const internalCoordinatorRow =
       msg.role === "assistant" &&
       msg.visibility === "internal" &&
-      (isCoordinatorDraftWire(msg) || (msg.tool_calls?.length ?? 0) > 0);
+      isCoordinatorDraftWire(msg);
 
     if (!isDenTranscriptMessage(msg) && !internalCoordinatorRow) {
       continue;
