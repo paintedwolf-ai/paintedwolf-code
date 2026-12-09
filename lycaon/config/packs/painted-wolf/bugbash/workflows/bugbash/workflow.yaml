@@ -26,6 +26,7 @@ rules:
   - config/packs/painted-wolf/platform/host/posture-rules/orchestrate.yaml
 phases:
   - id: hunt
+    role: draft
     activity_label: Hunting bugs
     explain:
       summary: Workers hunt for bugs in parallel
@@ -39,6 +40,7 @@ phases:
       closeout: gated
     next: triage
   - id: triage
+    role: draft
     activity_label: Triaging findings
     explain:
       summary: A worker triages the findings
@@ -53,6 +55,7 @@ phases:
       closeout: gated
     next: expand
   - id: expand
+    role: draft
     activity_label: Writing the fix plan
     blueprint_write: true
     complete_when: gates_satisfied
@@ -61,6 +64,7 @@ phases:
       closeout: gated
     next: approve
   - id: approve
+    role: draft
     activity_label: Waiting for your approval
     human_approval:
       blueprint: bugbash-triage.md
@@ -69,6 +73,7 @@ phases:
     gates: [human_approval]
     next: fix
   - id: fix
+    role: build
     activity_label: Fixing bugs
     invoke_workflow:
       workflow_id: implement
