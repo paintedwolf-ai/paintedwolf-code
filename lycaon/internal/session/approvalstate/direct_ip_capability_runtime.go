@@ -7,181 +7,81 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/scopedstore"
+	"github.com/lycaon/lycaon/internal/settings"
 )
 
-// maxDirectIPRunGrants bounds the unnamed leases one chat derives while commands run.
-const maxDirectIPRunGrants = 32
-
-// DirectIPCapabilityRuntime holds per-call permits and chat leases.
+// DirectIPCapabilityRuntime is a view over the gate's unified grant store for
+// direct-IP enforcement checks and one-use permits.
 type DirectIPCapabilityRuntime struct {
-	guard sandboxAskGuard[DirectIPChatGrant]
-	// mu guards permits only; the guard has its own lock for leases.
-	mu      sync.Mutex
-	permits scopedstore.LRU[*directIPPermitSlot]
+	mu    sync.RWMutex
+	store hitl.CapabilityGrantStore
 }
 
-// DirectIPChatGrant is one direct-IP lease.
-type DirectIPChatGrant struct {
-	ID                    string
-	ActionDigest          string
-	RequestDigest         string
-	ConfinementDigest     string
-	ChatConfinementDigest string
-	DeclaredDestinations  []string
-	CommandSummary        string
-	CreatedAt             time.Time
-	// ExpiresAt bounds the lease; nil means the chat's lifetime.
-	ExpiresAt          *time.Time
-	SourceCheckpointID string
-}
+var errDirectIPPermitMismatch = errors.New("session: direct IP permit mismatch")
 
-// expired reports whether the lease's time bound has passed.
-func (tg DirectIPChatGrant) expired(now time.Time) bool {
-	return tg.ExpiresAt != nil && !tg.ExpiresAt.After(now)
-}
-
-func (tg DirectIPChatGrant) grantID() string           { return tg.ID }
-func (tg DirectIPChatGrant) grantCheckpointID() string { return tg.SourceCheckpointID }
-
-func (tg DirectIPChatGrant) identityKey() string {
-	return hitl.DirectIPLease{
-		ActionDigest:      tg.ActionDigest,
-		RequestDigest:     tg.RequestDigest,
-		ConfinementDigest: tg.ConfinementDigest,
-	}.IdentityKey()
-}
-
-var (
-	errDirectIPPermitMismatch = errors.New("session: direct IP permit mismatch")
-)
-
-// NewDirectIPCapabilityRuntime constructs empty direct-IP capability state.
-func NewDirectIPCapabilityRuntime() *DirectIPCapabilityRuntime {
-	return &DirectIPCapabilityRuntime{
-		guard: sandboxAskGuard[DirectIPChatGrant]{overlayCap: maxDirectIPRunGrants},
-	}
-}
-
-// GrantChat records a direct-IP lease after human approval.
-func (r *DirectIPCapabilityRuntime) GrantChat(chatSessionID string, lease hitl.DirectIPLease, grantID, checkpointID string, expiresAt *time.Time) bool {
-	if r == nil || strings.TrimSpace(grantID) == "" {
-		return false
-	}
-	if !lease.Complete() && strings.TrimSpace(lease.ChatConfinementDigest) == "" {
-		return false
-	}
-	grantID = strings.TrimSpace(grantID)
-	now := time.Now().UTC()
-	return r.guard.mergeGrants(chatSessionID, func(existing []DirectIPChatGrant) ([]DirectIPChatGrant, bool) {
-		next := make([]DirectIPChatGrant, 0, len(existing)+1)
-		for _, prior := range existing {
-			if prior.ID != grantID {
-				next = append(next, prior)
-				continue
-			}
-			if !prior.expired(now) {
-				return nil, false
-			}
+// NewDirectIPCapabilityRuntime constructs a direct-IP capability view over store,
+// or an isolated in-memory gate store when store is omitted.
+func NewDirectIPCapabilityRuntime(stores ...hitl.CapabilityGrantStore) *DirectIPCapabilityRuntime {
+	var store hitl.CapabilityGrantStore
+	for _, s := range stores {
+		if s != nil {
+			store = s
+			break
 		}
-		return append(next, DirectIPChatGrant{
-			ID:                    grantID,
-			ActionDigest:          strings.TrimSpace(lease.ActionDigest),
-			RequestDigest:         strings.TrimSpace(lease.RequestDigest),
-			ConfinementDigest:     strings.TrimSpace(lease.ConfinementDigest),
-			ChatConfinementDigest: strings.TrimSpace(lease.ChatConfinementDigest),
-			DeclaredDestinations:  append([]string(nil), lease.DeclaredDestinations...),
-			CommandSummary:        strings.TrimSpace(lease.CommandSummary),
-			CreatedAt:             now,
-			ExpiresAt:             expiresAt,
-			SourceCheckpointID:    strings.TrimSpace(checkpointID),
-		}), true
-	})
+	}
+	if store == nil {
+		store = settings.NewMemoryCapabilityGrantStore()
+	}
+	return &DirectIPCapabilityRuntime{store: store}
 }
 
-// LeaseCovers reports whether a live lease already authorizes this action.
+// SetGrantStore attaches this view to the shared gate grant store.
+func (r *DirectIPCapabilityRuntime) SetGrantStore(store hitl.CapabilityGrantStore) {
+	if r == nil || store == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.store = store
+}
+
+func (r *DirectIPCapabilityRuntime) grantStore() hitl.CapabilityGrantStore {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.store
+}
+
+// LeaseCovers reports whether a live chat grant authorizes this direct-IP lease.
 func (r *DirectIPCapabilityRuntime) LeaseCovers(chatSessionID string, lease hitl.DirectIPLease) bool {
-	if r == nil {
+	store := r.grantStore()
+	if store == nil || strings.TrimSpace(chatSessionID) == "" {
 		return false
 	}
 	if !lease.Complete() && strings.TrimSpace(lease.ChatConfinementDigest) == "" {
 		return false
 	}
-	chatKey := strings.TrimSpace(lease.ChatConfinementDigest)
-	exactKey := lease.IdentityKey()
 	now := time.Now().UTC()
-	covered := false
-	r.guard.readGrants(chatSessionID, func(grants []DirectIPChatGrant) {
-		for _, tg := range grants {
-			if tg.expired(now) {
-				continue
-			}
-			if chatKey != "" && strings.TrimSpace(tg.ChatConfinementDigest) == chatKey {
-				covered = true
-				return
-			}
-			if exactKey != "" && tg.identityKey() == exactKey {
-				covered = true
-				return
-			}
+	for _, grant := range store.ListGrants(chatSessionID) {
+		if grant.Scope != hitl.ApprovalGrantScopeChat || grant.Predicate.DirectIP == nil {
+			continue
 		}
-	})
-	return covered
-}
-
-// ListChatGrants includes expired rows for review.
-func (r *DirectIPCapabilityRuntime) ListChatGrants(chatSessionID string) []DirectIPChatGrant {
-	if r == nil {
-		return nil
+		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
+			continue
+		}
+		if grant.Predicate.DirectIP.Matches(lease) {
+			return true
+		}
 	}
-	out := r.guard.listGrants(chatSessionID)
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return false
 }
 
-// ListAllChatGrants groups lease records by chat.
-func (r *DirectIPCapabilityRuntime) ListAllChatGrants() map[string][]DirectIPChatGrant {
-	if r == nil {
-		return nil
-	}
-	return r.guard.listAllGrants()
-}
-
-// FindByID locates a lease by opaque approval-option id.
-func (r *DirectIPCapabilityRuntime) FindByID(id string) (DirectIPChatGrant, string, bool) {
-	if r == nil {
-		return DirectIPChatGrant{}, "", false
-	}
-	return r.guard.findByID(id)
-}
-
-// RevokeByID removes one lease by opaque id. Idempotent. Revocation applies to the
-// next process start; it cannot retract a permit already consumed at spawn.
-func (r *DirectIPCapabilityRuntime) RevokeByID(id string) (DirectIPChatGrant, bool) {
-	return r.revokeByIDInstalledBy(id, "")
-}
-
-// RevokeByIDInstalledBy removes a chat grant only when its installing checkpoint still identifies it.
-func (r *DirectIPCapabilityRuntime) RevokeByIDInstalledBy(id, checkpointID string) (DirectIPChatGrant, bool) {
-	checkpointID = strings.TrimSpace(checkpointID)
-	if checkpointID == "" {
-		return DirectIPChatGrant{}, false
-	}
-	return r.revokeByIDInstalledBy(id, checkpointID)
-}
-
-func (r *DirectIPCapabilityRuntime) revokeByIDInstalledBy(id, checkpointID string) (DirectIPChatGrant, bool) {
-	if r == nil {
-		return DirectIPChatGrant{}, false
-	}
-	return revokeByID(&r.guard, id, checkpointID)
-}
-
-// IssuePermit mints an ephemeral current-call permit.
+// IssuePermit mints an ephemeral scope=once direct-IP grant in the gate store.
 func (r *DirectIPCapabilityRuntime) IssuePermit(identity hitl.EffectPermitIdentity, actionDigest, requestDigest, confinementDigest string) {
-	if r == nil {
+	store := r.grantStore()
+	if store == nil {
 		return
 	}
 	actionDigest = strings.TrimSpace(actionDigest)
@@ -190,29 +90,27 @@ func (r *DirectIPCapabilityRuntime) IssuePermit(identity hitl.EffectPermitIdenti
 	if !identity.Valid() || actionDigest == "" || requestDigest == "" || confinementDigest == "" {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	slotKey := directIPPermitKey(identity, actionDigest)
-	r.permits.Store(slotKey, &directIPPermitSlot{
-		requestDigest:     requestDigest,
-		confinementDigest: confinementDigest,
+	delta := hitl.DirectIPOnceGrantDelta(identity, hitl.DirectIPLease{
+		ActionDigest:      actionDigest,
+		RequestDigest:     requestDigest,
+		ConfinementDigest: confinementDigest,
 	})
+	_, _ = store.ApplyGrant(*delta.Grant)
 }
 
-// RevokePermit removes an unconsumed current-action permit during atomic
-// approval rollback.
+// RevokePermit removes an unconsumed direct-IP once-grant during approval rollback.
 func (r *DirectIPCapabilityRuntime) RevokePermit(identity hitl.EffectPermitIdentity, actionDigest string) {
-	if r == nil || !identity.Valid() {
+	store := r.grantStore()
+	if store == nil || !identity.Valid() {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.permits.Delete(directIPPermitKey(identity, strings.TrimSpace(actionDigest)))
+	store.RevokeOnceGrantByKey(hitl.DirectIPOncePermitKey(identity, strings.TrimSpace(actionDigest)))
 }
 
-// ConsumePermit atomically consumes a current-call permit once for the invocation.
+// ConsumePermit atomically consumes a scope=once direct-IP grant for the invocation.
 func (r *DirectIPCapabilityRuntime) ConsumePermit(identity hitl.EffectPermitIdentity, actionDigest, requestDigest, confinementDigest string) (bool, error) {
-	if r == nil {
+	store := r.grantStore()
+	if store == nil {
 		return false, errDirectIPPermitMismatch
 	}
 	actionDigest = strings.TrimSpace(actionDigest)
@@ -221,74 +119,40 @@ func (r *DirectIPCapabilityRuntime) ConsumePermit(identity hitl.EffectPermitIden
 	if !identity.Valid() || actionDigest == "" || requestDigest == "" || confinementDigest == "" {
 		return false, errDirectIPPermitMismatch
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	slotKey := directIPPermitKey(identity, actionDigest)
-	slot, ok := r.permits.LoadAndDelete(slotKey)
-	if !ok {
-		return false, nil
-	}
-	if slot.requestDigest != requestDigest || slot.confinementDigest != confinementDigest {
-		return false, errDirectIPPermitMismatch
-	}
-	return true, nil
+	_, ok, err := store.ConsumeOnceGrant(hitl.DirectIPOncePermitKey(identity, actionDigest), func(grant hitl.ApprovalGrant) error {
+		if grant.Permit == nil ||
+			grant.Permit.RequestDigest != requestDigest ||
+			grant.Permit.ConfinementDigest != confinementDigest {
+			return errDirectIPPermitMismatch
+		}
+		return nil
+	})
+	return ok, err
 }
 
-// Authorized reports whether an unconsumed permit exists for this invocation.
+// Authorized reports whether an unconsumed scope=once direct-IP grant exists for this invocation.
 func (r *DirectIPCapabilityRuntime) Authorized(identity hitl.EffectPermitIdentity, actionDigest string) bool {
-	if r == nil {
+	store := r.grantStore()
+	if store == nil {
 		return false
 	}
 	actionDigest = strings.TrimSpace(actionDigest)
 	if !identity.Valid() || actionDigest == "" {
 		return false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	slot, ok := r.permits.Load(directIPPermitKey(identity, actionDigest))
-	return ok && slot != nil
+	return store.HasOnceGrant(hitl.DirectIPOncePermitKey(identity, actionDigest))
 }
 
-func (r *DirectIPCapabilityRuntime) forgetPermitsLocked(sessionID string) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		sessionID = "_"
-	}
-	prefix := sessionID + "\x01"
-	for key := range r.permits.Snapshot() {
-		if strings.HasPrefix(key, prefix) || key == sessionID {
-			r.permits.Delete(key)
-		}
-	}
-}
-
-// ReleaseRun clears per-call permits and open reviews; approved leases last for the chat.
+// ReleaseRun clears per-call direct-IP once-grants; approved chat grants last for the chat.
 func (r *DirectIPCapabilityRuntime) ReleaseRun(rootSessionID string) {
-	if r == nil {
-		return
+	if store := r.grantStore(); store != nil {
+		store.ReleaseOnceCategory(rootSessionID, hitl.ApprovalGrantCategoryDirectIP)
 	}
-	r.guard.releaseRun(rootSessionID)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.forgetPermitsLocked(rootSessionID)
 }
 
-// ForgetSession clears leases before per-call permits to narrow concurrent reads first.
+// ForgetSession releases chat and once grants when the chat is disposed.
 func (r *DirectIPCapabilityRuntime) ForgetSession(rootSessionID string) {
-	if r == nil {
-		return
+	if store := r.grantStore(); store != nil {
+		store.ForgetSession(rootSessionID)
 	}
-	r.guard.forgetSession(rootSessionID)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.forgetPermitsLocked(rootSessionID)
-}
-
-type directIPPermitSlot struct {
-	requestDigest     string
-	confinementDigest string
-}
-
-func directIPPermitKey(identity hitl.EffectPermitIdentity, actionDigest string) string {
-	return identity.Key() + "\x01" + actionDigest
 }

@@ -91,17 +91,27 @@ func TestRevision5KeepsRetainedAuthorityStructured(t *testing.T) {
 		Plan struct {
 			Options []struct {
 				Authority []struct {
-					ExecutionID  *string `json:"execution_id"`
-					ToolCallID   string  `json:"tool_call_id"`
-					ActionDigest string  `json:"action_digest"`
+					Kind  string `json:"kind"`
+					Grant *struct {
+						Scope  string `json:"scope"`
+						Permit *struct {
+							Identity struct {
+								ExecutionID *string `json:"execution_id"`
+								ToolCallID  string  `json:"tool_call_id"`
+							} `json:"identity"`
+							ActionDigest string `json:"action_digest"`
+						} `json:"permit"`
+					} `json:"grant"`
 				} `json:"authority"`
 			} `json:"options"`
 		} `json:"approval_plan"`
 	}
 	testutil.FailErr(t, "decode migrated checkpoint", json.Unmarshal([]byte(raw), &payload))
 	delta := payload.Plan.Options[0].Authority[0]
-	if delta.ExecutionID == nil || *delta.ExecutionID != "" || delta.ToolCallID != "actual-model-call" || delta.ActionDigest != "semantic" {
-		t.Fatal("retained authority acquired native identity or changed model meaning")
+	if delta.Kind != "generic_grant" || delta.Grant == nil || delta.Grant.Scope != "once" || delta.Grant.Permit == nil ||
+		delta.Grant.Permit.Identity.ExecutionID == nil || *delta.Grant.Permit.Identity.ExecutionID != "" ||
+		delta.Grant.Permit.Identity.ToolCallID != "actual-model-call" || delta.Grant.Permit.ActionDigest != "semantic" {
+		t.Fatalf("retained authority acquired native identity or changed model meaning: %s", raw)
 	}
 	var format, digest, body string
 	testutil.FailErr(t, "read retained authority columns", upgraded.QueryRow(`SELECT authority_format,authority_digest,authority_body FROM checkpoints WHERE id='fixture-checkpoint'`).Scan(&format, &digest, &body))

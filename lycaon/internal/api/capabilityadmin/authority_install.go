@@ -7,13 +7,14 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
 
 // InstallApprovalOption rolls back applied deltas if installation fails.
 func (s *Installation) InstallApprovalOption(ctx context.Context, checkpointID string, option hitl.ApprovalOption) (func(), error) {
-	s.authorityMu.Lock()
-	defer s.authorityMu.Unlock()
+	if s.authorityMu != nil {
+		s.authorityMu.Lock()
+		defer s.authorityMu.Unlock()
+	}
 	rollbacks := make([]func(), 0, len(option.Authority))
 	rollbackAll := func() {
 		for i := len(rollbacks) - 1; i >= 0; i-- {
@@ -49,15 +50,15 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 	switch delta.Kind {
 	case hitl.AuthorityCurrentAction:
 		return nil, nil
-	case hitl.AuthoritySocketChat,
-		hitl.AuthorityDirectIPChat:
-		return s.installChatApprovalDelta(ctx, checkpointID, delta)
 	case hitl.AuthorityGenericGrant:
 		if delta.Grant == nil {
 			return nil, fmt.Errorf("generic approval grant is missing")
 		}
 		grant := *delta.Grant
 		grant.OwnerOperationID = checkpointID
+		if grant.TTLSeconds == 0 && delta.TTLSeconds > 0 {
+			grant.TTLSeconds = delta.TTLSeconds
+		}
 		var undoEntries func()
 		if len(delta.CreateDirectories) > 0 {
 			if grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
@@ -80,6 +81,18 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 				grant.DirectoryIdentity = id
 			}
 		}
+		if !grant.Unavailable && len(grant.SocketTargets()) > 0 {
+			for _, target := range grant.SocketTargets() {
+				if err := confine.RevalidateSocketGrant(confine.SocketGrant{
+					ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding,
+				}); err != nil {
+					if undoEntries != nil {
+						undoEntries()
+					}
+					return nil, err
+				}
+			}
+		}
 		created, err := s.Gate.ApplyGrant(grant)
 		if err != nil {
 			if undoEntries != nil {
@@ -93,64 +106,13 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 			}
 			return nil, nil
 		}
-		id := delta.Grant.ID
+		id := grant.ID
 		return func() {
 			_, _ = s.Gate.RevokeGrantInstalledBy(id, checkpointID)
 			if undoEntries != nil {
 				undoEntries()
 			}
 		}, nil
-	case hitl.AuthoritySocketPermit:
-		if s.Sockets == nil {
-			return nil, fmt.Errorf("socket approval authority is not configured")
-		}
-		requested := make([]confine.SocketGrant, 0, len(delta.Sockets))
-		for _, target := range delta.Sockets {
-			grant := confine.SocketGrant{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding}
-			if err := confine.RevalidateSocketGrant(grant); err != nil {
-				return nil, err
-			}
-			requested = append(requested, grant)
-		}
-		already := s.Sockets.AuthorizedGrants("", delta.PermitIdentity(), delta.ActionDigest, requested)
-		covered := make(map[string]struct{}, len(already))
-		for _, grant := range already {
-			covered[grant.ApprovedPath+"\x00"+grant.ResolvedPath+"\x00"+grant.Binding.Key()] = struct{}{}
-		}
-		created := make([]confine.SocketGrant, 0, len(requested))
-		for _, grant := range requested {
-			if _, ok := covered[grant.ApprovedPath+"\x00"+grant.ResolvedPath+"\x00"+grant.Binding.Key()]; ok {
-				continue
-			}
-			s.Sockets.IssuePermit(firstSocketChat(delta), delta.PermitIdentity(), delta.ActionDigest, grant)
-			created = append(created, grant)
-		}
-		return func() {
-			for _, grant := range created {
-				s.Sockets.RevokePermit(delta.PermitIdentity(), delta.ActionDigest, grant)
-			}
-		}, nil
-	case hitl.AuthorityControlPlanePermit:
-		runtime := s.controlPlaneAuthority(delta)
-		if runtime == nil {
-			return nil, fmt.Errorf("control-plane authority is not configured")
-		}
-		identity := controlPlaneIdentity(delta)
-		created, err := runtime.InstallControlPlaneAccess(identity, delta.ControlPlaneAccess.Binding, delta.ActionDigest, checkpointID)
-		if err != nil || !created {
-			return nil, err
-		}
-		return func() { runtime.RevokeControlPlaneAccess(identity, delta.ActionDigest, checkpointID) }, nil
-	case hitl.AuthorityDirectIPPermit:
-		if s.DirectIP == nil || delta.DirectIPLease == nil {
-			return nil, fmt.Errorf("direct-IP approval authority is not configured")
-		}
-		lease := *delta.DirectIPLease
-		if s.DirectIP.Authorized(delta.PermitIdentity(), lease.ActionDigest) {
-			return nil, nil
-		}
-		s.DirectIP.IssuePermit(delta.PermitIdentity(), lease.ActionDigest, lease.RequestDigest, lease.ConfinementDigest)
-		return func() { s.DirectIP.RevokePermit(delta.PermitIdentity(), lease.ActionDigest) }, nil
 	case hitl.AuthorityTrustDestination:
 		if s.LLMService == nil || delta.TrustDestination == nil {
 			return nil, fmt.Errorf("provider trust authority is not configured")
@@ -198,29 +160,6 @@ func (s *Installation) RollbackApprovalOption(ctx context.Context, checkpointID 
 			if delta.Grant != nil {
 				_, _ = s.Gate.RevokeGrantInstalledBy(delta.Grant.ID, checkpointID)
 			}
-		case hitl.AuthoritySocketPermit:
-			if s.Sockets != nil {
-				for _, target := range delta.Sockets {
-					s.Sockets.RevokePermit(delta.PermitIdentity(), delta.ActionDigest,
-						confine.SocketGrant{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding})
-				}
-			}
-		case hitl.AuthoritySocketChat:
-			if s.Sockets != nil && delta.Grant != nil {
-				_, _ = s.Sockets.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
-			}
-		case hitl.AuthorityControlPlanePermit:
-			if runtime := s.controlPlaneAuthority(delta); runtime != nil {
-				runtime.RevokeControlPlaneAccess(controlPlaneIdentity(delta), delta.ActionDigest, checkpointID)
-			}
-		case hitl.AuthorityDirectIPPermit:
-			if s.DirectIP != nil && delta.DirectIPLease != nil {
-				s.DirectIP.RevokePermit(delta.PermitIdentity(), delta.DirectIPLease.ActionDigest)
-			}
-		case hitl.AuthorityDirectIPChat:
-			if s.DirectIP != nil && delta.Grant != nil {
-				_, _ = s.DirectIP.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID)
-			}
 		case hitl.AuthorityAskQuiet:
 			if delta.AskQuiet != nil {
 				s.Gate.RevokeAskQuietInstalledBy(delta.AskQuiet.ID, checkpointID)
@@ -236,32 +175,4 @@ func (s *Installation) RollbackApprovalOption(ctx context.Context, checkpointID 
 		}
 	}
 	return nil
-}
-
-func firstSocketChat(delta hitl.ApprovalAuthorityDelta) string {
-	if delta.ChatSession() != "" {
-		return delta.ChatSession()
-	}
-	return delta.SessionID
-}
-
-func controlPlaneIdentity(delta hitl.ApprovalAuthorityDelta) confine.ControlPlaneInvocation {
-	return confine.ControlPlaneInvocation{
-		ProjectID: delta.ControlPlaneAccess.ProjectID, NativeRead: delta.ControlPlaneAccess.NativeRead,
-		SessionID: delta.SessionID, ToolCallID: delta.ToolCallID, ExecutionID: delta.ExecutionID,
-	}
-}
-
-func (s *Installation) controlPlaneAuthority(delta hitl.ApprovalAuthorityDelta) *approvalstate.SandboxPathGrantRuntime {
-	if delta.ControlPlaneAccess == nil {
-		return nil
-	}
-	switch delta.ControlPlaneAccess.Binding.Access {
-	case confine.AccessRead:
-		return s.ReadPaths
-	case confine.AccessWrite:
-		return s.WriteRoots
-	default:
-		return nil
-	}
 }

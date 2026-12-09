@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
@@ -70,3 +71,29 @@ func (BypassApprovalGate) RevokeAskQuietInstalledBy(string, string) bool { retur
 
 // ForgetSession is a no-op under bypass.
 func (BypassApprovalGate) ForgetSession(string) {}
+
+func (BypassApprovalGate) FindGrantByID(string) (hitl.ApprovalGrant, bool) {
+	return hitl.ApprovalGrant{}, false
+}
+
+func (BypassApprovalGate) RestoreUnavailableSocketGrant(hitl.ApprovalGrant) bool { return false }
+
+func (BypassApprovalGate) RetireSocketGrant(string, string, string) {}
+
+func (BypassApprovalGate) HasOnceGrant(string) bool { return false }
+
+func (BypassApprovalGate) ConsumeOnceGrant(string, func(hitl.ApprovalGrant) error) (hitl.ApprovalGrant, bool, error) {
+	return hitl.ApprovalGrant{}, false, nil
+}
+
+func (BypassApprovalGate) RevokeOnceGrantByKey(string) bool { return false }
+
+func (BypassApprovalGate) ControlPlanePermit(confine.ControlPlaneInvocation, confine.ControlPlaneAccessBinding, string) *confine.ControlPlanePermit {
+	return nil
+}
+
+func (BypassApprovalGate) ReleaseRun(string) {}
+
+func (BypassApprovalGate) ReleaseOnceCategory(string, string) {}
+
+func (BypassApprovalGate) Close() {}

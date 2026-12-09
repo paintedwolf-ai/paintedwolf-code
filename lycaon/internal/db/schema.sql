@@ -2500,8 +2500,6 @@ CREATE TABLE IF NOT EXISTS chat_grants (
         json_valid(delta_json) AND
         json_extract(delta_json, '$.kind') IN (
             'generic_grant',
-            'socket_chat',
-            'direct_ip_chat',
             'ask_quiet'
         )
     ),

@@ -24,7 +24,7 @@ func TestApprovedWriteRootDirectoryCreatesBeforeInstallingGrant(t *testing.T) {
 	testutil.FailErr(t, "resolve parent", err)
 	path := filepath.Join(parent, "new")
 	gate, _, writeRT := newPathGateFixture(t)
-	s := &Installation{Gate: gate, WriteRoots: writeRT, authorityMu: &sync.Mutex{}}
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	option := approvedDirectoryOption(t, parent, path)
 	undo, err := s.InstallApprovalOption(t.Context(), "cp", option)
 	testutil.FailErr(t, "install approved directory", err)
@@ -33,7 +33,7 @@ func TestApprovedWriteRootDirectoryCreatesBeforeInstallingGrant(t *testing.T) {
 	if !info.IsDir() || info.Mode().Perm() != 0o700 {
 		t.Fatalf("approved directory mode = %v", info.Mode())
 	}
-	if got := s.WriteRoots.SessionWriteRoots("chat", ""); len(got) != 1 || got[0] != path {
+	if got := writeRT.SessionWriteRoots("chat", ""); len(got) != 1 || got[0] != path {
 		t.Fatalf("installed roots = %v", got)
 	}
 	duplicate, err := s.InstallApprovalOption(t.Context(), "cp", option)
@@ -41,14 +41,14 @@ func TestApprovedWriteRootDirectoryCreatesBeforeInstallingGrant(t *testing.T) {
 		t.Fatalf("repeat approval rollback=%t error=%v", duplicate != nil, err)
 	}
 	duplicate()
-	if got := s.WriteRoots.SessionWriteRoots("chat", ""); len(got) != 1 {
+	if got := writeRT.SessionWriteRoots("chat", ""); len(got) != 1 {
 		t.Fatalf("repeat approval removed the original authority: %v", got)
 	}
 	undo()
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("uncommitted directory remains: %v", err)
 	}
-	if got := s.WriteRoots.SessionWriteRoots("chat", ""); len(got) != 0 {
+	if got := writeRT.SessionWriteRoots("chat", ""); len(got) != 0 {
 		t.Fatalf("rolled-back roots = %v", got)
 	}
 }
@@ -58,13 +58,13 @@ func TestApprovedWriteRootDirectoryFailureLeavesNoGrant(t *testing.T) {
 	testutil.FailErr(t, "resolve parent", err)
 	first, occupied := filepath.Join(parent, "new"), filepath.Join(parent, "occupied")
 	gate, _, writeRT := newPathGateFixture(t)
-	s := &Installation{Gate: gate, WriteRoots: writeRT, authorityMu: &sync.Mutex{}}
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	option := approvedDirectoryOption(t, parent, first, occupied)
 	testutil.FailErr(t, "occupy second approved directory", os.Mkdir(occupied, 0o700))
 	if _, err := s.InstallApprovalOption(t.Context(), "cp", option); err == nil {
 		t.Fatal("occupied directory unexpectedly installed authority")
 	}
-	if got := s.WriteRoots.SessionWriteRoots("chat", ""); len(got) != 0 {
+	if got := writeRT.SessionWriteRoots("chat", ""); len(got) != 0 {
 		t.Fatalf("failed directory transaction installed roots: %v", got)
 	}
 	if _, err := os.Lstat(first); !os.IsNotExist(err) {
