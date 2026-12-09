@@ -31,14 +31,14 @@ func TestStageFromAnchor(t *testing.T) {
 func TestPipelineBlockShortCircuitAndOnFire(t *testing.T) {
 	when := `paintedwolf.claims_completion && !paintedwolf.has_matching_ledger_job && breaker_count < 3`
 	nudge := &Rule{
-		SpecVersion: "1.0", ID: "COORDINATOR_UNGROUNDED_CLAIM", Kind: KindInvariant,
+		SpecVersion: "1.0", ID: "COORDINATOR_UNGROUNDED_CLAIM", Code: policycode.CoordinatorUngroundedClaim, Kind: KindInvariant,
 		Anchor: AnchorCoordinatorPostTurn, When: when,
 		Effect: EffectNudge, OnFire: []OnFireAction{OnFireIncrementBreaker},
 		Enforcement: "enforce", OnError: "fail_closed",
 	}
 	when2 := `paintedwolf.claims_completion && !paintedwolf.has_matching_ledger_job && breaker_count >= 3`
 	block := &Rule{
-		SpecVersion: "1.0", ID: "COORDINATOR_GROUNDING_ESCALATED", Kind: KindInvariant,
+		SpecVersion: "1.0", ID: "COORDINATOR_GROUNDING_ESCALATED", Code: policycode.CoordinatorGroundingEscalated, Kind: KindInvariant,
 		Anchor: AnchorCoordinatorPostTurn, When: when2,
 		Effect: EffectBlock, Enforcement: "enforce", OnError: "fail_closed",
 	}
@@ -213,7 +213,7 @@ func (refusingPublisher) Publish(context.Context, OnFireEvent) error {
 func TestFire7RefusedEventChangesNothingElse(t *testing.T) {
 	run := func(pub EventPublisher) (*PipelineResult, int64) {
 		rule := &Rule{
-			SpecVersion: "1.0", ID: "COORDINATOR_UNGROUNDED_CLAIM", Kind: KindInvariant,
+			SpecVersion: "1.0", ID: "COORDINATOR_UNGROUNDED_CLAIM", Code: policycode.CoordinatorUngroundedClaim, Kind: KindInvariant,
 			Anchor: AnchorCoordinatorPostTurn, When: `paintedwolf.claims_completion`,
 			Effect: EffectNudge, OnFire: []OnFireAction{OnFirePublishEvent, OnFireIncrementCounter},
 			Enforcement: "enforce", OnError: "fail_closed",

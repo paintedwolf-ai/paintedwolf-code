@@ -43,7 +43,7 @@ func batch4AuthorityScope(site rejectinventory.Site) bool {
 		"internal/toolexecution/approval_refusal.go":
 		return true
 	case "internal/toolexecution/write_root_capability.go":
-		return site.Line == 73 || site.Line == 84 || site.Line == 124
+		return site.Line == 74 || site.Line == 85 || site.Line == 125
 	default:
 		return false
 	}

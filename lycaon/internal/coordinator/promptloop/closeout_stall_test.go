@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -106,7 +107,7 @@ func TestCloseoutToolRecoveryRetiresBeforeEveryOutcome(t *testing.T) {
 					t.Fatal("admission saw active pin")
 				}
 				if outcome == "rejected" || outcome == "blocked" {
-					return "", false, guidance.NewRefusal(policycode.ToolArgsInvalid, "failed prior observation")
+					return "", false, guidance.NewRefusal(policycodetest.Declare(t, "COMMAND_REPEAT_FAILURE"), "failed prior observation")
 				}
 				return "", false, nil
 			}}, Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }, CheckpointTurn: func(context.Context, string, string, store.TurnPhase, string) error {

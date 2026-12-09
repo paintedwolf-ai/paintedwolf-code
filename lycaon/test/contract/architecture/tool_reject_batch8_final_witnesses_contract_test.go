@@ -31,7 +31,7 @@ func batch8AuthorityScope(site rejectinventory.Site) bool {
 		"internal/session/workercompletion/report_acceptance.go":
 		return true
 	case "internal/toolexecution/execution_capability_review.go":
-		return site.Line == 36
+		return site.Line == 35
 	default:
 		return false
 	}

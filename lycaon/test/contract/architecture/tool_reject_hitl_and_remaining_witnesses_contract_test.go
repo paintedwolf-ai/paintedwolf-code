@@ -78,7 +78,7 @@ func batch6AuthorityScope(site rejectinventory.Site) bool {
 	case "internal/toolexecution/direct_ip_capability.go":
 		return site.Line == 146
 	case "internal/toolexecution/execution_capability_review.go":
-		return site.Line == 65 || site.Line == 149
+		return site.Line == 64 || site.Line == 148
 	case "internal/toolexecution/approval_plan_reject.go":
 		return site.Line == 48
 	default:

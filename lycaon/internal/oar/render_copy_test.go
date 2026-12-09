@@ -39,7 +39,7 @@ func TestHostPresentationPreservesOmittedAndEmptyCopyMembers(t *testing.T) {
 	setupAuthorCheckRenderer(t)
 	for _, copy := range []map[string]string{nil, {}, {"what": "", "fix": ""}} {
 		before := maps.Clone(copy)
-		decision := &Decision{Code: policycode.ToolArgsInvalid, Effect: EffectBlock, Copy: copy}
+		decision := &Decision{Code: policycodetest.Declare(t, "FIXTURE"), Effect: EffectBlock, Copy: copy}
 		rendered, err := NewRenderer(nil, nil).Render(t.Context(), StagePostTool, decision)
 		testutil.FailErr(t, "render code-only outcome", err)
 		if len(rendered) != 1 || (!maps.Equal(decision.Copy, before) || (decision.Copy == nil) != (before == nil)) {
