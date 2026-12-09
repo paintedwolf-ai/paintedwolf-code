@@ -14,7 +14,7 @@ const reasoningAudience = "session-a"
 
 func reasoningRequest(excerpt string) briefing.Request {
 	reasoning := briefing.ReasoningItem(briefing.ReasoningInput{Excerpt: &briefing.Reasoning{Text: excerpt, Ref: "message:out", Truncated: true}}, reasoningAudience)
-	manifest := briefing.Manifest{ProfileID: "tool_activity", ProfileVersion: "1", SectionID: "purpose", Template: briefing.Template{ID: "action_purpose", Version: "2"},
+	manifest := briefing.Manifest{ProfileID: "tool_activity", ProfileVersion: "1", SectionID: "purpose", Template: briefing.Template{ID: "action_purpose", Version: "2", AdmitsReasoning: true},
 		Contract: briefing.OneSentence, Items: []briefing.Item{
 			{Key: "action", Role: briefing.RoleAction, SourceKind: "tool_call", Inclusion: briefing.IncludedWhole, Text: "tool=command", Audience: reasoningAudience},
 			reasoning.Item,

@@ -132,7 +132,7 @@ func TestCatalogRejectsCommandOperations(t *testing.T) {
 func TestCatalogAdmitsExactlyTheDeclaredTurnClasses(t *testing.T) {
 	values := append(turnclass.All(), "", "unknown_class")
 	for _, value := range values {
-		configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: "test:\n  mode_ref: test\n  turn_class: \"" + string(value) + "\"\n  floor: [recall]\nno_folder_allowlist:\n  floor: [recall]\n"})
+		configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: "test:\n  mode_ref: test\n  exit: none\n  turn_class: \"" + string(value) + "\"\n  floor: [recall]\nno_folder_allowlist:\n  floor: [recall]\n"})
 		catalog, err := Load()
 		if got, want := err == nil, turnclass.Valid(value); got != want {
 			t.Fatalf("turn_class %q: loaded=%v want %v (err %v)", value, got, want, err)
