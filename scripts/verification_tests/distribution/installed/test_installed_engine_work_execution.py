@@ -98,6 +98,26 @@ ONE_WALK = {'catalog_walks_started': {'root-1': 1}, 'catalog_walks_completed': {
 
 
 class JudgeTests(unittest.TestCase):
+    def test_a_refinement_is_expected_exactly_when_the_interactive_answer_was_cut_short(self):
+        plain = {'search_queries_by_budget': {'interactive': 1}}
+        refined = {'search_queries_by_budget': {'interactive': 1, 'complete': 1},
+                   'search_answer_issues': {'interactive.result_limit': 1, 'complete.catalog_bounded': 1}}
+        self.assertEqual(engine_work.judge_search_budgets(plain, 'opening'), [])
+        self.assertEqual(engine_work.judge_search_budgets(refined, 'opening'), [])
+        # An answer with an issue may go unrefined: which issues Den refines on is not the test's to say.
+        self.assertEqual(engine_work.judge_search_budgets({**refined, 'search_queries_by_budget': {'interactive': 1}},
+                                                          'opening'), [])
+        cases = [{'search_queries_by_budget': {'interactive': 1, 'complete': 1}},
+                 {**refined, 'search_answer_issues': {'complete.result_limit': 1}},
+                 {'search_queries_by_budget': {'interactive': 2}},
+                 {**refined, 'search_queries_by_budget': {'interactive': 1, 'complete': 2}}]
+        for work in cases:
+            with self.subTest(work=work):
+                self.assertEqual([f['analog'] for f in engine_work.judge_search_budgets(work, 'opening')],
+                                 ['search.unexpected-queries'])
+        self.assertTrue(engine_work.search_budgets_read({'search_queries_by_budget': {}}))
+        self.assertFalse(engine_work.search_budgets_read({'search': {'queries': 1}}))
+
     def test_a_root_competes_for_its_lane_then_the_background_share_then_the_total(self):
         capacity = {'metadata': 4, 'metadata.per_lane': 1, 'cpu': 3, 'cpu.background': 2, 'io': 1}
         self.assertEqual([engine_work.lane_capacity(capacity, name) for name in ('metadata', 'cpu', 'io', 'gpu')],

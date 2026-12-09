@@ -16,8 +16,12 @@ SETTLED = {
     'scan_ledger': {'assessments': [{'target_kind': 'full', 'complete': True, 'required_scanners': ['a', 'b']}],
                     'scans': [{'scanner_id': 'a', 'status': 'complete', 'attempt': 1, 'replaced': False},
                               {'scanner_id': 'b', 'status': 'complete', 'attempt': 1, 'replaced': False}]},
-    'engine_work': {'root_id': 'root-1', 'since_start': {'startup_tasks': {'boot-recovery': 1}},
-                    'searches': [{'api_requests': {'search': 1}, 'search': {'queries': 1}}] * 5,
+    'engine_work': {'root_id': 'root-1',
+                    'since_start': {'startup_tasks': {'boot-recovery': 1}, 'search_queries_by_budget': {'interactive': 6}},
+                    'search_opening': {'search_queries_by_budget': {'interactive': 1, 'complete': 1},
+                                       'search_answer_issues': {'interactive.result_limit': 1}},
+                    'searches': [{'api_requests': {'search': 1}, 'search': {'queries': 1},
+                                  'search_queries_by_budget': {'interactive': 1}}] * 5,
                     'workload': {'catalog_walks_started': {'root-1': 1}, 'catalog_walks_completed': {'root-1': 1},
                                  'catalog_walks_full': {'root-1': 1}, 'api_requests': {'getProjectSourceIndex': 4},
                                  'broker_acquired': {'cpu': 3}, 'broker_released': {'cpu': 3},
@@ -70,9 +74,11 @@ class JudgeTests(unittest.TestCase):
             'index.repeated-or-missing-walk': counted(workload={**workload, 'catalog_walks_started': {'root-1': 2}}),
             'index.status-polls': counted(workload={**workload, 'api_requests': {'getProjectSourceIndex': 12}}),
             'index.blocking-waits': counted(workload={**workload, 'catalog_write_admissions': {'waited': 2}}),
-            'search.repeated-queries-or-polls': counted(searches=[*searches[:4], {'api_requests': {'search': 4}}]),
+            'search.repeated-queries-or-polls': counted(searches=[*searches[:4], {
+                'api_requests': {'search': 4}, 'search': {'queries': 4}, 'search_queries_by_budget': {'interactive': 1}}]),
             'scan.lease-delayed-or-unreleased': counted(workload={**workload, 'broker_released': {'cpu': 2}}),
             'scan.claims-deferred': counted(workload={**workload, 'scan': {'claims_deferred': 1}}),
+            'search.unexpected-queries': counted(search_opening={'search_queries_by_budget': {'interactive': 1, 'complete': 1}}),
             'startup.repeated-task': counted(since_start={'startup_tasks': {'boot-recovery': 2}}),
         }
         for cause, result in counted_cases.items():
@@ -85,7 +91,8 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(analogs.judge({'search_rows': [None] * 5}), [])
         self.assertEqual(analogs.covered({'search_rows': [None] * 5}), {
             'index_store': False, 'index_count_mounts': False, 'search_rows': False,
-            'search_row_mounts': False, 'scan_ledger': False, 'engine_work': False, 'lease_bounds': False})
+            'search_row_mounts': False, 'scan_ledger': False, 'engine_work': False, 'search_budgets': False,
+            'lease_bounds': False})
         unreported = counted(finished={'counters': {}, 'gauges': {}},
                              workload={**SETTLED['engine_work']['workload'], 'broker_released': {'cpu': 1}})
         self.assertEqual(analogs.judge(unreported), [])
