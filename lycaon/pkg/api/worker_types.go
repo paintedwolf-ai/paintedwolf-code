@@ -43,14 +43,6 @@ const (
 	ExecutionTargetRunner ExecutionTarget = "runner"
 )
 
-// TaskScopeMode selects read-only or write-overlay worker behavior.
-type TaskScopeMode string
-
-const (
-	TaskScopeModeRead  TaskScopeMode = "read"
-	TaskScopeModeWrite TaskScopeMode = "write"
-)
-
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
 	SharedContext string   `json:"shared_context,omitempty"`

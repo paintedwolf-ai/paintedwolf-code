@@ -5559,8 +5559,9 @@ CREATE TABLE workers (
     name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64 AND name = trim(name)),
     agent_type TEXT NOT NULL CHECK (agent_type != ''),
     scope_mode TEXT NOT NULL CHECK (scope_mode IN (
-        -- values:pkg/api.TaskScopeMode
+        -- codegen:TaskScopeMode:start
         'read', 'write'
+        -- codegen:TaskScopeMode:end
     )),
     brief TEXT NOT NULL DEFAULT '',
     child_session_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL,
