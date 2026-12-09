@@ -22,7 +22,7 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 	turn *TurnAssemblyScratch,
 	vars map[string]any,
 ) (string, error) {
-	profile, implState := e.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+	profile, implState := e.coordinatorProfile(ctx, sess, frame, history, turn)
 	current := surface.ExecutionModeFamily(profile.SurfaceID)
 	if turn != nil {
 		turn.CurrentExecutionModeFamily = current
@@ -58,6 +58,7 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 	if err != nil {
 		return "", err
 	}
+	directWorkReturns := surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess)
 	in := standingPromptInputs{
 		PromptRevision: promptRevision,
 		Profile: standingProfileInputs{
@@ -65,14 +66,16 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 			SurfaceTemplate: profile.SurfaceTemplate,
 			ModeRefs:        profile.ModeRefs,
 		},
-		Vars:             vars,
-		RootCount:        reader.RootCount(),
-		EffectiveAgents:  roster.Effective,
-		WebSearchEnabled: webSearchEnabled,
-		LoadedTools:      sortedLoadedSet(e.loadedTools(sess)),
-		ExecutionMode:    transition.ExecutionMode,
-		VerifyCommand:    strings.TrimSpace(implState.VerifyCommand),
-		CustomTemplates:  hasCustomStandingTemplates(pe),
+		Vars:              vars,
+		RootCount:         reader.RootCount(),
+		EffectiveAgents:   roster.Effective,
+		WebSearchEnabled:  webSearchEnabled,
+		LoadedTools:       sortedLoadedSet(e.loadedTools(sess)),
+		ExecutionMode:     transition.ExecutionMode,
+		VerifyCommand:     strings.TrimSpace(implState.VerifyCommand),
+		DirectWorkReturns: directWorkReturns,
+		SiblingsInFlight:  implState.WorkersInFlight,
+		CustomTemplates:   hasCustomStandingTemplates(pe),
 	}.withReader(reader)
 	stableKey, err := in.cacheKey()
 	if err != nil {
@@ -116,13 +119,6 @@ func copyPromptVarsSorted(dst, src map[string]any) {
 	for _, k := range keys {
 		dst[k] = src[k]
 	}
-}
-
-func (e *promptSurface) implementSessionState(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
-	if e == nil || e.deps.ImplementSessionState == nil || sess == nil {
-		return surface.ImplementSessionState{}
-	}
-	return e.deps.ImplementSessionState(ctx, sess)
 }
 
 // loadedTools returns the turn ledger's loaded set for the session.

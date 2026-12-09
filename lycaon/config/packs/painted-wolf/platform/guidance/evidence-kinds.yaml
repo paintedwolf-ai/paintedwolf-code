@@ -46,6 +46,8 @@ evidence_kinds:
   # A brief row the host stated from the source ledger: the change was recorded,
   # not what it contains. No tool produces it.
   source_change: { shape: structured_event }
+  # The watch reported the match, not what its subject holds. No tool produces it.
+  watch_match: { shape: structured_event }
 
 tools:
   task:          { produces_evidence: { kind: task } }

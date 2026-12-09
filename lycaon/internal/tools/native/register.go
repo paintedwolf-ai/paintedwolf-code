@@ -55,7 +55,7 @@ func RegisterMeasurePageTool(reg *tools.DefaultRegistry, pool *browser.Pool, pag
 func scopedWriter(boundary *sandbox.Boundary, toolName string) func(ctx context.Context, tctx tools.ToolContext, relPath string, data []byte) error {
 	return func(ctx context.Context, tctx tools.ToolContext, relPath string, data []byte) error {
 		if err := assertProfileWriteScope(ctx, boundary, tctx, relPath, toolName); err != nil {
-			return writeScopeReject(ctx, boundary, relPath, tctx.ProfileID(), toolName, err)
+			return writeScopeReject(ctx, boundary, tctx, relPath, tctx.ProfileID(), toolName, err)
 		}
 		if err := beforeWorkerMutation(ctx, tctx, relPath); err != nil {
 			return err

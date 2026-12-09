@@ -73,7 +73,7 @@ func newRecipientSet() *recipientSet {
 	// distinct by authority and reader.
 	set.coordinatorReps = sync.OnceValues(func() ([]coordRep, error) {
 		pairs, err := set.coordinatorPairs()
-		return distinctRecipients(pairs, func(p coordRep) hoststate.TurnAuthority { return p.auth }), err
+		return distinctCoordinatorReps(pairs), err
 	})
 	set.workerPairs = sync.OnceValues(freezeWorkerPairs)
 	set.workerReps = sync.OnceValues(func() ([]workerRep, error) {
@@ -126,6 +126,25 @@ func freezeWorkerPairs() ([]workerRep, error) {
 		out = append(out, workerRep{ws: ws, auth: auth})
 	}
 	return out, nil
+}
+
+func distinctCoordinatorReps(pairs []coordRep) []coordRep {
+	seen := map[string]bool{}
+	var out []coordRep
+	for _, p := range pairs {
+		key := p.auth.Digest + "|" + p.auth.Reader.Fingerprint()
+		if p.state.CoordinatingReadOnly() {
+			key += "|cro=1"
+		}
+		if p.state.DirectWorkReturns {
+			key += "|dwr=1"
+		}
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func distinctRecipients[T any](pairs []T, auth func(T) hoststate.TurnAuthority) []T {
