@@ -587,9 +587,15 @@ func lift(denied map[string]bool, path string, subtree bool) {
 
 // allowWrite grants the path to Landlock and restores it beneath any mask.
 func (pc *planCompiler) allowWrite(path string, subtree bool) {
-	if st, err := os.Stat(path); err == nil && !st.IsDir() {
+	st, err := os.Stat(path)
+	switch {
+	case err == nil && !st.IsDir():
 		pc.fs.WriteFiles = append(pc.fs.WriteFiles, path)
-	} else {
+	case err == nil && !subtree:
+		// A literal names the folder entry, as on macOS. Landlock cannot grant
+		// that entry without its contents, so the folder stays as it was.
+		return
+	default:
 		pc.fs.WriteRoots = append(pc.fs.WriteRoots, path)
 	}
 	pc.grants = append(pc.grants, path)

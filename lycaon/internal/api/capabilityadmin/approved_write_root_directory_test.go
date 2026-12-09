@@ -220,10 +220,11 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 	})
 }
 
-// TestNativePathOffersCreateNestedParentsAndFileAtRung0Rung1AndRoot exercises
-// the production GrantedPathOffers -> InstallApprovalOption route for writing
-// A/B/f with A missing at rung 0 (A/B/f), rung 1 (A/B), and "/".
-func TestNativePathOffersCreateNestedParentsAndFileAtRung0Rung1AndRoot(t *testing.T) {
+// TestNativePathOfferCreatesNestedParentsAndFile exercises the production
+// GrantedPathOffers -> InstallApprovalOption route for writing A/B/f with A
+// missing: approving creates what the card names (D7). The rung chosen at
+// resolution keeps these creation entries; hitl covers that materialization.
+func TestNativePathOfferCreatesNestedParentsAndFile(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve base", err)
 
@@ -237,69 +238,56 @@ func TestNativePathOffersCreateNestedParentsAndFileAtRung0Rung1AndRoot(t *testin
 	wantFileMode := probeInfo.Mode().Perm()
 	testutil.FailErr(t, "remove umask probe", os.Remove(probe))
 
-	for _, rungName := range []string{"rung0_file", "rung1_parent", "root_slash"} {
-		t.Run(rungName, func(t *testing.T) {
-			sub := filepath.Join(base, rungName)
-			testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o755))
-			dirA := filepath.Join(sub, "A")
-			dirB := filepath.Join(dirA, "B")
-			fileF := filepath.Join(dirB, "f")
+	sub := filepath.Join(base, "native")
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o755))
+	dirA := filepath.Join(sub, "A")
+	dirB := filepath.Join(dirA, "B")
+	fileF := filepath.Join(dirB, "f")
 
-			action := hitl.ProposedAction{
-				Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{fileF}},
-				Scope:      hitl.ActionScope{SessionID: "chat", ProjectID: "proj", ProjectDir: t.TempDir()},
-			}
-			offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: fileF, Mode: gate.ModeWrite, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsWrite}, nil)
-			var wantPath string
-			switch rungName {
-			case "rung0_file":
-				wantPath = fileF
-			case "rung1_parent":
-				wantPath = dirB
-			case "root_slash":
-				wantPath = string(filepath.Separator)
-			}
-			var chosen *hitl.ApprovalGrantOffer
-			for i := range offers {
-				if offers[i].Rung == hitl.ApprovalRungChat && offers[i].Grant.Predicate.Path != nil && offers[i].Grant.Predicate.Path.Path == wantPath {
-					chosen = &offers[i]
-					break
-				}
-			}
-			if chosen == nil {
-				t.Fatalf("missing chat offer for rung %q (%q)", rungName, wantPath)
-			}
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{fileF}},
+		Scope:      hitl.ActionScope{SessionID: "chat", ProjectID: "proj", ProjectDir: t.TempDir()},
+	}
+	offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: fileF, Mode: gate.ModeWrite, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsWrite}, nil)
+	var chosen *hitl.ApprovalGrantOffer
+	for i := range offers {
+		if offers[i].Rung == hitl.ApprovalRungChat && offers[i].Grant.Predicate.Path != nil && offers[i].Grant.Predicate.Path.Path == fileF {
+			chosen = &offers[i]
+			break
+		}
+	}
+	if chosen == nil {
+		t.Fatalf("missing chat offer for %q: %+v", fileF, offers)
+	}
 
-			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-			testutil.FailErr(t, "approval store", err)
-			inst := &Installation{
-				Gate:        settings.NewRuleApprovalGate(store, settingstest.EmptySources()),
-				authorityMu: &sync.Mutex{},
-			}
-			undo, err := inst.InstallApprovalOption(t.Context(), "cp-"+rungName, hitl.GrantOption(*chosen))
-			testutil.FailErr(t, "install native offer", err)
-			if grants := inst.Gate.ListGrants("chat"); len(grants) != 1 {
-				t.Fatalf("installed grants = %d, want 1", len(grants))
-			}
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "approval store", err)
+	inst := &Installation{
+		Gate:        settings.NewRuleApprovalGate(store, settingstest.EmptySources()),
+		authorityMu: &sync.Mutex{},
+	}
+	undo, err := inst.InstallApprovalOption(t.Context(), "cp-native", hitl.GrantOption(*chosen))
+	testutil.FailErr(t, "install native offer", err)
+	if grants := inst.Gate.ListGrants("chat"); len(grants) != 1 {
+		t.Fatalf("installed grants = %d, want 1", len(grants))
+	}
 
-			for _, d := range []string{dirA, dirB} {
-				info, err := os.Lstat(d)
-				testutil.FailErr(t, "stat dir "+d, err)
-				if !info.IsDir() {
-					t.Fatalf("%s is not a directory", d)
-				}
-			}
-			info, err := os.Lstat(fileF)
-			testutil.FailErr(t, "stat file "+fileF, err)
-			if !info.Mode().IsRegular() || info.Size() != 0 || info.Mode().Perm() != wantFileMode {
-				t.Fatalf("%s: mode=%v size=%d, want empty regular file mode %o", fileF, info.Mode(), info.Size(), wantFileMode)
-			}
+	for _, d := range []string{dirA, dirB} {
+		info, err := os.Lstat(d)
+		testutil.FailErr(t, "stat dir "+d, err)
+		if !info.IsDir() {
+			t.Fatalf("%s is not a directory", d)
+		}
+	}
+	info, err := os.Lstat(fileF)
+	testutil.FailErr(t, "stat file "+fileF, err)
+	if !info.Mode().IsRegular() || info.Size() != 0 || info.Mode().Perm() != wantFileMode {
+		t.Fatalf("%s: mode=%v size=%d, want empty regular file mode %o", fileF, info.Mode(), info.Size(), wantFileMode)
+	}
 
-			// Rollback removes all unchanged created entries.
-			undo()
-			if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
-				t.Fatalf("dir A still exists after rollback: %v", err)
-			}
-		})
+	// Rollback removes all unchanged created entries.
+	undo()
+	if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
+		t.Fatalf("dir A still exists after rollback: %v", err)
 	}
 }
