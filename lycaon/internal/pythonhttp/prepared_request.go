@@ -13,7 +13,24 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-var requestSlots = []string{"headers.[].value", "auth.username", "auth.password", "body_json", "body_form.[].value", "body_text"}
+// The http_request arguments a guest request fills with guest values. The
+// request builder writes these keys, and requestSlots, the positions a secret
+// reference may resolve in, are spelled from the same keys.
+const (
+	argHeaders    = "headers"
+	argAuth       = "auth"
+	argBodyJSON   = "body_json"
+	argBodyForm   = "body_form"
+	argBodyText   = "body_text"
+	fieldValue    = "value"
+	fieldUsername = "username"
+	fieldPassword = "password"
+)
+
+var requestSlots = []string{
+	argHeaders + ".[]." + fieldValue, argAuth + "." + fieldUsername, argAuth + "." + fieldPassword,
+	argBodyJSON, argBodyForm + ".[]." + fieldValue, argBodyText,
+}
 
 type preparedHTTP struct {
 	args map[string]any
@@ -69,7 +86,7 @@ func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
 				buf, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
 				user, password, valid := secretmatch.CutBasicCredentials(string(buf))
 				if err == nil && valid && secretmatch.ContainsReferenceToken(string(buf)) {
-					args["auth"] = map[string]any{"scheme": "basic", "username": user, "password": password}
+					args[argAuth] = map[string]any{"scheme": "basic", fieldUsername: user, fieldPassword: password}
 					continue
 				}
 				if secretmatch.ContainsReferenceToken(value) || secretmatch.ContainsReferenceToken(string(buf)) {
@@ -77,9 +94,9 @@ func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
 				}
 			}
 		}
-		headers = append(headers, map[string]any{"name": k, "value": value})
+		headers = append(headers, map[string]any{"name": k, fieldValue: value})
 	}
-	args["headers"] = headers
+	args[argHeaders] = headers
 	p := preparedHTTP{args: args}
 	if r.BodyBase64 != "" {
 		body, err := base64.StdEncoding.DecodeString(r.BodyBase64)
@@ -102,7 +119,7 @@ func (p *preparedHTTP) setBody(contentType string, body []byte) error {
 			return outsideRequestSlot(badPosition)
 		}
 		if found {
-			p.args["body_json"] = doc
+			p.args[argBodyJSON] = doc
 			p.body = nil
 			return nil
 		}
@@ -111,7 +128,7 @@ func (p *preparedHTTP) setBody(contentType string, body []byte) error {
 
 	case strings.HasPrefix(contentType, "text/") && utf8.Valid(body):
 		if secretmatch.ContainsReferenceToken(string(body)) {
-			p.args["body_text"] = string(body)
+			p.args[argBodyText] = string(body)
 			p.body = nil
 		}
 		return nil
@@ -148,9 +165,9 @@ func (p *preparedHTTP) setForm(body []byte) error {
 		if secretmatch.ContainsReferenceToken(name) {
 			return outsideRequestSlot("form_name")
 		}
-		fields = append(fields, map[string]any{"name": name, "value": secretmatch.DecodeURLText(rawValue, true)})
+		fields = append(fields, map[string]any{"name": name, fieldValue: secretmatch.DecodeURLText(rawValue, true)})
 	}
-	p.args["body_form"] = fields
+	p.args[argBodyForm] = fields
 	p.form = pairs
 	p.body = nil
 	return nil
