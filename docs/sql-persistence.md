@@ -93,7 +93,7 @@ Root sessions hold the effective Agent or Ask mode and a permanent admission lat
 
 ### Schema version lock
 
-**The schema version lock is committed with the baseline.** [`lycaon/internal/db/schema_version_lock.json`](../lycaon/internal/db/schema_version_lock.json) carries the declared `schema_version` that the bundle smoke test, the upgrade corpus boot, and the upgrade rehearsal read back from a real store, which lets those checks assert a version rather than trust one. `TestReleaseSchemaLockMatchesHost` holds it equal to `SchemaVersion`.
+**The schema version lock is the only record of `SchemaVersion`.** The engine embeds [`lycaon/internal/db/schema_version_lock.json`](../lycaon/internal/db/schema_version_lock.json), and the bundle smoke test, the upgrade corpus boot, and the upgrade rehearsal read the same file without building the engine, then compare it with what a real store reports, so those checks assert a version rather than trust one.
 
 An edit that rewrites a released statement instead of registering a migration is caught by behaviour, not by hashing `schema.sql`: `TestReleasedCorpusUpgradesToCurrentAndRetainsUserData` (`lycaon/internal/db/released_corpus_upgrade_test.go`) upgrades every sealed release store to the current baseline and requires its rows to survive, and `./task upgrade:corpus:boot` boots those stores against the current sidecar. Regenerate typed queries with `./task db:sqlc` in the same change as any schema edit.
 

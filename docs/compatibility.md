@@ -45,7 +45,7 @@ The outside-namespace transformation in revision 5 rebuilds `project_roots` to a
 
 To change `schema.sql`:
 
-- **If `SchemaVersion` is listed,** advance it once and add an adjacent step under `internal/db/migrations`.
+- **If `SchemaVersion` is listed,** advance it once in `internal/db/schema_version_lock.json`, its only record, and add an adjacent step under `internal/db/migrations`.
 - **If it is not listed,** edit `schema.sql` and the current step directly, then re-seed the candidate fixture: remove `lycaon/testdata/upgrade-corpus/candidate/`, run `./task upgrade:corpus:seed`, and verify it with `./task upgrade:corpus:boot -- candidate`. No store outside development holds an intermediate shape, so intermediate shapes get no step, reader or conversion.
 
 `TestSchemaShapeMatchesItsRecordedIdentity` in `internal/db` fails when `schema.sql` differs from the listed shape or the candidate fixture, and its message says which of the two applies.
@@ -59,13 +59,6 @@ The local `store.db.upgrade.json` journal (or the configured database filename p
 `db.UpgradeStaged` applies the same registered transformations to an extracted backup before publication; the original archive stays untouched. A cross-file conversion prepares immutable replacement objects before committing their references and retains old material until its recovery point is released. Device-file replacements use the restore transaction's staging, pre-images, exact paths, and resume journal; a SQLite transaction never claims atomicity over filesystem writes.
 
 The reviewed revision-4 retained route inventories only primary trees needed by its frozen transformation; row-reconstruction fallback surveys the remaining source/index trees before its bulk index work and reuses already measured facts. Sort reservations distinguish manifest roots, root lists, metadata, later populated indexes, and bounded checkpoint batches. Blocking structural and foreign-key checks use a 64 MiB cache on one held connection, restoring the prior setting before sorting or commit. The upgrade measures the project root table for the outside namespace index rebuild and charges space for one added root per project. Private work disables journaling and remains discardable. Capacity reserves bounded single-threaded FILE-sort work on eligible temporary volumes, separately accounts existing-original sharing and canonical recovery cloning or copying, and measures available space again after each allocating phase. One full remaining replacement divergence covers immutable clone readers; earlier divergence is already consumed in the fresh measurement. SQLite's admitted page limit charges actual records, indexes, overflow, free-list, and pointer-map growth. Publication still requires sealing, file/directory sync, and atomic exchange; normal activation opens the published store in WAL mode. The resource proof pins the complete reviewed route and SQLite source identity, including the separately reviewed authority-decoder correction; unreviewed routes retain conservative admission.
-
-Worker baseline manifests keep their own format. Published v1.0.2 wrote Format 1,
-which keys entries by display path; its reader remains supported. Format 2 is
-unreleased and keys entries by root identity and root-relative path. Its capture
-contract requires the recorded topology; an unavailable topology leaves the
-worker's branch retained for retry. Display labels cannot substitute for a missing
-Format-2 identity or reinterpret a sealed entry after a label changes.
 
 Worker baseline manifests keep their own format. Published v1.0.2 wrote Format 1,
 which keys entries by display path; its reader remains supported. Format 2 is
