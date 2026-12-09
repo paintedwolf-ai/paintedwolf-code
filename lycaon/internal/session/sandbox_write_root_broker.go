@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -29,6 +30,8 @@ import (
 // WriteRootCheckpointBroker resolves write-root approval plans.
 type WriteRootCheckpointBroker struct {
 	pathReviewClaims scopedstore.LRU[struct{}]
+	activeAsksMu     sync.Mutex
+	activeAsks       map[string]int
 	Checkpoints      hitl.CheckpointManager
 	Store            sessiontree.Reader
 	Runtime          *approvalstate.SandboxPathGrantRuntime
@@ -54,6 +57,39 @@ func (b *WriteRootCheckpointBroker) posture(projectDir string) gate.Posture {
 		return gate.DefaultPosture
 	}
 	return b.Posture(projectDir)
+}
+
+func (b *WriteRootCheckpointBroker) trackActiveAsk(sessionID, key string) func() {
+	if b == nil || key == "" {
+		return func() {}
+	}
+	k := sessionID + "\x00" + key
+	b.activeAsksMu.Lock()
+	if b.activeAsks == nil {
+		b.activeAsks = make(map[string]int)
+	}
+	b.activeAsks[k]++
+	b.activeAsksMu.Unlock()
+	return func() {
+		b.activeAsksMu.Lock()
+		if b.activeAsks[k] <= 1 {
+			delete(b.activeAsks, k)
+		} else {
+			b.activeAsks[k]--
+		}
+		b.activeAsksMu.Unlock()
+	}
+}
+
+func (b *WriteRootCheckpointBroker) hasActiveAsk(sessionID, key string) bool {
+	if b == nil || key == "" {
+		return false
+	}
+	k := sessionID + "\x00" + key
+	b.activeAsksMu.Lock()
+	active := b.activeAsks[k] > 0
+	b.activeAsksMu.Unlock()
+	return active
 }
 
 // Authorize implements command.SandboxWriteRootGate.
@@ -231,15 +267,14 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	autoGrant := !in.AfterRefusal && (verdict != gate.Ask || (b.ApprovalsDisabled != nil && b.ApprovalsDisabled(projectDir)))
 	if autoGrant && !in.CreateDirectory {
 		if b.Authority != nil {
-			grant := writeRootChatGrant(hitl.ProposedAction{
+			grant := autoPathChatGrant(hitl.ProposedAction{
 				Scope: hitl.ActionScope{
 					ProjectID:     in.ProjectID,
 					ProjectDir:    projectDir,
 					SessionID:     invokingSessionID,
 					RootSessionID: rootSessionID,
 				},
-			}, proposed, subject.Kind == confine.WriteSubjectOrdinary)
-			grant.Source = "auto"
+			}, proposed, pathgrant.AccessWrite, subject.Kind == confine.WriteSubjectOrdinary)
 			if _, err := b.Authority.ApplyGrant(grant); err != nil {
 				return out, err
 			}
@@ -269,6 +304,9 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 	reviewKey := proposed
 	if in.CreateDirectory && len(creations) > 0 {
 		reviewKey = "create-directory:" + proposed
+	}
+	if !in.AfterRefusal {
+		defer b.trackActiveAsk(invokingSessionID, reviewKey)()
 	}
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.Runtime, Checkpoints: b.Checkpoints, Authz: b.Authz,
@@ -302,47 +340,11 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 	}, nil
 }
 
-type writeRootCardCopy struct {
-	targetKind, subjectTitle, impactLine, ifWrongLine, allowLine string
-}
-
-func writeRootCardCopyFor(subject confine.WriteSubject, proposed string, protectedWithin []string) writeRootCardCopy {
-	out := writeRootCardCopy{
-		targetKind:   "write_root",
-		subjectTitle: "Allow write access",
-		impactLine:   "Allow future commands in this chat to write within the listed root.",
-		ifWrongLine:  "Programs can create or modify files anywhere under this root.",
-		allowLine:    "writes within " + proposed,
-	}
-	if subject.Kind == confine.WriteSubjectOrdinary && len(protectedWithin) > 0 {
-		// Catalogued credential paths stay denied inside the root; say so.
-		out.ifWrongLine = "Programs can create or modify files anywhere under this root, " +
-			"except credential files inside, which stay protected and are not part of this grant."
-	}
-	switch subject.Kind {
-	case confine.WriteSubjectOrdinary:
-	case confine.WriteSubjectCredentialStore:
-		// Credential asks name the file, not a write-root directory.
-		out.targetKind = "credential_file"
-		out.subjectTitle = "Allow this credential file to be rewritten"
-		out.impactLine = "Allow this chat to rewrite this one credential file."
-		out.ifWrongLine = "The stored login in this file can be replaced. Nothing else in the directory is granted."
-		out.allowLine = "rewriting " + proposed
-	case confine.WriteSubjectKeyMaterial:
-		out.targetKind = "key_material"
-		out.subjectTitle = "Allow writes to key material"
-		out.impactLine = "Allow this chat to write to this key-material path for the rest of the chat."
-		out.ifWrongLine = "Keys here authenticate as you. A program that writes them can replace or add credentials that act as this machine."
-		out.allowLine = "writes to " + proposed
-	}
-	return out
-}
-
 func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 	in command.SandboxWriteRootAsk,
 	invokingSessionID, rootSessionID, projectDir string,
 	pathSubject pathgrant.Subject,
-	subject confine.WriteSubject,
+	_ confine.WriteSubject,
 	decision *gate.Decision,
 	approvalMatches []hitl.ApprovalRuleMatch,
 	creations []hitl.ApprovedWriteRootCreation,
@@ -375,76 +377,30 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 			}),
 		},
 	}
-	var grantOffers []hitl.ApprovalGrantOffer
-	if b.Authority != nil && subject.Kind == confine.WriteSubjectOrdinary && !in.CreateDirectory {
-		grantOffers = b.Authority.GrantOffers(grantAction, &hitl.ApprovalResult{Decision: decision})
-	}
-	protectedWithin := confine.ProtectedPathsWithin(proposed)
-	card := writeRootCardCopyFor(subject, proposed, protectedWithin)
-	details := map[string]any{
-		"blocked_path": proposed,
-	}
-	if in.CreateDirectory && len(creations) > 0 {
-		details["creates_folder"] = true
-		card.subjectTitle = "Create folder and allow writes"
-		card.impactLine = "Create " + proposed + " as a private folder and allow this chat to write within it."
-		card.allowLine = "creating " + proposed + " and writing within it for this chat"
-	} else if len(creations) > 0 {
-		details["creates_entries"] = pathSubject.Create
-	}
-	if pathSubject.Requested != "" {
-		details["requested_as"] = pathSubject.Requested
-	}
-	if len(protectedWithin) > 0 {
-		details["protected_paths_within"] = protectedWithin
-	}
-	target := hitl.ApprovalTarget{Kind: card.targetKind, Label: proposed, Details: details}
-	chatGrant := writeRootChatGrant(grantAction, proposed, subject.Kind == confine.WriteSubjectOrdinary)
-	chatDelta := hitl.ApprovalAuthorityDelta{
-		Kind:              hitl.AuthorityGenericGrant,
-		Grant:             &chatGrant,
-		CreateDirectories: creations,
-	}
-	if len(grantOffers) == 0 {
-		grantOffers = []hitl.ApprovalGrantOffer{{
-			ID: chatGrant.ID, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
-			Title: chatGrant.Title, Coverage: chatGrant.Coverage, ExpiresWhen: chatGrant.ExpiresWhen,
-			ReaskWhen: chatGrant.ReaskWhen, Subject: gate.ReusePredicate, Grant: chatGrant,
-			Authority: []hitl.ApprovalAuthorityDelta{chatDelta},
-		}}
-	}
-	options := make([]hitl.ApprovalOption, 0, len(grantOffers))
-	for _, offer := range grantOffers {
-		options = append(options, hitl.GrantOption(offer))
-	}
-	if !in.CreateDirectory {
-		options = append(options, hitl.QuietOptions(grantAction, decision, nil, func(key string) bool {
+	var quietOptions []hitl.ApprovalOption
+	if !in.CreateDirectory && len(creations) == 0 {
+		quietOptions = hitl.QuietOptions(grantAction, decision, nil, func(key string) bool {
 			if b.Authority == nil {
 				return false
 			}
 			_, live := b.Authority.AskQuietLive(grantAction.Scope.ChatSession(), key)
 			return live
-		})...)
+		})
 	}
-	primaryGate, cited, reasons := hitl.PresentDecision(decision)
-	plan, err := hitl.NewApprovalPlan(grantAction, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
-		Kind: hitl.ApprovalSubjectWriteRootSet, Title: card.subjectTitle, Targets: []hitl.ApprovalTarget{target},
-	}, hitl.ApprovalPresentation{
-		Action: "Sandbox write access", Tool: toolName, Command: summary,
-		Impact:          card.impactLine,
-		Who:             "this chat and its workers",
-		IfWrong:         card.ifWrongLine,
-		AllowLine:       card.allowLine,
-		Gate:            primaryGate,
-		Cited:           cited,
-		ApprovalRules:   approvalMatches,
-		ConsequenceBand: string(band), ConsequenceCode: string(code),
-	}, reasons, options, hitl.FaceContext{})
+	plan, err := hitl.PathAccessPlan(
+		[]pathgrant.Subject{pathSubject},
+		grantAction,
+		hitl.WithPathDecision(decision),
+		hitl.WithPathPresentation(toolName, summary, band, code, approvalMatches),
+		hitl.WithPathCreations(pathSubject.Path, creations),
+		hitl.WithPathQuietOptions(quietOptions),
+		hitl.WithPathAfterRefusal(in.AfterRefusal),
+	)
 	if err != nil {
 		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
 	}
 	return sandboxAskCard{
-		Action: grantAction, Title: card.subjectTitle, Plan: plan,
+		Action: grantAction, Title: plan.Subject.Title, Plan: plan,
 		Decision: decision, ApprovalMatches: approvalMatches,
 	}, nil
 }
@@ -478,31 +434,6 @@ func (b *WriteRootCheckpointBroker) recordRuleDeny(
 		BlockReason: hitl.CodeApprovalRuleDenied, RejectCode: hitl.CodeApprovalRuleDenied,
 		ApprovalRules: citations,
 	})
-}
-
-func writeRootChatGrant(action hitl.ProposedAction, root string, tree bool) hitl.ApprovalGrant {
-	root = pathgrant.Canonical(root)
-	shape := "exact"
-	if tree {
-		shape = "tree"
-	}
-	raw := strings.Join([]string{
-		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryPath,
-		root, string(pathgrant.AccessWrite), shape, action.Scope.ChatSession(),
-	}, "\x00")
-	sum := sha256.Sum256([]byte(raw))
-	return hitl.ApprovalGrant{
-		ID: "grant_" + hex.EncodeToString(sum[:8]), Scope: hitl.ApprovalGrantScopeChat,
-		Predicate: hitl.ApprovalGrantPredicate{
-			Category: hitl.ApprovalGrantCategoryPath,
-			Pattern:  root,
-			Path:     &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: tree},
-		},
-		ChatSessionID: action.Scope.ChatSession(), ProjectID: action.Scope.ProjectID, ProjectDir: action.Scope.ProjectDir,
-		Title: hitl.TitleAllowForThisChat, Coverage: "writes within `" + root + "`",
-		GrantedAt: time.Now().UTC(), ExpiresWhen: hitl.ExpiresWhenChatDeleted,
-		ReaskWhen: "a different write root is needed", Source: "checkpoint",
-	}
 }
 
 func resolvedUserGuidance(final *hitl.CheckpointResponse) string {
@@ -578,4 +509,35 @@ func projectRoots(projectDir string) []string {
 		return nil
 	}
 	return []string{projectDir}
+}
+
+func autoPathChatGrant(action hitl.ProposedAction, path string, access pathgrant.Access, tree bool) hitl.ApprovalGrant {
+	path = pathgrant.Canonical(path)
+	shape := "exact"
+	if tree {
+		shape = "tree"
+	}
+	raw := strings.Join([]string{
+		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryPath,
+		path, string(access), shape, action.Scope.ChatSession(),
+	}, "\x00")
+	sum := sha256.Sum256([]byte(raw))
+	return hitl.ApprovalGrant{
+		ID:    "grant_" + hex.EncodeToString(sum[:8]),
+		Scope: hitl.ApprovalGrantScopeChat,
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath,
+			Pattern:  path,
+			Path:     &pathgrant.Path{Path: path, Access: access, Tree: tree},
+		},
+		ChatSessionID: action.Scope.ChatSession(),
+		ProjectID:     action.Scope.ProjectID,
+		ProjectDir:    action.Scope.ProjectDir,
+		Title:         hitl.TitleAllowForThisChat,
+		Coverage:      path,
+		GrantedAt:     time.Now().UTC(),
+		ExpiresWhen:   hitl.ExpiresWhenChatDeleted,
+		ReaskWhen:     hitl.ReaskWhenDifferentPath,
+		Source:        "auto",
+	}
 }

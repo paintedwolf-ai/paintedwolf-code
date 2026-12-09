@@ -12,7 +12,7 @@ import (
 
 // Validate enforces the invariants that make the plan safe to render and apply.
 func (p ApprovalPlan) Validate() error {
-	if err := p.validateDirectoryScopes(); err != nil {
+	if err := p.validatePathSubjects(); err != nil {
 		return err
 	}
 	if strings.TrimSpace(p.ID) == "" || strings.TrimSpace(p.ActionDigest) == "" {
@@ -44,7 +44,8 @@ func (p ApprovalPlan) Validate() error {
 			}
 		}
 	}
-	if strings.TrimSpace(p.Presentation.Action) == "" || strings.TrimSpace(p.Presentation.Impact) == "" {
+	if strings.TrimSpace(p.Presentation.Action) == "" ||
+		(strings.TrimSpace(p.Presentation.Impact) == "" && p.Subject.Kind != ApprovalSubjectPathAccess) {
 		return fmt.Errorf("approval plan presentation is incomplete")
 	}
 	if err := p.validateGateProvenance(); err != nil {
@@ -105,7 +106,7 @@ func (p ApprovalPlan) Validate() error {
 			return fmt.Errorf("duplicate approval option %q", id)
 		}
 		seenID[id] = struct{}{}
-		groupKey := strings.TrimSpace(option.Group) + "\x00" + string(option.Rung) + "\x00" + option.DirectoryScope
+		groupKey := strings.TrimSpace(option.Group) + "\x00" + string(option.Rung)
 		if _, exists := seenRung[groupKey]; exists {
 			return fmt.Errorf("duplicate approval rung %q in group %q", option.Rung, option.Group)
 		}
@@ -250,7 +251,7 @@ func approvalSubjectAllowedAtStage(kind ApprovalSubjectKind, stage ApprovalStage
 		return stage == ApprovalStagePreDial
 	case ApprovalSubjectSecret:
 		return stage == ApprovalStagePreSend
-	case ApprovalSubjectWriteRootSet, ApprovalSubjectReadPathSet:
+	case ApprovalSubjectPathAccess:
 		return stage == ApprovalStagePreSpawn
 	default:
 		return false

@@ -396,7 +396,7 @@ func TestCommandProgramRefusalsKeepEarlierEffects(t *testing.T) {
 		rs := p.program(t, "echo before > saved.txt; echo hi > '"+outside+"'", "")
 		cards := runCommandWithApprovals(t, rs, "decline")
 		plan := cards[0].ToolApproval.Plan
-		if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet || len(plan.Subject.Targets) != 1 ||
+		if plan.Subject.Kind != wire.ApprovalSubjectKindPathAccess || len(plan.Subject.Targets) != 1 ||
 			plan.Subject.Targets[0].Label != outside {
 			t.Fatalf("unexpected redirect review: %+v", plan)
 		}

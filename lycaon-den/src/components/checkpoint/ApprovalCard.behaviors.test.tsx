@@ -513,34 +513,34 @@ describe("held release", () => {
   });
 });
 
-describe("directory scope", () => {
-  it("defaults to the containing folder and dispatches the selected host option", () => {
+describe("path access rungs", () => {
+  it("defaults to rung 0 and dispatches the selected option with matching path_rungs", () => {
     const onToolApproval = vi.fn();
-    const narrow = "/workspace/src/pkg";
-    const broad = "/workspace";
     const cp = checkpoint();
     cp.tool_approval = toolApprovalFixture({
       tool: "read",
-      directoryScopes: [narrow, broad],
-      options: [narrow, broad].map((path, index) => approvalOptionFixture({
-        id: `chat-${index}`, kind: "lease", rung: "chat", scope: "chat",
-        title: "Allow for this chat", directory_scope: path,
-        coverage: `reads of ${path}`,
-      })),
-      recommendedOptionId: "chat-0",
+      subject: {
+        kind: "path_access",
+        title: "Read outside the project",
+        targets: [{ kind: "path", label: "/workspace/src/pkg/file.go" }],
+      },
+      pathSubjects: [{ path: "/workspace/src/pkg/file.go", access: "read", folder: false }],
+      options: [
+        approvalOptionFixture({
+          id: "path_access_chat", kind: "lease", rung: "chat", scope: "chat",
+          title: "Allow for this chat", coverage: "reads of /workspace/src/pkg/file.go",
+        }),
+      ],
+      recommendedOptionId: "path_access_chat",
     });
     const view = render(() => <ApprovalCard checkpoint={cp} resolving={false} onToolApproval={onToolApproval} onContentApply={vi.fn()} />);
-    const selector = assertNamedControl(view.getByTestId("approval-directory-scope"), "button");
-    expect(selector.textContent).toContain(narrow);
-    fireEvent.keyDown(selector, {key:"Enter"});
+    expect(view.getByTestId("approval-path-scope-0").textContent).toBe("file.go only");
+    fireEvent.click(view.getByTestId("approval-path-wider-0"));
     flush();
-    expect(onToolApproval).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("option", {name:broad}));
+    expect(view.getByTestId("approval-path-scope-0").textContent).toBe("everything in pkg/");
+    fireEvent.keyDown(view.getByTestId("tool-approval-card"), { key: "3" });
     flush();
-    expect(selector.textContent).toContain(broad);
-    fireEvent.keyDown(view.getByTestId("tool-approval-card"), {key:"3"});
-    flush();
-    expect(onToolApproval).toHaveBeenCalledWith("approve", {optionId:"chat-1"});
+    expect(onToolApproval).toHaveBeenCalledWith("approve", { optionId: "path_access_chat", pathRungs: [1] });
   });
 });
 

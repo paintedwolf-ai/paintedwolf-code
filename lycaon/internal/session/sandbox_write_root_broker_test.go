@@ -50,7 +50,7 @@ func TestWriteRootPlanBindsProjectIDOnDurableGrants(t *testing.T) {
 	}
 	projectID := "proj-write-root"
 	projectDir := t.TempDir()
-	proposed := filepath.Join(t.TempDir(), "buildx")
+	proposed := pathgrant.Canonical(filepath.Join(t.TempDir(), "buildx"))
 	_, decision := gate.Evaluate(gate.Facts{
 		Stage: gate.StagePreSpawn,
 		Ran:   gate.ProducerFilePath | gate.ProducerLease,
@@ -468,7 +468,10 @@ func TestReadPathApprovalCoversActionExclusions(t *testing.T) {
 				if checkpoints.requested == nil || !got.Raised || got.Authorized != approved || got.Denied == approved {
 					t.Fatalf("read decision=%+v card=%+v", got, checkpoints.requested)
 				}
-				option := checkpoints.requested.ApprovalPlan.Options[0]
+				option, ok := checkpoints.requested.ApprovalPlan.Option(checkpoints.requested.ApprovalPlan.RecommendedOptionID)
+				if !ok {
+					t.Fatalf("missing recommended option %q", checkpoints.requested.ApprovalPlan.RecommendedOptionID)
+				}
 				canonPath := pathgrant.Canonical(path)
 				if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGenericGrant ||
 					option.Authority[0].Grant == nil || option.Authority[0].Grant.Predicate.Path == nil ||
@@ -1154,6 +1157,9 @@ func verifyReadPathBrokerOneGrant(t *testing.T, ruleGate *settings.RuleApprovalG
 		t.Fatalf("plans = %d, want 1", len(chks.plans))
 	}
 	for _, opt := range chks.plans[0].Options {
+		if opt.Kind == hitl.ApprovalOptionCurrentAction {
+			continue
+		}
 		if len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGenericGrant {
 			t.Fatalf("read_path option %s authority = %+v, want single generic_grant", opt.ID, opt.Authority)
 		}
